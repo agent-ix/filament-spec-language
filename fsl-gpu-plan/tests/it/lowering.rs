@@ -44,7 +44,7 @@ fn toggle_world() -> World {
         .expect("the toggle model checks and its initial snapshot admits")
 }
 
-fn function_index(world: &World, name: &str) -> usize {
+pub(super) fn function_index(world: &World, name: &str) -> usize {
     let graph = world.package.checker_record();
     let identity = graph
         .checked()
@@ -59,7 +59,7 @@ fn function_index(world: &World, name: &str) -> usize {
         .0
 }
 
-fn pure_objects(world: &World, ctx: &EvalContext<'_>) -> ObjectEnvironment {
+pub(super) fn pure_objects(world: &World, ctx: &EvalContext<'_>) -> ObjectEnvironment {
     ObjectEnvironment::new(
         ObjectClosure::new(
             world.package.checked().scope().types(),

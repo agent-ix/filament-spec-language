@@ -139,6 +139,8 @@ pub enum KernelOp<'g> {
     IterationStart {
         shape: IterationShape,
         value_type: &'g ValueType,
+        /// Every summand is the integer element itself.
+        direct_integer_sum: bool,
         reduce: bool,
         has_identity: bool,
         identity_boolean: bool,

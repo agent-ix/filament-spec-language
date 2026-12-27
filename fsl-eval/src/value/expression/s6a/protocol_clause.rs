@@ -82,6 +82,7 @@ pub(crate) struct ProtocolClauseEnv<'a> {
     pub(crate) trail: Option<Trail>,
     reference_origins: Vec<super::super::evaluate::ReferenceOrigins>,
     checked_population_bounds: Option<CheckedBounds<'a>>,
+    named_sum_observation: Option<super::super::evaluate::NamedSumObservation<'a>>,
     session_limits: SessionLimits,
 }
 
@@ -134,6 +135,7 @@ impl<'a> ProtocolClauseEnv<'a> {
             trail: None,
             reference_origins: Vec::new(),
             checked_population_bounds: None,
+            named_sum_observation: None,
             session_limits: SessionLimits::default(),
         }
     }
@@ -154,6 +156,14 @@ impl<'a> ProtocolClauseEnv<'a> {
         origins: Vec<super::super::evaluate::ReferenceOrigins>,
     ) -> Self {
         self.reference_origins = origins;
+        self
+    }
+
+    pub(in super::super) fn with_named_sum_observation(
+        mut self,
+        observation: Option<super::super::evaluate::NamedSumObservation<'a>>,
+    ) -> Self {
+        self.named_sum_observation = observation;
         self
     }
 
@@ -270,6 +280,7 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
         .with_clock_declarations(env.clocks.clone())
         .with_session_limits(env.session_limits)
         .with_checked_population_bounds(env.checked_population_bounds.take())
+        .with_named_sum_observation(env.named_sum_observation)
         .with_reference_origins(std::mem::take(&mut env.reference_origins))
         .with_trail(trail);
         let (evaluation, trail) =

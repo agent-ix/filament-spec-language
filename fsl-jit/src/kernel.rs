@@ -1264,18 +1264,13 @@ impl KernelState<'_, '_> {
         let listed = environment
             .population_members(&key)
             .ok_or(Halt::Fault("jit-population-members-are-observed"))?;
-        let mut selected = Vec::new();
-        for reference in listed {
-            self.exec.bounds().poll()?;
-            if self.types.conforms(
-                reference.object_type(),
-                data.target,
-                self.exec.bounds(),
-                self.exec.builder(),
-            )? {
-                selected.push(Value::Reference(reference.clone()));
-            }
-        }
+        let selected = crate::population_column::select_named_population_members(
+            listed,
+            data.target,
+            self.types,
+            self.exec.bounds(),
+            self.exec.builder(),
+        )?;
         let result_type = filament_exact::CollectionType::new(
             data.kind,
             ValueType::Reference(data.target.clone()),
@@ -1921,11 +1916,11 @@ impl KernelState<'_, '_> {
         } else {
             None
         };
-        let state = Iteration::start(&spec, source.clone(), identity, data.reduce, self.exec)
+        let iteration = Iteration::start(&spec, source.clone(), identity, data.reduce, self.exec)
             .map_err(iteration_halt)?;
         let index = i64::try_from(self.iterations.len())
             .map_err(|_| Halt::Fault("jit-iteration-handle-overflow"))?;
-        self.iterations.push(Some(state));
+        self.iterations.push(Some(iteration));
         Ok(index)
     }
 
@@ -2022,42 +2017,37 @@ impl KernelState<'_, '_> {
         .into_owned(exec)?;
         let spec = Spec::new(data.shape, data.value_type);
         let mut decimal_loss = None;
-        let absorbed = iterations[index]
+        let state = iterations[index]
             .as_mut()
-            .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?
-            .absorb(&spec, result, |total, summand| {
-                if matches!(data.shape, IterationShape::Query(Visit::Sum)) {
-                    let Some(sum) = fsl_eval::value::collections::sum_exact(
-                        data.value_type,
-                        total,
-                        summand,
-                        exec,
-                    ) else {
-                        return Err(Halt::Fault("jit-query-sum-type-is-exact"));
-                    };
-                    match sum {
-                        Ok((value, loss)) => {
-                            decimal_loss = loss;
-                            Ok(value)
-                        }
-                        Err(
-                            fsl_eval::value::collections::ValueCollectionHalt::SumSeedOutOfDomain,
-                        ) => {
-                            let site = data
-                                .summand
-                                .as_ref()
-                                .ok_or(Halt::Fault("jit-sum-summand-is-located"))?;
-                            Err(Halt::LocatedStop(
-                                Stop::Semantic(SemanticStop::Undefined(Undefined::SumOutOfDomain)),
-                                site.clone(),
-                            ))
-                        }
-                        Err(error) => Err(iteration_halt(error)),
+            .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
+        let absorbed = state.absorb(&spec, result, |total, summand| {
+            if matches!(data.shape, IterationShape::Query(Visit::Sum)) {
+                let Some(sum) =
+                    fsl_eval::value::collections::sum_exact(data.value_type, total, summand, exec)
+                else {
+                    return Err(Halt::Fault("jit-query-sum-type-is-exact"));
+                };
+                match sum {
+                    Ok((value, loss)) => {
+                        decimal_loss = loss;
+                        Ok(value)
                     }
-                } else {
-                    Ok(summand)
+                    Err(fsl_eval::value::collections::ValueCollectionHalt::SumSeedOutOfDomain) => {
+                        let site = data
+                            .summand
+                            .as_ref()
+                            .ok_or(Halt::Fault("jit-sum-summand-is-located"))?;
+                        Err(Halt::LocatedStop(
+                            Stop::Semantic(SemanticStop::Undefined(Undefined::SumOutOfDomain)),
+                            site.clone(),
+                        ))
+                    }
+                    Err(error) => Err(iteration_halt(error)),
                 }
-            })?;
+            } else {
+                Ok(summand)
+            }
+        })?;
         if matches!(absorbed, Absorbed::Exit { .. }) {
             iterations[index].take();
         }
@@ -2086,7 +2076,9 @@ impl KernelState<'_, '_> {
             .take()
             .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
         let spec = Spec::new(data.shape, data.value_type);
-        let finished = state.finish(&spec, false, exec).map_err(iteration_halt)?;
+        let finished = state
+            .finish(&spec, false, exec)
+            .map_err(iteration_halt)?;
         if data.result_boolean {
             match finished.value {
                 Value::Boolean(value) => Ok(i64::from(value)),

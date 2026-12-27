@@ -51,6 +51,11 @@ pub(crate) trait NodeSource<'a>: Copy + 'a {
     /// location it does not hold.
     fn location(self) -> Option<&'a Location>;
 
+    /// The exact owning checked arena and node, available on the source route.
+    fn checked_node(self) -> Option<EvaluatorCheckedNode<'a>> {
+        None
+    }
+
     /// The source location of `child`, deriving it from this node's admitted
     /// child order when a reader projection omits the child's location row.
     #[implements("FR-295-AC-2")]
@@ -162,6 +167,10 @@ impl<'a> NodeSource<'a> for EvaluatorCheckedNode<'a> {
 
     fn kind(self) -> &'a NodeKind<Self::Child, Self::Literal> {
         EvaluatorCheckedNode::kind(self)
+    }
+
+    fn checked_node(self) -> Option<EvaluatorCheckedNode<'a>> {
+        Some(self)
     }
 
     fn literal(literal: &'a CheckedLiteral) -> &'a Value {
