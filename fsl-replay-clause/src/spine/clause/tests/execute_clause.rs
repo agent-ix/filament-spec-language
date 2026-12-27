@@ -3,7 +3,7 @@
 //! interpreter's `evaluate` over FR-109's ConfigVersion unit, with the
 //! observations FR-106 admits from the healthy-parent and violating-parent
 //! snapshots.
-use super::*;
+use super::{clause_paths::assert_path_option, *};
 use filament_eval::{
     ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
 };
@@ -209,12 +209,21 @@ fn the_interpreter_evaluates_a_prepared_clause() {
             .evaluate_clause(&name("ParentOrder"), &input, &mut context)
             .expect("the checked interpreter evaluates the clause");
         assert_eq!(report.completed_boolean(), direct.completed_boolean());
-        assert_eq!(report.receiver_path(), direct.receiver_path());
+        let mut comparison_owner = fixture_output_owner();
+        assert_path_option(
+            report.receiver_path(),
+            direct.receiver_path(),
+            &mut comparison_owner,
+        );
         assert!(!direct.reads().is_empty());
         assert_eq!(report.reads().len(), direct.reads().len());
         for (prepared_read, direct_read) in report.reads().iter().zip(direct.reads()) {
             assert_eq!(prepared_read.location, direct_read.location);
-            assert_eq!(prepared_read.path, direct_read.path);
+            assert_path_option(
+                prepared_read.path.as_ref(),
+                direct_read.path.as_ref(),
+                &mut comparison_owner,
+            );
         }
     }
     let other = admitted(&compiled, "NoCycle", 1, 2);

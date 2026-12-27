@@ -343,7 +343,7 @@ fn count_out_of_domain_names_its_cause() {
     compile("Int[0, 2]").expect("a domain holding [0, 2] proves the count");
 }
 
-fn assert_path_option(
+pub(super) fn assert_path_option(
     actual: Option<&RuntimeValuePath>,
     expected: Option<&RuntimeValuePath>,
     owner: &mut fsl_foundation::budget::OutputAdmission,
