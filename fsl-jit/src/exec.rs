@@ -600,6 +600,35 @@ typed_shim!(
      a,
      _| { state.run_sequence_finish(record.data, a) }
 );
+typed_shim!(build_start_shim, (), |state: &mut KernelState<'_, '_>,
+                                   _,
+                                   _,
+                                   _| {
+    state.run_build_start()
+});
+typed_shim!(
+    build_value_shim,
+    crate::shim::BuildValueData,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<crate::shim::BuildValueData>, a, b| {
+        state.run_build_value(&record.data, record.meta.operands, a, b)
+    }
+);
+typed_shim!(
+    union_is_member_shim,
+    crate::shim::UnionMemberData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::UnionMemberData<'static>>,
+     a,
+     _| { state.run_union_is_member(&record.data, a) }
+);
+typed_shim!(
+    union_payload_shim,
+    crate::shim::UnionPayloadData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::UnionPayloadData<'static>>,
+     a,
+     _| { state.run_union_payload(&record.data, a) }
+);
 
 /// The declared kernel shim of a module.
 #[derive(Clone, Copy)]
@@ -630,6 +659,10 @@ pub(crate) struct Shim {
     sequence_advance: FuncId,
     sequence_push: FuncId,
     sequence_finish: FuncId,
+    build_start: FuncId,
+    build_value: FuncId,
+    union_is_member: FuncId,
+    union_payload: FuncId,
     frame_start: FuncId,
     frame_argument: FuncId,
     frame_enter: FuncId,
@@ -723,6 +756,18 @@ impl Shim {
     }
     pub(crate) fn sequence_finish(&self) -> FuncId {
         self.sequence_finish
+    }
+    pub(crate) fn build_start(&self) -> FuncId {
+        self.build_start
+    }
+    pub(crate) fn build_value(&self) -> FuncId {
+        self.build_value
+    }
+    pub(crate) fn union_is_member(&self) -> FuncId {
+        self.union_is_member
+    }
+    pub(crate) fn union_payload(&self) -> FuncId {
+        self.union_payload
     }
 
     pub(crate) fn frame_start(&self) -> FuncId {
@@ -835,6 +880,10 @@ impl Machine {
         );
         builder.symbol("fsl_jit_sequence_push", sequence_push_shim as *const u8);
         builder.symbol("fsl_jit_sequence_finish", sequence_finish_shim as *const u8);
+        builder.symbol("fsl_jit_build_start", build_start_shim as *const u8);
+        builder.symbol("fsl_jit_build_value", build_value_shim as *const u8);
+        builder.symbol("fsl_jit_union_is_member", union_is_member_shim as *const u8);
+        builder.symbol("fsl_jit_union_payload", union_payload_shim as *const u8);
         builder.symbol("fsl_jit_frame_start", frame_start_shim as *const u8);
         builder.symbol("fsl_jit_frame_argument", frame_argument_shim as *const u8);
         builder.symbol("fsl_jit_frame_enter", frame_enter_shim as *const u8);
@@ -994,6 +1043,22 @@ impl Machine {
                 &literal_signature,
             )
             .map_err(|_| MachineError::Unavailable)?;
+        let build_start = module
+            .declare_function("fsl_jit_build_start", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let build_value = module
+            .declare_function("fsl_jit_build_value", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let union_is_member = module
+            .declare_function(
+                "fsl_jit_union_is_member",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let union_payload = module
+            .declare_function("fsl_jit_union_payload", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
         let frame_start = module
             .declare_function("fsl_jit_frame_start", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
@@ -1072,6 +1137,10 @@ impl Machine {
                 sequence_advance,
                 sequence_push,
                 sequence_finish,
+                build_start,
+                build_value,
+                union_is_member,
+                union_payload,
                 frame_start,
                 frame_argument,
                 frame_enter,

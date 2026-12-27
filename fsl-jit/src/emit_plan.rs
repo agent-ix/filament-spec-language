@@ -110,6 +110,10 @@ pub(crate) fn emit<'g>(
             sequence_advance_shim: shim.sequence_advance(),
             sequence_push_shim: shim.sequence_push(),
             sequence_finish_shim: shim.sequence_finish(),
+            build_start_shim: shim.build_start(),
+            build_value_shim: shim.build_value(),
+            union_is_member_shim: shim.union_is_member(),
+            union_payload_shim: shim.union_payload(),
             frame_start_shim: shim.frame_start(),
             frame_argument_shim: shim.frame_argument(),
             frame_enter_shim: shim.frame_enter(),
@@ -246,6 +250,10 @@ struct Emit<'b, 'm, 'g> {
     sequence_advance_shim: FuncId,
     sequence_push_shim: FuncId,
     sequence_finish_shim: FuncId,
+    build_start_shim: FuncId,
+    build_value_shim: FuncId,
+    union_is_member_shim: FuncId,
+    union_payload_shim: FuncId,
     frame_start_shim: FuncId,
     frame_argument_shim: FuncId,
     frame_enter_shim: FuncId,
@@ -1095,6 +1103,80 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             return self.typed_call(
                 self.sequence_finish_shim,
                 *collection_type,
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if matches!(
+            self.ops.get(id).map(|op| &op.kind),
+            Some(ShimOp::Kernel(fsl_plan::KernelOp::BuildStart))
+        ) {
+            return self.typed_call(self.build_start_shim, (), operands, location, sites, a, b);
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::BuildValue { boolean, integer }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.build_value_shim,
+                crate::shim::BuildValueData {
+                    boolean: *boolean,
+                    integer: *integer,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::UnionIsMember {
+                    declaration,
+                    member,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.union_is_member_shim,
+                crate::shim::UnionMemberData {
+                    declaration,
+                    member: *member,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::UnionPayload {
+                    declaration,
+                    member,
+                    position,
+                    boolean,
+                    integer,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.union_payload_shim,
+                crate::shim::UnionPayloadData {
+                    declaration,
+                    member: *member,
+                    position: *position,
+                    boolean: *boolean,
+                    integer: *integer,
+                },
                 operands,
                 location,
                 sites,

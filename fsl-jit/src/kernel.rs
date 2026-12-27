@@ -31,9 +31,9 @@ use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarCon
 use crate::invariant::JitInvariant;
 use crate::operand_pool::{OperandMeta, OperandRecord};
 use crate::shim::{
-    divide, DecimalOperationData, DivideOperationData, EqualityOperationData, FrameArgumentData,
-    NamedAllInstancesData, Op, OrderOperationData, PopulationObjectsData, RationalOperationData,
-    SequencePushData, ShimOp,
+    divide, BuildValueData, DecimalOperationData, DivideOperationData, EqualityOperationData,
+    FrameArgumentData, NamedAllInstancesData, Op, OrderOperationData, PopulationObjectsData,
+    RationalOperationData, SequencePushData, ShimOp, UnionMemberData, UnionPayloadData,
 };
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
@@ -1258,6 +1258,86 @@ impl KernelState<'_, '_> {
             self.exec.builder(),
         ))?;
         store(&mut self.values, self.exec, &formed)
+    }
+
+    pub(crate) fn run_build_start(&mut self) -> Result<i64, Halt> {
+        let index = i64::try_from(self.builders.len())
+            .map_err(|_| Halt::Fault("jit-builder-handle-overflow"))?;
+        self.builders.push(Vec::new());
+        Ok(index)
+    }
+
+    pub(crate) fn run_build_value(
+        &mut self,
+        data: &BuildValueData,
+        operands: [Repr; 2],
+        handle: i64,
+        value_word: i64,
+    ) -> Result<i64, Halt> {
+        let index = usize::try_from(handle)
+            .ok()
+            .filter(|index| *index < self.builders.len())
+            .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+        let value = scalar_operand(
+            operands,
+            &self.values,
+            (value_word, 1),
+            (data.boolean, data.integer),
+        )?
+        .into_owned(self.exec)?;
+        self.builders[index].push(value);
+        Ok(handle)
+    }
+
+    pub(crate) fn run_union_is_member(
+        &mut self,
+        data: &UnionMemberData<'_>,
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let Value::Union(union) = &*held(&self.values, handle)? else {
+            return Err(Halt::Fault("jit-case-scrutinee-is-union"));
+        };
+        let (actual, _) = self
+            .types
+            .union_member(data.declaration, union.variant(), self.exec.bounds())?
+            .ok_or(Halt::Fault("jit-case-member-resolves"))?;
+        Ok(i64::from(actual == data.member))
+    }
+
+    pub(crate) fn run_union_payload(
+        &mut self,
+        data: &UnionPayloadData<'_>,
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let Value::Union(union) = &*held(&self.values, handle)? else {
+            return Err(Halt::Fault("jit-case-scrutinee-is-union"));
+        };
+        let (actual, _) = self
+            .types
+            .union_member(data.declaration, union.variant(), self.exec.bounds())?
+            .ok_or(Halt::Fault("jit-case-member-resolves"))?;
+        if actual != data.member {
+            return Err(Halt::Fault("jit-case-arm-matches-scrutinee"));
+        }
+        let payload = union
+            .payload()
+            .get(data.position)
+            .ok_or(Halt::Fault("jit-case-payload-position-present"))?;
+        if data.boolean {
+            match payload {
+                Value::Boolean(value) => Ok(i64::from(*value)),
+                _ => Err(Halt::Fault("jit-case-boolean-payload-kind")),
+            }
+        } else if data.integer {
+            match payload {
+                Value::Integer(value) => analysis()
+                    .to_i64(value)
+                    .ok_or(Halt::Fault("jit-case-bounded-integer-payload-fits")),
+                _ => Err(Halt::Fault("jit-case-integer-payload-kind")),
+            }
+        } else {
+            store(&mut self.values, self.exec, payload)
+        }
     }
 
     pub(crate) fn run_frame_start(&mut self, callee: &NodeKey) -> Result<i64, Halt> {

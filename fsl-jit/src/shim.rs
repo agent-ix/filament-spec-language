@@ -91,6 +91,24 @@ pub(crate) struct SequencePushData {
     pub(crate) integer: bool,
 }
 
+pub(crate) struct BuildValueData {
+    pub(crate) boolean: bool,
+    pub(crate) integer: bool,
+}
+
+pub(crate) struct UnionMemberData<'p> {
+    pub(crate) declaration: &'p filament_exact::NodeKey,
+    pub(crate) member: usize,
+}
+
+pub(crate) struct UnionPayloadData<'p> {
+    pub(crate) declaration: &'p filament_exact::NodeKey,
+    pub(crate) member: usize,
+    pub(crate) position: usize,
+    pub(crate) boolean: bool,
+    pub(crate) integer: bool,
+}
+
 pub(crate) enum ShimOp<'g> {
     Kernel(OpKind<'g>),
     Frame(FrameOp),
