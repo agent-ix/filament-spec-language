@@ -35,6 +35,12 @@ pub const DEFAULT_I2_INPUT_BYTES: u64 = 16_777_216;
 /// The published strict I2 read heap-byte allowance (FR-255).
 pub const DEFAULT_I2_READ_STORAGE_BYTES: u64 = 268_435_456;
 
+/// The published live-occurrence ceiling of an independent session.
+pub const DEFAULT_LIVE_OCCURRENCES: u64 = match Setting::EvaluationLiveOccurrences.default_bound() {
+    Some(bound) => bound,
+    None => panic!("the live-occurrence setting has a finite default"),
+};
+
 /// How a setting's counter accumulates: what a denied charge's count is.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum CountKind {
@@ -162,6 +168,7 @@ settings! {
     IntakeInputBytes => "intake.input_bytes", "I1 semantic-IR intake", InputBytes, Some(67_108_864);
     IdentityInputBytes => "identity.input_bytes", "identity encoding", InputBytes, Some(16_777_216);
     ReplayInputBytes => "replay.input_bytes", "replay envelope readers", InputBytes, Some(16_777_216);
+    EvaluationLiveOccurrences => "evaluation.live_occurrences", "evaluation session", OccurrenceCount, Some(1_048_576);
     EvaluationDeadlineMs => "evaluation.deadline_ms", "lifecycle", StepBudget, Some(600_000);
     FormatOutputBytes => "format.output_bytes", "format", InputBytes, Some(1_048_576);
     RenderOutputBytes => "render.output_bytes", "render", InputBytes, Some(16_777_216);
@@ -172,7 +179,6 @@ settings! {
     I2Edges => "i2.edges", "I2 v2 reader", EdgeCount, Some(100_000);
     I2Occurrences => "i2.occurrences", "I2 v2 reader", OccurrenceCount, Some(100_000);
     I2Diagnostics => "i2.diagnostics", "I2 v2 reader", DiagnosticCount, Some(10_000);
-    I2Steps => "i2.steps", "I2 v2 reader", StepBudget, Some(16_777_216);
     I2NativeJoinStorage => "i2.native_join_storage", "I2 v2 reader native identity join", LogicalStorage, Some(16_777_216);
     I2ReadStorageBytes => "i2.read_storage_bytes", "I2 v2 strict read", InputBytes, Some(DEFAULT_I2_READ_STORAGE_BYTES);
     EmitOutputBytes => "emit.output_bytes", "E4 emit", InputBytes, Some(16_777_216);
@@ -522,7 +528,7 @@ impl core::error::Error for UsageRefusal {}
 /// [`UsageRefusal`] naming the first operand that is not `<name>=<value>`,
 /// names no setting, holds a value that is not a non-negative decimal integer
 /// of at most `u64::MAX`, or names a setting an earlier operand named.
-#[implements("FR-255-AC-27")]
+#[implements("FR-255-AC-27", "FR-255-AC-80")]
 pub fn parse_operands<'a>(
     operands: impl IntoIterator<Item = &'a str>,
 ) -> Result<Vec<(Setting, u64)>, UsageRefusal> {
@@ -687,6 +693,7 @@ mod tests {
             ("intake.input_bytes", Some(67108864)),
             ("identity.input_bytes", Some(16777216)),
             ("replay.input_bytes", Some(16777216)),
+            ("evaluation.live_occurrences", Some(1048576)),
             ("evaluation.deadline_ms", Some(600000)),
             ("format.output_bytes", Some(1048576)),
             ("render.output_bytes", Some(16777216)),
@@ -699,7 +706,6 @@ mod tests {
             ("i2.edges", Some(100000)),
             ("i2.occurrences", Some(100000)),
             ("i2.diagnostics", Some(10000)),
-            ("i2.steps", Some(16777216)),
             ("i2.native_join_storage", Some(16777216)),
             ("i2.read_storage_bytes", Some(268435456)),
             ("emit.output_bytes", Some(16777216)),

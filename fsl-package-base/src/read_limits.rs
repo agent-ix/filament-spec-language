@@ -28,17 +28,13 @@ pub struct V2ReadLimits {
     pub occurrences: u64,
     /// IR's diagnostic-entry ceiling (`i2.diagnostics`).
     pub diagnostics: u64,
-    /// IR's semantic-term validation-visit ceiling (`i2.steps`). The
-    /// native identity joins of one pass share this as their work ceiling.
-    pub work: u64,
     /// The logical-storage ceiling the native identity joins of one pass
     /// share (FR-358): owned containers, rows, keys, handles and copied
     /// bytes, not allocator bytes and not [`Self::artifact_bytes`]. It is
     /// required and raised by `i2.native_join_storage`.
     pub storage: u64,
     /// Heap bytes requested by strict V2 reads (`i2.read_storage_bytes`).
-    /// Defaults to the published 16 MiB when an outer caller uses
-    /// [`Self::bounded`].
+    /// [`Self::bounded`] supplies the published 256 MiB default.
     pub read_storage_bytes: u64,
 }
 
@@ -54,7 +50,6 @@ impl SettingLimits for V2ReadLimits {
             (Setting::I2Edges, self.edges),
             (Setting::I2Occurrences, self.occurrences),
             (Setting::I2Diagnostics, self.diagnostics),
-            (Setting::I2Steps, self.work),
             (Setting::I2NativeJoinStorage, self.storage),
             (Setting::I2ReadStorageBytes, self.read_storage_bytes),
         ]
@@ -69,7 +64,6 @@ impl SettingLimits for V2ReadLimits {
             Setting::I2Edges => self.edges = bound,
             Setting::I2Occurrences => self.occurrences = bound,
             Setting::I2Diagnostics => self.diagnostics = bound,
-            Setting::I2Steps => self.work = bound,
             Setting::I2NativeJoinStorage => self.storage = bound,
             Setting::I2ReadStorageBytes => self.read_storage_bytes = bound,
             _ => return false,
@@ -79,8 +73,8 @@ impl SettingLimits for V2ReadLimits {
 }
 
 impl V2ReadLimits {
-    /// The reader's published FSL work allowance, IR's bounded graph ceilings
-    /// and 16 MiB of input, with the caller's native-join `storage` ceiling.
+    /// IR's bounded graph ceilings and 16 MiB of input, with the caller's
+    /// native-join `storage` ceiling.
     #[must_use]
     #[implements("FR-255-AC-15")]
     pub fn bounded(storage: u64) -> Self {
@@ -91,9 +85,6 @@ impl V2ReadLimits {
             edges: ir.edges,
             occurrences: ir.occurrences,
             diagnostics: ir.diagnostics,
-            work: Setting::I2Steps
-                .default_bound()
-                .expect("i2.steps has a published default"),
             storage,
             read_storage_bytes: DEFAULT_I2_READ_STORAGE_BYTES,
         }
@@ -220,13 +211,6 @@ impl V2ReadLimits {
     #[must_use]
     pub const fn with_diagnostics(mut self, bound: u64) -> Self {
         self.diagnostics = bound;
-        self
-    }
-
-    /// These limits with `i2.steps` set to `bound`.
-    #[must_use]
-    pub const fn with_work(mut self, bound: u64) -> Self {
-        self.work = bound;
         self
     }
 

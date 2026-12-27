@@ -456,7 +456,7 @@ impl StageLimits {
     /// defaults at a few hundred kilobytes, far below 1 MiB, so raise those
     /// two by name as well. A source whose package is longer than the
     /// `emit.output_bytes` default (16 MiB) raises that limit by name too.
-    #[implements("FR-255-AC-24", "FR-255-AC-59")]
+    #[implements("FR-255-AC-24", "FR-255-AC-59", "FR-255-AC-80")]
     pub fn with_named(mut self, name: &str, bound: u64) -> Result<Self, StageLimitNameRefusal> {
         match Setting::from_name(name) {
             Some(setting) if is_replay_wire_stage_setting(setting) => {
@@ -563,19 +563,16 @@ mod tests {
     #[test]
     fn native_join_storage_uses_its_named_setting_and_default() {
         let mut limits = SpineLimits::default();
-        assert_eq!(limits.imports.work, 16_777_216);
-        assert_eq!(limits.imports.read_storage_bytes, 16_777_216);
-        assert!(limits.bounds().contains(&(Setting::I2Steps, 16_777_216)));
         assert_eq!(limits.imports.storage, 16_777_216);
         assert!(limits
             .bounds()
             .contains(&(Setting::I2NativeJoinStorage, 16_777_216)));
         assert!(limits.set_bound(Setting::I2NativeJoinStorage, 4096));
         assert_eq!(limits.imports.storage, 4096);
-        assert_eq!(limits.imports.work, 16_777_216);
-        assert!(limits.set_bound(Setting::I2Steps, 1_000_000));
-        assert_eq!(limits.imports.work, 1_000_000);
-        assert_eq!(limits.imports.storage, 4096);
+        assert_eq!(
+            limits.imports.read_storage_bytes,
+            fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
+        );
     }
 
     /// FR-255-AC-51: strict-read heap bytes have an independent setting.

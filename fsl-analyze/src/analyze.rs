@@ -1818,7 +1818,10 @@ impl AnalyzeLimits {
             protocol_selection_bound: None,
             diagnostics: None,
             value: fsl_foundation::default_value_limits(),
-            evaluation: filament_eval::SessionLimits::default(),
+            evaluation: filament_eval::SessionLimits {
+                live_occurrences: fsl_foundation::setting::DEFAULT_LIVE_OCCURRENCES,
+                ..filament_eval::SessionLimits::default()
+            },
             subject: SubjectRunLimits {
                 observation: ObservationLimits::default(),
                 normalization: ModelNormalizationLimits::default(),

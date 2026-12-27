@@ -46,6 +46,6 @@ pub(super) fn call(
         ctx.builder(),
     )?;
     Machine::from_bare_package(world, objects, ctx)
-        .run(ReaderNode::root(projection), selected.slots, arguments)
+        .run_call(ReaderNode::root(projection), selected.slots, arguments)
         .map_err(CallFailure::Fault)
 }

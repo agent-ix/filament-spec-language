@@ -109,7 +109,7 @@ Criterion replay does not include counter overhead.
 The timed replay selects its own pre-snapshot and carries both linked documents
 through the isolated worker. The missing-observation request remains a refusal
 control. Read and replay allow 128 MiB of package input, 1 GiB of strict read
-storage, 2^30 native join units and I2 steps, 2^20 nodes and 2^22 edges and
+storage, 2^30 native join units, 2^20 nodes and 2^22 edges and
 occurrences. Replay allows 2^20 source nodes and tokens and 128 MiB emission.
 These are fixture limits. Record refusals under product defaults separately.
 

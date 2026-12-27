@@ -553,7 +553,6 @@ fn a_2000_term_sum_reads_back_verifies_clones_compares_and_drops_on_a_small_stac
                 edges: u64::MAX,
                 occurrences: u64::MAX,
                 diagnostics: u64::MAX,
-                work: u64::MAX,
                 storage: LARGE_STORAGE,
                 read_storage_bytes: LARGE_STORAGE,
             };

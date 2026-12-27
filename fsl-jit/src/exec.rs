@@ -87,6 +87,8 @@ pub(crate) struct EntryFrame<'a, 'e> {
     state: KernelState<'a, 'e>,
     ops: &'a [Op<'a>],
     halt: Option<Halt>,
+    #[cfg(feature = "test-support")]
+    checkpoint: Option<&'a (dyn Fn(crate::CallCheckpoint) + Send + Sync)>,
 }
 
 /// The `repr(C)` offset of `EntryFrame::failed`.
@@ -123,6 +125,24 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
             ),
             ops,
             halt: None,
+            #[cfg(feature = "test-support")]
+            checkpoint: None,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn with_checkpoint(
+        mut self,
+        checkpoint: Option<&'a (dyn Fn(crate::CallCheckpoint) + Send + Sync)>,
+    ) -> Self {
+        self.checkpoint = checkpoint;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn observe(&self, checkpoint: crate::CallCheckpoint) {
+        if let Some(observe) = self.checkpoint {
+            observe(checkpoint);
         }
     }
 
@@ -185,6 +205,11 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
         self.state.store_admitted_reference(value)
     }
 
+    /// The original execution handle at the result-copy boundary.
+    pub(crate) fn cancel(&self) -> &filament_exact::Cancel {
+        self.state.exec().bounds().cancel()
+    }
+
     /// Copy the exact value returned in the result register under the
     /// execution's bounds.
     pub(crate) fn result_value(&self) -> Result<Option<filament_exact::Value>, Stop> {
@@ -243,7 +268,11 @@ unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 
         return 0;
     }
     match frame.state.run(op, a, b) {
-        Ok(value) => value,
+        Ok(value) => {
+            #[cfg(feature = "test-support")]
+            frame.observe(crate::CallCheckpoint::KernelOperation);
+            value
+        }
         Err(KernelHalt::Stop(stop)) => {
             let record = frame.state.stop_record(Some(&stop));
             frame.halt = Some(Halt::Stop(stop, op.location.clone(), record));
@@ -359,10 +388,19 @@ impl Machine {
 
     /// The callable entry of the finalized function `id`, taking `arity`
     /// arguments of 64 bits, with the signature the translator recorded for it.
+    #[implements("FR-1054-AC-2", "FR-568-AC-3")]
     pub(crate) fn entry(&mut self, id: FuncId, arity: usize, signature: Signature) -> Entry {
-        let address = self.module().get_finalized_function(id);
+        let function = if signature == ENTRY_SIGNATURE {
+            let address = self.module().get_finalized_function(id);
+            // SAFETY: this is a finalized entry address from this module.
+            // The recorded Cranelift signature matches EntryFunction. The
+            // prepared value retains the module for every call through it.
+            Some(unsafe { std::mem::transmute::<*const u8, EntryFunction>(address) })
+        } else {
+            None
+        };
         Entry {
-            address,
+            function,
             arity,
             signature,
         }
@@ -447,10 +485,12 @@ pub(crate) enum EntryRefusal {
     Arity,
 }
 
+type EntryFunction = extern "C" fn(*const c_void) -> u32;
+
 /// A finalized generated function `(frame) -> status`.
 #[derive(Clone, Copy)]
 pub(crate) struct Entry {
-    address: *const u8,
+    function: Option<EntryFunction>,
     arity: usize,
     signature: Signature,
 }
@@ -473,7 +513,7 @@ impl Entry {
     #[cfg(feature = "test-support")]
     pub(crate) fn returning_out_of_range_status(self) -> Self {
         Self {
-            address: out_of_range_status as *const u8,
+            function: Some(out_of_range_status),
             ..self
         }
     }
@@ -496,19 +536,14 @@ impl Entry {
         if self.signature != ENTRY_SIGNATURE {
             return Err(EntryRefusal::Signature);
         }
+        let function = self.function.ok_or(EntryRefusal::Signature)?;
         if arguments.len() < self.arity {
             return Err(EntryRefusal::Arity);
         }
         frame.arguments = arguments.as_ptr();
-        // SAFETY: `address` is the finalized code of a function the
-        // translator built with exactly the entry signature (checked above
-        // against the signature recorded at generation): one pointer
-        // parameter and a `u32` result. It reads at most `arity` slots of
-        // `arguments`, checked above; `frame` is valid and unaliased for the
-        // call; the module that owns the code is alive (see `Drop for
-        // Machine`).
-        let function: extern "C" fn(*const c_void) -> u32 =
-            unsafe { std::mem::transmute(self.address) };
+        // The generated function reads at most `arity` slots. The frame
+        // is borrowed exclusively for this call, and the prepared value
+        // keeps its code mapped for the duration of that borrow.
         let status = function(std::ptr::from_mut(frame).cast_const().cast());
         frame.finish_entry(status)
     }

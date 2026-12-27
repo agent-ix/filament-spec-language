@@ -97,7 +97,6 @@ impl ModelCheckLimit {
             Self::I2Edges => "edges",
             Self::I2Occurrences => "occurrences",
             Self::I2Diagnostics => "diagnostics",
-            Self::I2Steps => "steps",
         }
     }
 
@@ -120,7 +119,6 @@ impl ModelCheckLimit {
             S::I2Edges => Some(Self::I2Edges),
             S::I2Occurrences => Some(Self::I2Occurrences),
             S::I2Diagnostics => Some(Self::I2Diagnostics),
-            S::I2Steps => Some(Self::I2Steps),
             _ => None,
         }
     }
@@ -194,7 +192,6 @@ impl ModelCheckLimit {
             Self::I2Edges => "i2.edges",
             Self::I2Occurrences => "i2.occurrences",
             Self::I2Diagnostics => "i2.diagnostics",
-            Self::I2Steps => "i2.steps",
         }
     }
 }
@@ -311,7 +308,6 @@ impl ModelCheckLimit {
             ModelCheckLimit::I2Edges,
             ModelCheckLimit::I2Occurrences,
             ModelCheckLimit::I2Diagnostics,
-            ModelCheckLimit::I2Steps,
             ModelCheckLimit::Statistical(
                 crate::limits::statistical_limits::StatisticalLimit::MaxSamples,
             ),
@@ -480,7 +476,6 @@ mod tests {
             ModelCheckLimit::I2Edges => ("edges", "i2.edges"),
             ModelCheckLimit::I2Occurrences => ("occurrences", "i2.occurrences"),
             ModelCheckLimit::I2Diagnostics => ("diagnostics", "i2.diagnostics"),
-            ModelCheckLimit::I2Steps => ("steps", "i2.steps"),
             ModelCheckLimit::SolverSteps => ("max_solver_steps", "hybrid.max_solver_steps"),
             ModelCheckLimit::SmtMaxSolverSteps => ("max_solver_steps", "smt.max_solver_steps"),
             ModelCheckLimit::SmtMaxSolverTime => ("max_solver_time", "smt.max_solver_time"),
@@ -632,7 +627,6 @@ mod tests {
             ModelCheckLimit::I2Edges,
             ModelCheckLimit::I2Occurrences,
             ModelCheckLimit::I2Diagnostics,
-            ModelCheckLimit::I2Steps,
             ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
             ModelCheckLimit::Statistical(StatisticalLimit::MaxDraws),
             ModelCheckLimit::Statistical(StatisticalLimit::MaxCycleSteps),

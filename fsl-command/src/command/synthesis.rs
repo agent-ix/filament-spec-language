@@ -1092,8 +1092,6 @@ struct Selection {
 /// (FSpec FR-805).
 struct Requested {
     declaration: Option<String>,
-    /// The `i2.steps` bound a plan request states (FSpec FR-805-AC-13).
-    i2_steps: Option<std::num::NonZeroU64>,
     member: Value,
 }
 
@@ -1103,28 +1101,33 @@ impl Requested {
             return Err(wrong_kind("/request/synthesis", "an object"));
         };
         let declaration = read_declaration(object)?;
-        let mut requested = Self {
+        let mut early = object.clone();
+        let requested = Self {
             declaration,
-            i2_steps: None,
             member,
         };
         // Validate the closed union of request members before source intake.
         // The checked declaration, never the presence of a file member,
         // determines whether the request selects value or plan synthesis.
-        let mut early = requested.member.clone();
+        // Plan-shaped requests name an initial snapshot or dwell grid.
+        // Otherwise defer I2 to the selected declaration: value synthesis
+        // rejects the whole object.
+        if !requested.has_initial() && !early.contains_key("dwell_grid") {
+            early.remove("i2");
+        }
         if let Some(limits) = early.get_mut("limits").and_then(Value::as_object_mut) {
             if limits.contains_key("max_candidates") {
                 read_limit(limits, "max_candidates", DEFAULT_MAX_CANDIDATES)?;
                 limits.remove("max_candidates");
             }
             // A plan request (it names `initial`) has no `max_steps` member.
-            if requested.member.get("initial").is_none() && limits.contains_key("max_steps") {
+            if !requested.has_initial() && limits.contains_key("max_steps") {
                 read_limit(limits, "max_steps", DEFAULT_MAX_WORK)?;
                 limits.remove("max_steps");
             }
         }
-        let parsed = super::plan_request::PlanRequest::read(
-            &early,
+        super::plan_request::PlanRequest::read(
+            &Value::Object(early),
             "/request/synthesis",
             ctx.bounds(),
             ctx.builder(),
@@ -1141,21 +1144,12 @@ impl Requested {
             }
             super::plan_request::PlanRequestReadError::Stopped(stop) => super::ctx_stop(ctx, stop),
         })?;
-        requested.i2_steps = parsed.i2_steps;
         Ok(requested)
     }
 
     /// Whether the member names an initial snapshot, a plan request's file.
     fn has_initial(&self) -> bool {
         self.member.get("initial").is_some()
-    }
-
-    /// Apply the request's I2 reader work bound; absent, use its published default.
-    #[implements("FSpec-FR-805-AC-13")]
-    fn apply_i2_steps(&self, spine: &mut fsl_replay::spine::SpineLimits) {
-        if let Some(work) = self.i2_steps {
-            spine.imports.work = work.get();
-        }
     }
 
     /// The members of a value synthesis under the original route handle.
@@ -1234,9 +1228,8 @@ pub(super) fn run_bytes(
         )
         .map(Some);
     }
-    let mut spine =
+    let spine =
         effective_limits(RunRoute::Synthesis, RequestLimits::default(), overrides)?.spine;
-    requested.apply_i2_steps(&mut spine);
     exclusive_member(&request)?;
     if request.integer_division.is_some()
         || request.libraries.iter().any(|library| {
@@ -1376,7 +1369,6 @@ pub(super) fn run_bytes(
                 message: format!("stage_limit_exceeded at /request/synthesis: {limit}"),
                 limit,
                 pointer: None,
-                plan_request: true,
             };
         }
         refused(
@@ -1653,8 +1645,7 @@ fn run_package_synthesis(
         .as_ref()
         .ok_or_else(|| refused("/request/package", "expected a package selection"))?;
     super::package_run::validate_request(request)?;
-    let mut spine = overrides.spine_limits();
-    requested.apply_i2_steps(&mut spine);
+    let spine = overrides.spine_limits();
     let (admitted, mut intake) = super::package_run::admit_files_retaining_intake(
         directory,
         request,

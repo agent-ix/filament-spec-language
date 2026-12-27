@@ -247,7 +247,7 @@ fn i2_reads_one_thousand_enum_declarations_at_its_counted_boundaries() {
     .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
-    let mut limits = V2ReadLimits::bounded(1 << 24).with_work(1 << 30);
+    let mut limits = V2ReadLimits::bounded(1 << 24);
     limits.artifact_bytes = package_bytes.len();
     limits.nodes = node_count as u64;
     let read =
@@ -311,7 +311,7 @@ fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
     .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
-    let mut limits = V2ReadLimits::bounded(1 << 28).with_work(1 << 24);
+    let mut limits = V2ReadLimits::bounded(1 << 28);
     limits.read_storage_bytes = 1 << 30;
     limits.artifact_bytes = package_bytes.len();
     limits.nodes = node_count as u64;
@@ -560,7 +560,6 @@ fn i2_reads_one_hundred_thousand_ordered_values_at_exact_byte_and_node_bounds() 
     limits.edges = edge_count as u64;
     limits.occurrences = 1 << 40;
     limits.diagnostics = 1 << 20;
-    limits.work = 1 << 40;
     limits.storage = 1 << 40;
     limits.read_storage_bytes = 1 << 40;
     let read =

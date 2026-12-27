@@ -134,9 +134,10 @@ not a trampoline (FR-1056). Recursive groups use Cranelift return_call with
 CallConv::Tail on both supported Linux targets. Saved continuations handle
 source calls that are not in tail position. Acyclic calls remain native,
 with a prepare-time worst-case depth and sufficient stack allocation.
-Translator traversal is iterative, and the translator is generic over
-cranelift_module::Module (FR-1058). These are future implementation
-obligations, not claims that the current translator already meets them.
+Translator traversal is iterative (FR-1058). The phase-2 design considered
+sharing a Cranelift translator across JITModule and ObjectModule. The
+ObjectModule delivery path was retired with QSL-1954. JIT retains
+Cranelift, and ADR-029 EB-6 and FR-1059 govern AOT Rust crate generation.
 
 FR-1057 permits generated code to consult only the call-owned execution
 context for the owner's finite discrete operation bounds, deadline and direct

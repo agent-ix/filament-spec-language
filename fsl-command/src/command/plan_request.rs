@@ -41,8 +41,6 @@ pub struct PlanRequest {
     pub limits: PlanSearchLimits,
     /// The eight per-value size limits requested for this plan.
     pub accounting: BTreeMap<Setting, NonZeroU64>,
-    /// The discrete work bound for the I2 package reader.
-    pub i2_steps: Option<NonZeroU64>,
     /// The wall-clock deadline in milliseconds.
     pub deadline_ms: Option<u64>,
     /// A hybrid plan's exact positive dwell grid (FSpec FR-819).
@@ -208,7 +206,7 @@ impl PlanRequest {
             }
             Some(_) => return Err(refuse("/accounting", PlanRequestCause::WrongValueKind)),
         }
-        let i2_steps = read_i2(object, pointer)?;
+        validate_i2(object, pointer)?;
         let deadline_ms = match object.get("deadline_ms") {
             None => None,
             Some(Value::Number(number)) => match number.as_u64() {
@@ -235,7 +233,6 @@ impl PlanRequest {
             policy,
             limits,
             accounting,
-            i2_steps,
             deadline_ms,
             dwell_grid,
         })
@@ -270,32 +267,25 @@ fn escape(token: &str) -> String {
     token.replace('~', "~0").replace('/', "~1")
 }
 
-/// Read the optional I2 reader's discrete work bound (FSpec FR-805-AC-13).
-fn read_i2(
-    object: &Map<String, Value>,
-    pointer: &str,
-) -> Result<Option<NonZeroU64>, PlanRequestRefusal> {
-    let refuse = |path: String, cause| PlanRequestRefusal {
-        pointer: format!("{pointer}{path}"),
-        cause,
-    };
+/// The optional I2 object has no configurable plan request members.
+#[implements("FR-255-AC-80", "FSpec-FR-805-AC-13")]
+fn validate_i2(object: &Map<String, Value>, pointer: &str) -> Result<(), PlanRequestRefusal> {
     let Some(member) = object.get("i2") else {
-        return Ok(None);
+        return Ok(());
     };
     let Value::Object(members) = member else {
-        return Err(refuse("/i2".to_owned(), PlanRequestCause::WrongValueKind));
+        return Err(PlanRequestRefusal {
+            pointer: format!("{pointer}/i2"),
+            cause: PlanRequestCause::WrongValueKind,
+        });
     };
-    if let Some(unknown) = members.keys().find(|key| key.as_str() != "steps") {
-        return Err(refuse(
-            format!("/i2/{}", escape(unknown)),
-            PlanRequestCause::UnknownMember,
-        ));
+    if let Some(name) = members.keys().next() {
+        return Err(PlanRequestRefusal {
+            pointer: format!("{pointer}/i2/{}", escape(name)),
+            cause: PlanRequestCause::UnknownMember,
+        });
     }
-    members
-        .get("steps")
-        .map(positive)
-        .transpose()
-        .map_err(|cause| refuse("/i2/steps".to_owned(), cause))
+    Ok(())
 }
 
 /// A limit value: an unsigned 64-bit integer of at least 1 (FSpec FR-801

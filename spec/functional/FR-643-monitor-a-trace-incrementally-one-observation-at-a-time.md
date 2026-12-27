@@ -42,6 +42,16 @@ The session can be checkpointed to bytes and resumed, so a monitor restarted
 after a crash continues from its state instead of starting a fresh complete
 stream (FSpec FR-094-AC-6).
 
+Runtime sources and aggregators SHALL feed this same session boundary. An
+adapter maps each selected event, log record or metric sample to an admitted
+snapshot or record sample and preserves its source order and configured time
+binding. Direct delivery and delivery through an aggregator SHALL use the same
+monitor semantics. The adapter SHALL submit progress only when the source
+supplies an explicit watermark or completeness assertion; silence, a poll, or
+an empty delivery interval is not evidence that a trace position occurred or
+that a window is complete. A refusal or unavailable source value SHALL remain
+visible as such and SHALL NOT be translated into a passing observation.
+
 ## Use case
 
 A service streams state snapshots from a running rover. The operator opens a
@@ -117,6 +127,13 @@ sliding position-identity window for observed counterexamples and covered
 progress. `assert_through` is the `Timed`
 kind's completeness assertion: FR-642's `through`, the stamp up to which the
 recording is complete.
+
+An ingress adapter SHALL provide the typed `MonitorObservation` or an explicit
+progress call; it SHALL NOT bypass package admission, clause evaluation,
+ordering checks, or checkpoint identity checks. A source event that cannot be
+represented by the selected model subject or record trace subject is refused
+and leaves the session unchanged. Input-to-subject mapping and timestamp
+binding are fixed for the session and are included in its checkpoint identity.
 
 `open` and `resume` are each bounded lifecycle calls. Every accepted or
 refused `step`, `assert_progress`, `assert_through` and `finish` call is also
@@ -230,8 +247,14 @@ spine APIs rather than a first sketch, and are accepted as its contract:
     ("Settlement").
   - "Exactly" here and "member for member" in FR-820 cover every verdict
     member of the report: category, truth, disposition, counterexample or
-  witness, settlement and positions. Reports carry no per-step or cumulative
-  evaluator usage totals.
+    witness, settlement and positions, except that a counterexample reaching
+    below the retained identity base carries the retained suffix and
+    `omitted_prefix` in place of the omitted prefix ("Retained state"). Its
+    category, truth, disposition, breach positions and breach events remain
+    equal to the corresponding unbounded-identity run. For traces no longer
+    than the configured identity window, report bytes remain equal to the
+    existing batch behavior. Reports carry no per-step or cumulative evaluator
+    usage totals.
 - **Missing valuations.** On a `Timestamped` observation, the session SHALL
   carry the supplied `missing` entries into the clause evaluation with the same
   meaning and atom admission as the batch monitor over the selected clauses.
@@ -372,6 +395,14 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 - **Settling.** The session SHALL settle a clause at the first call at which
   its profile's evaluator returns a decided verdict over the observations
   seen, and SHALL NOT settle it at any other call before `finish`:
+  Every admitted bounded interval has a finite upper endpoint. Once the trace
+  kind's explicit progress or end-of-input establishes that endpoint's
+  coverage, the session SHALL report the applicable window result at that
+  call as `success`, `violation`, `indeterminate`, `refusal` or a typed
+  `incomplete` result. A bounded window cannot remain pending solely because
+  it has not closed.
+  Silence alone does not establish coverage, and the caller bounds remain
+  explicit incomplete outcomes.
   - infinite-trace: a good prefix (`success`, truth `true`), a bad prefix of
     a formula in FR-328's safety fragment (`violation`), or an `Undefined`
     that is a violation. `Reaches` (`eventually holds(r.level = 2)`) settles
@@ -461,13 +492,28 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   one final limit status. The session drops the clause's live state and the
   other clauses continue.
   For a configured window of length `K`, the session SHALL retain the
-  latest `K` identities for each live observed counterexample. The floor is
-  `max(0, n - K)` after `n` observations. Positions, settlements, and
-  watermarks remain absolute. A counterexample that requires an earlier
-  prefix reports the retained suffix and FSpec FR-364's canonical decimal
-  `omitted_prefix` count. The monitor's progress ledger keeps its latest
-  `K` covered identities per binding and refuses a verified old
-  re-delivery under FSpec FR-094.
+  latest `K` position identities in one shared sliding window, with absolute
+  base `max(0, n - K)` after `n` accepted observations. Positions,
+  settlements, stamps and watermarks remain absolute. After each accepted
+  advance, the session SHALL drop identity-indexed evidence below the base
+  from the seen-position set, timed-stamp index, letter tape, carried trace-input
+  listings, carried admissions, timed carries and cached text. An open
+  obligation or past operator may keep a summary of older values it still
+  needs, subject to `retained_positions`; it SHALL NOT pin the older position
+  identities. Reaching the identity-window boundary SHALL NOT settle a clause
+  or produce `incomplete`.
+
+  A counterexample that requires an earlier prefix reports only the retained
+  suffix and FSpec FR-364's canonical decimal `omitted_prefix` count. The
+  `omitted_prefix` member is absent when no prefix was omitted. The progress
+  ledger keeps its latest `K` covered entries per binding, where `K` is the
+  same identity-window setting. The session SHALL refuse a re-delivery at or
+  below the watermark when its identity has aged out, as a progress
+  contradiction. The session never accepts it without comparing retained
+  evidence. The session's checkpoint SHALL preserve only the current identity
+  window and its absolute
+  base, plus semantic summaries and obligations still required under
+  `retained_positions`; it SHALL not grow with discarded identity history.
 - **Counts.** The session SHALL count accepted observations and each
   definite breach, including breaches decided at finish. It counts each
   accepted observation with one or more missing valuations as one gap.
@@ -525,6 +571,8 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 | FR-643-AC-23 | Resume after 49 observations, two breaches and one reported input refusal. After 51 more observations and one more breach, the cumulative counts are 100 observations, three breaches for the clause, and one gap, as in the uninterrupted session. | Test |
 | FR-643-AC-24 | Compare isolated release runs at 400,000 and 4,000,000 observations with the default identity window. A finite infinite-trace `always`, timed `always (req implies eventually[0 ms, 200 ms] ack)` and its `on each` counterpart, progressed event-position, and timestamped finite-window each report their planted breach positions and no incomplete. For each trace kind, peak memory at 4,000,000 observations is at most 1.2 times the peak at 400,000, and mean time per observation over the last 100,000 is at most 1.5 times that for observations 100,000 through 199,999. Include the progress assertion in each timed measurement where the trace kind carries progress. | Test |
 | FR-643-AC-25 | A finite and a progressed session over the observed-position root report breaches at 1, 2, and 3 for true, false, false, refused input, false. Progress and end of input add no breaches. Resuming after the first breach preserves the later positions, first report, and checkpoint bytes. The all-true finite session ends successfully on a nonempty trace. | Test |
+| FR-643-AC-26 | Feed the same ordered event, log-record and metric-sample fixtures through a direct source adapter and an aggregator adapter. Each adapter produces the same admitted `MonitorObservation` sequence and the same reports and checkpoint bytes. An empty poll and a period of silence add no observation or progress; only an explicit watermark or completeness assertion advances progress. An input that cannot be mapped to the selected subject is refused without changing checkpoint bytes or the next accepted position. | Test |
+| FR-643-AC-27 | With `retained_identities` 4, a checkpoint taken after the identity base advances resumes with the same absolute positions, later breach events, reports and `omitted_prefix` counts as the uninterrupted session. Once the window is full, growing discarded identity history does not increase checkpoint size; retained semantic summaries remain bounded separately by `monitor.retained_positions`. A re-delivery below the retained progress ledger window is refused as a contradiction and leaves the checkpoint unchanged. | Test |
 
 ## Dependencies
 

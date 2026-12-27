@@ -629,7 +629,7 @@ mod host_allocation_admission_tests {
 
         let limit = || {
             Some(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::I2Steps,
+                fsl_foundation::Setting::I2InputBytes,
                 0,
                 1,
             )))
@@ -709,9 +709,6 @@ mod host_allocation_admission_tests {
         }
     }
 
-    #[test]
-    #[ignore = "QSL-4939: package admission now exposes one kernel Stop; separate budget and host-allocation reader classes were removed"]
-    fn former_reader_budget_and_host_allocation_classes_remain_distinguishable() {}
 }
 
 /// FR-850, FR-940: `replay_model_trace` over the package route. The replay

@@ -40,10 +40,9 @@ pub use fsl_foundation::default_value_limits;
 
 /// Step counters the settings operation does not take: an operand naming one is
 /// refused as unavailable rather than accepted without effect on a check.
-const REMOVED_COUNTERS: [Setting; 4] = [
+const REMOVED_COUNTERS: [Setting; 3] = [
     Setting::S3Steps,
     Setting::EnvironmentSteps,
-    Setting::I2Steps,
     Setting::EmitUseLocationSteps,
 ];
 
@@ -572,6 +571,8 @@ pub struct CallerLimits {
     pub inspect_max_view_entries: u64,
     /// The call's value limits (`filament.value.limits/v1`).
     pub value: ValueLimits,
+    /// The live-occurrence bound inherited by evaluation sessions.
+    pub live_occurrences: u64,
     /// Caller-selected worker counts, separate from resource limits.
     pub workers: WorkerCounts,
 }
@@ -592,6 +593,7 @@ impl Default for CallerLimits {
             temporal_evidence: TemporalEvidenceLimits::default(),
             inspect_max_view_entries: 10_000_000,
             value: default_value_limits(),
+            live_occurrences: fsl_foundation::setting::DEFAULT_LIVE_OCCURRENCES,
             workers: WorkerCounts::default(),
         }
     }
@@ -726,6 +728,7 @@ impl SettingLimits for CallerLimits {
     fn bounds(&self) -> Vec<(Setting, u64)> {
         let mut bounds: Vec<_> = self.parts().iter().flat_map(|part| part.bounds()).collect();
         bounds.extend(self.value.bounds());
+        bounds.push((Setting::EvaluationLiveOccurrences, self.live_occurrences));
         bounds.push((
             Setting::InspectMaxViewEntries,
             self.inspect_max_view_entries,
@@ -756,6 +759,10 @@ impl SettingLimits for CallerLimits {
             &mut self.engines,
             &mut self.temporal_evidence,
         ];
+        if setting == Setting::EvaluationLiveOccurrences {
+            self.live_occurrences = bound;
+            return true;
+        }
         if setting == Setting::InspectMaxViewEntries {
             self.inspect_max_view_entries = bound;
             return true;
@@ -772,11 +779,10 @@ mod tests {
     use super::spine_limits::StageLimits;
     use super::*;
 
-    const OUTSIDE_CALLER_LIMITS: [Setting; 15] = [
+    const OUTSIDE_CALLER_LIMITS: [Setting; 14] = [
         Setting::EvaluationDeadlineMs,
         Setting::S3Steps,
         Setting::EnvironmentSteps,
-        Setting::I2Steps,
         Setting::ExtractionSourceBytes,
         Setting::ExtractionLines,
         Setting::GenerateOutputBytes,

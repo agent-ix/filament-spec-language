@@ -36,7 +36,8 @@ Scope: FR-127-AC-1 to FR-127-AC-5, FR-127-AC-7 to FR-127-AC-10 and FR-127-AC-16.
    FR-338-AC-2's `(1, 0)`-removed certificate.
 7. Settle FR-339-AC-1's weak `each` proof with its certificate, and with
    FR-339-AC-2's `upd(a)` witness.
-8. Read the label and category of `Proved{Checks{3}, Certified}`,
+8. Read the label and category of `Proved{Checks{3}, Uncertified}` with wire
+   basis `bounded-proof`,
    `Proved{BoundedComplete{depth: 5}, Certified}`,
    `Proved{BoundedComplete{depth: 5}, Uncertified}`,
    `Proved{Inductive{depth: 2}, Uncertified}` and
@@ -54,8 +55,9 @@ Tag the tests `#[trace("TC-522", "FR-127-AC-n")]`.
 
 - Step 1: each row exactly as FR-127's table; depth 2 and method
   `explicit-state` on V-5; the limit-reached record names `max_states`, value 2, setting `model_check.max_states`.
-- Step 2: inconclusive `KaniVacuousProof`; success five times, each value
-  keeping its certification; inconclusive four times.
+- Step 2: inconclusive `KaniVacuousProof`; success five times, with the
+  positive-check Kani proof `Uncertified` and the other proof values keeping
+  their certification; inconclusive four times.
 - Step 3: `proved`, `closed-scope`, `Proved{Exhaustive, Certified}`, success;
   `refuted`, `decisive-counterexample`, violation;
   `inconclusive`, `ReplayParity` (the unfair lasso);
