@@ -48,7 +48,6 @@ pub struct TemporalSmtSelection<'a> {
     basis: SmtProofBasis,
     certificate_limits: CertificateCheckLimits,
     trusted_linked_smt_grant: bool,
-    exact_model_qualification_enabled: bool,
     exact_model_claimed: std::sync::atomic::AtomicBool,
 }
 
@@ -299,11 +298,12 @@ impl ProviderRequest<'_> {
         selected.prepare_legacy_temporal_queries(caller.bounds(), caller.builder().clone())
     }
 
-    /// Select the linked solver route under the caller's execution owner.
+    /// Prepare the linked solver query under the caller's execution owner.
+    /// The host grant admits the supported bounded exact fragment when
+    /// legacy encoding refuses the selected exact family.
     ///
     /// # Errors
-    /// The original binding or selected encoding refused or stopped. The
-    /// exact route remains closed outside explicit product qualification.
+    /// The original binding or selected encoding refused or stopped.
     #[implements("FR-315-AC-68", "FR-950-AC-6")]
     pub fn prepare_linked_temporal_queries(
         &self,
@@ -326,7 +326,7 @@ impl ProviderRequest<'_> {
         let SmtProofBasis::BoundedComplete { depth } = selected.basis else {
             return Err(TemporalSmtFailure::Encoding(refusal));
         };
-        if !selected.exact_model_qualification_enabled
+        if !selected.trusted_linked_smt_grant
             || !exact_model::eligible_legacy_refusal(&refusal)
             || selected
                 .exact_model_claimed
@@ -498,7 +498,7 @@ impl ProviderRequest<'_> {
             (
                 Some(ProviderTarget::Temporal(selected)),
                 Some(Contribution::ExactOutcome(evidence)),
-            ) => selected.exact_model_qualification_enabled && selected.accepts(evidence),
+            ) => selected.trusted_linked_smt_grant && selected.accepts(evidence),
             (
                 Some(ProviderTarget::Temporal(selected)),
                 Some(Contribution::Counterexample {
@@ -507,7 +507,7 @@ impl ProviderRequest<'_> {
                     ..
                 }),
             ) => {
-                selected.exact_model_qualification_enabled
+                selected.trusted_linked_smt_grant
                     && Arc::ptr_eq(&selected.selected.binding, binding)
             }
             (
@@ -695,7 +695,6 @@ pub(crate) fn item<'a>(
         basis,
         certificate_limits: super::induction_check_limits(&limits.engines),
         trusted_linked_smt_grant: engine.has_trusted_linked_smt_grant(),
-        exact_model_qualification_enabled: engine.allows_exact_model_qualification(),
         exact_model_claimed: std::sync::atomic::AtomicBool::new(false),
     };
     work(

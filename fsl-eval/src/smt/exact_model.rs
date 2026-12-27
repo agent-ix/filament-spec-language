@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A bounded exact query and its original native model for qualification.
+//! A bounded exact query and its original native model.
 
 use filament_checked::model::temporal::{CheckedTemporalClauseNode, FormulaNodeId};
 use filament_exact::{
@@ -204,8 +204,7 @@ impl ExactModelQuery<'_> {
         &self.bytes
     }
 
-    /// Qualification evidence naming the first rendered state field of this
-    /// family in canonical layout order.
+    /// The first rendered state field of this family in canonical layout order.
     pub fn first_exact_field(&self, family: ExactModelFamily) -> Option<(&str, &str)> {
         self.layout
             .objects()
@@ -220,8 +219,7 @@ impl ExactModelQuery<'_> {
             })
     }
 
-    /// Qualification evidence naming the first rendered predicate node of this
-    /// family in reader order.
+    /// The first rendered predicate node of this family in reader order.
     pub fn first_exact_predicate_node(&self, family: ExactModelFamily) -> Option<usize> {
         self.footprint.predicate_nodes[family.index()]
     }

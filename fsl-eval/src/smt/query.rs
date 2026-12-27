@@ -360,8 +360,8 @@ pub fn encode_smt_query(
     Ok(encode_query(subject, item, kind, limits, false, ctx)?.bytes)
 }
 
-/// Encode a candidate for independent exact-model qualification. This entry
-/// supplies a query and its native model binding, with no verdict authority.
+/// Encode a bounded exact candidate and its native model binding for the
+/// caller to authorize and settle.
 /// # Errors
 /// The checked item or model is outside the exact fragment, or its encoding
 /// stopped under the original caller limits.
@@ -1103,21 +1103,14 @@ impl<'q> Query<'q, '_> {
         let mut bindings = ExactBindings::new(script, *self.limits);
         // Each copy reads the same checked atom. Capture its node positions
         // while the first copy is read.
-        #[cfg(feature = "test-support")]
         let mut footprint = Some(footprint);
-        #[cfg(not(feature = "test-support"))]
-        let _ = footprint;
         for position in 0..=self.horizon() {
             self.bounds.poll()?;
-            #[cfg(feature = "test-support")]
-            let recorded = footprint.take();
-            #[cfg(not(feature = "test-support"))]
-            let recorded = None;
             copies.push(atoms.read(
                 *atom,
                 0,
                 &StateCopy::at(position),
-                Some((&mut bindings, recorded)),
+                Some((&mut bindings, footprint.take())),
             )?);
         }
         Ok((

@@ -115,6 +115,7 @@ use ix_trace_rs::implements;
 use crate::engine_kernel::admission_refusal::admission_refusal;
 #[cfg(feature = "test-support")]
 pub use crate::engine_kernel::claim_identity::claim_identity;
+pub use clause_item::temporal_mutation;
 pub(crate) use clause_item::{
     clock_selections, read_package, request_and_envelope, request_and_envelope_model_subject,
     trace_replay_data, ReplayShape, WireParts,
@@ -123,7 +124,6 @@ pub use clause_item::{
     ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
     CLAUSE_TRANSCRIPT,
 };
-pub use clause_item::temporal_mutation;
 pub use derived_item::{deadlock_model_item, PackageDeadlockSubject};
 pub(crate) use derived_item::{derived_target, NoLetters};
 #[cfg(feature = "test-support")]
@@ -199,7 +199,6 @@ pub struct Engine {
     provider: Option<std::sync::Arc<dyn ExternalProvider>>,
     /// The application host selected this provider as its linked SMT adapter.
     trusted_linked_smt_grant: bool,
-    exact_model_qualification_enabled: bool,
     /// The in-process hybrid provider an [`Engine::hybrid`] engine decides
     /// hybrid items with (FR-750).
     hybrid: Option<std::sync::Arc<dyn fsl_replay::HybridProvider>>,
@@ -272,7 +271,6 @@ impl Engine {
             tool: linked_tool(),
             provider: None,
             trusted_linked_smt_grant: false,
-            exact_model_qualification_enabled: false,
             hybrid: None,
             hybrid_exchange: None,
         }
@@ -305,7 +303,6 @@ impl Engine {
             tool: linked_tool(),
             provider: None,
             trusted_linked_smt_grant: false,
-            exact_model_qualification_enabled: false,
             hybrid: Some(provider.into()),
             hybrid_exchange: None,
         })
@@ -325,7 +322,6 @@ impl Engine {
             tool: linked_tool(),
             provider: None,
             trusted_linked_smt_grant: false,
-            exact_model_qualification_enabled: false,
             hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
             hybrid_exchange: None,
         })
@@ -345,7 +341,6 @@ impl Engine {
             tool: linked_tool(),
             provider: None,
             trusted_linked_smt_grant: false,
-            exact_model_qualification_enabled: false,
             hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
             hybrid_exchange: None,
         })
@@ -385,7 +380,6 @@ impl Engine {
             tool,
             provider: None,
             trusted_linked_smt_grant: false,
-            exact_model_qualification_enabled: false,
             hybrid: None,
             hybrid_exchange: Some(exchange.into()),
         })
@@ -444,7 +438,6 @@ impl Engine {
             descriptor,
             provider: Some(provider.into()),
             trusted_linked_smt_grant: false,
-            exact_model_qualification_enabled: false,
             hybrid: None,
             hybrid_exchange: None,
             tool,
@@ -454,8 +447,8 @@ impl Engine {
     /// Register the application's installed linked SMT adapter under the
     /// ordinary external-provider contract. The trusted host grants exact
     /// model admission authority to this specific first-party linked
-    /// provider for bounded temporal items. Production use remains subject to
-    /// FSL's family qualification requirements.
+    /// provider for the supported bounded temporal fragment. FSL prepares
+    /// the selected query and owns its settlement and replay.
     ///
     /// # Errors
     /// Returns the same registration refusals as [`Self::external`].
@@ -477,19 +470,6 @@ impl Engine {
     /// Whether the application host granted this engine exact model admission.
     pub(crate) fn has_trusted_linked_smt_grant(&self) -> bool {
         self.trusted_linked_smt_grant
-    }
-
-    /// Exercise bounded exact SMT settlement on this trusted linked engine
-    /// during product qualification. Ordinary registration remains closed.
-    #[cfg(feature = "test-support")]
-    #[must_use]
-    pub fn qualify_linked_exact_model_for_test(mut self) -> Self {
-        self.exact_model_qualification_enabled = self.trusted_linked_smt_grant;
-        self
-    }
-
-    pub(crate) fn allows_exact_model_qualification(&self) -> bool {
-        self.exact_model_qualification_enabled && self.trusted_linked_smt_grant
     }
 
     /// The external provider this engine decides items with, if any.

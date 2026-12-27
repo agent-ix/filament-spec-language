@@ -291,6 +291,14 @@ impl ExternalProvider for ExactProvider {
                 .iter()
                 .zip([selected, other])
                 .map(|(item, target)| {
+                    assert!(matches!(
+                        request.prepare_linked_temporal_queries(item.index()),
+                        Err(TemporalSmtFailure::Encoding(
+                            fsl_replay::SmtEncodingRefusal::Refused(
+                                fsl_eval::smt::Refusal::FieldSort { field, .. }
+                            )
+                        )) if field == "rate"
+                    ));
                     let Err(ExactTemporalModelFailure::Selection(
                         failure @ TemporalSmtFailure::ExactModelRegistration,
                     )) = target.exact_model_qualification(&mut exec)
@@ -713,7 +721,6 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
             }),
         )
         .unwrap()
-        .qualify_linked_exact_model_for_test()
     };
     for (proof, stdout) in [
         (None, b"unsat\n".as_slice()),

@@ -23,7 +23,7 @@ use super::{
 use crate::analyze::BackendTool;
 use crate::model_check::smt::certificate_model_subject;
 
-/// One qualification-only exact temporal attempt made from the checked selection.
+/// The bounded exact query and native model bound to the checked selection.
 pub struct ExactTemporalModelInvocation<'a> {
     bound: BoundSmtProofRequest<'a>,
     basis: SmtProofBasis,
@@ -171,7 +171,7 @@ impl<'a> ExactTemporalModelAttempt<'a> {
                         })
                 }) == Some(tag)
         };
-        if !selected.exact_model_qualification_enabled
+        if !selected.trusted_linked_smt_grant
             || !self
                 .invocation
                 .bound
