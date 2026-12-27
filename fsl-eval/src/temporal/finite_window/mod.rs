@@ -27,6 +27,7 @@ mod run;
 mod trace;
 
 pub(crate) use run::{MonitorWindows, WindowBreach, WindowBreachReading};
+pub(in crate::temporal) use run::evaluate_finite_window_with_probe;
 pub(super) use observed_root::ObservedRootProgress;
 
 pub use carried::{WindowProgressState, WindowState};
