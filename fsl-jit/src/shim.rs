@@ -143,6 +143,44 @@ pub(crate) struct BuildCollectionData<'p> {
     pub(crate) collection_type: &'p filament_exact::CollectionType,
 }
 
+pub(crate) struct RemoveOneData {
+    pub(crate) item_boolean: bool,
+    pub(crate) item_integer: bool,
+}
+
+pub(crate) struct FlattenData<'p> {
+    pub(crate) result_type: &'p filament_exact::ValueType,
+}
+
+pub(crate) struct ConvertCollectionData<'p> {
+    pub(crate) target: &'p filament_exact::CollectionType,
+}
+
+pub(crate) struct ConvertDecimalData<'p> {
+    pub(crate) target: &'p filament_exact::DecimalType,
+}
+
+pub(crate) struct ConvertTextData<'p> {
+    pub(crate) target: &'p filament_exact::ValueType,
+}
+
+pub(crate) struct ConvertScalarData<'p> {
+    pub(crate) operand: &'p filament_semantic_value::declaration::EqualityOperand,
+    pub(crate) source_type: &'p filament_exact::ValueType,
+    pub(crate) target_type: &'p filament_exact::ValueType,
+    pub(crate) source_boolean: bool,
+    pub(crate) source_integer: bool,
+    pub(crate) integer_result: bool,
+}
+
+pub(crate) struct ReachesData<'p> {
+    pub(crate) edge: &'p filament_semantic_value::declaration::FieldRef,
+}
+
+pub(crate) struct CoerceData<'p> {
+    pub(crate) target: &'p filament_exact::IntegerInterval,
+}
+
 pub(crate) enum ShimOp<'g> {
     Kernel(OpKind<'g>),
     Frame(FrameOp),

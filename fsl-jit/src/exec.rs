@@ -682,6 +682,81 @@ typed_shim!(
      a,
      _| state.run_tuple_project(&record.data, a)
 );
+typed_shim!(index_shim, (), |state: &mut KernelState<'_, '_>,
+                             record: &OperandRecord<()>,
+                             a,
+                             b| {
+    state.run_index(record.meta.operands, a, b)
+});
+typed_shim!(drop_first_shim, (), |state: &mut KernelState<'_, '_>,
+                                  _,
+                                  a,
+                                  _| {
+    state.run_drop_first(a)
+});
+typed_shim!(
+    remove_one_shim,
+    crate::shim::RemoveOneData,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<crate::shim::RemoveOneData>, a, b| {
+        state.run_remove_one(&record.data, record.meta.operands, a, b)
+    }
+);
+typed_shim!(
+    flatten_shim,
+    crate::shim::FlattenData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::FlattenData<'static>>,
+     a,
+     _| state.run_flatten(&record.data, a)
+);
+typed_shim!(
+    convert_collection_shim,
+    crate::shim::ConvertCollectionData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::ConvertCollectionData<'static>>,
+     a,
+     _| state.run_convert_collection(&record.data, a)
+);
+typed_shim!(
+    convert_decimal_shim,
+    crate::shim::ConvertDecimalData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::ConvertDecimalData<'static>>,
+     a,
+     _| state.run_convert_decimal(&record.data, &record.meta.location, a)
+);
+typed_shim!(
+    convert_text_shim,
+    crate::shim::ConvertTextData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::ConvertTextData<'static>>,
+     a,
+     _| state.run_convert_text(&record.data, &record.meta.location, record.meta.operands, a)
+);
+typed_shim!(
+    convert_scalar_shim,
+    crate::shim::ConvertScalarData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::ConvertScalarData<'static>>,
+     a,
+     _| state.run_convert_scalar(&record.data, record.meta.operands, a)
+);
+typed_shim!(
+    reaches_shim,
+    crate::shim::ReachesData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::ReachesData<'static>>,
+     a,
+     b| state.run_reaches(&record.data, a, b)
+);
+typed_shim!(
+    coerce_shim,
+    crate::shim::CoerceData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::CoerceData<'static>>,
+     a,
+     _| state.run_coerce(&record.data, record.meta.operands, a)
+);
 
 /// The declared kernel shim of a module.
 #[derive(Clone, Copy)]
@@ -723,6 +798,16 @@ pub(crate) struct Shim {
     build_tuple: FuncId,
     build_union: FuncId,
     build_collection: FuncId,
+    index: FuncId,
+    drop_first: FuncId,
+    remove_one: FuncId,
+    flatten: FuncId,
+    convert_collection: FuncId,
+    convert_decimal: FuncId,
+    convert_text: FuncId,
+    convert_scalar: FuncId,
+    reaches: FuncId,
+    coerce: FuncId,
     frame_start: FuncId,
     frame_argument: FuncId,
     frame_enter: FuncId,
@@ -850,6 +935,36 @@ impl Shim {
     pub(crate) fn build_collection(&self) -> FuncId {
         self.build_collection
     }
+    pub(crate) fn index(&self) -> FuncId {
+        self.index
+    }
+    pub(crate) fn drop_first(&self) -> FuncId {
+        self.drop_first
+    }
+    pub(crate) fn remove_one(&self) -> FuncId {
+        self.remove_one
+    }
+    pub(crate) fn flatten(&self) -> FuncId {
+        self.flatten
+    }
+    pub(crate) fn convert_collection(&self) -> FuncId {
+        self.convert_collection
+    }
+    pub(crate) fn convert_decimal(&self) -> FuncId {
+        self.convert_decimal
+    }
+    pub(crate) fn convert_text(&self) -> FuncId {
+        self.convert_text
+    }
+    pub(crate) fn convert_scalar(&self) -> FuncId {
+        self.convert_scalar
+    }
+    pub(crate) fn reaches(&self) -> FuncId {
+        self.reaches
+    }
+    pub(crate) fn coerce(&self) -> FuncId {
+        self.coerce
+    }
 
     pub(crate) fn frame_start(&self) -> FuncId {
         self.frame_start
@@ -975,6 +1090,19 @@ impl Machine {
             "fsl_jit_build_collection",
             build_collection_shim as *const u8,
         );
+        builder.symbol("fsl_jit_index", index_shim as *const u8);
+        builder.symbol("fsl_jit_drop_first", drop_first_shim as *const u8);
+        builder.symbol("fsl_jit_remove_one", remove_one_shim as *const u8);
+        builder.symbol("fsl_jit_flatten", flatten_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_convert_collection",
+            convert_collection_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_convert_decimal", convert_decimal_shim as *const u8);
+        builder.symbol("fsl_jit_convert_text", convert_text_shim as *const u8);
+        builder.symbol("fsl_jit_convert_scalar", convert_scalar_shim as *const u8);
+        builder.symbol("fsl_jit_reaches", reaches_shim as *const u8);
+        builder.symbol("fsl_jit_coerce", coerce_shim as *const u8);
         builder.symbol("fsl_jit_frame_start", frame_start_shim as *const u8);
         builder.symbol("fsl_jit_frame_argument", frame_argument_shim as *const u8);
         builder.symbol("fsl_jit_frame_enter", frame_enter_shim as *const u8);
@@ -1175,6 +1303,48 @@ impl Machine {
                 &literal_signature,
             )
             .map_err(|_| MachineError::Unavailable)?;
+        let index = module
+            .declare_function("fsl_jit_index", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let drop_first = module
+            .declare_function("fsl_jit_drop_first", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let remove_one = module
+            .declare_function("fsl_jit_remove_one", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let flatten = module
+            .declare_function("fsl_jit_flatten", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let convert_collection = module
+            .declare_function(
+                "fsl_jit_convert_collection",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let convert_decimal = module
+            .declare_function(
+                "fsl_jit_convert_decimal",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let convert_text = module
+            .declare_function("fsl_jit_convert_text", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let convert_scalar = module
+            .declare_function(
+                "fsl_jit_convert_scalar",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let reaches = module
+            .declare_function("fsl_jit_reaches", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let coerce = module
+            .declare_function("fsl_jit_coerce", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
         let frame_start = module
             .declare_function("fsl_jit_frame_start", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
@@ -1264,6 +1434,16 @@ impl Machine {
                 build_tuple,
                 build_union,
                 build_collection,
+                index,
+                drop_first,
+                remove_one,
+                flatten,
+                convert_collection,
+                convert_decimal,
+                convert_text,
+                convert_scalar,
+                reaches,
+                coerce,
                 frame_start,
                 frame_argument,
                 frame_enter,

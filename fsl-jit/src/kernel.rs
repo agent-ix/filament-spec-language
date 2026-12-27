@@ -32,10 +32,11 @@ use crate::invariant::JitInvariant;
 use crate::operand_pool::{OperandMeta, OperandRecord};
 use crate::shim::{
     divide, BuildCollectionData, BuildRecordData, BuildTupleData, BuildUnionData, BuildValueData,
-    ContainsData, DecimalOperationData, DivideOperationData, EqualityOperationData, FieldData,
-    FrameArgumentData, NamedAllInstancesData, Op, OrderOperationData, PopulationObjectsData,
-    RationalOperationData, SequencePushData, ShimOp, TupleProjectData, UnionMemberData,
-    UnionPayloadData,
+    CoerceData, ContainsData, ConvertCollectionData, ConvertDecimalData, ConvertScalarData,
+    ConvertTextData, DecimalOperationData, DivideOperationData, EqualityOperationData, FieldData,
+    FlattenData, FrameArgumentData, NamedAllInstancesData, Op, OrderOperationData,
+    PopulationObjectsData, RationalOperationData, ReachesData, RemoveOneData, SequencePushData,
+    ShimOp, TupleProjectData, UnionMemberData, UnionPayloadData,
 };
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
@@ -1496,6 +1497,265 @@ impl KernelState<'_, '_> {
         match value {
             Value::Boolean(value) => Ok(i64::from(*value)),
             value => store(&mut self.values, self.exec, value),
+        }
+    }
+
+    pub(crate) fn run_index(
+        &mut self,
+        operands: [Repr; 2],
+        collection_word: i64,
+        position_word: i64,
+    ) -> Result<i64, Halt> {
+        let position = integer_operand(operands, &self.values, position_word, 1)?;
+        let collection = held(&self.values, collection_word)?;
+        let Value::Collection(collection) = &*collection else {
+            return Err(Halt::Fault("jit-index-collection-is-covered"));
+        };
+        let Some(position) = position
+            .integer()?
+            .to_u64()
+            .and_then(|position| usize::try_from(position).ok())
+        else {
+            return Err(Halt::Stop(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::NoElement,
+            ))));
+        };
+        let Some(value) = collection.elements().get(position) else {
+            return Err(Halt::Stop(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::NoElement,
+            ))));
+        };
+        match value {
+            Value::Boolean(value) => Ok(i64::from(*value)),
+            value => store(&mut self.values, self.exec, value),
+        }
+    }
+
+    pub(crate) fn run_drop_first(&mut self, handle: i64) -> Result<i64, Halt> {
+        let collection = held(&self.values, handle)?;
+        let Value::Collection(collection) = &*collection else {
+            return Err(Halt::Fault("jit-drop-first-collection-is-covered"));
+        };
+        let result = filament_eval::collection::drop_first(collection, self.exec.exec_mut())
+            .map_err(|_| Halt::Fault("jit-drop-first-valid-collection"))?;
+        let result = completed(result)?;
+        store(&mut self.values, self.exec, &result)
+    }
+
+    pub(crate) fn run_remove_one(
+        &mut self,
+        data: &RemoveOneData,
+        operands: [Repr; 2],
+        collection_word: i64,
+        item_word: i64,
+    ) -> Result<i64, Halt> {
+        let item = scalar_operand(
+            operands,
+            &self.values,
+            (item_word, 1),
+            (data.item_boolean, data.item_integer),
+        )?;
+        let collection = held(&self.values, collection_word)?;
+        let Value::Collection(collection) = &*collection else {
+            return Err(Halt::Fault("jit-remove-one-collection-is-covered"));
+        };
+        let result = filament_eval::collection::remove_one(
+            collection,
+            item.get(),
+            self.types,
+            self.exec.exec_mut(),
+        )
+        .map_err(|_| Halt::Fault("jit-remove-one-valid-collection"))?;
+        match result {
+            filament_eval::collection::RemovalOutcome::Kernel(outcome) => {
+                let result = completed(outcome)?;
+                store(&mut self.values, self.exec, &result)
+            }
+            filament_eval::collection::RemovalOutcome::Incomplete(cause) => {
+                Err(Halt::FamilyIncomplete(Box::new(cause)))
+            }
+        }
+    }
+
+    pub(crate) fn run_flatten(&mut self, data: &FlattenData<'_>, handle: i64) -> Result<i64, Halt> {
+        let outer = held(&self.values, handle)?;
+        let Value::Collection(outer) = &*outer else {
+            return Err(Halt::Fault("jit-flatten-collection-is-covered"));
+        };
+        let result = fsl_eval::value::collections::flatten(data.result_type, outer, self.exec)
+            .map_err(|halt| match halt {
+                fsl_eval::value::collections::ValueCollectionHalt::Stop(stop) => Halt::Stop(stop),
+                _ => Halt::Fault("jit-flatten-valid-collection"),
+            })?;
+        store(&mut self.values, self.exec, &result)
+    }
+
+    pub(crate) fn run_convert_collection(
+        &mut self,
+        data: &ConvertCollectionData<'_>,
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let source = held(&self.values, handle)?;
+        let Value::Collection(source) = &*source else {
+            return Err(Halt::Fault("jit-convert-collection-source-is-covered"));
+        };
+        let (result, _) =
+            fsl_eval::value::collections::convert(data.target, source, false, self.exec)?;
+        store(&mut self.values, self.exec, &result)
+    }
+
+    pub(crate) fn run_convert_decimal(
+        &mut self,
+        data: &ConvertDecimalData<'_>,
+        location: &ExpressionLocation,
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let source = held(&self.values, handle)?;
+        let result = match &*source {
+            Value::Decimal(source) => decimal_value(
+                evaluate_decimal(
+                    DecimalOperation::Round(source),
+                    data.target,
+                    self.exec.bounds(),
+                    self.exec.builder(),
+                ),
+                self.exec,
+                &mut self.losses,
+                location,
+            )?,
+            Value::Rational(source) => {
+                let numerator = decimal_of(source.numerator(), self.exec)?;
+                let denominator = decimal_of(source.denominator(), self.exec)?;
+                decimal_value(
+                    evaluate_decimal(
+                        DecimalOperation::Divide(&numerator, &denominator),
+                        data.target,
+                        self.exec.bounds(),
+                        self.exec.builder(),
+                    ),
+                    self.exec,
+                    &mut self.losses,
+                    location,
+                )?
+            }
+            _ => return Err(Halt::Fault("jit-convert-decimal-source-is-covered")),
+        };
+        store(&mut self.values, self.exec, &result)
+    }
+
+    pub(crate) fn run_convert_text(
+        &mut self,
+        data: &ConvertTextData<'_>,
+        location: &ExpressionLocation,
+        operands: [Repr; 2],
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let source = match operands[0] {
+            Repr::Register => Operand::Built(Value::Integer(Integer::from(handle))),
+            Repr::Handle => Operand::Held(held(&self.values, handle)?),
+        };
+        let (converted, loss) =
+            fsl_eval::value::convert_text_value(self.types, data.target, source.get(), self.exec)?;
+        if let Some(loss) = loss {
+            self.losses.push(LocatedLoss {
+                location: location.clone(),
+                loss,
+            });
+        }
+        if let Value::Boolean(value) = converted {
+            Ok(i64::from(value))
+        } else {
+            store(&mut self.values, self.exec, &converted)
+        }
+    }
+
+    pub(crate) fn run_convert_scalar(
+        &mut self,
+        data: &ConvertScalarData<'_>,
+        operands: [Repr; 2],
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let source = scalar_operand(
+            operands,
+            &self.values,
+            (handle, 0),
+            (data.source_boolean, data.source_integer),
+        )?;
+        let converted = convert_exact_scalar(
+            self.types,
+            data.operand,
+            source.get(),
+            data.source_type,
+            data.target_type,
+            &UnitScope::new(self.types.units()),
+            self.exec,
+        )
+        .map_err(|error| match error {
+            ScalarConversionStop::Kernel(stop) => Halt::Stop(stop),
+            ScalarConversionStop::Nonintegral(cause) => Halt::FamilyRefused(Box::new(cause)),
+        })?;
+        if data.integer_result && !matches!(converted.as_value(), Value::Integer(_)) {
+            return Err(Halt::Fault("jit-convert-scalar-integer-result-is-integer"));
+        }
+        store(&mut self.values, self.exec, converted.as_value())
+    }
+
+    pub(crate) fn run_reaches(
+        &mut self,
+        data: &ReachesData<'_>,
+        source_word: i64,
+        target_word: i64,
+    ) -> Result<i64, Halt> {
+        let source_value = held(&self.values, source_word)?;
+        let Value::Reference(source) = &*source_value else {
+            return Err(Halt::Fault("jit-reaches-source-is-reference"));
+        };
+        let target_value = held(&self.values, target_word)?;
+        let Value::Reference(target) = &*target_value else {
+            return Err(Halt::Fault("jit-reaches-target-is-reference"));
+        };
+        let environment = self
+            .environment
+            .ok_or(Halt::Fault("jit-reaches-object-environment-is-present"))?;
+        reaches(
+            environment,
+            self.types,
+            self.exec.bounds(),
+            source,
+            target,
+            data.edge,
+        )
+        .map(i64::from)
+    }
+
+    pub(crate) fn run_coerce(
+        &mut self,
+        data: &CoerceData<'_>,
+        operands: [Repr; 2],
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let operand = integer_operand(operands, &self.values, handle, 0)?;
+        let contained = data
+            .target
+            .try_contains_bounded(
+                operand.integer()?,
+                self.exec.bounds().limits().integer_bits,
+                self.exec.bounds().cancel(),
+            )
+            .map_err(membership_stop)?;
+        if contained {
+            store(&mut self.values, self.exec, operand.get())
+        } else {
+            let storage = self.exec.builder();
+            Err(Halt::Stop(Stop::Semantic(SemanticStop::Refused(
+                Refusal::IntegerOutOfDomain {
+                    target: StorageBox::admitted(
+                        data.target.checked_copy(self.exec.bounds(), storage)?,
+                        self.exec.bounds(),
+                        storage,
+                    )?,
+                },
+            ))))
         }
     }
 

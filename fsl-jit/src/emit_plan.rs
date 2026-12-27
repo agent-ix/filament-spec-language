@@ -121,6 +121,16 @@ pub(crate) fn emit<'g>(
             build_tuple_shim: shim.build_tuple(),
             build_union_shim: shim.build_union(),
             build_collection_shim: shim.build_collection(),
+            index_shim: shim.index(),
+            drop_first_shim: shim.drop_first(),
+            remove_one_shim: shim.remove_one(),
+            flatten_shim: shim.flatten(),
+            convert_collection_shim: shim.convert_collection(),
+            convert_decimal_shim: shim.convert_decimal(),
+            convert_text_shim: shim.convert_text(),
+            convert_scalar_shim: shim.convert_scalar(),
+            reaches_shim: shim.reaches(),
+            coerce_shim: shim.coerce(),
             frame_start_shim: shim.frame_start(),
             frame_argument_shim: shim.frame_argument(),
             frame_enter_shim: shim.frame_enter(),
@@ -268,6 +278,16 @@ struct Emit<'b, 'm, 'g> {
     build_tuple_shim: FuncId,
     build_union_shim: FuncId,
     build_collection_shim: FuncId,
+    index_shim: FuncId,
+    drop_first_shim: FuncId,
+    remove_one_shim: FuncId,
+    flatten_shim: FuncId,
+    convert_collection_shim: FuncId,
+    convert_decimal_shim: FuncId,
+    convert_text_shim: FuncId,
+    convert_scalar_shim: FuncId,
+    reaches_shim: FuncId,
+    coerce_shim: FuncId,
     frame_start_shim: FuncId,
     frame_argument_shim: FuncId,
     frame_enter_shim: FuncId,
@@ -1331,6 +1351,160 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             return self.typed_call(
                 self.build_collection_shim,
                 crate::shim::BuildCollectionData { collection_type },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if matches!(
+            self.ops.get(id).map(|op| &op.kind),
+            Some(ShimOp::Kernel(fsl_plan::KernelOp::Index))
+        ) {
+            return self.typed_call(self.index_shim, (), operands, location, sites, a, b);
+        }
+        if matches!(
+            self.ops.get(id).map(|op| &op.kind),
+            Some(ShimOp::Kernel(fsl_plan::KernelOp::DropFirst))
+        ) {
+            return self.typed_call(self.drop_first_shim, (), operands, location, sites, a, b);
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::RemoveOne {
+                    item_boolean,
+                    item_integer,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.remove_one_shim,
+                crate::shim::RemoveOneData {
+                    item_boolean: *item_boolean,
+                    item_integer: *item_integer,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::Flatten { result_type }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.flatten_shim,
+                crate::shim::FlattenData { result_type },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::ConvertCollection { target }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.convert_collection_shim,
+                crate::shim::ConvertCollectionData { target },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::ConvertDecimal { target }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.convert_decimal_shim,
+                crate::shim::ConvertDecimalData { target },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::ConvertText { target }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.convert_text_shim,
+                crate::shim::ConvertTextData { target },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::ConvertScalar {
+                    operand,
+                    source_type,
+                    target_type,
+                    source_boolean,
+                    source_integer,
+                    integer_result,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.convert_scalar_shim,
+                crate::shim::ConvertScalarData {
+                    operand,
+                    source_type,
+                    target_type,
+                    source_boolean: *source_boolean,
+                    source_integer: *source_integer,
+                    integer_result: *integer_result,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::Reaches(edge)),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.reaches_shim,
+                crate::shim::ReachesData { edge },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::Coerce(target)),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.coerce_shim,
+                crate::shim::CoerceData { target },
                 operands,
                 location,
                 sites,
