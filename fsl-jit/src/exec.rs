@@ -2220,7 +2220,7 @@ mod exit_tests {
                 assert_eq!(status, Err(EntryRefusal::Status));
                 assert!(matches!(
                     frame.halt.as_ref(),
-                    Some(Halt::Fault("jit-live-occurrences-do-not-underflow"))
+                    Some(Halt::Fault("executor-live-occurrences-do-not-underflow"))
                 ));
             } else {
                 assert_eq!(status, Ok(Status::Stopped));

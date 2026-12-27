@@ -35,6 +35,10 @@ relationships:
     type: relates_to
   - target: ix://agent-ix/filament-specification/FR-090
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-839
+    type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-488
+    type: depends_on
   - target: ix://agent-ix/filament-specification/FR-161
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-181
@@ -268,45 +272,60 @@ whether the source default or the request's selection.
 | EN-1 | **Explicit-state product.** The product of the subject's state graph with the property automaton, explored breadth-first by EN-1's own graph exploration in `fsl-analyze`, in FR-101's canonical successor order and with FR-101's state keys. The product is itself a `TransitionSystem`: its state is (model state, automaton state), its key is (model state key, automaton state index). The engine retains every product edge it explores. Initial states are generated and admitted in order under `max_states`. Admission stops at the first distinct key over the limit. A construction refusal seen before then retains its type and location. Later states are never constructed (FR-126-AC-26). A second phase decomposes the retained graph into strongly connected components and finds a fair accepting cycle (§4). A safety form (TP-1, TP-2, TP-3, the deadlock-freedom item) needs only the first phase: reaching the monitor's rejecting state is a violation (SM-6). At a terminal model state a TP-2 monitor is closed by the profile's closed-boundary rule: it reads the remaining positions of its horizon with every atomic predicate false and every constant unchanged (FSpec FR-091), and the item is violated when that closure reaches the rejecting state. Under infinite-trace a terminal model state continues along its stutter edge (SM-4). | FSL layer A, crate `fsl-analyze`, module `model_check` (LA-1) | TP-1 to TP-4. V-1, V-4, V-5 (with `max_depth`), V-6, V-7 |
 | EN-2 | **SMT unrolling.** The transition relation encoded over `k` steps, for bounded violations and for lasso-shaped violations with a loop back-edge inside `k`; fairness constraints are constraints on the loop segment. | the SMT backend in the contract IR lane, reached by negotiation | TP-1 to TP-4 refutation (V-4); V-2 for TP-2 `on origin` at `k >= h`; V-5 otherwise |
 | EN-3 | **`k`-induction.** Base case: no violation in the first `k` steps. Step case: `k` consecutive states that satisfy the property, with pairwise distinct states, have no violating successor. | the same SMT backend | TP-1, TP-3 and TP-2 `on each`, through the safety monitor product. V-3, V-6 `InductionNotClosed` |
-| EN-8 | **Kani bounded model checking.** The transition relation and the property monitor lowered to a Kani harness unrolled to `k` steps: for TP-1, TP-2 and TP-3 a harness asserting that no path of at most `k` steps from an initial state reaches the monitor's rejecting state (a TP-2 `on origin` monitor closed at a terminal state by the profile's closed-boundary rule, as EN-1 closes it); for TP-4 a lasso harness with a loop back-edge inside `k`, each weak or strong fairness constraint encoded as a condition on the loop segment as EN-2 encodes it (ADR-019 BE-6). The monitor construction is the `fsl-eval::automaton` property-automaton translation in SM-6; it is not a second translation from `tl-mltl`. The layer-5 `TemporalTrace` evaluator remains the semantic authority under SM-1, and replay checks every Kani counterexample through it. A failed assertion yields a concrete path, read back from the harness's selector values into the same `TemporalCounterexample` EN-1 and EN-2 produce (CX-4). | Codegen Layer E's Kani lowering, reached by negotiation through contract IR at S5 and E7, as for function contracts | TP-1 to TP-4 refutation only: a counterexample settles V-4 `Refuted` once CX-3 replay reproduces it, and a run that finds none settles V-5 `Inconclusive(BoundReached{depth: k})`, for TP-2 `on origin` at `k >= h` too. EN-8 never settles `proved`: a Kani success over a temporal harness is a statement about Kani's unwinding, which no core checker can recheck (PC-1), so it maps to V-5 and never to `Proved{basis: Checks{..}}`, which stays the function-contract route. A Kani stop maps to V-7, a replay disagreement to V-6 `ReplayParity` (SM-7) |
+| EN-8 | **Kani bounded model checking.** One FR-839 transition product searches checked prefixes through `k`. It uses the profile's closing rule at established terminal states. A liveness violation requires ADR-019 BE-6's checked lasso. SM-6 supplies the monitor. Code confirmation follows the shared replay rule below. | The selected Codegen Kani provider on the existing negotiation and replay path | TP-1 to TP-4 refutation only. Reproduced violation gives V-4 `Refuted`. Completion without a decisive violation gives V-5 `Inconclusive(BoundReached{depth: k})`, including TP-2 `on origin` at `k >= h`. Stops give V-7 and replay disagreement gives V-6 `ReplayParity` (SM-7). |
 
-**One code-bound bounded transition product (IR-1771).** Layer E's Kani
-lowering for every code-bound multi-step rule uses one product over the same
-prepared members and B-layer shape meanings: the product carries the admitted
-concrete execution state, the symbolic choice of the next permitted operation
-instance and arguments, and the checked goal or monitor state; each transition
-applies the bound production function and advances the observed state, for at
-most one request-level bound `k`. Preparation, all product steps and replay
-consume one per-proof budget, capped at 300 seconds and 16,000,000,000 bytes
-and reduced by the caller or remaining parent budget; no product coordinate or
-replay starts a fresh budget. A rule meaning supplies its checked goal,
-monitor, tuple coordinates or fairness condition to this product; it does not
-select a per-rule transition generator or replay route. For Layer E temporal
-claims, the profile mapping is TP-1 event-position false-extension, TP-2
-fixed-sample, TP-3 timestamped-event and TP-4 infinite-trace. This is the
-admitted code profile mapping and does not change the model-subject table
-above. These profiles retain their own position and clock semantics; TP-4 adds
-the lasso and fairness condition. SG-1 through SG-3 observe their FSL-defined state
-predicates and paths. ADR-023 XC-2's finite two-run step relation carries its
-independent execution coordinates as a one-call-per-execution
-operation-contract obligation; it is not a temporal sequence and keeps its
-existing C-09 positive `Checks` semantics. KG-1 through KG-3 retain their
-FR-252 `TimingObligation` meanings; a multi-event KG check
-uses this product, while a finite one-step obligation remains the existing
-operation-contract claim. This is the Codegen code path, not a replacement for
-FSL's model engine: FSL retains `TemporalTrace` as temporal semantic
-authority, `fsl-eval::automaton` as the property-monitor construction source,
-and FSL ownership of model graph and fairness meanings through `fsl-eval`,
-`fsl-analyze` and `fsl-replay` (SM-1, ADR-019, ADR-022, ADR-023 and ADR-026).
-A completed multi-step Kani product has only `Falsified` or `BoundReached` at
-this boundary, never `Proved`; finite one-step and one-call-per-execution
-operation-contract obligations keep their existing C-09 result semantics,
-including a positive `Checks` proof (FSpec FR-838-AC-11). A failed product
-property is only a candidate until its existing form-specific replay reproduces it.
-`BoundReached` settles inconclusive at the existing bound, a tool stop retains
-its typed resource or cancellation cause, and replay disagreement remains
-`ReplayParity`. These product results do not become model `proved`, witness or
-exhaustive-closure verdicts.
+**One code-bound bounded transition product.** FSpec ADR-005 §7 and FR-839
+use the original prepared members and shared shape meanings. Start from every
+authorized initial state and check every prefix, including the initial point.
+Each lane chooses operation, receiver, arguments, schedule and outcome
+independently. Check each demanded guard before excluding an ineligible
+choice. Execute the bound production operation once per lane and advance the
+state, image, history, environment, event cursor and monitor from the observed
+tuple. Retain the observed transition, edge identity and closure evidence for
+replay. Check terminal status over all alternatives, including at `k`, and
+retain a prefix violation before discarding a suffix that cannot extend.
+An open frontier at `k` alone establishes no terminal state.
+
+The caller supplies one positive finite `k`; a missing required bound
+settles `requires-bound`. Preparation, all lanes and steps, and replay share
+the proof budget of 300 seconds and 16,000,000,000 bytes, reduced by the caller
+or remaining parent allowance. Each checked rule supplies its own goal or
+monitor to this product. SM-6's `fsl-eval::automaton` supplies temporal
+monitors and SM-1's `TemporalTrace` remains the semantic authority.
+
+CX-3/4 describe model replay and its evidence. For a code claim the shared
+typed confirmation in FSpec FR-839-AC-4 and FR-197/841 reconstructs the
+candidate from the original proof artifact, using the retained, resolved Rust
+source snapshot. Replay executes the owed production calls and checks the
+same rule and failing position on the resulting Runtime trace. Only a
+reproduced violation of the original item can refute it. A model-subject
+witness cannot authenticate a code claim.
+
+Record the §2 property class, TP-1 reachable invariant, TP-2 bounded MLTL,
+TP-3 LTL safety or TP-4 liveness, independently of the FR-839 observation
+profile, event-position false-extension, fixed-sample, timestamped-event or
+infinite-trace. Check the pairing against the admitted semantics. The selected
+profile governs clocks, intervals, activation, and closure. Keep pending,
+undefined and unavailable observations distinct. The model-subject table
+and the existing model engines retain their meanings.
+
+Temporal, fairness and graph searches settle only a replayed `Falsified`
+or `BoundReached` on completed Kani search. An open monitor, loop or frontier
+at `k` gives `BoundReached` in the absence of a decisive violation.
+Admission refusal, unavailable tool, resource or cancellation stop and
+replay disagreement keep their existing typed results. An exact finite
+one-transition-per-execution operation-contract, including ADR-023 XC-2,
+retains its identity, scope, evidence and positive `Checks` result when
+exhaustively discharged, even when represented at `k = 1` (FSpec FR-838-AC-11).
+FR-252 fixed finite timing agreement retains its stated extent. FR-488
+transfers a separately proved model theorem only from its required receipts;
+EN-8 supplies no model theorem, universal code guarantee or transfer verdict.
+
+**Qualification (Planned, IR-1462).** Check a replayed prefix violation, an
+exact one-step positive control and admitted property/profile pairings.
+Mutate an alternative at the bound, an observation and a profile pairing.
+An omitted alternative cannot establish closure, changed evidence must fail
+replay, and an invalid pairing must refuse before search.
 
 **Acceptance-cycle detection is SCC-based.** EN-1 uses one algorithm:
 decompose the retained product graph into SCCs, then test each non-trivial

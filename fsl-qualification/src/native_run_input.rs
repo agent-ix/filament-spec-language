@@ -27,6 +27,7 @@ pub fn admits_subset(document: &Value) -> bool {
                 name.as_str(),
                 "models"
                     | "program"
+                    | "package"
                     | "limits"
                     | "call"
                     | "clause"

@@ -1145,18 +1145,36 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
 }
 
 /// `replay_with_limits` reads the request, replays it, and applies the caller's
-/// stage settings: the in-process result is reproduced, `replay.input_bytes`
-/// bounds the reader, and stage limits reach recompilation and emission.
+/// settings. The path reproduces the in-process result, `replay.input_bytes`
+/// bounds both the raw package member and the aggregate replay input, and
+/// stage limits reach recompilation and emission.
 #[test]
 #[trace("TC-721", "FR-121-AC-12", "FR-255-AC-24", "FR-255-AC-81")]
 fn replay_with_limits_applies_the_callers_settings() {
-    use fsl_command::command::{CommandLimits, RunLimits};
+    use filament_semantic_value::catalog::Category;
+    use fsl_command::command::{CommandLimits, RunCause, RunLimits};
     use fsl_foundation::Setting;
+    use fsl_replay::{OutcomeStage, ReplayRefusal, ReplayRequestRefusal};
+    use serde_json::value::RawValue;
+
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let path = fixture.request_file(
         &fixture.package,
         fsl_replay_base::limits::default_value_limits(),
     );
+    let request_bytes = std::fs::read(&path).unwrap();
+    let envelope: BTreeMap<String, &RawValue> = serde_json::from_slice(&request_bytes).unwrap();
+    let members: BTreeMap<String, &RawValue> =
+        serde_json::from_str(envelope["request"].get()).unwrap();
+    let compact_package = serde_json::to_vec(&fixture.package).unwrap();
+    let raw_package = members["package"].get().as_bytes();
+    assert_eq!(raw_package, compact_package.as_slice());
+    let package_bytes = u64::try_from(compact_package.len()).unwrap();
+    assert_eq!(package_bytes, 4140);
+    let package = ReplayPackage::read(raw_package, package_bytes)
+        .expect("the package reader admits the raw member at its exact size");
+    assert_eq!(package.bytes(), raw_package);
+
     let settled = fsl_command::command::replay_with_limits(
         &path,
         RunLimits::default(),
@@ -1176,9 +1194,45 @@ fn replay_with_limits_applies_the_callers_settings() {
             .expect("the in-process replay result serializes"),
     )
     .unwrap();
+    assert_eq!(settled.exit_code, 0);
     assert_eq!(settled.value.as_value(), &json!({"results": [expected]}));
 
     let mut reader = CommandLimits::replay();
+    reader.set(Setting::ReplayInputBytes, package_bytes).unwrap();
+    let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &reader)
+        .expect_err("package admission succeeds, but the aggregate replay input exceeds the bound");
+    assert_eq!(error.category(), Category::Incomplete);
+    let RunCause::Replay(failure) = &error.cause else {
+        panic!(
+            "expected a replay failure after package admission, got {}",
+            error.cause
+        );
+    };
+    assert_eq!(failure.outcome.last_stage(), Some(OutcomeStage::S8));
+    let ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(exceeded)) = &failure.refusal
+    else {
+        panic!(
+            "expected a replay input byte limit, got {:?}",
+            failure.refusal
+        );
+    };
+    assert_eq!(exceeded.bound, package_bytes);
+    assert!(exceeded.actual > u128::from(exceeded.bound), "{exceeded}");
+
+    let one_under = package_bytes - 1;
+    reader.set(Setting::ReplayInputBytes, one_under).unwrap();
+    let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &reader)
+        .expect_err("one byte below the measured package size refuses the request");
+    assert_eq!(error.category(), Category::Refusal);
+    let RunCause::ReplayRequest(defect) = &error.cause else {
+        panic!("expected a replay request defect, got {}", error.cause);
+    };
+    assert_eq!(defect.pointer(), "/package");
+    assert_eq!(
+        defect.message(),
+        format!("input bytes limit exceeded: required {package_bytes}, bound {one_under}")
+    );
+
     reader.set(Setting::ReplayInputBytes, 1).unwrap();
     let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &reader)
         .expect_err("a one-byte reader bound refuses the request");

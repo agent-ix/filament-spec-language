@@ -194,6 +194,14 @@ dev = [
 build = []
 
 [[packages]]
+name = "fsl-proof-ir"
+layer = "proof-ir"
+core = true
+normal = ["filament-contract-model", "filament-exact"]
+dev = ["filament-verification-contracts"]
+build = ["filament-verification-contracts"]
+
+[[packages]]
 name = "fsl-foundation"
 layer = "F"
 core = true

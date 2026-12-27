@@ -30,7 +30,7 @@ rayon = "1.12.0"
 
 [features]
 # The FR-568 test hooks of `PreparedJit`; no shipped build has them.
-test-support = []
+test-support = ["fsl-plan/test-support"]
 
 [dev-dependencies]
 fsl-gpu = { path = "../fsl-gpu" }
