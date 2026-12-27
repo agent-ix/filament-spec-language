@@ -17,7 +17,8 @@ use filament_checked::node::{
 };
 use filament_checked::CheckedNode;
 use filament_exact::{
-    Bounds, Integer, IntegerInterval, OrderingOperator, Stop, StorageBudget, Value, ValueType,
+    ArithmeticOperator, Bounds, DecimalType, Integer, IntegerInterval, OrderingOperator,
+    RoundingMode, Stop, StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -30,6 +31,7 @@ use std::marker::PhantomData;
 use std::ops::Not;
 
 use crate::simulation::model::SymbolicSubject;
+use crate::smt::exact_tuple::{ExactDomain, ExactTuple};
 use crate::smt::layout::{FieldSort, StateLayout, StateRef};
 use crate::smt::refusal::ExpressionLocus;
 use crate::smt::script::{Comparison, Term};
@@ -44,6 +46,8 @@ pub(crate) enum Sym {
     Bool(Term),
     /// An integer or enumeration-rank term.
     Int(Term),
+    /// A real term retaining its checked exact numeric family.
+    Exact(ExactKind, Term),
     /// An option: its presence and, where present, its payload.
     Option {
         /// Whether a payload is present.
@@ -53,6 +57,14 @@ pub(crate) enum Sym {
     },
     /// A universe object, by its index in the layout.
     Object(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExactKind {
+    /// A reduced numerator and positive denominator.
+    Rational,
+    /// A coefficient and a decimal scale.
+    Decimal,
 }
 
 impl Sym {
@@ -93,6 +105,9 @@ impl Sym {
                 }
                 Self::Bool(term) => break Self::Bool(term.checked_copy(bounds, storage)?),
                 Self::Int(term) => break Self::Int(term.checked_copy(bounds, storage)?),
+                Self::Exact(kind, term) => {
+                    break Self::Exact(*kind, term.checked_copy(bounds, storage)?)
+                }
                 Self::Object(index) => break Self::Object(*index),
             }
         };
@@ -119,6 +134,9 @@ impl fmt::Debug for Sym {
             ),
             Self::Bool(term) => DebugNode::tuple("Bool", [DebugField::Value(term)]),
             Self::Int(term) => DebugNode::tuple("Int", [DebugField::Value(term)]),
+            Self::Exact(kind, term) => {
+                DebugNode::tuple("Exact", [DebugField::Value(kind), DebugField::Value(term)])
+            }
             Self::Object(index) => DebugNode::tuple("Object", [DebugField::Value(index)]),
         })
     }
@@ -210,15 +228,20 @@ impl Components<'_, '_> {
 /// Reads checked expressions of one clause or atom over one set of views.
 pub(super) struct Reader<'r, 'a> {
     components: Option<Components<'r, 'a>>,
-    layout: &'r StateLayout,
-    subject: &'r SymbolicSubject<'a>,
+    state: Option<ModelReads<'r, 'a>>,
+    exact: Option<&'r mut ExactTuple>,
     clause: &'r str,
     default: Observation,
     reads: Vec<(&'r Location, Observation)>,
-    views: &'r Views,
     slots: Vec<Option<Sym>>,
     bounds: &'r Bounds,
     storage: &'r StorageBudget,
+}
+
+struct ModelReads<'r, 'a> {
+    layout: &'r StateLayout,
+    subject: &'r SymbolicSubject<'a>,
+    views: &'r Views,
 }
 
 impl<'r, 'a> Reader<'r, 'a> {
@@ -241,12 +264,34 @@ impl<'r, 'a> Reader<'r, 'a> {
     ) -> Self {
         Self {
             components: None,
-            layout,
-            subject,
+            state: Some(ModelReads {
+                layout,
+                subject,
+                views,
+            }),
+            exact: None,
             clause,
             default,
             reads,
-            views,
+            slots,
+            bounds,
+            storage,
+        }
+    }
+
+    pub(super) fn exact_tuple(
+        clause: &'r str,
+        slots: Vec<Option<Sym>>,
+        exact: &'r mut ExactTuple,
+        (bounds, storage): (&'r Bounds, &'r StorageBudget),
+    ) -> Self {
+        Self {
+            components: None,
+            state: None,
+            exact: Some(exact),
+            clause,
+            default: Observation::Current,
+            reads: Vec::new(),
             slots,
             bounds,
             storage,
@@ -327,6 +372,60 @@ impl<'r, 'a> Reader<'r, 'a> {
         .into()
     }
 
+    fn exact_decimal_target(
+        &self,
+        node: CheckedNode<'_>,
+        target: &DecimalType,
+    ) -> Result<(), SmtEncodingRefusal> {
+        if target.rounding() == RoundingMode::Exact {
+            Ok(())
+        } else {
+            Err(self.refuse(node, "decimal arithmetic with non-exact rounding"))
+        }
+    }
+
+    fn exact_result(
+        &mut self,
+        domain: ExactDomain<'_>,
+        term: Term,
+        defined: Term,
+    ) -> Result<Encoded, SmtEncodingRefusal> {
+        let exact = self.exact.as_deref_mut().ok_or_else(|| {
+            SmtEncodingRefusal::fault("the exact result belongs to the exact tuple reader")
+        })?;
+        let (value, in_domain) = exact.bind_result(domain, &term, self.bounds, self.storage)?;
+        Ok(Encoded {
+            sym: Sym::Exact(domain.kind(), value),
+            defined: Term::all([defined, in_domain]),
+        })
+    }
+
+    fn exact_binary(
+        &mut self,
+        operator: ArithmeticOperator,
+        domain: ExactDomain<'_>,
+        (left, left_defined): (Term, Term),
+        (right, right_defined): (Term, Term),
+    ) -> Result<Encoded, SmtEncodingRefusal> {
+        let mut nonzero = Term::truth(true);
+        let value = match operator {
+            ArithmeticOperator::Add => left.plus(right),
+            ArithmeticOperator::Subtract => left.minus(right),
+            ArithmeticOperator::Multiply => Term::Product(Box::new(left), Box::new(right)),
+            ArithmeticOperator::Divide => {
+                let zero = || Term::Real(Integer::zero());
+                nonzero = !self.copy(&right)?.equal(zero());
+                self.copy(&nonzero)?
+                    .select(Term::Quotient(Box::new(left), Box::new(right)), zero())
+            }
+        };
+        self.exact_result(
+            domain,
+            value,
+            Term::all([left_defined, right_defined, nonzero]),
+        )
+    }
+
     fn observation_of(&self, location: &Location) -> Observation {
         self.reads
             .iter()
@@ -355,6 +454,13 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 
     fn literal(&self, node: CheckedNode<'_>, value: &Value) -> Result<Encoded, SmtEncodingRefusal> {
+        if self.exact.is_some() {
+            return ExactTuple::value(value, self.bounds, self.storage)?
+                .map(Encoded::total)
+                .ok_or_else(|| {
+                    self.refuse(node, "literal outside the exact numeric tuple fragment")
+                });
+        }
         let sym = match value {
             Value::Boolean(value) => Sym::Bool(Term::literal(*value)),
             Value::Integer(value) => Sym::Int(Term::Int(self.copy_integer(value)?)),
@@ -365,7 +471,12 @@ impl<'r, 'a> Reader<'r, 'a> {
                 // object at one index.
                 let subjects: Vec<&SymbolicSubject<'_>> = match &self.components {
                     Some(components) => components.layouts.iter().map(|(_, s)| *s).collect(),
-                    None => vec![self.subject],
+                    None => vec![
+                        self.state
+                            .as_ref()
+                            .ok_or_else(|| self.refuse(node, "reference outside the state reader"))?
+                            .subject,
+                    ],
                 };
                 let mut found: Option<usize> = None;
                 for subject in subjects {
@@ -420,7 +531,13 @@ impl<'r, 'a> Reader<'r, 'a> {
                     .ok_or_else(|| SmtEncodingRefusal::fault("a component has a state"))?;
                 (*layout, state)
             }
-            None => (self.layout, self.views.state(observation)),
+            None => {
+                let source = self
+                    .state
+                    .as_ref()
+                    .ok_or_else(|| self.refuse(node, "state read outside the model reader"))?;
+                (source.layout, source.views.state(observation))
+            }
         };
         let layout = layout_of
             .objects()
@@ -459,6 +576,7 @@ enum Wanted {
     Any,
     Int,
     Bool,
+    Exact(ExactKind),
 }
 
 /// An expression node whose operands are being read.
@@ -499,10 +617,13 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 return reader.literal(node, value).map(Entered::Done)
             }
             NodeKind::Local(slot) => {
+                if reader.exact.is_some() && matches!(node.value_type(), ValueType::Reference(_)) {
+                    return Err(reader.refuse(node, "reference binder in an exact numeric tuple"));
+                }
                 return reader
                     .slot(*slot)?
                     .map(|sym| Entered::Done(Encoded::total(sym)))
-                    .ok_or_else(|| reader.refuse(node, "binding with no value"))
+                    .ok_or_else(|| reader.refuse(node, "binding with no value"));
             }
             NodeKind::Let { value, body, .. } => [
                 Some((*value, Wanted::Any)),
@@ -521,26 +642,69 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
             NodeKind::Coerce(operand, _) | NodeKind::Negate(operand) => {
                 [Some((*operand, Wanted::Int)), None, None]
             }
-            NodeKind::Arithmetic(_, left, right)
-            | NodeKind::IntegerDivision {
-                operator: IntegerDivisionOperator::Mod,
-                left,
-                right,
-                ..
-            } => [
+            NodeKind::Arithmetic(_, left, right) => [
                 Some((*left, Wanted::Int)),
                 Some((*right, Wanted::Int)),
                 None,
             ],
-            NodeKind::Order(_, kind, left, right) => {
-                if !matches!(kind, OrderedKind::Integers | OrderedKind::Enums) {
-                    return Err(reader.refuse(node, "ordering of non-integers"));
-                }
+            NodeKind::IntegerDivision {
+                operator: IntegerDivisionOperator::Mod,
+                left,
+                right,
+                ..
+            } if reader.exact.is_none() => [
+                Some((*left, Wanted::Int)),
+                Some((*right, Wanted::Int)),
+                None,
+            ],
+            NodeKind::Divide { left, right, .. } if reader.exact.is_some() => [
+                Some((*left, Wanted::Int)),
+                Some((*right, Wanted::Int)),
+                None,
+            ],
+            NodeKind::Rational { left, right, .. } if reader.exact.is_some() => [
+                Some((*left, Wanted::Exact(ExactKind::Rational))),
+                Some((*right, Wanted::Exact(ExactKind::Rational))),
+                None,
+            ],
+            NodeKind::RationalNegate(operand, _) if reader.exact.is_some() => [
+                Some((*operand, Wanted::Exact(ExactKind::Rational))),
+                None,
+                None,
+            ],
+            NodeKind::Decimal {
+                left,
+                right,
+                target,
+                ..
+            } if reader.exact.is_some() => {
+                reader.exact_decimal_target(node, target)?;
                 [
-                    Some((*left, Wanted::Int)),
-                    Some((*right, Wanted::Int)),
+                    Some((*left, Wanted::Exact(ExactKind::Decimal))),
+                    Some((*right, Wanted::Exact(ExactKind::Decimal))),
                     None,
                 ]
+            }
+            NodeKind::DecimalNegate(operand, target) if reader.exact.is_some() => {
+                reader.exact_decimal_target(node, target)?;
+                [
+                    Some((*operand, Wanted::Exact(ExactKind::Decimal))),
+                    None,
+                    None,
+                ]
+            }
+            NodeKind::Order(_, kind, left, right) => {
+                let wanted = match kind {
+                    OrderedKind::Integers | OrderedKind::Enums => Wanted::Int,
+                    OrderedKind::Rationals if reader.exact.is_some() => {
+                        Wanted::Exact(ExactKind::Rational)
+                    }
+                    OrderedKind::Decimals if reader.exact.is_some() => {
+                        Wanted::Exact(ExactKind::Decimal)
+                    }
+                    _ => return Err(reader.refuse(node, "ordering of non-integers")),
+                };
+                [Some((*left, wanted)), Some((*right, wanted)), None]
             }
             NodeKind::Equality(_, _, left, right) => [
                 Some((*left, Wanted::Any)),
@@ -565,10 +729,17 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 None,
             ],
             NodeKind::Not(operand) => [Some((*operand, Wanted::Bool)), None, None],
-            NodeKind::Present(operand) | NodeKind::Value(operand) | NodeKind::Pre(operand) => {
+            NodeKind::Present(operand) | NodeKind::Value(operand) | NodeKind::Pre(operand)
+                if reader.exact.is_none() =>
+            {
                 [Some((*operand, Wanted::Any)), None, None]
             }
-            NodeKind::Attribute { reference, .. } => [Some((*reference, Wanted::Any)), None, None],
+            NodeKind::Attribute { reference, .. } if reader.exact.is_none() => {
+                [Some((*reference, Wanted::Any)), None, None]
+            }
+            NodeKind::Attribute { .. } => {
+                return Err(reader.refuse(node, "model-state read in an exact numeric tuple"))
+            }
             other => return Err(reader.refuse(node, form_name(other))),
         };
         kids.extend(operands.iter().flatten().map(|(id, _)| node.at(*id)));
@@ -593,6 +764,13 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
         };
         match (wanted, &operand.sym) {
             (Wanted::Any, _) | (Wanted::Int, Sym::Int(_)) | (Wanted::Bool, Sym::Bool(_)) => {}
+            (Wanted::Exact(expected), Sym::Exact(actual, _)) if expected == *actual => {}
+            (Wanted::Exact(_), _) => {
+                return Err(self.reader.refuse(
+                    open.node.at(id),
+                    "operand outside the checked exact numerical family",
+                ))
+            }
             (Wanted::Int, _) => {
                 return Err(self.reader.refuse(open.node.at(id), "non-integer operand"))
             }
@@ -657,6 +835,11 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                     (Sym::Int(left), Sym::Int(right)) => {
                         Sym::Int(test.select(left.take(), right.take()))
                     }
+                    (Sym::Exact(left_kind, left), Sym::Exact(right_kind, right))
+                        if left_kind == right_kind =>
+                    {
+                        Sym::Exact(*left_kind, test.select(left.take(), right.take()))
+                    }
                     _ => return Err(reader.refuse(node, "conditional of options or objects")),
                 };
                 Ok(Encoded { sym, defined })
@@ -695,6 +878,9 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 let term = match operator {
                     Arithmetic::Add => left.plus(right),
                     Arithmetic::Subtract => left.minus(right),
+                    Arithmetic::Multiply if reader.exact.is_some() => {
+                        Term::Product(Box::new(left), Box::new(right))
+                    }
                     Arithmetic::Multiply => left
                         .times(right)
                         .ok_or_else(|| reader.refuse(node, "nonlinear multiplication"))?,
@@ -710,6 +896,36 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                     sym: Sym::Int(term.negated()),
                     defined,
                 })
+            }
+            NodeKind::Divide { domain, .. } => reader.exact_binary(
+                ArithmeticOperator::Divide,
+                ExactDomain::Rational(domain),
+                sorted(next()?)?,
+                sorted(next()?)?,
+            ),
+            NodeKind::Rational {
+                operator, domain, ..
+            } => reader.exact_binary(
+                *operator,
+                ExactDomain::Rational(domain),
+                sorted(next()?)?,
+                sorted(next()?)?,
+            ),
+            NodeKind::Decimal {
+                operator, target, ..
+            } => reader.exact_binary(
+                *operator,
+                ExactDomain::Decimal(target),
+                sorted(next()?)?,
+                sorted(next()?)?,
+            ),
+            NodeKind::RationalNegate(_, domain) => {
+                let (value, defined) = sorted(next()?)?;
+                reader.exact_result(ExactDomain::Rational(domain), value.negated(), defined)
+            }
+            NodeKind::DecimalNegate(_, target) => {
+                let (value, defined) = sorted(next()?)?;
+                reader.exact_result(ExactDomain::Decimal(target), value.negated(), defined)
             }
             NodeKind::IntegerDivision { .. } => {
                 let (dividend, dividend_defined) = sorted(next()?)?;
@@ -748,6 +964,11 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 let mut right = next()?;
                 let same = match (&mut left.sym, &mut right.sym) {
                     (Sym::Bool(left), Sym::Bool(right)) | (Sym::Int(left), Sym::Int(right)) => {
+                        left.take().equal(right.take())
+                    }
+                    (Sym::Exact(left_kind, left), Sym::Exact(right_kind, right))
+                        if left_kind == right_kind =>
+                    {
                         left.take().equal(right.take())
                     }
                     (Sym::Object(left), Sym::Object(right)) => Term::literal(left == right),
@@ -819,7 +1040,9 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
 /// definedness.
 fn sorted(mut encoded: Encoded) -> Result<(Term, Term), SmtEncodingRefusal> {
     match &mut encoded.sym {
-        Sym::Bool(term) | Sym::Int(term) => Ok((term.take(), encoded.defined)),
+        Sym::Bool(term) | Sym::Int(term) | Sym::Exact(_, term) => {
+            Ok((term.take(), encoded.defined))
+        }
         Sym::Option { .. } | Sym::Object(_) => Err(SmtEncodingRefusal::fault(
             "an operand's sort is checked when it is read",
         )),
@@ -1609,6 +1832,7 @@ mod tests {
         enum Derived {
             Bool(Term),
             Int(Term),
+            Exact(super::ExactKind, Term),
             Option { present: Term, value: Box<Derived> },
             Object(usize),
         }
@@ -1618,6 +1842,7 @@ mod tests {
             match sym {
                 Sym::Bool(term) => Derived::Bool(copy(term)),
                 Sym::Int(term) => Derived::Int(copy(term)),
+                Sym::Exact(kind, term) => Derived::Exact(*kind, copy(term)),
                 Sym::Option { present, value } => Derived::Option {
                     present: copy(present),
                     value: Box::new(derived(value)),
@@ -1630,6 +1855,7 @@ mod tests {
             options(3),
             Sym::Object(255),
             Sym::Bool(Term::int(300)),
+            Sym::Exact(super::ExactKind::Decimal, Term::Real(Integer::one())),
         ] {
             let mirror = derived(&sym);
             assert_eq!(format!("{sym:?}"), format!("{mirror:?}"));

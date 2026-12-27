@@ -126,6 +126,10 @@ impl Fold for Normalizing<'_> {
         let rewrite = match &mut term {
             Term::Cond(value) => return Ok(Entered::Done(Term::Bool(*value))),
             Term::Bool(_) | Term::Int(_) | Term::Const(_) => return Ok(Entered::Done(term)),
+            // Exact tuple terms do not take part in the QF_LIA normal form.
+            Term::Real(_) | Term::Product(..) | Term::Quotient(..) => {
+                return Ok(Entered::Done(term));
+            }
             Term::Not(_) => Rewrite::Not,
             Term::And(_) => Rewrite::And,
             Term::Or(_) => Rewrite::Or,

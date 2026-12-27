@@ -67,7 +67,7 @@ impl Comparison {
     }
 }
 
-/// A linear term of `QF_LIA`.
+/// A term of the canonical SMT encoding.
 ///
 /// A term nests as deep as the expression it encodes, so its `Drop`,
 /// `Clone`, `PartialEq` and `Debug` and its printing walk it on a heap stack
@@ -83,6 +83,8 @@ pub enum Term {
     Cond(bool),
     /// An integer literal.
     Int(Integer),
+    /// A real literal with an integral value, for the exact tuple encoding.
+    Real(Integer),
     /// A declared constant, by its printed symbol.
     Const(String),
     /// `(not t)`.
@@ -105,6 +107,10 @@ pub enum Term {
     Negate(Box<Term>),
     /// `(* n t)` for a literal `n`.
     Scale(Integer, Box<Term>),
+    /// A product of real terms in the exact tuple encoding.
+    Product(Box<Term>, Box<Term>),
+    /// An exact quotient of real terms in the exact tuple encoding.
+    Quotient(Box<Term>, Box<Term>),
     /// `(mod t n)` for a literal `n` other than zero.
     Modulo(Box<Term>, Integer),
     /// `(ite c t e)`.
@@ -309,7 +315,8 @@ impl Term {
                 Self::Bool(value) | Self::Cond(value) => {
                     out.push_str(if *value { "true" } else { "false" });
                 }
-                Self::Int(value) => print_integer(value, out, bounds, storage)?,
+                Self::Int(value) => print_number(value, "", out, bounds, storage)?,
+                Self::Real(value) => print_number(value, ".0", out, bounds, storage)?,
                 Self::Const(symbol) => out.push_str(symbol),
                 Self::Scale(factor, inner) => {
                     out.push_str("(* ");
@@ -354,9 +361,11 @@ impl Term {
             Self::Add(_) => "+",
             Self::Subtract(..) | Self::Negate(_) => "-",
             Self::Scale(..) => "*",
+            Self::Product(..) => "*",
+            Self::Quotient(..) => "/",
             Self::Modulo(..) => "mod",
             Self::If(..) => "ite",
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) => "",
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Real(_) | Self::Const(_) => "",
         }
     }
 
@@ -366,6 +375,7 @@ impl Term {
             Self::Bool(_) => "Bool",
             Self::Cond(_) => "Cond",
             Self::Int(_) => "Int",
+            Self::Real(_) => "Real",
             Self::Const(_) => "Const",
             Self::Not(_) => "Not",
             Self::And(_) => "And",
@@ -377,6 +387,8 @@ impl Term {
             Self::Subtract(..) => "Subtract",
             Self::Negate(_) => "Negate",
             Self::Scale(..) => "Scale",
+            Self::Product(..) => "Product",
+            Self::Quotient(..) => "Quotient",
             Self::Modulo(..) => "Modulo",
             Self::If(..) => "If",
         }
@@ -385,7 +397,9 @@ impl Term {
     /// The term's direct sub-terms, in order.
     pub(crate) fn operands(&self) -> impl Iterator<Item = &Self> {
         let (boxed, listed): ([Option<&Self>; 3], &[Self]) = match self {
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) => ([None; 3], &[]),
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Real(_) | Self::Const(_) => {
+                ([None; 3], &[])
+            }
             Self::Not(inner)
             | Self::Negate(inner)
             | Self::Scale(_, inner)
@@ -393,7 +407,9 @@ impl Term {
             Self::Implies(left, right)
             | Self::Equal(left, right)
             | Self::Compare(_, left, right)
-            | Self::Subtract(left, right) => {
+            | Self::Subtract(left, right)
+            | Self::Product(left, right)
+            | Self::Quotient(left, right) => {
                 ([Some(left.as_ref()), Some(right.as_ref()), None], &[])
             }
             Self::If(condition, then, otherwise) => (
@@ -418,7 +434,7 @@ impl Term {
     /// in their places.
     pub(crate) fn take_operands(&mut self, out: &mut impl Extend<Self>) {
         match self {
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) => {}
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Real(_) | Self::Const(_) => {}
             Self::Not(inner)
             | Self::Negate(inner)
             | Self::Scale(_, inner)
@@ -428,7 +444,9 @@ impl Term {
             Self::Implies(left, right)
             | Self::Equal(left, right)
             | Self::Compare(_, left, right)
-            | Self::Subtract(left, right) => out.extend([left.take(), right.take()]),
+            | Self::Subtract(left, right)
+            | Self::Product(left, right)
+            | Self::Quotient(left, right) => out.extend([left.take(), right.take()]),
             Self::If(condition, then, otherwise) => {
                 out.extend([condition.take(), then.take(), otherwise.take()]);
             }
@@ -443,7 +461,9 @@ impl Term {
             (Self::Bool(left), Self::Bool(right)) | (Self::Cond(left), Self::Cond(right)) => {
                 left == right
             }
-            (Self::Int(left), Self::Int(right)) => left == right,
+            (Self::Int(left), Self::Int(right)) | (Self::Real(left), Self::Real(right)) => {
+                left == right
+            }
             (Self::Const(left), Self::Const(right)) => left == right,
             (Self::Compare(left, ..), Self::Compare(right, ..)) => left == right,
             (Self::Scale(left, _), Self::Scale(right, _))
@@ -455,6 +475,8 @@ impl Term {
             | (Self::Implies(..), Self::Implies(..))
             | (Self::Equal(..), Self::Equal(..))
             | (Self::Subtract(..), Self::Subtract(..))
+            | (Self::Product(..), Self::Product(..))
+            | (Self::Quotient(..), Self::Quotient(..))
             | (Self::Negate(_), Self::Negate(_))
             | (Self::If(..), Self::If(..)) => true,
             _ => false,
@@ -474,6 +496,7 @@ impl Term {
             Self::Bool(value) => Self::Bool(*value),
             Self::Cond(value) => Self::Cond(*value),
             Self::Int(value) => Self::Int(value.checked_copy(bounds, storage)?),
+            Self::Real(value) => Self::Real(value.checked_copy(bounds, storage)?),
             Self::Const(symbol) => Self::Const(symbol.clone()),
             Self::Not(_) => Self::Not(Self::boxed(next)),
             Self::Negate(_) => Self::Negate(Self::boxed(next)),
@@ -487,6 +510,8 @@ impl Term {
             Self::Equal(..) => Self::Equal(Self::boxed(next), Self::boxed(next)),
             Self::Compare(op, ..) => Self::Compare(*op, Self::boxed(next), Self::boxed(next)),
             Self::Subtract(..) => Self::Subtract(Self::boxed(next), Self::boxed(next)),
+            Self::Product(..) => Self::Product(Self::boxed(next), Self::boxed(next)),
+            Self::Quotient(..) => Self::Quotient(Self::boxed(next), Self::boxed(next)),
             Self::If(..) => Self::If(Self::boxed(next), Self::boxed(next), Self::boxed(next)),
             Self::And(_) => Self::And(next.collect()),
             Self::Or(_) => Self::Or(next.collect()),
@@ -504,7 +529,7 @@ impl Term {
     const fn is_leaf(&self) -> bool {
         matches!(
             self,
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_)
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Real(_) | Self::Const(_)
         )
     }
 }
@@ -617,7 +642,9 @@ impl fmt::Debug for Term {
                 Term::Bool(value) | Term::Cond(value) => {
                     DebugNode::tuple(name, [DebugField::Value(value)])
                 }
-                Term::Int(value) => DebugNode::tuple(name, [DebugField::Value(value)]),
+                Term::Int(value) | Term::Real(value) => {
+                    DebugNode::tuple(name, [DebugField::Value(value)])
+                }
                 Term::Const(symbol) => DebugNode::tuple(name, [DebugField::Value(symbol)]),
                 Term::Not(inner) | Term::Negate(inner) => {
                     DebugNode::tuple(name, [DebugField::Node(&**inner)])
@@ -627,7 +654,9 @@ impl fmt::Debug for Term {
                 }
                 Term::Implies(left, right)
                 | Term::Equal(left, right)
-                | Term::Subtract(left, right) => DebugNode::tuple(
+                | Term::Subtract(left, right)
+                | Term::Product(left, right)
+                | Term::Quotient(left, right) => DebugNode::tuple(
                     name,
                     [DebugField::Node(&**left), DebugField::Node(&**right)],
                 ),
@@ -678,14 +707,28 @@ fn print_integer(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(), Stop> {
+    print_number(value, "", out, bounds, storage)
+}
+
+fn print_number(
+    value: &Integer,
+    suffix: &str,
+    out: &mut String,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), Stop> {
     let text = value.to_decimal_text(bounds, storage)?;
     match text.as_str().strip_prefix('-') {
         Some(magnitude) => {
             out.push_str("(- ");
             out.push_str(magnitude);
+            out.push_str(suffix);
             out.push(')');
         }
-        None => out.push_str(text.as_str()),
+        None => {
+            out.push_str(text.as_str());
+            out.push_str(suffix);
+        }
     }
     Ok(())
 }
@@ -779,6 +822,14 @@ impl Script {
     /// # Errors
     /// The stop of the reservation.
     pub fn with_max_bytes(max_bytes: u64, storage: &StorageBudget) -> Result<Self, Stop> {
+        Self::with_prelude("(set-logic QF_LIA)\n", max_bytes, storage)
+    }
+
+    pub(super) fn exact_tuple(max_bytes: u64, storage: &StorageBudget) -> Result<Self, Stop> {
+        Self::with_prelude("(set-logic QF_NRA)\n", max_bytes, storage)
+    }
+
+    fn with_prelude(prelude: &str, max_bytes: u64, storage: &StorageBudget) -> Result<Self, Stop> {
         let mut script = Self {
             text: String::new(),
             held: storage.reserve(0)?,
@@ -786,8 +837,33 @@ impl Script {
             max_bytes,
             exceeded: false,
         };
-        script.push(&["(set-logic QF_LIA)\n"])?;
+        script.push(&[prelude])?;
         Ok(script)
+    }
+
+    pub(super) fn copy_prelude(&self, storage: &StorageBudget) -> Result<Self, Stop> {
+        let mut script = Self::with_prelude(&self.text, self.max_bytes, storage)?;
+        script.declared = self.declared;
+        script.exceeded = self.exceeded;
+        Ok(script)
+    }
+
+    pub(super) fn define_tuple_binding(
+        &mut self,
+        name: &str,
+        real: bool,
+        term: &Term,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), Stop> {
+        if self.exceeded {
+            return Ok(());
+        }
+        let body = term.text(bounds, storage)?;
+        let sort = if real { "Real" } else { "Bool" };
+        self.push(&["(define-fun ", name, " () ", sort, " ", &body, ")\n"])?;
+        self.declared += 1;
+        Ok(())
     }
 
     /// Append `pieces` as one command, or mark the script exceeded when the
@@ -1031,6 +1107,7 @@ mod tests {
         Bool(bool),
         Cond(bool),
         Int(Shown<'t>),
+        Real(Shown<'t>),
         Const(&'t str),
         Not(Box<Derived<'t>>),
         And(Vec<Derived<'t>>),
@@ -1042,6 +1119,8 @@ mod tests {
         Subtract(Box<Derived<'t>>, Box<Derived<'t>>),
         Negate(Box<Derived<'t>>),
         Scale(Shown<'t>, Box<Derived<'t>>),
+        Product(Box<Derived<'t>>, Box<Derived<'t>>),
+        Quotient(Box<Derived<'t>>, Box<Derived<'t>>),
         Modulo(Box<Derived<'t>>, Shown<'t>),
         If(Box<Derived<'t>>, Box<Derived<'t>>, Box<Derived<'t>>),
     }
@@ -1053,6 +1132,7 @@ mod tests {
             Term::Bool(value) => Derived::Bool(*value),
             Term::Cond(value) => Derived::Cond(*value),
             Term::Int(value) => Derived::Int(shown(value)),
+            Term::Real(value) => Derived::Real(shown(value)),
             Term::Const(symbol) => Derived::Const(symbol),
             Term::Not(inner) => Derived::Not(boxed(inner)),
             Term::And(terms) => Derived::And(all(terms)),
@@ -1064,6 +1144,8 @@ mod tests {
             Term::Subtract(left, right) => Derived::Subtract(boxed(left), boxed(right)),
             Term::Negate(inner) => Derived::Negate(boxed(inner)),
             Term::Scale(factor, inner) => Derived::Scale(shown(factor), boxed(inner)),
+            Term::Product(left, right) => Derived::Product(boxed(left), boxed(right)),
+            Term::Quotient(left, right) => Derived::Quotient(boxed(left), boxed(right)),
             Term::Modulo(inner, divisor) => Derived::Modulo(boxed(inner), shown(divisor)),
             Term::If(condition, then, otherwise) => {
                 Derived::If(boxed(condition), boxed(then), boxed(otherwise))
