@@ -18,9 +18,9 @@
 //! change that made these walks iterative) the test overflows its stack and
 //! aborts (SIGABRT); at b43bda9f30 (the parent of this Block) it passes.
 
-use fsl_analyze::protocol_analysis::recording::{assess_recording, RecordingVerdict};
 use filament_eval::StorageLimits;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, StorageBudget, StorageClass};
+use fsl_analyze::protocol_analysis::recording::{assess_recording, RecordingVerdict};
 use fsl_replay_base::test_support::scalar_limits;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -28,6 +28,9 @@ use serde_json::json;
 use crate::stack_safe_support::{deep_package, on_small_stack};
 
 const DEPTH: usize = 5_000;
+/// The checker's control paths are retained while it builds the protocol.
+/// Fund their construction separately from `assess_recording`.
+const CHECKER_BUILDER_BYTES: u64 = 512 << 20;
 
 fn workflow_key() -> fsl_foundation::WorkflowInstanceKey {
     fsl_foundation::WorkflowInstanceKey::try_new("recording-test".into(), vec![0, 255, 128])
@@ -78,7 +81,13 @@ fn stack_safe_recording_deep() {
     .to_string()
     .into_bytes();
     let assessed = on_small_stack(move || {
-        let package = deep_package(crate::litmus::PROTOCOL_PROFILE, source, DEPTH);
+        let checker_storage = StorageBudget::new(StorageClass::Builder, CHECKER_BUILDER_BYTES);
+        let package = deep_package(
+            crate::litmus::PROTOCOL_PROFILE,
+            source,
+            DEPTH,
+            &checker_storage,
+        );
         let bounds = filament_exact::Bounds::new(scalar_limits(), Cancel::new());
         let mut exec = fsl_replay_spine::route::route_ctx(
             &bounds,

@@ -3,10 +3,10 @@
 //! input is nested far past the default limits, and the small-stack thread
 //! every route test runs on.
 
-use filament_exact::{StorageBudget, StorageClass};
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::SourceIdentity;
-use fsl_package::CheckedPackage;
+use fsl_package::{link_prepared, CheckedPackage, EmitLimits, UseEmissionBudget};
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -26,19 +26,52 @@ pub(crate) fn on_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send +
         .expect("no overflow or panic on a 512 KiB stack")
 }
 
-/// The package of the unit `body` (after the litmus header and the
-/// `profiles` lines), parsed and checked under limits raised to fit a
-/// `levels`-deep input. Callers run it inside [`on_small_stack`], and drop
-/// the package there too.
-pub(crate) fn deep_package(profiles: &str, body: String, levels: usize) -> CheckedPackage {
+/// Check the deep recording fixture under its own construction owner.
+pub(crate) fn deep_package(
+    profiles: &str,
+    body: String,
+    levels: usize,
+    checker_storage: &StorageBudget,
+) -> CheckedPackage {
     let document = crate::litmus::document();
     let unit = crate::litmus::unit_text_with(profiles, &body);
-    deep_unit(&document, unit, levels)
+    let (declarations, checking) = deep_declarations(&document, unit, levels);
+    let bounds = Bounds::new(*fixture_bounds().limits(), Cancel::new());
+    let mut owner =
+        UseEmissionBudget::for_execution(EmitLimits::fixture(), &bounds, checker_storage);
+    let graph = owner
+        .check_source_with_execution(
+            declarations,
+            CheckMode::Linked,
+            checking,
+            &fsl_eval::value::S6aRewardEvaluator,
+            &bounds,
+            checker_storage,
+            false,
+        )
+        .expect("the recording fixture checks under its Builder owner");
+    link_prepared(graph, owner).expect("the recording fixture links")
 }
 
 /// The package of the whole `unit` text over the domain `document`, parsed
 /// and checked under limits raised to fit a `levels`-deep input.
 pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> CheckedPackage {
+    let (declarations, checking) = deep_declarations(document, unit, levels);
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            checking,
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
+    CheckedPackage::link(graph)
+}
+
+fn deep_declarations(
+    document: &[u8],
+    unit: String,
+    levels: usize,
+) -> (PackageDeclarations, CheckingLimits) {
     let packages =
         match fsl_model_intake::package_input([document], fixture_bounds(), fixture_storage()) {
             Ok(packages) => packages,
@@ -86,7 +119,7 @@ pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> Checked
         .with_input_bytes(u64::MAX);
     // A deep unit holds more builder bytes than the fixtures' storage.
     let storage = StorageBudget::new(StorageClass::Builder, 1 << 32);
-    let graph = PackageDeclarations::assemble(
+    let declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "package".to_owned(),
         built,
@@ -96,12 +129,6 @@ pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> Checked
         &storage,
     )
     .expect("the unit assembles")
-    .with_unwritten_refinements()
-    .check(
-        CheckMode::Linked,
-        checking,
-        &fsl_eval::value::S6aRewardEvaluator,
-    )
-    .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
-    CheckedPackage::link(graph)
+    .with_unwritten_refinements();
+    (declarations, checking)
 }
