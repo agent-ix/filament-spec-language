@@ -284,7 +284,8 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
                 universes: crate::counter::universe(&["c"]),
             },
             items,
-            provision: SourceProvision::single(package.checker_record().source(), unit.as_bytes()),
+            provision: SourceProvision::single(package.checker_record().source(), unit.as_bytes())
+                .with_temporal_selections(crate::fill::tcb_01_event_position_selection(&package)),
             certification: Default::default(),
             invocation: None,
         },
@@ -319,6 +320,7 @@ fn independent_decimal_verdicts(
     documents: &ModelDocuments,
     initial: &[DocumentRef],
 ) -> Vec<CounterexampleKind> {
+    let clocks = crate::fill::tcb_01_event_position_selection(package);
     package
         .checked()
         .temporal_clauses()
@@ -336,7 +338,7 @@ fn independent_decimal_verdicts(
                 ModelCheckRequest {
                     subject: subject(),
                     workers: 1,
-                    temporal_clock_selections: &[],
+                    temporal_clock_selections: &clocks,
                     item: ModelCheckItem::Clause {
                         clause: node.clause(),
                         letters: &letters,

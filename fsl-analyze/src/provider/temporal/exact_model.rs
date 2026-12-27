@@ -72,11 +72,6 @@ impl TemporalSmtSelection<'_> {
             .map_err(|cause| selection(TemporalSmtFailure::Subject(cause)))?
             .ok_or_else(|| selection(TemporalSmtFailure::NoSubject))?;
         let request = bound.certificate_request();
-        if !request.temporal_clock_selections.is_empty() {
-            return Err(selection(TemporalSmtFailure::Encoding(
-                fsl_eval::smt::Refusal::Profile.into(),
-            )));
-        }
         let (SubjectPackage::Source { package, .. }, CheckItem::Clause { claim }) =
             (request.subject.package, request.item)
         else {
@@ -88,6 +83,11 @@ impl TemporalSmtSelection<'_> {
             .iter()
             .find(|node| node.identity() == claim.node() && node.claim() == claim.origin())
             .ok_or_else(|| selection(TemporalSmtFailure::NoSubject))?;
+        if !event_position_selection(package, node, request.temporal_clock_selections) {
+            return Err(selection(TemporalSmtFailure::Encoding(
+                fsl_eval::smt::Refusal::Profile.into(),
+            )));
+        }
         let subject = certificate_model_subject(&request.subject, exec)
             .map_err(|cause| selection(TemporalSmtFailure::Subject(cause)))?;
         let query = encode_exact_model_candidate(
@@ -104,6 +104,46 @@ impl TemporalSmtSelection<'_> {
             query,
         })
     }
+}
+
+fn event_position_selection(
+    package: &fsl_package::CheckedPackage,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+    selections: &[fsl_package_base::TemporalClockSelection],
+) -> bool {
+    use filament_contract_model::ClockConfiguration;
+
+    let record = package.checker_record();
+    let Some(facts) = record.temporal_clause_facts_of(node) else {
+        return false;
+    };
+    let Some(region) = record
+        .checked()
+        .occurrences()
+        .resolve(node.identity(), node.claim())
+        .and_then(|location| record.region(location))
+    else {
+        return false;
+    };
+    let mut selected = selections
+        .iter()
+        .filter(|row| row.declaration_span == facts.span() && &row.source == region.source());
+    let Some(row) = selected.next() else {
+        return false;
+    };
+    let ClockConfiguration::EventPosition { sequence_authority } = &row.clock else {
+        return false;
+    };
+    selected.next().is_none()
+        && row.trace.is_none()
+        && !sequence_authority.is_empty()
+        && row.definition
+            == fsl_package::temporal_clock_selection(
+                row.source.clone(),
+                row.declaration_span,
+                row.clock.clone(),
+            )
+            .definition
 }
 
 impl ExactTemporalModelInvocation<'_> {

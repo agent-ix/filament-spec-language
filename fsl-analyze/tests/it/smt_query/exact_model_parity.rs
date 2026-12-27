@@ -11,7 +11,8 @@ use fsl_eval::model_subject::AtomStop;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem};
 use fsl_eval::smt::{encode_exact_model_candidate, ExactModelFailure};
 use fsl_replay::{
-    CounterexampleKind, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation, ModelTraceValue,
+    CounterexampleKind, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
+    ModelTraceSubject, ModelTraceValue,
 };
 use ix_trace_rs::trace;
 
@@ -45,6 +46,7 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             "filament.temporal.event-position.false-extension/v1",
         ) + &crate::counter::clause_text("ExactCase", "", formula);
         let package = crate::counter::package_from_text(&documents.document, &unit);
+        let clocks = crate::fill::tcb_01_event_position_selection(&package);
         let node = &package.checked().temporal_clauses()[0];
         let original = || subject(&package, &documents, starts.clone(), &["c"]);
         let root = crate::route::TestRoot::new();
@@ -58,7 +60,7 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
         let request = |limits| ModelCheckRequest {
             subject: original(),
             workers: 1,
-            temporal_clock_selections: &[],
+            temporal_clock_selections: &clocks,
             item: ModelCheckItem::Clause {
                 clause: node.clause(),
                 letters: &letters,
@@ -169,15 +171,29 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
         let claim = fsl_replay::node_occurrence(node);
         let witness =
             crate::model_settle_support::envelope_at(*candidate, node.identity().clone(), claim);
-        let checked = fsl_analyze::analyze::checked_model_subject(&original(), &ctx)
-            .expect("checked native request")
-            .expect("source model");
-        let replay = fsl_replay::replay_checked_source_model_trace(
-            &checked,
+        let simulation = original().simulation;
+        let subject = ModelTraceSubject {
+            timed: None,
+            initial: simulation.initial,
+            universes: simulation.universes,
+            expansion: simulation.limits.expansion,
+            stutter_closure: false,
+        };
+        let wire = crate::model_settle_support::request(
+            &package,
+            &clocks,
+            &documents.document,
+            documents.snapshot_bytes(),
+            unit.as_bytes(),
+        );
+        let replay = crate::model_intake_support::replay_model_trace_with_temporal_selections(
+            wire,
+            &subject,
             &witness,
-            false,
+            None,
+            &clocks,
             Default::default(),
-            &mut ctx,
+            &Cancel::new(),
         )
         .expect("independent FR-128 replay");
         assert!(
