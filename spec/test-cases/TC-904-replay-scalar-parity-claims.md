@@ -73,8 +73,9 @@ Claim identity, at both levels:
     member outside the result range, and a zero divisor. Substitute a
     different checked law or operation at the same claim node. For a native
     domain refusal, vary its kind, member and either endpoint independently
-    and omit the structured payload. Replay completed quotients under Floor
-    and a non-Floor law.
+    and omit the structured payload. Replay a missing or changed refusal
+    payload with an out-of-range draw. Replay completed quotients under
+    Euclidean, Floor and Truncating.
 21. Replay a division whose original compilation selected its law outside
     the source header. Vary the retained lock by removing the law, placing it
     under another selection role, changing its owner, or adding a conflicting
@@ -113,8 +114,9 @@ the encoded-size bound.
 - Step 19: `invalid_runtime_input`/`unknown-member` at `/replay/frame_operation` and `/replay/state_clause`, naming the entry and `function`, before the recompile; the function claim holds no `function` (FR-357-AC-20).
 - Step 20: Matching observations agree. A changed value or treating a zero
   divisor as completion diverges. A different operation or law refuses before
-  arithmetic. A missing or mismatched native refusal payload settles as
-  `GeneratedFault(ExecutionFault)`.
+  arithmetic. With admitted operands, a missing or mismatched native refusal
+  payload settles as `GeneratedFault(ExecutionFault)`. An out-of-range draw
+  settles as `RefusedInput` even when the refusal payload is invalid.
 - Step 21: The original authority and identity reproduce the admitted law.
   Missing, wrongly scoped, foreign and conflicting selections refuse before
   arithmetic.

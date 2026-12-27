@@ -3489,7 +3489,7 @@ mod operator_arm {
         }
     }
 
-    #[trace("TC-904", "FR-357-AC-21")]
+    #[trace("TC-904", "FR-357-AC-9", "FR-357-AC-21")]
     #[test]
     fn tc_904_division_parity_checks_the_law_and_exact_outcome() {
         use filament_exact::{
@@ -3580,6 +3580,39 @@ mod operator_arm {
             );
         }
 
+        for (left, right, refused_index, observation) in [
+            (-10, 2, 0, NativeOutcome::RefusedOutOfRange),
+            (
+                -7,
+                10,
+                1,
+                NativeOutcome::DivisionOutOfDomain {
+                    member: Remainder,
+                    domain: retain(-3, 3),
+                },
+            ),
+        ] {
+            let operation = ScalarOperation::Divide {
+                left: signed_operand(left),
+                right: signed_operand(right),
+                profile: Floor,
+            };
+            let mut invalid = claim(operation, observation);
+            invalid.result_range = range(-3, 3);
+            let report = replayed(invalid);
+            assert!(
+                matches!(report.result(), OperatorParityResult::RefusedInput(OperandRefusal { index })
+                    if *index == refused_index),
+                "{report:?}"
+            );
+            assert!(matches!(
+                report.into_terminal_value(),
+                TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
+                    Code::InvalidRuntimeInput
+                ))
+            ));
+        }
+
         let report = replayed(claim(quotient(Floor, 0), completed(0)));
         assert_eq!(kind(report.result()), "diverged", "{report:?}");
 
@@ -3612,50 +3645,52 @@ mod operator_arm {
 
     #[trace("TC-904", "FR-357-AC-21")]
     #[test]
-    fn tc_904_division_parity_agrees_under_truncating() {
-        use filament_exact::DivisionProfile::Truncating;
+    fn tc_904_division_parity_agrees_under_truncating_and_euclidean() {
+        use filament_exact::DivisionProfile::{Euclidean, Truncating};
 
-        let source = parity_unit().replace(
-            "integer-division.floor/v1",
-            "integer-division.truncating/v1",
-        );
-        let compiled = spine(&source, &fsl_semantics::model::intake::ModelPackageInput::new());
-        let node = compiled
-            .package
-            .checker_record()
-            .semantic_graph()
-            .nodes()
-            .find(|node| {
-                crate::execute::scalar_site::applies(
-                    node,
-                    crate::scalar::ScalarOperator::Divide(Truncating),
-                )
-            })
-            .expect("the checked graph contains the truncating quotient");
-        let operand_at = |value, index| ScalarOperand {
-            identity: crate::scalar::OperandIdentity::GraphChild(parameter(
-                &compiled, "quotient", index,
-            )),
-            ..signed_operand(value)
-        };
-        let claim = claim_raw(
-            node.key(),
-            ScalarOperation::Divide {
-                left: operand_at(-7, 0),
-                right: operand_at(2, 1),
-                profile: Truncating,
-            },
-            completed(-3),
-        );
-        let mut wire = request(
-            source.as_bytes(),
-            &compiled,
-            name(&["quotient"]),
-            input(parameter(&compiled, "quotient", 0), 3),
-        );
-        wire.obligation_identity = minted(&claim);
-        let report = replay_operator_parity_with_input(wire, claim, ReplayLimits::default());
-        assert_eq!(kind(report.result()), "agrees", "{report:?}");
+        for (profile, law, divisor, expected) in [
+            (Truncating, "integer-division.truncating/v1", 2, -3),
+            (Euclidean, "integer-division.euclidean/v1", -2, 4),
+        ] {
+            let source = parity_unit().replace("integer-division.floor/v1", law);
+            let compiled = spine(&source, &fsl_semantics::model::intake::ModelPackageInput::new());
+            let node = compiled
+                .package
+                .checker_record()
+                .semantic_graph()
+                .nodes()
+                .find(|node| {
+                    crate::execute::scalar_site::applies(
+                        node,
+                        crate::scalar::ScalarOperator::Divide(profile),
+                    )
+                })
+                .expect("the checked graph contains the authored quotient");
+            let operand_at = |value, index| ScalarOperand {
+                identity: crate::scalar::OperandIdentity::GraphChild(parameter(
+                    &compiled, "quotient", index,
+                )),
+                ..signed_operand(value)
+            };
+            let claim = claim_raw(
+                node.key(),
+                ScalarOperation::Divide {
+                    left: operand_at(-7, 0),
+                    right: operand_at(divisor, 1),
+                    profile,
+                },
+                completed(expected),
+            );
+            let mut wire = request(
+                source.as_bytes(),
+                &compiled,
+                name(&["quotient"]),
+                input(parameter(&compiled, "quotient", 0), 3),
+            );
+            wire.obligation_identity = minted(&claim);
+            let report = replay_operator_parity_with_input(wire, claim, ReplayLimits::default());
+            assert_eq!(kind(report.result()), "agrees", "{profile:?}: {report:?}");
+        }
     }
 
     #[trace("TC-904", "FR-357-AC-21")]

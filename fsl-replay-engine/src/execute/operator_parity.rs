@@ -154,19 +154,13 @@ fn compare(
             let value = value
                 .checked_copy(ctx.bounds(), ctx.builder())
                 .map_err(|stop| super::stop_refusal(ctx, stop))?;
-            ScalarOutcome::Value(Box::new(Value::Integer(value)))
+            Some(ScalarOutcome::Value(Box::new(Value::Integer(value))))
         }
+        // Domain refusal payloads are projected after operand admission.
         NativeOutcome::RefusedOutOfRange
         | NativeOutcome::DivisionOutOfDomain { .. }
-        | NativeOutcome::ModuloOutOfDomain { .. } => {
-            if !claim.native_domain_refusal_matches() {
-                return Ok(OperatorParityResult::GeneratedFault(
-                    GeneratedFault::ExecutionFault,
-                ));
-            }
-            ScalarOutcome::OutOfRange
-        }
-        NativeOutcome::Undefined => ScalarOutcome::Undefined,
+        | NativeOutcome::ModuloOutOfDomain { .. } => None,
+        NativeOutcome::Undefined => Some(ScalarOutcome::Undefined),
         NativeOutcome::Incomplete => {
             return Ok(OperatorParityResult::GeneratedFault(
                 GeneratedFault::Incomplete,
@@ -184,6 +178,15 @@ fn compare(
             return Ok(OperatorParityResult::RefusedInput(OperandRefusal { index }));
         }
     }
+    let generated = match generated {
+        Some(outcome) => outcome,
+        None if claim.native_domain_refusal_matches() => ScalarOutcome::OutOfRange,
+        None => {
+            return Ok(OperatorParityResult::GeneratedFault(
+                GeneratedFault::ExecutionFault,
+            ))
+        }
+    };
     // The claim's value limits over the route's cancellation handle.
     let bounds = Bounds::new(claim.limits, ctx.bounds().cancel().clone());
     let range = &claim.result_range;
