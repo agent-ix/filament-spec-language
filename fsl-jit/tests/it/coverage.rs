@@ -165,7 +165,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
         vec!["mixedIdentity".to_owned(), "mixedCase".to_owned()]
     );
     let (_, unsupported) = &prepared.unsupported()[0];
-    let UnsupportedCause::Untranslatable { construct, .. } = &unsupported.cause else {
+    let UnsupportedCause::Untranslatable { construct, location } = &unsupported.cause else {
         panic!(
             "expected a type coverage refusal, got {:?}",
             unsupported.cause
@@ -174,6 +174,18 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
     assert_eq!(
         *construct,
         UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp))
+    );
+    let function = package
+        .checked()
+        .functions()
+        .callable("mixedIdentity")
+        .expect("the checked function has a stable identity");
+    assert_eq!(
+        location,
+        &filament_eval::UntranslatableLocation::FunctionParameter {
+            function: function.identity().clone(),
+            slot: 0,
+        },
     );
     let location_bounds = crate::common::bounds(crate::common::ROOMY);
     let location_storage = crate::common::fixture_storage();

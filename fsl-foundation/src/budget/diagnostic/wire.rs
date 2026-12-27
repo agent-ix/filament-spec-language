@@ -818,7 +818,7 @@ impl<Where> DiagnosticCause<Where> {
                 record.value_path.validate_semantic_incomplete().is_ok()
             }
             Cause::LimitReached { limit, setting, .. } => setting == limit.setting(),
-            Cause::Stopped(stop) => stop.is_valid(),
+            Cause::Stopped(_) => true,
             Cause::Cancelled { .. }
             | Cause::NonBoolean { .. }
             | Cause::ContextUnavailable { .. } => true,

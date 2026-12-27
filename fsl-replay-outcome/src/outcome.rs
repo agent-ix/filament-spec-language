@@ -376,6 +376,9 @@ enum ItemWhere {
 pub struct ItemCause {
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
+    /// The native clause writer's portable stop, with typed occurrences.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop: Option<Box<serde_json::Value>>,
     /// A provider failure's FR-331 cause type.
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     provider_type: Option<&'static str>,
@@ -754,6 +757,7 @@ impl ItemCause {
     fn kind(kind: &'static str) -> Self {
         Self {
             kind: Some(kind),
+            stop: None,
             provider_type: None,
             store: None,
             spill_operation: None,
@@ -3314,6 +3318,7 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
         limit,
         value,
         setting,
+        stop: None,
         provider_type: None,
         store: None,
         spill_operation: None,
@@ -4596,7 +4601,10 @@ impl OutcomeItem {
             diagnostic: clause_run_diagnostic(report),
             diagnostics: ItemDiagnostics::empty(),
             cause: ItemCauseMember::Present {
-                cause: clause_run_cause(report, clause).map(Box::new),
+                cause: record.stop.map_or_else(
+                    || clause_run_cause(report, clause),
+                    |stop| Some(ItemCause { stop: Some(stop), ..ItemCause::kind("stopped") }),
+                ).map(Box::new),
             },
             position: record.position,
             counterexample: record.counterexample.map(VerdictOutput::Native),
@@ -4815,7 +4823,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 "unsupported_projection",
                 "missing-fairness-premise",
             )),
-            TemporalVerdict::Incomplete(stop) => Some(stop_cause(stop, "limit-reached", None)),
+            TemporalVerdict::Incomplete(_) | TemporalVerdict::ExpansionLimitReached(_) => None,
             TemporalVerdict::FamilyIncomplete(_)
             | TemporalVerdict::SharedFamilyIncomplete(_)
             | TemporalVerdict::SharedWindowFamilyIncomplete(_) => None,
@@ -4835,11 +4843,6 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
             TemporalVerdict::ProgressLimitReached(reached) => {
                 Some(limit(reached.limit, reached.value, reached.setting))
             }
-            TemporalVerdict::ExpansionLimitReached(reached) => Some(limit(
-                stop_limit_name(reached),
-                reached.bound.unwrap_or_default(),
-                reached.setting.unwrap_or_default(),
-            )),
         },
         ClauseDisposition::TemporalRefusal(refusal) => {
             let code = refusal.catalog_code();
@@ -4940,17 +4943,9 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 classified_cause(report)
             }
         }
-        ClauseDisposition::Evaluate(CallOutcome::Incomplete(incomplete)) => Some(stop_cause(
-            &incomplete.stop,
-            "resource_exhausted",
-            Some("resource_exhausted"),
-        )),
+        ClauseDisposition::Evaluate(CallOutcome::Incomplete(_)) => None,
         ClauseDisposition::ArgumentRefusal(refusal) => match refusal.as_ref() {
-            RunRefusal::Stopped(stop) => Some(stop_cause(
-                stop,
-                "resource_exhausted",
-                Some("resource_exhausted"),
-            )),
+            RunRefusal::Stopped(_) => None,
             RunRefusal::KernelStop(stop) => {
                 let (code, cause) =
                     fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
@@ -11600,8 +11595,8 @@ mod tests {
     #[test]
     fn execution_stop_keeps_the_selected_construct_or_host_resource() {
         use filament_eval::{
-            EnvironmentRefusal, ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry,
-            UntranslatableConstruct,
+            EnvironmentRefusal, ExecutionBackendChoice, UntranslatableLocation, UnsupportedCause,
+            UnsupportedEntry, UntranslatableConstruct,
         };
         use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
         let unsupported = |cause| {
@@ -11625,13 +11620,13 @@ mod tests {
         assert_eq!(missing["details"], json!({"backend":"jit"}));
         let entry = unsupported(UnsupportedCause::Untranslatable {
             construct: UntranslatableConstruct::ExpressionForm("only".into()),
-            location: ExpressionLocation::at(
+            location: UntranslatableLocation::Expression(ExpressionLocation::at(
                 ExpressionOwner::Body {
                     function: "select".into(),
                     index: 3,
                 },
                 &[1, 0],
-            ),
+            )),
         });
         assert_eq!(entry["code"], "unimplemented_capability");
         assert_eq!(entry["cause"], "untranslatable-entry");
@@ -11640,6 +11635,33 @@ mod tests {
             json!({
                 "backend": "jit", "construct": "expression-form", "construct_name": "only",
                 "location": {"declaration": {"kind":"body","function":"select","index":3}, "path":[1,0]},
+            })
+        );
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = fsl_replay_base::test_support::fixture_storage();
+        let function = filament_exact::NodeKey::construct(
+            "fixture".into(),
+            vec![filament_exact::PathSegment::Text("select".into())],
+            4,
+            &bounds,
+            &storage,
+        )
+        .expect("a stable function identity");
+        let parameter = unsupported(UnsupportedCause::Untranslatable {
+            construct: UntranslatableConstruct::ValueType(Box::new(
+                filament_exact::ValueType::Boolean,
+            )),
+            location: UntranslatableLocation::FunctionParameter {
+                function: function.clone(),
+                slot: 0,
+            },
+        });
+        assert_eq!(
+            parameter["details"]["location"],
+            json!({
+                "kind": "function-parameter",
+                "function": {"package":"fixture","path":["select"],"ordinal":4},
+                "slot": 0,
             })
         );
         let host = unsupported(UnsupportedCause::EnvironmentRefused(

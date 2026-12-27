@@ -21,6 +21,8 @@ relationships:
     type: references
   - target: ix://agent-ix/filament-spec-language/FR-277
     type: references
+  - target: ix://agent-ix/filament-spec-language/FR-255
+    type: references
   - target: "ix://agent-ix/filament-specification/FR-331"
     type: references
   - target: "ix://agent-ix/filament-specification/FR-413"
@@ -151,12 +153,42 @@ the same document (FSpec FR-300-AC-3). The document's members are:
   - `{"kind": "stopped", "stop": StopRecord}`, where every value, search,
     storage, count, deadline and cancellation stop uses the same closed shape:
     `cause`, `setting`, `bound`, `needed`, `location`, `call_stack` and
-    `position`, with optional build-specific `steps`. `cause` is exactly one of
+    `position`, with optional build-specific `steps`. Each common member is
+    present; a member with no applicable value is `null`, never omitted.
+    `cause` is exactly one of
     `value-limit`, `storage-limit`, `search-limit`, `live-frames`,
     `input-limit`, `deadline` or `cancelled`; the cause vocabulary is closed.
-    `needed` is exact, at-least or unrepresentable and names its unit. A field
-    with no applicable value is `null`; it is not omitted or replaced by a
-    limit-specific shape. `steps` is build-specific diagnostic detail: it is
+    For a setting-bound stop, the cause and `needed.unit` agree with that
+    setting's measured quantity in FR-255. Value limits use their
+    value-dimension unit, storage and input limits use `bytes`, and live-frame
+    limits use `frames`. A discrete visit or row count uses `count`, including
+    the EN-1 `model_check.max_transitions` allowance shared by its state,
+    edge and permutation visits, while a limit measured in edges uses
+    `edges`.
+    A `deadline` interruption retains its deadline setting (such as
+    `evaluation.deadline_ms`) and has `bound` and `needed` set to `null`; a
+    `cancelled` interruption has `setting`, `bound` and `needed` set to
+    `null`. `needed` is a closed object whose `kind` is
+    `exact`, `at-least` or `unrepresentable`, and whose `unit` is one of
+    `bits`, `digits`, `places`, `bytes`, `scalars`, `edges`, `occurrences`,
+    `frames` or `count`; `amount` is a canonical U64String for `exact` and
+    `at-least`, and `null` for `unrepresentable`. `bound`, `steps` and any
+    `needed.amount` use FSpec FR-331's canonical U64String. `position` is
+    `null` or the closed typed route-position object `{kind, index}`, where
+    `index` is a U64String and `kind` names the route's position type.
+    `location` is `null` or the owning route's typed location projection.
+    Each `call_stack` entry is a typed `{callee, location}` frame in
+    outermost-first order, with the same projection rule for its location. For
+    a clause-run `Location`, the caller retains the structural occurrence
+    `{"node_id": N, "role": R, "ordinal": U}` from its `NodeKey` and
+    `Origin`. Its `ordinal` uses FSpec FR-331-AC-87's runtime-index spelling:
+    a nonnegative JSON safe integer, or a canonical U64String above the safe
+    range. The caller preserves the occurrence from the evaluator. A bounded
+    stop is not duplicated with
+    sibling legacy `limit`, `value`, `setting`, `bound` or `actual` members
+    beside its `stop` object in the same outcome or diagnostic details. It is
+    not replaced by a compact incomplete-limit shape.
+    `steps` is build-specific diagnostic detail: it is
     excluded from portable fields and cross-build stop comparisons. Stops are
     never verdicts.
   - `{"kind": "incomplete", "reasons": [R, ...]}`, for FR-100's typed
@@ -216,7 +248,7 @@ category:
 | violation (an `Undefined` evaluation, FR-283's `Undefined`) | `refuted` | `undefined-evaluation{where, cause}` |
 | pending (a finite-trace or finite-window `Pending`) | `pending` | null |
 | indeterminate (FR-501's `Indeterminate`) | `indeterminate` | FR-501's reason, as its result report spells it |
-| incomplete | `incomplete` | the common `StopRecord` for an exhausted bound, deadline or cancellation |
+| incomplete | `incomplete` | `{"kind":"stopped","stop":StopRecord}` for an exhausted bound, deadline or cancellation |
 | unsupported (for example a missing fairness premise) | `unsupported` | the refusal cause |
 | refusal | `declined` | the refusal cause |
 | undefined (FR-283's `InsufficientData`) | `undefined` | `insufficient-data` |
@@ -1080,7 +1112,7 @@ five members and retains closure against unlisted item members.
 | FR-286-AC-2 | The `check` outcome of FR-100-AC-5's `inv` source serializes with `category` refusal and one diagnostic whose cause, catalog code `ill_typed`, `Locus` and message equal the `StageFailure`'s. | Test (TC-770) |
 | FR-286-AC-3 | An `analyze` outcome of three items serializes with three `items` entries in request order, each holding its terminal record and category. Serializing any outcome twice gives equal bytes. | Test (TC-770) |
 | FR-286-AC-4 | FR-281-AC-7's `analyze` outcome serializes its item with category violation and cause `undefined-evaluation`, and the document holds no `undefined` label; FR-283-AC-5's `monitor` outcome serializes the same way; FR-100-AC-10's `execute` outcome serializes with category undefined and the label `undefined`. | Test (TC-770) |
-| FR-286-AC-5 | The `execute` outcome of FR-100-AC-1's `seven` serializes with `category` success and `result` `{"kind": "completed", "value": {"integer": "7"}}`; FR-100-AC-10's empty `sum` with `category` undefined and `result` `{"kind": "undefined", "reason": "sum-out-of-domain"}`. A value-limit stop serializes its setting, bound and exact needed size; a search-limit stop serializes its setting, bound and needed count, with source location, call stack, route position when available, and diagnostic steps marked build-specific. A `check` called with a `Cancel` already cancelled serializes as a stopped outcome with cause `cancelled`, never as a verdict. | Test (TC-770) |
+| FR-286-AC-5 | The `execute` outcome of FR-100-AC-1's `seven` serializes with `category` success and `result` `{"kind": "completed", "value": {"integer": "7"}}`; FR-100-AC-10's empty `sum` with `category` undefined and `result` `{"kind": "undefined", "reason": "sum-out-of-domain"}`. A value-limit stop serializes its setting, bound and exact needed size with the limit's unit; a search-limit stop serializes its setting, bound and needed count with a unit compatible with its setting. Both retain the typed location, call stack and route position when available, and diagnostic steps are marked build-specific. The strict stop reader accepts only canonical U64String bounds, step counts, positions and finite needed amounts, and refuses a missing or unknown member, a noncanonical U64String, or a cause/setting/unit mismatch. A clause-run stop's typed location retains its structural occurrence `{"node_id": N, "role": R, "ordinal": U}` with the ordinal written as a nonnegative JSON safe integer, or a canonical U64String above the safe range (FSpec FR-331-AC-87). A `check` called with a `Cancel` already cancelled serializes as a stopped outcome with cause `cancelled`, never as a verdict. | Test (TC-770) |
 | FR-286-AC-6 | `OutcomeDocument::from_run` over a completed run holds the call's document and `artifacts` an empty array; over `run` refusing `ill_typed` source, `category` refusal, `last_stage` S3 and one `ill_typed` diagnostic; over an unknown function, `category` refusal at S6a with `missing_declaration`; over `run` with a cancelled handle, `category` incomplete, `last_stage` null and one `cancelled` diagnostic with cause `requested`; over an internal fault, internal failure with its catalog code; and a driver's `OutcomeDocument::new(Execute, None, Unsupported)` for an unbuilt engine holds one diagnostic whose code serializes as `unimplemented_capability` with cause `backend-not-supplied` and `backend` naming the engine, with `category` unsupported, `last_stage` `null`, and exits 21. | Test (TC-770) |
 | FR-286-AC-7 | TC-792's present lookup through the public spine run entry serializes through `OutcomeDocument::from_run` as one `filament-outcome/1` document with `operation` `execute`, category success, `artifacts` an empty array `[]` (as FR-286-AC-6 states for every completed run) and `result` `{"kind":"completed","value":{"reference":{"universe":U,"type":T,"object_identity":O}}}`. All three components equal the actual returned shared Reference. A second source-compiled Reference-valued function returning a different admitted reference from its input serializes the returned reference, not the input. The existing Boolean/Integer completions remain unchanged; no Reference completion is emitted as a `/2` clause truth or a Population payload. The one compiled package artifact of the source the run compiles belongs to the compile outcome, whose package artifact is the `filament.checked-package/v2` bytes (FR-027 Outputs, FR-027-AC-5), and never to this execute document. | Test (TC-792) |
 | FR-286-AC-8 | `OutcomeDocument::from_clause_runs` over one clause run of `always p` over a finite supplied trace that ends pending serializes to a document with operation `monitor`, `category` pending, exactly one item with `result` `pending`, `category` pending and `clause` naming the clause, `cause` null, no terminal record and no `undefined` label, and FR-285 maps the document to exit 0. | Test (TC-770) |
@@ -1118,10 +1150,10 @@ five members and retains closure against unlisted item members.
 | FR-286-AC-39 | `compile` over FR-810-AC-1's request (`output` `{"package": "spine.package.json"}`, the request file in directory `reqs`) returns a document with `operation` `package`, `result` exactly `{"kind":"packaged","package":{"bytes":N,"output":"reqs/spine.package.json","handoff":null}}` with `N` the length of `package_bytes()`, `artifacts` `[]`, valid against `OUTCOME_SCHEMA_1`; the same request without `output` has `"output":null`; with `RequestOverrides::output` `cli.package.json` has `"output":"cli.package.json"`; with FR-665-AC-1's `handoff` and no `output` has `"handoff":"reqs/<directory>"`, `D` the `directory` member joined to `reqs`. A compile refusal and a `check` outcome have `result` `null`. | Test (TC-3203) |
 | FR-286-AC-40 | For each `selection` of "Missing selections", the diagnostic its producer writes carries `selection` equal to that string, `code` `missing_import`, `cause` `missing-selection`, and `hint` equal to that row's text byte for byte; the document validates against `OUTCOME_SCHEMA_1`, which accepts exactly those nine `selection` values; the diagnostic of `UnresolvedDependency` carries no `selection` and the pair's catalog `hint`; `hint_for(Code::MissingImport, Some("missing-selection"), Some(<selection>))` returns the row's text for each of the nine, and `check_hint_catalog` returns `Ok`. | Test (TC-3203) |
 | FR-286-AC-41 | Each object reference a step of a `protocol-analysis-counterexample` body writes, the receiver, actor and reference arguments of a step's `transition` and the references of its `send_record`, in `history_a`, `history_b` and every `defeats_per_branch` play, is FSpec FR-181's typed reference with the universe a node id, the object type its effective declaration identity and the identity the lowercase hexadecimal of the key's UTF-8 bytes (FSpec FR-181-AC-21), never the engine's text spelling, on the Source and the checked-Package route alike, so each validates against FSpec's `TypedValue`. FR-941 reads a supplied trace's steps in this same form: a supplied step whose written transition and send record equal the engine's own transition respelled this way replays. A step that holds the engine text is not refused when the document is read (FR-941 "Read" checks shape only); it matches no successor, so it is stale at its position in the replay phase and the item settles `declined` `invalid-input`, `invalid-value`, `details.position` that step's position (FR-941 "Replay"). For `role Holder each L::Lock from locks` refuted at the key `m`, the step reference identity is `"6d"`, in the histories of an `indistinguishable-histories` body and the plays of an `environment-defeat` body. FR-741-AC-7 owns the other references an analyze result writes. | Test (TC-2066) |
-| FR-286-AC-42 | A request-stage strict package-read limit refusal in source export, package synthesis or package-run serializes the common `StopRecord` with cause, setting, bound, needed amount and source location. A package pointer is retained as the stop location when supplied. No duplicate `details.kind`, `details.bound`, `details.actual` or `details.setting` fields are emitted; each document validates against `OUTCOME_SCHEMA_1`. | Test (TC-3300, TC-721) |
+| FR-286-AC-42 | A request-stage strict package-read limit refusal in source export, package synthesis or package-run serializes the common `StopRecord` with cause, setting, bound, needed amount and its unit. A supplied package pointer is retained through the caller's typed location projection. No duplicate `details.kind`, `details.bound`, `details.actual` or `details.setting` fields are emitted; each document validates against `OUTCOME_SCHEMA_1`. | Test (TC-3300, TC-721) |
 | FR-286-AC-43 | An outcome produced from a real native allocation failure retains `resource_exhausted` / `allocation-failed` and `details.requested` equal to that allocator's original failed request. It retains an available original expression location in `details.location` using FR-207's codec, omits that member when none is retained, and writes no configured `bound` or `setting`. The document validates against `OUTCOME_SCHEMA_1`; a noncanonical `requested`, an unknown location member, or an allocation location without `requested` is rejected by that schema. | Test |
 | FR-286-AC-44 | A `native-generate/1` request with two items writes one canonical `filament-outcome/1` document with `operation` `generate`, both `aggregate` and `registry`, and one item per request index in request order. A generated item retains its requested target and required flag, typed result/category/record/diagnostics and each returned artifact's request index, kind, identity, exact bytes as unpadded base64url and source-map entries; the root `artifacts` member is `[]` and `result` is `null`. A stopped item has no artifacts. The document validates against `OUTCOME_SCHEMA_1` and reads through the strict outcome reader; removing either root member, any required item or artifact member, or adding an unknown member is refused. | Test (`fsl-command::command::generate`) |
-| FR-286-AC-45 | An unavailable backend produces `unimplemented_capability/backend-not-supplied` with only the requested backend in details and null last stage. An unsupported entry produces `unimplemented_capability/untranslatable-entry` with backend, construct, construct name and original expression location. Denied executable memory produces `environment_refused/environment-refused` with backend and resource. Each exits 21. A preparation stop exits 22 with `stage_limit_exceeded`, common stop cause `search-limit` for `prepare.compile_work_units` or `storage-limit` for `prepare.code_bytes`, and includes the setting, decimal bound and needed amount. Cancellation exits 22 with a stopped outcome preserving `cancelled` or `deadline` cause. These documents validate against the outcome schema and have null locus and result. | Test |
+| FR-286-AC-45 | An unavailable backend produces `unimplemented_capability/backend-not-supplied` with only the requested backend in details and null last stage. An unsupported entry produces `unimplemented_capability/untranslatable-entry` with backend, construct, construct name and its typed original location: an expression location keeps its existing expression-location spelling, while a function-parameter location carries the stable function node key and zero-based slot. Denied executable memory produces `environment_refused/environment-refused` with backend and resource. Each exits 21. A preparation stop exits 22 with `stage_limit_exceeded`, common stop cause `search-limit` for `prepare.compile_work_units` or `storage-limit` for `prepare.code_bytes`, and includes the setting, decimal bound and needed amount. Cancellation exits 22 with a stopped outcome preserving `cancelled` or `deadline` cause. These documents validate against the outcome schema and have null locus and result. | Test |
 | FR-286-AC-46 | Clause-run items retain all five native correction members unchanged when present and omit them when absent. Two clause items retain their own identities and ledgers, without document-root correction members. Both forms validate against the one published schema; an unlisted sixth item member is refused. | Test |
 
 ## Status

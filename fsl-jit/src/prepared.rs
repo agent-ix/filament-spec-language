@@ -218,7 +218,9 @@ impl Jit {
                             construct: UntranslatableConstruct::ExpressionForm(
                                 "standalone-expression-entry".into(),
                             ),
-                            location: ExpressionLocation::at(ExpressionOwner::Expression, &[]),
+                            location: filament_eval::UntranslatableLocation::Expression(
+                                ExpressionLocation::at(ExpressionOwner::Expression, &[]),
+                            ),
                         },
                     },
                 ));
@@ -273,7 +275,10 @@ impl Jit {
                     functions.push(id);
                     requested.push((name, index));
                 }
-                Err(outside) => unsupported.push((selection.clone(), untranslatable(outside))),
+                Err(outside) => unsupported.push((
+                    selection.clone(),
+                    untranslatable(outside, graph.checked())?,
+                )),
             }
         }
         let emitted = crate::emit_plan::emit(
@@ -413,14 +418,17 @@ impl ExecutionBackend for Jit {
     }
 }
 
-fn untranslatable(outside: Outside) -> UnsupportedEntry {
-    UnsupportedEntry {
+fn untranslatable(
+    outside: Outside,
+    graph: &filament_checked::CheckedGraph,
+) -> Result<UnsupportedEntry, PrepareFailure> {
+    Ok(UnsupportedEntry {
         backend: ExecutionBackendChoice::Jit,
         cause: UnsupportedCause::Untranslatable {
             construct: outside.construct,
-            location: outside.location.expression_location(),
+            location: outside.location.into_untranslatable_location(graph)?,
         },
-    }
+    })
 }
 
 /// The evaluation a stop gives, as the interpreter gives it: the kernel's stop
@@ -611,7 +619,9 @@ impl PreparedEntries for PreparedJit<'_> {
                 construct: UntranslatableConstruct::ExpressionForm(
                     "standalone-expression-entry".into(),
                 ),
-                location: ExpressionLocation::at(ExpressionOwner::Expression, &[]),
+                location: filament_eval::UntranslatableLocation::Expression(
+                    ExpressionLocation::at(ExpressionOwner::Expression, &[]),
+                ),
             },
         }))
     }
@@ -1007,7 +1017,10 @@ fn unsupported_copy(
                 return Err(CallFailure::Cancelled(cause));
             }
             let site = match &reason.cause {
-                UnsupportedCause::Untranslatable { location, .. } => Some(location.clone()),
+                UnsupportedCause::Untranslatable {
+                    location: filament_eval::UntranslatableLocation::Expression(location),
+                    ..
+                } => Some(location.clone()),
                 _ => None,
             };
             let record = Box::new(ctx.stop_record(Some(&stop), None));

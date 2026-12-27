@@ -74,7 +74,7 @@ fn a_workspace_stop_names_the_diagnostic_storage_setting_and_an_unrepresentable_
 #[trace("FR-286-AC-5", "FSpec-FR-331-AC-80")]
 #[test]
 fn a_canonical_stop_retains_its_call_stack_and_diagnostic_steps() {
-    let mut record = StopRecord::search_limit("search.max_states", 7, 8);
+    let mut record = StopRecord::search_limit("model_check.max_states", 7, 8);
     record.call_stack.push(CallFrame {
         callee: "advance".into(),
         location: None,
@@ -86,6 +86,8 @@ fn a_canonical_stop_retains_its_call_stack_and_diagnostic_steps() {
         json!([{"callee":"advance","location":null}])
     );
     assert_eq!(wire["steps"], "11");
+    let read: DiagnosticCause<Value> = serde_json::from_value(wire.clone()).expect("reads back");
+    assert_eq!(serde_json::to_value(read).unwrap(), wire);
 }
 
 #[trace("FR-286-AC-5", "FSpec-FR-331-AC-80")]

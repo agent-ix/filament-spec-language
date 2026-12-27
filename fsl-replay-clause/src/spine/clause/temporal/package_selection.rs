@@ -767,7 +767,7 @@ fn run_model(
     let evaluated = match evaluate_model_trace(&system, &payload, evaluator_clause, &letters, ctx) {
         Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
         Ok(ModelTraceEnd::Stopped(stop)) => {
-            return stopped(expansion_stop(stop, *max_candidates, ctx), admitted);
+            return stopped(expansion_stop(stop), admitted);
         }
         Err(refusal) => return stopped(replay_refusal(refusal, ctx), admitted),
     };

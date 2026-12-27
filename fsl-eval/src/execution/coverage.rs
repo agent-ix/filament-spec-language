@@ -8,7 +8,7 @@ use filament_checked::node::{
 };
 use filament_checked::CheckedGraph;
 use filament_checked::CheckedNode;
-use filament_eval::UntranslatableConstruct;
+use filament_eval::{UntranslatableConstruct, UntranslatableLocation};
 use filament_exact::ArithmeticOperator;
 use filament_exact::{OrderingOperator, ValueType};
 use filament_semantic_value::catalog::InternalFault;
@@ -67,6 +67,45 @@ impl CoverageLocation {
         match self {
             Self::Expression(location) => location.clone(),
             Self::FunctionParameter { body, .. } => body.clone(),
+        }
+    }
+
+    /// Project the checked location into the prepared backend refusal.
+    ///
+    /// # Errors
+    /// A parameter owner or slot that disagrees with the checked function is
+    /// an internal preparation fault.
+    #[implements("FR-560-AC-8")]
+    pub fn into_untranslatable_location(
+        self,
+        graph: &CheckedGraph,
+    ) -> Result<UntranslatableLocation, PrepareFailure> {
+        match self {
+            Self::Expression(location) => Ok(UntranslatableLocation::Expression(location)),
+            Self::FunctionParameter {
+                body,
+                function,
+                slot,
+            } => {
+                let invalid_owner = || {
+                    PrepareFailure::Fault(InternalFault::new(
+                        "execution-coverage",
+                        "function-parameter-location-matches-checked-function",
+                    ))
+                };
+                let functions = graph.functions();
+                let callable = functions.callable(&function).ok_or_else(invalid_owner)?;
+                let state = functions
+                    .function_by_identity(callable.identity())
+                    .ok_or_else(invalid_owner)?;
+                if state.body().location() != &body || callable.parameters().get(slot).is_none() {
+                    return Err(invalid_owner());
+                }
+                Ok(UntranslatableLocation::FunctionParameter {
+                    function: callable.identity().clone(),
+                    slot,
+                })
+            }
         }
     }
 }

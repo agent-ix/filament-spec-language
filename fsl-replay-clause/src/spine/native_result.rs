@@ -42,6 +42,36 @@ fn wire_limits() -> fsl_foundation::identity_text::WireLimits<'static> {
     fsl_foundation::identity_text::WireLimits::new(bounds, storage)
 }
 
+fn unsupported_fields(
+    entry: &filament_eval::UnsupportedEntry,
+) -> Result<BTreeMap<&'static str, String>, NativeRunResultError> {
+    use filament_eval::UntranslatableLocation;
+    use fsl_replay_spine::spine::call::{
+        function_parameter_location_json, untranslatable_construct_name,
+    };
+
+    let payload = entry.payload();
+    let mut fields = BTreeMap::from([("backend", payload.backend.to_owned())]);
+    if let Some(construct) = payload.construct {
+        fields.insert("construct", construct.to_owned());
+    }
+    if let Some(name) = untranslatable_construct_name(entry) {
+        fields.insert("construct_name", name);
+    }
+    if let Some(location) = payload.location {
+        let text = match location {
+            UntranslatableLocation::Expression(location) => {
+                serde_json::to_string(&CallLocation::from(location))
+            }
+            UntranslatableLocation::FunctionParameter { function, slot } => {
+                serde_json::to_string(&function_parameter_location_json(function, *slot))
+            }
+        }?;
+        fields.insert("location", text);
+    }
+    Ok(fields)
+}
+
 trait ClauseDispositionWire: Sized {
     fn of(
         value: &ClauseDisposition,
@@ -229,7 +259,7 @@ impl ClauseDispositionWire for Disposition {
                 }
                 // A carried stop is the run's outcome, never a refusal.
                 if let RunRefusal::Stopped(record) = refusal.as_ref() {
-                    result.outcome = Some(Outcome::stopped(record));
+                    result.outcome = Some(Outcome::stopped(record, wire)?);
                     return Ok(result);
                 }
                 if let RunRefusal::KernelStop(stop) = refusal.as_ref() {
@@ -483,23 +513,7 @@ impl ClauseDispositionWire for Disposition {
                         record = record.fields(fields);
                     }
                     RunRefusal::Unsupported(entry) => {
-                        let payload = entry.payload();
-                        let mut fields = BTreeMap::from([("backend", payload.backend.to_owned())]);
-                        if let Some(construct) = payload.construct {
-                            fields.insert("construct", construct.to_owned());
-                        }
-                        if let Some(name) =
-                            fsl_replay_spine::spine::call::untranslatable_construct_name(entry)
-                        {
-                            fields.insert("construct_name", name);
-                        }
-                        if let Some(location) = payload.location {
-                            // The wire's own location form, as compact JSON.
-                            if let Ok(text) = serde_json::to_string(&CallLocation::from(location)) {
-                                fields.insert("location", text);
-                            }
-                        }
-                        record = record.fields(fields);
+                        record = record.fields(unsupported_fields(entry)?);
                     }
                     RunRefusal::PrepareLimit(limit) => {
                         record = record.fields(BTreeMap::from([
@@ -570,7 +584,7 @@ impl ClauseDispositionWire for Disposition {
                     result.outcome = Some(Outcome::undefined(reason));
                 }
                 CallOutcome::Incomplete(incomplete) => {
-                    result.outcome = Some(Outcome::stopped(&incomplete.stop));
+                    result.outcome = Some(Outcome::stopped(&incomplete.stop, wire)?);
                 }
                 CallOutcome::FamilyIncomplete(cause) => {
                     let fields = cause

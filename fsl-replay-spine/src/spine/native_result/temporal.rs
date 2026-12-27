@@ -538,7 +538,7 @@ pub fn verdict_wire(
             )),
         ),
         TemporalVerdict::Incomplete(incomplete) => {
-            (TemporalWire::Incomplete, Some(Outcome::stopped(incomplete)))
+            (TemporalWire::Incomplete, Some(Outcome::stopped(incomplete, &w)?))
         }
         TemporalVerdict::FamilyIncomplete(cause) => (
             TemporalWire::FamilyIncomplete {
@@ -617,7 +617,7 @@ pub fn verdict_wire(
         // bound `max_candidates`, or the `accounting.*` counter), its value
         // and its setting.
         TemporalVerdict::ExpansionLimitReached(reached) => {
-            (TemporalWire::Incomplete, Some(Outcome::stopped(reached)))
+            (TemporalWire::Incomplete, Some(Outcome::stopped(reached, &w)?))
         }
     })
 }
@@ -1691,7 +1691,8 @@ pub(super) fn validate_temporal(
         )),
     };
     let incomplete = |window: bool| match outcome {
-        Some(Outcome::Incomplete { limit, .. }) if is_window_limit(limit) == window => Ok(()),
+        Some(Outcome::Incomplete { limit, .. }) if window && is_window_limit(limit) => Ok(()),
+        Some(Outcome::Stopped { .. }) if !window => Ok(()),
         _ => Err(invalid(
             "disposition.outcome",
             "outcome disagrees with the temporal row",
