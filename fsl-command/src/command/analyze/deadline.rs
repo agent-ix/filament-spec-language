@@ -239,7 +239,28 @@ pub(in crate::command) struct RouteDeadline<'a> {
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
+/// The original clock and cancellation handle across a split command.
+pub(in crate::command) struct PreparedDeadline {
+    cancel: Cancel,
+    clock: MonotonicClock,
+    limit: Duration,
+}
+
+impl PreparedDeadline {
+    pub(in crate::command) fn run<T>(self, work: impl FnOnce(&RouteDeadline<'_>) -> T) -> T {
+        RouteDeadline::start_at(&self.cancel, self.clock, self.limit).run(work)
+    }
+}
+
 impl<'a> RouteDeadline<'a> {
+    pub(in crate::command) fn prepared(&self) -> PreparedDeadline {
+        PreparedDeadline {
+            cancel: self.cancel.clone(),
+            clock: self.clock.clone(),
+            limit: self.limit.get(),
+        }
+    }
+
     /// Arm at intake and retain the timer across a split command entry.
     pub(in crate::command) fn start(cancel: &'a Cancel, limit: Duration) -> Self {
         Self::start_at(cancel, MonotonicClock::start(), limit)
@@ -497,6 +518,66 @@ mod tests {
             filament_exact::Stop,
         > {
             panic!("a stopped route must not reach negotiation")
+        }
+    }
+
+    #[test]
+    #[trace("FR-287-AC-15", "FR-255-AC-81")]
+    fn a_prepared_package_run_keeps_the_original_deadline_and_cancel() {
+        use crate::command::{self, CompileRequest, PreparedRun, RunRequest};
+        use std::sync::{atomic::{AtomicU64, Ordering}, Arc};
+
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("unit.native"),
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             function seven using v(): Integer pure { 7 }\n"
+        ).unwrap();
+        let compile = directory.path().join("compile.json");
+        std::fs::write(&compile, serde_json::json!({"format":"native-compile/1","request":{
+            "models":[], "program":{"source":{"file":"unit.native","authority":"test","identity":"test:unit","document":"Unit","formal_revision":1}},
+            "output":{"package":"package.json"}
+        }}).to_string()).unwrap();
+        command::compile(&CompileRequest::new(&compile)).unwrap();
+        let path = directory.path().join("run.json");
+        std::fs::write(&path, serde_json::json!({"format":"native-run/1","request":{
+            "models":[], "package":{"file":"package.json"},
+            "call":{"function":"seven","arguments":[]},"deadline_ms":100
+        }}).to_string()).unwrap();
+
+        for expected in [None, Some(CancelCause::Requested), Some(CancelCause::Deadline)] {
+            let cancel = Cancel::new();
+            let clock = Arc::new(AtomicU64::new(700));
+            let initial_clock = Arc::clone(&clock);
+            let prepared = super::with_fake_now(
+                Arc::new(move |_| Duration::from_millis(initial_clock.load(Ordering::Relaxed))),
+                || command::prepare_run(&RunRequest {
+                    cancel: Some(&cancel),
+                    ..RunRequest::new(&path, &mut NoNegotiation)
+                }),
+            ).expect("the package and call were prepared with time left");
+            let PreparedRun::Package(prepared) = prepared else { panic!("a prepared package") };
+            assert_eq!(cancel.cause(), None);
+            match expected {
+                Some(CancelCause::Requested) => cancel.cancel(CancelCause::Requested),
+                Some(CancelCause::Deadline) => clock.store(800, Ordering::Relaxed),
+                None => clock.store(799, Ordering::Relaxed),
+            }
+            let result = command::execute_package_run(*prepared);
+            assert_eq!(cancel.cause(), expected);
+            match expected {
+                None => assert_eq!(result.unwrap().value.as_value()["outcome"]["value"]["value"], "7"),
+                Some(cause) => {
+                    let error = result.expect_err("a stopped operation publishes no value");
+                    assert_eq!(error.category().exit_code(), 22);
+                    let outcome = crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
+                    assert_eq!(outcome["diagnostics"][0]["cause"], match cause {
+                        CancelCause::Requested => "requested",
+                        CancelCause::Deadline => "deadline",
+                    }, "{outcome}");
+                    assert!(outcome["result"].is_null(), "{outcome}");
+                }
+            }
         }
     }
 

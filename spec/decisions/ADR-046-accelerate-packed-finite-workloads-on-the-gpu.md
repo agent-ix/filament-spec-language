@@ -46,6 +46,11 @@ Rust-to-device toolchain once it demonstrates the same qualification fixtures
 and an acceptable build and support burden. Limit deployment claims to tested
 driver and hardware configurations.
 
+`fsl-gpu` owns device detection, driver loading, bounded allocation and
+dispatch at layer X. Its foundation depends on `filament-exact` for request
+cancellation. The checked lowering and the device interface remain separate,
+so core evaluators and reference execution have no CUDA dependency.
+
 ## Consequences
 
 A future graph experiment keeps packed states, its exact visited set, frontier

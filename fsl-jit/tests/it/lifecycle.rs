@@ -9,7 +9,7 @@ use fsl_jit::Jit;
 use ix_trace_rs::trace;
 
 use crate::common::{
-    int, interpreted, jitted, jitted_call, jitted_with_session, package_of, prepare, select, ROOMY,
+    int, interpreted, jitted, jitted_call, package_of, prepare, select, ROOMY,
 };
 
 const SOURCE: &str = "\
@@ -19,29 +19,56 @@ const SOURCE: &str = "\
 mod backend_conformance {
     use super::*;
 
-    #[trace("FR-294-AC-8")]
+    #[trace("TC-778", "FR-294-AC-8", "FR-294-AC-9", "FR-255-AC-81")]
     #[test]
     fn call_session_limit_is_enforced() {
+        use filament_eval::FamilyOutcome;
+        use filament_exact::{LimitKind, Needed, Outcome, Stop};
+        use fsl_eval::execution::{CallLimits, PreparedCall};
+        use fsl_semantics::model::object_environment::ObjectEnvironment;
+        use crate::common::{bounds, name, supplied_run, with_ctx};
+
         let package = package_of("function seven using v(): Integer pure { 7 }");
         let prepared = prepare(&package, &["seven"]);
-        let result = jitted_with_session(
-            &prepared,
-            &package,
-            "seven",
-            &[],
-            ROOMY,
-            filament_eval::SessionLimits {
-                live_occurrences: 0,
-                held: 0,
-                held_frames: 0,
-            },
-        );
-        assert!(
-            result.result.contains("LiveOccurrences"),
-            "the session limit stops with a live-occurrence value limit: {}",
-            result.result
-        );
-        assert!(!result.cancelled);
+        let selected = name("seven");
+        let entry = prepared.entry(&selected).expect("the translated borrowed entry");
+        for bound in [0, 1] {
+            let bounds = bounds(ROOMY);
+            let limits = CallLimits { session: filament_eval::SessionLimits {
+                live_occurrences: bound, held: 0, held_frames: 0,
+            }};
+            let environment = ObjectEnvironment::default();
+            for borrowed in [true, false] {
+                let mut run = supplied_run(&bounds);
+                let result = with_ctx(&bounds, None, |ctx| {
+                    if borrowed {
+                        entry.call(&[], &environment, &limits, ctx, &mut run)
+                    } else {
+                        prepared.call(PreparedCall {
+                            entry: &selected, arguments: &[], environment: &environment,
+                            limits: &limits, ctx, run: &mut run, cancel: bounds.cancel(),
+                        })
+                    }
+                }).expect("the call admits");
+                if bound == 0 {
+                    use filament_exact::{StopCause, StopNeeded, StopUnit};
+                    assert!(matches!(result.outcome, FamilyOutcome::Evaluated(Outcome::Stopped(
+                        Stop::ValueLimit { limit: LimitKind::LiveOccurrences, bound: 0, needed: Needed::Exact(1) }
+                    ))));
+                    let canonical = result.stop.expect("the frame denial retains a stop")
+                        .canonical.expect("the stop has the common record");
+                    assert_eq!(canonical.cause, StopCause::LiveFrames);
+                    assert_eq!(canonical.setting, Some("evaluation.live_occurrences"));
+                    assert_eq!(canonical.bound, Some(0));
+                    assert_eq!(canonical.needed, Some(StopNeeded { amount: Needed::Exact(1), unit: StopUnit::Frames }));
+                } else {
+                    let FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) = result.outcome else {
+                        panic!("one occurrence admits a nullary frame");
+                    };
+                    assert_eq!(value, Integer::from(7_i64));
+                }
+            }
+        }
     }
 }
 
@@ -117,6 +144,70 @@ fn prepare_with_a_cancelled_handle_is_cancelled() {
         result,
         Err(PrepareFailure::Cancelled(CancelCause::Requested))
     ));
+}
+
+#[test]
+#[trace("TC-778", "FR-294-AC-9")]
+fn prepare_observes_the_original_handle_at_executable_memory_admission() {
+    let package = package_of(SOURCE);
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let cancel = Cancel::new();
+        let mut reached = false;
+        let result = Jit.prepare_with_executable_memory_provider_for_test(
+            &package, &select(&["id"]), &PrepareLimits::default(), &cancel,
+            || {
+                reached = true;
+                cancel.cancel(cause);
+                true
+            },
+        );
+        assert!(reached, "preparation reached the permission boundary");
+        assert!(matches!(result, Err(PrepareFailure::Cancelled(found)) if found == cause));
+    }
+}
+
+#[test]
+#[trace("TC-778", "FR-294-AC-9")]
+fn reached_kernel_and_result_copy_boundaries_observe_the_original_cancel() {
+    use filament_eval::FamilyOutcome;
+    use filament_exact::{Bounds, Outcome, Stop, StopCause};
+    use fsl_jit::CallCheckpoint;
+    use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+
+    let package = package_of(
+        "function total using v(n: Int[0, 1000]): Integer pure decreases(n) {\
+         if n = 0 then 0 else total(n - 1) + n }",
+    );
+    let control = prepare(&package, &["total"]);
+    let result = jitted(&control, &package, "total", &[int(4)], ROOMY);
+    assert!(result.result.contains("Completed"), "{}", result.result);
+
+    for checkpoint in [CallCheckpoint::KernelOperation, CallCheckpoint::ResultCopied] {
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            let original = cancel.clone();
+            let reached = Arc::new(AtomicBool::new(false));
+            let observed = Arc::clone(&reached);
+            let prepared = prepare(&package, &["total"]).with_call_checkpoint(move |point| {
+                if point == checkpoint && !observed.swap(true, Ordering::Relaxed) {
+                    original.cancel(cause);
+                }
+            });
+            let evaluation = crate::common::jitted_over(
+                &prepared, "total", &[int(4)], &Bounds::new(ROOMY, cancel.clone()),
+                filament_eval::SessionLimits::default(), None,
+            ).expect("the selected native body reports its reached stop");
+            assert!(reached.load(Ordering::Relaxed));
+            assert_eq!(cancel.cause(), Some(cause));
+            assert!(matches!(evaluation.outcome,
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { cause: found }))
+                if found == cause
+            ));
+            let stop = evaluation.stop.expect("a reached compiled frame has a record");
+            assert!(stop.steps > 0);
+            assert_eq!(stop.canonical.expect("the common record").cause, StopCause::from(cause));
+        }
+    }
 }
 
 /// FR-568: no `unsafe` outside `exec.rs`. `make arch-lint-unsafe` checks the

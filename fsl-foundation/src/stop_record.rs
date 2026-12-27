@@ -74,11 +74,10 @@ pub fn portable_setting(
             StopCause::ValueLimit,
             StopUnit::of_limit(kind),
         )
-    } else if name == LIVE_FRAMES_SETTING {
-        (LIVE_FRAMES_SETTING, StopCause::LiveFrames, StopUnit::Frames)
     } else if let Some(known) = Setting::from_name(name) {
         let (cause, unit) = match known {
             Setting::EvaluationDeadlineMs => return Err("deadline setting requires a deadline"),
+            Setting::EvaluationLiveOccurrences => (StopCause::LiveFrames, StopUnit::Frames),
             Setting::ExactProbMaxRationalBits => (StopCause::ValueLimit, StopUnit::Bits),
             Setting::ModelCheckSpillMemoryCeilingBytes
             | Setting::CertificateCheckMaxWorkingBytes

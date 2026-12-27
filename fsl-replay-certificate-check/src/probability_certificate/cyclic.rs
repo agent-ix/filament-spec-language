@@ -661,10 +661,6 @@ mod tests {
         }
     }
 
-    #[trace("TC-636", "FR-201-AC-26", "FR-282-AC-19")]
-    #[test]
-    #[ignore = "QSL-4939: bounded Cancel has no poll callback for checking every cancellation point"]
-    fn every_support_scc_and_distance_poll_preserves_typed_cancellation() {}
 
     #[trace("TC-636", "FR-201-AC-26", "FR-282-AC-19")]
     #[test]

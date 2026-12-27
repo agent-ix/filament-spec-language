@@ -54,6 +54,19 @@ or standard input as they arrive and writes each event as one JSON line. `monito
 is therefore both a stepping library API (FR-643) and a streaming command; it no
 longer exits `unsupported` with no output.
 
+An ingress adapter SHALL accept runtime events from applications and
+industrial controllers, including PLCs, and emit the same record stream or
+call the same session API. The adapter may receive events, log
+records or metric samples directly or through an aggregator, but SHALL map
+each selected source item to the checked model snapshot or record sample,
+preserve source order and configured timestamps, and make source gaps or
+refusals visible. It SHALL NOT coalesce away an item that can affect a clause,
+or synthesize a watermark or completion assertion from silence. Direct and
+aggregated delivery of the same admitted records SHALL have the same monitor
+events and final summary. Source-specific network and PLC protocols are
+outside this requirement; the adapter-to-monitor record contract is defined
+here.
+
 ## Use case
 
 `tail -f plant.jsonl | quire monitor monitor.json` prints a line
@@ -104,6 +117,13 @@ The request file, a closed JSON envelope `{"format": "native-monitor/1",
   summary, with the summary's exit code. This is the batch form of the same
   stream: a file of records gives the events a live stream of the same records
   gives.
+- A runtime ingress adapter may supply those records directly from an
+  application, log/metric collector or PLC, or through an aggregator. Every
+  adapter SHALL produce the same closed JSON Lines records described below;
+  an adapter that calls `MonitorSession` directly SHALL supply the corresponding
+  typed observation, progress, through or checkpoint call. The monitor records
+  accepted inputs in arrival order and enforces the same admission, clock and
+  progress rules regardless of source.
 - `deadline_ms`: optional, a finite non-negative integer that may shorten the
   inherited deadline for opening, resuming and each record or batch call.
   It applies to temporal and protocol streams and to provider-routed items
@@ -539,6 +559,7 @@ is its own RFC 8785 re-encoding, and validates each event line against
 | FR-644-AC-38 | A stream whose every observation is refused exits 20, with a checkpoint record among them or without. | Test |
 | FR-644-AC-39 | Each breach first decided by finish is emitted before the summary, with its absolute observation position and settlement trigger `finish`. Its `record` is the end record's index when present or the number of records read at exhaustion. A cancelled finish emits no finish breach. | Test |
 | FR-644-AC-40 | Through `command::run`, 100 accepted observations, three breaches and one refused record yield `checked: 100`, `violations: 3`, `gaps: 1` and three breaches for the clause, with the same cumulative counts after checkpoint and resume. An accepted observation with nonempty `missing` counts as one gap. The temporal stream's schema and golden records carry the added summary counts. | Test |
+| FR-644-AC-41 | Deliver an equivalent ordered sequence of snapshots, record samples and explicit progress through a direct application adapter, a log/metric collector, and a PLC-to-aggregator adapter. Each path produces the same JSON Lines input sequence or typed session calls, the same ordered monitor events and the same final summary. Remove one source item and the adapter reports a visible gap or refusal; provide only silence or an empty poll and no progress is asserted. A corrected item at the next accepted source position continues the same session. | Test |
 
 ## Dependencies
 

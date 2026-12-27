@@ -301,7 +301,7 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
 
 /// FR-277-AC-4: a numeric magnitude stop locates the collection element
 /// whose membership check exceeded the bound. The exact bound admits it.
-#[trace("TC-830", "FR-277-AC-4")]
+#[trace("TC-830", "FR-277-AC-4", "FR-486-AC-6")]
 #[test]
 fn a_denied_event_names_its_rooted_locus() {
     let package = package();
@@ -344,6 +344,7 @@ fn a_denied_event_names_its_rooted_locus() {
     // the run's kernel bounds. The supplied limit bounds each value-in-domain
     // comparison, which stops on the declared upper endpoint.
     let stop = stop_of(call(SuppliedLimits::default().with_numeric_magnitude_bits(3)));
+    assert_eq!(stop.context.phase, SuppliedPhase::Admission);
     let limit = stop.limit().expect("a limit");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.limit, 3);

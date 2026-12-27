@@ -9,7 +9,7 @@ use filament_checked::node::NodeKind;
 use filament_checked::CheckedNode;
 use filament_eval::{
     CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
-    FamilyResult, FrameRecord, SessionLimits, StopRecord, UnsupportedCause, UnsupportedEntry,
+    FamilyResult, FrameRecord, StopRecord, UnsupportedCause, UnsupportedEntry,
     UntranslatableConstruct,
 };
 use filament_exact::{
@@ -98,6 +98,8 @@ struct Compiled {
 /// ```
 pub struct PreparedJit<'p> {
     package: &'p CheckedPackage,
+    #[cfg(feature = "test-support")]
+    call_checkpoint: Option<Box<dyn Fn(CallCheckpoint) + Send + Sync>>,
     compiled: BTreeMap<QualifiedName, Compiled>,
     compiled_clauses: BTreeMap<QualifiedName, Compiled>,
     unsupported: Vec<(EntrySelection, UnsupportedEntry)>,
@@ -105,6 +107,16 @@ pub struct PreparedJit<'p> {
     // the machine is freed before embedded record addresses can be invalidated.
     _machine: Option<Mutex<Machine>>,
     pool: OperandPool<'p>,
+}
+
+/// Reached boundaries of one prepared invocation.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum CallCheckpoint {
+    /// One native kernel operation succeeded.
+    KernelOperation,
+    /// The actual native result was copied.
+    ResultCopied,
 }
 
 /// A callable entry of a [`PreparedJit`], valid while the value is borrowed.
@@ -124,11 +136,12 @@ impl<'a> CallableEntry<'a> {
     ///
     /// # Errors
     /// As [`PreparedEntries::call`].
-    #[implements("FR-294-AC-4")]
+    #[implements("FR-294-AC-4", "FR-294-AC-9")]
     pub fn call(
         &self,
         arguments: &[Value],
         environment: &ObjectEnvironment,
+        limits: &CallLimits,
         exec: &mut EvalContext<'_>,
         run: &mut SuppliedRun,
     ) -> Result<Evaluation, CallFailure> {
@@ -138,9 +151,7 @@ impl<'a> CallableEntry<'a> {
             entry: self.name,
             arguments,
             environment,
-            limits: &CallLimits {
-                session: SessionLimits::default(),
-            },
+            limits,
             ctx: exec,
             run,
             cancel,
@@ -166,6 +177,8 @@ fn refused_prepared<'p>(
 ) -> PreparedJit<'p> {
     PreparedJit {
         package,
+        #[cfg(feature = "test-support")]
+        call_checkpoint: None,
         compiled: BTreeMap::new(),
         compiled_clauses: BTreeMap::new(),
         pool: OperandPool::new(),
@@ -189,6 +202,9 @@ impl Jit {
         }
         if !executable_memory_permitted() {
             return Ok(refused_prepared(package, entries));
+        }
+        if let Some(cause) = cancel.cause() {
+            return Err(PrepareFailure::Cancelled(cause));
         }
         let mut meter = PrepareSteps::new(limits, cancel);
         // Executable-memory refusal applies to every selected entry: the JIT
@@ -304,6 +320,9 @@ impl Jit {
                 translated_clauses.push((name, entry));
             }
         }
+        if let Some(cause) = cancel.cause() {
+            return Err(PrepareFailure::Cancelled(cause));
+        }
         match machine.finalize() {
             Ok(()) => {}
             Err(crate::exec::MachineError::ExecutableMemoryRefused) => {
@@ -369,8 +388,13 @@ impl Jit {
                 },
             );
         }
+        if let Some(cause) = cancel.cause() {
+            return Err(PrepareFailure::Cancelled(cause));
+        }
         Ok(PreparedJit {
             package,
+            #[cfg(feature = "test-support")]
+            call_checkpoint: None,
             compiled,
             compiled_clauses,
             pool,
@@ -797,6 +821,8 @@ impl<'p> PreparedJit<'p> {
             live,
             live_limit,
         );
+        #[cfg(feature = "test-support")]
+        let frame = frame.with_checkpoint(self.call_checkpoint.as_deref());
         let evaluation = drive(
             compiled,
             arguments,
@@ -852,10 +878,14 @@ fn drive(
         }
     }
     let status = compiled.entry.call(&mut frame, &registers);
-    let value = result_value(compiled, &frame).map_err(|stop| {
-        let record = frame.stop_record(Some(&stop));
-        (stop, record)
-    });
+    let value = if matches!(&status, Ok(Status::Completed)) {
+        result_value(compiled, &frame).map_err(|stop| {
+            let record = frame.stop_record(Some(&stop));
+            (stop, record)
+        })
+    } else {
+        Ok(None)
+    };
     let losses = frame.take_losses();
     let peak_live_occurrences = frame.peak_live_occurrences();
     let halt = frame.into_halt();
@@ -994,14 +1024,41 @@ fn registers(
         .collect()
 }
 
-#[implements("FR-560-AC-2")]
+#[implements("FR-560-AC-2", "FR-294-AC-9")]
 fn result_value(compiled: &Compiled, frame: &EntryFrame<'_, '_>) -> Result<Option<Value>, Stop> {
-    if compiled.result_is_boolean {
-        Ok(Some(Value::Boolean(frame.result() != 0)))
-    } else if compiled.result_is_integer {
-        Ok(Some(Value::Integer(Integer::from(frame.result()))))
-    } else {
-        frame.result_value()
+    copy_result(frame.cancel(), || {
+        let value = if compiled.result_is_boolean {
+            Some(Value::Boolean(frame.result() != 0))
+        } else if compiled.result_is_integer {
+            Some(Value::Integer(Integer::from(frame.result())))
+        } else {
+            frame.result_value()?
+        };
+        #[cfg(feature = "test-support")]
+        frame.observe(CallCheckpoint::ResultCopied);
+        Ok(value)
+    })
+}
+
+fn copy_result<T>(cancel: &Cancel, copy: impl FnOnce() -> Result<T, Stop>) -> Result<T, Stop> {
+    let poll = || cancel.cause().map_or(Ok(()), |cause| Err(Stop::Cancelled { cause }));
+    poll()?;
+    let value = copy()?;
+    poll()?;
+    Ok(value)
+}
+
+#[cfg(feature = "test-support")]
+impl PreparedJit<'_> {
+    /// Observe reached work on this prepared value. The observer must not panic
+    /// because native kernel checkpoints execute through the generated ABI.
+    #[doc(hidden)]
+    pub fn with_call_checkpoint(
+        mut self,
+        observe: impl Fn(CallCheckpoint) + Send + Sync + 'static,
+    ) -> Self {
+        self.call_checkpoint = Some(Box::new(observe));
+        self
     }
 }
 

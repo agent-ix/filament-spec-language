@@ -70,6 +70,8 @@ pub(crate) struct EntryFrame<'a, 'e> {
     result: i64,
     state: KernelState<'a, 'e>,
     halt: Option<Halt>,
+    #[cfg(feature = "test-support")]
+    checkpoint: Option<&'a (dyn Fn(crate::CallCheckpoint) + Send + Sync)>,
 }
 
 /// The `repr(C)` offset of `EntryFrame::failed`.
@@ -104,6 +106,24 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
                 live_occurrence_limit,
             ),
             halt: None,
+            #[cfg(feature = "test-support")]
+            checkpoint: None,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn with_checkpoint(
+        mut self,
+        checkpoint: Option<&'a (dyn Fn(crate::CallCheckpoint) + Send + Sync)>,
+    ) -> Self {
+        self.checkpoint = checkpoint;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn observe(&self, checkpoint: crate::CallCheckpoint) {
+        if let Some(observe) = self.checkpoint {
+            observe(checkpoint);
         }
     }
 
@@ -166,6 +186,11 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
         self.state.store_admitted_reference(value)
     }
 
+    /// The original execution handle at the result-copy boundary.
+    pub(crate) fn cancel(&self) -> &filament_exact::Cancel {
+        self.state.exec().bounds().cancel()
+    }
+
     /// Copy the exact value returned in the result register under the
     /// execution's bounds.
     pub(crate) fn result_value(&self) -> Result<Option<filament_exact::Value>, Stop> {
@@ -208,7 +233,11 @@ fn invoke_operation(
         return 0;
     }
     match operation(&mut frame.state) {
-        Ok(value) => value,
+        Ok(value) => {
+            #[cfg(feature = "test-support")]
+            frame.observe(crate::CallCheckpoint::KernelOperation);
+            value
+        }
         Err(KernelHalt::Stop(stop)) => {
             let stop_record = frame.state.stop_record(Some(&stop));
             frame.halt = Some(Halt::Stop(stop, location, stop_record));

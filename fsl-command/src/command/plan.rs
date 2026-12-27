@@ -819,7 +819,17 @@ mod tests {
     /// the command boundary and retains the output owner's stage limit.
     #[test]
     #[trace("FR-255-AC-68")]
+    #[trace("FR-255-AC-81")]
+    #[trace("TC-721")]
     fn plan_output_admission_refusal_keeps_its_typed_owner_failure() {
+        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+
+        let mut exact = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 6 });
+        exact.admit_projected_nodes(4).unwrap();
+        exact.admit_projected_nodes(2).unwrap();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 5 });
+        owner.admit_projected_nodes(4).unwrap();
+        let failure = owner.admit_projected_nodes(2).unwrap_err();
         let cancel = filament_exact::Cancel::new();
         let bounds = fsl_replay_spine::route::route_bounds(
             fsl_replay_base::limits::default_value_limits(),
@@ -829,13 +839,7 @@ mod tests {
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let cause = super::plan_refusal(
             fsl_foundation::diagnostic::StageFailure::Refused(
-                fsl_analyze::plan::PlanRefusal::OutputAdmission(
-                    fsl_foundation::budget::OutputAdmissionFailure::ProjectedNodes {
-                        limit: 5,
-                        consumed: 4,
-                        requested: 2,
-                    },
-                ),
+                fsl_analyze::plan::PlanRefusal::OutputAdmission(failure),
             ),
             &ctx,
         );

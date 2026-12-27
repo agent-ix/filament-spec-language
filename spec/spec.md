@@ -1486,3 +1486,6 @@ The full task is tmp/formalization-agent-a-language-core.md in the workspace. Th
 | [FR-430](functional/FR-430-check-refinement-reductions-and-strong-fairness-over-timed-subjects.md) | FR |
 | [ADR-030](decisions/ADR-030-arbitrary-nesting-depth-no-fixed-caps.md) | ADR |
 | [ADR-045](decisions/ADR-045-typed-identifiers-at-crate-boundaries.md) | ADR |
+| [FR-1070](functional/FR-1070-explore-finite-models-with-a-packed-native-cpu-transition-kernel.md) | FR |
+| [NFR-147](non-functional/NFR-147-measure-the-packed-native-model-explorer.md) | NFR |
+| [ADR-046](decisions/ADR-046-packed-native-cpu-model-explorer.md) | ADR |

@@ -1148,7 +1148,7 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
 /// stage settings: the in-process result is reproduced, `replay.input_bytes`
 /// bounds the reader, and stage limits reach recompilation and emission.
 #[test]
-#[trace("TC-721", "FR-121-AC-12", "FR-255-AC-24")]
+#[trace("TC-721", "FR-121-AC-12", "FR-255-AC-24", "FR-255-AC-81")]
 fn replay_with_limits_applies_the_callers_settings() {
     use fsl_command::command::{CommandLimits, RunLimits};
     use fsl_foundation::Setting;

@@ -1838,11 +1838,4 @@ mod tests {
         }
     }
 
-    #[trace("FR-202-AC-51")]
-    #[test]
-    #[ignore = "QSL-4939: requires removed Cancel poll-observer injection to trigger cancellation at an exact visit"]
-    fn root_membership_preserves_cancellation_during_the_original_pass() {
-        // QSL-4939: cancellation remains covered by live cause-based tests;
-        // this exact poll-count behavior needs the removed observer hook.
-    }
 }

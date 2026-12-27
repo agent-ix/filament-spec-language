@@ -377,10 +377,6 @@ mod cancellation_tests {
         assert_eq!(cancel.tripped(), None);
     }
 
-    #[test]
-    #[trace("FR-145-AC-9")]
-    #[ignore = "QSL-4939: bounded Cancel has no poll callback for proving no poll after native admission denial"]
-    fn native_admission_denial_does_not_poll_for_a_later_cancellation() {}
 
     #[test]
     #[trace("FR-145-AC-9")]

@@ -28,6 +28,8 @@ mod shim;
 
 pub use fsl_plan::coverage;
 pub use prepared::{CallableEntry, Jit, PreparedJit};
+#[cfg(feature = "test-support")]
+pub use prepared::CallCheckpoint;
 
 #[cfg(all(feature = "test-support", target_arch = "x86_64"))]
 pub use emit_plan::take_call_audit_counts_for_test;

@@ -2048,7 +2048,7 @@ pub(crate) fn evaluate_state_clause_with_types(
         name,
         observations,
         types,
-        SessionLimits::default(),
+        ctx.session_limits(),
         ctx,
     )
 }
@@ -3207,15 +3207,8 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         let world = self
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
-        evaluate_state_clause_observed(
-            self,
-            clause,
-            observations,
-            world.types(),
-            ctx,
-            limits,
-            SessionLimits::default(),
-        )
+        let session = ctx.session_limits();
+        evaluate_state_clause_observed(self, clause, observations, world.types(), ctx, limits, session)
     }
 
     fn evaluate_clause_set(

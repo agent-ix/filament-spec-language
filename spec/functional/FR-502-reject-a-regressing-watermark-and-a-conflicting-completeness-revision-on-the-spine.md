@@ -123,6 +123,19 @@ request supplied none. The same holds for a request that returns
   the ledger together and not per binding. When recording a position would make
   the covered identities of all entries together exceed it, the evaluator SHALL return `Incomplete(LimitReached{limit, value,
   setting})` with `limit` the kind (node count) and `setting` the name, and the ledger is unchanged.
+- **Stepping-monitor identity window.** FR-643's long-lived `MonitorSession`
+  additionally bounds retained identities by `monitor.retained_identities`.
+  After an accepted advance, the session keeps the newest `K` covered
+  identities for each binding, where `K` is that setting, and drops older
+  entries and their fingerprints from the carried ledger. This eviction does
+  not remove the retained watermark, completeness, scope or execution, and it
+  does not weaken the `progress.covered_positions` bound on entries that
+  remain. A later delivery whose identity is at or below the retained
+  watermark but has aged out of the window, the session SHALL refuse it as a
+  completeness contradiction. The session never accepts it without a retained
+  comparison.
+  `monitor.retained_identities` controls monitor-session evidence only; it is
+  not an alias for `progress.covered_positions`.
 - The evaluator SHALL decide whether a position is one that "the retained
   assertion did not cover" from the position's identity and its stamp: the stamp
   of a position in the supplied trace says whether it falls at or before the
