@@ -462,6 +462,19 @@ The command library SHALL read a persisted analyze document through the authorit
 
 Fresh completion SHALL expose the original native terminal records, the owner's typed category and each record's admitted provider origin before persistence admission. A record without an admitted producer SHALL retain an absent origin. Unsupported persistence SHALL leave that fresh completion and its typed cancellation, time-limit, internal-failure and evidence facts available without executing again or reconstructing facts from diagnostic text.
 
+For a `proved` result with a `bounded-complete` or `inductive` basis that is
+already supported by the persisted reader, the reader SHALL retain the optional
+FSpec FR-331 `cross_check` when the request selects an admitted first-party
+linked SMT provider. It SHALL read the existing closed object with exactly
+`tool` and `verdict`. The tool SHALL be `z3`, and the verdict SHALL be
+`proved`, `refuted` or `inconclusive`. An `uncertified` proved result
+can carry only an agreeing `proved` comparison. A `certified` result can
+retain a disagreeing comparison once the reader accepts its independently
+checked primary certificate. The comparison SHALL neither establish
+certification nor replace any primary check or request binding. A comparison
+on a result or provider outside this scope SHALL refuse through the same
+reader.
+
 ### Authored integer induction
 
 A certified proof of the mathematical integer induction in FR-1064 SHALL
@@ -672,6 +685,7 @@ The Counter fixture is FR-620's.
 | FR-621-AC-46 | A graph name without a supplied admitted original and a relation without a same-original association report the distinct local causes and exact pointers. FSpec FR-310 graph violations take precedence over these local custody faults. A graph allowance denial retains the original document identity, and ownership of a dynamic member pointer requires the originating graph allowance. | Test |
 | FR-621-AC-47 | An explicit-state item that its deadline cuts off gives record `incomplete` with cause `cancelled` and source `deadline`, and `exploration` with the states and transitions its engine had reached. A candidate-limited item keeps its typed limit and its own counts, including when another claim shares its model expansions. An item whose engine returned no counts has no `exploration`. | Test (TC-1581) |
 | FR-621-AC-48 | An accepted authored induction certificate round-trips from checked source and compiled package with basis `inductive` depth zero. Removing either part or substituting the scope, another query, a malformed proof, extra fields, or an unchecked rule does not authorize a certified result. | Test |
+| FR-621-AC-49 | A supported first-party linked SMT proof round-trips with its exact `cross_check` and primary proof basis and certification. Cover an uncertified proof with Z3 agreement and a certified authored induction from checked source and compiled package with a Z3 `inconclusive` comparison. An extra or missing member, another tool, an unknown verdict, an uncertified proved result with a disagreeing verdict, a comparison on a non-proved result, or a foreign provider refuses. A changed request or rejected primary certificate continues to refuse with the comparison present. | Test |
 
 ## Dependencies
 
