@@ -10,12 +10,23 @@ description = "FR-564, FR-565 (ADR-029 CB-4): the lifecycle conformance matrix t
 [features]
 default = []
 # Preserve the test-only reference substitution for existing fixture tests.
-test-support = ["fsl-qualification/test-support"]
+test-support = [
+    "fsl-qualification/test-support",
+    "dep:filament-canonical",
+    "dep:filament-exact",
+    "dep:filament-semantic-value",
+    "dep:fsl-foundation",
+]
 
 # The test package exercises the product API directly. Its catalog data and
 # fixture ownership remain here, while executable qualification lives in
 # `fsl-qualification`.
 [dependencies]
+filament-canonical = { workspace = true, optional = true }
+filament-exact = { workspace = true, optional = true }
+filament-semantic-value = { workspace = true, optional = true }
+fsl-foundation = { path = "../fsl-foundation", optional = true }
+
 [dev-dependencies]
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-analyze = { path = "../fsl-analyze", features = ["test-support"] }
@@ -50,6 +61,12 @@ fsl-forms = { path = "../fsl-forms" }
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+
+[[bin]]
+name = "fsl-parity-test-child"
+path = "tests/fixtures/child_parity/main.rs"
+required-features = ["test-support"]
+test = false
 
 [lints.rust]
 unsafe_code = "forbid"

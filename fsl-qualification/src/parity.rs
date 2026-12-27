@@ -379,6 +379,17 @@ pub enum ParityRefusal {
     /// The caller supplied no non-interpreter backend.
     #[error("empty-scope: no non-interpreter backend was supplied")]
     EmptyScope,
+    /// The descriptor does not name its implementation's kind.
+    #[error("backend-kind-mismatch: declared {}, actual {}", .declared.name(), .actual.name())]
+    BackendKindMismatch {
+        /// The kind used to register the backend.
+        declared: ExecutionBackendChoice,
+        /// The kind reported by the implementation.
+        actual: ExecutionBackendChoice,
+    },
+    /// The interpreter was supplied in the candidate list.
+    #[error("interpreter-candidate: parity supplies the interpreter as its reference")]
+    InterpreterCandidate,
     /// The corpus document was absent, unreadable, not JSON or without a
     /// `vectors` array, or a vector had no id or another vector's id. A
     /// problem confined to one vector's own members and files never refuses
@@ -403,6 +414,10 @@ impl ParityRefusal {
 }
 
 /// A supplied backend and its optional FR-560 construct coverage.
+///
+/// The kind must match the implementation's declared non-interpreter kind.
+/// A backend that runs in a child process supplies its implementation through
+/// the same checked execution seam as a backend that runs in the host.
 pub type BackendEntry<'a> = (
     ExecutionBackendChoice,
     &'a dyn SuppliedBackend,
@@ -413,9 +428,11 @@ pub type BackendEntry<'a> = (
 ///
 /// # Errors
 /// Returns [`ParityRefusal`] when the backend set is empty, the corpus
-/// document is refused as [`ParityRefusal::UnreadableCorpus`] describes, or
-/// `cancel` requests cancellation before completion. A unit or vector that
-/// cannot be built or prepared never refuses the run.
+/// document is refused as [`ParityRefusal::UnreadableCorpus`] describes, a
+/// descriptor names the wrong kind or supplies the interpreter, or `cancel`
+/// requests cancellation before completion. A unit or vector that cannot be
+/// built or prepared never refuses the run.
+#[implements("FR-563-AC-24")]
 pub fn run_parity(
     backends: &[BackendEntry<'_>],
     inputs: &ParityInputs,
@@ -424,6 +441,23 @@ pub fn run_parity(
 ) -> Result<ParityReport, ParityRefusal> {
     let interpreter = Interpreter;
     run_with_reference(&interpreter, backends, inputs, limits, cancel, None)
+}
+
+#[implements("FR-563-AC-25")]
+pub(crate) fn validate_backend_entries(backends: &[BackendEntry<'_>]) -> Result<(), ParityRefusal> {
+    for (declared, backend, _) in backends {
+        let actual = backend.backend_kind();
+        if *declared != actual {
+            return Err(ParityRefusal::BackendKindMismatch {
+                declared: *declared,
+                actual,
+            });
+        }
+        if actual == ExecutionBackendChoice::Interpreter {
+            return Err(ParityRefusal::InterpreterCandidate);
+        }
+    }
+    Ok(())
 }
 
 /// Test-only parity entry point that substitutes the reference evaluator.
@@ -534,9 +568,8 @@ fn run_with_reference(
     if backends.is_empty() {
         return Err(ParityRefusal::EmptyScope);
     }
-    if cancel.cause().is_some() {
-        return Err(ParityRefusal::Cancelled);
-    }
+    check_cancel(cancel)?;
+    validate_backend_entries(backends)?;
 
     let corpus = corpus_units(&inputs.corpus, cancel, selection)?;
     let not_selected = corpus.not_selected;

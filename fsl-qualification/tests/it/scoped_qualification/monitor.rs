@@ -7,6 +7,7 @@ use std::path::Path;
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_command::command::{RequestOverrides, RunLimits};
 use fsl_qualification::qualify::{Expected, NativeAnalysis, Subject};
+use fsl_qualification::test_support::InterpreterBackedJit;
 use fsl_qualification::{run_parity, ParityInputs, ParityLimits};
 
 use super::*;
@@ -132,7 +133,7 @@ fn parity(fixture: &Fixture) -> fsl_qualification::ParityReport {
     let mut inputs = ParityInputs::new(&fixture.corpus);
     inputs.count = 0;
     run_parity(
-        &[(ExecutionBackendChoice::Jit, &Interpreter, None)],
+        &[(ExecutionBackendChoice::Jit, &InterpreterBackedJit, None)],
         &inputs,
         &ParityLimits::default(),
         &Cancel::new(),
@@ -346,7 +347,7 @@ fn monitor_dependency_path_refusal_retains_the_unsafe_path_cause() {
     assert!(
         qualify::execute_with_backends(
             &fixture.inputs(&[A, B]),
-            &[(ExecutionBackendChoice::Jit, &Interpreter, None)]
+            &[(ExecutionBackendChoice::Jit, &InterpreterBackedJit, None)]
         )
         .is_err(),
         "whole-corpus safe-path validation still applies before a host or report"
@@ -368,7 +369,7 @@ fn standalone_monitor_selection_accepts_a_relative_corpus_directory() {
     let mut inputs = ParityInputs::new(relative);
     inputs.count = 0;
     let report = run_parity(
-        &[(ExecutionBackendChoice::Jit, &Interpreter, None)],
+        &[(ExecutionBackendChoice::Jit, &InterpreterBackedJit, None)],
         &inputs,
         &ParityLimits::default(),
         &Cancel::new(),

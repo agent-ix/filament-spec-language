@@ -8,7 +8,7 @@ fn assert_parity_refusal(fixture: &Fixture) {
         let mut inputs = ParityInputs::new(&fixture.corpus);
         inputs.count = 0;
         let backends: &[fsl_qualification::BackendEntry<'_>] =
-            &[(ExecutionBackendChoice::Jit, &Interpreter, None)];
+            &[(ExecutionBackendChoice::Jit, &InterpreterBackedJit, None)];
         let report = if reference {
             fsl_qualification::run_parity_with_reference(
                 &Interpreter,
@@ -65,7 +65,7 @@ fn assert_corpus_refusal(fixture: &Fixture, message: &str) {
         if reference {
             inputs.parity = Some(qualify::ParityTestOverride {
                 reference: &Interpreter,
-                backends: vec![(ExecutionBackendChoice::Jit, &Interpreter, None)],
+                backends: vec![(ExecutionBackendChoice::Jit, &InterpreterBackedJit, None)],
             });
         }
         let execution = if reference {
@@ -73,7 +73,7 @@ fn assert_corpus_refusal(fixture: &Fixture, message: &str) {
         } else {
             qualify::execute_with_backends_and_analysis(
                 &inputs,
-                &[(ExecutionBackendChoice::Jit, &Interpreter, None)],
+                &[(ExecutionBackendChoice::Jit, &InterpreterBackedJit, None)],
                 Some(&host),
             )
         }

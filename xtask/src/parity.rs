@@ -97,6 +97,9 @@ fn corpus_arg(operands: &[OsString]) -> Result<Option<PathBuf>> {
 fn refusal_message(refusal: ParityRefusal) -> String {
     match refusal {
         ParityRefusal::EmptyScope => "empty-scope".to_owned(),
+        ParityRefusal::BackendKindMismatch { .. } | ParityRefusal::InterpreterCandidate => {
+            refusal.to_string()
+        }
         ParityRefusal::UnreadableCorpus(path) => format!("unreadable-corpus: {}", path.display()),
         ParityRefusal::Cancelled => "cancelled".to_owned(),
         ParityRefusal::Stopped(stop) => format!("bounded comparison stopped: {stop:?}"),

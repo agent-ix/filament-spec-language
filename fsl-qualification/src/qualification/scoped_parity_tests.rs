@@ -2,9 +2,9 @@
 //! Parity accounting covers the resolved eligible identities only.
 
 use super::*;
+use crate::test_support::InterpreterBackedJit;
 use crate::{parity, ParityInputs, ParityLimits, ParityRefusal};
 use filament_eval::ExecutionBackendChoice;
-use fsl_eval::execution::Interpreter;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -50,7 +50,7 @@ fn resolved_parity_counts_exclude_outsiders_and_restore_selected_native_mismatch
     };
     let backends = [(
         ExecutionBackendChoice::Jit,
-        &Interpreter as &dyn fsl_eval::execution::SuppliedBackend,
+        &InterpreterBackedJit as &dyn fsl_eval::execution::SuppliedBackend,
         None,
     )];
     let report = parity::run_selected(
@@ -113,7 +113,7 @@ fn selected_parity_still_validates_outside_vector_identity_before_filtering() {
     };
     assert!(matches!(
         parity::run_selected(
-            &[(ExecutionBackendChoice::Jit, &Interpreter, None)],
+            &[(ExecutionBackendChoice::Jit, &InterpreterBackedJit, None)],
             &ParityInputs::new(root.path()),
             &ParityLimits::default(),
             &filament_exact::Cancel::new(),

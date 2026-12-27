@@ -48,7 +48,7 @@ fn execute(fixture: &Fixture) -> Execution {
     inputs.parity_count = Some(1);
     qualify::execute_with_backends(
         &inputs,
-        &[(ExecutionBackendChoice::Jit, &Interpreter, None)],
+        &[(ExecutionBackendChoice::Jit, &InterpreterBackedJit, None)],
     )
     .unwrap()
 }

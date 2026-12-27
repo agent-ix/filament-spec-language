@@ -89,7 +89,7 @@ fn an_i11_fixture_without_its_isolated_caller_refuses_before_any_report() {
 fn native_caller_descriptor_is_not_selected_beside_a_genuine_function() {
     use filament_eval::ExecutionBackendChoice;
     use filament_exact::Cancel;
-    use fsl_eval::execution::Interpreter;
+    use fsl_qualification::test_support::InterpreterBackedJit;
     use fsl_qualification::{run_parity, BackendEntry, ParityInputs, ParityLimits};
 
     let mut fixture = Fixture::new(
@@ -117,7 +117,7 @@ fn native_caller_descriptor_is_not_selected_beside_a_genuine_function() {
     std::fs::write(fixture.corpus.join("inputs/manifest-selection.txt"), include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/initial/manifest-selection.txt")).unwrap();
     fixture.value["vectors"].as_array_mut().unwrap().push(json!({"id":"native-caller-no-function","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"input","path":"inputs/i11-descriptor.json"},{"kind":"bytes","path":"inputs/manifest-selection.txt"}]},"expected":{"disposition":"value","value":null}}));
     fixture.write();
-    let interpreter = Interpreter;
+    let interpreter = InterpreterBackedJit;
     let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &interpreter, None)];
     let report = run_parity(
         &backends,

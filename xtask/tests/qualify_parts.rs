@@ -7,6 +7,8 @@ use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 use fsl_qualification::qualify::{self, QualifyInputs};
+#[cfg(feature = "test-support")]
+use fsl_qualification::test_support::InterpreterBackedJit;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -249,7 +251,7 @@ fn a_parity_backed_run_names_the_three_parts_and_qualifies() {
     let interpreter = Interpreter;
     inputs.parity = Some(fsl_qualification::qualify::ParityTestOverride {
         reference: &interpreter,
-        backends: vec![(ExecutionBackendChoice::Jit, &interpreter, None)],
+        backends: vec![(ExecutionBackendChoice::Jit, &InterpreterBackedJit, None)],
     });
     let outcome = qualify::run(&inputs).expect("the gate runs");
     assert_eq!(outcome.code, 0, "{}", outcome.stdout);
@@ -290,7 +292,7 @@ fn a_failing_matrix_case_fails_the_gate_by_name() {
         reference: &interpreter,
         backends: vec![(
             filament_eval::ExecutionBackendChoice::Jit,
-            &interpreter,
+            &InterpreterBackedJit,
             None,
         )],
     });
@@ -362,15 +364,13 @@ fn no_linked_backend_is_a_passing_no_backend_part() {
 #[trace("TC-1396", "FR-567-AC-4")]
 #[test]
 fn reference_fault_fails_qualification_by_finding() {
-    use fsl_eval::execution::Interpreter;
     let (_fspec, mut inputs) = inputs();
     let fault = fsl_qualification::FaultInjectingBackend;
-    let interpreter = Interpreter;
     inputs.parity = Some(fsl_qualification::qualify::ParityTestOverride {
         reference: &fault,
         backends: vec![(
             filament_eval::ExecutionBackendChoice::Jit,
-            &interpreter,
+            &InterpreterBackedJit,
             None,
         )],
     });
@@ -443,7 +443,7 @@ fn a_replacement_unit_count_sets_the_generated_units_and_has_no_option() {
     let corpus_cases = fsl_qualification::run_parity(
         &[(
             filament_eval::ExecutionBackendChoice::Jit,
-            &interpreter,
+            &InterpreterBackedJit,
             None,
         )],
         &corpus_only,
@@ -540,7 +540,7 @@ fn an_unbuildable_vector_fails_parity_and_a_duplicate_id_refuses() {
         reference: &interpreter,
         backends: vec![(
             filament_eval::ExecutionBackendChoice::Jit,
-            &interpreter,
+            &InterpreterBackedJit,
             None,
         )],
     });

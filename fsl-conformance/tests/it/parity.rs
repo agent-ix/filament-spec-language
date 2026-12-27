@@ -17,10 +17,14 @@ use fsl_eval::execution::{
 };
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
+use fsl_qualification::test_support::InterpreterBackedJit;
 use fsl_qualification::{
     run_parity, BackendEntry, FindingKind, ParityInputs, ParityLimits, ParityMember, ParityRefusal,
     ParityReport, UnbuildableCause,
 };
+
+#[cfg(feature = "test-support")]
+mod child_process;
 use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
@@ -803,7 +807,7 @@ fn corpus_only(path: &std::path::Path) -> ParityInputs {
 #[test]
 fn generated_decimal_probe_is_admitted_and_compared() {
     let corpus = empty_corpus();
-    let interpreter = Interpreter;
+    let interpreter = InterpreterBackedJit;
     let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &interpreter, None)];
     let report = run_parity(
         &backends,
@@ -870,7 +874,7 @@ fn generated_units_are_reproducible_for_the_default_seed() {
 #[test]
 fn interpreter_backend_passes_default_generated_scope() {
     let corpus = empty_corpus();
-    let interpreter = Interpreter;
+    let interpreter = InterpreterBackedJit;
     let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &interpreter, None)];
     let report = run_parity(
         &backends,
@@ -892,7 +896,7 @@ fn interpreter_backend_passes_default_generated_scope() {
 #[test]
 fn interpreter_backend_passes_a_selected_corpus_vector() {
     let corpus = inc_corpus();
-    let interpreter = Interpreter;
+    let interpreter = InterpreterBackedJit;
     let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &interpreter, None)];
     let report = run_parity(
         &backends,
@@ -916,7 +920,7 @@ fn interpreter_backend_passes_a_selected_corpus_vector() {
 fn refused_draws_beyond_the_bound_fail_the_gate() {
     assert_eq!(ParityLimits::default().max_discarded, 10_000);
     let corpus = empty_corpus();
-    let interpreter = Interpreter;
+    let interpreter = InterpreterBackedJit;
     let backends: [BackendEntry<'_>; 2] = [
         (ExecutionBackendChoice::Jit, &interpreter, None),
         (ExecutionBackendChoice::Jit, &interpreter, None),
@@ -1365,7 +1369,7 @@ impl ExecutionBackend for FirstPrepareFails {
 #[test]
 fn reference_preparation_failures_are_findings() {
     let corpus = inc_corpus_with_count(2);
-    let interpreter = Interpreter;
+    let interpreter = InterpreterBackedJit;
     let backends: [BackendEntry<'_>; 2] = [
         (ExecutionBackendChoice::Jit, &interpreter, None),
         (ExecutionBackendChoice::Jit, &interpreter, None),
@@ -1767,7 +1771,7 @@ fn unbuildable_vectors_are_listed_and_found_while_the_rest_run() {
     let mut vectors = vec![fixture.inc.clone()];
     vectors.extend(fixture.defective.iter().map(|(vector, _)| vector.clone()));
     write_vectors(&fixture.corpus, &vectors);
-    let interpreter = Interpreter;
+    let interpreter = InterpreterBackedJit;
     let backends: [BackendEntry<'_>; 2] = [
         (ExecutionBackendChoice::Jit, &interpreter, None),
         (ExecutionBackendChoice::Jit, &interpreter, None),
@@ -1830,7 +1834,7 @@ fn unbuildable_vectors_are_listed_and_found_while_the_rest_run() {
 #[test]
 fn an_expected_refusal_excuses_only_what_fsl_refuses() {
     let fixture = defective_corpus();
-    let interpreter = Interpreter;
+    let interpreter = InterpreterBackedJit;
     let backends: [BackendEntry<'_>; 2] = [
         (ExecutionBackendChoice::Jit, &interpreter, None),
         (ExecutionBackendChoice::Jit, &interpreter, None),
@@ -2058,7 +2062,7 @@ fn a_prefix_call_is_compared() {
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction inc using v(x: Int[0, 9], y: Int[0, 9]): Int[0, 18] pure { x + y }\n",
     )
     .expect("a two-parameter source");
-    let interpreter = Interpreter;
+    let interpreter = InterpreterBackedJit;
     let completing = CompletingBackend;
     let report = run_parity(
         &[
@@ -2147,7 +2151,7 @@ fn a_clause_call_is_unselected_and_a_current_directory_path_is_read() {
             ),
         ],
     );
-    let interpreter = Interpreter;
+    let interpreter = InterpreterBackedJit;
     let report = run_parity(
         &[(ExecutionBackendChoice::Jit, &interpreter, None)],
         &corpus_only(corpus.path()),
@@ -2168,7 +2172,7 @@ fn a_clause_call_is_unselected_and_a_current_directory_path_is_read() {
 fn reference_fault_and_preflight_refusals_are_distinct() {
     let corpus = inc_corpus();
     let reference = fsl_qualification::FaultInjectingBackend;
-    let interpreter = Interpreter;
+    let interpreter = InterpreterBackedJit;
     let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &interpreter, None)];
     let report = fsl_qualification::run_parity_with_reference(
         &reference,

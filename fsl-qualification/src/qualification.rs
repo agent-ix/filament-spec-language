@@ -1094,12 +1094,13 @@ fn execute_prepared(
             crate::qualify::PartResult::Failed
         },
         failures: corpus_failures,
+        backends: BTreeMap::new(),
     }];
     parts.push(crate::qualify::lifecycle_part(matrix));
     parts.push(if let Some(runner) = parity_runner {
         runner(&corpus_root, selection)?
     } else {
-        crate::qualify::parity_part(&corpus_root, selection)?
+        crate::qualify::no_backend_part()
     });
     let qualified = parts.iter().all(crate::qualify::PartReport::passed);
     let report = Report {
@@ -1755,6 +1756,7 @@ fn count_outcomes(capabilities: &[CapabilityReport]) -> Counts {
 }
 
 #[implements("FR-352-AC-4", "FR-352-AC-5", "FR-352-AC-6")]
+#[implements("FR-567-AC-18")]
 fn render_text(report: &Report) -> String {
     let label = if report.default_scope {
         "complete-v1"
@@ -1780,6 +1782,9 @@ fn render_text(report: &Report) -> String {
     ));
     for part in &report.parts {
         output.push_str(&format!("part {}: {}\n", part.part, part.result.as_str()));
+        for (backend, result) in &part.backends {
+            output.push_str(&format!("  {backend}: {}\n", result.as_str()));
+        }
         for failure in &part.failures {
             output.push_str(&format!("  {failure}\n"));
         }
@@ -2232,6 +2237,7 @@ mod tests {
                 part: "parity",
                 result: crate::qualify::PartResult::Passed,
                 failures: Vec::new(),
+                backends: std::collections::BTreeMap::new(),
             })
         };
         let execution =
@@ -2358,6 +2364,7 @@ mod tests {
                 part: "parity",
                 result: crate::qualify::PartResult::Passed,
                 failures: Vec::new(),
+                backends: std::collections::BTreeMap::new(),
             })
         };
         std::thread::Builder::new()

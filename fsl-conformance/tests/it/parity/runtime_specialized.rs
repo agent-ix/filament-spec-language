@@ -4,7 +4,7 @@
 use super::{corpus_only, inc_corpus};
 use filament_eval::ExecutionBackendChoice;
 use filament_exact::Cancel;
-use fsl_eval::execution::Interpreter;
+use fsl_qualification::test_support::InterpreterBackedJit;
 use fsl_qualification::{run_parity, BackendEntry, ParityLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -50,7 +50,7 @@ fn three_genuine_specialized_packets_are_not_selected_beside_a_real_function() {
         }));
     }
     std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
-    let interpreter = Interpreter;
+    let interpreter = InterpreterBackedJit;
     let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &interpreter, None)];
     let report = run_parity(
         &backends,

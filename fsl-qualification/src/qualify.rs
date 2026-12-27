@@ -4,6 +4,7 @@
 //! FR-565 `lifecycle-matrix` and the FR-563 `parity` over the non-interpreter
 //! backends the workspace links.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
 use std::path::PathBuf;
@@ -103,6 +104,10 @@ pub struct PartReport {
     /// What failed, as `lifecycle-matrix/<verb>/<kind>` or `parity/<backend>`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<String>,
+    /// For parity, the result of every supplied backend kind under its
+    /// `parity/<backend>` name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub backends: BTreeMap<String, PartResult>,
 }
 
 impl PartReport {
@@ -271,13 +276,18 @@ fn lifecycle_matrix_part(cells: &[MatrixCell]) -> PartReport {
             PartResult::Failed
         },
         failures,
+        backends: BTreeMap::new(),
     }
 }
 
-/// The `parity` part (FR-563, FR-567) over the corpus already preflighted by
-/// this qualification run.
-pub(crate) fn parity_part(corpus: &Path, selection: &ResolvedSelection) -> Result<PartReport> {
-    parity_part_with_backends(&[], &ParityInputs::new(corpus), selection)
+/// The `parity` part when the host supplies no non-interpreter backend.
+pub(crate) fn no_backend_part() -> PartReport {
+    PartReport {
+        part: "parity",
+        result: PartResult::NoBackend,
+        failures: Vec::new(),
+        backends: BTreeMap::new(),
+    }
 }
 
 /// Run the parity part with exactly the backends supplied by the host.
@@ -286,22 +296,19 @@ pub(crate) fn parity_part_with_backends(
     backends: &[BackendEntry<'_>],
     inputs: &ParityInputs,
     selection: &ResolvedSelection,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<PartReport> {
     if backends.is_empty() {
-        return Ok(PartReport {
-            part: "parity",
-            result: PartResult::NoBackend,
-            failures: Vec::new(),
-        });
+        return Ok(no_backend_part());
     }
     let report = crate::parity::run_selected(
         backends,
         inputs,
         &ParityLimits::default(),
-        &filament_exact::Cancel::new(),
+        cancel,
         selection,
     )
-    .map_err(|refusal| Error::QualificationRefusal(refusal.to_string()))?;
+    .map_err(|refusal| parity_error(refusal, cancel))?;
     Ok(parity_report_part(report))
 }
 
@@ -312,28 +319,41 @@ pub(crate) fn parity_part_with_reference(
     backends: &[BackendEntry<'_>],
     inputs: &ParityInputs,
     selection: &ResolvedSelection,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<PartReport> {
     if backends.is_empty() {
-        return Ok(PartReport {
-            part: "parity",
-            result: PartResult::NoBackend,
-            failures: Vec::new(),
-        });
+        return Ok(no_backend_part());
     }
     let report = crate::parity::run_selected_with_reference(
         reference,
         backends,
         inputs,
         &ParityLimits::default(),
-        &filament_exact::Cancel::new(),
+        cancel,
         selection,
     )
-    .map_err(|refusal| crate::error::Error::QualificationRefusal(refusal.to_string()))?;
+    .map_err(|refusal| parity_error(refusal, cancel))?;
     Ok(parity_report_part(report))
 }
 
-#[implements("FR-563-AC-19")]
+fn parity_error(refusal: crate::ParityRefusal, cancel: &fsl_replay::Cancel) -> Error {
+    match cancel.cause() {
+        Some(cause) => Error::Cancelled(cause),
+        None => Error::QualificationRefusal(refusal.to_string()),
+    }
+}
+
+#[implements("FR-563-AC-19", "FR-567-AC-18")]
 fn parity_report_part(report: ParityReport) -> PartReport {
+    let mut backends = BTreeMap::new();
+    for backend in &report.backends {
+        let name = format!("parity/{}", backend.backend.name());
+        if backend.total_findings == 0 {
+            backends.entry(name).or_insert(PartResult::Passed);
+        } else {
+            backends.insert(name, PartResult::Failed);
+        }
+    }
     let mut failures = report
         .backends
         .iter()
@@ -341,7 +361,7 @@ fn parity_report_part(report: ParityReport) -> PartReport {
             backend.findings.iter().map(move |finding| {
                 let mut line = format!(
                     "parity/{}: {:?}: unit={} entry={} arguments={:?} reference={:?} result={:?}",
-                    format!("{:?}", backend.backend).to_ascii_lowercase(),
+                    backend.backend.name(),
                     finding.kind,
                     finding.unit,
                     finding.entry,
@@ -376,6 +396,7 @@ fn parity_report_part(report: ParityReport) -> PartReport {
             PartResult::Failed
         },
         failures,
+        backends,
     }
 }
 
@@ -490,6 +511,7 @@ pub fn execute_with_i11<C: qualification::runtime_i11::NativeI11Caller>(
     "FR-1061-AC-5"
 )]
 #[implements("FR-563-AC-21")]
+#[implements("FR-567-AC-19")]
 #[implements("FR-350-AC-85", "FR-350-AC-86")]
 fn execute_configured(
     inputs: &QualifyInputs<'_>,
@@ -512,6 +534,13 @@ fn execute_configured(
     let replacement = inputs.matrix.as_deref();
     #[cfg(not(feature = "test-support"))]
     let replacement = None;
+    #[cfg(feature = "test-support")]
+    let backends = inputs
+        .parity
+        .as_ref()
+        .map_or(backends, |parity| &parity.backends);
+    crate::parity::validate_backend_entries(backends)
+        .map_err(|refusal| Error::QualificationRefusal(refusal.to_string()))?;
     let run_parity = |corpus: &Path, selection: &ResolvedSelection| {
         #[cfg_attr(not(feature = "test-support"), allow(unused_mut))]
         let mut parity_inputs = ParityInputs::new(corpus);
@@ -523,13 +552,14 @@ fn execute_configured(
             if let Some(parity) = &inputs.parity {
                 return parity_part_with_reference(
                     parity.reference,
-                    &parity.backends,
+                    backends,
                     &parity_inputs,
                     selection,
+                    cancel,
                 );
             }
         }
-        parity_part_with_backends(backends, &parity_inputs, selection)
+        parity_part_with_backends(backends, &parity_inputs, selection, cancel)
     };
     run(replacement, Some(&run_parity), cancel)
 }
