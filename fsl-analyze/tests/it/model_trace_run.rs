@@ -238,7 +238,7 @@ fn model_trace_with_a_disabled_step_has_no_activation_evidence() {
         &Cancel::new(),
     )
     .expect("the native model route reports the blocked step");
-    let ClauseDisposition::Admit(fsl_semantics::model::observation::AdmissionFailure::Refused(refusal)) = report.disposition else {
+    let ClauseDisposition::Admit(fsl_semantics::model::observation::AdmissionFailure::Refused(refusal)) = &report.disposition else {
         panic!("the disabled step is an admission refusal: {:?}", report.disposition);
     };
     assert!(
