@@ -200,8 +200,11 @@ pub enum Outcome {
     Undefined {
         reason: String,
     },
-    /// FSpec FR-352 "Members": `value` and `setting` are written exactly for
-    /// a limit a setting raises.
+    /// FR-286's common stop, with its caller-owned occurrence projection.
+    Stopped {
+        stop: Box<serde_json::Value>,
+    },
+    /// A stage-local limit or typed relationship admission reason.
     Incomplete {
         limit: String,
         #[serde(
@@ -275,18 +278,15 @@ impl Outcome {
         }
     }
 
-    /// The stop of an execution: its limit is the last segment of the setting
-    /// that raises its bound, or its cause when no setting does. The bound
-    /// and the setting are carried when the stop has them, so a deadline or
-    /// cancellation, which has no bound, names none.
+    /// Write an execution stop with its original location and call stack.
     #[implements("FR-267-AC-43", "FSpec-FR-352-AC-30")]
     #[doc(hidden)]
-    pub fn stopped(record: &fsl_foundation::stop_record::StopRecord) -> Self {
-        Self::Incomplete {
-            limit: stop_limit_name(record).to_owned(),
-            value: record.bound.map(|bound| bound.to_string()),
-            setting: record.setting.map(str::to_owned),
-        }
+    pub fn stopped(
+        record: &fsl_foundation::stop_record::StopRecord,
+        limits: &fsl_foundation::identity_text::WireLimits<'_>,
+    ) -> Result<Self, super::NativeRunResultError> {
+        super::stop_wire::write_clause_stop(record, limits)
+            .map(|stop| Self::Stopped { stop: Box::new(stop) })
     }
 
     /// A refusal with no locus or location.

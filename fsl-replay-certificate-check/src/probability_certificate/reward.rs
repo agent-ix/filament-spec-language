@@ -81,6 +81,105 @@ pub(super) struct RewardGraph {
     pub(super) costs: BTreeMap<ProbabilityProductKey, Vec<Vec<Rational>>>,
 }
 
+/// Check a finite DTMC action's Bellman value. An edge to an infinite state
+/// gives no finite value. Only an arithmetic bit stop permits trying the
+/// equivalent factored sum for an action with a uniform immediate reward.
+#[implements("FR-201-AC-35", "FR-201-AC-38")]
+pub(super) fn exact_dtmc_action_value(
+    choice: &[ProbabilityEdge],
+    costs: Option<&[Rational]>,
+    values: &BTreeMap<ProbabilityProductKey, Rational>,
+    infinite: &BTreeSet<ProbabilityProductKey>,
+    meter: &ProbabilityCheck<'_>,
+    cancel: &Cancel,
+) -> Result<Option<Rational>, ProbabilityDocumentError> {
+    let value = (|| {
+        let mut sum = meter.integer(0)?;
+        for (index, edge) in choice.iter().enumerate() {
+            visit(cancel, meter)?;
+            if edge.probability.is_zero() {
+                continue;
+            }
+            if infinite.contains(&edge.target) {
+                return Ok(None);
+            }
+            let continuation = values
+                .get(&edge.target)
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            let cost = costs
+                .and_then(|costs| costs.get(index))
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            let term = meter.mul(&edge.probability, &meter.add(cost, continuation)?)?;
+            sum = super::document::arithmetic(
+                filament_exact::RationalArithmetic::Add(&sum, &term),
+                meter,
+                cancel,
+            )?;
+        }
+        Ok(Some(sum))
+    })();
+    match value {
+        Err(error)
+            if matches!(&error, ProbabilityDocumentError::Stopped(stop)
+                if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+                    && stop.setting == Some("value.integer_bits")) =>
+        {
+            let factored = uniform_charge_value(choice, costs, values, infinite, meter, cancel)?;
+            factored.map_or(Err(error), |value| Ok(Some(value)))
+        }
+        value => value,
+    }
+}
+
+fn uniform_charge_value(
+    choice: &[ProbabilityEdge],
+    costs: Option<&[Rational]>,
+    values: &BTreeMap<ProbabilityProductKey, Rational>,
+    infinite: &BTreeSet<ProbabilityProductKey>,
+    meter: &ProbabilityCheck<'_>,
+    cancel: &Cancel,
+) -> Result<Option<Rational>, ProbabilityDocumentError> {
+    let Some(costs) = costs.filter(|costs| costs.len() == choice.len()) else {
+        return Ok(None);
+    };
+    let mut charge = None;
+    for (edge, cost) in choice.iter().zip(costs) {
+        visit(cancel, meter)?;
+        if edge.probability.is_zero() {
+            continue;
+        }
+        if negative(&edge.probability)
+            || infinite.contains(&edge.target)
+            || charge.is_some_and(|charge| charge != cost)
+        {
+            return Ok(None);
+        }
+        charge = Some(cost);
+    }
+    let Some(charge) = charge else {
+        return Ok(None);
+    };
+    let mut mass = meter.integer(0)?;
+    let mut future = meter.integer(0)?;
+    for edge in choice {
+        visit(cancel, meter)?;
+        if edge.probability.is_zero() {
+            continue;
+        }
+        let Some(continuation) = values.get(&edge.target) else {
+            return Ok(None);
+        };
+        mass = meter.add(&mass, &edge.probability)?;
+        let term = meter.mul(&edge.probability, continuation)?;
+        future = meter.add(&future, &term)?;
+    }
+    if !meter.cmp(&mass, &meter.integer(1)?)?.is_eq() {
+        return Ok(None);
+    }
+    // For unit total mass, the common charge contributes exactly once.
+    meter.add(charge, &future).map(Some)
+}
+
 /// Resolve the actual checked model reward and selected numeric unit.
 #[implements("FR-940-AC-39")]
 pub(super) fn objective(

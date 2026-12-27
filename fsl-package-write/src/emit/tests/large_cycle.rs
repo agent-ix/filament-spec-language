@@ -82,7 +82,6 @@ fn a_100000_node_cycle_emits_and_reads_back_under_supplied_limits() {
         .with_nodes(500_000)
         .with_edges(1_000_000)
         .with_occurrences(500_000)
-        .with_work(u64::MAX)
         .with_storage(LARGE_STORAGE)
         .with_read_storage_bytes(LARGE_STORAGE);
     let read = read_v2(

@@ -81,15 +81,21 @@ The terminal record type and its `Certification` member are FSL's, in
 layer 6 `fsl-replay` (FR-127, ADR-018 PC-1). FSL settles the records of its
 native engines and of process plugins there; CG keeps the C-09 map that
 settles a Kani outcome (ADR-013 C-09), run by the orchestrating driver
-(ADR-011 T-13). Every `proved` record carries exactly one certification, by
-its producer:
+(ADR-011 T-13). The driver submits or performs a linked replay action by the
+subject route; CG builds model replay requests, and FSL evaluates the selected
+rule over the returned images. A positive-check Kani proof settles as
+`proved` with the `bounded-proof` basis and `uncertified` certification,
+naming the backend. Zero-check, cover-unsatisfied and vacuous Kani outcomes
+settle as `inconclusive` with cause `kani_vacuous_proof`, with no proof basis
+or certification. Every other `proved` record carries exactly one
+certification, by its producer:
 
 | Producer of the `proved` result | Settled by | Certification | The record also names |
 | --- | --- | --- | --- |
 | An `analyze` engine whose certificate a qualified-core checker accepted (FR-281, FR-282) | FSL, `fsl-replay` | `certified` | the checker that accepted it |
 | A native `analyze` engine with no qualified-core certificate checker (FR-281) | FSL, `fsl-replay` | `uncertified` | the engine |
 | A third-party out-of-process plugin | FSL, `fsl-replay` | `trusted` | the plugin's `BackendId` |
-| The Kani backend, whose prove path is part of the qualified core (ADR-029 CB-2) | CG, C-09 | `certified` | the backend's `BackendId` |
+| The Kani backend | CG, C-09 | `uncertified` | the backend's `BackendId` |
 | The SMT provider route | FSL, `fsl-replay`, after FR-314's check (FR-127) | `certified` when FR-314 verifies the solver's certificate, `uncertified` when the certificate is absent or unverifiable | the backend's `BackendId` |
 
 FSpec FR-331 owns the wire member `certification` and its three values;
@@ -573,8 +579,11 @@ One FSL terminal record per routed item.
 - When an `analyze` engine with no qualified-core certificate checker
   reports a proof, FSL shall settle the item `proved` with the
   certification `uncertified` and the engine's name.
-- The terminal record type shall hold a Kani `proved` that CG's C-09 map
-  settles with the certification `certified`.
+- The terminal record type shall hold a positive-check Kani `proved` that
+  CG's C-09 map settles with the `bounded-proof` basis and certification
+  `uncertified`, naming the backend. A zero-check, cover-unsatisfied or
+  vacuous Kani outcome settles `inconclusive` with cause `kani_vacuous_proof`
+  and has no proof basis or certification.
 - FSL shall settle an SMT-route `proved` result's certification from
   FR-314's check alone, with no input from the cross-check.
 - When an SMT result carries a cross-check verdict, FSL shall settle the
@@ -617,10 +626,10 @@ One FSL terminal record per routed item.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-290-AC-1 | A third-party provider's (plugin's) FR-331 result of `proved` for a routed non-hybrid item with a basis admitted for that item settles a terminal record with value `proved`, the provider's `BackendId` and certification `trusted`; for a hybrid claim, FR-290-AC-5's bounded-solver basis uses the coverage-checked hybrid settlement. The FR-281-AC-1 record's certification is `certified`, naming the EN-5 checker; FR-281-AC-4's record from EN-1 under partial-order reduction (no core checker), observed at `analyze` over an engine set holding EN-1, has certification `uncertified`, naming that engine; a Kani `proved` record built as C-09 carries `certified`. | Test (TC-774) |
+| FR-290-AC-1 | A third-party provider's (plugin's) FR-331 result of `proved` for a routed non-hybrid item with a basis admitted for that item settles a terminal record with value `proved`, the provider's `BackendId` and certification `trusted`; for a hybrid claim, FR-290-AC-5's bounded-solver basis uses the coverage-checked hybrid settlement. The FR-281-AC-1 record's certification is `certified`, naming the EN-5 checker; FR-281-AC-4's record from EN-1 under partial-order reduction (no core checker), observed at `analyze` over an engine set holding EN-1, has certification `uncertified`, naming that engine; a positive-check Kani `proved` record built as C-09 has the `bounded-proof` basis and certification `uncertified`, naming the backend. A zero-check, cover-unsatisfied or vacuous Kani outcome settles `inconclusive` with cause `kani_vacuous_proof`, with no basis or certification. | Test (TC-774) |
 | FR-290-AC-2 | A process-provider counterexample that replay reproduces settles `refuted`; one whose assignment replay evaluates to `true` settles `inconclusive` with cause `replay_parity`; one naming a parameter the function lacks settles `inconclusive` with cause `replay_refused`. | Test (TC-774) |
 | FR-290-AC-3 | A process-provider result that fails the FR-331 reader builds no terminal record from its body, and its items settle as FR-291 states. | Test (TC-774) |
-| FR-290-AC-4 | The text rendering (FR-298) of AC-1's plugin record shows `proved` with the label `trusted` beside it, and its JSON outcome document holds the certification `trusted`; the `uncertified` record renders with the label `uncertified` beside `proved`; the AC-1 Kani record renders `proved` with the label `certified` beside it. | Test (TC-774) |
+| FR-290-AC-4 | The text rendering (FR-298) of AC-1's plugin record shows `proved` with the label `trusted` beside it, and its JSON outcome document holds the certification `trusted`; the `uncertified` record renders with the label `uncertified` beside `proved`; the AC-1 positive-check Kani record renders `proved` with the label `uncertified` beside it. | Test (TC-774) |
 | FR-290-AC-5 | `read_plugin_basis` reads `{"type":"exhaustive"}` as `Exhaustive`, `{"type":"bounded-complete","depth":4}` as `BoundedComplete{depth:4}`, `{"type":"inductive","depth":0}` as `Inductive{depth:0}`, `{"type":"bounded-solver","exhaustive":["time"],"horizon":{"denominator":"2","numerator":"5"},"jumps":3,"method":"delta-complete"}` as `BoundedSolver{DeltaComplete, 5/2, 3, {Time}}`, the same basis with `method` `"flowpipe-unrounded"` as `BoundedSolver{FlowpipeUnrounded, 5/2, 3, {Time}}`, and `{"type":"reduced","reductions":[{"parameters":{"proviso":"breadth-first-revisit"},"reduction":"partial-order","row":"invariant"},{"parameters":{"classes":[["a","b"]]},"reduction":"copy-swap","row":"hyper"}]}` as `Reduced` holding `PartialOrder{BreadthFirstRevisit}` then `CopySwap{[["a","b"]]}`. Non-hybrid proof bases other than `BoundedSolver`, passed to `TerminalRecord::from_plugin_proof`, settle `proved` with `trusted`, naming the plugin. A `BoundedSolver` is refused by `from_plugin_proof`; on a hybrid claim, it is passed to `hybrid_plugin_proof_record`, where coverage satisfying FR-250 settles `proved`, `trusted`, naming the plugin, and insufficient coverage settles `inconclusive` with `InsufficientHorizon` carrying the reported coverage. | Test (TC-774) |
 | FR-290-AC-6 | `read_plugin_basis` refuses each of these, with the refusal and pointer given: <br>- each of the six core-only spellings with its valid FR-331 payload, and `{"type":"closed-form","extra":1}`: `CoreOnlyBasis` at `/basis/type` (the spelling is read before the members); <br>- `{"type":"replay-parity"}` and `{"type":"bounded_complete","depth":4}`: `UnknownSpelling` at `/basis/type`; <br>- `"exhaustive"`: `Malformed` at `/basis`; <br>- `{"depth":4}`: `MissingMember` at `/basis/type`; <br>- `{"type":7}`: `Malformed` at `/basis/type`; <br>- `{"type":"inductive"}`: `MissingMember` at `/basis/depth`; <br>- `{"type":"exhaustive","depth":3}`: `UnknownMember` at `/basis/depth`; <br>- `{"type":"inductive","depth":"3"}`, `{"type":"inductive","depth":-1}` and `{"type":"inductive","depth":9007199254740992}`: `Malformed` at `/basis/depth`; <br>- a `bounded-solver` with `method` `"dreal"` or `""`: `Malformed` at `/basis/method`; <br>- a `bounded-solver` with horizon `{"denominator":"1","numerator":"-1"}` or `{"denominator":"4","numerator":"2"}`: `Malformed` at `/basis/horizon`; <br>- a `reduced` whose first reduction is `symmetry` with one valid FR-382 declaration: `Unsupported` at `/basis/reductions/0/reduction`; <br>- a `reduced` whose first reduction is a `copy-swap` with the class `["a","a"]`: `Malformed` at `/basis/reductions/0/parameters/classes/0`. | Test (TC-774) |
 | FR-290-AC-7 | `read_plugin_certification` accepts `"trusted"`. It refuses an absent member with `MissingMember` at `/certification`, `7` and `"vouched"` each with `Malformed` at `/certification`, and `"certified"` and `"uncertified"` each with `CertificationNotTrusted` at `/certification`. For a `proved` entry with `certification` `"certified"` and basis `{"type":"bounded-proof","checks":3}`, the driver's reading order returns `CertificationNotTrusted`. | Test (TC-774) |

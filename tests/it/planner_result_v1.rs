@@ -14,6 +14,9 @@ use fsl_replay_base::test_support::prelude::{
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
 #[path = "../../examples/planner_result_v1.rs"]
@@ -24,6 +27,135 @@ fn pair_document() -> Value {
     static PAIR: OnceLock<Value> = OnceLock::new();
     PAIR.get_or_init(|| runtime_example::produce().expect("the real producer emits a pair"))
         .clone()
+}
+
+fn planner_result_cli() -> PathBuf {
+    let path = std::env::var_os("FSL_PLANNER_RESULT_V1_EXE")
+        .map(PathBuf::from)
+        .expect("FSL_PLANNER_RESULT_V1_EXE names the staged planner result example");
+    assert!(
+        path.is_file(),
+        "staged planner result example does not exist: {}",
+        path.display()
+    );
+    path
+}
+
+fn run_planner_result_cli(args: &[&str], input: Option<&[u8]>) -> Output {
+    let mut child = Command::new(planner_result_cli())
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("staged planner result example starts");
+    if let Some(input) = input {
+        child
+            .stdin
+            .take()
+            .expect("child stdin is piped")
+            .write_all(input)
+            .expect("child receives complete test input");
+    } else {
+        drop(child.stdin.take());
+    }
+    child.wait_with_output().expect("child output is collected")
+}
+
+#[trace("FR-530-AC-25")]
+#[test]
+#[ignore = "requires FSL_PLANNER_RESULT_V1_EXE to name a staged example binary"]
+fn scoped_cli_verifier_admits_only_real_pairs() {
+    let produced = run_planner_result_cli(&[], None);
+    assert!(
+        produced.status.success(),
+        "no-argument producer failed: {}",
+        String::from_utf8_lossy(&produced.stderr)
+    );
+    let pair: Value = serde_json::from_slice(&produced.stdout)
+        .expect("no-argument invocation emits a genuine JSON pair");
+    assert_eq!(pair["format"], PAIR_FORMAT);
+
+    let accepted = run_planner_result_cli(&["--verify"], Some(&produced.stdout));
+    assert!(
+        accepted.status.success(),
+        "real pair refused: {}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&accepted.stdout).expect("receipt is JSON"),
+        json!({
+            "format": "quire.planner-admission/v1",
+            "pair": pair,
+        })
+    );
+
+    for args in [&["--unknown"][..], &["--verify", "extra"][..]] {
+        let refused = run_planner_result_cli(args, None);
+        assert!(
+            !refused.status.success(),
+            "unexpected arguments were accepted"
+        );
+        assert!(refused.stdout.is_empty(), "argument refusal wrote stdout");
+    }
+
+    let mut forged = pair.clone();
+    let guarantee_count = forged["request"]["guarantees"]
+        .as_array()
+        .expect("request guarantees are an array")
+        .len() as u64;
+    assert!(
+        guarantee_count > 1,
+        "fixture needs multiple in-range guarantees"
+    );
+    let discharge_rows = forged["result"]["discharge"]["discharges"]
+        .as_array()
+        .expect("result discharge rows are an array");
+    let linked_row = discharge_rows
+        .iter()
+        .position(|row| row["by"]["guarantee"].as_u64().is_some())
+        .expect("a discharge row names a guarantee");
+    let linked_guarantee = discharge_rows[linked_row]["by"]["guarantee"]
+        .as_u64()
+        .expect("selected discharge names a guarantee");
+    let alternate_guarantee = (linked_guarantee + 1) % guarantee_count;
+    assert_ne!(alternate_guarantee, linked_guarantee);
+    forged["result"]["discharge"]["discharges"][linked_row]["by"]["guarantee"] =
+        json!(alternate_guarantee);
+    let fixture = FixtureContext::new();
+    assert!(
+        PlannerResultPair::read(forged.clone(), &fixture.exec()).is_ok(),
+        "structural pair reading accepts a different in-range guarantee reference"
+    );
+    let forged = serde_json::to_vec(&forged).expect("forged pair serializes");
+    let refused = run_planner_result_cli(&["--verify"], Some(&forged));
+    assert!(
+        !refused.status.success(),
+        "forged in-range link was accepted"
+    );
+    assert!(
+        refused.stdout.is_empty(),
+        "forged link wrote a success receipt"
+    );
+
+    let duplicate_member = br#"{"format":"quire.planner-result/v1","format":"quire.planner-result/v1","request":{},"result":{}}"#;
+    let refused = run_planner_result_cli(&["--verify"], Some(duplicate_member));
+    assert!(
+        !refused.status.success(),
+        "duplicate JSON member was accepted"
+    );
+    assert!(
+        refused.stdout.is_empty(),
+        "strict JSON refusal wrote stdout"
+    );
+
+    let over_limit = vec![b' '; fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES as usize + 1];
+    let refused = run_planner_result_cli(&["--verify"], Some(&over_limit));
+    assert!(!refused.status.success(), "over-limit input was accepted");
+    assert!(
+        refused.stdout.is_empty(),
+        "input-limit refusal wrote stdout"
+    );
 }
 
 #[trace("FR-530-AC-14", "FR-530-AC-18", "FSpec-FR-492-AC-20")]

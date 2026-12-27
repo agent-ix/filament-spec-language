@@ -17,7 +17,7 @@ Scope: FR-298-AC-1 to FR-298-AC-12.
 ## Test Procedure
 
 1. Render FR-286-AC-2's refusal as text with the source bytes, then without them.
-2. Render FR-281-AC-2's counterexample, FR-283-AC-2's lasso, FR-290-AC-1's record and a 1 MiB text value as text.
+2. Render FR-281-AC-2's counterexample, FR-283-AC-2's lasso, FR-290-AC-1's plugin, `analyze` and positive-check Kani records, and a 1 MiB text value as text.
 3. Render an FR-120 state-graph view as DOT; request DOT for the package view.
 4. Swap the text renderer for a test renderer that uppercases every line, and serialize the JSON of every outcome and view from steps 1 to 3.
 5. Request DOT for the package view, the node view of `seven`, FR-286-AC-2's outcome view and FR-281-AC-2's counterexample view; request text and JSON for the same four views.
@@ -34,7 +34,7 @@ Tag the tests `#[trace("TC-783", "<AC id>")]`.
 ## Expected Results
 
 - Step 1: one line `<path>:<line>:<column>: ill_typed: <message>` at the region's first byte; without the source, the source identity and byte offsets.
-- Step 2: a table of parameter names and values; numbered positions with the loop start marked; `proved` with `trusted` beside it; FR-073's bounded descriptor.
+- Step 2: a table of parameter names and values; numbered positions with the loop start marked; `proved` with `trusted`, `certified` and `uncertified` beside the plugin, `analyze` and positive-check Kani results respectively; FR-073's bounded descriptor.
 - Step 3: one node per retained state and one edge per retained transition; the package-view request refuses naming the view and the form.
 - Step 4: every JSON byte string equals the one produced with the standard renderer.
 - Step 5: each DOT request returns `StageFailure::Refused(RenderCause::UnsupportedForm { view, form: dot })` naming its view kind, with no bytes, catalog code `invalid_render_context`, cause `unsupported-render-form` with `view` and `form` `dot`, category refusal and exit 20; text and JSON succeed.

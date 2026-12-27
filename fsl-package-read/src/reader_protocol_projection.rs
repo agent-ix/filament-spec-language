@@ -1327,7 +1327,7 @@ pub(crate) fn project_package(
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
     use crate::source_read::EvaluationWitnessSupplier;
     let mut index = source_index(admitted, emission, identities, bounds, storage)?;
-    for (admitted, emission) in dependencies {
+    for &(admitted, emission) in dependencies {
         let supplied = crate::source_read::SourceWitnessSupplier::new(emission)
             .supply(admitted, bounds, storage)
             .map_err(|failure| match failure {
@@ -1353,11 +1353,8 @@ pub(crate) fn project_package(
                 filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop) =>
                     package_stopped("dependency-emission-witness")(stop),
             })?;
-        index
-            .dependencies
-            .push(source_index(
-                admitted, emission, identities, bounds, storage,
-            )?);
+        let dependency = source_index(admitted, emission, identities, bounds, storage)?;
+        index.dependencies.push(dependency);
     }
     project_index(&index, admitted, package, requests)
 }
@@ -1384,15 +1381,15 @@ fn source_index<'wire>(
     let equality =
         admit_equality_decisions(admitted, ProjectionSource::Source { emission }, bounds, storage)
             .map_err(PackageRefusal::Exhausted)?;
-    WireIndex::new(
+    let index = WireIndex::new(
         Held::Owned(equality),
         std::borrow::Cow::Owned(identities),
         admitted,
         Held::Owned(projections),
         bounds,
         storage,
-    )
-    .map_err(|original| match original.stop().cloned() {
+    );
+    index.map_err(|original| match original.stop().cloned() {
         Some(stop) => package_stopped("reader-index")(stop),
         None => PackageRefusal::Fault(fault("reader-index-is-prepared")),
     })
@@ -1727,7 +1724,6 @@ pub struct WireIndex<'wire> {
     projection_rows: Option<Vec<ProjectionRow<'wire>>>,
     admitted: &'wire CheckedPackageV2,
     nodes: BTreeMap<&'wire CheckedNodeId, &'wire CheckedSemanticNodeV2>,
-    ids: std::collections::HashMap<NodeKey, &'wire CheckedNodeId>,
     native: Option<&'wire dyn native_index::NativeLookup>,
     native_ids: native_index::KeyedIds<'wire>,
     /// The order of the package's body rows, shared by its projections.
@@ -1809,10 +1805,8 @@ impl<'wire> WireIndex<'wire> {
         exact: (&'wire filament_exact::Bounds, &'wire filament_exact::StorageBudget),
         native: Option<&'wire dyn native_index::NativeLookup>,
     ) -> Result<Self, crate::input_preparation::InputPreparationFailure> {
-        use crate::wire_id::{admit_node_key_comparisons_with, WireGraphPreparationError};
         let (bounds, storage) = exact;
         let mut nodes = BTreeMap::new();
-        let mut ids = std::collections::HashMap::new();
         let native_ids = match native {
             Some(native) => native.entries(admitted, &graph)?,
             None => native_index::KeyedIds::default(),
@@ -1832,12 +1826,6 @@ impl<'wire> WireIndex<'wire> {
                 input.poll()?;
                 input.reserve_bytes(2 * 8)?;
                 nodes.insert(&node.node_id, node);
-                let key = graph.try_key_with(&node.node_id, &mut input)?;
-                admit_node_key_comparisons_with(&key, ids.len(), &mut input)?;
-                input.reserve_bytes(256 + 8)?;
-                ids.try_reserve(1)
-                    .map_err(WireGraphPreparationError::Allocation)?;
-                ids.insert(key, &node.node_id);
             }
         }
         Ok(Self {
@@ -1853,7 +1841,6 @@ impl<'wire> WireIndex<'wire> {
             projection_rows,
             admitted,
             nodes,
-            ids,
             native,
             native_ids,
             body_rows: BodyRows::default(),
@@ -1878,7 +1865,12 @@ impl<'wire> WireIndex<'wire> {
     fn id(&self, key: &NodeKey) -> Option<&'wire CheckedNodeId> {
         match self.native {
             Some(native) => native.id(&self.native_ids, key),
-            None => self.ids.get(key).copied(),
+            None => self
+                .graph
+                .index_of(key)
+                .and_then(|position| usize::try_from(position).ok())
+                .and_then(|position| self.admitted.resolved_graph().nodes.get(position))
+                .map(|node| &node.node_id),
         }
     }
 
@@ -2057,7 +2049,7 @@ impl<'wire> WireIndex<'wire> {
     ) -> Result<Option<&'wire CheckedNodeId>, BuildError> {
         if let Some(caller) = caller {
             caller
-                .admit_key_index(key, self.ids.len())
+                .admit_key_index(key, self.admitted.resolved_graph().nodes.len())
                 .map_err(BuildError::from)?;
         }
         Ok(self.id(key))
@@ -3626,7 +3618,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     fn id_for_key(&self, key: &NodeKey) -> Result<Option<&'wire CheckedNodeId>, BuildError> {
         if let Some(caller) = self.preparation {
             caller
-                .admit_key_index(key, self.index.ids.len())
+                .admit_key_index(
+                    key,
+                    self.index.admitted.resolved_graph().nodes.len(),
+                )
                 .map_err(BuildError::from)?;
         }
         Ok(self.index.id(key))

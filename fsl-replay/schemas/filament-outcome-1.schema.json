@@ -53,7 +53,8 @@
       "type":"object",
       "required":["clause"],
       "properties":{
-        "request_index":{},"record":{},"result":{},"cause":{},"diagnostic":{},
+        "request_index":{},"record":{},"result":{},"diagnostic":{},
+        "cause":{"if":{"type":"object","required":["kind"],"properties":{"kind":{"const":"stopped"}}},"then":{"$ref":"#/$defs/clauseStopCause"}},
         "diagnostics":{},"basis":{},"certification":{},"cross_check":{},"accounting":{},
         "load_buffering_diagnostics":{},"measured":{},"verdict":{},"notes":{},
         "limit_reached":{},"position":{},"counterexample":{},"decisive":{},"witness":{},"member_reads":{},
@@ -159,7 +160,25 @@
         "backend": {"enum": ["interpreter", "aot", "jit"]},
         "construct": {"enum": ["expression-form", "value-type", "operation"]},
         "construct_name": {"type": "string", "minLength": 1},
-        "location": {"$ref": "#/$defs/expressionLocation"}
+        "location": {"oneOf": [{"$ref": "#/$defs/expressionLocation"}, {"$ref": "#/$defs/functionParameterLocation"}]}
+      },
+      "additionalProperties": false
+    },
+    "functionParameterLocation": {
+      "type": "object", "required": ["kind", "function", "slot"],
+      "properties": {
+        "kind": {"const": "function-parameter"},
+        "function": {"$ref": "#/$defs/functionIdentity"},
+        "slot": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "functionIdentity": {
+      "type": "object", "required": ["package", "path", "ordinal"],
+      "properties": {
+        "package": {"type": "string", "minLength": 1},
+        "path": {"type": "array", "items": {"oneOf": [{"type": "string", "minLength": 1}, {"$ref": "#/$defs/functionIdentity"}]}},
+        "ordinal": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
       },
       "additionalProperties": false
     },
@@ -168,7 +187,7 @@
       "properties": {"backend": {"enum": ["aot", "jit"]}, "resource": {"const": "executable-memory"}},
       "additionalProperties": false
     },
-    "stopAmount": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
+    "stopAmount": {"$ref": "#/$defs/accountingSeed"},
     "stopNeeded": {
       "type": "object", "required": ["kind", "amount", "unit"],
       "properties": {
@@ -182,7 +201,33 @@
       "additionalProperties": false
     },
     "stopLocation": {
-      "oneOf": [{"type": "null"}, {"type": "string", "pattern": "^(|/([^~/]|~[01])*)+$"}, {"$ref": "#/$defs/expressionLocation"}]
+      "oneOf": [{"type": "null"}, {"type": "string", "pattern": "^(|/([^~/]|~[01])*)+$"}, {"$ref": "#/$defs/expressionLocation"}, {"$ref": "#/$defs/stopOccurrence"}]
+    },
+    "stopOccurrence": {
+      "type": "object", "required": ["node_id", "role", "ordinal"],
+      "properties": {
+        "node_id": {"type": "string", "minLength": 1},
+        "role": {"type": "string"},
+        "ordinal": {"oneOf": [{"$ref": "#/$defs/recordingIndex"}, {"$ref": "#/$defs/stopAmount", "pattern": "^(9007199254740992|9[1-9][0-9]{14}|90[1-9][0-9]{13}|900[8-9][0-9]{12}|9007[2-9][0-9]{11}|9007199[3-9][0-9]{8}|90071992[6-9][0-9]{7}|900719925[5-9][0-9]{6}|9007199254[8-9][0-9]{5}|90071992547[5-9][0-9]{4}|900719925474[1-9][0-9]{3}|900719925474099[3-9]|[1-9][0-9]{16,19})$"}]}
+      },
+      "additionalProperties": false
+    },
+    "clauseStopLocation": {
+      "oneOf": [{"type": "null"}, {"$ref": "#/$defs/stopOccurrence"}]
+    },
+    "clauseStopCause": {
+      "type": "object", "required": ["kind", "stop"],
+      "properties": {
+        "kind": {"const": "stopped"},
+        "stop": {
+          "$ref": "#/$defs/stopRecord",
+          "properties": {
+            "location": {"$ref": "#/$defs/clauseStopLocation"},
+            "call_stack": {"items": {"properties": {"location": {"$ref": "#/$defs/clauseStopLocation"}}}}
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "stopRecord": {
       "type": "object", "required": ["cause", "setting", "bound", "needed", "location", "call_stack", "position"],

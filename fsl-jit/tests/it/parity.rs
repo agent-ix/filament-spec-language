@@ -3,9 +3,9 @@
 
 use filament_eval::ExecutionBackendChoice;
 use filament_exact::Cancel;
-use ix_trace_rs::trace;
 use fsl_jit::Jit;
 use fsl_qualification::{run_parity, ParityInputs, ParityLimits};
+use ix_trace_rs::trace;
 
 use crate::common::{int, interpreted, jitted, package_with_mode, prepare, rational, ROOMY};
 
@@ -20,7 +20,10 @@ fn kernel_checked_scalar_narrowings_keep_the_interpreter_refusal() {
     let prepared = prepare(&package, &["narrow_small", "fractional"]);
     let cases = [
         ("narrow_small", int(7)),
-        ("fractional", filament_exact::Value::Rational(rational(1, 2))),
+        (
+            "fractional",
+            filament_exact::Value::Rational(rational(1, 2)),
+        ),
     ];
     for (function, argument) in &cases {
         let arguments = std::slice::from_ref(argument);
@@ -87,6 +90,7 @@ fn gate(count: u64) -> fsl_qualification::ParityReport {
             count,
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             clauses: Vec::new(),
+            functions: Vec::new(),
         },
         &ParityLimits::default(),
         &Cancel::new(),

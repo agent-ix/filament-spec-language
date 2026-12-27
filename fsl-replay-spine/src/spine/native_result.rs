@@ -37,6 +37,9 @@ pub use label::{read_labelled, read_route_result, FormatMarker, Label, Labelled,
 mod protocol;
 pub use protocol::ProtocolAnalysisRecord;
 mod protocol_entry;
+mod stop_wire;
+#[doc(hidden)]
+pub use stop_wire::{read_result_entry_stop, ResultEntryStopError};
 pub use protocol_entry::{
     ProtocolAnalysisKind, ProtocolAnalysisSettlement, ProtocolIncompleteCause,
     ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError, ProtocolSettlementEntry,
@@ -380,6 +383,7 @@ pub struct ClauseRunRecord(
     Option<FrameWitness>,
     Option<TemporalRecord>,
     Option<OccurrenceKey>,
+    Option<fsl_foundation::stop_record::StopRecord>,
 );
 
 impl ClauseRunRecord {
@@ -571,11 +575,14 @@ impl ClauseRunRecord {
     /// The S6a outcome, when evaluation returned one.
     #[implements("FR-090-AC-27")]
     pub fn outcome(&self) -> Option<NativeRunOutcome<'_>> {
+        if let Some(stop) = &self.5 {
+            return Some(NativeRunOutcome::Stopped(stop));
+        }
         self.0
             .disposition
             .outcome
             .as_ref()
-            .map(|outcome| match outcome {
+            .and_then(|outcome| Some(match outcome {
                 Outcome::Completed {
                     value: OutcomeValue::Boolean { value },
                 } => NativeRunOutcome::Boolean(*value),
@@ -596,6 +603,7 @@ impl ClauseRunRecord {
                     location: location.as_deref(),
                 },
                 Outcome::Undefined { reason } => NativeRunOutcome::Undefined(reason),
+                Outcome::Stopped { .. } => return None,
                 Outcome::Incomplete {
                     limit,
                     value,
@@ -618,7 +626,7 @@ impl ClauseRunRecord {
                     occurrence_index: *occurrence_index,
                     value_path: value_path.as_ref(),
                 },
-            })
+            }))
     }
 
     /// Admission bytes, objects and values consumed, in that order.
@@ -650,7 +658,9 @@ pub enum NativeRunOutcome<'a> {
     },
     /// The claim was undefined for this reason.
     Undefined(&'a str),
-    /// Evaluation stopped at a limit.
+    /// A validated execution stop with its original typed occurrence and frames.
+    Stopped(&'a fsl_foundation::stop_record::StopRecord),
+    /// A stage-local limit or typed relationship admission reason.
     Incomplete {
         /// The limit's name.
         limit: &'a str,
@@ -885,65 +895,58 @@ fn catalog_category(code: &str) -> Option<&'static str> {
     )
 }
 
-/// The limits of FSpec FR-352's table, which carry both `value` and `setting`:
-/// the setting of a semantic value limit, of the live-occurrence limit and of
-/// the candidate bound.
-#[implements("FSpec-FR-352-AC-30")]
-fn limit_table_setting(limit: &str) -> Option<&'static str> {
-    match limit {
-        "live_occurrences" => Some("evaluation.live_occurrences"),
-        "max_candidates" => Some("expansion.max_candidates"),
-        _ => fsl_foundation::Setting::ALL
-            .iter()
-            .map(|setting| setting.name())
-            .find(|name| name.strip_prefix("value.") == Some(limit)),
-    }
-}
-
-/// An `incomplete` outcome names its limit as the last segment of the setting
-/// that raises it, carries `value` only with that setting, and names no
-/// setting for a stop that has none (a deadline or a cancellation). A limit of
-/// FSpec FR-352's table carries both members; the window limit, whose temporal
-/// row carries its own, carries neither.
+/// The compact outcome is reserved for the window and typed relationship rows.
 #[implements("FR-267-AC-43", "FSpec-FR-352-AC-30")]
 fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunReadError> {
-    let Some(Outcome::Incomplete {
-        limit,
-        value,
-        setting,
-    }) = outcome
-    else {
-        return Ok(());
+    if let Some(Outcome::Incomplete { limit, value, setting }) = outcome {
+        for (present, member) in [
+            (setting.is_some(), "disposition.outcome.setting"),
+            (value.is_some(), "disposition.outcome.value"),
+        ] {
+            if present {
+                return Err(NativeRunReadError::invalid(
+                    member,
+                    "a stage-local incomplete outcome carries only its limit",
+                ));
+            }
+        }
+        if !matches!(
+            limit.as_str(),
+            "max_window_values" | "relationship-correlation" | "max_records" | "max_members"
+                | "max_relationships" | "max_required_relationships"
+        ) {
+            return Err(NativeRunReadError::invalid(
+                "disposition.outcome",
+                "bounded execution requires a common stopped outcome",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[ix_trace_rs::string_edge]
+#[implements("FR-267-AC-43")]
+fn validate_evaluation_incomplete(value: &Disposition) -> Result<(), NativeRunReadError> {
+    let wrong_outcome = || {
+        NativeRunReadError::invalid("disposition.outcome", "incomplete needs its FR-100 outcome")
     };
-    let invalid = |member, reason| Err(NativeRunReadError::invalid(member, reason));
-    let setting_rule = "setting is the one that raises the limit, absent when none does";
-    let value_rule = "value is the bound as a decimal string, present with setting";
-    if temporal::is_window_limit(limit) {
-        if setting.is_some() {
-            return invalid("disposition.outcome.setting", setting_rule);
-        }
-        if value.is_some() {
-            return invalid("disposition.outcome.value", value_rule);
-        }
+    if value.internal_fault.is_some() || value.refusal.is_some() || value.truth.is_some() {
+        return Err(wrong_outcome());
     }
-    if let Some(expected) = limit_table_setting(limit) {
-        if setting.as_deref() != Some(expected) {
-            return invalid("disposition.outcome.setting", setting_rule);
+    let code = match value.outcome.as_ref() {
+        Some(outcome @ Outcome::Refused { code, .. }) => {
+            validate_refused_outcome(outcome)?;
+            code
         }
-        if value.is_none() {
-            return invalid("disposition.outcome.value", value_rule);
-        }
-    }
-    if let Some(setting) = setting.as_deref() {
-        if setting.rsplit('.').next() != Some(limit.as_str()) {
-            return invalid("disposition.outcome.setting", setting_rule);
-        }
-    }
-    let canonical = value
-        .as_ref()
-        .is_some_and(|value| fsl_foundation::scalar_wire::U64String::parse(value).is_some());
-    if value.is_some() && (setting.is_none() || !canonical) {
-        return invalid("disposition.outcome.value", value_rule);
+        Some(Outcome::FamilyIncomplete { code, .. }) => code,
+        Some(Outcome::Incomplete { .. } | Outcome::Stopped { .. }) => return Ok(()),
+        _ => return Err(wrong_outcome()),
+    };
+    if catalog_category(code) != Some(value.category.as_str()) {
+        return Err(NativeRunReadError::invalid(
+            "disposition.category",
+            "category disagrees with outcome catalog code",
+        ));
     }
     Ok(())
 }
@@ -1029,7 +1032,7 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
             if value.refusal.is_none()
                 && value.internal_fault.is_none()
                 && value.truth.is_none()
-                && matches!(value.outcome, Some(Outcome::Incomplete { .. })) => {}
+                && matches!(value.outcome, Some(Outcome::Stopped { .. })) => {}
         (Stage::Compile | Stage::Select | Stage::Admit, _) => {
             let refusal = match value.refusal.as_ref() {
                 Some(refusal)
@@ -1168,7 +1171,7 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
                 || (is_frame && value.truth != Some(false))
             {
                 return Err(invalid(
-                    "disposition.outcome",
+                    "disposition.outcome.limit",
                     "verdict needs its Boolean completion, undefined violation or frame record",
                 ));
             }
@@ -1235,52 +1238,7 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
                 }
             }
         }
-        (Stage::Evaluate, Category::Incomplete) => {
-            if !matches!(
-                value.outcome.as_ref(),
-                Some(
-                    Outcome::Incomplete { .. }
-                        | Outcome::Refused { .. }
-                        | Outcome::FamilyIncomplete { .. }
-                )
-            ) || value.internal_fault.is_some()
-                || value.refusal.is_some()
-                || value.truth.is_some()
-            {
-                return Err(invalid(
-                    "disposition.outcome",
-                    "incomplete needs its FR-100 outcome",
-                ));
-            }
-            if let Some(outcome) = value.outcome.as_ref() {
-                match outcome {
-                    Outcome::Refused { code, .. } => {
-                        validate_refused_outcome(outcome)?;
-                        if catalog_category(code) != Some(value.category.as_str()) {
-                            return Err(invalid(
-                                "disposition.category",
-                                "category disagrees with outcome catalog code",
-                            ));
-                        }
-                    }
-                    Outcome::FamilyIncomplete { code, .. } => {
-                        if catalog_category(code) != Some(value.category.as_str()) {
-                            return Err(invalid(
-                                "disposition.category",
-                                "category disagrees with outcome catalog code",
-                            ));
-                        }
-                    }
-                    Outcome::Incomplete { .. } => {}
-                    _ => {
-                        return Err(invalid(
-                            "disposition.outcome",
-                            "incomplete needs its FR-100 outcome",
-                        ));
-                    }
-                }
-            }
-        }
+        (Stage::Evaluate, Category::Incomplete) => validate_evaluation_incomplete(value)?,
         (Stage::Evaluate, Category::Inconclusive) => {
             return Err(invalid(
                 "disposition.category",
@@ -2410,6 +2368,12 @@ pub fn read_native_run_result_bounded(
         budget.charge(u64::try_from(shallow.len()).unwrap_or(u64::MAX))?;
         validate_extraction(root.get("extraction"))?;
         let document: ClauseRunDocument = read_typed(&shallow)?;
+        let stop = match &document.disposition.outcome {
+            Some(Outcome::Stopped { stop }) => {
+                Some(stop_wire::read_clause_stop(stop, &reader_wire_limits())?)
+            }
+            _ => None,
+        };
         if let Some(limits) = &document.limits {
             let value = &limits.max_candidates;
             if !value.parse::<u64>().ok().is_some_and(|count| {
@@ -2477,6 +2441,7 @@ pub fn read_native_run_result_bounded(
                 None,
                 Some(record),
                 claim,
+                stop,
             ))));
         }
         if document.basis.is_decisive() != document.witness.is_some() {
@@ -2541,6 +2506,7 @@ pub fn read_native_run_result_bounded(
             frame_witness,
             None,
             claim,
+            stop,
         ))))
     } else {
         let shallow = budget.canonical(&DetailSplice(&tree)).map_err(|_| {
@@ -2595,6 +2561,8 @@ pub struct ItemRecord {
     pub count: Option<u64>,
     /// The window's `min_count`.
     pub min_count: Option<u64>,
+    /// The common execution stop, spelled by the native clause writer.
+    pub stop: Option<Box<serde_json::Value>>,
 }
 
 /// A run that gives a monitor item its record members. The clause rank

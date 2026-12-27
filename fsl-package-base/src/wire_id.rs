@@ -62,7 +62,7 @@ mod native;
 mod preparation;
 pub use native::{
     admit_node_key_comparisons_native, compare_node_ids_native, compare_node_keys_native,
-    NativeWireGraphError,
+    rank_node_ids_native, NativeIdRanks, NativeWireGraphError,
 };
 pub use preparation::WireGraphPreparationError;
 #[doc(hidden)]

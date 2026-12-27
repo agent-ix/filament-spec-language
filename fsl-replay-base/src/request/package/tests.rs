@@ -7,6 +7,31 @@ use crate::request::package::ReplayPackageExt as _;
 use filament_contract_model::ClockConfiguration;
 use ix_trace_rs::trace;
 
+#[trace("FR-121-AC-43", "FR-357-AC-21")]
+#[test]
+fn integer_division_selection_polls_nondivision_rows_before_filtering() {
+    use filament_exact::{CancelCause, Stop};
+
+    let bytes = br#"{"lock":{"definition_selections":[
+        {"authority":"agent-ix","identity":"filament.value.complete/v1"},
+        {"authority":"agent-ix","identity":"filament.model.complete/v1"},
+        {"authority":"agent-ix","identity":"filament.value.integer-division.floor/v1"}
+    ]}}"#;
+    let package = ReplayPackage::read(bytes, 1 << 20).unwrap();
+    let cancelled = Stop::Cancelled { cause: CancelCause::Deadline };
+    let mut polls = 0;
+    let result = package.integer_division_definitions(|| {
+        polls += 1;
+        if polls == 2 {
+            Err(cancelled.clone())
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(result, Err(cancelled));
+    assert_eq!(polls, 2);
+}
+
 fn package(rows: &str) -> ReplayPackage {
     let bytes = format!(r#"{{"name":"p","temporal_bindings":{rows}}}"#);
     ReplayPackage::read(bytes.as_bytes(), u64::MAX).expect("JSON")

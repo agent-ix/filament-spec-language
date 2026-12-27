@@ -121,17 +121,12 @@ pub fn packages_for_request(
     .map_err(|error| format!("model package intake: {error:?}"))
 }
 
-// Fixed benchmark phase policy: strict admission measures completed reads.
-// I2 work is independent of the value limits in world::AMPLE.
-const I2_WORK_UNITS: u64 = 1 << 30;
-
 /// Strict-read limits shared by the timed package/read axis and its probes:
 /// Fixed headroom for the largest timed fixture, independent of product defaults.
 #[must_use]
 #[implements("NFR-141-AC-2")]
 pub fn read_limits() -> fsl_package::V2ReadLimits {
     fsl_package::V2ReadLimits::bounded(1 << 30)
-        .with_work(I2_WORK_UNITS)
         .with_read_storage_bytes(1 << 30)
         .with_artifact_bytes(1 << 27)
         .with_nodes(1 << 20)
@@ -795,7 +790,7 @@ mod tests {
 
     #[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
     #[test]
-    fn replay_request_refuses_missing_source_observation_before_i2_work() {
+    fn replay_request_refuses_missing_source_observation_before_i2_read() {
         let fixture = super::fixture(1).expect("timed replay fixture compiles");
         let unit = source(1);
         let invocation = super::invocation_reference();
@@ -803,7 +798,7 @@ mod tests {
             super::replay_request(&fixture, &unit, &invocation).expect("request builds");
         request
             .stage_limits
-            .insert(fsl_foundation::Setting::I2Steps.name().to_owned(), 0);
+            .insert(fsl_foundation::Setting::I2Nodes.name().to_owned(), 0);
         let bounds = crate::route::bounds(crate::world::AMPLE);
         let mut context = crate::route::root(&bounds);
         let storage = crate::route::builder();

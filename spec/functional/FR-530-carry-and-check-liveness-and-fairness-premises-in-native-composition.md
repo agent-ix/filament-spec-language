@@ -149,6 +149,19 @@ request before accepting or persisting it. This binding does not authenticate
 the producer or re-run the composition theorem, and SHALL NOT change the
 result's trust or certification.
 
+The Rust Producer/Consumer example SHALL also expose a `--verify` mode for
+this scoped pair format. With no arguments it retains its producer behavior
+and writes a genuine pair. With the sole argument `--verify`, it reads one
+complete `quire.planner-result/v1` JSON envelope from standard input and calls
+the example's producer-owned pair validation path, including `PlannerResultPair::read`
+and `admit_request` with the real Producer/Consumer context. Only after that
+admission succeeds does it write exactly one JSON object to standard output:
+`{"format":"quire.planner-admission/v1","pair":<the unchanged input pair>}`.
+Invalid envelopes, mismatched request/result bindings, or forged in-range
+discharge links exit nonzero and write no success receipt. This command is a
+reference consumer for this sample's own context; other producers can expose
+their own scoped verifier commands using their corresponding owned context.
+
 For each `result.discharge.discharges` entry whose `by` member is
 `{"guarantee": n}`, `n` SHALL resolve directly to exactly the `request.guarantees[n]`
 entry in the paired request. It SHALL NOT be resolved by guarantee name,
@@ -406,6 +419,7 @@ and Quoin consumes the result without validating the theorem anew.
 | FR-530-AC-22 | A `proved` `assume-guarantee` planner result carries `discharge` with `rule`, `run.digest` equal to the content digest of the request's canonical RFC 8785 bytes, `order`, `fairness` listing every `supplies` and environment scheduling constraint, `environment`, per component entry `assumptions`, `assumptions_used`, `premise`, `documents` and `certificate`, and per `rely` entry `by.slot` and `by.guarantee`; with every premise `certified` its certification is `uncertified`, and with an `environment` record also used it stays `uncertified` and that record appears in `discharge.environment` with its digest and in `conditional_on`. A `discharges` entry selecting a pool entry that is not the peer slot's own result is refused `invalid-value` at that entry. | Test (TC-3308) |
 | FR-530-AC-23 | A peer guarantee conditional on (`weak`, `Op`, `whole`) with only (`weak`, `Op`, `each`) supplied settles the composition `refuted` with a `weaker` mismatch; adding an `environment` scheduling constraint (`strong`, `Op`, `each`) removes the mismatch and lists that constraint in the record's `fairness`. | Test (TC-3308) |
 | FR-530-AC-24 | In a selected powerset cycle, a round-0 `refuted` result whose lasso does not satisfy a supplied fairness constraint adds no guarantee and the rounds continue, so a guarantee that holds only under its peer's progress is proved in a later round; a round-0 `refuted` safety result that replays on the shared subject settles the composition `refuted`. | Test (TC-3308) |
+| FR-530-AC-25 | The Rust Producer/Consumer example's no-argument invocation still emits its genuine `quire.planner-result/v1` pair. With sole argument `--verify`, it reads the complete envelope from stdin and emits exactly `{"format":"quire.planner-admission/v1","pair":<unchanged input pair>}` only after the example's real `validate_pair` path admits it through `PlannerResultPair::read` and `admit_request` with the actual Producer/Consumer context. Invalid or mismatched pairs, including forged in-range discharge links, exit nonzero and emit no success receipt; unknown or additional arguments are refused. | Test |
 
 ## Dependencies
 

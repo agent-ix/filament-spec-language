@@ -870,6 +870,7 @@ fn native_result_two_reader_rejects_invalid_witness_scalar_and_path() {
 /// FR-267-AC-1: the clause-run producer carries the basis and the exact
 /// decisive record, while closed and exhausted runs omit the record.
 #[trace("TC-742", "FR-267-AC-1")]
+#[trace("FR-267-AC-43", "FSpec-FR-352-AC-30")]
 #[test]
 fn native_result_two_writes_decisive_closed_and_unavailable_reports() {
     let mut bounded = clause_request("AllBelow", Snapshot::High, "mid");
@@ -917,6 +918,18 @@ fn native_result_two_writes_decisive_closed_and_unavailable_reports() {
         };
         assert_eq!(read.basis(), basis);
         assert_eq!(read.has_witness(), has_witness);
+        if basis == "unavailable" {
+            let outcome = &value["disposition"]["outcome"];
+            assert_eq!(outcome["kind"], "stopped");
+            assert_eq!(outcome["stop"]["cause"], "value-limit");
+            assert_eq!(outcome["stop"]["setting"], "value.integer_bits");
+            assert_eq!(outcome["stop"]["bound"], "0");
+            let Some(fsl_replay_spine::spine::NativeRunOutcome::Stopped(stop)) = read.outcome()
+            else {
+                panic!("the bounded state run retains its stop");
+            };
+            assert!(stop.needed.is_some());
+        }
         if has_witness {
             assert_eq!(value["witness"]["index"], 1);
             assert!(value["witness"].get("quantifier").is_some());

@@ -2,7 +2,10 @@
 //! Scalar claim data and the checked comparison retained by an inconclusive record.
 use crate::result::{same_element, value_bytes, ReplaySource, ReplaySourceExt as _};
 use filament_exact::NodeKey;
-use filament_exact::{Integer, IntegerInterval, Origin, Value, ValueLimits};
+use filament_exact::{
+    DivisionMember, DivisionProfile, Integer, IntegerInterval, Origin, StorageBox, Value,
+    ValueLimits,
+};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::QualifiedName;
@@ -34,6 +37,12 @@ pub enum ScalarOperator {
     Multiply,
     /// `filament.op.integer.negate`.
     Negate,
+    /// `filament.op.integer.div` under its checked profile.
+    Divide(DivisionProfile),
+    /// `filament.op.integer.rem` under its checked profile.
+    Remainder(DivisionProfile),
+    /// `filament.op.integer.mod`, always Euclidean.
+    Modulo,
 }
 
 /// The outcome of one scalar evaluation, FSL's exact one or the generated
@@ -204,8 +213,7 @@ impl ScalarOperand {
 }
 
 /// One filament-exact integer operator and its operands, in position order.
-/// Only the operators FSL lowers to a checked application node are here;
-/// integer division, remainder and modulo are added when FSL lowers them.
+/// Only operators lowered to a checked integer application node are here.
 #[derive(Debug, Eq, PartialEq)]
 pub enum ScalarOperation {
     /// `left + right`.
@@ -234,6 +242,31 @@ pub enum ScalarOperation {
         /// The operand.
         operand: ScalarOperand,
     },
+    /// The quotient under the checked integer division law.
+    Divide {
+        /// The dividend.
+        left: ScalarOperand,
+        /// The divisor.
+        right: ScalarOperand,
+        /// The selected law.
+        profile: DivisionProfile,
+    },
+    /// The remainder under the checked integer division law.
+    Remainder {
+        /// The dividend.
+        left: ScalarOperand,
+        /// The divisor.
+        right: ScalarOperand,
+        /// The selected law.
+        profile: DivisionProfile,
+    },
+    /// The Euclidean remainder.
+    Modulo {
+        /// The dividend.
+        left: ScalarOperand,
+        /// The divisor.
+        right: ScalarOperand,
+    },
 }
 
 impl ScalarOperation {
@@ -244,7 +277,30 @@ impl ScalarOperation {
             Self::Subtract { .. } => ScalarOperator::Subtract,
             Self::Multiply { .. } => ScalarOperator::Multiply,
             Self::Negate { .. } => ScalarOperator::Negate,
+            Self::Divide { profile, .. } => ScalarOperator::Divide(*profile),
+            Self::Remainder { profile, .. } => ScalarOperator::Remainder(*profile),
+            Self::Modulo { .. } => ScalarOperator::Modulo,
         }
+    }
+
+    /// Whether a division-family domain refusal names this operation's
+    /// member. A modulo refusal carries no division member.
+    #[implements("FR-357-AC-21")]
+    pub fn division_refusal_matches(&self, member: Option<DivisionMember>) -> bool {
+        matches!(
+            (self, member),
+            (Self::Divide { .. }, Some(DivisionMember::Quotient))
+                | (Self::Remainder { .. }, Some(DivisionMember::Remainder))
+                | (Self::Modulo { .. }, None)
+        )
+    }
+
+    /// Whether this operation requires a typed division-family refusal.
+    pub fn is_division_family(&self) -> bool {
+        matches!(
+            self,
+            Self::Divide { .. } | Self::Remainder { .. } | Self::Modulo { .. }
+        )
     }
 
     /// The first operand and the second, where the operator takes one.
@@ -253,7 +309,10 @@ impl ScalarOperation {
             Self::Negate { operand } => (operand, None),
             Self::Add { left, right }
             | Self::Subtract { left, right }
-            | Self::Multiply { left, right } => (left, Some(right)),
+            | Self::Multiply { left, right }
+            | Self::Divide { left, right, .. }
+            | Self::Remainder { left, right, .. }
+            | Self::Modulo { left, right } => (left, Some(right)),
         }
     }
 
@@ -282,6 +341,28 @@ impl ScalarOperation {
             Self::Negate { operand } => Self::Negate {
                 operand: operand.checked_copy(bounds, storage)?,
             },
+            Self::Divide {
+                left,
+                right,
+                profile,
+            } => Self::Divide {
+                left: left.checked_copy(bounds, storage)?,
+                right: right.checked_copy(bounds, storage)?,
+                profile: *profile,
+            },
+            Self::Remainder {
+                left,
+                right,
+                profile,
+            } => Self::Remainder {
+                left: left.checked_copy(bounds, storage)?,
+                right: right.checked_copy(bounds, storage)?,
+                profile: *profile,
+            },
+            Self::Modulo { left, right } => Self::Modulo {
+                left: left.checked_copy(bounds, storage)?,
+                right: right.checked_copy(bounds, storage)?,
+            },
         })
     }
 
@@ -298,8 +379,20 @@ pub enum NativeOutcome {
     /// The artifact completed this value.
     Completed(Integer),
     /// The artifact refused because its result is outside the result
-    /// range. It maps to [`ScalarOutcome::OutOfRange`].
+    /// range for add, subtract, multiply or negate.
     RefusedOutOfRange,
+    /// The division member fell outside the observed consumer interval.
+    DivisionOutOfDomain {
+        /// The selected quotient or remainder.
+        member: DivisionMember,
+        /// The exact interval the generated artifact reported.
+        domain: StorageBox<IntegerInterval>,
+    },
+    /// The modulo result fell outside the observed consumer interval.
+    ModuloOutOfDomain {
+        /// The exact interval the generated artifact reported.
+        domain: StorageBox<IntegerInterval>,
+    },
     /// The artifact's operator is undefined at the operands.
     Undefined,
     /// The artifact's run stopped at a limit. A generated-artifact fault.
@@ -318,9 +411,19 @@ impl NativeOutcome {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Self, filament_exact::Stop> {
+        let copy_range = |range: &IntegerInterval| {
+            StorageBox::admitted(range.checked_copy(bounds, storage)?, bounds, storage)
+        };
         Ok(match self {
             Self::Completed(value) => Self::Completed(value.checked_copy(bounds, storage)?),
             Self::RefusedOutOfRange => Self::RefusedOutOfRange,
+            Self::DivisionOutOfDomain { member, domain } => Self::DivisionOutOfDomain {
+                member: *member,
+                domain: copy_range(domain.as_ref())?,
+            },
+            Self::ModuloOutOfDomain { domain } => Self::ModuloOutOfDomain {
+                domain: copy_range(domain.as_ref())?,
+            },
             Self::Undefined => Self::Undefined,
             Self::Incomplete => Self::Incomplete,
             Self::ExecutionFault => Self::ExecutionFault,
@@ -328,8 +431,15 @@ impl NativeOutcome {
     }
 
     fn measured_bytes(&self) -> usize {
+        let range_size = |range: &IntegerInterval| {
+            decimal_len_bound(range.lower()) + decimal_len_bound(range.upper())
+        };
         match self {
             Self::Completed(value) => decimal_len_bound(value),
+            Self::DivisionOutOfDomain { domain, .. } => {
+                std::mem::size_of::<DivisionMember>() + range_size(domain.as_ref())
+            }
+            Self::ModuloOutOfDomain { domain } => range_size(domain.as_ref()),
             Self::RefusedOutOfRange | Self::Undefined | Self::Incomplete | Self::ExecutionFault => {
                 0
             }
@@ -342,7 +452,8 @@ impl NativeOutcome {
 /// compared on the proof projection only: `Completed(v)` agrees iff the exact
 /// result is in range and equals `v`, `RefusedOutOfRange` iff the exact result is
 /// outside the result range, `Undefined` iff the exact operator is undefined
-/// there. Refusal causes and charge totals are not compared.
+/// there. Division-family refusals carry the member and consumer interval
+/// needed to validate that projection.
 #[derive(Debug)]
 pub struct OperatorClaim {
     /// The scalar node the operator is tied to.
@@ -410,6 +521,25 @@ pub struct OperatorIdentity {
     pub limits: ValueLimits,
     /// The native outcome the claim says the exact one equals.
     pub generated: NativeOutcome,
+}
+
+impl OperatorIdentity {
+    /// Does the retained observation describe this claim's domain refusal?
+    #[implements("FR-357-AC-21")]
+    pub fn native_domain_refusal_matches(&self) -> bool {
+        match &self.generated {
+            NativeOutcome::RefusedOutOfRange => !self.operation.is_division_family(),
+            NativeOutcome::DivisionOutOfDomain { member, domain } => {
+                domain.as_ref() == &self.result_range
+                    && self.operation.division_refusal_matches(Some(*member))
+            }
+            NativeOutcome::ModuloOutOfDomain { domain } => {
+                domain.as_ref() == &self.result_range
+                    && self.operation.division_refusal_matches(None)
+            }
+            _ => false,
+        }
+    }
 }
 
 /// FR-484: what the generated-code driver observed for a function-value
@@ -549,8 +679,8 @@ impl ScalarAgreement {
                 (NativeOutcome::Completed(generated), ScalarOutcome::Value(exact)) => {
                     matches!(exact.as_ref(), Value::Integer(exact) if generated == exact)
                 }
-                (NativeOutcome::Undefined, ScalarOutcome::Undefined)
-                | (NativeOutcome::RefusedOutOfRange, ScalarOutcome::OutOfRange) => true,
+                (NativeOutcome::Undefined, ScalarOutcome::Undefined) => true,
+                (_, ScalarOutcome::OutOfRange) => operator.native_domain_refusal_matches(),
                 _ => false,
             },
             ScalarClaim::CompositeEquality(identity) => matches!(
@@ -708,6 +838,8 @@ mod value_tests {
             panic!("divergence must return its original value");
         };
         assert!(std::ptr::eq(value.as_ref(), original));
-        assert!(matches!(value.as_ref(), Value::String(text) if text.as_str() == content.clone() + "!"));
+        assert!(
+            matches!(value.as_ref(), Value::String(text) if text.as_str() == content.clone() + "!")
+        );
     }
 }

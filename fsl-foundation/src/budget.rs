@@ -2,11 +2,9 @@
 //! One allowance of the FR-255 limits, shared by every clone.
 //!
 //! A `Budget` holds a bound and a consumed total for every [`crate::setting::Setting`]
-//! except `i2.steps` and `i2.native_join_storage`, which the request's
-//! bounded execution context enforces through `filament_exact::Bounds` and
-//! `filament_exact::StorageBudget`. A caller charges before the step it pays
-//! for; a charge the bound cannot cover returns a [`BudgetStop`] and changes
-//! nothing, so the step is never taken.
+//! except `i2.native_join_storage`, which the request's `filament_exact::StorageBudget`
+//! enforces. A caller charges before the step it pays for. A refused charge
+//! returns a [`BudgetStop`] without changing the total.
 //!
 //! The shared counter owner requires 64-bit atomics. Plain diagnostic data
 //! and request-owned output admission are also available without them.
@@ -46,9 +44,8 @@ pub enum BudgetStop {
     Kernel(Stop),
     /// The caller's handle was cancelled, or its deadline passed.
     Cancelled(CancelCause),
-    /// The budget holds no row for the setting: `i2.steps` and
-    /// `i2.native_join_storage` are enforced by the request's bounded
-    /// execution context. Production never reaches this: every production
+    /// The budget holds no row for `i2.native_join_storage`, which the
+    /// request's native storage owner enforces. Every production
     /// charge names a fixed setting the budget holds. The plan search and plan
     /// certificate meters map it to their `limit_reached` arm with their other
     /// stops; every other caller maps it to its internal-fault path.
@@ -92,29 +89,25 @@ struct Counters {
 }
 
 /// How many settings a `Budget` holds a row for: every setting but the two
-/// I2 execution limits enforced by the bounded execution context.
+/// `i2.native_join_storage` is held by the native storage owner.
 #[cfg(target_has_atomic = "64")]
-const ROWS: usize = Setting::COUNT - 2;
+const ROWS: usize = Setting::COUNT - 1;
 
-/// The `Budget` row of `setting`, or `None` for `i2.steps` and
-/// `i2.native_join_storage`. The request's bounded execution context enforces
-/// the I2 work limit through `Bounds` and the storage limit through
-/// `StorageBudget`; a `Budget` holds no row for them.
+/// The `Budget` row of `setting`, or `None` for `i2.native_join_storage`.
+/// The request's `StorageBudget` enforces that setting.
 #[cfg(target_has_atomic = "64")]
 #[implements("FR-255-AC-66")]
 const fn row(setting: Setting) -> Option<usize> {
     let index = setting.index();
-    let work = Setting::I2Steps.index();
     let storage = Setting::I2NativeJoinStorage.index();
-    if index == work || index == storage {
+    if index == storage {
         return None;
     }
-    Some(index - (index > work) as usize - (index > storage) as usize)
+    Some(index - (index > storage) as usize)
 }
 
 /// The [`HeldSetting`](crate::budget::HeldSetting) of a fixed setting,
-/// evaluated at compile time: a setting a `Budget` holds no row for
-/// (`i2.steps`, `i2.native_join_storage`) fails the build.
+/// evaluated at compile time. `i2.native_join_storage` has no `Budget` row.
 #[macro_export]
 macro_rules! held_setting {
     ($setting:expr) => {
@@ -127,21 +120,20 @@ macro_rules! held_setting {
     };
 }
 
-/// A setting a [`Budget`] holds a row for: every setting but `i2.steps`
-/// and `i2.native_join_storage`, which the request's bounded execution context
-/// enforces. A caller whose setting is fixed names it with
+/// A setting a [`Budget`] holds a row for. The request's native storage owner
+/// enforces `i2.native_join_storage`. A caller whose setting is fixed names it with
 /// [`held_setting!`](crate::held_setting), which checks it at compile time.
 ///
 /// ```
 /// use fsl_foundation::budget::HeldSetting;
 /// use fsl_foundation::Setting;
 /// let _retained = fsl_foundation::held_setting!(Setting::AnalysisRetainedBytes);
-/// assert!(HeldSetting::new(Setting::I2Steps).is_none());
+/// assert!(HeldSetting::new(Setting::I2NativeJoinStorage).is_none());
 /// ```
 ///
 /// ```compile_fail
 /// use fsl_foundation::Setting;
-/// let _ = fsl_foundation::held_setting!(Setting::I2Steps);
+/// let _ = fsl_foundation::held_setting!(Setting::I2NativeJoinStorage);
 /// ```
 #[cfg(target_has_atomic = "64")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -203,8 +195,7 @@ impl Budget {
     }
 
     /// The bound in force for `setting`, or `None` when this budget holds no
-    /// row for it (`i2.steps` and `i2.native_join_storage`, which the
-    /// request's bounded execution context enforces).
+    /// row for it (`i2.native_join_storage`).
     #[must_use]
     #[implements("FR-255-AC-66")]
     pub fn bound(&self, setting: Setting) -> Option<u64> {
@@ -400,27 +391,24 @@ mod tests {
 
     #[trace("FR-255-AC-66")]
     #[test]
-    fn the_native_join_settings_have_no_budget_row() {
+    fn native_join_storage_has_no_budget_row() {
         let cancel = Cancel::new();
-        let budget = Budget::from_settings(
-            &Caller(vec![
-                (Setting::I2Steps, 9),
-                (Setting::I2NativeJoinStorage, 9),
-            ]),
-            &cancel,
-        );
-        for setting in [Setting::I2Steps, Setting::I2NativeJoinStorage] {
-            assert_eq!(budget.bound(setting), None);
-            assert_eq!(budget.consumed(setting), None);
-            for refused in [
-                budget.charge(setting, 1),
-                budget.admit_size(setting, 1),
-                budget.admit_completed_size(setting, 1),
-            ] {
-                assert_eq!(refused, Err(BudgetStop::NotHeld(setting)));
-            }
+        let setting = Setting::I2NativeJoinStorage;
+        let budget = Budget::from_settings(&Caller(vec![(setting, 9)]), &cancel);
+
+        assert_eq!(budget.bound(setting), None);
+        assert_eq!(budget.consumed(setting), None);
+        for refused in [
+            budget.charge(setting, 1),
+            budget.admit_size(setting, 1),
+            budget.admit_completed_size(setting, 1),
+        ] {
+            assert_eq!(refused, Err(BudgetStop::NotHeld(setting)));
         }
-        assert_eq!(budget.bound(Setting::I2ReadStorageBytes), Some(16_777_216));
+        assert_eq!(
+            budget.bound(Setting::I2ReadStorageBytes),
+            Some(crate::DEFAULT_I2_READ_STORAGE_BYTES)
+        );
         let held = budget.consumed(Setting::S3Nodes);
         assert_eq!(held, Some(0));
     }

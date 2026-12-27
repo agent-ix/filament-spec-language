@@ -25,7 +25,7 @@ pub fn universe_form(universe: &UniverseId) -> Json {
 ///
 /// Nested ids are written from an explicit heap stack, so an id of any depth
 /// runs on a small native stack.
-fn node_form(node: NodeKeyView<'_>) -> Json {
+pub(super) fn node_form(node: NodeKeyView<'_>) -> Json {
     struct Frame<'a> {
         node: NodeKeyView<'a>,
         segments: std::vec::IntoIter<PathSegmentView<'a>>,

@@ -77,6 +77,7 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
 }
 #[test]
 #[trace("FR-621-AC-35", "FR-895-AC-57", "FR-895-AC-58")]
+#[trace("TC-721", "FR-255-AC-67")]
 fn mixed_item_number_reads_keep_route_storage_bound_and_both_cancellation_sources(
 ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
     let original = json!({"items":[{},{"payload":2}]});
@@ -105,10 +106,14 @@ fn mixed_item_number_reads_keep_route_storage_bound_and_both_cancellation_source
         read(low - 1, &Cancel::new()),
         Err(crate::NativeProtocolPrefixRefusal::Stopped {
             stop: filament_exact::Stop::Physical(
-                filament_exact::PhysicalStop::WorkspaceLimit { bound, .. }
+                filament_exact::PhysicalStop::WorkspaceLimit {
+                    class: filament_exact::StorageClass::Builder,
+                    bound,
+                    requested: filament_exact::Needed::Exact(needed),
+                }
             ),
             ..
-        }) if bound == low - 1
+        }) if bound == low - 1 && needed == low
     ));
 
     for cause in [CancelCause::Requested, CancelCause::Deadline] {

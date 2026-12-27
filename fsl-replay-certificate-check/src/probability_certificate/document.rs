@@ -3249,37 +3249,21 @@ fn check_dtmc_expected_reward_exact(
                 .choices
                 .first()
                 .ok_or(ProbabilityDocumentError::Malformed)?;
-            let mut sum = meter.integer(0)?;
-            for (edge_index, edge) in choice.iter().enumerate() {
-                super::reward::visit(cancel, meter)?;
-                if edge.probability.is_zero() {
-                    continue;
-                }
-                if infinite.contains(&edge.target) {
-                    return Ok(rejected(
-                        ProbabilityCertificateRule::InequalityFails,
-                        key.clone(),
-                    ));
-                }
-                let continuation = values
-                    .get(&edge.target)
-                    .ok_or(ProbabilityDocumentError::Malformed)?;
-                let cost = reward
-                    .costs
-                    .get(key)
-                    .and_then(|choices| choices.first())
-                    .and_then(|costs| costs.get(edge_index))
-                    .ok_or(ProbabilityDocumentError::Malformed)?;
-                sum = arithmetic(
-                    filament_exact::RationalArithmetic::Add(
-                        &sum,
-                        &meter.mul(&edge.probability, &meter.add(cost, continuation)?)?,
-                    ),
-                    meter,
-                    cancel,
-                )?;
-            }
-            sum
+            let costs = reward
+                .costs
+                .get(key)
+                .and_then(|choices| choices.first())
+                .map(Vec::as_slice);
+            let Some(value) = super::reward::exact_dtmc_action_value(
+                choice, costs, &values, &infinite, meter, cancel,
+            )?
+            else {
+                return Ok(rejected(
+                    ProbabilityCertificateRule::InequalityFails,
+                    key.clone(),
+                ));
+            };
+            value
         };
         if offered != &expected {
             return Ok(rejected(

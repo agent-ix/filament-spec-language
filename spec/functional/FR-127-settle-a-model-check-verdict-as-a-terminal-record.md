@@ -83,7 +83,7 @@ FSL supplies their types and categories.
 
 ```rust
 pub enum ProofBasis {
-    Checks { success_checks: u32 },   // Kani; zero is the vacuous proof
+    Checks { success_checks: u32 },   // Kani positive-check bounded proof; zero-check is inconclusive
     Exhaustive,
     BoundedComplete { depth: u64 },
     Inductive { depth: u64 },
@@ -279,8 +279,11 @@ and the FSpec FR-331 terminal record carrying the value, its FSpec FR-360 label,
   setting or cancellation source, category incomplete, never `proved`. A proof from any other
   native engine with no core certificate checker SHALL
   carry `Uncertified`; one from a third-party plugin SHALL
-  carry `Trusted`; a Kani `Checks` proof, from the qualified core's
-  prove path, SHALL carry `Certified`. Every `Proved` carries exactly one
+  carry `Trusted`; a positive-check Kani `Checks` proof SHALL carry
+  `Uncertified` and wire basis `bounded-proof`, even though the prove path is
+  in the qualified core. A zero-check, cover-unsatisfied or vacuous Kani
+  result SHALL settle `Inconclusive(KaniVacuousProof)` with no proof basis or
+  certification. Every `Proved` carries exactly one
   certification; each settles `proved` and maps to success (ADR-018 PC-1). CG's C-09 map (ADR-013 C-09, ADR-011 T-13) and its SMT
   map (ADR-018 DS-2) construct the values of their backends; this
   settlement map covers FSL's native engine, EN-1, and the SMT certificate
@@ -310,26 +313,31 @@ and the FSpec FR-331 terminal record carrying the value, its FSpec FR-360 label,
 ### Categories of every proof value
 
 - `TerminalValue::category` SHALL map `Proved{basis: Checks{success_checks:
-  0}, certification: Certified}` to inconclusive with `KaniVacuousProof`, and every other `Proved`
-  basis, `Exhaustive`, `BoundedComplete{depth}` and `Inductive{depth}`, to
-  success.
-- `TerminalValue::category` SHALL map `Proved` with any certification
-  as its basis maps, and `Inconclusive` with each of the new causes,
-  `CertificateRejected` included, to inconclusive, and `Unsupported(cause)` to unsupported.
+  n}, certification: Uncertified}` with positive `n` to success. A zero-check,
+  cover-unsatisfied or vacuous Kani result is instead
+  `Inconclusive(KaniVacuousProof)` and maps to inconclusive, with no proof
+  basis or certification. `Proved` values with basis `Exhaustive`,
+  `BoundedComplete{depth}` or `Inductive{depth}` map to success under the
+  certification rules above.
+- For a valid `Proved` value, certification does not change the category of
+  its basis; positive-check Kani `Checks` is valid only with
+  `Uncertified`. `Inconclusive` with each new cause, including
+  `CertificateRejected`, SHALL map to inconclusive, and
+  `Unsupported(cause)` SHALL map to unsupported.
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-127-AC-1 | Each row of the map settles its `TerminalValue`, FR-360 label, FR-243 basis and O-16 category exactly as the table states: `Holds{Exhaustive}` with an accepted certificate, settling `Proved{Exhaustive, Certified}`; a reproduced `Violated`; `BoundReached{depth: 2}` carrying depth 2 and method `explicit-state`; `Undecided(UndecidedSuccessor)`; `Undecided(NoInitialState)`; `Stopped{ResourceExhausted, {MaxStates, 2}}` settling `Incomplete(LimitReached{limit: max_states, value: 2, setting: model_check.max_states})`. | Test (TC-522) |
-| FR-127-AC-2 | `TerminalValue::category` maps `Proved{Checks{0}, Certified}` to inconclusive `KaniVacuousProof`; `Proved{Checks{1}, Certified}`, `Proved{Exhaustive, Certified}`, `Proved{BoundedComplete{depth: 5}, Certified}`, `Proved{BoundedComplete{depth: 5}, Uncertified}` and `Proved{Inductive{depth: 2}, Uncertified}` to success; `Inconclusive` with `BoundReached{1}`, `InductionNotClosed{2}`, `UndecidedSuccessor` and `NoInitialState` to inconclusive. | Test (TC-522) |
+| FR-127-AC-2 | `TerminalValue::category` maps a positive-check Kani `Proved{Checks{1}, Uncertified}` with wire basis `bounded-proof` to success; zero-check, cover-unsatisfied and vacuous Kani results map to `Inconclusive(KaniVacuousProof)` with no proof basis or certification, category inconclusive. `Proved{Exhaustive, Certified}`, `Proved{BoundedComplete{depth: 5}, Certified}`, `Proved{BoundedComplete{depth: 5}, Uncertified}` and `Proved{Inductive{depth: 2}, Uncertified}` map to success; `Inconclusive` with `BoundReached{1}`, `InductionNotClosed{2}`, `UndecidedSuccessor` and `NoInitialState` maps to inconclusive. | Test (TC-522) |
 | FR-127-AC-3 | FR-126-AC-1's weak `each` outcome settles `proved`, `closed-scope`, `Proved{Exhaustive, Certified}`, success. Its counterexample under the constraint with no granularity settles `refuted` only after FR-128 replay reproduces it. The same counterexample replayed in an envelope for the weak `each` clause, whose fairness it fails, it settles `inconclusive`, `ReplayParity`, since EN-1 builds only fair lassos; with its last step removed, so the loop does not close, it settles `inconclusive`, `ReplayRefused`; one whose formula evaluates `true` on replay settles `inconclusive`, `ReplayParity`. A replay that returns `InternalFault` settles `failed`, category failed. | Test (TC-522) |
 | FR-127-AC-4 | FR-126-AC-6s `max_automaton_states` run settles FR-360 `failed`, execution `resource-incomplete`, result `incomplete`, `unavailable`, and `Incomplete(LimitReached{limit: max_automaton_states, value: 50, setting: model_check.max_automaton_states})`; a cancelled run settles `incomplete` and preserves its requested or deadline cause. Every record states the three model-check limits used and whether one was reached. FR-126-AC-5s `max_depth` 2 run settles `inconclusive`, `BoundReached{depth: 2}`, execution `completed`, truth `pending`; its evaluator-bounded run settles with the common stopped outcome and StopRecord. | Test (TC-522) |
 | FR-127-AC-5 | FR-126-AC-3's deadlock-freedom violation settles `refuted` after replay, with a record whose counterexample `kind` is `Deadlock`, and the record's obligation identity differs from the authored claims' over the same subject. | Test (TC-522) |
 | FR-127-AC-6 | FR-126-AC-9's undefined-evaluation counterexample settles `refuted`, `decisive-counterexample`, `Refuted`, category violation, after FR-128 replay reproduces it, and the record's counterexample carries `kind: UndefinedEvaluation{where: position 2, cause: division-by-zero}`. The same payload with its cause changed to another undefined reason settles `inconclusive`, `ReplayParity`. | Test (TC-538) |
 | FR-127-AC-7 | FR-338-AC-1s TP-1 proof with its accepted certificate settles `proved`, `closed-scope`, `Proved{Exhaustive, Certified}`; with FR-338-AC-2s `(1, 0)`-removed certificate it settles `inconclusive`, `unsettled`, `Inconclusive(CertificateRejected{SuccessorMissing, (1, 0)})`. Exhausting the auxiliary checker graph budget returns `Stopped(LimitReached{max_states, value, model_check.max_states})` and settles `Incomplete` with those exact members; a certificate check stopped by an evaluator bound preserves the common StopRecord and settles `Incomplete`. Caller and deadline cancellation retain their causes. Neither stop settles `CertificateRejected` or `WitnessFails`. | Test (TC-522) |
 | FR-127-AC-8 | FR-339-AC-1's weak `each` proof with its accepted certificate settles `Proved{Exhaustive, Certified}`; with FR-339-AC-2's `upd(a)` witness it settles `Inconclusive(CertificateRejected{WitnessFails, ...})` naming that component's first state. | Test (TC-522) |
-| FR-127-AC-9 | The `TerminalValue`s `Proved{Checks{3}, Certified}`, `Proved{BoundedComplete{depth: 5}, Certified}`, `Proved{BoundedComplete{depth: 5}, Uncertified}`, `Proved{Inductive{depth: 2}, Uncertified}` and a plugin's `Proved{Exhaustive, Trusted}`, as CG's maps and the settlement map construct them, each read `proved` with category success, never `inconclusive`, and each keeps its one certification. `Inconclusive(CertificateRejected)` maps to category inconclusive. | Test (TC-522) |
+| FR-127-AC-9 | The `TerminalValue`s `Proved{Checks{3}, Uncertified}` with wire basis `bounded-proof`, `Proved{BoundedComplete{depth: 5}, Certified}`, `Proved{BoundedComplete{depth: 5}, Uncertified}`, `Proved{Inductive{depth: 2}, Uncertified}` and a plugin's `Proved{Exhaustive, Trusted}`, as CG's maps and the settlement map construct them, each read `proved` with category success, never `inconclusive`, and each keeps its one certification. Zero-check and cover-unsatisfied Kani outcomes read as `Inconclusive(KaniVacuousProof)` with no proof basis or certification; `Inconclusive(CertificateRejected)` maps to category inconclusive. | Test (TC-522) |
 | FR-127-AC-10 | A replay result with cause `Verdicts` settles the item `inconclusive`, cause `ReplayParity`, written `replay-parity` in the FSpec FR-331 record. | Test (TC-522) |
 | FR-127-AC-12 | **RETIRED (staleness check withdrawn).** The criterion asserted that a replay request with another package's `package_id` refuses `PackageIdMismatch`; no replacement. | Test (TC-1141), retired |
 | FR-127-AC-13 | **RETIRED (staleness check withdrawn).** The criterion asserted the stale closure and component certificate settlements; no replacement. | Test (TC-1141), retired |

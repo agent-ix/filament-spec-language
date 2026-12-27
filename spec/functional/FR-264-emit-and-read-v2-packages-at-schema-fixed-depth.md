@@ -34,15 +34,15 @@ limits only (ADR-030 D-4.9).
 1. **Emission.** The S4 v2 emitter SHALL write every node body in FSpec
    FR-322's stratified body grammar, with each composite subterm as its own
    node reached by `reference` (FR-258).
-2. **Read limits.** FSL's I2 read SHALL bound a v2 artifact by `i2.input_bytes`,
-   `i2.nodes`, `i2.edges`, `i2.occurrences`, `i2.diagnostics`, `i2.work_units` and
-   `i2.native_join_storage`, passed to IR's checked-package reader, with published
-   defaults of 16777216 bytes, 10000 nodes, 100000 edges, 100000
-   occurrences, 10000 diagnostics, 16777216 work units and 16777216 logical storage units (the last supplied by the outer configuration, FR-255), each with no
-   ceiling, and no depth limit
-   or setting. When IR's reader reports one of those limits, FSL SHALL return `StageFailure::Limit` with
-   its kind, bound, count reached, setting (FR-255) and the locus FR-096
-   defines.
+2. **Read limits.** FSL's I2 read SHALL pass `i2.input_bytes`, `i2.nodes`,
+   `i2.edges`, `i2.occurrences` and `i2.diagnostics` to IR's checked-package
+   reader. Their respective published defaults are 16777216 bytes, 10000 nodes,
+   100000 edges, 100000 occurrences and 10000 diagnostics. I2 also applies
+   separate strict-reader heap and native-join logical-storage allowances
+   (FR-255). The read SHALL preserve its caller's cancellation checkpoints and
+   the schema's fixed depth. When the reader reports a reached limit, FSL SHALL
+   return `StageFailure::Limit` with its kind, bound, count reached, setting
+   (FR-255) and FR-096 locus.
 3. **Malformed wire.** When IR's reader refuses a node body outside FR-322's
    stratified grammar, FSL's I2 read SHALL return the refusal with code
    `malformed_wire` (FSpec FR-322-AC-40).

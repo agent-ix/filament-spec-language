@@ -59,6 +59,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-531
     type: references
+  - target: ix://agent-ix/filament-spec-language/FR-286
+    type: references
 ---
 # FR-255: Name the setting that raises a reached limit, at every entry point
 
@@ -185,7 +187,6 @@ engine limits and the typed inspection operation's limit have their own table
 | `i2.edges` | I2 v2 reader | edge count | the v2 read limits' edges | 100000 edges |
 | `i2.occurrences` | I2 v2 reader | occurrence count | the v2 read limits' occurrences | 100000 occurrences |
 | `i2.diagnostics` | I2 v2 reader | diagnostic count | the v2 read limits' diagnostics | 10000 diagnostics |
-| `i2.work_units` | I2 v2 reader, native identity joins and package input preparation | node visit count | the v2 reader's discrete nodes and identity-join visits; not the checked views' separate formula-visit bound (FR-515) | 16777216 visits |
 | `i2.native_join_storage` | I2 v2 reader native identity join | logical storage | `V2ReadLimits.storage`; native-join budget storage | 16777216 logical units |
 | `i2.read_storage_bytes` | I2 v2 strict read | input bytes | `V2ReadLimits.read_storage_bytes`; strict-read native budget | 268435456 bytes |
 | `emit.output_bytes` | E4 emit | input bytes | `fsl_package::EmitLimits` output_bytes; `fsl_replay::spine::PackageLimits` output_bytes | 16777216 bytes |
@@ -223,63 +224,34 @@ available only when a `native-monitor/1` request has `target`; the effective
 value is required in the monitor caller limits and supplies
 `MonitorTarget.max_activations`, without a duplicate value in `target`.
 
-For native identity joins performed by an I2 v2 read (FR-531), the reader
-builds one `NativeJoinBudget` for the pass. Its visit bound is the existing
-`i2.work_units` value; `i2.native_join_storage` supplies its independent
-logical-storage allowance. The setting operation, replay `stage_limits` entry,
-and library limit value bind those names to `V2ReadLimits.work` and
-`V2ReadLimits.storage`, respectively. `i2.read_storage_bytes` separately
-bounds heap bytes requested by a strict I2 read; it is not the logical
-ownership allowance of `i2.native_join_storage`. The FR-517 handoff request's
-`native_join` member states the same two ceilings; its visit and storage are the
-values of `i2.work_units` and `i2.native_join_storage` respectively, and the
-request's configuration supplies them under those names.
+Each I2 read uses one `StorageBudget` for its native identity joins (FR-531).
+The setting operation, replay `stage_limits`, and library limits bind
+`i2.native_join_storage` to `V2ReadLimits.storage`. Strict-read heap bytes
+are bounded independently by `i2.read_storage_bytes` in
+`V2ReadLimits.read_storage_bytes`. The checked compile handoff supplies its
+logical-storage ceiling in `handoff.native_join.storage` (FR-517).
+The shared item `Budget` holds no row for native-join storage. The native
+storage owner retains the configured bound and cumulative reservations.
 
-That `NativeJoinBudget` is the one authority for I2 native-join visits and
-logical storage. It is configured from `i2.work_units` and
-`i2.native_join_storage`, it alone counts their visits/reservations, and every reported
-I2 native-join bound, consumed count and attempted count is read from it. The
-shared item `Budget` of FR-255 Behavior 1 holds no row for either setting: its
-bound and consumed reads return none for them, and a visit naming one is
-refused as a setting the budget does not hold, never as a reached limit. The
-setting ids and their refusal names are unchanged.
+Package `run` and `call` settlement report `stage_limit_exceeded` on native
+storage denial. Package `analyze` admission reports the same refusal; a denied
+engine read settles the item `incomplete` with a `limit-reached` diagnostic.
+Source `analyze` applies the limit to admitted-package read-back and settlement.
+Value synthesis shares its allowance across checked-package admission, witness
+construction and the supply join. A denied supply join refuses synthesis.
+Replay re-reads use the run's `stage_limits` and settle as FR-255-AC-58 states.
+The checked compile handoff refuses compile when its configured storage is denied.
 
-For a native operation, the measured need is the cumulative node and identity
-visits on that pass's `NativeJoinBudget` through the operation with ample
-allowances. Hold the input fixed, fund earlier stages and leave the other
-limits sufficient. The operation succeeds at its measured need. One unit
-below a positive need the native budget denies the next visit, naming the setting
-and configured bound. A refusal in an earlier stage gives no evidence about
-this boundary.
+`V2ReadLimits.storage` is required and has no `Default`. The outer
+configuration (such as `SpineLimits.imports`) supplies the published default
+16777216. Library fixtures supply explicit storage. `V2ReadLimits::bounded(storage)`
+uses that value and the remaining bounded-reader defaults.
 
-The following routes use the caller's `i2.work_units` and
-`i2.native_join_storage` for native joins.
-
-- Package `run` and `call` settlement report `stage_limit_exceeded` naming
-  the setting on denial.
-- Package `analyze` admission reports `stage_limit_exceeded` naming the
-  setting. A denied engine read settles the item as `incomplete` with a
-  `limit-reached` diagnostic.
-- Source `analyze` applies the limits to the emitted package's read-back
-  and settlement when the source is eligible for admitted-package execution.
-- A value synthesis uses one allowance through checked-package admission,
-  witness construction and the supply join. A denied supply join refuses
-  the synthesis request.
-
-Replay re-reads take the run's two bounds from the replay request's
-`stage_limits` and settle as FR-255-AC-58 states. The checked compile
-handoff takes its work and storage bounds from the request's
-`handoff.native_join` members (FR-255-AC-16) and refuses the compile
-naming the denied setting.
-
-`V2ReadLimits.storage` is a required field with no `Default`. The published
-table default 16777216 applies only where the outer configuration (the compile
-or import entry that reads the `i2.*` settings table, such as
-`SpineLimits.imports`) supplies the value; no layer below that entry supplies
-one, and fixtures state explicit values. `V2ReadLimits::bounded(storage)` uses
-the supplied storage value and the other bounded-reader defaults, including the
-published `i2.work_units` default. It does not create a second work setting or
-derive storage from input bytes.
+Settings discovery omits the retired names `i2.steps` and `i2.work_units`.
+Settings operands and CLI limit overrides naming either are refused. Native
+replay refuses either key at its `stage_limits` member. Plan intake refuses the
+retired members at the exact nested pointers in FSpec FR-805-AC-13.
+Structural limits, storage limits and cancellation checkpoints still apply.
 
 `emit.output_bytes` bounds the canonical bytes the E4 emitter writes for one
 `filament.checked-package/v2` package (FR-264 Behavior 5). `EmitLimits.output_bytes`
@@ -337,18 +309,11 @@ not reproducible: two runs of the same request can differ in whether they
 reach it, and a result under them never claims determinism. A nested `export.limits` entry and a caller value of the same `export.*` setting are refused as
 Behavior 16 states.
 
-Both native-join bounds are `u64` allowances and accept every value from zero
-through `u64::MAX`. A native join that cannot admit its next visit or storage
-reservation is a reached limit of the reader's own limits type: it returns the
-`stage_limit_exceeded`-class refusal of Behavior 1 (the `i2.*` row of its
-refusal-mapping table), with kind `visit count` and setting `i2.work_units` for
-a denied visit, or kind `logical storage` and setting
-`i2.native_join_storage` for a denied storage charge, the configured bound, and
-the count the refused charge would have reached. IR's typed
-`ExactTypeProjectionError` (`exhausted_work` or `exhausted_storage`) is the
-library-level form of the same refusal and carries the same setting name; it has
-no separate public `cause` field, and the shared `NativeJoinBudget` exposes the
-first unpaid visit or reservation's kind and attempted amount.
+The I2 storage bounds are `u64` allowances. A native join that cannot admit
+its next storage reservation returns the `stage_limit_exceeded`-class refusal
+of Behavior 1 with kind `logical storage`, setting `i2.native_join_storage`,
+configured bound and attempted count. The typed library failure retains the
+storage stop and its original locus.
 
 ## Engine limit setting names
 
@@ -501,7 +466,7 @@ observation, identity, I2-read, value-size and storage settings:
 `model.family_steps`, `admission.population_members`, `admission.work_units`,
 `admission.ancestor_steps`, `observation.input_bytes`, `observation.objects`,
 `observation.values`, `identity.input_bytes`, `i2.input_bytes`, `i2.nodes`,
-`i2.edges`, `i2.occurrences`, `i2.diagnostics`, `i2.work_units`,
+`i2.edges`, `i2.occurrences`, `i2.diagnostics`,
 `i2.native_join_storage`, `i2.read_storage_bytes`, all `value.*` and
 `storage.*` settings,
 `dependency.libraries`,
@@ -545,7 +510,7 @@ it uses: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnos
 `admission.population_members`, `admission.work_units`,
 `admission.ancestor_steps`, `observation.input_bytes`, `observation.objects`,
 `observation.values`, `identity.input_bytes`, `i2.input_bytes`, `i2.nodes`,
-`i2.edges`, `i2.occurrences`, `i2.diagnostics`, `i2.work_units`,
+`i2.edges`, `i2.occurrences`, `i2.diagnostics`,
 `i2.native_join_storage`, `i2.read_storage_bytes`, all `value.*` and
 `storage.*` settings, `evaluation.live_occurrences`,
 `dependency.libraries`,
@@ -589,7 +554,7 @@ lists (FR-323-AC-8): the `s1.*`, `s3.*`, `environment.*`, `model.*`,
 a zone certificate, `certificate_check.max_certificate_edges`,
 `certificate_check.max_certificate_bytes` and `zone_check.max_check_work`. This
 specification adds to that list `i2.read_storage_bytes`, the step counters of
-the work-budget interface (`model.steps`, `admission.steps`, `i2.steps`), `evaluation.deadline_ms`, `emit.use_location_steps`,
+the work-budget interface (`model.steps`, `admission.steps`), `evaluation.deadline_ms`, `emit.use_location_steps`,
 `emit.use_location_storage` and the `value.*` settings; a
 `value.*` entry replaces the request's value limit of that name (Behavior 10).
 The `storage.*` owner settings and `output.projected_nodes` are compile-request
@@ -943,7 +908,7 @@ add aliases to `StopRecord.cause`.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-255-AC-1 | For each row of the setting table, exceeding the configured bound `B` returns FR-286's common `StopRecord` with the row's cause, setting, bound and needed size or count; stage record, edge and candidate visits use `search-limit`. `steps` may appear only as the optional build-specific diagnostic field and is excluded from standard portable fields and contract comparisons; only same-build stop-at-N reproduction may observe it. Exploration returns `Outcome::Bounded`; supplied-value ceilings remain in typed `limits.supplied` and return FR-277's phase-marked pre-call limit record. FR-003's formatter retains its typed `resource_exhausted` outcome over emitted UTF-8 bytes. | Test (TC-720, TC-931) |
+| FR-255-AC-1 | For each row of the setting table, exceeding the configured bound `B` returns FR-286's common `StopRecord` with cause, setting, bound and needed size or count; the setting fixes the compatible cause and needed unit. A discrete bound's needed count includes the first refused attempt: a model-trace expansion with `expansion.max_candidates` 1 stops on its second attempted candidate with `search-limit`, bound `"1"`, and exact needed count `"2"` in unit `count`; a separate expansion starts its own count. Stage record, edge and candidate visits use `search-limit`. `steps` may appear only as the optional build-specific diagnostic field and is excluded from standard portable fields and contract comparisons; only same-build stop-at-N reproduction may observe it. Exploration returns `Outcome::Bounded`; supplied-value ceilings remain in typed `limits.supplied` and return FR-277's phase-marked pre-call limit record. FR-003's formatter retains its typed `resource_exhausted` outcome over emitted UTF-8 bytes. | Test (TC-720, TC-931) |
 | FR-255-AC-2 | A function `f` whose body is `1 + 1 + 1` (five expression nodes), checked with `s3.nodes` at 4 through a native-run/1 request, renders as "S3 node limit 4 reached (5) at <locus>; raise it with `--limit s3.nodes=<n>`" and does not mention a request entry; checked through a replay request, it renders as "S3 node limit 4 reached (5) at <locus>; raise it with `--limit s3.nodes=<n>` or the replay request's `stage_limits` entry `s3.nodes`". In both messages <locus> renders FR-096's locus of the node whose entry failed, in FSpec FR-461's rendering. | Test (TC-720) |
 | FR-255-AC-3 | Each stage and operation maps every value, storage, live-frame and search limit field to exactly one unique setting name. Supplied-value numeric magnitude limits remain in the typed `limits.supplied` member; `monitor.max_event_rate` remains an exact fraction outside the unsigned-integer table. Setting a field through its builder changes only that bound. | Test (TC-720) |
 | FR-255-AC-4 | For each row of the setting table, an input or operation that reaches that limit at its default succeeds once the row's setting is raised to fit it, through each applicable entry point: the library limits type's builder method, the replay request's `stage_limits` entry of that name, and the settings operation given the operand `<name>=<value>`. `replay.input_bytes`, `format.output_bytes`, and a row whose stage a replay does not run are exercised through the builder and the settings operation; the formatter receives the resulting `FormatLimits`. The supplied-value ceilings of FR-277 are not setting-table rows and travel in the typed `limits.supplied` member, not in `stage_limits`. | Test (TC-721, TC-931) |
@@ -954,11 +919,11 @@ add aliases to `StopRecord.cause`.
 | FR-255-AC-9 | Setting names are unique across value, storage, stage and engine limits and match the FSL setting-name grammar. A reached limit reports the owning setting, bound and needed size or count. | Test (TC-1161, TC-3245) |
 | FR-255-AC-13 | FR-126-AC-8's run stopped by `max_states` 2 settles `incomplete`, `LimitReached{limit: max_states, value: 2, setting: model_check.max_states}`, and the settings operation given `model_check.max_states=3` raises it; FR-101-AC-15's exploration with `max_states` 2 returns `Outcome::Bounded` at `Limit::States` with value 2 under setting `explore.states`, and `explore.states=3` leaves a model check's `max_states` at its default. FR-126-AC-6's `max_automaton_states` 50 stop names `max_automaton_states` and `model_check.max_automaton_states`; a ceiling of 1024 bytes that stops after spill names `spill_memory_bytes`, value 1024 and `model_check.spill_memory_ceiling_bytes`; FR-254-AC-3's `max_sample_steps` 1 stop names `statistical.max_sample_steps`. | Test (TC-1161, TC-3245) |
 | FR-255-AC-14 | The settings operation given `smt_encoding.max_constants=8` returns `SmtEncodingLimits` with `max_constants` 8 and its other five members at their defaults, and given `smt.max_solver_steps=1000` and `smt.max_solver_time=5` returns `SmtRunLimits` with those values; given no operand it returns both at the engine table's defaults; given `smt.max_solver_time=0` or `smt_encoding.max_monitor_states=0` it returns a usage refusal naming the operand. A replay request's `stage_limits` entry `smt_encoding.max_constants` at 8 refuses at decode, naming the entry: a replay encodes no SMT query, so it consumes no `smt_encoding.*` setting ("Lifecycle caller-limit coverage"). FR-315-AC-40's `max_constants` 7 refusal names the row's limit name and setting, and FR-182-AC-14's solver stops name `max_solver_steps` with `smt.max_solver_steps` and `max_solver_time` with `smt.max_solver_time`. | Test (TC-1250) |
-| FR-255-AC-15 | With no I2 limits supplied by the outer configuration, an I2 v2 read uses the discrete visit bound 16777216 from `i2.work_units`, logical storage limit 16777216 from `i2.native_join_storage`, and read-storage byte limit 268435456 from `i2.read_storage_bytes`; `V2ReadLimits.storage` has no `Default`, so a limits value built without a native-join storage value does not compile and a fixture states an explicit value. | Test (TC-721) |
-| FR-255-AC-16 | Setting `i2.work_units` through the library limits, a replay request's `stage_limits`, and the settings operation changes only `V2ReadLimits.work`; setting `i2.native_join_storage` the same three ways changes only `V2ReadLimits.storage`; setting `i2.read_storage_bytes` changes only `V2ReadLimits.read_storage_bytes`; the FR-517 handoff request's `native_join` visit count and logical storage follow the first two names. | Test (TC-721) |
-| FR-255-AC-17 | `i2.work_units`, `i2.native_join_storage` and `i2.read_storage_bytes` accept 0 and `u64::MAX`; a zero logical-storage bound refuses the nonempty identity join at its first positive storage charge, and a zero read-storage bound refuses the first positive strict-read heap charge; with `u64::MAX` each operation is admitted. | Test (TC-721) |
-| FR-255-AC-18 | For an identity-join fixture with measured visits V and retained bytes S, limits (V, S) admit the join, (V - 1, S) refuses the next visit naming `i2.work_units`, and (V, S - 1) refuses the storage reservation naming `i2.native_join_storage`. | Test (TC-721) |
-| FR-255-AC-19 | A refused native join returns the common `StopRecord` with cause `search-limit` for denied visits or `storage-limit` for denied storage, plus setting, bound and needed amount. IR's `ExactTypeProjectionError` preserves the same typed cause and setting; no public denied-charge count is added. | Test (TC-721) |
+| FR-255-AC-15 | The outer configuration defaults I2 logical storage to 16777216 (`i2.native_join_storage`) and strict-reader heap bytes to 268435456 (`i2.read_storage_bytes`). Library `V2ReadLimits` construction requires an explicit logical-storage ceiling. | Test (TC-721) |
+| FR-255-AC-16 | The library, replay `stage_limits`, and settings operation bind `i2.native_join_storage` and `i2.read_storage_bytes` independently to `V2ReadLimits.storage` and `V2ReadLimits.read_storage_bytes`. `handoff.native_join.storage` supplies the handoff allowance. | Test (TC-721) |
+| FR-255-AC-17 | Both I2 storage settings accept 0 and `u64::MAX`. Zero refuses the relevant nonempty join or strict read on its first positive charge; `u64::MAX` admits it. | Test (TC-721) |
+| FR-255-AC-18 | For a fixed identity join whose measured logical storage is S, with earlier stages and other limits funded, S admits the join and S - 1 refuses naming `i2.native_join_storage`. | Test (TC-721) |
+| FR-255-AC-19 | A native join refused on a storage charge returns the common `StopRecord` with cause `storage-limit`, setting, bound and needed amount. The typed owner error retains the original locus. | Test (TC-721) |
 | FR-255-AC-20 | Setting `emit.output_bytes` through the emit limits' builder, a replay request's `stage_limits` and the settings operation changes only `EmitLimits.output_bytes` (`PackageLimits.output_bytes` of the compile lifecycle); `EmitLimits` has no `Default`, so a limits value built without an output-byte value does not compile and a fixture states an explicit value; the outer configuration's `PackageLimits::default()` supplies 16777216; and the setting accepts 0 and `u64::MAX`. | Test (TC-721) |
 | FR-255-AC-21 | The settings operation given `explore.workers=4` returns caller limits whose `workers.explore` is 4, `workers.model_check` and `workers.statistical` are 1 and every limit is at its default; likewise `model_check.workers=2` and `statistical.workers=8`. Given `explore.workers=0` it returns a usage refusal naming the operand with cause `invalid_runtime_input`/`invalid-value`; given `explore.threads=4` it refuses an unknown setting. None of the three worker names appears in the engine limit table, and `explore.workers=2` leaves `explore.states` at 10000000. | Test (TC-720) |
 | FR-255-AC-22 | The settings operation lists `export.output_bytes`, `export.nodes` and `export.work_units` with defaults 16777216, 100000 and 16777216, equal to the defaults of `emit.output_bytes`, `s3.nodes` and `s3.work_units`; given `export.nodes=7` it changes only that export limit; and an export of FR-756-AC-1's counter under `export.work_units` 1 stops `incomplete` naming `export.work_units`, bound 1, exit 22. | Test (TC-2993) |
@@ -996,8 +961,8 @@ add aliases to `StopRecord.cause`.
 | FR-255-AC-54 | A source package whose synthesis claim bodies (each `satisfies` and `objective` expression) each fit under `s3.nodes` but together exceed it is refused `stage_limit_exceeded` naming `s3.nodes`, as a single body over the bound is (FR-255-AC-41). | Test |
 | FR-255-AC-55 | A plan synthesis run given an observation setting such as `observation.input_bytes` applies it: with the setting below the size of its initial snapshot the run is refused naming `observation.input_bytes`, and with the setting above it the plan search runs. | Test |
 | FR-255-AC-56 | The synthesis claim bodies of FR-255-AC-54 check under `s3.nodes` at the least bound that holds all of them, and are refused naming `s3.nodes` at one unit below it: the bound is the package's total, not each body's (NFR-011). | Test |
-| FR-255-AC-57 | When an `analyze` run is given `--limit i2.work_units=B` (or any other `i2.*` setting), the system shall start every replay re-read of a package it emitted under the replay request's `stage_limits` holding the run's `i2.*` bounds, so that a model whose counterexample replay needs more than the published default and fewer than `B` replays and settles as the violation, and the re-read never runs under the published default in place of the caller's bound (QSL-4020). | Test |
-| FR-255-AC-58 | If a replay re-read exhausts an `i2.*` budget, then the system shall settle the item `inconclusive` `replay_refused` naming the setting (such as `i2.work_units`), its configured bound and the attempted count, and shall not report the bare code `stage_limit_exceeded` alone (QSL-4020). | Test |
+| FR-255-AC-57 | When an `analyze` run is given `--limit i2.native_join_storage=B` (or any other `i2.*` setting), the system shall start every replay re-read of a package it emitted under the replay request's `stage_limits` holding the run's `i2.*` bounds, so that a model whose counterexample replay needs more than the published default and fewer than `B` replays and settles as the violation, and the re-read never runs under the published default in place of the caller's bound (QSL-4020). | Test |
+| FR-255-AC-58 | If a replay re-read exhausts an `i2.*` budget, then the system shall settle the item `inconclusive` `replay_refused` naming the setting (such as `i2.native_join_storage`), its configured bound and the attempted count, and shall not report the bare code `stage_limit_exceeded` alone (QSL-4020). | Test |
 | FR-255-AC-59 | The settings operation lists `export_evidence.max_wall_time`, `export_evidence.max_memory`, `export_evidence.max_output` and `export_evidence.max_artifact` with defaults 120, 2147483648, 4194304 and 16777216; an `export_evidence` run given each of them applies it and a run of every other route, the ordinary export included, given one is refused `invalid-request` naming it, exit 20; a `native-replay/1` request, `analyze` and `monitor` refuse them as unavailable settings. | Test (TC-2872) |
 | FR-255-AC-60 | The settings operation lists `generate.output_bytes=16777216` and `generate.work_units=16777216`; a native-generate run applies each limit, reports its setting and exact bound when reached, and the `generate.work_units` counter charges one unit per dispatched item-target call. Each setting is available to `generate` and refused as unavailable by unrelated operation limits. | Test |
 | FR-255-AC-61 | The caller's EN-6 `zone_check` limits and the zone search request use the same declared `ZoneCheckLimits`, whose four fields default to FR-239-AC-7's bounds from the setting table. | Test |
@@ -1005,8 +970,8 @@ add aliases to `StopRecord.cause`.
 | FR-255-AC-63 | An analyze request, a supplied-trace replay and a model simulation request carry their resolved model-subject bounds, including normalization, observation, per-expansion candidates, `temporal_evidence.evaluation_steps` as the S6a temporal-node visit bound, and emission, through the declared subject limits. `evaluation_steps` counts temporal-node visits, not evaluator tasks. A caller that sets distinct values sees each unchanged in the limits the route uses. | Test |
 | FR-255-AC-64 | An analyze caller that sets `zone_check.max_symbolic_states`, `zone_check.max_symbolic_transitions`, `zone_check.max_automaton_states` and `zone_check.max_zone_bytes` to four distinct non-default values has all four reach the zone search limits unchanged. | Test |
 | FR-255-AC-65 | Setting a `model_check.*` value changes none of the four `zone_check` limits the zone search receives. | Test |
-| FR-255-AC-66 | For each native operation above, the system enforces the route's measured work and storage boundaries through its `NativeJoinBudget` alone, with no corresponding charge or size admission in the shared item `Budget`. | Test |
-| FR-255-AC-67 | When a package recording's original result is read back one unit below its measured storage need, the system reports the denial with `i2.native_join_storage`, its configured bound and a positive consumed storage count from that read-back's `NativeJoinBudget`. | Test |
+| FR-255-AC-66 | Each native operation above enforces its measured logical-storage boundary through the shared native `StorageBudget`. Its storage does not debit the item `Budget`, and its cancellation checkpoints remain active. | Test |
+| FR-255-AC-67 | Reading an original recording result succeeds at the read-back owner's measured storage allowance S. At S − 1 the read refuses with the owner's typed storage stop, preserving its storage class, configured bound and needed amount. Requested cancellation and a deadline still return their original causes. | Test (TC-721) |
 | FR-255-AC-68 | For an output storage denial, the typed failure retains its owner setting, byte bound and needed size. The wire stop contains the shared stop fields and publishes no partial answer. | Test (TC-720) |
 | FR-255-AC-69 | Replay claim binding counts population and member visits against its stage-local search bound and stops before the first visit beyond the bound, without debiting an evaluation or kernel counter. | Test |
 | FR-255-AC-70 | With one universe of at least three keys, population admission counts attempted key visits against its own finite `admission.*` stage bound and stops before copying a key beyond that bound. It does not debit a kernel or shared work counter. | Test |
@@ -1019,6 +984,7 @@ add aliases to `StopRecord.cause`.
 | FR-255-AC-77 | A collection builder reserves its element and key bytes against `storage.builder_bytes` before each growth, including growth by duplicate-heavy input that is later collapsed, and releases them when the builder or its result is dropped. A builder whose large leaves or key bytes need more than the bound stops with cause `storage-limit` naming `storage.builder_bytes`, the bound and the needed bytes, and the distinct-result semantics of the builder are unchanged below the bound. | Test (TC-3312) |
 | FR-255-AC-78 | With an evaluator cache on and with it off, a deep pending list that exceeds `storage.session_bytes`, and large leaves or high-duplicate-rate input that exceed `storage.builder_bytes`, each end with a `storage-limit` stop naming that owner's setting, its bound and the needed bytes, and not with an allocation failure or an abort; the cache's bound does not change the stop. | Test (TC-3312) |
 | FR-255-AC-79 | A certified claim over a program whose compiled package is above 1048576 bytes and below 16777216 bytes settles `proved` with every setting at its default. With `replay.input_bytes` at 1048576 the same request does not settle `proved`. | Test |
+| FR-255-AC-80 | Settings discovery omits `i2.steps` and `i2.work_units`. The settings operation and CLI `--limit` refuse either name and identify the operand. A `native-replay/1` request refuses `invalid_runtime_input`/`unknown-member` naming the exact entry in `stage_limits` before replay work. Source and checked-package plan synthesis refuse `unknown-member` at `/request/synthesis/i2/steps` or `/request/synthesis/i2/work_units`, respectively, before package intake and without a plan document. An omitted or empty `i2` member leaves plan synthesis unchanged. | Test (TC-721) |
 
 ## Status
 
@@ -1069,10 +1035,11 @@ Every value-size and storage limit has a finite published default; no
 production default uses a type maximum, `UNLIMITED` constant or
 `unbounded()` constructor. `make limit-literals` checks this rule. The model
 expansion's per-expansion candidate counter (`CandidateCount` in `fsl-eval`'s
-model walk) is not a second allowance: it counts the candidates of one expansion against the
-`expansion.max_candidates` the caller's limits give, starts at zero for each expansion, and ends in
-the expansion stop the case generation settles (FR-752), where the shared `Budget` is cumulative per
-item and ends in a `LimitExceeded`. The EN-1 hyper subject precheck (HC-8) charges its subject states
+model walk) is not a second allowance: it counts attempted candidates of one expansion against the
+`expansion.max_candidates` the caller's limits give, starts at zero for each expansion, and includes
+the first refused attempt in the common stop's `needed` count. A bound of one therefore reports two
+needed candidates. It ends in the expansion stop the case generation settles (FR-752), where the
+shared `Budget` is cumulative per item and ends in a `LimitExceeded`. The EN-1 hyper subject precheck (HC-8) charges its subject states
 to `analysis.retained_bytes` like the product states.
 FR-255-AC-31 is tested for `observation.input_bytes` (a snapshot), for
 `emit.output_bytes` (a clause replay over a model, source route; a package

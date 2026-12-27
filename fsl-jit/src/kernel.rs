@@ -17,10 +17,10 @@ use filament_exact::{
     DecimalResult, FieldValue, Integer, IntegerArithmetic, LimitKind, NativeInteger,
     NativeIntegerOperands, Needed, NodeKey, ObjectReference, OrderedOperands, Outcome,
     PhysicalStop, Presence, Rational, RationalArithmetic, Refusal, SemanticStop, Stop, StorageBox,
-    StorageLease, Undefined, Value, ValueType,
+    StorageLease, Undefined, UnionValue, Value, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCoded;
-use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
+use filament_semantic_value::declaration::{CompositeShape, FieldRef, TypeEnvironment};
 use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
@@ -230,7 +230,11 @@ fn store_admitted_reference(
     let handle = i64::try_from(values.len())
         .map_err(|_| Halt::Fault(JitInvariant::ValueHandleOverflow.invariant()))?;
     let (bounds, storage) = (exec.bounds(), exec.builder());
-    values.push(StorageBox::admitted(Value::Reference(value.clone()), bounds, storage)?);
+    values.push(StorageBox::admitted(
+        Value::Reference(value.clone()),
+        bounds,
+        storage,
+    )?);
     Ok(handle)
 }
 
@@ -393,6 +397,7 @@ pub(crate) struct KernelState<'a, 'e> {
     /// The exact values register handles index, each holding its storage.
     values: Vec<StorageBox<Value>>,
     builders: Vec<Vec<Value>>,
+    sequences: Vec<SequenceState>,
     /// The callee of each call frame started, for the frame stack.
     call_callees: Vec<NodeKey>,
     /// The occurrences of each argument of each call frame started; `None`
@@ -415,6 +420,12 @@ struct ContinuationRecord {
     base_call_depth: usize,
     slots: Vec<i64>,
     _lease: StorageLease,
+}
+
+struct SequenceState {
+    next: Integer,
+    high: Integer,
+    results: Vec<Value>,
 }
 
 fn continuation_capacity() -> Stop {
@@ -444,6 +455,7 @@ impl<'a, 'e> KernelState<'a, 'e> {
             environment,
             values: Vec::new(),
             builders: Vec::new(),
+            sequences: Vec::new(),
             call_callees: Vec::new(),
             call_argument_occurrences: Vec::new(),
             call_slots: Vec::new(),
@@ -688,6 +700,7 @@ impl KernelState<'_, '_> {
             environment,
             values,
             builders,
+            sequences,
             call_callees,
             call_argument_occurrences,
             call_slots,
@@ -945,6 +958,35 @@ impl KernelState<'_, '_> {
                 let built = construct_tuple(types, declaration, arguments, exec)?;
                 store(values, exec, &built)
             }
+            ShimOp::Kernel(OpKind::BuildUnion {
+                declaration,
+                member,
+            }) => {
+                let index = usize::try_from(a)
+                    .ok()
+                    .filter(|index| *index < builders.len())
+                    .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+                let arguments = std::mem::take(&mut builders[index]);
+                let shape = types
+                    .composite(declaration, bounds, exec.builder())?
+                    .map(|value| value.shape());
+                let binding = match shape {
+                    Some(CompositeShape::Union(members)) => members
+                        .get(*member)
+                        .filter(|member| member.positions().len() == arguments.len())
+                        .and_then(|member| member.member())
+                        .cloned(),
+                    _ => None,
+                }
+                .ok_or(Halt::Fault("jit-union-member-resolves"))?;
+                let built = completed(UnionValue::construct_admitted(
+                    binding,
+                    arguments,
+                    bounds,
+                    exec.builder(),
+                ))?;
+                store(values, exec, &built)
+            }
             ShimOp::Kernel(OpKind::BuildCollection { collection_type }) => {
                 let index = usize::try_from(a)
                     .ok()
@@ -952,6 +994,125 @@ impl KernelState<'_, '_> {
                     .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
                 let arguments = std::mem::take(&mut builders[index]);
                 let formed = completed(form(collection_type, arguments, bounds, exec.builder()))?;
+                store(values, exec, &formed)
+            }
+            ShimOp::Kernel(OpKind::UnionIsMember {
+                declaration,
+                member,
+            }) => {
+                let Value::Union(union) = &*held(values, a)? else {
+                    return Err(Halt::Fault("jit-case-scrutinee-is-union"));
+                };
+                let (actual, _) = types
+                    .union_member(declaration, union.variant(), bounds)?
+                    .ok_or(Halt::Fault("jit-case-member-resolves"))?;
+                Ok(i64::from(actual == *member))
+            }
+            ShimOp::Kernel(OpKind::UnionPayload {
+                declaration,
+                member,
+                position,
+                boolean,
+                integer: is_integer,
+            }) => {
+                let Value::Union(union) = &*held(values, a)? else {
+                    return Err(Halt::Fault("jit-case-scrutinee-is-union"));
+                };
+                let (actual, _) = types
+                    .union_member(declaration, union.variant(), bounds)?
+                    .ok_or(Halt::Fault("jit-case-member-resolves"))?;
+                if actual != *member {
+                    return Err(Halt::Fault("jit-case-arm-matches-scrutinee"));
+                }
+                let payload = union
+                    .payload()
+                    .get(*position)
+                    .ok_or(Halt::Fault("jit-case-payload-position-present"))?;
+                if *boolean {
+                    match payload {
+                        Value::Boolean(value) => Ok(i64::from(*value)),
+                        _ => Err(Halt::Fault("jit-case-boolean-payload-kind")),
+                    }
+                } else if *is_integer {
+                    match payload {
+                        Value::Integer(value) => analysis()
+                            .to_i64(value)
+                            .ok_or(Halt::Fault("jit-case-bounded-integer-payload-fits")),
+                        _ => Err(Halt::Fault("jit-case-integer-payload-kind")),
+                    }
+                } else {
+                    store(values, exec, payload)
+                }
+            }
+            ShimOp::Kernel(OpKind::SequenceBound) => {
+                let operand = integer_operand(op, values, a, 0)?;
+                let integer = operand.integer()?;
+                bounds.check(LimitKind::IntegerBits, integer.magnitude_bits())?;
+                Ok(a)
+            }
+            ShimOp::Kernel(OpKind::SequenceStart) => {
+                let low = integer_operand(op, values, a, 0)?
+                    .integer()?
+                    .checked_copy(bounds, exec.builder())?;
+                let high = integer_operand(op, values, b, 1)?
+                    .integer()?
+                    .checked_copy(bounds, exec.builder())?;
+                let index = i64::try_from(sequences.len())
+                    .map_err(|_| Halt::Fault("jit-sequence-handle-overflow"))?;
+                sequences.push(SequenceState {
+                    next: low,
+                    high,
+                    results: Vec::new(),
+                });
+                Ok(index)
+            }
+            ShimOp::Kernel(OpKind::SequenceHasNext) => {
+                let index = usize::try_from(a)
+                    .ok()
+                    .filter(|index| *index < sequences.len())
+                    .ok_or(Halt::Fault("jit-sequence-handle-is-valid"))?;
+                Ok(i64::from(sequences[index].next <= sequences[index].high))
+            }
+            ShimOp::Kernel(OpKind::SequenceAdvance) => {
+                let index = usize::try_from(a)
+                    .ok()
+                    .filter(|index| *index < sequences.len())
+                    .ok_or(Halt::Fault("jit-sequence-handle-is-valid"))?;
+                let state = &mut sequences[index];
+                let needed = u64::try_from(state.results.len())
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(1);
+                bounds.check(LimitKind::ValueOccurrences, needed)?;
+                let current = state.next.checked_copy(bounds, exec.builder())?;
+                state.next = completed(evaluate_integer_arithmetic(
+                    IntegerArithmetic::Add(&state.next, &Integer::one()),
+                    None,
+                    bounds,
+                    exec.builder(),
+                ))?;
+                store(values, exec, &Value::Integer(current))
+            }
+            ShimOp::Kernel(OpKind::SequencePush {
+                boolean,
+                integer: is_integer,
+            }) => {
+                let index = usize::try_from(a)
+                    .ok()
+                    .filter(|index| *index < sequences.len())
+                    .ok_or(Halt::Fault("jit-sequence-handle-is-valid"))?;
+                let value = scalar_operand(op, values, (b, 1), (*boolean, *is_integer))?
+                    .into_owned(exec)?;
+                sequences[index].results.push(value);
+                Ok(a)
+            }
+            ShimOp::Kernel(OpKind::SequenceFinish { collection_type }) => {
+                let index = usize::try_from(a)
+                    .ok()
+                    .filter(|index| *index < sequences.len())
+                    .ok_or(Halt::Fault("jit-sequence-handle-is-valid"))?;
+                let state = sequences.swap_remove(index);
+                let formed =
+                    completed(form(collection_type, state.results, bounds, exec.builder()))?;
                 store(values, exec, &formed)
             }
             ShimOp::Kernel(OpKind::Arithmetic(operator)) => {

@@ -1,0 +1,65 @@
+---
+id: FR-1077
+org: agent-ix
+title: "Preserve population exactness in batch assessment"
+type: FR
+relationships:
+  - { target: ix://agent-ix/filament-spec-language/FR-106, type: depends_on }
+  - { target: ix://agent-ix/filament-spec-language/FR-139, type: depends_on }
+  - { target: ix://agent-ix/filament-spec-language/FR-883, type: depends_on }
+  - { target: ix://agent-ix/filament-specification/FR-112, type: depends_on }
+---
+# FR-1077: Preserve population exactness in batch assessment
+
+## Description
+
+When a qualified batch assesses an admitted population, the assessment
+owner SHALL preserve the reference evaluator's exact results and evidence.
+
+## Behavior
+
+Complete native admission before allocating device resources. Freeze the snapshot
+or event-time view at its existing closure and revision. Event-time windows
+use the owner's half-open interval [start, end).
+Preserve typed object identities, population membership, field presence,
+reference integrity and collection semantics. Represent bounded columns with
+a canonical row-to-object map and typed target slots. Keep missing values
+and unknown membership separate from explicit absence. Validate offsets,
+collection capacities, reference tags and arithmetic bounds before dispatch.
+
+The kernel evaluates eligible per-object work and reduces only results for
+the same view and rule. For fixed-width integer or scaled exact arithmetic,
+prove bounds for intermediate accumulators, scale conversions, comparisons
+and final conversion. Regroup a reduction only when intermediate arithmetic
+and the first observable stop are unchanged. Otherwise use the canonical
+fold. A representation lacking a safe exact bound is
+ineligible. Retain the existing evaluator for unqualified rational, decimal,
+collection and related-workflow operations. Preserve declared exact values
+and any signed decimal scale and rounding policy used by the reference.
+
+Reduce conditions, counts and aggregates with the reference rules for
+empty populations, incompleteness, undefined fields and incomparable values.
+Unknown required membership cannot establish aggregate success. An absent
+reference target in a complete population yields the existing dangling
+refusal; the same absence in an incomplete required population yields the
+existing incomplete result.
+When witness selection or a typed stop depends on order, commit the same
+canonical prefix as the reference. Preserve the source and object locus of
+an admitted fact or refusal. Failed or malformed device results provide no
+assessed evidence. The settled result records the same admitted view and
+completeness premises as the reference.
+
+## Dependencies
+
+[FR-106](./FR-106-admit-snapshots-and-invocations.md) owns snapshot and
+reference admission.
+[FR-139](./FR-139-type-and-evaluate-population-valued-expressions.md) and FSpec
+FR-112 own population evaluation, membership and closure.
+
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+|----|----------|--------------|
+| FR-1077-AC-1 | Over equal admitted data, two lane widths reproduce the reference result for an empty closed population, a mixed valid population, and a missing value. A target absent in a complete population produces the native dangling refusal and the same target absent in an incomplete required population returns incomplete. Unknown required membership cannot produce aggregate success. | Test |
+| FR-1077-AC-2 | An exact integer sum at the layout boundary and an exact scaled comparison match the reference. A sum with a fitting final value and an unrepresentable intermediate is ineligible for that representation before dispatch. A decimal reduction whose intermediate rounding makes regrouping observably different retains its canonical fold. An unsupported rational or collection operation retains the reference route. | Test |
+| FR-1077-AC-3 | For a closed event-time window, the result includes an observation exactly at its start and excludes one exactly at its end. An admitted correction creates a new view and results of the old view keep their original evidence. Reordering independent subresults leaves the first reportable violation and typed stop unchanged. Bad offsets and invalid reference tags cannot produce assessed evidence. | Test |

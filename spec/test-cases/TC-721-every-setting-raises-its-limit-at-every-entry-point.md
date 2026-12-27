@@ -34,17 +34,18 @@ Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-2
 4. Read the native identity-join fixture with explicit limits and no outer
    I2 configuration (FR-255-AC-15), then with the outer configuration supplying
    the table defaults.
-5. Set `i2.work_units`, `i2.native_join_storage` and `i2.read_storage_bytes`
-   independently through the library limits, replay `stage_limits`, the settings operation and the FR-517
-   request's `native_join` where applicable (FR-255-AC-16).
-6. Set each once to `0` and once to `u64::MAX` (FR-255-AC-17).
-7. Measure the fixture's native join charges W (work) and S (storage), then read
-   with (W, S), (W - 1, S) and (W, S - 1) (FR-255-AC-18).
-8. Retain each refused read's `stage_limit_exceeded`-class refusal, the IR error
-   and the shared budget's first unpaid charge (FR-255-AC-19).
-9. Inspect the public declaration of `ExactTypeProjectionError` or compile a
-   public API probe against it; enumerate its public fields and check whether a
-   field named `cause` exists.
+5. Set `i2.native_join_storage` and `i2.read_storage_bytes` independently
+   through the library, replay `stage_limits`, and the settings operation.
+   Exercise `handoff.native_join.storage` (FR-255-AC-16).
+6. Set each to `0` and to `u64::MAX` (FR-255-AC-17).
+7. Measure the fixture's native-join storage S and run at S and S - 1
+   (FR-255-AC-18).
+8. Retain the refused read's stage refusal, original owner stop and locus
+   (FR-255-AC-19).
+9. Supply each retired setting through the settings operation, CLI `--limit`,
+   replay `stage_limits`, and source and checked-package plans. Inspect
+   settings discovery. For each plan route compare omission and an empty
+   `i2` object on the same request (FR-255-AC-80).
 
 10. Exercise the strict read in export, synthesis and package-run with a
     measured read-storage charge, one-byte-short bound and exact bound; verify
@@ -88,8 +89,12 @@ Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-2
     requests `global-conformance` with `deadlock-freedom`. Repeat with
     TC-3245's `Bounded` temporal search before `Review`.
     Trace this step to TC-721 and FR-255-AC-71.
+16. Through the original-result reader, read a mixed recording result with
+    ordinary items at its measured storage allowance S and at S − 1. Exercise
+    requested cancellation and deadline on both the original and read-back
+    contexts. Tag this step `#[trace("TC-721", "FR-255-AC-67")]`.
 
-Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-255-AC-51")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 14 is tagged `#[trace("TC-721", "FR-255-AC-49")]`.
+Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-255-AC-51")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 14 is tagged `#[trace("TC-721", "FR-255-AC-49")]`. Step 9 is tagged `#[trace("TC-721", "FR-255-AC-80")]`.
 
 ## Expected Results
 
@@ -98,23 +103,21 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   stage runs.
 - Step 3: each stage ran at FR-255's defaults, and the recorded effective
   limits equal them.
-- Step 4: with explicit limits the fixture reads under them; with the outer
-  configuration takes FR-255’s published table defaults: `i2.work_units=16777216` and
-  `i2.native_join_storage=16777216` and `i2.read_storage_bytes=268435456`; a
-  limits value with no storage value is not constructible.
-- Step 5: every override changes only its matching field.
-- Step 6: zero and `u64::MAX` are accepted for each setting; zero storage
-  refuses the nonempty join, and zero read-storage bytes refuses the nonempty
-  strict read.
-- Step 7: `(W, S)` admits the join; `(W - 1, S)` refuses naming
-  `i2.work_units`; `(W, S - 1)` refuses naming `i2.native_join_storage`.
-- Step 8: each refusal is `stage_limit_exceeded`-class with `kind`, `bound`,
-  `actual` and `setting`; the IR error has code `exhausted_work` or
-  `exhausted_storage` and no separate public `cause` field, and
-  `NativeJoinBudget::first_unpaid()` gives the first denied charge kind and
-  amount.
-- Step 9: `ExactTypeProjectionError` exposes `code` and has no public field
-  named `cause`.
+- Step 4: the outer defaults are `i2.native_join_storage=16777216` and
+  `i2.read_storage_bytes=268435456`. Library limits require explicit native
+  logical storage.
+- Step 5: each override changes only its matching allowance.
+- Step 6: zero refuses the relevant nonempty operation at the first positive
+  charge and `u64::MAX` admits it.
+- Step 7: S admits; S - 1 refuses naming `i2.native_join_storage`.
+- Step 8: the stage refusal retains bound and attempted count; the common stop
+  has cause `storage-limit`, with the original typed owner locus retained.
+- Step 9: discovery omits both settings. CLI and settings operands name the
+  refused setting. Replay refuses `unknown-member` naming exactly `i2.steps`
+  or `i2.work_units` in `stage_limits`. Source and checked-package plans refuse
+  `unknown-member` at `/request/synthesis/i2/steps` or
+  `/request/synthesis/i2/work_units` before package intake and produce no plan
+  document. Omitting `i2` and supplying `{}` give the same accepted outcome.
 - Step 10: zero and one byte below each measured strict-read heap request
   refuse at export, synthesis, and package-run, naming `i2.read_storage_bytes`
   with the configured bound and attempted count; the exact measured bound
@@ -141,3 +144,7 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   With the ceiling each search stops as `incomplete`, exit 22. Each stop
   names `spill_memory_bytes`, `model_check.spill_memory_ceiling_bytes` and
   the caller's value 1.
+- Step 16: the exact storage allowance admits the read. At one unit less,
+  the typed stop retains the read-back owner's storage class, configured bound
+  and needed amount. Both the original and read-back contexts preserve
+  `Requested` for requested cancellation and `Deadline` for a deadline.

@@ -201,19 +201,7 @@ fn the_resolved_model_is_the_identity_and_not_the_source_clause() {
     assert_ne!(tso_identity, ra_identity);
     assert_eq!(sb_protocol_obligation(&tso, &[]), tso_identity);
     let claim = |selection: &[MemorySelection]| {
-        let mut subject = sc.subject(selection);
-        // The default 1M I2 budget refused this fixture at 1,000,005 units.
-        // Keep that admission issue separate from the memory-model oracle.
-        subject.model.simulation.limits.emit =
-            subject
-                .model
-                .simulation
-                .limits
-                .emit
-                .with_read(fsl_package::V2ReadLimits {
-                    work: 2_000_000,
-                    ..subject.model.simulation.limits.emit.read_limits()
-                });
+        let subject = sc.subject(selection);
         check_protocol(
             ProtocolCheckRequest {
                 fingerprint: None,
@@ -293,10 +281,7 @@ fn source_memory_and_attempt_names_change_the_checked_package_value() {
         let read = fsl_package::admit_checked_package(
             emitted.package().bytes(),
             subject.model.simulation.packages,
-            fsl_package::V2ReadLimits {
-                work: 2_000_000,
-                ..fsl_package::V2ReadLimits::fixture()
-            },
+            fsl_package::V2ReadLimits::fixture(),
         )
         .expect("the emitted SB package strictly reads");
         assert_eq!(read.name(), emitted.package().identity().name.as_ref());

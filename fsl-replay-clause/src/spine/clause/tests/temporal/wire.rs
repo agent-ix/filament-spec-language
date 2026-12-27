@@ -43,8 +43,8 @@ fn restored_verdict(record: &fsl_replay_spine::spine::TemporalRecord) -> Option<
 
 /// Write `report`, read it back, and check that the record restores the
 /// report's typed disposition (FR-267): its verdict, trace refusal or
-/// contradiction. An `Incomplete` restores none: its outcome carries the
-/// limit, its value and its setting only.
+/// contradiction. An `Incomplete` restores no verdict. Its outcome carries
+/// the validated stop independently of the temporal row.
 fn round_trips(report: &ClauseRunReport) -> Value {
     let value = document(report);
     let record = read(&value).expect("the document reads");
@@ -143,55 +143,124 @@ fn bounded_counter_package() -> Vec<u8> {
     serde_json::to_vec(&package).expect("bounded Counter package")
 }
 
-/// FR-267-AC-43 (FSpec FR-352-AC-30): a model-trace run stopped by
-/// `max_candidates` 1 writes `value` `"1"` and `setting`
-/// `expansion.max_candidates` and reads back; the reader refuses the record
-/// without either member and with another setting, so its `max_candidates`
-/// branch is the only thing admitting this outcome.
+/// The candidate bound, measured denial and occurrence survive the common stop.
 #[trace("FR-267-AC-43", "FSpec-FR-352-AC-30")]
 #[test]
 fn a_candidate_bound_stop_names_its_bound_and_setting() {
+    use filament_exact::{
+        CallFrame, Location, RoutePosition, StopCause, StopRecord, StopUnit, StorageBudget,
+        StorageClass,
+    };
+    use fsl_foundation::identity_text::WireLimits;
+    use fsl_replay_base::test_support::{fixture_node, fixture_origin};
+    use fsl_replay_spine::spine::{
+        native_result::wire::Outcome, NativeRunOutcome, NativeRunResultError,
+    };
+
+    let fixture = FixtureContext::new();
+    let limits = WireLimits::new(fixture.bounds(), fixture.storage());
+    let node = fixture_node(1);
+    let location = |role, ordinal| {
+        Location::construct(node.clone(), fixture_origin(role, ordinal), fixture.bounds(), fixture.storage())
+            .unwrap()
+    };
+    let mut expected = StopRecord::named_limit(
+        StopCause::SearchLimit,
+        "expansion.max_candidates",
+        1,
+        2,
+        StopUnit::Count,
+    )
+    .expect("a configured candidate limit");
+    expected.location = Some(location("condition", 3));
+    expected.call_stack.push(CallFrame {
+        callee: "advance".to_owned(),
+        location: Some(location("call", u64::MAX)),
+    });
+    expected.position = Some(RoutePosition { kind: "state", index: 7 });
+    expected.steps = Some(9);
     let stopped = document(&with_disposition(ClauseDisposition::Temporal(
-        TemporalVerdict::ExpansionLimitReached(
-            fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates
-                .stop_record(1, None),
-        ),
+        TemporalVerdict::ExpansionLimitReached(expected.clone()),
     )));
-    assert_eq!(
-        stopped["disposition"]["outcome"],
-        json!({
-            "kind": "incomplete",
-            "limit": "max_candidates",
-            "value": "1",
-            "setting": "expansion.max_candidates",
-        })
-    );
-    let record = read(&stopped).expect("the written record reads back");
-    assert!(matches!(
-        record.outcome(),
-        Some(fsl_replay_spine::spine::NativeRunOutcome::Incomplete {
-            limit: "max_candidates",
-            value: Some("1"),
-            setting: Some("expansion.max_candidates"),
-        })
-    ));
-    for member in ["value", "setting"] {
-        refuses(
-            &edited(&stopped, |value| {
-                value["disposition"]["outcome"]
-                    .as_object_mut()
-                    .expect("an object")
-                    .remove(member);
-            }),
-            &format!("disposition.outcome.{member}"),
-        );
+    let node_id = fsl_foundation::identity_text::node_text(&node, &limits).unwrap();
+    let outcome = json!({
+        "kind": "stopped",
+        "stop": {
+            "cause": "search-limit", "setting": "expansion.max_candidates", "bound": "1",
+            "needed": {"kind": "exact", "amount": "2", "unit": "count"},
+            "location": {"node_id": node_id, "role": "condition", "ordinal": 3},
+            "call_stack": [{
+                "callee": "advance",
+                "location": {"node_id": node_id, "role": "call", "ordinal": u64::MAX.to_string()}
+            }],
+            "position": {"kind": "state", "index": "7"}, "steps": "9"
+        },
+    });
+    assert_eq!(stopped["disposition"]["outcome"], outcome);
+    let stopped = edited(&stopped, |value| value["disposition"]["outcome"] = outcome);
+    let record = read(&stopped).expect("the independently supplied stop reads");
+    assert!(matches!(record.outcome(), Some(NativeRunOutcome::Stopped(stop))
+        if stop == &expected && stop.steps == Some(9)));
+
+    let builder = StorageBudget::new(StorageClass::Builder, 0);
+    let denied_wire = WireLimits::new(fixture.bounds(), &builder);
+    let Err(NativeRunResultError::Stopped(denied)) = Outcome::stopped(&expected, &denied_wire)
+    else {
+        panic!("a zero-byte builder must deny the occurrence projection");
+    };
+    assert_eq!(denied.cause, StopCause::StorageLimit);
+    assert_eq!(denied.setting, Some("storage.builder_bytes"));
+    assert_eq!(denied.bound, Some(0));
+    assert_eq!(denied.needed.unwrap().unit, StopUnit::Bytes);
+    let restored = read(&edited(&stopped, |value| {
+        value["disposition"]["outcome"] =
+            serde_json::to_value(Outcome::stopped(&denied, &limits).unwrap()).unwrap();
+    }))
+    .expect("the builder's stopped outcome reads");
+    assert!(matches!(restored.outcome(), Some(NativeRunOutcome::Stopped(stop)) if stop == &denied));
+
+    for (parent, member) in [
+        ("", "stop"), ("/stop", "cause"), ("/stop", "setting"), ("/stop", "bound"),
+        ("/stop", "needed"), ("/stop", "location"), ("/stop", "call_stack"),
+        ("/stop", "position"), ("/stop/needed", "unit"), ("/stop/needed", "amount"),
+        ("/stop/call_stack/0", "location"),
+    ] {
+        refuses(&edited(&stopped, |value| {
+            value["disposition"]["outcome"]
+                .pointer_mut(parent).unwrap().as_object_mut().unwrap().remove(member);
+        }), member);
     }
-    refuses(
-        &edited(&stopped, |value| {
-            value["disposition"]["outcome"]["setting"] = json!("unknown.setting");
-        }),
-        "disposition.outcome.setting",
-    );
+    for (pointer, malformed) in [
+        ("/stop/cause", json!("storage-limit")),
+        ("/stop/setting", json!("unknown.setting")),
+        ("/stop/bound", json!("01")),
+        ("/stop/steps", json!("09")),
+        ("/stop/needed", Value::Null),
+        ("/stop/needed/amount", json!(2)),
+        ("/stop/needed/unit", json!("bits")),
+        ("/stop/position/index", json!("07")),
+        ("/stop/location/ordinal", json!("3")),
+        ("/stop/location/node_id", json!("malformed")),
+        ("/stop/call_stack/0/location/ordinal", json!(9007199254740992u64)),
+    ] {
+        refuses(&edited(&stopped, |value| {
+            *value["disposition"]["outcome"].pointer_mut(pointer).unwrap() = malformed;
+        }), "disposition.outcome.stop");
+    }
+    for extra in ["limit", "value", "setting", "bound", "actual"] {
+        refuses(&edited(&stopped, |value| {
+            value["disposition"]["outcome"][extra] = json!("1");
+        }), extra);
+    }
+    refuses(&edited(&stopped, |value| {
+        value["disposition"]["outcome"]["stop"]["extra"] = json!(true);
+    }), "extra");
+    refuses(&edited(&stopped, |value| {
+        value["disposition"]["outcome"] = json!({
+            "kind": "incomplete", "limit": "max_candidates", "value": "1",
+            "setting": "expansion.max_candidates"
+        });
+    }), "disposition.outcome");
 }
 
 /// FR-330-AC-2's lasso violation: stage `evaluate`, `violation`, `closed-scope`,
@@ -304,7 +373,7 @@ fn each_temporal_report_writes_its_row_and_each_edit_refuses() {
     assert_eq!(starved.basis, SettlementBasis::Unavailable);
     let incomplete = round_trips(&starved);
     assert_eq!(temporal(&incomplete), &json!({"kind": "incomplete"}));
-    assert_eq!(incomplete["disposition"]["outcome"]["kind"], "incomplete");
+    assert_eq!(incomplete["disposition"]["outcome"]["kind"], "stopped");
 
     let undefined = report(finite(Unit::Undefined, "Undefined", &[0, 1, 2]));
     assert_eq!(undefined.basis, SettlementBasis::ClosedScope);
@@ -589,7 +658,7 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
             .remove("temporal");
     });
     assert_eq!(exhausted["disposition"]["stage"], "evaluate");
-    assert_eq!(exhausted["disposition"]["outcome"]["kind"], "incomplete");
+    assert_eq!(exhausted["disposition"]["outcome"]["kind"], "stopped");
     read(&exhausted).expect("the exhausted document reads");
     refuses(
         &edited(&exhausted, |value| {
@@ -601,7 +670,7 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
         &edited(&exhausted, |value| {
             value["disposition"]["outcome"]["limit"] = json!("max_window_values");
         }),
-        "disposition.outcome.limit",
+        "limit",
     );
     // An undefined outcome outside a temporal row, as FR-109-AC-7's
     // `precondition-false` report carries it.
@@ -894,6 +963,19 @@ fn temporal_limit_values_are_canonical_decimal_strings() {
         Some(TemporalRecord::ProgressLimitReached { value: 4, .. })
     ));
 
+    let stopped = json!({
+        "kind": "stopped",
+        "stop": {
+            "cause": "search-limit", "setting": "expansion.max_candidates", "bound": "1",
+            "needed": {"kind": "exact", "amount": "2", "unit": "count"},
+            "location": null, "call_stack": null, "position": null
+        }
+    });
+    for row in [&window, &progress] {
+        refuses(&edited(row, |document| {
+            document["disposition"]["outcome"] = stopped.clone();
+        }), "disposition.outcome");
+    }
     for value in [json!(2), json!("02")] {
         refuses(
             &edited(&window, |document| {

@@ -62,6 +62,18 @@ impl<'g> Lower<'g, '_, '_> {
                 },
                 arguments.iter().map(|argument| node.at(*argument)),
             ),
+            NodeKind::UnionValue {
+                declaration,
+                member,
+                arguments,
+            } => self.construct(
+                node,
+                KernelOp::BuildUnion {
+                    declaration: declaration.clone(),
+                    member: *member,
+                },
+                arguments.iter().map(|argument| node.at(*argument)),
+            ),
             NodeKind::Collection {
                 collection_type,
                 elements,

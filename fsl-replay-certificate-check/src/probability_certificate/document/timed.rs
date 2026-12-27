@@ -33,6 +33,8 @@ mod admission;
 mod chain;
 mod chain_replay;
 mod class_race;
+mod digital_delay;
+use digital_delay::{capped_delay, quantized_clocks};
 mod elapsed;
 mod expected_elapsed;
 mod source_action;
@@ -2795,48 +2797,55 @@ fn next_mean_region_delay(
         route,
         meter,
     )?;
-    let delta = rational_units(1, scale, meter)?;
-    let max_steps = if route == TimedProbabilityRoute::Digital {
-        1
-    } else {
-        caps.iter()
-            .copied()
-            .max()
-            .unwrap_or(0)
-            .saturating_add(subdivisions.saturating_mul(2))
-            .saturating_add(1)
+    poll(cancel)?;
+    let Some(delayed) = capped_delay(timed, &current.timed, caps, scale, 1, meter)? else {
+        return Ok(Vec::new());
     };
-    let mut state = current.timed.clone();
-    for elapsed in 1..=max_steps {
-        poll(cancel)?;
-        let Some(delayed) = timed
-            .delay(&state, &delta, &mut meter.ctx_mut())
+    let reached = MeanRegionState {
+        target: current.target,
+        tail: match current.tail {
+            DigitalTail::IdleReady => DigitalTail::IdleDelayed,
+            other => other,
+        },
+        corner: delayed
+            .clocks()
+            .values()
+            .iter()
+            .map(|value| time_units(value, scale).ok_or(ProbabilityDocumentError::Unsupported))
+            .collect::<Result<_, _>>()?,
+        timed: delayed,
+    };
+    let key = mean_region_key(
+        system,
+        timed,
+        binding,
+        &reached,
+        caps,
+        base_scale,
+        subdivisions,
+        scale,
+        route,
+        meter,
+    )?;
+    let cost = rational_units(1, scale, meter)?;
+    let mut result = Vec::new();
+    if key != current_key || current.tail != DigitalTail::Running {
+        result.push((key, reached.clone(), meter.copy(&cost)?));
+    }
+    if current.tail == DigitalTail::Running
+        && timed
+            .is_quiescent(current.timed.discrete(), &mut meter.ctx_mut())
             .map_err(|stop| timed_stop_error(meter, stop))?
-        else {
-            return Ok(Vec::new());
+    {
+        let entered = MeanRegionState {
+            tail: DigitalTail::IdleDelayed,
+            ..reached
         };
-        let quantized = quantized_clocks(&delayed, caps, scale, meter)?;
-        let reached = MeanRegionState {
-            target: current.target,
-            tail: match current.tail {
-                DigitalTail::IdleReady => DigitalTail::IdleDelayed,
-                other => other,
-            },
-            timed: TimedState::new(
-                delayed.discrete().clone(),
-                ClockValuation::new(copies(meter, &quantized)?, meter.bounds(), meter.storage())
-                    .map_err(|stop| meter.stop_error(stop))?,
-            ),
-            corner: quantized
-                .iter()
-                .map(|value| time_units(value, scale).ok_or(ProbabilityDocumentError::Unsupported))
-                .collect::<Result<_, _>>()?,
-        };
-        let key = mean_region_key(
+        let entered_key = mean_region_key(
             system,
             timed,
             binding,
-            &reached,
+            &entered,
             caps,
             base_scale,
             subdivisions,
@@ -2844,40 +2853,9 @@ fn next_mean_region_delay(
             route,
             meter,
         )?;
-        if elapsed == max_steps {
-            let cost = rational_units(elapsed, scale, meter)?;
-            let mut result = Vec::new();
-            if key != current_key || current.tail != DigitalTail::Running {
-                result.push((key, reached.clone(), meter.copy(&cost)?));
-            }
-            if current.tail == DigitalTail::Running
-                && timed
-                    .is_quiescent(current.timed.discrete(), &mut meter.ctx_mut())
-                    .map_err(|stop| timed_stop_error(meter, stop))?
-            {
-                let entered = MeanRegionState {
-                    tail: DigitalTail::IdleDelayed,
-                    ..reached
-                };
-                let entered_key = mean_region_key(
-                    system,
-                    timed,
-                    binding,
-                    &entered,
-                    caps,
-                    base_scale,
-                    subdivisions,
-                    scale,
-                    route,
-                    meter,
-                )?;
-                result.push((entered_key, entered, cost));
-            }
-            return Ok(result);
-        }
-        state = delayed;
+        result.push((entered_key, entered, cost));
     }
-    Err(ProbabilityDocumentError::Unsupported)
+    Ok(result)
 }
 
 /// The one choice a Given race offers at a mean-time state: its edges, each
@@ -2973,23 +2951,36 @@ fn mean_given_choice(
         if probability.is_zero() {
             continue;
         }
-        let Some(delayed) = timed
-            .delay(&current.timed, delay, &mut context.meter.ctx_mut())
-            .map_err(|stop| timed_stop_error(context.meter, stop))?
-        else {
-            continue;
+        let delayed = match route {
+            TimedProbabilityRoute::Digital => {
+                let Some(delayed) = capped_delay(timed, &current.timed, caps, scale, ticks, meter)?
+                else {
+                    continue;
+                };
+                delayed
+            }
+            TimedProbabilityRoute::Region => {
+                let Some(delayed) = timed
+                    .delay(&current.timed, delay, &mut meter.ctx_mut())
+                    .map_err(|stop| timed_stop_error(meter, stop))?
+                else {
+                    continue;
+                };
+                let quantized = quantized_clocks(&delayed, caps, scale, meter)?;
+                TimedState::new(
+                    delayed.discrete().clone(),
+                    ClockValuation::new(
+                        copies(meter, &quantized)?,
+                        meter.bounds(),
+                        meter.storage(),
+                    )
+                    .map_err(|stop| meter.stop_error(stop))?,
+                )
+            }
         };
-        let quantized = quantized_clocks(&delayed, caps, scale, context.meter)?;
-        let delayed = TimedState::new(
-            delayed.discrete().clone(),
-            ClockValuation::new(
-                copies(context.meter, &quantized)?,
-                context.meter.bounds(),
-                context.meter.storage(),
-            )
-            .map_err(|stop| context.meter.stop_error(stop))?,
-        );
-        let corner = quantized
+        let corner = delayed
+            .clocks()
+            .values()
             .iter()
             .map(|value| time_units(value, scale).ok_or(ProbabilityDocumentError::Unsupported))
             .collect::<Result<Vec<_>, _>>()?;
@@ -5056,12 +5047,7 @@ fn enumerate_digital_deadline(
             )?;
             continue;
         }
-        let delta = rational_units(1, key_scale, meter)?;
-
-        let can_delay = timed
-            .delay(&current.timed, &delta, &mut meter.ctx_mut())
-            .map_err(|stop| timed_stop_error(meter, stop))?
-            .is_some();
+        let can_delay = capped_delay(timed, &current.timed, &caps, key_scale, 1, meter)?.is_some();
         let mut given_draws = Vec::with_capacity(actions.len());
         for action in &actions {
             given_draws.push(match discrete_delay(system, &action.identity.operation) {
@@ -6768,26 +6754,6 @@ fn next_symbolic_delay(
     Ok(Some((key, reached)))
 }
 
-fn quantized_clocks(
-    state: &TimedState,
-    caps: &[u64],
-    scale: u64,
-    meter: &ProbabilityCheck<'_>,
-) -> Result<Vec<Rational>, ProbabilityDocumentError> {
-    let values = state.clocks().values();
-    let mut clocks = Vec::new();
-    clocks
-        .try_reserve_exact(values.len().min(caps.len()))
-        .map_err(|_| ProbabilityDocumentError::Malformed)?;
-    for (value, cap) in values.iter().zip(caps) {
-        let value = time_units(value, scale)
-            .ok_or(ProbabilityDocumentError::Unsupported)?
-            .min(*cap);
-        clocks.push(rational_units(value, scale, meter)?);
-    }
-    Ok(clocks)
-}
-
 /// The clocks of a state a step reached, clipped at the caps: on the grid for
 /// every monitor but the window's, exact for the window's, whose clocks sit at
 /// any rational the region's representative gives them (FR-922-AC-10).
@@ -7247,7 +7213,6 @@ fn next_digital_delay(
         Some(&mut *work),
         meter,
     )?;
-    let delta = rational_units(1, scale, meter)?;
     let mut state = current.copy(meter)?;
     // An undecided window measure stays open at its cap `w = H + 1` (a
     // weighted fraction awaiting the step that leaves its last position), and
@@ -7257,22 +7222,13 @@ fn next_digital_delay(
         if let Some(cause) = cancel.tripped() {
             return Err(ProbabilityDocumentError::Cancelled(cause));
         }
-        let Some(delayed) = timed
-            .delay(&state.timed, &delta, &mut meter.ctx_mut())
-            .map_err(|stop| timed_stop_error(meter, stop))?
-        else {
+        let Some(delayed) = capped_delay(timed, &state.timed, caps, scale, 1, meter)? else {
             return Ok(None);
         };
         let elapsed = state
             .elapsed
             .saturating_add(1)
             .min(deadline.saturating_add(1));
-        let clocks = quantized_clocks(&delayed, caps, scale, meter)?;
-        let delayed = TimedState::new(
-            delayed.discrete().clone(),
-            ClockValuation::new(clocks, meter.bounds(), meter.storage())
-                .map_err(|stop| meter.stop_error(stop))?,
-        );
         let (phase, elapsed) = watch.delay(
             system,
             binding,
@@ -7370,26 +7326,13 @@ fn idle_delayed_state(
     deadline: u64,
     meter: &ProbabilityCheck<'_>,
 ) -> Result<Option<RegionState>, ProbabilityDocumentError> {
-    let delta = rational_units(1, scale, meter)?;
-    let Some(delayed) = timed
-        .delay(&current.timed, &delta, &mut meter.ctx_mut())
-        .map_err(|stop| timed_stop_error(meter, stop))?
-    else {
+    let Some(delayed) = capped_delay(timed, &current.timed, caps, scale, 1, meter)? else {
         return Ok(None);
     };
     let elapsed = current
         .elapsed
         .saturating_add(1)
         .min(deadline.saturating_add(1));
-    let delayed = TimedState::new(
-        delayed.discrete().clone(),
-        ClockValuation::new(
-            quantized_clocks(&delayed, caps, scale, meter)?,
-            meter.bounds(),
-            meter.storage(),
-        )
-        .map_err(|stop| meter.stop_error(stop))?,
-    );
     let (mut phase, elapsed) = watch.delay(
         system,
         binding,
@@ -8585,24 +8528,19 @@ impl WorkloadRun<'_, '_, '_> {
             let next = if last.phase.decided() {
                 // A decided monitor no longer reads the delay, but the
                 // product's windows run on until the clocks stop moving.
-                let delta = rational_units(1, self.scale, self.meter)?;
-                let Some(delayed) = self
-                    .timed
-                    .delay(&last.timed, &delta, &mut self.meter.ctx_mut())
-                    .map_err(|stop| timed_stop_error(self.meter, stop))?
+                let Some(delayed) = capped_delay(
+                    self.timed,
+                    &last.timed,
+                    self.caps,
+                    self.scale,
+                    1,
+                    self.meter,
+                )?
                 else {
                     break;
                 };
                 Some(RegionState {
-                    timed: TimedState::new(
-                        delayed.discrete().clone(),
-                        ClockValuation::new(
-                            quantized_clocks(&delayed, self.caps, self.scale, self.meter)?,
-                            self.meter.bounds(),
-                            self.meter.storage(),
-                        )
-                        .map_err(|stop| self.meter.stop_error(stop))?,
-                    ),
+                    timed: delayed,
                     elapsed: last
                         .elapsed
                         .saturating_add(1)
@@ -9791,55 +9729,27 @@ fn digital_state_after_delay(
 ) -> Result<Option<RegionState>, ProbabilityDocumentError> {
     if matches!(watch, Watch::Source) {
         poll(cancel)?;
-        let Some(delayed) = timed
-            .delay(
-                &current.timed,
-                &rational_units(ticks, scale, meter)?,
-                &mut meter.ctx_mut(),
-            )
-            .map_err(|stop| timed_stop_error(meter, stop))?
-        else {
+        let Some(delayed) = capped_delay(timed, &current.timed, caps, scale, ticks, meter)? else {
             return Ok(None);
         };
         return Ok(Some(RegionState {
-            timed: TimedState::new(
-                delayed.discrete().clone(),
-                ClockValuation::new(
-                    quantized_clocks(&delayed, caps, scale, meter)?,
-                    meter.bounds(),
-                    meter.storage(),
-                )
-                .map_err(|stop| meter.stop_error(stop))?,
-            ),
+            timed: delayed,
             elapsed: 0,
             phase: Phase::Unmeasured,
             tail: current.tail,
             tied: Vec::new(),
         }));
     }
-    let delta = rational_units(1, scale, meter)?;
     let mut state = current.copy(meter)?;
     for _ in 0..ticks {
         poll(cancel)?;
-        let Some(delayed) = timed
-            .delay(&state.timed, &delta, &mut meter.ctx_mut())
-            .map_err(|stop| timed_stop_error(meter, stop))?
-        else {
+        let Some(delayed) = capped_delay(timed, &state.timed, caps, scale, 1, meter)? else {
             return Ok(None);
         };
         let elapsed = state
             .elapsed
             .saturating_add(1)
             .min(deadline.saturating_add(1));
-        let delayed = TimedState::new(
-            delayed.discrete().clone(),
-            ClockValuation::new(
-                quantized_clocks(&delayed, caps, scale, meter)?,
-                meter.bounds(),
-                meter.storage(),
-            )
-            .map_err(|stop| meter.stop_error(stop))?,
-        );
         let (phase, elapsed) = watch.delay(
             system,
             binding,

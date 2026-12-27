@@ -21,6 +21,10 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-352
     type: implements
+  - target: ix://agent-ix/filament-spec-language/FR-286
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-255
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-109
     type: depends_on
   - target: ix://agent-ix/filament-contract-codegen/FR-004
@@ -842,7 +846,7 @@ disposition kinds the document carries are the ones FSpec FR-352 registers.
 | FR-267-AC-40 | The strict reader refuses, naming the member: `package_id` or `claim` of `null`; a `package_id` lacking `lock` or carrying an unknown member; a `claim` lacking `occurrence`, carrying an unknown member, with a malformed node identity or with an occurrence role other than `claim`; a `claim` without `package_id`; and either member beside a `compile` stage. | Test |
 | FR-267-AC-41 | A value-invariant item document of a compiled request writes `package_id` and no `claim`, and reads back; the population-not-held item document writes neither. | Test |
 | FR-267-AC-42 | A clause run and a cross-evaluation clause report over a selected checked package (FR-1039) write `package_id` and `claim` equal to the source route's for the same request. `run_package_sampled` and `run_package_snapshots` over an admitted package bind their report to that package's `name` and lock, with `claim` for the clause they drive and no `claim` for a name the package does not declare. | Test |
-| FR-267-AC-43 | A temporal clause run and a state clause run stopped by their configured value or search bound each write the common `Stop` record with its cause, setting, bound and needed amount and read back equal; an expansion stopped at `max_candidates` 1 names that setting and bound in the same record. The reader refuses a stop record when its setting, bound or needed amount is missing or malformed, and refuses a bounded-execution `Stop` on a `window-limit-reached` temporal record (FSpec FR-352-AC-30). | Test |
+| FR-267-AC-43 | A temporal clause run and a state clause run stopped by a configured bound each write `disposition.outcome` as `{"kind":"stopped","stop":StopRecord}` and read back the equal FR-286 record, preserving its cause, setting, bound, needed amount and unit, typed location, call stack and route position. A clause-run stop's location retains its structural occurrence `{"node_id": N, "role": R, "ordinal": U}` from the stopped evaluator location, with `U` using FSpec FR-331-AC-87's runtime-index spelling: a nonnegative JSON safe integer, or a canonical U64String above the safe range. A model-trace expansion stopped at `expansion.max_candidates` 1 writes the same form with cause `search-limit`, bound `"1"`, and needed `{"kind":"exact","amount":"2","unit":"count"}`: the expansion owner counts the refused second attempt. The strict reader refuses each missing required StopRecord member, a malformed or noncanonical U64String, a noncanonical occurrence ordinal, a cause/setting/unit mismatch, the old compact `{"kind":"incomplete","limit":...}` form, or a stopped outcome carrying extra sibling `limit`, `value`, `setting`, `bound` or `actual` fields outside `stop`. It also refuses a common stop on a `window-limit-reached` or `progress-limit-reached` temporal row; those stage-local rows keep their own limit result, and typed admission incompleteness keeps its assigned reason (FSpec FR-352-AC-30). | Test |
 
 ## Dependencies
 

@@ -34,14 +34,13 @@ impl BarePackage<'_> {
     ///
     /// # Errors
     /// The original native stop or the ordinary clause reader's typed refusal.
-    #[implements("FR-1039-AC-19", "FR-940-AC-77")]
+    #[implements("FR-1039-AC-19", "FR-940-AC-77", "FR-940-AC-87")]
     pub fn state_clause_declarations_in_model(
         &self,
         model: &StateModel,
         graph: &WireGraph,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<Vec<super::BareStateClauseDeclaration>, ImportedClauseFailure> {
-        self.reject_ambiguous_state_clause_names()?;
         let bounds = preparation.bounds();
         let storage = preparation.storage_owner();
         let preparation = RefCell::new(preparation);
@@ -52,7 +51,17 @@ impl BarePackage<'_> {
         }
         let source_objects = source_objects?;
         self.witness()?;
-        let rows = clause_inventory::prepared_rows(self.package(), &mut preparation.borrow_mut())?;
+        let inventory =
+            clause_inventory::prepared_rows(self.package(), &mut preparation.borrow_mut())?;
+        if let Some(name) = inventory.ambiguous_state_clause_name {
+            preparation
+                .borrow_mut()
+                .reserve_bytes(u128::try_from(name.len()).unwrap_or(u128::MAX))?;
+            return Err(BareSelectionFailure::AmbiguousClaimName {
+                name: name.to_owned(),
+            }
+            .into());
+        }
         let result = self.read_state_clause_declarations(
             Some((
                 PreparedStateClauseTypes {
@@ -61,7 +70,7 @@ impl BarePackage<'_> {
                     native: &native,
                     source_objects: &source_objects,
                 },
-                rows,
+                inventory.rows,
             )),
             bounds,
             storage,
