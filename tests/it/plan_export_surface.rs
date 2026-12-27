@@ -1804,7 +1804,7 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
         profile v = \"filament.value.complete/v1\";\n\
         type Digit = Int[0, 9];\n\
         synthesis Pick using v grammar Digit domain Digit satisfies { Pick = 7 };";
-    for (unit, with_model, member, cause, path, hint) in [
+    for (unit, with_model, member, cause, path, hint, reason) in [
         (
             state_plan.as_str(),
             true,
@@ -1812,6 +1812,7 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
             "missing-member",
             "/request/synthesis/initial",
             "Add the required member to the request document.",
+            None,
         ),
         (
             hybrid.as_str(),
@@ -1820,6 +1821,7 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
             "missing-member",
             "/request/synthesis/dwell_grid",
             "Add the required member to the request document.",
+            None,
         ),
         (
             hybrid.as_str(),
@@ -1828,6 +1830,7 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
             "unknown-member",
             "/request/synthesis/initial",
             "Remove the member that this request format does not define.",
+            None,
         ),
         (
             pick,
@@ -1836,6 +1839,7 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
             "unknown-member",
             "/request/synthesis/i2",
             "Remove the member that this request format does not define.",
+            Some("the member is not admitted here"),
         ),
         (
             pick,
@@ -1844,6 +1848,7 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
             "unknown-member",
             "/request/synthesis/i2",
             "Remove the member that this request format does not define.",
+            Some("the member is not admitted here"),
         ),
     ] {
         let directory = tempfile::tempdir().expect("request directory");
@@ -1872,6 +1877,10 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
         let bytes = fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
             .expect("public native refusal");
         let document: Value = serde_json::from_slice(&bytes).expect("native JSON");
+        let reason = reason.map_or_else(
+            || format!("invalid_runtime_input/{cause}: {path}"),
+            str::to_owned,
+        );
         assert_eq!(
             document,
             json!({
@@ -1880,7 +1889,7 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
                 "diagnostics": [{
                     "code": "invalid_runtime_input", "cause": cause, "details": {"path": path},
                     "hint": hint, "locus": null,
-                    "message": format!("invalid synthesis request member {path}: {cause}: invalid_runtime_input/{cause}: {path}")
+                    "message": format!("invalid synthesis request member {path}: {cause}: {reason}")
                 }]
             }),
             "{document}"
