@@ -321,6 +321,44 @@ through nix's safe API). Darwin reports `ru_maxrss` in bytes; the probe converts
 it to KiB. Compare runs on the same OS, and treat macOS measurements made with
 the earlier `vmmap` reader as a separate series.
 
+### QSL-1907: two-phase commit and mutex comparison
+
+`fsl-bench-tlc-compare matrix` runs the two-phase commit and
+mutex fixtures at `n = 3, 5, 7`. The Rust harness builds and checks one QSL
+world for each row, then runs the equivalent TLA+ model with TLC. Each QSL row
+runs in a fresh child process so its peak RSS is not contaminated by an earlier
+case. Both tools use one worker. The harness prints CSV rows with distinct
+states, states per second, peak RSS in KiB, worker count, TLC version, expected
+state count, and whether the two tools agree.
+
+The models use these reachable-state counts as a cross-check: two-phase commit
+has `1 + 2 * 2^n + 3^n` states; the mutex model has `2^n + n * 2^(n-1)` states.
+For two-phase commit, the coordinator advances from init to prepare, then either
+commits after all participants are ready or aborts; each participant then
+finishes the decision. The mutex model has idle, waiting and critical sections,
+with one shared owner. The TLA+ model inputs and the safety invariants TLC is
+configured to check are in `models/qsl-1907/`.
+
+TLC uses the official `tlaplus/tlaplus` v1.8.0 release jar from
+`https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar`.
+The Rust harness downloads it into a temporary directory, verifies SHA256
+`660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8`, then
+removes it when the invocation exits. TLC runs without network access in the
+official Eclipse Temurin JRE image
+`eclipse-temurin:21-jre-noble@sha256:24993b031606539deb2743c4623a63285995177fcabbf8f99378a241dddab5f7`
+(Java 21.0.13.1+2). The harness requires Docker and curl; it installs nothing
+on the host. GNU `time` from `/usr/bin/time` is mounted read-only into
+the container to capture TLC's peak RSS. The recorded TLC command uses
+`-workers 1` and a generated config with `SPECIFICATION Spec`, `TypeOK`, and the
+model's safety invariant. Model and config files are mounted read-only at
+`/spec`; TLC runs with `/tmp` as its writable working directory and uses
+`-metadir /tmp/states -cleanup` so generated state metadata stays in writable
+container scratch and is removed after each run.
+
+The TLA+ files are the requested model inputs; all harness and measurement
+logic remains Rust. Compare only fresh live runs of the two tools; stored state
+counts above are consistency formulas, not timing thresholds.
+
 ### Workload counters
 
 `cargo test -p fsl-bench --features counters` enables the `counters` feature
