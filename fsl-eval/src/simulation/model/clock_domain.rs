@@ -9,10 +9,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_exact::{
-    Bounds, ClockPlaceReference, NodeKey, ObjectReference, StorageBudget, Value, ValueType,
+    Bounds, ClockPlaceReference, NodeKey, ObjectReference, StorageBox, StorageBudget, Value,
+    ValueType,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_foundation::eval_storage::LeasedVec;
+use fsl_foundation::exec::StorageOwner;
 use fsl_semantics::model::clock_reference::encode_identity_text_with;
 use fsl_semantics::model::clock_reference::identity::{
     Decimal, PathEntry, PlaceIdentity, PopulationProjectionError,
@@ -195,6 +198,26 @@ pub enum ClockDomainRefusal {
 
 type Candidates = Result<Vec<ClockPlaceReference>, ClockDomainRefusal>;
 
+/// The original admitted clock-place candidates, shared with a prepared proof.
+#[derive(Clone, Debug)]
+pub struct ProofClockPlaces(ProofClockStorage);
+
+#[derive(Clone, Debug)]
+enum ProofClockStorage {
+    Retained(Arc<Vec<ClockPlaceReference>>),
+    Scoped(StorageBox<LeasedVec<ClockPlaceReference>>),
+}
+
+impl ProofClockPlaces {
+    /// Exact candidate identities in the native model's order, independent of state liveness.
+    pub fn as_slice(&self) -> &[ClockPlaceReference] {
+        match &self.0 {
+            ProofClockStorage::Retained(values) => values.as_slice(),
+            ProofClockStorage::Scoped(values) => values.as_slice(),
+        }
+    }
+}
+
 impl ModelSystem<'_> {
     /// The same native clock producer, retaining the population at the point
     /// each choice is generated or read from its admitted typed seed.
@@ -331,6 +354,49 @@ impl ModelSystem<'_> {
         bounds: &Bounds,
     ) -> Result<Option<Arc<Vec<ClockPlaceReference>>>, ClockDomainRefusal> {
         self.retained_clock_reference_candidates(None, bounds)
+    }
+
+    /// Admit or share the exact clock candidates under a prepared proof's resource owners.
+    ///
+    /// # Errors
+    /// The native domain refusal or the original caller's resource stop.
+    pub fn prepare_clock_place_references(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ProofClockPlaces, ClockDomainRefusal> {
+        self.prepare_clock_references(None, bounds, storage)
+    }
+
+    pub(super) fn prepare_clock_references(
+        &self,
+        selectors: Option<&ClockSelectorMaxima>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ProofClockPlaces, ClockDomainRefusal> {
+        if let Some(retained) = self.retained_clock_reference_candidates(selectors, bounds)? {
+            return Ok(ProofClockPlaces(ProofClockStorage::Retained(retained)));
+        }
+        let stopped = |stop| ClockDomainRefusal::Stopped(ExpansionFailure::from_stop(stop));
+        let owner = StorageOwner::new(storage.clone(), "storage.workspace_bytes");
+        let mut values = LeasedVec::new(&owner).map_err(stopped)?;
+        self.collect_clock_reference_choices(
+            selectors,
+            &ClockChoiceFunding::Ordinary { bounds, storage },
+            None,
+            &mut |candidate| {
+                values
+                    .push(candidate)
+                    .map_err(stopped)
+                    .map_err(ClockChoiceFailure::from)
+            },
+        )
+        .map_err(|error| match error {
+            ClockChoiceFailure::Native(refusal) => refusal,
+            ClockChoiceFailure::Stopped(stop) => ClockDomainRefusal::Stopped(stop),
+        })?;
+        let scoped = StorageBox::admitted(values, bounds, storage).map_err(stopped)?;
+        Ok(ProofClockPlaces(ProofClockStorage::Scoped(scoped)))
     }
 
     pub(super) fn retained_clock_reference_candidates(
@@ -632,15 +698,14 @@ impl ModelSystem<'_> {
         })
     }
 
-    /// Admit a new candidate into `found`, and its population into the
+    /// Admit a new candidate into the caller's value list and its population into the
     /// origin column when the caller keeps one.
     #[implements("FR-226-AC-13")]
     fn keep_candidate(
         &self,
-        found: &mut Vec<ClockPlaceReference>,
         reference: ClockPlaceReference,
         origin: Option<(&mut Vec<NodeKey>, NodeKey)>,
-        funding: &ClockChoiceFunding<'_, '_>,
+        push: &mut impl FnMut(ClockPlaceReference) -> Result<(), ClockChoiceFailure>,
     ) -> Result<(), ClockChoiceFailure> {
         if let Some((origins, population)) = origin {
             super::walk::fund_reference_origins(self, std::mem::size_of::<NodeKey>())
@@ -650,12 +715,7 @@ impl ModelSystem<'_> {
                 .map_err(|_| super::walk::stop(super::EXHAUSTED))?;
             origins.push(population);
         }
-        funding.prepare(self, &mut |admission| {
-            let result = admission.room(found, 1);
-            admission.required(result)
-        })?;
-        found.push(reference);
-        Ok(())
+        push(reference)
     }
 
     #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-230-AC-78")]
@@ -663,8 +723,28 @@ impl ModelSystem<'_> {
         &self,
         selectors: Option<&ClockSelectorMaxima>,
         funding: &ClockChoiceFunding<'_, '_>,
-        mut origins: Option<&mut Vec<NodeKey>>,
+        origins: Option<&mut Vec<NodeKey>>,
     ) -> Result<Vec<ClockPlaceReference>, ClockChoiceFailure> {
+        let mut found = Vec::new();
+        self.collect_clock_reference_choices(selectors, funding, origins, &mut |reference| {
+            funding.prepare(self, &mut |admission| {
+                let result = admission.room(&mut found, 1);
+                admission.required(result)
+            })?;
+            found.push(reference);
+            Ok(())
+        })?;
+        Ok(found)
+    }
+
+    #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-230-AC-78")]
+    fn collect_clock_reference_choices(
+        &self,
+        selectors: Option<&ClockSelectorMaxima>,
+        funding: &ClockChoiceFunding<'_, '_>,
+        mut origins: Option<&mut Vec<NodeKey>>,
+        push: &mut impl FnMut(ClockPlaceReference) -> Result<(), ClockChoiceFailure>,
+    ) -> Result<(), ClockChoiceFailure> {
         let identity_limits = match funding {
             ClockChoiceFunding::Ordinary { .. } => IdentityLimits::default(),
             ClockChoiceFunding::Diagnostic { identity, .. } => *identity,
@@ -674,7 +754,6 @@ impl ModelSystem<'_> {
         };
         let diagnostic = funding.diagnostic();
         let limit = self.limits.max_candidates;
-        let mut found = Vec::new();
         let mut seen = Vec::new();
         let mut charged: u128 = 0;
         let limits = filament_canonical::Limits::new(identity_limits.input_bytes);
@@ -883,7 +962,7 @@ impl ModelSystem<'_> {
                                 )),
                                 None => None,
                             };
-                            self.keep_candidate(&mut found, reference, origin, funding)?;
+                            self.keep_candidate(reference, origin, push)?;
                         }
                     }
                 }
@@ -925,10 +1004,10 @@ impl ModelSystem<'_> {
                     )),
                     None => None,
                 };
-                self.keep_candidate(&mut found, reference, origin, funding)?;
+                self.keep_candidate(reference, origin, push)?;
             }
         }
-        Ok(found)
+        Ok(())
     }
 }
 
@@ -1075,6 +1154,26 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(system.clock_candidates.lock().expect("cache").is_empty());
+        let proof_budget = StorageBudget::new(StorageClass::Workspace, 0);
+        assert!(matches!(
+            system.prepare_clock_place_references(&bounds, &proof_budget),
+            Err(ClockDomainRefusal::Stopped(ExpansionFailure::Stopped(record)))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.bound == Some(0)
+        ));
+        assert_eq!(proof_budget.live(), 0);
+        let live = storage.live();
+        let scoped = system
+            .prepare_clock_place_references(&bounds, &storage)
+            .unwrap();
+        assert_eq!(scoped.as_slice(), expected.as_slice());
+        assert!(storage.live() > live);
+        assert!(system
+            .retained_clock_place_references(&bounds)
+            .unwrap()
+            .is_none());
+        drop(scoped);
+        assert_eq!(storage.live(), live);
         let retry = crate::simulation::test_route::with_ctx(|ctx| {
             system
                 .clock_reference_candidates(None, ctx)
@@ -1086,6 +1185,40 @@ mod tests {
             .unwrap();
         assert!(std::sync::Arc::ptr_eq(&retry, &retained));
         assert_eq!(retry.as_ref(), &expected);
+        let shared = system
+            .prepare_clock_place_references(&bounds, &proof_budget)
+            .unwrap();
+        assert!(std::ptr::eq(shared.as_slice(), retained.as_slice()));
+        assert_eq!(proof_budget.live(), 0);
+    }
+
+    #[trace("FR-1040-AC-13", "FR-106-AC-80")]
+    #[test]
+    fn prepared_empty_clock_domain_is_distinct_from_a_cold_read() {
+        let checked = crate::test_native_clock::checked();
+        let package = fsl_package_base::CheckedPackage::link(checked.graph);
+        let snapshots = crate::test_native_clock::snapshots();
+        let mut request =
+            crate::test_native_clock_model::request(&package, &checked.packages, &snapshots);
+        request.initial.clear();
+        let (bounds, storage) = crate::test_support::context();
+        let system = super::super::ModelSystem::new(
+            request,
+            &mut crate::simulation::test_route::root(&bounds),
+        )
+        .unwrap();
+        assert!(system
+            .retained_clock_place_references(&bounds)
+            .unwrap()
+            .is_none());
+        let prepared = system
+            .prepare_clock_place_references(&bounds, &storage)
+            .unwrap();
+        assert!(prepared.as_slice().is_empty());
+        assert!(system
+            .retained_clock_place_references(&bounds)
+            .unwrap()
+            .is_none());
     }
 
     /// Repeated seed references are still charged during traversal, so a

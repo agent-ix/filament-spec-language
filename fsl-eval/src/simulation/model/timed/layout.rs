@@ -107,6 +107,19 @@ impl Layout {
 }
 
 impl TimedSystem<'_, '_> {
+    /// Prepare this timed subject's exact clock candidates under the proof's resource owners.
+    ///
+    /// # Errors
+    /// The native domain refusal or the original caller's resource stop.
+    pub fn prepare_clock_place_references(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<super::super::ProofClockPlaces, super::super::ClockDomainRefusal> {
+        self.system
+            .prepare_clock_references(Some(&self.clock_selectors), bounds, storage)
+    }
+
     /// Share the original timed subject's prepared clock references for its admitted selectors.
     /// An unprepared domain returns `None`.
     ///

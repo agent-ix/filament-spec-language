@@ -25,7 +25,7 @@ pub use claim_expansions::{take_expansion_counts, ExpansionCounts};
 pub use claim_expansions::{CheckerExpansions, ExpansionReader};
 mod clock_domain;
 mod clock_size;
-pub use clock_domain::ClockDomainRefusal;
+pub use clock_domain::{ClockDomainRefusal, ProofClockPlaces};
 mod cells;
 mod constraint;
 mod contract;
