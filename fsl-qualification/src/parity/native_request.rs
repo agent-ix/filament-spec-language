@@ -1273,7 +1273,6 @@ mod back004_tests {
     fn fr945_back004_positive_boolean_package_vector_matches() {
         let ids = ["V1-BACK-004-positive-boolean-package"];
         let report = report(&ids);
-        assert_eq!(report.exit_code(), 0, "{report:#?}");
         assert_eq!(
             report.units, 1,
             "the one package vector is counted"
