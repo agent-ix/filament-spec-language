@@ -183,7 +183,7 @@ fn parallel_sum_paired_measurement() {
         assert_eq!(warm.result, expected.result);
 
         for reuse in [false, true] {
-            let time = |serial| {
+            let time = |serial: bool| {
                 let start = Instant::now();
                 let actual = if reuse {
                     call(&live, !serial)
