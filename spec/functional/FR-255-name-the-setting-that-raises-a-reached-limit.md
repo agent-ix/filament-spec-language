@@ -94,11 +94,11 @@ remain distinct from a resolved view.
 
 ## Setting names
 
-A setting name follows FSpec FR-461's naming rule. The table is the set of
-names accepted by FSL's settings operation and the entry points that expose
-each bound, and lists every limit of the
-requirements named below. Each row's default is the published default a
-caller gets when it does not configure the limit (ADR-014 §2, "inherited"),
+A setting name follows FSpec FR-461's naming rule. This table lists the
+limits of the requirements named below. Behavior 6 defines the full set
+of names accepted by FSL's settings operation. Each row's default is the
+published default a caller gets when it does not configure the limit
+(ADR-014 §2, "inherited"),
 except a row marked "required caller-supplied value", which has no default
 below the outer caller.
 Every limit has no ceiling beyond the width of the quantity it bounds: a
@@ -815,12 +815,14 @@ add aliases to `StopRecord.cause`.
 6. **The settings operation raises every limit by name.** The driver CLI
    exposes the caller limits as `--limit <name>=<value>`, repeatable
    (ADR-029 CB-1). FSL SHALL provide the library settings operation that the
-   driver CLI calls with those operands: given a list of `<name>=<value>`
-   operands, where `<name>` is a setting name from any of the three tables or the
-   worker table of "Worker count setting names" and `<value>` a
-   non-negative decimal integer, it SHALL return the caller limits with each
-   named limit at that value, and with each named worker count at that value
-   in `workers` (`WorkerCounts { explore, model_check, statistical }`, each
+   driver CLI calls with those operands. It SHALL accept names from the
+   three limit tables, the worker table in "Worker count setting names",
+   and the optional packing workspace setting
+   `analysis.packing_workspace_bytes`.
+   With valid non-negative decimal values, the operation SHALL return the
+   caller limits with each named limit, worker count and optional packing
+   capacity set to its supplied value. It places worker counts in
+   `workers` (`WorkerCounts { explore, model_check, statistical }`, each
    default 1, read by `explore_request_parallel`, `check_model` and
    `check_statistical`). For `format.output_bytes`, the returned caller
    limits SHALL expose the resulting `FormatLimits` to the formatter, and
@@ -830,11 +832,13 @@ add aliases to `StopRecord.cause`.
    `TimedSampling`, `ZoneCheckLimits`, `CertificateCheckLimits`,
    `ScheduleLimits`, the monitor run's window limit, `hybrid.limits`,
    `InspectLimits`, `SmtEncodingLimits` or `SmtRunLimits`), with that member
-   at `<value>` and every other member at its default. When
-   `<name>` is in none of the three tables and not in the worker table, `<value>` is
-   not a non-negative decimal integer, `<value>` is 0 for an engine row
-   whose value is a positive count, or one name is given twice, it SHALL
-   return a usage refusal that names the operand, and no stage runs; a worker name whose `<value>` is 0 returns that refusal with cause `invalid_runtime_input`/`invalid-value`.
+   at `<value>` and every other member at its default.
+   If a name is outside that accepted set, a value is not a non-negative
+   decimal integer, an engine row requiring a positive count receives
+   zero, or a name repeats, then the operation SHALL return a usage
+   refusal naming the operand before any stage runs.
+   A worker name with value zero returns that refusal with cause
+   `invalid_runtime_input`/`invalid-value`.
 7. **Absent settings take finite defaults.** When a caller does not
    configure a value, storage or stage-local search limit at an entry point,
    FSL SHALL run with the finite default from its table. The eight value-size
