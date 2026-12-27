@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use filament_contract_model::exact_fixture;
+use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
+use ix_trace_rs::trace;
+
+use super::*;
+use crate::shape::{Presence, SumDeclaration};
+use crate::visit::{walk, Edge, Event, VisitRefusal};
+
+fn selected(package: &CheckedPackageV2) -> Occurrence<'_> {
+    let row = &package.requirement_items()[0];
+    Occurrence::from_checked(package, &row.claim, &row.occurrence).unwrap()
+}
+
+struct Draft<'a> {
+    builder: ProgramBuilder<'a>,
+    original: Occurrence<'a>,
+    entry: BlockId,
+    read: SiteId,
+    boolean: ShapeId,
+    predicate: Slot,
+}
+
+impl<'a> Draft<'a> {
+    fn open(original: Occurrence<'a>) -> Self {
+        let bounds = Bounds::admit(Box::new([]), Box::new([]), 5, None).unwrap();
+        let mut builder = ProgramBuilder::new(original, RuleKind::Value, bounds).unwrap();
+        let boolean = builder.reserve_shape().unwrap();
+        builder.define_shape(boolean, Shape::Bool).unwrap();
+        let predicate = builder.slot(boolean).unwrap();
+        let read = builder.site(original, Phase::Entry, 0, boolean).unwrap();
+        let entry = builder.reserve_block().unwrap();
+        Self {
+            builder,
+            original,
+            entry,
+            read,
+            boolean,
+            predicate,
+        }
+    }
+
+    fn instruction(
+        &self,
+        operation: Op,
+        inputs: Box<[Slot]>,
+    ) -> Result<Instruction<'a>, Diagnostic<'a>> {
+        self.builder.instruction(InstructionInput {
+            operation,
+            inputs,
+            outputs: Box::new([]),
+            children: Box::new([]),
+            site: self.read,
+            origin: self.original,
+        })
+    }
+
+    fn finish(mut self) -> Program<'a> {
+        let goal = self.builder.goal().unwrap();
+        let assertion = self
+            .instruction(Op::Assert(goal), Box::new([self.predicate]))
+            .unwrap();
+        let exit = self.instruction(Op::Return, Box::new([])).unwrap();
+        self.builder
+            .define_block(
+                self.entry,
+                Box::new([(self.predicate, self.boolean)]),
+                Box::new([assertion]),
+                exit,
+            )
+            .unwrap();
+        self.builder.seal(self.entry).unwrap()
+    }
+}
+
+struct TestPlan(ProgramId);
+
+impl PhysicalPlan for TestPlan {
+    type Agreement = ();
+
+    fn program(&self) -> ProgramId {
+        self.0
+    }
+
+    fn backend(&self) -> ProofTool {
+        ProofTool::Lean
+    }
+
+    fn encodings(&self) -> &[Encoding<'_, Self::Agreement>] {
+        &[]
+    }
+
+    fn layout(&self) -> &[Representation] {
+        &[]
+    }
+
+    fn unwind(&self) -> &[BoundId] {
+        &[]
+    }
+
+    fn lemmas(&self) -> &[Receipt] {
+        &[]
+    }
+}
+
+struct TestEmitter;
+
+impl Emit for TestEmitter {
+    type Plan = TestPlan;
+    type Out = ProgramId;
+
+    fn emit<'a>(
+        &mut self,
+        material: &Material<'_, 'a, Self::Plan>,
+    ) -> Result<Self::Out, Diagnostic<'a>> {
+        Ok(material.program().id())
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn material_always_carries_the_program_from_the_concrete_plan() {
+    let package = crate::test_support::checked_package();
+    let occurrence = selected(&package);
+    let program = Draft::open(occurrence).finish();
+    let other_program = Draft::open(occurrence).finish();
+    let material = program.material(TestPlan(program.id())).unwrap();
+    assert!(std::ptr::eq(material.program(), &program));
+    assert_eq!(TestEmitter.emit(&material).unwrap(), program.id());
+    assert!(matches!(
+        program.material(TestPlan(other_program.id())),
+        Err(refusal) if refusal.code() == DiagnosticCode::ForeignOwner
+    ));
+    let other_package = crate::test_support::checked_package();
+    let wrong_occurrence = selected(&other_package);
+    assert!(matches!(
+        PreparedMember::<_, (), ()>::project(
+            &package,
+            wrong_occurrence,
+            &program,
+            Box::new([]),
+            Invocation::InputsOnly,
+        ),
+        Err(refusal) if refusal.code() == DiagnosticCode::ForeignOwner
+    ));
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn assertion_requires_one_boolean_and_cannot_be_omitted() {
+    let package = crate::test_support::checked_package();
+    let mut draft = Draft::open(selected(&package));
+    let goal = draft.builder.goal().unwrap();
+    assert_eq!(
+        draft
+            .instruction(Op::Assert(goal), Box::new([]))
+            .unwrap_err()
+            .code(),
+        DiagnosticCode::InvalidProgram
+    );
+    let exit = draft.instruction(Op::Return, Box::new([])).unwrap();
+    draft
+        .builder
+        .define_block(draft.entry, Box::new([]), Box::new([]), exit)
+        .unwrap();
+    assert_eq!(
+        draft.builder.seal(draft.entry).unwrap_err().code(),
+        DiagnosticCode::MissingMember
+    );
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5")]
+fn recursive_walk_keeps_arm_order_and_original_storage_owner() {
+    let package = crate::test_support::checked_package();
+    let mut draft = Draft::open(selected(&package));
+    let root = draft.builder.reserve_shape().unwrap();
+    let recursive = draft.builder.field(root, Presence::Optional).unwrap();
+    let arm = draft.builder.arm(1, Box::new([recursive])).unwrap();
+    let base = draft.builder.arm(0, Box::new([])).unwrap();
+    draft
+        .builder
+        .define_shape(
+            root,
+            Shape::Sum {
+                declaration: SumDeclaration::Option,
+                arms: Box::new([base, arm]),
+            },
+        )
+        .unwrap();
+    let program = draft.finish();
+    let bounds = exact_fixture::bounds();
+    let storage = exact_fixture::storage();
+    let mut observed = Vec::new();
+    walk(&program, root, &bounds, &storage, |event| {
+        match event {
+            Event::Enter(_, _) => observed.push(("enter", 0)),
+            Event::Edge(Edge::Arm(tag), None) => observed.push(("arm", tag.position())),
+            Event::Edge(Edge::Payload(tag, _), Some(_)) => {
+                observed.push(("payload", tag.position()))
+            }
+            Event::Recursive(id) => observed.push(("recursive", id.ordinal())),
+            Event::Exit(_) => observed.push(("exit", 0)),
+            event => panic!("unexpected shape event {event:?}"),
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        observed,
+        [
+            ("enter", 0),
+            ("arm", 0),
+            ("arm", 1),
+            ("payload", 1),
+            ("recursive", root.ordinal()),
+            ("exit", 0),
+        ]
+    );
+    assert_eq!(storage.live(), 0);
+    let exhausted = StorageBudget::new(StorageClass::Retained, 0);
+    assert!(matches!(
+        walk(&program, root, &bounds, &exhausted, |_| {
+            panic!("traversal must stop before reading the root")
+        }),
+        Err(VisitRefusal::Stopped(Stop::Physical(
+            PhysicalStop::WorkspaceLimit { .. }
+        )))
+    ));
+}

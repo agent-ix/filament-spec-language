@@ -63,15 +63,14 @@ impl Edges {
                 (Edge::Field(field.name()), Some(field.shape()))
             }
             Shape::Sum { arms, .. } => {
-                let arm = arms.get(position)?;
+                let mut arm = arms.get(position)?;
                 if let Some(payload) = self.payload {
                     if let Some(field) = arm.payload().get(payload) {
                         self.payload = Some(payload + 1);
                         return Some((Edge::Payload(arm.tag(), field.name()), Some(field.shape())));
                     }
-                    self.payload = None;
                     self.position += 1;
-                    return self.next(shape);
+                    arm = arms.get(self.position)?;
                 }
                 self.payload = Some(0);
                 return Some((Edge::Arm(arm.tag()), None));
@@ -105,6 +104,7 @@ pub fn walk<'a>(
     storage: &StorageBudget,
     mut event: impl FnMut(Event<'a>) -> Result<(), Stop>,
 ) -> Result<(), VisitRefusal> {
+    bounds.poll().map_err(VisitRefusal::Stopped)?;
     let shape = program
         .shape(root)
         .ok_or(VisitRefusal::ForeignShape(root))?;

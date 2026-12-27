@@ -33,6 +33,7 @@ struct Operation {
 #[serde(deny_unknown_fields)]
 struct Constraint {
     kind: String,
+    #[serde(default)]
     operands: Vec<u32>,
     family: Option<String>,
 }

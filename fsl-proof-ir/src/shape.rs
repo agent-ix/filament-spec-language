@@ -337,3 +337,144 @@ impl From<Order> for ShapeFamily {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_contract_model::exact_fixture as fixture;
+    use filament_exact::{IeeeWidth, PathSegment, QuantityCarrier, RoundingMode, TextProfile};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-840-AC-5")]
+    fn every_exact_descriptor_projects_its_original_semantics() {
+        fn node(name: &str) -> NodeKey {
+            fixture::node_key("proof-shapes", vec![PathSegment::Text(name.into())], 0).unwrap()
+        }
+
+        fn interval() -> IntegerInterval {
+            fixture::interval(fixture::integer("-2"), fixture::integer("3")).unwrap()
+        }
+
+        fn fraction() -> RationalDomain {
+            let denominator =
+                fixture::interval(fixture::integer("1"), fixture::integer("3")).unwrap();
+            fixture::rational_domain(interval(), denominator).unwrap()
+        }
+
+        let ieee = FloatType::exact(IeeeWidth::Binary32);
+        let profile = TextType::new(1, 5, TextProfile::Nfc).unwrap();
+        let bound = CardinalityBound::new(1, 3).unwrap();
+        let reference = fixture::effective(None, fixture::original("proof-shapes", "Object"));
+        let variant = fixture::variant(node("Enum"), "one").unwrap();
+        let carried = CarriedQuantityType::new(
+            UnitId::Declared(node("seconds")),
+            QuantityCarrier::Rational(fraction()),
+        );
+        let quantity_bounds =
+            fixture::quantity_bounds(UnitId::Declared(node("seconds")), None, None).unwrap();
+        let decimal = fixture::decimal_type(
+            fixture::integer("-3"),
+            fixture::integer("3"),
+            0,
+            2,
+            RoundingMode::Exact,
+        )
+        .unwrap();
+
+        macro_rules! check {
+            ($value:expr, $expected:pat $(if $predicate:expr)?) => {
+                assert!(
+                    matches!(ShapeInput::from_exact(&$value), $expected $(if $predicate)?),
+                    "projection of {}",
+                    stringify!($value),
+                );
+            };
+        }
+
+        check!(ValueType::Boolean, ShapeInput::Bool);
+        check!(
+            ValueType::Integer,
+            ShapeInput::Scalar(ScalarLaw::Integral(Extent::Mathematical))
+        );
+        check!(
+            ValueType::Int(interval()),
+            ShapeInput::Scalar(ScalarLaw::Integral(Extent::Finite(domain)))
+                if domain.lower() == &fixture::integer("-2")
+                    && domain.upper() == &fixture::integer("3")
+        );
+        check!(
+            ValueType::Rational(fraction()),
+            ShapeInput::Scalar(ScalarLaw::Fraction(domain))
+                if domain.denominator().upper() == &fixture::integer("3")
+        );
+        check!(
+            ValueType::Decimal(decimal),
+            ShapeInput::Scalar(ScalarLaw::Decimal(_))
+        );
+        check!(
+            ValueType::Float(ieee),
+            ShapeInput::Scalar(ScalarLaw::Ieee(width)) if width == ieee
+        );
+        check!(
+            ValueType::Quantity(UnitId::Declared(node("seconds"))),
+            ShapeInput::Scalar(ScalarLaw::Quantity(QuantityDomain::Unit(_)))
+        );
+        check!(
+            fixture::carried_quantity(carried),
+            ShapeInput::Scalar(ScalarLaw::Quantity(QuantityDomain::Carrier(domain)))
+                if matches!(domain.carrier(), QuantityCarrier::Rational(_))
+        );
+        check!(
+            fixture::bounded_quantity(quantity_bounds),
+            ShapeInput::Scalar(ScalarLaw::Quantity(QuantityDomain::Bounded(_)))
+        );
+        check!(ValueType::Text(profile), ShapeInput::Text(text) if text == profile);
+        check!(ValueType::String, ShapeInput::String);
+        check!(ValueType::Bytes, ShapeInput::Bytes);
+        check!(ValueType::JsonObject, ShapeInput::Json);
+        check!(
+            ValueType::ClockReference,
+            ShapeInput::Scalar(ScalarLaw::ClockReference)
+        );
+        check!(ValueType::Uuid, ShapeInput::Scalar(ScalarLaw::Uuid));
+        check!(
+            ValueType::Timestamp,
+            ShapeInput::Scalar(ScalarLaw::Timestamp)
+        );
+        check!(
+            ValueType::Enum(fixture::enum_shape(true, [variant])),
+            ShapeInput::Tag(declaration) if declaration.is_ordered() && declaration.variants().count() == 1
+        );
+        check!(
+            fixture::option(ValueType::Boolean),
+            ShapeInput::Option(ValueType::Boolean)
+        );
+        check!(
+            ValueType::Composite(node("Record")),
+            ShapeInput::Composite(_)
+        );
+        for (kind, order) in [
+            (CollectionKind::Sequence, Order::Sequence),
+            (CollectionKind::Set, Order::Set),
+            (CollectionKind::Bag, Order::Bag),
+            (CollectionKind::OrderedSet, Order::OrderedSet),
+        ] {
+            check!(
+                fixture::collection(CollectionType::new(kind, ValueType::Boolean, Some(bound))),
+                ShapeInput::Collection(collection) if Order::from(collection.kind()) == order
+                    && collection.bound() == Some(bound)
+                    && matches!(collection.element(), ValueType::Boolean)
+            );
+        }
+        check!(
+            fixture::map(MapType::new(ValueType::String, ValueType::Boolean, Some(bound)).unwrap()),
+            ShapeInput::Map(_)
+        );
+        check!(ValueType::Reference(reference), ShapeInput::Ref(_));
+        check!(
+            ValueType::Population(Some(2)),
+            ShapeInput::Population(Some(2))
+        );
+    }
+}

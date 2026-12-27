@@ -5,9 +5,11 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use filament_contract_model::{
-    CheckedAbstractionFrame, CheckedNodeId, CheckedOccurrence, CheckedPackageV2,
+    CheckedAbstractionFrame, CheckedNodeId, CheckedNodePathSegment, CheckedOccurrence,
+    CheckedPackageV2, CheckedSemanticNodeV2,
 };
 use filament_exact::{StopRecord, Value};
+use ix_trace_rs::implements;
 
 use crate::inventory::ProofTool;
 use crate::law::Law;
@@ -70,16 +72,8 @@ ids! {
     ProductId,
     /// One retained environment binding.
     BindingId,
-    /// A checked access path.
-    PathId,
-    /// One semantic domain.
-    DomainId,
-    /// One physical representation of a known semantic shape.
-    ReprId,
     /// A physical ABI type selected by the layout owner.
     TypeId,
-    /// A resolved Rust definition or module in its source snapshot.
-    DefId,
     /// An immutable program in its own arena.
     ProgramId,
     /// An SSA slot owned by a single proof program.
@@ -90,12 +84,13 @@ ids! {
 #[derive(Clone, Copy, Debug)]
 pub struct Occurrence<'a> {
     package: &'a CheckedPackageV2,
-    node: &'a CheckedNodeId,
+    node: &'a CheckedSemanticNodeV2,
     site: &'a CheckedOccurrence,
 }
 
 impl<'a> Occurrence<'a> {
     /// Borrow an occurrence only when the admitted package owns its node and role.
+    #[implements("FSpec-FR-840-AC-6")]
     pub fn from_checked(
         package: &'a CheckedPackageV2,
         node: &CheckedNodeId,
@@ -105,14 +100,17 @@ impl<'a> Occurrence<'a> {
             .resolved_graph()
             .nodes
             .iter()
-            .find(|original| &original.node_id == node)?;
+            .zip(package.structural_keys())
+            .find_map(|(original, structural)| {
+                (&original.node_id == node || structural.as_ref() == node).then_some(original)
+            })?;
         let site = original
             .occurrences
             .iter()
             .find(|original| *original == site)?;
         Some(Self {
             package,
-            node: &original.node_id,
+            node: original,
             site,
         })
     }
@@ -123,13 +121,27 @@ impl<'a> Occurrence<'a> {
     }
     /// The original checked node.
     pub const fn node(self) -> &'a CheckedNodeId {
-        self.node
+        &self.node.node_id
     }
     /// The occurrence role and its checked ordinal.
     pub const fn site(self) -> &'a CheckedOccurrence {
         self.site
     }
+
+    /// The original graph node and its checked term and semantic type.
+    pub const fn original(self) -> &'a CheckedSemanticNodeV2 {
+        self.node
+    }
+
+    fn same(self, other: Self) -> bool {
+        std::ptr::eq(self.package, other.package)
+            && std::ptr::eq(self.node, other.node)
+            && std::ptr::eq(self.site, other.site)
+    }
 }
+
+#[cfg(test)]
+mod tests;
 
 /// A declaration represented by its original checked declaration occurrence.
 pub type Declaration<'a> = Occurrence<'a>;
@@ -202,7 +214,12 @@ impl Bounds {
         depth: u32,
         steps: Option<u64>,
     ) -> Option<Self> {
-        (!widths.contains(&0)).then_some(Self {
+        (!widths.contains(&0)
+            && sizes.iter().all(|size| match size {
+                Size::Finite(bound) => bound.minimum() <= bound.maximum(),
+                Size::Mathematical => true,
+            }))
+        .then_some(Self {
             widths,
             sizes,
             depth,
@@ -237,35 +254,58 @@ impl Bounds {
 /// }
 /// ```
 #[derive(Debug)]
-pub struct Selected<'a, Members, Bindings, Scope> {
+pub struct Selected<'a, Members: ?Sized, Bindings: ?Sized, Scope: ?Sized> {
     occurrence: Occurrence<'a>,
-    members: Members,
-    inputs: &'a [SiteId],
-    bindings: Bindings,
-    scope: Scope,
+    members: &'a Members,
+    inputs: &'a [Occurrence<'a>],
+    bindings: &'a Bindings,
+    scope: &'a Scope,
     request_index: u32,
 }
 
-impl<'a, Members, Bindings, Scope> Selected<'a, Members, Bindings, Scope> {
+impl<'a, Members: ?Sized, Bindings: ?Sized, Scope: ?Sized> Selected<'a, Members, Bindings, Scope> {
+    /// Borrow the checked package reader's concrete members, bindings and limits.
+    ///
+    /// This projection preserves the supplied authority and order. The reader
+    /// must have resolved the scope, member census and imported closure before
+    /// issuing its concrete checked job.
+    pub const fn project(
+        occurrence: Occurrence<'a>,
+        members: &'a Members,
+        inputs: &'a [Occurrence<'a>],
+        bindings: &'a Bindings,
+        scope: &'a Scope,
+        request_index: u32,
+    ) -> Self {
+        Self {
+            occurrence,
+            members,
+            inputs,
+            bindings,
+            scope,
+            request_index,
+        }
+    }
+
     /// The original checked item.
     pub const fn occurrence(&self) -> Occurrence<'a> {
         self.occurrence
     }
     /// The original ordered member projection.
     pub const fn members(&self) -> &Members {
-        &self.members
+        self.members
     }
     /// The required input sites in declaration order.
-    pub const fn inputs(&self) -> &[SiteId] {
+    pub const fn inputs(&self) -> &[Occurrence<'a>] {
         self.inputs
     }
     /// The original bindings.
     pub const fn bindings(&self) -> &Bindings {
-        &self.bindings
+        self.bindings
     }
     /// The checked extent and proof scope.
     pub const fn scope(&self) -> &Scope {
-        &self.scope
+        self.scope
     }
     /// The request-local position.
     pub const fn request_index(&self) -> u32 {
@@ -279,10 +319,7 @@ pub struct Site<'a> {
     pub(crate) occurrence: Occurrence<'a>,
     pub(crate) phase: Phase,
     pub(crate) lane: u32,
-    pub(crate) path: PathId,
     pub(crate) shape: ShapeId,
-    pub(crate) representation: ReprId,
-    pub(crate) domain: DomainId,
 }
 
 impl<'a> Site<'a> {
@@ -299,28 +336,24 @@ impl<'a> Site<'a> {
         self.lane
     }
     /// The original checked access path.
-    pub const fn path(&self) -> PathId {
-        self.path
+    pub fn path(&self) -> &'a [CheckedNodePathSegment] {
+        &self.occurrence.node().path
     }
     /// The semantic shape.
     pub const fn shape(&self) -> ShapeId {
         self.shape
     }
-    /// The projected physical representation.
-    pub const fn representation(&self) -> ReprId {
-        self.representation
-    }
     /// The checked domain at the site.
-    pub const fn domain(&self) -> DomainId {
-        self.domain
+    pub const fn domain(&self) -> &'a CheckedNodeId {
+        &self.occurrence.original().semantic_type
     }
 }
 
 /// The resolved Rust call's original definition, ABI and frame.
 #[derive(Debug)]
 pub struct Resolved<'a, Abi> {
-    pub(crate) item: DefId,
-    pub(crate) module: DefId,
+    pub(crate) item: &'a [String],
+    pub(crate) module: &'a [String],
     pub(crate) args: Instantiation<'a>,
     pub(crate) abi: &'a Abi,
     pub(crate) frame: &'a CheckedAbstractionFrame,
@@ -329,12 +362,33 @@ pub struct Resolved<'a, Abi> {
 }
 
 impl<'a, Abi> Resolved<'a, Abi> {
+    /// Borrow the result of the original source resolver.
+    pub const fn project(
+        item: &'a [String],
+        module: &'a [String],
+        args: Instantiation<'a>,
+        abi: &'a Abi,
+        frame: &'a CheckedAbstractionFrame,
+        adapter: Digest,
+        closure: Digest,
+    ) -> Self {
+        Self {
+            item,
+            module,
+            args,
+            abi,
+            frame,
+            adapter,
+            closure,
+        }
+    }
+
     /// The original function or method definition.
-    pub const fn item(&self) -> DefId {
+    pub const fn item(&self) -> &'a [String] {
         self.item
     }
     /// The original source module.
-    pub const fn module(&self) -> DefId {
+    pub const fn module(&self) -> &'a [String] {
         self.module
     }
     /// The original concrete type arguments.
@@ -396,12 +450,38 @@ impl EffectSet {
 pub struct PreparedMember<'a, Job, Snapshot, Abi> {
     pub(crate) job: &'a Job,
     pub(crate) invocation: Invocation<'a, Snapshot, Abi>,
-    pub(crate) reads: Box<[Site<'a>]>,
-    pub(crate) program: ProgramId,
-    pub(crate) effects: EffectSet,
+    pub(crate) reads: Box<[SiteId]>,
+    pub(crate) program: &'a Program<'a>,
+    pub(crate) effects: &'a EffectSet,
 }
 
 impl<'a, Job, Snapshot, Abi> PreparedMember<'a, Job, Snapshot, Abi> {
+    /// Join an original reader-owned job to the lowering of its exact occurrence.
+    ///
+    /// The concrete adapter owns the correspondence between `job` and
+    /// `occurrence`, and between the resolved call and source snapshot.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn project(
+        job: &'a Job,
+        occurrence: Occurrence<'a>,
+        program: &'a Program<'a>,
+        reads: Box<[SiteId]>,
+        invocation: Invocation<'a, Snapshot, Abi>,
+    ) -> Result<Self, Diagnostic<'a>> {
+        if !program.original.same(occurrence)
+            || reads.iter().any(|site| program.site(*site).is_none())
+        {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, occurrence));
+        }
+        Ok(Self {
+            job,
+            invocation,
+            reads,
+            program,
+            effects: &program.effects,
+        })
+    }
+
     /// The reader-owned checked job.
     pub const fn job(&self) -> &'a Job {
         self.job
@@ -411,16 +491,20 @@ impl<'a, Job, Snapshot, Abi> PreparedMember<'a, Job, Snapshot, Abi> {
         &self.invocation
     }
     /// The original checked reads in evaluation order.
-    pub fn reads(&self) -> &[Site<'a>] {
-        &self.reads
+    pub fn reads(&self) -> impl ExactSizeIterator<Item = &'a Site<'a>> + '_ {
+        self.reads.iter().map(|id| {
+            self.program
+                .site(*id)
+                .expect("prepared read belongs to the original immutable program")
+        })
     }
     /// The sealed semantic program used by this member.
-    pub const fn program(&self) -> ProgramId {
+    pub const fn program(&self) -> &'a Program<'a> {
         self.program
     }
     /// The original effect comparisons.
     pub const fn effects(&self) -> &EffectSet {
-        &self.effects
+        self.effects
     }
 }
 
@@ -459,18 +543,6 @@ impl Receipt {
     }
 }
 
-/// An evidence dependency after its owner authenticated the original digests.
-pub struct ReceiptInput {
-    /// The subject identity.
-    pub subject: Digest,
-    /// The checked policy identity.
-    pub policy: Digest,
-    /// The authenticated artifact identity.
-    pub artifact: Digest,
-    /// The ordered dependency identities.
-    pub dependencies: Box<[Digest]>,
-}
-
 /// A classified refusal from program admission or emission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DiagnosticCode {
@@ -499,6 +571,13 @@ impl<'a> Diagnostic<'a> {
         Self {
             code,
             original: None,
+            inner: None,
+        }
+    }
+    const fn at(code: DiagnosticCode, original: Occurrence<'a>) -> Self {
+        Self {
+            code,
+            original: Some(original),
             inner: None,
         }
     }
@@ -638,24 +717,6 @@ pub struct InstructionInput<'a> {
     pub origin: Occurrence<'a>,
 }
 
-/// The checked site information given by the original declaration and observation owner.
-pub struct SiteInput<'a> {
-    /// Original occurrence.
-    pub occurrence: Occurrence<'a>,
-    /// Evaluation phase.
-    pub phase: Phase,
-    /// The declared execution lane.
-    pub lane: u32,
-    /// The original checked access path.
-    pub path: PathId,
-    /// The admitted semantic shape.
-    pub shape: ShapeId,
-    /// The selected physical representation.
-    pub representation: ReprId,
-    /// The checked domain.
-    pub domain: DomainId,
-}
-
 /// One semantic proof program. Construction is restricted to the checked builder.
 ///
 /// ```compile_fail,E0423
@@ -672,6 +733,7 @@ pub struct SiteInput<'a> {
 #[derive(Debug)]
 pub struct Program<'a> {
     id: ProgramId,
+    original: Occurrence<'a>,
     shapes: Box<[Shape<'a>]>,
     sites: Box<[Site<'a>]>,
     laws: Box<[Law<'a>]>,
@@ -685,12 +747,17 @@ pub struct Program<'a> {
     bounds: Bounds,
     slots: Box<[ShapeId]>,
     abi_types: u32,
+    effects: EffectSet,
 }
 
 impl<'a> Program<'a> {
     /// This program's internal identity.
     pub const fn id(&self) -> ProgramId {
         self.id
+    }
+    /// The original checked occurrence retained by this program.
+    pub const fn original(&self) -> Occurrence<'a> {
+        self.original
     }
     /// The source rule that owns these obligations.
     pub const fn kind(&self) -> RuleKind {
@@ -748,16 +815,18 @@ impl<'a> Program<'a> {
             .then(|| &self.sites[id.index as usize])
     }
 
-    /// Plan one concrete representation against an existing semantic shape.
+    /// Join a backend representation to its original semantic site.
     pub fn representation(
         &self,
-        shape: ShapeId,
+        site: SiteId,
         abi: TypeId,
         slots: Box<[Slot]>,
         validity: BlockId,
     ) -> Result<Representation, Diagnostic<'a>> {
-        if self.shape(shape).is_none()
-            || !owns(self.id.arena, abi.arena, abi.index, self.abi_types as usize)
+        let read = self
+            .site(site)
+            .ok_or_else(|| Diagnostic::at(DiagnosticCode::ForeignOwner, self.original))?;
+        if !owns(self.id.arena, abi.arena, abi.index, self.abi_types as usize)
             || !owns(
                 self.id.arena,
                 validity.arena,
@@ -768,10 +837,35 @@ impl<'a> Program<'a> {
                 .iter()
                 .any(|slot| !owns(self.id.arena, slot.arena, slot.index, self.slots.len()))
         {
-            return Err(Diagnostic::new(DiagnosticCode::ForeignOwner));
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
+        }
+        if slots.iter().collect::<HashSet<_>>().len() != slots.len() {
+            return Err(Diagnostic::at(
+                DiagnosticCode::DuplicateMember,
+                self.original,
+            ));
+        }
+        let validity_block = &self.blocks[validity.index as usize];
+        let returned = validity_block.exit().inputs();
+        if !matches!(validity_block.exit().operation(), Op::Return)
+            || !matches!(returned, [slot] if {
+                let shape = self.slots[slot.index as usize];
+                matches!(self.shape(shape), Some(Shape::Bool))
+            })
+            || !validity_block
+                .params()
+                .iter()
+                .map(|(_, shape)| *shape)
+                .eq(slots.iter().map(|slot| self.slots[slot.index as usize]))
+        {
+            return Err(Diagnostic::at(
+                DiagnosticCode::InvalidProgram,
+                self.original,
+            ));
         }
         Ok(Representation {
-            shape,
+            site,
+            shape: read.shape(),
             abi,
             slots,
             validity,
@@ -779,18 +873,22 @@ impl<'a> Program<'a> {
     }
 
     /// Admit a backend plan only for this program's exact arena and law census.
-    pub fn material<'agreement, Agreement>(
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn material<Plan: PhysicalPlan>(
         &self,
-        plan: MaterialInput<'agreement, Agreement>,
-    ) -> Result<Material<'agreement, Agreement>, Diagnostic<'a>> {
-        if plan.encodings.len() != self.laws.len() {
-            return Err(Diagnostic::new(DiagnosticCode::MissingMember));
+        plan: Plan,
+    ) -> Result<Material<'_, 'a, Plan>, Diagnostic<'a>> {
+        if self.id() != plan.program() {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
+        }
+        if plan.encodings().len() != self.laws.len() {
+            return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
         }
         if plan
-            .layout
+            .layout()
             .iter()
-            .any(|layout| self.shape(layout.shape).is_none())
-            || plan.unwind.iter().any(|bound| {
+            .any(|layout| self.site(layout.site()).is_none())
+            || plan.unwind().iter().any(|bound| {
                 !owns(
                     self.id.arena,
                     bound.arena,
@@ -799,16 +897,24 @@ impl<'a> Program<'a> {
                 )
             })
         {
-            return Err(Diagnostic::new(DiagnosticCode::ForeignOwner));
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
+        }
+        if plan
+            .layout()
+            .iter()
+            .map(Representation::site)
+            .collect::<HashSet<_>>()
+            .len()
+            != plan.layout().len()
+        {
+            return Err(Diagnostic::at(
+                DiagnosticCode::DuplicateMember,
+                self.original,
+            ));
         }
         Ok(Material {
-            backend: plan.backend,
-            program: self.id,
-            encodings: plan.encodings,
-            layout: plan.layout,
-            unwind: plan.unwind,
-            lemmas: plan.lemmas,
-            seal: plan.seal,
+            program: self,
+            plan,
         })
     }
 }
@@ -820,6 +926,7 @@ fn owns(expected: Arena, actual: Arena, index: u32, length: usize) -> bool {
 /// A plan for one physical representation, kept distinct from the semantic shape.
 #[derive(Debug)]
 pub struct Representation {
+    pub(crate) site: SiteId,
     pub(crate) shape: ShapeId,
     pub(crate) abi: TypeId,
     pub(crate) slots: Box<[Slot]>,
@@ -827,6 +934,10 @@ pub struct Representation {
 }
 
 impl Representation {
+    /// The original semantic site that uses this representation.
+    pub const fn site(&self) -> SiteId {
+        self.site
+    }
     /// The original semantic shape.
     pub const fn shape(&self) -> ShapeId {
         self.shape
@@ -845,100 +956,110 @@ impl Representation {
     }
 }
 
-/// A physical encoding with optional backend-owned agreement evidence.
+/// An encoding selection made by a physical planner.
 #[derive(Debug)]
 pub enum Encoding<'a, Agreement> {
     /// The executable exact law.
     Exact,
-    /// A specialized representation covered by a current agreement row.
+    /// A proposed specialized representation and its planner-owned row.
+    /// Only the concrete backend planner can admit its row as qualification.
     Qualified(&'a Agreement),
+}
+
+/// The physical plan borrowed by its matching syntax emitter.
+///
+/// Each emitter specifies its concrete plan type. A backend that consumes
+/// qualification uses its own admitted plan and Agreement types as that
+/// authority. An implementation for another type cannot enter that emitter.
+pub trait PhysicalPlan {
+    /// The backend's concrete agreement row type.
+    type Agreement;
+    /// Which original program the backend admitted.
+    fn program(&self) -> ProgramId;
+    /// The selected tool.
+    fn backend(&self) -> ProofTool;
+    /// The plan's encoding selections, in law order.
+    fn encodings(&self) -> &[Encoding<'_, Self::Agreement>];
+    /// Physical representations of original semantic sites.
+    fn layout(&self) -> &[Representation];
+    /// Original bounds used for unwind.
+    fn unwind(&self) -> &[BoundId];
+    /// Evidence dependencies of this concrete plan.
+    fn lemmas(&self) -> &[Receipt];
 }
 
 /// Physical material admitted for one immutable semantic program.
 ///
 /// ```compile_fail,E0616
 /// use fsl_proof_ir::term::Material;
-/// fn replace_seal<A>(mut material: Material<'_, A>) {
-///     material.seal = [0; 32];
+/// fn replace_plan<P>(mut material: Material<'_, '_, P>, plan: P) {
+///     material.plan = plan;
 /// }
 /// ```
 #[derive(Debug)]
-pub struct Material<'a, Agreement> {
-    pub(crate) backend: ProofTool,
-    pub(crate) program: ProgramId,
-    pub(crate) encodings: Box<[Encoding<'a, Agreement>]>,
-    pub(crate) layout: Box<[Representation]>,
-    pub(crate) unwind: Box<[BoundId]>,
-    pub(crate) lemmas: Box<[Receipt]>,
-    pub(crate) seal: Digest,
+pub struct Material<'program, 'source, Plan> {
+    program: &'program Program<'source>,
+    plan: Plan,
 }
 
-/// A backend owner's draft plan, checked against the original program on admission.
-pub struct MaterialInput<'a, Agreement> {
-    /// The selected target.
-    pub backend: ProofTool,
-    /// One encoding per original law.
-    pub encodings: Box<[Encoding<'a, Agreement>]>,
-    /// The physical layouts for the selected reads.
-    pub layout: Box<[Representation]>,
-    /// The original proof bounds used for unwind.
-    pub unwind: Box<[BoundId]>,
-    /// The original lemma and qualification receipts.
-    pub lemmas: Box<[Receipt]>,
-    /// The plan owner's authenticated seal.
-    pub seal: Digest,
-}
-
-impl<'a, Agreement> Material<'a, Agreement> {
-    /// The chosen emitter.
-    pub const fn backend(&self) -> ProofTool {
-        self.backend
-    }
-    /// The original immutable program identifier.
-    pub const fn program(&self) -> ProgramId {
+impl<'program, 'source, Plan> Material<'program, 'source, Plan> {
+    /// The exact original immutable program.
+    pub const fn program(&self) -> &'program Program<'source> {
         self.program
     }
-    /// The selected representation of each law.
-    pub fn encodings(&self) -> &[Encoding<'a, Agreement>] {
-        &self.encodings
-    }
-    /// The selected physical layout.
-    pub fn layout(&self) -> &[Representation] {
-        &self.layout
-    }
-    /// Required finite unwind amounts in source order.
-    pub fn unwind(&self) -> &[BoundId] {
-        &self.unwind
-    }
-    /// The qualified lemmas and original receipts.
-    pub fn lemmas(&self) -> &[Receipt] {
-        &self.lemmas
-    }
-    /// The seal over the exact plan and proof identity.
-    pub const fn seal(&self) -> Digest {
-        self.seal
+    /// The concrete planner's admitted physical material.
+    pub const fn plan(&self) -> &Plan {
+        &self.plan
     }
 }
 
 /// The one syntax-emitter interface shared by Kani, Verus and Lean.
-pub trait Emit<Agreement> {
+///
+/// ```compile_fail,E0061
+/// use fsl_proof_ir::term::{Emit, Material, Program};
+/// fn emit_with_other_program<E: Emit>(
+///     emitter: &mut E,
+///     program: &Program<'_>,
+///     material: &Material<'_, '_, E::Plan>,
+/// ) {
+///     let _ = emitter.emit(program, material);
+/// }
+/// ```
+///
+/// ```compile_fail,E0308
+/// use fsl_proof_ir::term::{Emit, Material, PhysicalPlan};
+/// fn use_another_owners_plan<E: Emit, Other: PhysicalPlan>(
+///     emitter: &mut E,
+///     material: &Material<'_, '_, Other>,
+/// ) {
+///     let _ = emitter.emit(material);
+/// }
+/// ```
+pub trait Emit {
     /// The syntax artifact of this emitter.
     type Out;
+    /// The backend-owned concrete plan accepted by this emitter.
+    type Plan: PhysicalPlan;
 
     /// Emit from the checked program and its matching physical material.
     fn emit<'a>(
         &mut self,
-        checked: &Program<'a>,
-        plan: &Material<'_, Agreement>,
+        material: &Material<'_, 'a, Self::Plan>,
     ) -> Result<Self::Out, Diagnostic<'a>>;
 }
 
 /// One original checked arena under construction. Only its sealed program
 /// can reach an emitter.
+///
+/// ```compile_fail,E0624
+/// use fsl_proof_ir::term::{BlockId, ProgramBuilder};
+/// fn seal_outside_lowerer(builder: ProgramBuilder<'_>, entry: BlockId) {
+///     let _ = builder.seal(entry);
+/// }
+/// ```
 pub struct ProgramBuilder<'a> {
     arena: Arena,
     original: Occurrence<'a>,
-    packages: &'a [&'a CheckedPackageV2],
     bounds: Bounds,
     kind: RuleKind,
     shapes: Vec<Option<Shape<'a>>>,
@@ -953,20 +1074,19 @@ pub struct ProgramBuilder<'a> {
     fields: u32,
     goals: u32,
     abi_types: u32,
+    effects: Vec<SiteId>,
 }
 
 impl<'a> ProgramBuilder<'a> {
-    /// Begin one program for the checked reader's original item and admitted imports.
+    /// Begin a draft for the checked reader's original item and admitted imports.
     pub fn new(
         original: Occurrence<'a>,
-        packages: &'a [&'a CheckedPackageV2],
         kind: RuleKind,
         bounds: Bounds,
     ) -> Result<Self, Diagnostic<'a>> {
         Ok(Self {
             arena: Arena::allocate()?,
             original,
-            packages,
             kind,
             bounds,
             shapes: Vec::new(),
@@ -981,6 +1101,7 @@ impl<'a> ProgramBuilder<'a> {
             fields: 0,
             goals: 0,
             abi_types: 0,
+            effects: Vec::new(),
         })
     }
 
@@ -1083,11 +1204,18 @@ impl<'a> ProgramBuilder<'a> {
             phase,
             lane,
             shape,
-            path: PathId { arena, index },
-            representation: ReprId { arena, index },
-            domain: DomainId { arena, index },
         });
         Ok(SiteId { arena, index })
+    }
+
+    /// Record an effect comparison in the checked operation's order.
+    pub fn effect(&mut self, site: SiteId) -> Result<(), Diagnostic<'a>> {
+        self.require(site.arena, site.index, self.sites.len())?;
+        if self.effects.contains(&site) {
+            return Err(self.diagnostic(DiagnosticCode::DuplicateMember));
+        }
+        self.effects.push(site);
+        Ok(())
     }
 
     /// Retain the exact originally selected value.
@@ -1168,24 +1296,6 @@ impl<'a> ProgramBuilder<'a> {
             arena: self.arena,
             index,
         })
-    }
-
-    /// Retain an evidence dependency and its exact checked closure.
-    pub fn dependency(&mut self, input: ReceiptInput) -> Result<(), Diagnostic<'a>> {
-        if self
-            .dependencies
-            .iter()
-            .any(|receipt| receipt.artifact() == input.artifact)
-        {
-            return Err(self.diagnostic(DiagnosticCode::DuplicateMember));
-        }
-        self.dependencies.push(Receipt {
-            subject: input.subject,
-            policy: input.policy,
-            artifact: input.artifact,
-            dependencies: input.dependencies,
-        });
-        Ok(())
     }
 
     /// Bind one lane to its five ordered slots and original invocation census.
@@ -1293,7 +1403,7 @@ impl<'a> ProgramBuilder<'a> {
                 self.check_slot(*argument)?;
             }
         }
-        self.check_operation(&input.operation, input.site, input.children.len())?;
+        self.check_operation(&input)?;
         Ok(Instruction {
             operation: input.operation,
             inputs: input.inputs,
@@ -1364,8 +1474,12 @@ impl<'a> ProgramBuilder<'a> {
         Ok(())
     }
 
-    /// Seal the original program after every member and join has been checked.
-    pub fn seal(self, entry: BlockId) -> Result<Program<'a>, Diagnostic<'a>> {
+    /// Finalize the internal checked lowerer's program.
+    #[allow(
+        dead_code,
+        reason = "the checked semantic lowerer owns this transition"
+    )]
+    pub(crate) fn seal(self, entry: BlockId) -> Result<Program<'a>, Diagnostic<'a>> {
         self.require(entry.arena, entry.index, self.blocks.len())?;
         let missing = self.diagnostic(DiagnosticCode::MissingMember);
         let invalid = self.diagnostic(DiagnosticCode::InvalidProgram);
@@ -1380,6 +1494,29 @@ impl<'a> ProgramBuilder<'a> {
             .into_iter()
             .collect::<Option<Box<[_]>>>()
             .ok_or(missing)?;
+        if self.goals == 0 {
+            return Err(missing);
+        }
+        let mut reached = HashSet::new();
+        let mut goals = HashSet::new();
+        let mut pending = vec![entry];
+        while let Some(id) = pending.pop() {
+            if !reached.insert(id) {
+                continue;
+            }
+            let block = &blocks[id.index as usize];
+            for instruction in block.body.iter().chain(std::iter::once(&block.exit)) {
+                if let Op::Assert(goal) = instruction.operation {
+                    if !goals.insert(goal) {
+                        return Err(duplicate);
+                    }
+                }
+                pending.extend(instruction.children.iter().map(|(child, _)| *child));
+            }
+        }
+        if goals.len() != self.goals as usize {
+            return Err(missing);
+        }
         let mut definitions = HashSet::new();
         for block in &blocks {
             for (slot, _) in block
@@ -1393,7 +1530,8 @@ impl<'a> ProgramBuilder<'a> {
             }
             for instruction in block.body.iter().chain(std::iter::once(&block.exit)) {
                 for (child, arguments) in &instruction.children {
-                    let parameters = blocks[child.index as usize].params();
+                    let child = &blocks[child.index as usize];
+                    let parameters = child.params();
                     if parameters.len() != arguments.len()
                         || !parameters
                             .iter()
@@ -1401,6 +1539,17 @@ impl<'a> ProgramBuilder<'a> {
                             .all(|((_, shape), argument)| {
                                 self.slots[argument.index as usize] == *shape
                             })
+                    {
+                        return Err(invalid);
+                    }
+                    if matches!(instruction.operation, Op::Branch | Op::Switch(_))
+                        && matches!(child.exit().operation(), Op::Return)
+                        && !child
+                            .exit()
+                            .inputs()
+                            .iter()
+                            .map(|slot| self.slots[slot.index as usize])
+                            .eq(instruction.outputs.iter().map(|(_, shape)| *shape))
                     {
                         return Err(invalid);
                     }
@@ -1412,6 +1561,7 @@ impl<'a> ProgramBuilder<'a> {
                 arena: self.arena,
                 index: 0,
             },
+            original: self.original,
             shapes,
             sites: self.sites.into(),
             laws: self.laws.into(),
@@ -1425,6 +1575,9 @@ impl<'a> ProgramBuilder<'a> {
             bounds: self.bounds,
             slots: self.slots.into(),
             abi_types: self.abi_types,
+            effects: EffectSet {
+                sites: self.effects.into(),
+            },
         })
     }
 
@@ -1440,30 +1593,57 @@ impl<'a> ProgramBuilder<'a> {
         Ok(())
     }
 
-    fn check_operation(
-        &self,
-        operation: &Op,
-        site: SiteId,
-        children: usize,
-    ) -> Result<(), Diagnostic<'a>> {
-        match operation {
+    fn check_operation(&self, input: &InstructionInput<'a>) -> Result<(), Diagnostic<'a>> {
+        let children = input.children.len();
+        let operand = if let [slot] = input.inputs.as_ref() {
+            self.shapes[self.slots[slot.index as usize].index as usize].as_ref()
+        } else {
+            None
+        };
+        let boolean = matches!(operand, Some(Shape::Bool));
+        let effect_only = input.outputs.is_empty() && children == 0;
+        let site = &self.sites[input.site.index as usize];
+        match &input.operation {
             Op::Const(id) => self.require(id.arena, id.index, self.constants.len()),
             Op::Construct(id) => self.require(id.arena, id.index, self.shapes.len()),
             Op::Select(id) => self.require(id.arena, id.index, self.fields as usize),
             Op::Apply(id) => self.require(id.arena, id.index, self.laws.len()),
             Op::Call(id) => self.require(id.arena, id.index, self.calls.len()),
             Op::Iterate(id) => self.require(id.arena, id.index, self.bounds.sizes.len()),
-            Op::Assert(id) => self.require(id.arena, id.index, self.goals as usize),
+            Op::Assert(id) if boolean && effect_only => {
+                self.require(id.arena, id.index, self.goals as usize)
+            }
             Op::RunProduct(id) => self.require(id.arena, id.index, self.products.len()),
-            Op::Branch if children == 2 => Ok(()),
-            Op::Switch(tags) if !tags.is_empty() && tags.len() == children => Ok(()),
-            Op::Observe(phase) if *phase == self.sites[site.index as usize].phase => Ok(()),
-            Op::Read | Op::Require | Op::Cover | Op::Return | Op::Undefined(_) | Op::Refused(_)
-                if children == 0 =>
+            Op::Branch if boolean && children == 2 => Ok(()),
+            Op::Switch(tags) if tags.len() == children => {
+                let alternatives = match operand {
+                    Some(Shape::Sum { arms, .. }) => arms.len(),
+                    Some(Shape::Tag(declaration)) => declaration.variants().count(),
+                    _ => return Err(self.diagnostic(DiagnosticCode::InvalidProgram)),
+                };
+                let positions: HashSet<_> = tags.iter().map(|tag| tag.position()).collect();
+                if positions.len() != alternatives
+                    || tags.len() != alternatives
+                    || positions
+                        .iter()
+                        .any(|position| *position as usize >= alternatives)
+                {
+                    return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
+                }
+                Ok(())
+            }
+            Op::Observe(phase) if children == 0 && *phase == site.phase => Ok(()),
+            Op::Read
+                if input.inputs.is_empty()
+                    && children == 0
+                    && matches!(input.outputs.as_ref(), [(_, shape)] if *shape == site.shape) =>
             {
                 Ok(())
             }
-            Op::Read
+            Op::Require | Op::Cover if boolean && effect_only => Ok(()),
+            Op::Return | Op::Undefined(_) | Op::Refused(_) if effect_only => Ok(()),
+            Op::Assert(_)
+            | Op::Read
             | Op::Require
             | Op::Cover
             | Op::Return
@@ -1476,18 +1656,23 @@ impl<'a> ProgramBuilder<'a> {
     }
 
     fn require_origin(&self, occurrence: Occurrence<'a>) -> Result<(), Diagnostic<'a>> {
-        if std::ptr::eq(self.original.package(), occurrence.package())
-            || self
-                .packages
-                .iter()
-                .any(|package| std::ptr::eq(*package, occurrence.package()))
-        {
-            Ok(())
-        } else {
-            let mut diagnostic = self.diagnostic(DiagnosticCode::ForeignOwner);
-            diagnostic.inner = Some(occurrence);
-            Err(diagnostic)
+        let root = self.original.package();
+        if std::ptr::eq(root, occurrence.package()) {
+            return Ok(());
         }
+        let mut reached = HashSet::new();
+        let mut pending: Vec<_> = root.direct_dependencies().collect();
+        while let Some(package) = pending.pop() {
+            if std::ptr::eq(package, occurrence.package()) {
+                return Ok(());
+            }
+            if reached.insert(std::ptr::from_ref(package)) {
+                pending.extend(package.direct_dependencies());
+            }
+        }
+        let mut diagnostic = self.diagnostic(DiagnosticCode::ForeignOwner);
+        diagnostic.inner = Some(occurrence);
+        Err(diagnostic)
     }
 
     fn require(&self, arena: Arena, index: u32, length: usize) -> Result<(), Diagnostic<'a>> {

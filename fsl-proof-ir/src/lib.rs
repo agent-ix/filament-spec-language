@@ -12,3 +12,7 @@ pub mod rule;
 pub mod shape;
 pub mod term;
 pub mod visit;
+
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod test_support;

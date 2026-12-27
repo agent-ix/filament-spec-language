@@ -101,7 +101,7 @@ impl<'a> CatalogLaw<'a> {
         checked: &'a CheckedApplicationOperation,
         profile: Profile,
     ) -> Option<Self> {
-        let operation = OperationId::from_identity(checked.identity()?)?;
+        let operation = OperationId::from_identity(checked.read().ok()?.identity)?;
         Some(Self {
             operation,
             checked,
@@ -143,16 +143,69 @@ pub enum Law<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_verification_contracts::operation_catalog::CHECKED_OPERATION_CATALOG_V1;
     use ix_trace_rs::trace;
+    use serde_json::{json, Value};
     use std::collections::BTreeSet;
+
+    fn signature_record(signature: &Signature) -> Value {
+        let constraints: Vec<_> = signature
+            .constraints
+            .iter()
+            .map(|constraint| {
+                json!({
+                    "kind": constraint.kind,
+                    "operands": constraint.operands,
+                    "family": constraint.family,
+                })
+            })
+            .collect();
+        json!({
+            "identity": signature.identity,
+            "operator": signature.operator,
+            "operands": signature.operands,
+            "rest": signature.rest,
+            "result": signature.result,
+            "laws": signature.laws,
+            "mode": signature.mode,
+            "member": signature.member,
+            "constraints": constraints,
+            "leaves": signature.leaves,
+        })
+    }
 
     #[test]
     #[trace("FSpec-FR-840-AC-1")]
     fn the_generated_catalog_is_closed_and_signatures_preserve_the_row() {
+        let catalog: Value = serde_json::from_str(CHECKED_OPERATION_CATALOG_V1).unwrap();
+        let published = catalog["operations"].as_array().unwrap();
+        assert_eq!(published.len(), OperationId::ALL.len());
         let mut identities = BTreeSet::new();
-        for operation in OperationId::ALL {
+        for (operation, published) in OperationId::ALL.into_iter().zip(published) {
             let signature = operation.signature();
             assert!(identities.insert(signature.identity));
+            let mut original = published.clone();
+            for constraint in original["constraints"].as_array_mut().unwrap() {
+                if constraint.get("operands").is_none() {
+                    constraint["operands"] = json!([]);
+                }
+                if constraint.get("family").is_none() {
+                    constraint["family"] = Value::Null;
+                }
+            }
+            let record = signature_record(signature);
+            assert_eq!(record, original);
+            let mut changed = original;
+            let constraints = changed["constraints"].as_array_mut().unwrap();
+            if constraints.is_empty() {
+                changed["laws"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("different_law"));
+            } else {
+                constraints.pop();
+            }
+            assert_ne!(record, changed, "{}", signature.identity);
             assert_eq!(
                 OperationId::from_identity(signature.identity),
                 Some(operation)

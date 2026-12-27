@@ -5,7 +5,6 @@ resolver = "2"
 exclude = ["fuzz"]
 
 [workspace.dependencies]
-fsl-proof-ir = { path = "fsl-proof-ir" }
 fsl-replay-base = { path = "fsl-replay-base" }
 fsl-replay-certificate-check = { path = "fsl-replay-certificate-check" }
 fsl-replay-spine = { path = "fsl-replay-spine" }

@@ -198,7 +198,7 @@ name = "fsl-proof-ir"
 layer = "proof-ir"
 core = true
 normal = ["filament-contract-model", "filament-exact"]
-dev = []
+dev = ["filament-verification-contracts"]
 build = ["filament-verification-contracts"]
 
 [[packages]]
