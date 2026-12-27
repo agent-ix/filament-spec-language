@@ -84,6 +84,20 @@ statistical interpreter recheck difference.
   verdict. Cancellation or a recheck failure SHALL NOT publish an unchecked
   measurement. Interpreter-only EN-4 needs no duplicate evaluation.
 
+The ordered sampling seam provides the primary evaluation record to the
+interpreter recheck owner only after the sample's trace index and draw are
+admitted for merge. It requests rechecks only for a run ready to publish its
+measurement. For an audited route, qualification compares equal completed
+workloads in `en4/sample` on the interpreter and selected backend up to
+10^7 samples, accounting for replay of the requested audit subset.
+
+The standalone experiment in [ADR-046](../decisions/ADR-046-accelerate-packed-finite-workloads-on-the-gpu.md)
+uses independent long seeded walks. EN-4 qualification requires its own
+timings. A future accelerator needs the same choice coordinates, admitted
+transitions, ordered stops, and materialized outcome under
+[FR-1072](FR-1072-execute-bounded-seeded-walks-in-gpu-batches.md) and
+[NFR-148](../non-functional/NFR-148-qualify-sustained-gpu-walk-throughput.md).
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
