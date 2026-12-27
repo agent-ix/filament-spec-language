@@ -325,6 +325,7 @@ impl<'p, C: ScreeningWindow<'p>, W: PreparedMutationWindows> ScreeningWindow<'p>
 
 /// Relay caller cancellation into one speculative candidate operation without
 /// polling the caller's handle from candidate workers.
+#[implements("FR-1075-AC-1", "FR-1075-AC-2")]
 pub(super) fn with_parent_cancel<T>(
     parent: &Cancel,
     candidate: &Cancel,
