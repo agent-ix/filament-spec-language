@@ -1751,14 +1751,6 @@ impl<'p> BarePackage<'p> {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
-        // BareWalker currently assumes every dependency view has selected
-        // identities. Refuse this route when dependencies are present rather
-        // than manufacturing or guessing their witnesses.
-        if !self.dependency_views().is_empty() {
-            return Err(BareSelectionFailure::Identity(
-                crate::IdentityWitnessRefusal::Missing,
-            ));
-        }
         let empty = filament_contract_model::SelectedExactIdentities::default();
         let walker = BareWalker::new(
             self.package(),
@@ -1812,6 +1804,15 @@ impl<'p> BarePackage<'p> {
                     });
                 }
             }
+        }
+        // The identity-free reader does not admit dependency calls, but read
+        // the selected signature first so identity-bearing parameter and
+        // result types retain their named refusal instead of becoming a
+        // generic missing-witness failure.
+        if !self.dependency_views().is_empty() {
+            return Err(BareSelectionFailure::Identity(
+                crate::IdentityWitnessRefusal::Missing,
+            ));
         }
         if projection
             .as_ref()
