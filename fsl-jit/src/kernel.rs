@@ -13,11 +13,11 @@ use filament_eval::{FrameRecord, StopRecord};
 use filament_exact::{
     evaluate_boolean, evaluate_decimal, evaluate_integer_arithmetic,
     evaluate_native_integer_arithmetic, evaluate_rational_arithmetic, form, order_numbers,
-    ArithmeticOperator, BooleanConnective, Bounds, CollectionKind, CollectionType, Decimal,
-    DecimalOperation, DecimalResult, DecimalType, FieldValue, Integer, IntegerArithmetic,
-    LimitKind, NativeInteger, NativeIntegerOperands, Needed, NodeKey, ObjectReference,
-    OrderedOperands, Outcome, PhysicalStop, Presence, Rational, RationalArithmetic, RationalDomain,
-    Refusal, SemanticStop, Stop, StorageBox, StorageLease, Undefined, UnionValue, Value, ValueType,
+    BooleanConnective, Bounds, CollectionKind, CollectionType, Decimal, DecimalOperation,
+    DecimalResult, DecimalType, FieldValue, Integer, IntegerArithmetic, LimitKind, NativeInteger,
+    NativeIntegerOperands, Needed, NodeKey, ObjectReference, OrderedOperands, Outcome,
+    PhysicalStop, Presence, Rational, RationalArithmetic, RationalDomain, Refusal, SemanticStop,
+    Stop, StorageBox, StorageLease, Undefined, UnionValue, Value, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCoded;
 use filament_semantic_value::declaration::{CompositeShape, FieldRef, TypeEnvironment};
@@ -33,13 +33,13 @@ use crate::operand_pool::{OperandMeta, OperandRecord};
 use crate::shim::{
     divide, BuildCollectionData, BuildRecordData, BuildTupleData, BuildUnionData, BuildValueData,
     CoerceData, ContainsData, ConvertCollectionData, ConvertDecimalData, ConvertScalarData,
-    ConvertTextData, DecimalOperationData, DivideOperationData, EqualityOperationData, FieldData,
-    FlattenData, FrameArgumentData, IterationAbsorbData, IterationAccumulatorData,
-    IterationFinishData, IterationNextData, IterationStartData, NamedAllInstancesData,
-    OrderOperationData, PopulationObjectsData, RationalOperationData, ReachesData, RemoveOneData,
-    SequencePushData, TupleProjectData, UnionMemberData, UnionPayloadData,
+    ConvertTextData, DivideOperationData, EqualityOperationData, FieldData, FlattenData,
+    FrameArgumentData, IterationAbsorbData, IterationAccumulatorData, IterationFinishData,
+    IterationNextData, IterationStartData, NamedAllInstancesData, OrderOperationData,
+    PopulationObjectsData, ReachesData, RemoveOneData, SequencePushData, TupleProjectData,
+    UnionMemberData, UnionPayloadData,
 };
-use filament_checked::node::{Arithmetic, Connective, OrderedKind};
+use filament_checked::node::{Arithmetic, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
 use fsl_eval::value::composite::{
     construct_record, construct_tuple, CompositeFault, CompositeHalt,
@@ -717,12 +717,52 @@ impl KernelState<'_, '_> {
         Ok(0)
     }
 
-    pub(crate) fn run_integer_arithmetic(
+    pub(crate) fn run_integer_add(
+        &mut self,
+        operands: [Repr; 2],
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        self.run_integer_binary(Arithmetic::Add, operands, a, b, IntegerArithmetic::Add)
+    }
+
+    pub(crate) fn run_integer_subtract(
+        &mut self,
+        operands: [Repr; 2],
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        self.run_integer_binary(
+            Arithmetic::Subtract,
+            operands,
+            a,
+            b,
+            IntegerArithmetic::Subtract,
+        )
+    }
+
+    pub(crate) fn run_integer_multiply(
+        &mut self,
+        operands: [Repr; 2],
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        self.run_integer_binary(
+            Arithmetic::Multiply,
+            operands,
+            a,
+            b,
+            IntegerArithmetic::Multiply,
+        )
+    }
+
+    fn run_integer_binary(
         &mut self,
         operator: Arithmetic,
         operands: [Repr; 2],
         a: i64,
         b: i64,
+        make_operation: for<'a> fn(&'a Integer, &'a Integer) -> IntegerArithmetic<'a>,
     ) -> Result<i64, Halt> {
         let left = integer_operand(operands, &self.values, a, 0)?;
         let right = integer_operand(operands, &self.values, b, 1)?;
@@ -733,13 +773,8 @@ impl KernelState<'_, '_> {
                 .borrow_mut()
                 .push((operator, spelled(left), spelled(right)));
         });
-        let operation = match operator {
-            Arithmetic::Add => IntegerArithmetic::Add(left, right),
-            Arithmetic::Subtract => IntegerArithmetic::Subtract(left, right),
-            Arithmetic::Multiply => IntegerArithmetic::Multiply(left, right),
-        };
         let result = completed(evaluate_integer_arithmetic(
-            operation,
+            make_operation(left, right),
             None,
             self.exec.bounds(),
             self.exec.builder(),
@@ -747,23 +782,54 @@ impl KernelState<'_, '_> {
         store(&mut self.values, self.exec, &Value::Integer(result))
     }
 
-    pub(crate) fn run_rational_arithmetic(
+    pub(crate) fn run_rational_add(
         &mut self,
-        data: &RationalOperationData<'_>,
+        domain: &RationalDomain,
         a: i64,
         b: i64,
     ) -> Result<i64, Halt> {
+        self.run_rational_binary(domain, a, b, RationalArithmetic::Add)
+    }
+
+    pub(crate) fn run_rational_subtract(
+        &mut self,
+        domain: &RationalDomain,
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        self.run_rational_binary(domain, a, b, RationalArithmetic::Subtract)
+    }
+
+    pub(crate) fn run_rational_multiply(
+        &mut self,
+        domain: &RationalDomain,
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        self.run_rational_binary(domain, a, b, RationalArithmetic::Multiply)
+    }
+
+    pub(crate) fn run_rational_divide(
+        &mut self,
+        domain: &RationalDomain,
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        self.run_rational_binary(domain, a, b, RationalArithmetic::Divide)
+    }
+
+    fn run_rational_binary(
+        &mut self,
+        domain: &RationalDomain,
+        a: i64,
+        b: i64,
+        make_operation: for<'a> fn(&'a Rational, &'a Rational) -> RationalArithmetic<'a>,
+    ) -> Result<i64, Halt> {
         let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
         let (left, right) = (rational(&left)?, rational(&right)?);
-        let operation = match data.operator {
-            ArithmeticOperator::Add => RationalArithmetic::Add(left, right),
-            ArithmeticOperator::Subtract => RationalArithmetic::Subtract(left, right),
-            ArithmeticOperator::Multiply => RationalArithmetic::Multiply(left, right),
-            ArithmeticOperator::Divide => RationalArithmetic::Divide(left, right),
-        };
         let result = completed(evaluate_rational_arithmetic(
-            operation,
-            Some(data.domain),
+            make_operation(left, right),
+            Some(domain),
             self.exec.bounds(),
             self.exec.builder(),
         ))?;
@@ -785,25 +851,60 @@ impl KernelState<'_, '_> {
         store(&mut self.values, self.exec, &Value::Rational(result))
     }
 
-    pub(crate) fn run_decimal_arithmetic(
+    pub(crate) fn run_decimal_add(
         &mut self,
-        data: &DecimalOperationData<'_>,
+        target: &DecimalType,
         location: &ExpressionLocation,
         a: i64,
         b: i64,
     ) -> Result<i64, Halt> {
+        self.run_decimal_binary(target, location, a, b, DecimalOperation::Add)
+    }
+
+    pub(crate) fn run_decimal_subtract(
+        &mut self,
+        target: &DecimalType,
+        location: &ExpressionLocation,
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        self.run_decimal_binary(target, location, a, b, DecimalOperation::Subtract)
+    }
+
+    pub(crate) fn run_decimal_multiply(
+        &mut self,
+        target: &DecimalType,
+        location: &ExpressionLocation,
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        self.run_decimal_binary(target, location, a, b, DecimalOperation::Multiply)
+    }
+
+    pub(crate) fn run_decimal_divide(
+        &mut self,
+        target: &DecimalType,
+        location: &ExpressionLocation,
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        self.run_decimal_binary(target, location, a, b, DecimalOperation::Divide)
+    }
+
+    fn run_decimal_binary(
+        &mut self,
+        target: &DecimalType,
+        location: &ExpressionLocation,
+        a: i64,
+        b: i64,
+        make_operation: for<'a> fn(&'a Decimal, &'a Decimal) -> DecimalOperation<'a>,
+    ) -> Result<i64, Halt> {
         let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
         let (left, right) = (decimal(&left)?, decimal(&right)?);
-        let operation = match data.operator {
-            ArithmeticOperator::Add => DecimalOperation::Add(left, right),
-            ArithmeticOperator::Subtract => DecimalOperation::Subtract(left, right),
-            ArithmeticOperator::Multiply => DecimalOperation::Multiply(left, right),
-            ArithmeticOperator::Divide => DecimalOperation::Divide(left, right),
-        };
         let result = decimal_value(
             evaluate_decimal(
-                operation,
-                data.target,
+                make_operation(left, right),
+                target,
                 self.exec.bounds(),
                 self.exec.builder(),
             ),
@@ -902,18 +1003,20 @@ impl KernelState<'_, '_> {
 
     pub(crate) fn run_order(
         &mut self,
-        data: &OrderOperationData,
+        operator: filament_exact::OrderingOperator,
+        text_operator: filament_exact::ComparisonOperator,
+        kind: OrderedKind,
         operands: [Repr; 2],
         a: i64,
         b: i64,
     ) -> Result<i64, Halt> {
         let storage = self.exec.builder();
-        let outcome = match data.kind {
+        let outcome = match kind {
             OrderedKind::Integers => {
                 let left = integer_operand(operands, &self.values, a, 0)?;
                 let right = integer_operand(operands, &self.values, b, 1)?;
                 order_numbers(
-                    data.operator,
+                    operator,
                     OrderedOperands::Integers(left.integer()?, right.integer()?),
                     self.exec.bounds(),
                     storage,
@@ -922,7 +1025,7 @@ impl KernelState<'_, '_> {
             OrderedKind::Rationals => {
                 let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
                 order_numbers(
-                    data.operator,
+                    operator,
                     OrderedOperands::Rationals(rational(&left)?, rational(&right)?),
                     self.exec.bounds(),
                     storage,
@@ -931,7 +1034,7 @@ impl KernelState<'_, '_> {
             OrderedKind::Decimals => {
                 let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
                 order_numbers(
-                    data.operator,
+                    operator,
                     OrderedOperands::Decimals(decimal(&left)?, decimal(&right)?),
                     self.exec.bounds(),
                     storage,
@@ -945,22 +1048,14 @@ impl KernelState<'_, '_> {
                 let Value::Text(right) = &*right else {
                     return Err(Halt::Fault("jit-right-text-handle-is-valid"));
                 };
-                let operator = match data.operator {
-                    filament_exact::OrderingOperator::Less => {
-                        filament_exact::ComparisonOperator::Less
-                    }
-                    filament_exact::OrderingOperator::LessOrEqual => {
-                        filament_exact::ComparisonOperator::LessOrEqual
-                    }
-                    filament_exact::OrderingOperator::Greater => {
-                        filament_exact::ComparisonOperator::Greater
-                    }
-                    filament_exact::OrderingOperator::GreaterOrEqual => {
-                        filament_exact::ComparisonOperator::GreaterOrEqual
-                    }
-                };
-                filament_exact::compare_text(operator, left, right, self.exec.bounds(), storage)
-                    .map_err(|_| Halt::Fault("jit-text-order-types-are-compatible"))?
+                filament_exact::compare_text(
+                    text_operator,
+                    left,
+                    right,
+                    self.exec.bounds(),
+                    storage,
+                )
+                .map_err(|_| Halt::Fault("jit-text-order-types-are-compatible"))?
             }
             _ => return Err(Halt::Fault("jit-order-kind-is-supported")),
         };
@@ -1006,20 +1101,21 @@ impl KernelState<'_, '_> {
         Ok(i64::from(result))
     }
 
-    pub(crate) fn run_connective(
-        &mut self,
-        connective: Connective,
-        a: i64,
-        b: i64,
-    ) -> Result<i64, Halt> {
-        let (left, right) = (a != 0, b != 0);
-        let decided = match connective {
-            Connective::And => BooleanConnective::And(left, right),
-            Connective::Or => BooleanConnective::Or(left, right),
-            Connective::Implies => BooleanConnective::Implies(left, right),
-        };
+    pub(crate) fn run_and(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
+        self.run_boolean_binary(BooleanConnective::And(a != 0, b != 0))
+    }
+
+    pub(crate) fn run_or(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
+        self.run_boolean_binary(BooleanConnective::Or(a != 0, b != 0))
+    }
+
+    pub(crate) fn run_implies(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
+        self.run_boolean_binary(BooleanConnective::Implies(a != 0, b != 0))
+    }
+
+    fn run_boolean_binary(&mut self, connective: BooleanConnective) -> Result<i64, Halt> {
         Ok(i64::from(completed(evaluate_boolean(
-            decided,
+            connective,
             self.exec.bounds(),
         ))?))
     }

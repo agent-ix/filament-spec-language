@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Emit one Cranelift function per plan function, including its resume entries.
 
+use cranelift_codegen::binemit::Reloc;
+use cranelift_codegen::ir::ExternalName;
 use cranelift_codegen::ir::{
-    types, AbiParam, Block, BlockArg, InstBuilder, MemFlagsData, SigRef, Type, Value,
+    types, AbiParam, Block, BlockArg, InstBuilder, MemFlagsData, Type, Value,
 };
 use cranelift_codegen::isa::CallConv;
+use cranelift_codegen::machinst::buffer::{MachReloc, RelocTarget};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Module};
@@ -53,6 +56,15 @@ pub(crate) fn emit<'g>(
                 .map_err(|_| fault("jit-declare-plan-function"))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let resume_dispatch = module
+        .declare_anonymous_function(&signature)
+        .map_err(|_| fault("jit-declare-resume-dispatch"))?;
+    emit_resume_dispatch(module, &signature, resume_dispatch, &ids, meter)?;
+    let allowed_functions = ids
+        .iter()
+        .copied()
+        .chain(shim.function_ids())
+        .collect::<Vec<_>>();
     let base = ops.len();
     ops.extend(kernel.into_iter().map(|operation| Operation {
         kind: ShimOp::Kernel(operation.kind),
@@ -63,7 +75,6 @@ pub(crate) fn emit<'g>(
     for (index, function) in functions.iter().enumerate() {
         let mut context = module.make_context();
         context.func.signature.clone_from(&signature);
-        let targets = context.func.dfg.signatures.push(signature.clone());
         let mut builder_context = FunctionBuilderContext::new();
         let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
         let entry = builder.create_block();
@@ -83,21 +94,35 @@ pub(crate) fn emit<'g>(
             functions: &functions,
             identities: &identities,
             ids: &ids,
-            targets,
+            function_index: index,
+            resume_dispatch,
             literal_shim: shim.literal(),
             check_native_shim: shim.check_native(),
-            integer_arithmetic_shim: shim.integer_arithmetic(),
-            rational_arithmetic_shim: shim.rational_arithmetic(),
+            integer_add_shim: shim.integer_add(),
+            integer_subtract_shim: shim.integer_subtract(),
+            integer_multiply_shim: shim.integer_multiply(),
+            rational_add_shim: shim.rational_add(),
+            rational_subtract_shim: shim.rational_subtract(),
+            rational_multiply_shim: shim.rational_multiply(),
+            rational_divide_shim: shim.rational_divide(),
             rational_negate_shim: shim.rational_negate(),
-            decimal_arithmetic_shim: shim.decimal_arithmetic(),
+            decimal_add_shim: shim.decimal_add(),
+            decimal_subtract_shim: shim.decimal_subtract(),
+            decimal_multiply_shim: shim.decimal_multiply(),
+            decimal_divide_shim: shim.decimal_divide(),
             decimal_negate_shim: shim.decimal_negate(),
             negate_shim: shim.negate(),
             divide_shim: shim.divide(),
             exact_divide_shim: shim.exact_divide(),
-            order_shim: shim.order(),
+            order_less_shim: shim.order_less(),
+            order_less_equal_shim: shim.order_less_equal(),
+            order_greater_shim: shim.order_greater(),
+            order_greater_equal_shim: shim.order_greater_equal(),
             equality_shim: shim.equality(),
             not_shim: shim.not(),
-            connective_shim: shim.connective(),
+            and_shim: shim.and(),
+            or_shim: shim.or(),
+            implies_shim: shim.implies(),
             materialize_shim: shim.materialize(),
             unbox_shim: shim.unbox(),
             size_shim: shim.size(),
@@ -162,7 +187,7 @@ pub(crate) fn emit<'g>(
         module
             .define_function(current, &mut context)
             .map_err(|_| fault("jit-define-plan-function"))?;
-        visit_code(&context, meter)?;
+        visit_code(&context, &allowed_functions, meter)?;
     }
     entries
         .iter()
@@ -170,15 +195,17 @@ pub(crate) fn emit<'g>(
             let Some((callee, function)) = ids.get(id.0).zip(functions.get(id.0)) else {
                 return Err(fault("jit-plan-entry-function"));
             };
-            wrapper(module, *callee, function.result, meter)
+            wrapper(module, *callee, function.result, &allowed_functions, meter)
         })
         .collect()
 }
 
 fn visit_code(
     context: &cranelift_codegen::Context,
+    allowed_functions: &[FuncId],
     meter: &mut PrepareSteps<'_>,
 ) -> Result<(), Failed> {
+    audit_relocations(context, allowed_functions)?;
     let code = context
         .compiled_code()
         .ok_or_else(|| fault("jit-plan-code-present"))?;
@@ -186,10 +213,192 @@ fn visit_code(
     meter.visit_block(bytes)
 }
 
+fn audit_relocations(
+    context: &cranelift_codegen::Context,
+    allowed_functions: &[FuncId],
+) -> Result<(), Failed> {
+    let Some(code) = context.compiled_code() else {
+        return Err(fault("jit-relocation-code-is-compiled"));
+    };
+    let allowed = allowed_functions
+        .iter()
+        .map(|id| id.as_u32())
+        .collect::<std::collections::BTreeSet<_>>();
+    audit_relocation_records(
+        code.buffer.relocs(),
+        context.func.params.user_named_funcs(),
+        &allowed,
+    )
+}
+
+fn audit_relocation_records(
+    relocations: &[MachReloc],
+    user_functions: &cranelift_codegen::entity::PrimaryMap<
+        cranelift_codegen::ir::UserExternalNameRef,
+        cranelift_codegen::ir::UserExternalName,
+    >,
+    allowed: &std::collections::BTreeSet<u32>,
+) -> Result<(), Failed> {
+    for relocation in relocations {
+        if !matches!(
+            relocation.kind,
+            Reloc::X86CallPCRel4
+                | Reloc::X86CallPLTRel4
+                | Reloc::Arm32Call
+                | Reloc::Arm64Call
+                | Reloc::RiscvCallPlt
+                | Reloc::S390xPCRel32Dbl
+                | Reloc::S390xPLTRel32Dbl
+        ) {
+            return Err(fault("jit-relocation-is-direct-call-only"));
+        }
+        let RelocTarget::ExternalName(ExternalName::User(name)) = &relocation.target else {
+            return Err(fault(
+                "jit-relocation-target-is-prepared-function-or-import",
+            ));
+        };
+        let Some(target) = user_functions.get(*name) else {
+            return Err(fault("jit-relocation-user-function-is-declared"));
+        };
+        if !allowed.contains(&target.index) {
+            return Err(fault(
+                "jit-relocation-target-is-prepared-function-or-import",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod relocation_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-561-AC-3")]
+    #[test]
+    fn relocation_audit_allows_import_calls_and_rejects_pointer_and_outside_controls() {
+        let mut context = cranelift_codegen::Context::new();
+        let imported = context
+            .func
+            .params
+            .ensure_user_func_name(cranelift_codegen::ir::UserExternalName::new(0, 7));
+        let outside = context
+            .func
+            .params
+            .ensure_user_func_name(cranelift_codegen::ir::UserExternalName::new(0, 8));
+        let allowed = [7].into_iter().collect();
+        let call = MachReloc {
+            offset: 0,
+            kind: Reloc::X86CallPCRel4,
+            target: RelocTarget::ExternalName(ExternalName::user(imported)),
+            addend: 0,
+        };
+        assert!(audit_relocation_records(
+            std::slice::from_ref(&call),
+            context.func.params.user_named_funcs(),
+            &allowed,
+        )
+        .is_ok());
+
+        let writable_pointer = MachReloc {
+            kind: Reloc::Abs8,
+            ..call.clone()
+        };
+        assert!(audit_relocation_records(
+            &[writable_pointer],
+            context.func.params.user_named_funcs(),
+            &allowed,
+        )
+        .is_err());
+
+        let direct_outside = MachReloc {
+            target: RelocTarget::ExternalName(ExternalName::user(outside)),
+            ..call
+        };
+        assert!(audit_relocation_records(
+            &[direct_outside],
+            context.func.params.user_named_funcs(),
+            &allowed,
+        )
+        .is_err());
+    }
+}
+
+fn emit_resume_dispatch(
+    module: &mut JITModule,
+    signature: &cranelift_codegen::ir::Signature,
+    dispatch: FuncId,
+    functions: &[FuncId],
+    meter: &mut PrepareSteps<'_>,
+) -> Result<(), Failed> {
+    let mut context = module.make_context();
+    context.func.signature.clone_from(signature);
+    let mut builder_context = FunctionBuilderContext::new();
+    let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+    let entry = builder.create_block();
+    builder.append_block_params_for_function_params(entry);
+    builder.switch_to_block(entry);
+    let &[ctx, value, tag, parent, record] = builder.block_params(entry) else {
+        return Err(fault("jit-resume-dispatch-signature"));
+    };
+
+    // Continuations carry a one-based function ID, never a code address. Each
+    // arm is a direct call to a prepared function; the default arm rejects an
+    // invalid ID without indexing the function table.
+    let invalid = builder.create_block();
+    let arms = functions
+        .iter()
+        .enumerate()
+        .map(|(index, _)| (index, builder.create_block()))
+        .collect::<Vec<_>>();
+    let mut test = entry;
+    for (index, arm) in &arms {
+        builder.switch_to_block(test);
+        let token = i64::try_from(index + 1).map_err(|_| fault("jit-resume-function-id"))?;
+        let expected = builder.ins().iconst(types::I64, token);
+        let matches = builder.ins().icmp(
+            cranelift_codegen::ir::condcodes::IntCC::Equal,
+            parent,
+            expected,
+        );
+        let next = builder.create_block();
+        builder.ins().brif(matches, *arm, &[], next, &[]);
+        builder.seal_block(test);
+        test = next;
+    }
+    builder.switch_to_block(test);
+    builder.ins().jump(invalid, &[]);
+    builder.seal_block(test);
+
+    builder.switch_to_block(invalid);
+    let zero = builder.ins().iconst(types::I64, 0);
+    builder.ins().return_(&[zero]);
+    builder.seal_block(invalid);
+
+    for ((_, arm), function) in arms.into_iter().zip(functions.iter().copied()) {
+        builder.switch_to_block(arm);
+        let zero = builder.ins().iconst(types::I64, 0);
+        let target = module.declare_func_in_func(function, builder.func);
+        builder
+            .ins()
+            .return_call(target, &[ctx, value, tag, zero, record]);
+        builder.seal_block(arm);
+    }
+    builder.seal_all_blocks();
+    builder.finalize(dispatch);
+    module
+        .define_function(dispatch, &mut context)
+        .map_err(|_| fault("jit-define-resume-dispatch"))?;
+    // The resume dispatcher is allowed to call only these prepared functions.
+    audit_relocations(&context, functions)?;
+    visit_code(&context, functions, meter)
+}
+
 fn wrapper(
     module: &mut JITModule,
     callee: FuncId,
     rep: Rep,
+    allowed_functions: &[FuncId],
     meter: &mut PrepareSteps<'_>,
 ) -> Result<Translated, Failed> {
     let target = module.target_config();
@@ -227,7 +436,7 @@ fn wrapper(
     module
         .define_function(id, &mut context)
         .map_err(|_| fault("jit-define-entry"))?;
-    visit_code(&context, meter)?;
+    visit_code(&context, allowed_functions, meter)?;
     Ok(Translated {
         id,
         result_is_boolean: rep == Rep::Boolean,
@@ -243,22 +452,36 @@ struct Emit<'b, 'm, 'g> {
     functions: &'m [Function],
     identities: &'m [Option<filament_exact::NodeKey>],
     ids: &'m [FuncId],
+    function_index: usize,
+    resume_dispatch: FuncId,
     current: FuncId,
-    targets: SigRef,
     literal_shim: FuncId,
     check_native_shim: FuncId,
-    integer_arithmetic_shim: FuncId,
-    rational_arithmetic_shim: FuncId,
+    integer_add_shim: FuncId,
+    integer_subtract_shim: FuncId,
+    integer_multiply_shim: FuncId,
+    rational_add_shim: FuncId,
+    rational_subtract_shim: FuncId,
+    rational_multiply_shim: FuncId,
+    rational_divide_shim: FuncId,
     rational_negate_shim: FuncId,
-    decimal_arithmetic_shim: FuncId,
+    decimal_add_shim: FuncId,
+    decimal_subtract_shim: FuncId,
+    decimal_multiply_shim: FuncId,
+    decimal_divide_shim: FuncId,
     decimal_negate_shim: FuncId,
     negate_shim: FuncId,
     divide_shim: FuncId,
     exact_divide_shim: FuncId,
-    order_shim: FuncId,
+    order_less_shim: FuncId,
+    order_less_equal_shim: FuncId,
+    order_greater_shim: FuncId,
+    order_greater_equal_shim: FuncId,
     equality_shim: FuncId,
     not_shim: FuncId,
-    connective_shim: FuncId,
+    and_shim: FuncId,
+    or_shim: FuncId,
+    implies_shim: FuncId,
     materialize_shim: FuncId,
     unbox_shim: FuncId,
     size_shim: FuncId,
@@ -602,11 +825,9 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             )?;
         }
         self.frame(location, FrameOp::FrameEnter, frame, zero, Repr::Handle)?;
-        let own_id = self
-            .module
-            .declare_func_in_func(self.current, self.builder.func);
-        let own = self.builder.ins().func_addr(self.pointer, own_id);
-        let own = wide(&mut self.builder, self.pointer, own);
+        let own =
+            i64::try_from(self.function_index + 1).map_err(|_| fault("jit-resume-function-id"))?;
+        let own = self.builder.ins().iconst(types::I64, own);
         self.builder
             .ins()
             .return_call(callee, &[self.ctx, arguments, zero, own, record]);
@@ -669,13 +890,13 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
         self.builder.ins().return_(&[value]);
         self.builder.switch_to_block(resume);
         let tag = self.load(record, 0)?;
-        let parent = narrow(&mut self.builder, self.pointer, parent);
         let zero = self.zero();
-        self.builder.ins().return_call_indirect(
-            self.targets,
-            parent,
-            &[self.ctx, value, tag, zero, record],
-        );
+        let dispatch = self
+            .module
+            .declare_func_in_func(self.resume_dispatch, self.builder.func);
+        self.builder
+            .ins()
+            .return_call(dispatch, &[self.ctx, value, tag, parent, record]);
         Ok(())
     }
 
@@ -806,33 +1027,25 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             ..
         }) = self.ops.get(id)
         {
-            return self.typed_call(
-                self.integer_arithmetic_shim,
-                *operator,
-                operands,
-                location,
-                sites,
-                a,
-                b,
-            );
+            let shim = match operator {
+                filament_checked::node::Arithmetic::Add => self.integer_add_shim,
+                filament_checked::node::Arithmetic::Subtract => self.integer_subtract_shim,
+                filament_checked::node::Arithmetic::Multiply => self.integer_multiply_shim,
+            };
+            return self.typed_call(shim, (), operands, location, sites, a, b);
         }
         if let Some(Operation {
             kind: ShimOp::Kernel(fsl_plan::KernelOp::Rational { operator, domain }),
             ..
         }) = self.ops.get(id)
         {
-            return self.typed_call(
-                self.rational_arithmetic_shim,
-                crate::shim::RationalOperationData {
-                    operator: *operator,
-                    domain: *domain,
-                },
-                operands,
-                location,
-                sites,
-                a,
-                b,
-            );
+            let shim = match operator {
+                filament_exact::ArithmeticOperator::Add => self.rational_add_shim,
+                filament_exact::ArithmeticOperator::Subtract => self.rational_subtract_shim,
+                filament_exact::ArithmeticOperator::Multiply => self.rational_multiply_shim,
+                filament_exact::ArithmeticOperator::Divide => self.rational_divide_shim,
+            };
+            return self.typed_call(shim, *domain, operands, location, sites, a, b);
         }
         if let Some(Operation {
             kind: ShimOp::Kernel(fsl_plan::KernelOp::RationalNegate(domain)),
@@ -854,18 +1067,13 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             ..
         }) = self.ops.get(id)
         {
-            return self.typed_call(
-                self.decimal_arithmetic_shim,
-                crate::shim::DecimalOperationData {
-                    operator: *operator,
-                    target: *target,
-                },
-                operands,
-                location,
-                sites,
-                a,
-                b,
-            );
+            let shim = match operator {
+                filament_exact::ArithmeticOperator::Add => self.decimal_add_shim,
+                filament_exact::ArithmeticOperator::Subtract => self.decimal_subtract_shim,
+                filament_exact::ArithmeticOperator::Multiply => self.decimal_multiply_shim,
+                filament_exact::ArithmeticOperator::Divide => self.decimal_divide_shim,
+            };
+            return self.typed_call(shim, *target, operands, location, sites, a, b);
         }
         if let Some(Operation {
             kind: ShimOp::Kernel(fsl_plan::KernelOp::DecimalNegate(target)),
@@ -930,12 +1138,15 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             ..
         }) = self.ops.get(id)
         {
+            let shim = match operator {
+                filament_exact::OrderingOperator::Less => self.order_less_shim,
+                filament_exact::OrderingOperator::LessOrEqual => self.order_less_equal_shim,
+                filament_exact::OrderingOperator::Greater => self.order_greater_shim,
+                filament_exact::OrderingOperator::GreaterOrEqual => self.order_greater_equal_shim,
+            };
             return self.typed_call(
-                self.order_shim,
-                crate::shim::OrderOperationData {
-                    operator: *operator,
-                    kind: *kind,
-                },
+                shim,
+                crate::shim::OrderOperationData { kind: *kind },
                 operands,
                 location,
                 sites,
@@ -982,15 +1193,12 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             ..
         }) = self.ops.get(id)
         {
-            return self.typed_call(
-                self.connective_shim,
-                *connective,
-                operands,
-                location,
-                sites,
-                a,
-                b,
-            );
+            let shim = match connective {
+                filament_checked::node::Connective::And => self.and_shim,
+                filament_checked::node::Connective::Or => self.or_shim,
+                filament_checked::node::Connective::Implies => self.implies_shim,
+            };
+            return self.typed_call(shim, (), operands, location, sites, a, b);
         }
         if matches!(
             self.ops.get(id).map(|op| &op.kind),

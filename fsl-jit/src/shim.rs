@@ -45,23 +45,12 @@ pub(crate) struct FrameArgumentData {
     pub(crate) count_occurrence: bool,
 }
 
-pub(crate) struct RationalOperationData<'p> {
-    pub(crate) operator: filament_exact::ArithmeticOperator,
-    pub(crate) domain: &'p filament_exact::RationalDomain,
-}
-
-pub(crate) struct DecimalOperationData<'p> {
-    pub(crate) operator: filament_exact::ArithmeticOperator,
-    pub(crate) target: &'p filament_exact::DecimalType,
-}
-
 pub(crate) struct DivideOperationData {
     pub(crate) operator: filament_checked::node::IntegerDivisionOperator,
     pub(crate) selection: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
 }
 
 pub(crate) struct OrderOperationData {
-    pub(crate) operator: filament_exact::OrderingOperator,
     pub(crate) kind: filament_checked::node::OrderedKind,
 }
 

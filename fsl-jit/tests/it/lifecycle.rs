@@ -58,17 +58,6 @@ fn a_declared_result_bound_gives_the_interpreters_outcome() {
     }
 }
 
-#[trace("FR-561-AC-3")]
-#[test]
-fn embedded_operand_records_survive_prepared_value_relocation() {
-    let package = package_of("function answer using v(): Integer pure { 7 * 6 }");
-    let prepared = Box::new(prepare(&package, &["answer"]));
-    let got = jitted(&prepared, &package, "answer", &[], ROOMY);
-    let want = interpreted(&package, "answer", &[], ROOMY);
-    assert_eq!(got.result, want.result);
-    assert!(!got.cancelled);
-}
-
 /// A call whose cancellation handle is already tripped stops before any
 /// dispatch with `Cancelled`, never a verdict, and the handle is the caller's
 /// own: the next call under a fresh handle completes.

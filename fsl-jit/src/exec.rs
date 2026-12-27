@@ -350,21 +350,57 @@ typed_shim!(
         state.run_check_native(&record.data, a, b)
     }
 );
+typed_shim!(integer_add_shim, (), |state: &mut KernelState<'_, '_>,
+                                   record: &OperandRecord<()>,
+                                   a,
+                                   b| {
+    state.run_integer_add(record.meta.operands, a, b)
+});
 typed_shim!(
-    integer_arithmetic_shim,
-    filament_checked::node::Arithmetic,
-    |state: &mut KernelState<'_, '_>,
-     record: &OperandRecord<filament_checked::node::Arithmetic>,
-     a,
-     b| { state.run_integer_arithmetic(record.data, record.meta.operands, a, b) }
+    integer_subtract_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<()>, a, b| {
+        state.run_integer_subtract(record.meta.operands, a, b)
+    }
 );
 typed_shim!(
-    rational_arithmetic_shim,
-    crate::shim::RationalOperationData<'static>,
+    integer_multiply_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<()>, a, b| {
+        state.run_integer_multiply(record.meta.operands, a, b)
+    }
+);
+typed_shim!(
+    rational_add_shim,
+    &'static filament_exact::RationalDomain,
     |state: &mut KernelState<'_, '_>,
-     record: &OperandRecord<crate::shim::RationalOperationData<'static>>,
+     record: &OperandRecord<&'static filament_exact::RationalDomain>,
      a,
-     b| { state.run_rational_arithmetic(&record.data, a, b) }
+     b| { state.run_rational_add(record.data, a, b) }
+);
+typed_shim!(
+    rational_subtract_shim,
+    &'static filament_exact::RationalDomain,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::RationalDomain>,
+     a,
+     b| { state.run_rational_subtract(record.data, a, b) }
+);
+typed_shim!(
+    rational_multiply_shim,
+    &'static filament_exact::RationalDomain,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::RationalDomain>,
+     a,
+     b| { state.run_rational_multiply(record.data, a, b) }
+);
+typed_shim!(
+    rational_divide_shim,
+    &'static filament_exact::RationalDomain,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::RationalDomain>,
+     a,
+     b| { state.run_rational_divide(record.data, a, b) }
 );
 typed_shim!(
     rational_negate_shim,
@@ -375,12 +411,36 @@ typed_shim!(
      _| { state.run_rational_negate(record.data, a) }
 );
 typed_shim!(
-    decimal_arithmetic_shim,
-    crate::shim::DecimalOperationData<'static>,
+    decimal_add_shim,
+    &'static filament_exact::DecimalType,
     |state: &mut KernelState<'_, '_>,
-     record: &OperandRecord<crate::shim::DecimalOperationData<'static>>,
+     record: &OperandRecord<&'static filament_exact::DecimalType>,
      a,
-     b| { state.run_decimal_arithmetic(&record.data, &record.meta.location, a, b) }
+     b| { state.run_decimal_add(record.data, &record.meta.location, a, b) }
+);
+typed_shim!(
+    decimal_subtract_shim,
+    &'static filament_exact::DecimalType,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::DecimalType>,
+     a,
+     b| { state.run_decimal_subtract(record.data, &record.meta.location, a, b) }
+);
+typed_shim!(
+    decimal_multiply_shim,
+    &'static filament_exact::DecimalType,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::DecimalType>,
+     a,
+     b| { state.run_decimal_multiply(record.data, &record.meta.location, a, b) }
+);
+typed_shim!(
+    decimal_divide_shim,
+    &'static filament_exact::DecimalType,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::DecimalType>,
+     a,
+     b| { state.run_decimal_divide(record.data, &record.meta.location, a, b) }
 );
 typed_shim!(
     decimal_negate_shim,
@@ -413,12 +473,72 @@ typed_shim!(
      b| { state.run_exact_divide(record.data, record.meta.operands, a, b) }
 );
 typed_shim!(
-    order_shim,
+    order_less_shim,
     crate::shim::OrderOperationData,
     |state: &mut KernelState<'_, '_>,
      record: &OperandRecord<crate::shim::OrderOperationData>,
      a,
-     b| { state.run_order(&record.data, record.meta.operands, a, b) }
+     b| {
+        state.run_order(
+            filament_exact::OrderingOperator::Less,
+            filament_exact::ComparisonOperator::Less,
+            record.data.kind,
+            record.meta.operands,
+            a,
+            b,
+        )
+    }
+);
+typed_shim!(
+    order_less_equal_shim,
+    crate::shim::OrderOperationData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::OrderOperationData>,
+     a,
+     b| {
+        state.run_order(
+            filament_exact::OrderingOperator::LessOrEqual,
+            filament_exact::ComparisonOperator::LessOrEqual,
+            record.data.kind,
+            record.meta.operands,
+            a,
+            b,
+        )
+    }
+);
+typed_shim!(
+    order_greater_shim,
+    crate::shim::OrderOperationData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::OrderOperationData>,
+     a,
+     b| {
+        state.run_order(
+            filament_exact::OrderingOperator::Greater,
+            filament_exact::ComparisonOperator::Greater,
+            record.data.kind,
+            record.meta.operands,
+            a,
+            b,
+        )
+    }
+);
+typed_shim!(
+    order_greater_equal_shim,
+    crate::shim::OrderOperationData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::OrderOperationData>,
+     a,
+     b| {
+        state.run_order(
+            filament_exact::OrderingOperator::GreaterOrEqual,
+            filament_exact::ComparisonOperator::GreaterOrEqual,
+            record.data.kind,
+            record.meta.operands,
+            a,
+            b,
+        )
+    }
 );
 typed_shim!(
     equality_shim,
@@ -431,14 +551,17 @@ typed_shim!(
 typed_shim!(not_shim, (), |state: &mut KernelState<'_, '_>, _, a, _| {
     state.run_not(a)
 });
-typed_shim!(
-    connective_shim,
-    filament_checked::node::Connective,
-    |state: &mut KernelState<'_, '_>,
-     record: &OperandRecord<filament_checked::node::Connective>,
-     a,
-     b| { state.run_connective(record.data, a, b) }
-);
+typed_shim!(and_shim, (), |state: &mut KernelState<'_, '_>, _, a, b| {
+    state.run_and(a, b)
+});
+typed_shim!(or_shim, (), |state: &mut KernelState<'_, '_>, _, a, b| {
+    state.run_or(a, b)
+});
+typed_shim!(implies_shim, (), |state: &mut KernelState<'_, '_>,
+                               _,
+                               a,
+                               b| state
+    .run_implies(a, b));
 typed_shim!(materialize_shim, (), |state: &mut KernelState<'_, '_>,
                                    record: &OperandRecord<()>,
                                    a,
@@ -718,18 +841,31 @@ typed_shim!(
 pub(crate) struct Shim {
     literal: FuncId,
     check_native: FuncId,
-    integer_arithmetic: FuncId,
-    rational_arithmetic: FuncId,
+    integer_add: FuncId,
+    integer_subtract: FuncId,
+    integer_multiply: FuncId,
+    rational_add: FuncId,
+    rational_subtract: FuncId,
+    rational_multiply: FuncId,
+    rational_divide: FuncId,
     rational_negate: FuncId,
-    decimal_arithmetic: FuncId,
+    decimal_add: FuncId,
+    decimal_subtract: FuncId,
+    decimal_multiply: FuncId,
+    decimal_divide: FuncId,
     decimal_negate: FuncId,
     negate: FuncId,
     divide: FuncId,
     exact_divide: FuncId,
-    order: FuncId,
+    order_less: FuncId,
+    order_less_equal: FuncId,
+    order_greater: FuncId,
+    order_greater_equal: FuncId,
     equality: FuncId,
     not: FuncId,
-    connective: FuncId,
+    and: FuncId,
+    or: FuncId,
+    implies: FuncId,
     materialize: FuncId,
     unbox: FuncId,
     size: FuncId,
@@ -779,6 +915,84 @@ pub(crate) struct Shim {
 }
 
 impl Shim {
+    pub(crate) fn function_ids(&self) -> Vec<FuncId> {
+        vec![
+            self.literal,
+            self.check_native,
+            self.integer_add,
+            self.integer_subtract,
+            self.integer_multiply,
+            self.rational_add,
+            self.rational_subtract,
+            self.rational_multiply,
+            self.rational_divide,
+            self.rational_negate,
+            self.decimal_add,
+            self.decimal_subtract,
+            self.decimal_multiply,
+            self.decimal_divide,
+            self.decimal_negate,
+            self.negate,
+            self.divide,
+            self.exact_divide,
+            self.order_less,
+            self.order_less_equal,
+            self.order_greater,
+            self.order_greater_equal,
+            self.equality,
+            self.not,
+            self.and,
+            self.or,
+            self.implies,
+            self.materialize,
+            self.unbox,
+            self.size,
+            self.population_objects,
+            self.named_all_instances,
+            self.sequence_bound,
+            self.sequence_start,
+            self.sequence_has_next,
+            self.sequence_advance,
+            self.sequence_push,
+            self.sequence_finish,
+            self.build_start,
+            self.build_value,
+            self.union_is_member,
+            self.union_payload,
+            self.field,
+            self.contains,
+            self.tuple_project,
+            self.build_record,
+            self.build_tuple,
+            self.build_union,
+            self.build_collection,
+            self.index,
+            self.drop_first,
+            self.remove_one,
+            self.flatten,
+            self.convert_collection,
+            self.convert_decimal,
+            self.convert_text,
+            self.convert_scalar,
+            self.reaches,
+            self.coerce,
+            self.iteration_start,
+            self.iteration_next,
+            self.iteration_accumulator,
+            self.iteration_absorb,
+            self.iteration_finish,
+            self.frame_start,
+            self.frame_argument,
+            self.frame_enter,
+            self.frame_address,
+            self.continuation_start,
+            self.continuation_store,
+            self.continuation_load,
+            self.continuation_release,
+            self.frame_leave,
+        ]
+    }
+
     pub(crate) fn literal(&self) -> FuncId {
         self.literal
     }
@@ -787,18 +1001,44 @@ impl Shim {
         self.check_native
     }
 
-    pub(crate) fn integer_arithmetic(&self) -> FuncId {
-        self.integer_arithmetic
+    pub(crate) fn integer_add(&self) -> FuncId {
+        self.integer_add
     }
 
-    pub(crate) fn rational_arithmetic(&self) -> FuncId {
-        self.rational_arithmetic
+    pub(crate) fn integer_subtract(&self) -> FuncId {
+        self.integer_subtract
+    }
+
+    pub(crate) fn integer_multiply(&self) -> FuncId {
+        self.integer_multiply
+    }
+
+    pub(crate) fn rational_add(&self) -> FuncId {
+        self.rational_add
+    }
+    pub(crate) fn rational_subtract(&self) -> FuncId {
+        self.rational_subtract
+    }
+    pub(crate) fn rational_multiply(&self) -> FuncId {
+        self.rational_multiply
+    }
+    pub(crate) fn rational_divide(&self) -> FuncId {
+        self.rational_divide
     }
     pub(crate) fn rational_negate(&self) -> FuncId {
         self.rational_negate
     }
-    pub(crate) fn decimal_arithmetic(&self) -> FuncId {
-        self.decimal_arithmetic
+    pub(crate) fn decimal_add(&self) -> FuncId {
+        self.decimal_add
+    }
+    pub(crate) fn decimal_subtract(&self) -> FuncId {
+        self.decimal_subtract
+    }
+    pub(crate) fn decimal_multiply(&self) -> FuncId {
+        self.decimal_multiply
+    }
+    pub(crate) fn decimal_divide(&self) -> FuncId {
+        self.decimal_divide
     }
     pub(crate) fn decimal_negate(&self) -> FuncId {
         self.decimal_negate
@@ -812,8 +1052,17 @@ impl Shim {
     pub(crate) fn exact_divide(&self) -> FuncId {
         self.exact_divide
     }
-    pub(crate) fn order(&self) -> FuncId {
-        self.order
+    pub(crate) fn order_less(&self) -> FuncId {
+        self.order_less
+    }
+    pub(crate) fn order_less_equal(&self) -> FuncId {
+        self.order_less_equal
+    }
+    pub(crate) fn order_greater(&self) -> FuncId {
+        self.order_greater
+    }
+    pub(crate) fn order_greater_equal(&self) -> FuncId {
+        self.order_greater_equal
     }
     pub(crate) fn equality(&self) -> FuncId {
         self.equality
@@ -821,8 +1070,14 @@ impl Shim {
     pub(crate) fn not(&self) -> FuncId {
         self.not
     }
-    pub(crate) fn connective(&self) -> FuncId {
-        self.connective
+    pub(crate) fn and(&self) -> FuncId {
+        self.and
+    }
+    pub(crate) fn or(&self) -> FuncId {
+        self.or
+    }
+    pub(crate) fn implies(&self) -> FuncId {
+        self.implies
     }
     pub(crate) fn materialize(&self) -> FuncId {
         self.materialize
@@ -1001,27 +1256,55 @@ impl Machine {
         let mut builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
         builder.symbol("fsl_jit_literal", literal_shim as *const u8);
         builder.symbol("fsl_jit_check_native", check_native_shim as *const u8);
+        builder.symbol("fsl_jit_integer_add", integer_add_shim as *const u8);
         builder.symbol(
-            "fsl_jit_integer_arithmetic",
-            integer_arithmetic_shim as *const u8,
+            "fsl_jit_integer_subtract",
+            integer_subtract_shim as *const u8,
         );
         builder.symbol(
-            "fsl_jit_rational_arithmetic",
-            rational_arithmetic_shim as *const u8,
+            "fsl_jit_integer_multiply",
+            integer_multiply_shim as *const u8,
         );
+        builder.symbol("fsl_jit_rational_add", rational_add_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_rational_subtract",
+            rational_subtract_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_rational_multiply",
+            rational_multiply_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_rational_divide", rational_divide_shim as *const u8);
         builder.symbol("fsl_jit_rational_negate", rational_negate_shim as *const u8);
+        builder.symbol("fsl_jit_decimal_add", decimal_add_shim as *const u8);
         builder.symbol(
-            "fsl_jit_decimal_arithmetic",
-            decimal_arithmetic_shim as *const u8,
+            "fsl_jit_decimal_subtract",
+            decimal_subtract_shim as *const u8,
         );
+        builder.symbol(
+            "fsl_jit_decimal_multiply",
+            decimal_multiply_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_decimal_divide", decimal_divide_shim as *const u8);
         builder.symbol("fsl_jit_decimal_negate", decimal_negate_shim as *const u8);
         builder.symbol("fsl_jit_negate", negate_shim as *const u8);
         builder.symbol("fsl_jit_divide", divide_shim as *const u8);
         builder.symbol("fsl_jit_exact_divide", exact_divide_shim as *const u8);
-        builder.symbol("fsl_jit_order", order_shim as *const u8);
+        builder.symbol("fsl_jit_order_less", order_less_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_order_less_equal",
+            order_less_equal_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_order_greater", order_greater_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_order_greater_equal",
+            order_greater_equal_shim as *const u8,
+        );
         builder.symbol("fsl_jit_equality", equality_shim as *const u8);
         builder.symbol("fsl_jit_not", not_shim as *const u8);
-        builder.symbol("fsl_jit_connective", connective_shim as *const u8);
+        builder.symbol("fsl_jit_and", and_shim as *const u8);
+        builder.symbol("fsl_jit_or", or_shim as *const u8);
+        builder.symbol("fsl_jit_implies", implies_shim as *const u8);
         builder.symbol("fsl_jit_materialize", materialize_shim as *const u8);
         builder.symbol("fsl_jit_unbox", unbox_shim as *const u8);
         builder.symbol("fsl_jit_size", size_shim as *const u8);
@@ -1120,16 +1403,43 @@ impl Machine {
         let check_native = module
             .declare_function("fsl_jit_check_native", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
-        let integer_arithmetic = module
+        let integer_add = module
+            .declare_function("fsl_jit_integer_add", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let integer_subtract = module
             .declare_function(
-                "fsl_jit_integer_arithmetic",
+                "fsl_jit_integer_subtract",
                 Linkage::Import,
                 &literal_signature,
             )
             .map_err(|_| MachineError::Unavailable)?;
-        let rational_arithmetic = module
+        let integer_multiply = module
             .declare_function(
-                "fsl_jit_rational_arithmetic",
+                "fsl_jit_integer_multiply",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let rational_add = module
+            .declare_function("fsl_jit_rational_add", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let rational_subtract = module
+            .declare_function(
+                "fsl_jit_rational_subtract",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let rational_multiply = module
+            .declare_function(
+                "fsl_jit_rational_multiply",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let rational_divide = module
+            .declare_function(
+                "fsl_jit_rational_divide",
                 Linkage::Import,
                 &literal_signature,
             )
@@ -1141,9 +1451,26 @@ impl Machine {
                 &literal_signature,
             )
             .map_err(|_| MachineError::Unavailable)?;
-        let decimal_arithmetic = module
+        let decimal_add = module
+            .declare_function("fsl_jit_decimal_add", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let decimal_subtract = module
             .declare_function(
-                "fsl_jit_decimal_arithmetic",
+                "fsl_jit_decimal_subtract",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let decimal_multiply = module
+            .declare_function(
+                "fsl_jit_decimal_multiply",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let decimal_divide = module
+            .declare_function(
+                "fsl_jit_decimal_divide",
                 Linkage::Import,
                 &literal_signature,
             )
@@ -1164,8 +1491,25 @@ impl Machine {
         let exact_divide = module
             .declare_function("fsl_jit_exact_divide", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
-        let order = module
-            .declare_function("fsl_jit_order", Linkage::Import, &literal_signature)
+        let order_less = module
+            .declare_function("fsl_jit_order_less", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let order_less_equal = module
+            .declare_function(
+                "fsl_jit_order_less_equal",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let order_greater = module
+            .declare_function("fsl_jit_order_greater", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let order_greater_equal = module
+            .declare_function(
+                "fsl_jit_order_greater_equal",
+                Linkage::Import,
+                &literal_signature,
+            )
             .map_err(|_| MachineError::Unavailable)?;
         let equality = module
             .declare_function("fsl_jit_equality", Linkage::Import, &literal_signature)
@@ -1173,8 +1517,14 @@ impl Machine {
         let not = module
             .declare_function("fsl_jit_not", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
-        let connective = module
-            .declare_function("fsl_jit_connective", Linkage::Import, &literal_signature)
+        let and = module
+            .declare_function("fsl_jit_and", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let or = module
+            .declare_function("fsl_jit_or", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let implies = module
+            .declare_function("fsl_jit_implies", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
         let materialize = module
             .declare_function("fsl_jit_materialize", Linkage::Import, &literal_signature)
@@ -1409,18 +1759,31 @@ impl Machine {
             Shim {
                 literal,
                 check_native,
-                integer_arithmetic,
-                rational_arithmetic,
+                integer_add,
+                integer_subtract,
+                integer_multiply,
+                rational_add,
+                rational_subtract,
+                rational_multiply,
+                rational_divide,
                 rational_negate,
-                decimal_arithmetic,
+                decimal_add,
+                decimal_subtract,
+                decimal_multiply,
+                decimal_divide,
                 decimal_negate,
                 negate,
                 divide,
                 exact_divide,
-                order,
+                order_less,
+                order_less_equal,
+                order_greater,
+                order_greater_equal,
                 equality,
                 not,
-                connective,
+                and,
+                or,
+                implies,
                 materialize,
                 unbox,
                 size,

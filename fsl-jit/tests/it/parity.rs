@@ -68,9 +68,10 @@ fn parity_smoke_over_the_first_200_generated_units() {
 
 /// The generated program exercises exact integers larger than the machine
 /// register width through nested calls and arithmetic.
+#[trace("FR-295-AC-1")]
 #[test]
-fn the_jit_passes_the_parity_gate_over_300_generated_units() {
-    let report = gate(300);
+fn the_jit_passes_the_parity_gate_over_ten_thousand_generated_units() {
+    let report = gate(10_000);
     assert_eq!(
         report.exit_code(),
         0,
