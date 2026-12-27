@@ -63,7 +63,7 @@ impl OrderFunding for InputPreparation<'_> {
     type Error = InputPreparationFailure;
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn work(&mut self) -> Result<(), Self::Error> {
-        self.poll()
+        Ok(self.poll()?)
     }
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn compare(
@@ -87,7 +87,7 @@ impl OrderFunding for Budgeted<'_> {
     type Error = WireGraphPreparationError;
     #[implements("NFR-011-AC-5")]
     fn work(&mut self) -> Result<(), Self::Error> {
-        self.0.step()
+        Ok(self.0.step()?)
     }
     #[implements("NFR-011-AC-5")]
     fn compare(
