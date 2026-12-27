@@ -309,6 +309,10 @@ fn check_certificate(item: &Value) {
         json!({"type":"inductive","depth":0}),
     );
     assert_eq!(
+        item["record"]["cross_check"],
+        json!({"tool":"z3","verdict":"inconclusive"}),
+    );
+    assert_eq!(
         item["certificate"]["document"]["format"],
         "authored-induction-smt/1",
     );
@@ -374,7 +378,7 @@ fn check_caller_limits(case: &Case, input: &Value, stored: &Value, solver: &Path
 
 #[test]
 #[ignore = "requires the qualification cvc5 in QSL_4480_CVC5"]
-#[trace("FR-1064-AC-12", "FR-621-AC-48")]
+#[trace("FR-1064-AC-12", "FR-621-AC-48", "FR-621-AC-49")]
 fn checked_induction_round_trips_from_source_and_package() {
     let solver = PathBuf::from(std::env::var_os("QSL_4480_CVC5").unwrap());
     let engine = || {
@@ -403,7 +407,21 @@ fn checked_induction_round_trips_from_source_and_package() {
                 let (reader, compute) = execution.into_parts();
                 let result = compute.execute().unwrap();
                 let bytes = reader.encode(&result, LIMITS).unwrap();
-                reader.read(&bytes, LIMITS).unwrap();
+                let replayed = reader.read(&bytes, LIMITS).unwrap();
+                let [record] = replayed.facts().records.as_slice() else {
+                    panic!("the single original proof was retained");
+                };
+                assert_eq!(
+                    record.value().certification(),
+                    Some(fsl_replay::Certification::Certified),
+                );
+                assert_eq!(
+                    record.cross_check(),
+                    Some(&CrossCheck {
+                        tool: "z3".to_owned(),
+                        verdict: CrossCheckVerdict::Inconclusive,
+                    }),
+                );
                 let stored: Value = serde_json::from_slice(&bytes).unwrap();
                 let item = &stored["outcome"]["items"][0];
                 check_certificate(item);
@@ -440,6 +458,13 @@ fn checked_induction_round_trips_from_source_and_package() {
                     certificate["document"]["base"]["query"] = queries[1].clone()
                 });
                 reject(&|certificate| certificate["document"]["step"]["proof"] = "aG9sZQ".into());
+
+                let mut wrong_request = stored.clone();
+                wrong_request["outcome"]["items"][0]["request"]["claim"]["occurrence"]["ordinal"] =
+                    1.into();
+                assert!(reader
+                    .read(&serde_json::to_vec(&wrong_request).unwrap(), LIMITS)
+                    .is_err());
 
                 let mut altered = stored.clone();
                 let proof =

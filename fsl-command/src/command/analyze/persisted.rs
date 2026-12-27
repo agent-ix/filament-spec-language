@@ -15,8 +15,12 @@ use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::{AnalyzeSelection, SettledRun};
 use fsl_eval::context::EvalContext;
 use fsl_replay::planner::{read_analyze_record, ResultEntryRefusal};
-use fsl_replay::{Certification, Operation, OutcomeDocumentRead, TerminalRecord, TerminalValue};
-use fsl_route::ProviderOrigin;
+use fsl_replay::settle::TerminalRecordCrossCheck;
+use fsl_replay::{
+    Certification, CrossCheck, CrossCheckRun, CrossCheckVerdict, Operation, OutcomeDocumentRead,
+    ProofBasis, SmtCrossCheckTool, TerminalRecord, TerminalValue,
+};
+use fsl_route::{BackendDescriptor, ProviderOrigin, ProviderParty};
 use serde::{Deserialize, Serialize};
 use serde_json::{value::RawValue, Value};
 
@@ -841,6 +845,42 @@ struct ReadItem {
     notes: Option<Value>,
 }
 
+/// Retain the comparison only after the persisted primary result has passed
+/// its own request binding and any required certificate check.
+#[implements("FR-621-AC-49", "FR-290-AC-16")]
+fn retain_cross_check(
+    record: TerminalRecord,
+    provider: &BackendDescriptor,
+    wire: &Value,
+) -> Result<TerminalRecord, AnalyzeReadError> {
+    const POINTER: &str = "/items/record/cross_check";
+    let Some((basis, certification)) = record.value().proof_view() else {
+        return Err(AnalyzeReadError::Unsupported(POINTER));
+    };
+    if provider.origin() != ProviderOrigin::Linked
+        || provider.party() != ProviderParty::FirstParty
+        || provider.obligation_forms().is_empty()
+        || !matches!(
+            basis,
+            ProofBasis::BoundedComplete { .. } | ProofBasis::Inductive { .. }
+        )
+    {
+        return Err(AnalyzeReadError::Unsupported(POINTER));
+    }
+    let check = CrossCheck::deserialize(wire)?;
+    let compatible = match certification {
+        Certification::Certified => true,
+        Certification::Uncertified => check.verdict == CrossCheckVerdict::Proved,
+        Certification::Trusted => false,
+    };
+    if SmtCrossCheckTool::from_name(&check.tool).is_none() || !compatible {
+        return Err(AnalyzeReadError::Context(POINTER));
+    }
+    record
+        .with_cross_check(CrossCheckRun::Ran(check))
+        .map_err(|_| AnalyzeReadError::Context(POINTER))
+}
+
 /// Finalize from actual retained engine owners before exposing a command failure.
 /// The caller prepared `storage` before executing the original computation.
 #[implements("FR-621-AC-42")]
@@ -1573,7 +1613,7 @@ impl<'a> AnalyzeReadContext<'a> {
             .enumerate()
         {
             self.check_cancel()?;
-            let read: ReadItem = serde_json::from_value(item.clone())?;
+            let mut read: ReadItem = serde_json::from_value(item.clone())?;
             if expected["request_index"].as_u64() != Some(read.request_index)
                 || read.claim_name.as_ref() != self.selection.claim_names().get(position)
                 || graph.structural_value_bounded(&read.request, ctx.bounds(), ctx.builder())?
@@ -1599,6 +1639,10 @@ impl<'a> AnalyzeReadContext<'a> {
             let kind = expected["kind"]
                 .as_str()
                 .ok_or(AnalyzeReadError::Context("/items/request/kind"))?;
+            let cross_check = read
+                .record
+                .as_object_mut()
+                .and_then(|members| members.remove("cross_check"));
             let entry = read_analyze_record(
                 &read.record,
                 read.request_index,
@@ -1669,6 +1713,10 @@ impl<'a> AnalyzeReadContext<'a> {
                     return Err(AnalyzeReadError::Context("/items/record/result"));
                 }
             }
+            let record = match cross_check {
+                Some(wire) => retain_cross_check(record, provider, &wire)?,
+                None => record,
+            };
             if let TerminalValue::Refuted = record.value() {
                 if kind != "value-validity"
                     || read
@@ -1980,6 +2028,72 @@ struct ExpectedGap {
 struct ExpectedAggregate {
     status: &'static str,
     gaps: Vec<ExpectedGap>,
+}
+
+#[cfg(test)]
+mod cross_check_tests {
+    use super::*;
+    use filament_checked::model::capability::Capability;
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_route::{Candidate, Mode, ObligationForm};
+
+    #[test]
+    #[ix_trace_rs::trace("FR-621-AC-49")]
+    fn persisted_uncertified_comparison_preserves_the_agreeing_primary() {
+        let backend = BackendId::new("linked-smt");
+        let provider = BackendDescriptor::new(
+            Candidate::new(backend.clone()),
+            ProviderOrigin::Linked,
+            ProviderParty::FirstParty,
+            [(Capability::ValueValidity, Mode::Unbounded)],
+            None,
+            None,
+        )
+        .unwrap()
+        .with_obligation_forms([ObligationForm::Quantification]);
+        let index = RequestIndex::new(4);
+        let proved = || {
+            TerminalRecord::proved_by_provider(index, backend.clone(), Certification::Uncertified)
+        };
+        let agreeing = serde_json::json!({"tool": "z3", "verdict": "proved"});
+        let checked = retain_cross_check(proved(), &provider, &agreeing).unwrap();
+        assert_eq!(checked.request_index(), index);
+        assert_eq!(checked.backend(), Some(&backend));
+        assert_eq!(
+            checked.value().proof_view(),
+            Some((
+                &ProofBasis::Inductive { depth: 0 },
+                Certification::Uncertified,
+            )),
+        );
+        assert_eq!(
+            checked.cross_check(),
+            Some(&CrossCheck {
+                tool: "z3".to_owned(),
+                verdict: CrossCheckVerdict::Proved,
+            }),
+        );
+
+        for wire in [
+            serde_json::json!({"tool": "z3", "verdict": "refuted"}),
+            serde_json::json!({"tool": "z3", "verdict": "inconclusive"}),
+            serde_json::json!({"tool": "z3", "verdict": "unsupported"}),
+            serde_json::json!({"tool": "cvc5", "verdict": "proved"}),
+            serde_json::json!({"tool": "z3"}),
+            serde_json::json!({"tool": "z3", "verdict": "proved", "version": "4.16.0"}),
+            Value::Null,
+        ] {
+            assert!(
+                retain_cross_check(proved(), &provider, &wire).is_err(),
+                "{wire}",
+            );
+        }
+        let failed = TerminalRecord::failed(index, backend.clone());
+        assert!(retain_cross_check(failed, &provider, &agreeing).is_err());
+        assert!(
+            retain_cross_check(proved(), &provider.with_obligation_forms([]), &agreeing).is_err(),
+        );
+    }
 }
 
 #[cfg(test)]
