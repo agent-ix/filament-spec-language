@@ -44,11 +44,18 @@ fn induction_fixture_from_source(declaration: &str) -> Fixture {
 }
 
 #[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug)]
+enum NestedRankConditional {
+    Arithmetic,
+    Guard,
+}
+
+#[cfg(feature = "test-support")]
 #[derive(Debug)]
 struct ExactInductionCandidate {
     holding: bool,
     unrelated_coverage_stop: bool,
-    nested_rank: bool,
+    nested_rank: Option<NestedRankConditional>,
     original_bytes: Vec<u8>,
     identities: fsl_package::ReadIdentityRows,
     equality: fsl_package::ReadEqualityRows,
@@ -73,19 +80,58 @@ impl ExternalProvider for ExactInductionCandidate {
                 let selection = request
                     .induction_selection(item.index())
                     .expect("bounded induction");
-                let limits = SmtEncodingLimits::default();
+                let encoding_limits = SmtEncodingLimits::default();
                 assert!(matches!(
-                    selection.encode(&limits, output, &exec),
+                    selection.encode(&encoding_limits, output, &exec),
                     Err(InductionEncodingRefusal::Domain),
                 ));
                 let candidate = fsl_replay::encode_exact_induction_candidate(
                     selection.target(),
-                    &limits,
+                    &encoding_limits,
                     output,
                     &exec,
                 );
-                if self.nested_rank {
+                let evidence =
+                    fsl_package::checked_package_evidence(&Default::default(), &Default::default())
+                        .expect("model-free package evidence");
+                assert_eq!(request.package().bytes(), self.original_bytes.as_slice());
+                let checked = fsl_package::admit_checked_package_with_catalog(
+                    request.package().bytes(),
+                    &evidence,
+                    &Default::default(),
+                    fsl_package::V2ReadLimits::fixture(),
+                    exec.bounds(),
+                    exec.builder(),
+                )
+                .expect("the authored package was independently admitted");
+                let matching = fsl_package::BarePackage::new(&checked)
+                    .with_supply(
+                        fsl_package::BareSupply {
+                            identities: &self.identities,
+                            equality: Some(&self.equality),
+                        },
+                        exec.bounds(),
+                        exec.builder(),
+                    )
+                    .expect("the checker joins the original emitted identity and equality rows");
+                let limits = fsl_replay::CertificateCheckLimits::default();
+                let occurrence = selection.target().claim();
+                if self.nested_rank.is_some() {
                     assert!(matches!(candidate, Err(InductionEncodingRefusal::Expression("order"))));
+                    let empty = || fsl_replay::RefutedQuery {
+                        query: Vec::new(),
+                        proof: Vec::new(),
+                    };
+                    let certificate = fsl_replay::AuthoredInductionSmtCertificate {
+                        base: empty(),
+                        step: empty(),
+                    };
+                    assert!(matches!(
+                        fsl_replay::check_exact_authored_induction_candidate_proof(
+                            &matching, occurrence, &certificate, &limits, &mut exec,
+                        ),
+                        Ok(fsl_replay::SmtProofCheck::Unencodable { part: fsl_replay::QueryPart::Base }),
+                    ));
                     return Ok(selection.inconclusive_answer().expect("unadmitted rank proposes no verdict"));
                 }
                 let candidate = candidate.expect("finite exact induction candidate encodes");
@@ -156,30 +202,7 @@ impl ExternalProvider for ExactInductionCandidate {
                     assert_eq!(finding.check, NativeInductionCheck::RankDescent);
                     assert!(finding.predecessor.is_some() && finding.stop.is_none());
                 }
-                let evidence =
-                    fsl_package::checked_package_evidence(&Default::default(), &Default::default())
-                        .expect("model-free package evidence");
-                assert_eq!(request.package().bytes(), self.original_bytes.as_slice());
-                let checked = fsl_package::admit_checked_package_with_catalog(
-                    request.package().bytes(),
-                    &evidence,
-                    &Default::default(),
-                    fsl_package::V2ReadLimits::fixture(),
-                    exec.bounds(),
-                    exec.builder(),
-                )
-                .expect("the authored package was independently admitted");
                 let missing = fsl_package::BarePackage::new(&checked);
-                let matching = fsl_package::BarePackage::new(&checked)
-                    .with_supply(
-                        fsl_package::BareSupply {
-                            identities: &self.identities,
-                            equality: Some(&self.equality),
-                        },
-                        exec.bounds(),
-                        exec.builder(),
-                    )
-                    .expect("the checker joins the original emitted identity and equality rows");
                 let proof_part = |part| fsl_replay::RefutedQuery {
                     query: candidate.bytes(part).to_vec(),
                     proof: Vec::new(),
@@ -188,8 +211,6 @@ impl ExternalProvider for ExactInductionCandidate {
                     base: proof_part(InductionQueryPart::Base),
                     step: proof_part(InductionQueryPart::Step),
                 };
-                let limits = fsl_replay::CertificateCheckLimits::default();
-                let occurrence = selection.target().claim();
                 assert!(matches!(
                     fsl_replay::check_exact_authored_induction_candidate_proof(
                         &missing, occurrence, &certificate, &limits, &mut exec,
@@ -365,17 +386,22 @@ fn run_exact_candidate_solver(solver: &std::ffi::OsStr, query: &[u8], proof: boo
 #[trace("FR-1064-AC-14", "FSpec-FR-837-AC-5")]
 fn exact_induction_candidate_keeps_production_gate_closed_and_decodes_original_types() {
     for holding in [false, true] {
-        exact_induction_fixture_controls(holding, false, false);
+        exact_induction_fixture_controls(holding, false, None);
     }
-    exact_induction_fixture_controls(false, true, false);
-    exact_induction_fixture_controls(false, false, true);
+    exact_induction_fixture_controls(false, true, None);
+    for nesting in [
+        NestedRankConditional::Arithmetic,
+        NestedRankConditional::Guard,
+    ] {
+        exact_induction_fixture_controls(false, false, Some(nesting));
+    }
 }
 
 #[cfg(feature = "test-support")]
 fn exact_induction_fixture_controls(
     holding: bool,
     unrelated_coverage_stop: bool,
-    nested_rank: bool,
+    nested_rank: Option<NestedRankConditional>,
 ) {
     let descriptor = fsl_route::BackendDescriptor::new(
         Candidate::new(BackendId::new(EXTERNAL)),
@@ -407,12 +433,13 @@ fn exact_induction_fixture_controls(
         if unrelated_coverage_stop && !domain.starts_with("Decimal") {
             continue;
         }
-        let (base, guard, rank) = if nested_rank {
-            (
-                "true".to_owned(),
-                format!("x = {zero}"),
-                format!("1 + (if x = {zero} then 0 else 1)"),
-            )
+        let (base, guard, rank) = if let Some(nesting) = nested_rank {
+            let conditional = format!("1 + (if x = {zero} then 0 else 1)");
+            let rank = match nesting {
+                NestedRankConditional::Arithmetic => conditional,
+                NestedRankConditional::Guard => format!("if {conditional} >= 1 then 0 else 1"),
+            };
+            ("true".to_owned(), format!("x = {zero}"), rank)
         } else if unrelated_coverage_stop {
             (
                 format!("x != {zero}"),

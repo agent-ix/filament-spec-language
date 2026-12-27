@@ -227,8 +227,12 @@ impl<'p, 'a, 'e> Projection<'p, 'a, 'e> {
         while let Some((term, outer)) = work.pop() {
             self.encoder.visit()?;
             match term {
-                Term::If(_, then, otherwise) if outer => {
-                    work.extend([(otherwise.as_ref(), true), (then.as_ref(), true)]);
+                Term::If(guard, then, otherwise) if outer => {
+                    work.extend([
+                        (otherwise.as_ref(), true),
+                        (then.as_ref(), true),
+                        (guard.as_ref(), false),
+                    ]);
                 }
                 Term::If(..) => return Err(Refusal::Expression("order")),
                 other => work.extend(other.operands().map(|part| (part, false))),

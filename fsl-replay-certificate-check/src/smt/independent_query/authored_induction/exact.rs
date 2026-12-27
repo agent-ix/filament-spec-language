@@ -182,17 +182,18 @@ fn rank_expression(
     let mut branches = vec![&rank.value];
     while let Some(branch) = branches.pop() {
         meter.visit()?;
-        if let Term::If(_, yes, no) = branch {
+        let mut operands = if let Term::If(guard, yes, no) = branch {
             branches.extend([no.as_ref(), yes.as_ref()]);
-            continue;
-        }
-        let mut arithmetic: Vec<_> = branch.operands().collect();
-        while let Some(operand) = arithmetic.pop() {
+            vec![guard.as_ref()]
+        } else {
+            branch.operands().collect()
+        };
+        while let Some(operand) = operands.pop() {
             meter.visit()?;
             if matches!(operand, Term::If(..)) {
                 return Err(Failure::Unencodable);
             }
-            arithmetic.extend(operand.operands());
+            operands.extend(operand.operands());
         }
     }
     Ok(rank)
