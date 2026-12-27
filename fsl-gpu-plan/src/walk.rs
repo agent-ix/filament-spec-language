@@ -35,12 +35,17 @@ impl SampledWalkBackend for ParallelWalk<'_> {
         if cancel.poll() {
             return Ok(None);
         }
-        let paths = self.pool.install(|| {
-            chunk
-                .input()
-                .par_iter()
-                .map(|&word| chunk.cpu_word(word))
-                .collect()
+        let input = chunk.input();
+        let mut paths = Vec::new();
+        if paths.try_reserve_exact(input.len()).is_err() || paths.capacity() != input.len() {
+            return Ok(None);
+        }
+        paths.resize(input.len(), 0);
+        self.pool.install(|| {
+            paths
+                .par_iter_mut()
+                .zip(input.par_iter())
+                .for_each(|(path, &word)| *path = chunk.cpu_word(word));
         });
         Ok((!cancel.poll()).then_some(paths))
     }

@@ -467,7 +467,7 @@ fn guided_regression_private_caps_and_cancellation_admit_no_tiles() {
 }
 
 #[test]
-#[trace("FR-1074-AC-1", "FR-1074-AC-2")]
+#[trace("FR-1074-AC-2")]
 fn guided_regression_same_rank_choices_retain_both_native_transitions() {
     let world = guided_world(1);
     let sampler = sampler();

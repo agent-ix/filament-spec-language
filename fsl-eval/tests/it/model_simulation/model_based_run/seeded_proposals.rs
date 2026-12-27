@@ -299,6 +299,17 @@ fn reversed_worker_completion_keeps_boundary_prefix_and_first_shrunk_failure() {
     assert_eq!(trace.trace.steps.len(), 2);
     assert!(native.retained.is_some());
 
+    if !std::thread::available_parallelism().is_ok_and(|width| width.get() >= 2) {
+        let (sampled, stats) = fixture
+            .run(cases, Some(proposal_limits(1)), &route::bounds())
+            .unwrap();
+        assert!(stats.matching_cases > 0);
+        assert_eq!(stats.mismatched_cases, 0);
+        assert_same_record(&sampled, &native);
+        eprintln!("One available CPU: native and single-worker records match; forced reversal requires two workers");
+        return;
+    }
+
     let first = first_sampled as u64;
     let completed = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
     let observe = Arc::clone(&completed);
