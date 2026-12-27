@@ -340,6 +340,137 @@ fn replay_corpus_protocol_keeps_native_bytes_and_fixed_ordinals() {
     );
 }
 
+#[trace("FR-1076-AC-3", "FR-941-AC-1", "FR-941-AC-2", "FR-941-AC-3")]
+#[test]
+#[ignore = "paired end-to-end native corpus timing"]
+fn paired_native_protocol_corpus_replay() {
+    use std::num::NonZeroUsize;
+    use std::time::Instant;
+
+    use crate::analyze_cli_support::Fr290;
+    use filament_exact::Cancel;
+    use fsl_command::command::corpus_replay::{
+        replay_corpus, CorpusLimits, CorpusOutcome, CorpusResult, ProtocolCorpusRevision,
+        ReplayCorpusRevision,
+    };
+    use fsl_command::command::{analyze, prepare_protocol_replay, CommandLimits, RunLimits};
+
+    const PAIRS: usize = 11;
+    const INPUT_CAP: usize = 4 << 20;
+    let intake = RunLimits::default();
+    let setup_started = Instant::now();
+    let cases = prepared_protocol_replay_cases();
+    let files: Vec<_> = (0..12)
+        .map(|index| {
+            let (kind, prefix, _, _) = &cases[index % cases.len()];
+            let revision = format!("{kind}-{index}");
+            let (workspace, path) =
+                prepare_replay_item(&revision, &trace_document(&revision, prefix));
+            (workspace, path, revision)
+        })
+        .collect();
+    eprintln!("protocol fixture setup_us={} profile=filament.protocol.finite-global/v1 native_intake={intake:?} deadline_ms={} available_workers={:?} debug_assertions={}",
+        setup_started.elapsed().as_micros(), CommandLimits::analyze().deadline_ms(),
+        std::thread::available_parallelism(), cfg!(debug_assertions));
+    eprintln!("protocol warm timings include reading every request and selected document/source, native checking/replay, located declines and canonical Analyze bytes; fixture creation and comparisons are outside timing");
+
+    for count in [3, 12] {
+        let files = &files[..count];
+        let serial = || {
+            let start = Instant::now();
+            let output = files
+                .iter()
+                .map(|(_, path, _)| {
+                    let run = analyze(path, &mut Fr290, &Cancel::new()).unwrap();
+                    (run.exit_code, run.value.to_bytes().unwrap())
+                })
+                .collect::<Vec<_>>();
+            (output, start.elapsed().as_micros())
+        };
+        let (expected, first_us) = serial();
+        let assert_equal = |rows: &[CorpusResult], native: &[(u8, Vec<u8>)]| {
+            assert_eq!(rows.len(), native.len());
+            for (index, (row, (exit_code, bytes))) in rows.iter().zip(native).enumerate() {
+                assert_eq!(row.ordinal, index as u64);
+                assert_eq!(row.revision, files[index].2);
+                let CorpusOutcome::PublishedProtocol(publication) = &row.outcome else {
+                    panic!("complete native protocol publication at row {index}: {row:?}");
+                };
+                assert_eq!(publication.exit_code, *exit_code);
+                assert_eq!(publication.document, *bytes);
+                assert!(publication.diagnostic.is_none());
+            }
+        };
+        let output_bytes = expected.iter().map(|(_, bytes)| bytes.len()).sum::<usize>();
+        eprintln!("protocol rows={count} supplied_steps={} length_distribution=1..3_uniform document_bytes={output_bytes} first_serial_us={first_us}", 2 * count);
+
+        for width in [1, 2, 4] {
+            let allowance = NonZeroUsize::new(64 << 10).unwrap();
+            let limits = CorpusLimits {
+                rows: count,
+                input_bytes: INPUT_CAP,
+                result_bytes: count * allowance.get(),
+                row_result_bytes: allowance,
+                wave_rows: NonZeroUsize::new(4).unwrap(),
+                workers: NonZeroUsize::new(width).unwrap(),
+            };
+            let batch = || {
+                let start = Instant::now();
+                let cancel = Cancel::new();
+                let mut input_bytes = 0usize;
+                let rows = files
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(index, (_, path, revision))| {
+                        let request =
+                            prepare_protocol_replay(path, intake, INPUT_CAP - input_bytes, &cancel)
+                                .unwrap();
+                        input_bytes += request.input_bytes();
+                        ReplayCorpusRevision::Protocol(ProtocolCorpusRevision {
+                            ordinal: index as u64,
+                            revision: revision.clone(),
+                            after: None,
+                            request,
+                        })
+                    })
+                    .collect();
+                let capture_us = start.elapsed().as_micros();
+                let output = replay_corpus(rows, &limits, &cancel, || Fr290).unwrap();
+                (output, start.elapsed().as_micros(), capture_us, input_bytes)
+            };
+            let (primed, first_batch_us, first_capture_us, input_bytes) = batch();
+            assert_equal(&primed, &expected);
+            let mut samples = Vec::new();
+            for pair in 0..PAIRS {
+                let ((native, serial_us), (rows, batch_us, capture_us, admitted)) = if pair % 2 == 0
+                {
+                    (serial(), batch())
+                } else {
+                    let batch = batch();
+                    (serial(), batch)
+                };
+                assert_eq!(admitted, input_bytes);
+                assert_eq!(native, expected);
+                assert_equal(&rows, &native);
+                samples.push((serial_us, batch_us, capture_us));
+            }
+            let median = |column: fn(&(u128, u128, u128)) -> u128| {
+                let mut sorted: Vec<_> = samples.iter().map(column).collect();
+                sorted.sort_unstable();
+                sorted[PAIRS / 2]
+            };
+            eprintln!("protocol rows={count} width={width} wave_rows={} input_bytes={input_bytes} input_cap={INPUT_CAP} row_output_cap={} first_batch_us={first_batch_us} first_capture_us={first_capture_us} serial_median_us={} batch_median_us={} capture_median_us={} dispatch_and_output_median_us={} (serial,batch,capture)_us={samples:?}",
+                limits.wave_rows, limits.row_result_bytes, median(|row| row.0), median(|row| row.1), median(|row| row.2), median(|row| row.1 - row.2));
+        }
+    }
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        if let Some(peak) = status.lines().find(|line| line.starts_with("VmHWM:")) {
+            eprintln!("protocol whole benchmark process {peak}");
+        }
+    }
+}
+
 #[trace("FR-1076-AC-3", "FR-941-AC-1")]
 #[test]
 fn replay_corpus_protocol_keeps_one_rows_deadline_local() {
