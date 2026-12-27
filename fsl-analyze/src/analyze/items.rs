@@ -8,7 +8,7 @@ use filament_checked::model::capability::{Capability, DeclarationFamily};
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::terminal::{TerminalKeys, TerminalMismatch};
-use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem, DEFAULT_MAX_CLOCKS};
@@ -3058,6 +3058,7 @@ pub(crate) fn native_construction(stop: fsl_eval::simulation::ExpansionFailure) 
 /// refusal without projecting or copying its certificate rejection locus.
 #[implements("FSpec-FR-331-AC-87")]
 #[implements("FR-255-AC-1", "FR-1051-AC-43")]
+#[implements("FR-940-AC-22")]
 pub(crate) fn model_settlement_refusal(
     error: fsl_replay::ModelCheckSettlementError,
 ) -> Result<Refusal, AnalyzeRefusal> {
@@ -3070,6 +3071,21 @@ pub(crate) fn model_settlement_refusal(
         }
         fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) => match *original {
             fsl_replay::ReplayRefusal::Provision(original) => match *original {
+                fsl_package::ImportViewRefusal::RootEmission { refusal }
+                    if matches!(
+                        refusal.code(),
+                        fsl_foundation::Code::RuntimeInvariant | fsl_foundation::Code::OutputFailure
+                    ) =>
+                {
+                    let fault = InternalFault::new("analyze", "package-emission");
+                    Ok(Refusal::failed_with_detail(
+                        fault.catalog_code(),
+                        serde_json::Map::from_iter([
+                            ("stage".to_owned(), fault.stage().into()),
+                            ("invariant".to_owned(), fault.invariant().into()),
+                        ]),
+                    ))
+                }
                 fsl_package::ImportViewRefusal::RootEmission { refusal }
                 | fsl_package::ImportViewRefusal::Emission {
                     refusal: Some(refusal),

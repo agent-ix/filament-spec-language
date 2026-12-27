@@ -5837,6 +5837,7 @@ fn emit_checked_for_analysis_impl(
     cancel: &Cancel,
     limits: EmitLimits,
     source_owner: Option<&mut UseEmissionBudget>,
+    fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
 ) -> fsl_package_base::AnalysisEmission {
     if let Err(refusal) = require_protocol_results_for_refusals(package) {
         return fsl_package_base::AnalysisEmission::Refused(refusal);
@@ -5846,7 +5847,7 @@ fn emit_checked_for_analysis_impl(
     let result = emit_package_nodes(
         package,
         |location| graph.region(location),
-        |_| None,
+        fault,
         cancel,
         &ir_decodes,
         selections,
@@ -14742,6 +14743,8 @@ mod provision;
 mod source_writer;
 #[cfg(feature = "std")]
 pub use provision::provide_package;
+#[cfg(all(feature = "std", feature = "test-support"))]
+pub use provision::provide_package_with_fault_for_test;
 pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
 mod request;
