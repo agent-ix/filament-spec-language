@@ -1009,9 +1009,18 @@ impl<'p, 'b> Scope<'p, 'b> {
     }
 
     fn authored_preconditions(&mut self, anchor: &CheckedNodeId) -> Result<(), Refusal> {
+        let bare = crate::BarePackage::new(self.package);
+        let binding = bare
+            .operation_anchor_ref(anchor, self.bounds, self.storage)
+            .map_err(Refusal::Stopped)?
+            .ok_or(Refusal::Binding)?;
         for row in self.package.requirement_items() {
             self.poll()?;
-            let Some(CheckedTerm::Application { operation, .. }) = self.package.term(&row.claim)
+            if row.occurrence.role != CheckedOccurrenceRole::Claim {
+                continue;
+            }
+            let Some(clause @ CheckedTerm::Application { operation, .. }) =
+                self.package.term(&row.claim)
             else {
                 continue;
             };
@@ -1021,9 +1030,11 @@ impl<'p, 'b> Scope<'p, 'b> {
             ) {
                 continue;
             }
-            let clause = self.package.term(&row.claim).ok_or(Refusal::Form)?;
             let (_, declared_anchor) = clause_entry(clause)?;
-            if declared_anchor == anchor && row.occurrence.role == CheckedOccurrenceRole::Claim {
+            let declared = bare
+                .operation_anchor_ref(declared_anchor, self.bounds, self.storage)
+                .map_err(Refusal::Stopped)?;
+            if declared == Some(binding) {
                 self.fund_row(&row.claim, 0)?;
                 reserve(&mut self.premises, 1, &mut self.held)?;
                 self.premises.push(json!({"kind": "authored-precondition", "locus": {"node": row.claim, "occurrence": row.occurrence}}));

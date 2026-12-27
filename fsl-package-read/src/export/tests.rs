@@ -762,6 +762,14 @@ fn admitted_clause_parameters_require_the_same_operation_and_unique_declarations
             panic!("the source retains its original preservation member");
         };
         let source_scope = source.job().member_scope(1, &bounds, &storage).unwrap();
+        assert_eq!(
+            source_scope.as_slice().len(),
+            if precondition == same_precondition {
+                2
+            } else {
+                1
+            }
+        );
         let mut range = source_scope.as_slice()[0].clone();
         let arguments = source_operation_arguments(
             &source_checked,
@@ -854,7 +862,7 @@ fn explicit_point_member_retains_the_original_argument_without_a_point_free_anch
     let (bounds, storage) = limits();
     let document = bounded_operation_document();
     let source = format!(
-        "post Updated using v on M::ConfigVersion::attemptUpdate {{ true }}\n\
+        "{VERSIONED_SCOPE}post Updated using v on M::ConfigVersion::attemptUpdate {{ true }}\n\
          abstraction A using v {{\n{UPDATE_SCOPE_BINDING}}}\n"
     );
     let point = ExecutionPoint::Post {
@@ -888,16 +896,20 @@ fn explicit_point_member_retains_the_original_argument_without_a_point_free_anch
         panic!("only the original explicit-point anchor can be emitted: {anchors:?}");
     };
     assert_eq!(*observed_point, &point);
-    let item = clause_item(&package, "Updated");
-    let proof = super::PreparedProof::select_from_source(
-        &checked,
-        &emission,
-        &item,
-        CapabilityKind::OperationContract,
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    let updated = clause_item(&package, "Updated");
+    let versioned = clause_item(&package, "Versioned");
+    let select = |item| {
+        super::PreparedProof::select_from_source(
+            &checked,
+            &emission,
+            item,
+            CapabilityKind::OperationContract,
+            &bounds,
+            &storage,
+        )
+        .unwrap()
+    };
+    let proof = select(&updated);
     let job = proof.job();
     let Some(super::ProofMember::Call(member)) = job.member(0) else {
         panic!("the explicit-point postcondition must select its original operation member");
@@ -930,6 +942,102 @@ fn explicit_point_member_retains_the_original_argument_without_a_point_free_anch
         )
         .unwrap();
     assert_eq!(scope.scope(), rows);
+
+    let invariant = select(&versioned);
+    let job = invariant.job();
+    let Some(super::ProofMember::Call(member)) = job.member(1) else {
+        panic!("the invariant retains the checked operation for preservation");
+    };
+    assert_eq!(member.anchor(), *original_anchor);
+    assert_eq!(
+        job.member_scope(1, &bounds, &storage).unwrap().as_slice(),
+        rows
+    );
+}
+
+#[test]
+#[trace("FR-105-AC-12", "FR-307-AC-7", "FSpec-FR-331-AC-95")]
+fn invariant_refuses_ambiguous_point_anchors_for_its_operation() {
+    use filament_contract_model::{
+        AnchorName, CapabilityKind, CheckedOccurrenceRole, CheckedTerm, ExecutionPoint,
+        StateClauseKind,
+    };
+    use fsl_semantics::value::AcceptedPoint;
+    use serde_json::json;
+
+    let (bounds, storage) = limits();
+    let document = bounded_operation_document();
+    let source = format!(
+        "{VERSIONED_SCOPE}pre Allowed using v on M::ConfigVersion::attemptUpdate {{ true }}\n\
+         post Updated using v on M::ConfigVersion::attemptUpdate {{ true }}\n\
+         abstraction A using v {{\n{UPDATE_SCOPE_BINDING}}}\n"
+    );
+    let operation = AnchorName::new("attemptUpdate").unwrap();
+    let pre = ExecutionPoint::Pre {
+        operation: operation.clone().into(),
+    };
+    let post = ExecutionPoint::Post {
+        operation: operation.into(),
+    };
+    let package = package_with_points(
+        &source,
+        &document,
+        BTreeMap::from([
+            ("Allowed".to_owned(), AcceptedPoint::new(pre.clone())),
+            ("Updated".to_owned(), AcceptedPoint::new(post.clone())),
+        ]),
+    );
+    let (emission, checked) = emit_operation_scope(&package, &document);
+    let mut points = checked.resolved_graph().nodes.iter().filter_map(|node| {
+        let CheckedTerm::OperationAnchorBody(body) = &node.body else {
+            return None;
+        };
+        Some(body.execution_point.as_ref())
+    });
+    assert!(matches!(
+        (points.next(), points.next(), points.next()),
+        (Some(Some(first)), Some(Some(second)), None)
+            if (first == &pre && second == &post) || (first == &post && second == &pre)
+    ));
+    let updated = clause_item(&package, "Updated");
+    let selected = super::PreparedProof::select_from_source(
+        &checked,
+        &emission,
+        &updated,
+        CapabilityKind::OperationContract,
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let projected = selected.job().member_scope(0, &bounds, &storage).unwrap();
+    let [_, premise] = projected.as_slice() else {
+        panic!("the postcondition retains the range and its authored precondition");
+    };
+    let entry = checked
+        .requirement_items()
+        .iter()
+        .find(|row| {
+            row.occurrence.role == CheckedOccurrenceRole::Claim
+                && matches!(checked.term(&row.claim), Some(CheckedTerm::Application { operation, .. })
+                    if matches!(operation.state_clause_kind(), Ok(Some(StateClauseKind::Precondition))))
+        })
+        .unwrap();
+    assert_eq!(
+        premise,
+        &json!({"kind": "authored-precondition", "locus": {"node": entry.claim, "occurrence": entry.occurrence}})
+    );
+    let invariant = clause_item(&package, "Versioned");
+    assert!(matches!(
+        super::PreparedProof::select_from_source(
+            &checked,
+            &emission,
+            &invariant,
+            CapabilityKind::OperationContract,
+            &bounds,
+            &storage,
+        ),
+        Err(super::ProofSelectionRefusal::Binding)
+    ));
 }
 
 #[test]

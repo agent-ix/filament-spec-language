@@ -1266,21 +1266,31 @@ fn operation_anchor<'p>(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<&'p CheckedNodeId, ProofSelectionRefusal> {
-    let mut anchor = None;
+    let bare = crate::BarePackage::new(package);
+    let mut point_free = None;
+    let mut pointed = None;
+    let mut multiple_points = false;
     for node in &package.resolved_graph().nodes {
         bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
-        if !matches!(&node.body, CheckedTerm::OperationAnchorBody(body) if body.execution_point.is_none())
-        {
+        let CheckedTerm::OperationAnchorBody(body) = &node.body else {
             continue;
-        }
-        let observed = crate::BarePackage::new(package)
+        };
+        let observed = bare
             .operation_anchor_ref(&node.node_id, bounds, storage)
             .map_err(ProofSelectionRefusal::Stopped)?;
-        if observed == Some((declaring, operation)) && anchor.replace(&node.node_id).is_some() {
+        if observed != Some((declaring, operation)) {
+            continue;
+        }
+        if body.execution_point.is_some() {
+            multiple_points |= pointed.replace(&node.node_id).is_some();
+        } else if point_free.replace(&node.node_id).is_some() {
             return Err(ProofSelectionRefusal::Binding);
         }
     }
-    anchor.ok_or(ProofSelectionRefusal::Binding)
+    match (point_free, pointed, multiple_points) {
+        (Some(anchor), _, _) | (None, Some(anchor), false) => Ok(anchor),
+        _ => Err(ProofSelectionRefusal::Binding),
+    }
 }
 
 fn operation_binding<'p>(
