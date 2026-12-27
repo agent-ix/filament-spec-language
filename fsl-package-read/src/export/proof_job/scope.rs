@@ -157,7 +157,9 @@ fn constraint_entry(constraint: &SelectedConstraint<'_>) -> Value {
     })
 }
 
-fn clause_entry(term: &CheckedTerm) -> Result<(&[CheckedTerm], &CheckedNodeId), Refusal> {
+pub(super) fn clause_entry(
+    term: &CheckedTerm,
+) -> Result<(&[CheckedTerm], &CheckedNodeId), Refusal> {
     let CheckedTerm::Application { arguments, .. } = term else {
         return Err(Refusal::Form);
     };

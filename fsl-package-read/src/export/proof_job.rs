@@ -292,6 +292,28 @@ impl<'a> ProofJob<'a> {
         }
     }
 
+    /// Borrow the checked parameter terms of an input-only value or definedness member.
+    pub fn input_parameters(&self) -> Result<&'a [CheckedTerm], ProofSelectionRefusal> {
+        match self.target() {
+            Target::Value { declaration, .. } => {
+                let function = self
+                    .package()
+                    .term(declaration)
+                    .ok_or(ProofSelectionRefusal::Form)?;
+                let (parameters, _) = crate::reader_protocol_projection::function_parts(function)
+                    .ok_or(ProofSelectionRefusal::Form)?;
+                Ok(parameters)
+            }
+            Target::Definedness(clause) => {
+                scope::clause_entry(clause).map(|(parameters, _)| parameters)
+            }
+            Target::Invariant { .. } => Ok(&[]),
+            Target::Post { .. } | Target::Frame(_) | Target::Model(_) => {
+                Err(ProofSelectionRefusal::Form)
+            }
+        }
+    }
+
     /// Read a scalar domain from this proof's admitted package.
     pub fn scalar_domain(
         &self,
