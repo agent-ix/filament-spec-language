@@ -17,7 +17,7 @@ use crate::check::profile::protocol_profile;
 use crate::check::refusal::{AliasKind, ProtocolAnchorCause, SemanticCheckRefusal};
 use crate::check::Scope;
 use crate::value::layer::HeaderLayer;
-use filament_checked::model::temporal::TemporalProfile;
+use filament_contract_model::admits_timed_profile;
 use fsl_foundation::selection::AuthoredProfileSelection;
 use ix_trace_rs::implements;
 
@@ -320,11 +320,6 @@ fn validate_profile_use(
 
 fn admits_protocol_profile(identity: &str) -> bool {
     protocol_profile(identity).is_some()
-}
-
-fn admits_timed_profile(identity: &str) -> bool {
-    crate::check::temporal_profile_from_identity(identity)
-        .is_some_and(|profile| profile != TemporalProfile::InfiniteTrace)
 }
 
 fn admits_state_layer(identity: &str) -> bool {
