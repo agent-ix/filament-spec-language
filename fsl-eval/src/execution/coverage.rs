@@ -380,6 +380,7 @@ fn first_unlisted_type(
         }
         match &value_type {
             ValueType::Collection(collection) => pending.push(collection.element()),
+            ValueType::Option(payload) => pending.push(payload),
             ValueType::Composite(key) => {
                 if !visited.insert(key.clone()) {
                     continue;
@@ -533,6 +534,11 @@ fn form_name(
     storage: &StorageBudget,
 ) -> Result<Option<String>, Stop> {
     let name = match node.kind() {
+        NodeKind::Local(0)
+            if matches!(&node.location().origin, ExpressionOwner::StateClause { .. }) =>
+        {
+            "self"
+        }
         NodeKind::Local(_) => "name",
         NodeKind::Literal(_) => "literal",
         NodeKind::Let { .. } => "let",
@@ -688,6 +694,8 @@ fn operation_of(
         }
         NodeKind::RationalNegate(..) | NodeKind::DecimalNegate(..) => CoverageOperator::Negate,
         NodeKind::ConvertDecimal(..) => CoverageOperator::Other("convert-decimal".to_owned()),
+        NodeKind::Value(_) => CoverageOperator::Other("value".to_owned()),
+        NodeKind::OptionSome(_) => CoverageOperator::Other("optionsome".to_owned()),
         NodeKind::Field { .. } if record_field => {
             CoverageOperator::Other("record-field-read".to_owned())
         }

@@ -9,11 +9,15 @@ use filament_checked::node::{NodeKind, Visit};
 use filament_eval::ExecutionBackendChoice;
 use filament_eval::{FamilyOutcome, FamilyResult, UnsupportedCause, UntranslatableConstruct};
 use filament_exact::{
-    Cancel, FieldValue, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment, Presence,
-    SemanticStop, Stop, UniverseId, Value,
+    Cancel, EffectiveId, FieldValue, Integer, NodeKey, ObjectId, ObjectReference, Outcome,
+    PathSegment, Presence, SemanticStop, Stop, UniverseId, Value,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::object_closure::ObjectClosure;
+use filament_semantic_value::relationship_extent::{
+    NavigationRelationship, PopulationEntry, PopulationEnumerator, RelationshipEnd as ExtentEnd,
+    RelationshipExtent, RelationshipInstance,
+};
 use fsl_eval::execution::{
     EntrySelection, ExecutionBackend, Interpreter, PrepareLimits, PreparedEntries,
 };
@@ -28,14 +32,16 @@ use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
-    OperationMemberRecord, OperationParameterRecord, PopulationRecord,
-    RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
-    ScalarValueDomain, ValueTypeRef,
+    OperationMemberRecord, OperationParameterRecord, PopulationRecord, RelationshipDirection,
+    RelationshipEnd, RelationshipRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::model::observation::{AdmittedObservations, DocumentRef, Observation, SelfKind};
+use fsl_semantics::model::observation::{
+    AdmittedObservations, DocumentRef, Observation, PopulationEnumerationFailure,
+    RelationshipExtents, SelfKind,
+};
 use ix_trace_rs::trace;
 use std::sync::Arc;
 
@@ -45,6 +51,18 @@ fn key(node: &str) -> DeclarationKey {
 
 fn housing() -> DeclarationKey {
     key("relationship/Pump-housing-Tank")
+}
+
+struct ExtentRows(std::vec::IntoIter<PopulationEntry<DeclarationKey>>);
+
+impl PopulationEnumerator<DeclarationKey> for ExtentRows {
+    type Error = PopulationEnumerationFailure;
+
+    fn next_row(
+        &mut self,
+    ) -> Result<Option<PopulationEntry<DeclarationKey>>, PopulationEnumerationFailure> {
+        Ok(self.0.next())
+    }
 }
 
 fn one() -> Multiplicity {
@@ -180,6 +198,139 @@ fn orders_package_with_population_bound(
             .expect("the orders model checks"),
     );
     (package, unit.into_bytes())
+}
+
+fn navigation_observations(package: &CheckedPackage) -> AdmittedObservations {
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    let graph = package.checker_record();
+    let clause = graph
+        .checked()
+        .state_clause("TankLevel")
+        .expect("the navigation clause is checked");
+    let types = graph.scope().types();
+    let object_type = |name: &str| {
+        types
+            .object_types()
+            .find(|declared| declared.name() == format!("M::{name}"))
+            .unwrap_or_else(|| panic!("M::{name} is declared"))
+            .key()
+    };
+    let pump_type = object_type("Pump").clone();
+    let tank_type = object_type("Tank").clone();
+    let (pump, tank) = crate::common::with_ctx(&bounds, None, |ctx| {
+        let root = NodeKey::construct(
+            "test".to_owned(),
+            vec![PathSegment::Text("navigation".to_owned())],
+            9,
+            ctx.bounds(),
+            ctx.builder(),
+        )?;
+        let universe = UniverseId::construct(root, ctx.bounds(), ctx.builder())?;
+        let reference = |object_type: &EffectiveId, name: &str| {
+            ObjectReference::construct(
+                universe.clone(),
+                object_type.clone(),
+                ObjectId::construct(name.to_owned(), ctx.bounds(), ctx.builder())?,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+        };
+        Ok::<_, filament_exact::Stop>((
+            reference(&pump_type, "pump")?,
+            reference(&tank_type, "tank")?,
+        ))
+    })
+    .expect("navigation references are admitted");
+    let navigation = vec![NavigationRelationship {
+        key: housing(),
+        source: ExtentEnd {
+            object_type: pump_type.clone(),
+            unique: true,
+            ordered: false,
+            multi_valued: false,
+        },
+        target: ExtentEnd {
+            object_type: tank_type.clone(),
+            unique: true,
+            ordered: false,
+            multi_valued: false,
+        },
+    }];
+    let rows = vec![PopulationEntry::try_new(
+        key("pumps"),
+        [pump_type, tank_type],
+        true,
+        &bounds,
+        crate::common::fixture_storage(),
+    )
+    .expect("the population row is admitted")];
+    let extents = RelationshipExtents::admit(
+        types,
+        navigation,
+        [RelationshipExtent {
+            relationship: housing(),
+            complete: true,
+            instances: vec![RelationshipInstance {
+                source: pump.clone(),
+                target: tank.clone(),
+                positions: Default::default(),
+            }],
+        }],
+        &mut ExtentRows(rows.into_iter()),
+        1,
+        &bounds,
+        crate::common::fixture_storage(),
+    )
+    .expect("relationship extents are admitted");
+    let closure = ObjectClosure::new(
+        types,
+        [
+            (pump.clone(), vec![]),
+            (
+                tank.clone(),
+                vec![(
+                    "level",
+                    FieldValue::Present(Value::Integer(Integer::from(10_i64))),
+                )],
+            ),
+        ],
+        &[],
+        &bounds,
+        crate::common::fixture_storage(),
+    )
+    .expect("the navigation objects are admitted");
+    let clause_identity = fsl_foundation::node_wire::node_key_from_view(
+        clause.identity().view(),
+        &bounds,
+        crate::common::fixture_storage(),
+    )
+    .expect("the clause identity is admitted");
+    AdmittedObservations {
+        usage: Default::default(),
+        clause: clause_identity,
+        current: Some(Observation {
+            identity: DocumentRef {
+                authority: "test".to_owned(),
+                identity: "navigation".to_owned(),
+            },
+            environment: ObjectEnvironment::new(closure).with_extents(extents),
+            populations: Default::default(),
+            out_of_range: Vec::new(),
+        }),
+        pre: None,
+        post: None,
+        self_object: pump,
+        self_population: None,
+        invocation: None,
+        self_kind: SelfKind::Object,
+        receiver_pre: None,
+        receiver_post: None,
+        parameters: Vec::new(),
+        value_origins: Default::default(),
+        result: None,
+        created: Vec::new(),
+        deleted: Vec::new(),
+    }
 }
 
 fn reach_package() -> (CheckedPackage, Vec<u8>) {
@@ -775,12 +926,12 @@ fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
     .expect("the JIT preserves the authored bound refusal");
     match (&expected.evaluation.outcome, &actual.outcome) {
         (
-            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
-                SemanticStop::Refused(expected),
-            ))),
-            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
-                SemanticStop::Refused(actual),
-            ))),
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                expected,
+            )))),
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                actual,
+            )))),
         ) => {
             assert_eq!(actual, expected);
         }
@@ -866,10 +1017,13 @@ fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
             binding_bounds.cancel(),
         )
     });
-    assert!(matches!(
-        actual,
-        Err(filament_eval::CallFailure::Storage { parameter: 1, .. })
-    ), "JIT binding failure: {actual:?}");
+    assert!(
+        matches!(
+            actual,
+            Err(filament_eval::CallFailure::Storage { parameter: 1, .. })
+        ),
+        "JIT binding failure: {actual:?}"
+    );
 }
 
 #[trace("FR-560-AC-1", "FR-560-AC-5", "TC-1381")]
@@ -1159,10 +1313,12 @@ fn population_only_query_is_listed_unsupported_during_prepare() {
     );
 }
 
-#[trace("TC-1381")]
+#[trace("TC-1381", "FR-560-AC-5")]
 #[test]
-fn a_selected_state_clause_is_listed_unsupported_with_its_first_outside_construct() {
-    let package = orders_package();
+fn a_selected_state_clause_with_navigation_and_attribute_reads_matches_the_interpreter() {
+    let package =
+        orders_package_with_population_bound("self.home.level < 50", &["Pump", "Tank"], 2).0;
+    let observations = navigation_observations(&package);
     let selection = EntrySelection::clause(crate::common::name("TankLevel"));
     let prepared = Jit
         .prepare(
@@ -1172,17 +1328,48 @@ fn a_selected_state_clause_is_listed_unsupported_with_its_first_outside_construc
             &Cancel::new(),
         )
         .unwrap_or_else(|failure| panic!("the JIT prepares: {failure:?}"));
-    assert_eq!(prepared.unsupported().len(), 1);
-    let (listed, entry) = &prepared.unsupported()[0];
-    assert_eq!(*listed, selection);
-    let UnsupportedCause::Untranslatable { construct, .. } = &entry.cause else {
-        panic!("expected Untranslatable, got {:?}", entry.cause);
-    };
     assert!(
-        matches!(
-            construct,
-            UntranslatableConstruct::ExpressionForm(form) if form == "deref"
-        ),
-        "{construct:?}"
+        prepared.unsupported().is_empty(),
+        "{:?}",
+        prepared.unsupported()
+    );
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        package.evaluate_clause(&crate::common::name("TankLevel"), &observations, ctx)
+    })
+    .expect("the interpreter evaluates the navigation clause");
+    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        prepared.evaluate(
+            &crate::common::name("TankLevel"),
+            &observations,
+            &fsl_eval::execution::CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
+            ctx,
+            bounds.cancel(),
+        )
+    })
+    .expect("the JIT evaluates the navigation clause");
+    assert!(matches!(
+        (&actual.outcome, &expected.evaluation.outcome),
+        (
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))),
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+        )
+    ));
+    assert_eq!(actual.location, expected.evaluation.location);
+    assert_eq!(actual.losses, expected.evaluation.losses);
+}
+
+#[trace("TC-1381", "FR-560-AC-5")]
+#[test]
+fn option_boolean_and_bounded_integer_reads_match_the_interpreter() {
+    compare_population_clause(
+        "let option = Some(true) in present(option) and value(option) = true",
+        true,
+    );
+    compare_population_clause(
+        "let option = Some(2) in present(option) and value(option) = 2",
+        true,
     );
 }

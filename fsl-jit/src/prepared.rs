@@ -5,8 +5,6 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use filament_checked::node::NodeKind;
-use filament_checked::CheckedNode;
 use filament_eval::{
     CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
     FamilyResult, FrameRecord, StopRecord, UnsupportedCause, UnsupportedEntry,
@@ -260,18 +258,11 @@ impl Jit {
                 let Some(clause) = graph.checked().state_clause(&name_string) else {
                     continue;
                 };
-                let carries_reaches_self = contains_reaches(clause.body().root());
                 let params = clause
                     .parameters()
                     .iter()
                     .enumerate()
-                    .map(|(position, (_, ty))| {
-                        if position == 0 && !carries_reaches_self {
-                            None
-                        } else {
-                            fsl_plan::Rep::for_type(ty)
-                        }
-                    })
+                    .map(|(_, (_, ty))| fsl_plan::Rep::for_type(ty))
                     .collect();
                 roots.push(fsl_plan::Root::Body {
                     params,
@@ -298,10 +289,9 @@ impl Jit {
                     functions.push(id);
                     requested.push((name, index));
                 }
-                Err(outside) => unsupported.push((
-                    selection.clone(),
-                    untranslatable(outside, graph.checked())?,
-                )),
+                Err(outside) => {
+                    unsupported.push((selection.clone(), untranslatable(outside, graph.checked())?))
+                }
             }
         }
         let emitted = crate::emit_plan::emit(
@@ -364,7 +354,6 @@ impl Jit {
             let Some(clause) = graph.checked().state_clause(&name.render_double_colon()) else {
                 return Err(fault("jit-clause-vanished"));
             };
-            let carries_reaches_self = contains_reaches(clause.body().root());
             compiled_clauses.insert(
                 name,
                 Compiled {
@@ -373,13 +362,7 @@ impl Jit {
                         .parameters()
                         .iter()
                         .enumerate()
-                        .map(|(position, (_, value_type))| {
-                            if position == 0 && !carries_reaches_self {
-                                None
-                            } else {
-                                register_kind(value_type)
-                            }
-                        })
+                        .map(|(_, (_, value_type))| register_kind(value_type))
                         .collect(),
                     result_is_boolean: entry.result_is_boolean,
                     result_is_integer: entry.result_is_integer,
@@ -417,18 +400,6 @@ impl Jit {
     ) -> Result<PreparedJit<'p>, PrepareFailure> {
         self.prepare_using(package, entries, limits, cancel, provider)
     }
-}
-
-/// Whether a checked clause body needs its implicit self reference as a value.
-fn contains_reaches(root: CheckedNode<'_>) -> bool {
-    let mut pending = vec![root];
-    while let Some(node) = pending.pop() {
-        if matches!(node.kind(), NodeKind::Reaches { .. }) {
-            return true;
-        }
-        pending.extend(node.children_iter());
-    }
-    false
 }
 
 impl ExecutionBackend for Jit {
@@ -958,6 +929,13 @@ pub(super) fn finish_evaluation(
             stop: Some(record),
             peak_live_occurrences,
         }),
+        (Status::Stopped, Some(Halt::FamilyUndefined(cause, location, record))) => Ok(Evaluation {
+            outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)),
+            location: Some(location),
+            losses,
+            stop: Some(record),
+            peak_live_occurrences,
+        }),
         (Status::Stopped, Some(Halt::FamilyIncomplete(cause, location, record))) => {
             Ok(Evaluation {
                 outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)),
@@ -1051,7 +1029,11 @@ fn result_value(compiled: &Compiled, frame: &EntryFrame<'_, '_>) -> Result<Optio
 }
 
 fn copy_result<T>(cancel: &Cancel, copy: impl FnOnce() -> Result<T, Stop>) -> Result<T, Stop> {
-    let poll = || cancel.cause().map_or(Ok(()), |cause| Err(Stop::Cancelled { cause }));
+    let poll = || {
+        cancel
+            .cause()
+            .map_or(Ok(()), |cause| Err(Stop::Cancelled { cause }))
+    };
     poll()?;
     let value = copy()?;
     poll()?;

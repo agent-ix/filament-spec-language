@@ -3,6 +3,7 @@
 
 use filament_eval::{FamilyResult, StateModelUndefined};
 use filament_exact::{FieldValue, ObjectReference, Stop, Value};
+use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::OutOfRange;
@@ -11,6 +12,39 @@ use ix_trace_rs::implements;
 use super::super::{causes::ObjectFieldIllTyped, slot_admission};
 use super::{admitted_reference, invariant, render_identity, Halt};
 use crate::context::EvalContext;
+
+/// The outcome of admitting a single model attribute slot for evaluation.
+pub enum AdmittedAttributeSlotError {
+    /// A configured execution limit stopped slot admission.
+    Stop(Stop),
+    /// Admission returned a typed family refusal or undefined result.
+    Family(FamilyResult),
+    /// An admission invariant failed.
+    Fault(InternalFault),
+}
+
+/// Admit one object attribute slot with the same checks used by state-clause
+/// evaluation, returning the slot and whether its value has a valid range
+/// witness.
+pub fn admitted_attribute_slot<'o>(
+    types: &TypeEnvironment,
+    objects: &'o ObjectEnvironment,
+    reference: &ObjectReference,
+    field: &FieldRef,
+    ctx: &EvalContext<'_>,
+) -> Result<(&'o FieldValue, bool), AdmittedAttributeSlotError> {
+    admitted_slot(types, objects, reference, field, ctx).map_err(|halt| match halt {
+        Halt::Stop(stop) => AdmittedAttributeSlotError::Stop(stop),
+        Halt::Family(family) => AdmittedAttributeSlotError::Family(family),
+        Halt::Fault(fault) => AdmittedAttributeSlotError::Fault(fault),
+        Halt::Located(_) | Halt::Unavailable { .. } | Halt::Diagnostic(_) => {
+            AdmittedAttributeSlotError::Fault(InternalFault::new(
+                "FR-106",
+                "attribute-slot-admission-halt-is-covered",
+            ))
+        }
+    })
+}
 
 #[implements("FR-106-AC-12")]
 pub(super) fn admitted_slot<'o>(
