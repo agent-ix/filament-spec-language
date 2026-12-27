@@ -291,6 +291,29 @@ fn names(value: &Value, text: &str) {
     assert!(value.to_string().contains(text), "names {text}: {value}");
 }
 
+fn least_export_nodes(mut run: impl FnMut(u64) -> (u8, Value)) -> u64 {
+    let mut first = 0;
+    let mut last = fsl_foundation::Setting::ExportNodes
+        .default_bound()
+        .unwrap();
+    while first < last {
+        let bound = first + (last - first) / 2;
+        let (exit, result) = run(bound);
+        match exit {
+            0 => last = bound,
+            22 => {
+                assert_eq!(
+                    result["export"]["cause"]["setting"], "export.nodes",
+                    "{result}"
+                );
+                first = bound + 1;
+            }
+            _ => panic!("unexpected result when measuring classification at {bound}: {result}"),
+        }
+    }
+    first
+}
+
 fn text(value: &Value) -> &str {
     value["export"]["target_text"]
         .as_str()
@@ -406,6 +429,31 @@ fn the_floor_is_decided_before_the_text_is_charged() {
     let (exit, value) = export(BRAKING, false, member.clone());
     assert_eq!(exit, 22, "{value}");
     names(&value["export"], "export.nodes");
+
+    let classification = least_export_nodes(|bound| {
+        let mut admitted = member.clone();
+        admitted["minimum_fidelity"] = json!("any");
+        admitted["limits"] = json!({"export.nodes": bound});
+        export(BRAKING, false, admitted)
+    });
+    member["limits"] = json!({"export.steps": classification});
+    let (exit, value) = export(BRAKING, false, member.clone());
+    assert_eq!(exit, 21, "{value}");
+    assert_eq!(
+        value["export"]["refusal"]["cause"], "below-fidelity-floor",
+        "{value}"
+    );
+    assert!(value["export"].get("target_text").is_none());
+
+    member["minimum_fidelity"] = json!("any");
+    let (exit, value) = export(BRAKING, false, member);
+    assert_eq!(exit, 22, "{value}");
+    assert_eq!(
+        value["export"]["cause"]["setting"], "export.steps",
+        "{value}"
+    );
+    assert_eq!(value["export"]["cause"]["value"], classification, "{value}");
+    assert!(value["export"].get("target_text").is_none());
 }
 
 /// FR-1015-AC-2: a lowered export over `export.output_bytes` is `incomplete`.
@@ -892,7 +940,7 @@ fn member_with_observer() -> Value {
 #[trace("FSpec-TC-2040", "FSpec-FR-817-AC-11")]
 fn an_incomplete_export_names_its_limit_reached() {
     let mut member = tla(json!(["Bounded"]));
-    member["limits"] = json!({"export.nodes": 1});
+    member["limits"] = json!({"export.steps": 1});
     member["output"] = json!({"file": "counter.tla"});
     let directory = tempfile::tempdir().unwrap();
     let path = counter_request(directory.path(), member.clone());
@@ -908,11 +956,11 @@ fn an_incomplete_export_names_its_limit_reached() {
     assert!(!directory.path().join("counter.tla").exists());
     assert_eq!(
         value["export"]["cause"],
-        json!({"type": "limit-reached", "limit": "nodes", "value": 1,
-            "setting": "export.nodes"}),
+        json!({"type": "limit-reached", "limit": "steps", "value": 1,
+            "setting": "export.steps"}),
         "{value}"
     );
-    member["limits"] = json!({"export.nodes": 1});
+    member["limits"] = json!({"export.nodes": 1, "export.steps": 1});
     let (exit, value) = counter_export(member);
     assert_eq!(exit, 22, "{value}");
     assert_eq!(
@@ -921,6 +969,74 @@ fn an_incomplete_export_names_its_limit_reached() {
             "setting": "export.nodes"}),
         "{value}"
     );
+}
+
+#[test]
+#[trace("TC-3020", "FR-1015-AC-14", "FSpec-TC-2040", "FSpec-FR-817-AC-11")]
+fn export_steps_cover_classification_and_each_written_definition() {
+    for (extension, member) in [
+        ("tla", tla(json!(["Bounded"]))),
+        ("lean", lean(json!(["Bounded"]))),
+    ] {
+        let (exit, baseline) = counter_export(member.clone());
+        assert_eq!(exit, 0, "{baseline}");
+        let text = baseline["export"]["target_text"].as_str().unwrap();
+        let blocks: Vec<_> = text.trim_end().split("\n\n").collect();
+        let definitions = &blocks[1..blocks.len() - 1];
+        assert!(!definitions.is_empty(), "{text}");
+        if extension == "tla" {
+            assert!(definitions
+                .iter()
+                .any(|block| block.lines().any(|line| line.starts_with("VARIABLES "))));
+        }
+        let classification = least_export_nodes(|bound| {
+            let mut trial = member.clone();
+            trial["limits"] = json!({"export.nodes": bound});
+            counter_export(trial)
+        });
+        let exact = classification + u64::try_from(definitions.len()).unwrap();
+        for steps in [exact, exact - 1] {
+            let directory = tempfile::tempdir().unwrap();
+            let file = format!("counter.{extension}");
+            let mut member = member.clone();
+            member["output"] = json!({"file": file});
+            let mut overrides = fsl_command::command::RequestOverrides::default();
+            let limits =
+                std::collections::BTreeMap::from([(fsl_foundation::Setting::ExportSteps, steps)]);
+            if steps == exact {
+                overrides.limits = Some(&limits);
+            } else {
+                member["limits"] = json!({"export.steps": steps});
+            }
+            let path = counter_request(directory.path(), member);
+            let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
+                overrides,
+                ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
+            })
+            .expect("a typed export outcome");
+            let value = &serde_json::to_value(result.value).unwrap()["export"];
+            let output = directory.path().join(file);
+            if steps == exact {
+                assert_eq!(result.exit_code, 0, "{value}");
+                assert_eq!(value["target_text"], text, "{value}");
+                assert_eq!(value["package"]["limits"]["export.steps"], exact);
+                assert_eq!(std::fs::read(&output).unwrap(), text.as_bytes());
+            } else {
+                assert_eq!(result.exit_code, 22, "{value}");
+                assert_eq!(value["status"], "incomplete", "{value}");
+                assert_eq!(value["records"], json!([]), "{value}");
+                assert_eq!(
+                    value["cause"],
+                    json!({"type":"limit-reached", "limit":"steps",
+                    "setting":"export.steps", "value":steps}),
+                    "{value}"
+                );
+                assert!(value.get("package").is_none(), "{value}");
+                assert!(value.get("target_text").is_none(), "{value}");
+                assert!(!output.exists());
+            }
+        }
+    }
 }
 
 #[test]

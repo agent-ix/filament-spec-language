@@ -350,6 +350,7 @@ pub(crate) fn assembled(
         "limits": {
             "export.output_bytes": metadata.limits.output_bytes,
             "export.nodes": metadata.limits.nodes,
+            "export.steps": metadata.limits.steps,
         },
     });
     export["module"] = json!(crate::module_name(metadata.source_identity));

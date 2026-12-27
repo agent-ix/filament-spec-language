@@ -390,6 +390,7 @@ fn evidence_member() -> serde_json::Value {
             "limits": {
                 "export.nodes": 100_000,
                 "export.output_bytes": 16_777_216,
+                "export.steps": 16_777_216,
             },
             "source_package": {"identity": "contracts:counter", "version": "1"},
             "target_profile": "filament.output.tla2/v1",

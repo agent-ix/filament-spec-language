@@ -6,6 +6,7 @@
 //! state and temporal constructs are in the supported subset; an unsupported
 //! specified construct stops the export with a typed capability refusal.
 
+use crate::layout::Layout;
 use crate::lower;
 use crate::EffectiveLimits;
 use crate::{mangle, module_name, Disposition, Mapped, Record, Unlowered};
@@ -382,15 +383,25 @@ fn validate_capacity_bindings(
 struct ProjectionProgress<'a> {
     limits: &'a EffectiveLimits,
     nodes: u64,
+    remaining_steps: u64,
 }
 
 impl ProjectionProgress<'_> {
-    /// Admit one node, returning its bound when the projection is too large.
-    fn admit_node(&mut self) -> std::result::Result<(), u64> {
-        self.nodes = self.nodes.saturating_add(1);
-        if self.nodes > self.limits.nodes {
-            return Err(self.limits.nodes);
+    /// The node limit owns a denial at a node that would exceed both limits.
+    #[implements("FR-1015-AC-11", "FSpec-FR-817-AC-11")]
+    fn admit_node(&mut self) -> std::result::Result<(), (&'static str, u64)> {
+        if self.nodes == self.limits.nodes {
+            return Err(("export.nodes", self.limits.nodes));
         }
+        self.nodes += 1;
+        self.admit_step().map_err(|bound| ("export.steps", bound))
+    }
+
+    fn admit_step(&mut self) -> std::result::Result<(), u64> {
+        self.remaining_steps = self
+            .remaining_steps
+            .checked_sub(1)
+            .ok_or(self.limits.steps)?;
         Ok(())
     }
 }
@@ -587,6 +598,7 @@ pub fn map_package(
     let mut progress = ProjectionProgress {
         limits: effective,
         nodes: 0,
+        remaining_steps: effective.steps,
     };
     let mut charged = BTreeSet::new();
     // One slot per requested name, in request order. The slot of an
@@ -618,11 +630,8 @@ pub fn map_package(
         let closure = graph.closure(root);
         for &position in &closure {
             if charged.insert(position) {
-                if let Err(bound) = progress.admit_node() {
-                    return Ok(Mapped::Incomplete {
-                        setting: "export.nodes",
-                        bound,
-                    });
+                if let Err((setting, bound)) = progress.admit_node() {
+                    return Ok(Mapped::Incomplete { setting, bound });
                 }
             }
         }
@@ -794,16 +803,13 @@ pub fn map_package(
         });
     }
     let mut records = settle(slots)?;
-    let (text, name_map, regions_written) = match (lowered, skeleton) {
-        (Some(done), None) => (done.text, done.name_map, count(done.definitions)?),
+    let (layout, name_map) = match (lowered, skeleton) {
+        (Some(done), None) => (done.layout, done.name_map),
         (None, Some(body)) => body.module(&module)?,
         (Some(done), Some(body)) => {
             let mut shift = 0;
             let overflow = || internal("a joined output region overflows");
-            let joined = body.join(
-                (done.text, done.name_map, count(done.definitions)?),
-                &mut shift,
-            )?;
+            let joined = body.join((done.layout, done.name_map), &mut shift)?;
             for record in &mut records {
                 for region in &mut record.regions {
                     *region = (
@@ -823,11 +829,26 @@ pub fn map_package(
             }
             // FSpec FR-811: a module with no definitions only when no
             // requested name resolves to an obligation.
-            let text = match selection.target {
-                Target::Tla => format!("---- MODULE {module} ----\n====\n"),
-                Target::Lean => format!("namespace {module}\nend {module}\n"),
+            let layout = match selection.target {
+                Target::Tla => Layout::new(format!("---- MODULE {module} ----\n"), "====\n"),
+                Target::Lean => {
+                    Layout::new(format!("namespace {module}\n"), format!("end {module}\n"))
+                }
             };
-            (text, Vec::new(), 0)
+            (layout, Vec::new())
+        }
+    };
+    let (text, regions_written) = if records.iter().any(|record| record.fails(selection.floor)) {
+        (String::new(), 0)
+    } else {
+        match layout.write(|| progress.admit_step()) {
+            Ok(written) => written,
+            Err(bound) => {
+                return Ok(Mapped::Incomplete {
+                    setting: "export.steps",
+                    bound,
+                });
+            }
         }
     };
     Ok(Mapped::Assembled {
@@ -838,11 +859,6 @@ pub fn map_package(
         projected_nodes: progress.nodes,
         regions_written,
     })
-}
-
-/// The definition count of a lowered module, as the outcome reports it.
-fn count(definitions: usize) -> Result<u64> {
-    u64::try_from(definitions).map_err(|_| internal("too many export definitions"))
 }
 
 /// FSpec FR-121: every requested name has exactly one record, and every

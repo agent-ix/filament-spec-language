@@ -18,6 +18,7 @@ mod tree;
 use self::temporal::{ClauseLow, ClauseRead, Extra, FairLow, FairRead};
 pub(super) use self::tree::{render, Piece};
 use self::tree::{ExprId, Exprs, E};
+use super::layout::Layout;
 use super::map::{Graph, PopulationBound};
 use crate::{mangle, Target};
 use filament_contract_model::{
@@ -114,15 +115,13 @@ fn refuse<T>(construct: &str, detail: impl Into<String>) -> Lower<T> {
     })
 }
 
-/// The lowered text, its name map and the output regions of each obligation.
+/// The layout, name map and output regions of each lowered obligation.
 pub(super) struct Lowered {
-    pub(super) text: String,
+    pub(super) layout: Layout,
     pub(super) name_map: Vec<Value>,
     pub(super) regions: BTreeMap<String, Vec<(usize, usize)>>,
     /// The condition of each obligation whose record is `conditional`.
     pub(super) conditions: BTreeMap<String, Vec<Value>>,
-    /// The output regions written: one per definition.
-    pub(super) definitions: usize,
 }
 
 // ---- The model -----------------------------------------------------------
@@ -2552,37 +2551,33 @@ fn assemble(
 ) -> Lower<Lowered> {
     let state_clauses = state_clauses(graph)?;
     let first = objects.first().map_or(0, |object| object.node);
-    let mut text = match target {
+    let mut layout = match target {
         Target::Tla => {
             let variables: Vec<String> = objects
                 .iter()
                 .map(Object::variable)
                 .chain(extra.variables.iter().cloned())
                 .collect();
-            format!(
-                "---- MODULE {module} ----\nEXTENDS Naturals, Integers, Sequences, FiniteSets, TLC{}\n\n{}\n{}VARIABLES {}\n",
-                if extra.dense { ", Reals" } else { "" },
-                comment(graph, first, target)?,
-                if extra.constants.is_empty() {
-                    String::new()
-                } else {
-                    let assumed: Vec<String> = extra
-                        .constants
-                        .iter()
-                        .map(|keys| {
-                            format!("ASSUME {keys} \\subseteq Seq(Nat) /\\ IsFiniteSet({keys})\n")
-                        })
-                        .collect();
-                    format!(
-                        "CONSTANTS {}\n{}",
-                        extra.constants.join(", "),
-                        assumed.concat()
-                    )
-                },
-                variables.join(", ")
-            )
+            let mut layout = Layout::new(
+                format!(
+                    "---- MODULE {module} ----\nEXTENDS Naturals, Integers, Sequences, FiniteSets, TLC{}\n\n",
+                    if extra.dense { ", Reals" } else { "" },
+                ),
+                "\n====\n",
+            );
+            layout.syntax(format!("{}\n", comment(graph, first, target)?));
+            if !extra.constants.is_empty() {
+                layout.definition(format!("CONSTANTS {}\n", extra.constants.join(", ")));
+                for keys in &extra.constants {
+                    layout.definition(format!(
+                        "ASSUME {keys} \\subseteq Seq(Nat) /\\ IsFiniteSet({keys})\n"
+                    ));
+                }
+            }
+            layout.definition(format!("VARIABLES {}\n", variables.join(", ")));
+            layout
         }
-        Target::Lean => format!("namespace {module}\n"),
+        Target::Lean => Layout::new(format!("namespace {module}\n"), format!("\nend {module}\n")),
     };
     let mut name_records = Vec::new();
     name_records.extend(extra.aux_names.iter().map(|(name, node)| NameRecord {
@@ -2638,20 +2633,17 @@ fn assemble(
             });
         }
     }
-    let count = definitions.len();
     let mut regions: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
     for definition in definitions {
-        text.push('\n');
         let own_comment = match definition.source_region.as_deref() {
             Some(region) => comment_for_region(graph, definition.node, target, region)?,
             None => comment(graph, definition.node, target)?,
         };
-        text.push_str(&own_comment);
-        text.push('\n');
-        let start = text.len();
-        text.push_str(&definition.body);
-        let end = text.len();
-        text.push('\n');
+        layout.syntax(format!("\n{own_comment}\n"));
+        let start = layout.position();
+        layout.definition(definition.body);
+        let end = layout.position();
+        layout.syntax("\n");
         if let Some(name) = definition.obligation {
             regions.entry(name).or_default().push((start, end));
         }
@@ -2662,10 +2654,6 @@ fn assemble(
                 binding: None,
             });
         }
-    }
-    match target {
-        Target::Tla => text.push_str("\n====\n"),
-        Target::Lean => text.push_str(&format!("\nend {module}\n")),
     }
     name_records.sort_by(|left, right| {
         left.name
@@ -2700,11 +2688,10 @@ fn assemble(
             .push(value);
     }
     Ok(Lowered {
-        text,
+        layout,
         name_map,
         regions,
         conditions,
-        definitions: count,
     })
 }
 
