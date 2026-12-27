@@ -4,6 +4,7 @@
 use super::*;
 use filament_exact::{evaluate_integer_arithmetic, Decimal, Integer, IntegerArithmetic, Rational};
 use std::mem::size_of;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativeInductionCheck {
@@ -19,7 +20,7 @@ pub struct NativeInductionFinding {
     pub check: NativeInductionCheck,
     pub predecessor: Option<Value>,
     pub next: Value,
-    pub stop: Option<Stop>,
+    pub stop: Option<Arc<Stop>>,
 }
 
 #[derive(Debug)]
@@ -366,7 +367,12 @@ impl Oracle<'_, '_, '_> {
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(Some(value)),
             FamilyOutcome::Evaluated(Outcome::Stopped(stop @ Stop::Semantic(_))) => {
-                self.note(check, predecessor, next, Some(stop))?;
+                self.lease.resize(
+                    self.lease
+                        .bytes()
+                        .saturating_add((size_of::<Stop>() + 2 * size_of::<usize>()) as u64),
+                )?;
+                self.note(check, predecessor, next, Some(Arc::new(stop)))?;
                 Ok(None)
             }
             FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => Err(stop.into()),
@@ -379,7 +385,7 @@ impl Oracle<'_, '_, '_> {
         check: NativeInductionCheck,
         predecessor: Option<&Value>,
         next: &Value,
-        stop: Option<Stop>,
+        stop: Option<Arc<Stop>>,
     ) -> Result<()> {
         self.lease.resize(
             self.lease
