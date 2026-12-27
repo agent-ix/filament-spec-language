@@ -541,7 +541,10 @@ fn original_argument_range(
             .parameter_declaration(&target)
             .expect("the checked ledger parameter is a declared binder");
         let node = checked
-            .node(&target)
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| node.node_id == target)
             .expect("the original binder is in the strict read");
         let mapping = member
             .frame()

@@ -634,11 +634,12 @@ impl Lowering<'_> {
                 location.clone(),
             )?;
         }
-        if self
-            .graph
-            .operation_arguments
-            .arguments(&binding.anchor)
-            .is_none()
+        if !anchor.operation.parameters().is_empty()
+            && self
+                .graph
+                .operation_arguments
+                .arguments(&binding.anchor)
+                .is_none()
         {
             self.record_operation_arguments(&binding.anchor, anchor, location)?;
         }

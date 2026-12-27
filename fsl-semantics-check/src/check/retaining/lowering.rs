@@ -1378,6 +1378,9 @@ fn lower_anchors(
                         continue;
                     };
                     let needs_frame = named.insert((declaring.clone(), name));
+                    if !needs_frame && operation.parameters().is_empty() {
+                        continue;
+                    }
                     let location = root(Origin::TypeDeclaration {
                         name: super::super::abstraction::frame_binding_origin(
                             &declaration.name.name,
