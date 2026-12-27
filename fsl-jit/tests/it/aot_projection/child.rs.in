@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The emitted Rust entry for the checked equality qualification fixture.
+
+use std::io::{self, Write};
+use std::process::{Command, Stdio};
+
+use filament_eval::{FamilyOutcome, SessionLimits, StorageLimits};
+use filament_exact::{Bounds, Cancel, Outcome, StorageBudget, StorageClass, ValueLimits};
+use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
+use fsl_eval::context::{EvalContext, StorageSettings};
+use fsl_eval::execution::{CallLimits, PreparedCall};
+use fsl_foundation::identity_text::WireLimits;
+use fsl_foundation::value_wire::encode_element;
+use fsl_foundation::QualifiedName;
+use fsl_package::V2ReadLimits;
+use fsl_plan::aot::framing::{self, FrameBudget, FrameError};
+use fsl_plan::aot::{with_embedded_function, EmbeddedAuthorities, EmbeddedFunction};
+use fsl_semantics::library::bundle::DefinitionCatalog;
+use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+
+mod body;
+
+const REQUEST_ID: u64 = 17;
+const PLAN_BYTES: usize = 1 << 20;
+const PACKAGE_ID: &str = "PACKAGE_DIGEST_LITERAL";
+const PLAN_ID: &str = "PLAN_DIGEST_LITERAL";
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let cancel = Cancel::new();
+    let bounds = Bounds::new(
+        ValueLimits {
+            integer_bits: 1 << 16,
+            decimal_digits: 1 << 16,
+            scale_expansion: 1 << 16,
+            text_input_bytes: 1 << 20,
+            text_scalars: 1 << 20,
+            normalized_scalars: 1 << 20,
+            unit_edges: 1 << 20,
+            value_occurrences: 1 << 20,
+        },
+        cancel.clone(),
+    );
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 25);
+    let wire = WireLimits::new(&bounds, &storage);
+    let evidence =
+        fsl_package::checked_package_evidence(&ModelPackageInput::new(), &Default::default())
+            .map_err(|failure| {
+                io::Error::other(format!("fixture package evidence: {failure:?}"))
+            })?;
+    let extensions = DefinitionCatalog::default();
+    let function = QualifiedName::unqualified("same", &bounds, &storage)
+        .map_err(|_| io::Error::other("fixture checked name"))?;
+    let environment = ObjectEnvironment::default();
+    let verify = std::env::args_os()
+        .nth(1)
+        .is_some_and(|argument| argument == "--verify");
+
+    with_embedded_function(
+        EmbeddedFunction {
+            name: "same",
+            package: include_bytes!("../package.qpkg"),
+            plan: include_bytes!("../plan.json"),
+            identities: include_bytes!("../identities.json"),
+            equality: Some(include_bytes!("../equality.json")),
+            package_digest: PACKAGE_ID.parse()?,
+            plan_digest: PLAN_ID.parse()?,
+        },
+        EmbeddedAuthorities {
+            evidence: &evidence,
+            extensions: &extensions,
+            dependencies: &[],
+            read_limits: V2ReadLimits::bounded(1 << 24),
+            plan_bytes: PLAN_BYTES,
+        },
+        wire,
+        |runtime, binding| {
+            if verify {
+                let mut child = Command::new(std::env::current_exe()?)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()?;
+                child
+                    .stdin
+                    .take()
+                    .ok_or_else(|| io::Error::other("no child stdin"))?
+                    .write_all(include_bytes!("../request.bin"))?;
+                let output = child.wait_with_output()?;
+                if !output.status.success() {
+                    return Err(io::Error::other("generated child failed").into());
+                }
+                let result = framing::read_response::<String, (u64, u64)>(
+                    &mut output.stdout.as_slice(),
+                    &mut FrameBudget::new(4096, 8192),
+                    REQUEST_ID,
+                    binding,
+                )?;
+                if result.outcome.as_bytes() != include_bytes!("../expected.json") {
+                    return Err(io::Error::other("generated child differs from interpreter").into());
+                }
+                println!("generated Rust child matched the interpreter");
+                return Ok(());
+            }
+            framing::serve(
+                &mut io::stdin().lock(),
+                &mut io::stdout().lock(),
+                &mut FrameBudget::new(4096, 8192),
+                binding,
+                |kind, request: framing::Request<Vec<String>, u64, ()>| {
+                    if kind != framing::Kind::Call {
+                        return Err(FrameError::Identity);
+                    }
+                    let values = request
+                        .inputs
+                        .iter()
+                        .map(|value| {
+                            runtime
+                                .decode_value(value, wire)
+                                .map_err(|_| FrameError::UnsupportedLeaf("fixture argument"))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let mut context = EvalContext::route_root(
+                        &bounds,
+                        StorageLimits::default(),
+                        StorageSettings {
+                            pending: "storage.session_bytes",
+                            builder: "storage.builder_bytes",
+                        },
+                    );
+                    let mut supplied = SuppliedRun::new(
+                        SuppliedLimits::default(),
+                        bounds.clone(),
+                        StorageBudget::new(StorageClass::Builder, 1 << 25),
+                    )
+                    .map_err(|_| FrameError::UnsupportedLeaf("fixture supplied state"))?;
+                    let evaluation = runtime
+                        .call_function(
+                            0,
+                            PreparedCall {
+                                entry: &function,
+                                arguments: &values,
+                                environment: &environment,
+                                limits: &CallLimits {
+                                    session: SessionLimits {
+                                        live_occurrences: request.limits,
+                                        ..SessionLimits::default()
+                                    },
+                                },
+                                ctx: &mut context,
+                                run: &mut supplied,
+                                cancel: &cancel,
+                            },
+                            body::compiled_body,
+                        )
+                        .map_err(|_| FrameError::UnsupportedLeaf("fixture call failure"))?;
+                    let FamilyOutcome::Evaluated(Outcome::Completed(value)) = evaluation.outcome
+                    else {
+                        return Err(FrameError::UnsupportedLeaf("fixture outcome"));
+                    };
+                    if !evaluation.losses.is_empty() || evaluation.stop.is_some() {
+                        return Err(FrameError::UnsupportedLeaf("fixture loss or stop"));
+                    }
+                    let encoded = encode_element(&value, &wire)
+                        .map_err(|_| FrameError::UnsupportedLeaf("fixture exact result"))?;
+                    let usage_diagnostics =
+                        (supplied.admission_spent(), supplied.conversion_spent());
+                    Ok((encoded.get().to_owned(), usage_diagnostics))
+                },
+            )?;
+            Ok(())
+        },
+    )?
+}

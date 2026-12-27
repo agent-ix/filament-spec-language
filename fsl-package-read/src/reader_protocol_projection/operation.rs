@@ -142,6 +142,40 @@ pub(crate) fn resolve(identity: &str) -> Option<Operation> {
     classify(identity)
 }
 
+/// Resolve an admitted direct call application to its local function node.
+#[must_use]
+pub fn checked_local_call_target<'p>(
+    package: &'p filament_contract_model::CheckedPackageV2,
+    application: &filament_contract_model::CheckedNodeId,
+) -> Option<&'p filament_contract_model::CheckedNodeId> {
+    use filament_contract_model::{CheckedNodeKind, CheckedTerm, FunctionForm};
+
+    let CheckedTerm::Application {
+        operation,
+        arguments,
+        ..
+    } = package.term(application)?
+    else {
+        return None;
+    };
+    if !matches!(
+        operation.identity().and_then(resolve),
+        Some(Operation::Call)
+    ) {
+        return None;
+    }
+    let CheckedTerm::Reference { target } = arguments.first()? else {
+        return None;
+    };
+    matches!(
+        package.node_kind(target),
+        Some(CheckedNodeKind::Function(
+            FunctionForm::PureFunction | FunctionForm::Predicate
+        ))
+    )
+    .then_some(target)
+}
+
 /// Dispatch references live outside the application term. Projection and
 /// witness preflight must visit the same candidate bodies and guards.
 #[implements("FR-390-AC-41", "FR-390-AC-67")]

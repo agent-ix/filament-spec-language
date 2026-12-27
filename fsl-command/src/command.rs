@@ -54,8 +54,9 @@ pub use flow::{analyze_flow_report, FlowAnalyzeError};
 pub use fsl_replay::spine::RouteResult;
 pub use generate::{
     generate, generate_bytes, generate_from_path, ClaimRoute, GenerateAdmissionError,
-    GenerateAdmittedInputs, GenerateArtifact, GenerateBoundary, GenerateClaimContext,
-    GenerateDispositionDiagnostic, GenerateDispositionError, GenerateExecution, GenerateExecutor,
+    GenerateAdmittedInputs, GenerateAotRequest, GenerateArtifact, GenerateBoundary,
+    GenerateClaimContext, GenerateDispositionDiagnostic, GenerateDispositionError, GenerateExecution,
+    GenerateExecutor,
     GenerateItemResult, GenerateKaniContext, GenerateLibrarySource, GenerateLimits,
     GenerateModelSource, GeneratePackageInputs, GeneratePackageItemError,
     GeneratePackageRequirementRows, GeneratePreparation, GeneratePrepared, GenerateRegistryEntry,

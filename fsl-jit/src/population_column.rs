@@ -5,11 +5,7 @@ use std::cell::Cell;
 use std::sync::LazyLock;
 
 use filament_eval::CallFailure;
-use filament_exact::{
-    Bounds, Cancel, CollectionValue, EffectiveId, Integer, ObjectReference, Stop, StorageBudget,
-    Value, ValueLimits, ValueType,
-};
-use filament_semantic_value::declaration::TypeEnvironment;
+use filament_exact::{Bounds, Cancel, CollectionValue, Integer, ValueLimits, ValueType};
 use fsl_eval::value::{ClauseEvaluation, IntegerColumn, IntegerSubtotal, NamedSumObserver};
 use ix_trace_rs::implements;
 use rayon::{ThreadPool, ThreadPoolBuilder};
@@ -36,31 +32,6 @@ fn population_pool(rows: usize) -> Option<&'static ThreadPool> {
         return None;
     }
     POOL.as_ref()
-}
-
-/// Select the complete population's members that conform to `target`.
-///
-/// The caller admits closure, coverage and bounds before calling this helper.
-/// Conformance and its cancellation checkpoints run in the admitted row order.
-///
-/// # Errors
-/// Returns the original native conformance or cancellation stop.
-#[implements("FR-1077-AC-1", "FR-1077-AC-3")]
-pub(super) fn select_named_population_members(
-    members: &[ObjectReference],
-    target: &EffectiveId,
-    types: &TypeEnvironment,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Vec<Value>, Stop> {
-    let mut selected = Vec::new();
-    for reference in members {
-        bounds.poll()?;
-        if types.conforms(reference.object_type(), target, bounds, storage)? {
-            selected.push(Value::Reference(reference.clone()));
-        }
-    }
-    Ok(selected)
 }
 
 /// Verify a completed native scalar sum with a bounded parallel column proof.
@@ -171,10 +142,12 @@ fn reduce_range<'a>(
 mod tests {
     use super::*;
     use filament_exact::{
-        CancelCause, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment, StorageClass,
-        UniverseId,
+        CancelCause, EffectiveId, NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey,
+        PathSegment, Stop, StorageBudget, StorageClass, UniverseId, Value,
     };
+    use filament_semantic_value::declaration::TypeEnvironment;
     use fsl_foundation::setting::default_value_limits;
+    use fsl_plan::executor::select_named_population_members;
     use ix_trace_rs::trace;
 
     #[trace("FR-1077-AC-2")]

@@ -14,11 +14,11 @@ use filament_exact::{
     evaluate_boolean, evaluate_decimal, evaluate_integer_arithmetic,
     evaluate_native_integer_arithmetic, evaluate_rational_arithmetic, form, order_numbers,
     BooleanConnective, Bounds, CollectionKind, CollectionType, Decimal, DecimalOperation,
-    DecimalResult, DecimalType, DivisionMember, FieldValue, Integer, IntegerArithmetic,
-    IntegerDomain, LimitKind, NativeInteger, NativeIntegerOperands, Needed, NodeKey,
-    ObjectReference, OrderedOperands, Outcome, PhysicalStop, Presence, Rational,
-    RationalArithmetic, RationalDomain, Refusal, SemanticStop, Stop, StorageBox, StorageLease,
-    Undefined, UnionValue, Value, ValueType,
+    DecimalResult, DecimalType, DivisionMember, EffectiveId, FieldValue, Integer,
+    IntegerArithmetic, IntegerDomain, LimitKind, NativeInteger, NativeIntegerOperands, Needed,
+    NodeKey, ObjectReference, OrderedOperands, Outcome, PhysicalStop, Presence, Rational,
+    RationalArithmetic, RationalDomain, Refusal, SemanticStop, Stop, StorageBox, StorageBudget,
+    StorageLease, Undefined, UnionValue, Value, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCoded;
 use filament_semantic_value::declaration::{CompositeShape, FieldRef, TypeEnvironment};
@@ -41,11 +41,12 @@ use crate::executor_data::{
     UnionMemberData, UnionPayloadData,
 };
 use crate::{NativeArithmetic, Repr};
-use filament_checked::node::{Arithmetic, OrderedKind};
+use filament_checked::node::{Arithmetic, OrderedKind, RecordField};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
 use fsl_eval::value::composite::{
-    construct_record, construct_tuple, CompositeFault, CompositeHalt,
+    construct_record, construct_tuple, record_slot_by_name, CompositeFault, CompositeHalt,
 };
+use fsl_package_read::BareWorld;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
@@ -111,6 +112,29 @@ impl From<CompositeFault> for Halt {
     fn from(fault: CompositeFault) -> Self {
         Self::Fault(fault.invariant())
     }
+}
+
+/// Select conforming members of a complete admitted population in row order.
+///
+/// The caller admits closure, coverage and bounds before calling this helper.
+/// # Errors
+/// Returns the original native conformance or cancellation stop.
+#[implements("FR-1077-AC-1", "FR-1077-AC-3")]
+pub fn select_named_population_members(
+    members: &[ObjectReference],
+    target: &EffectiveId,
+    types: &TypeEnvironment,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<Value>, Stop> {
+    let mut selected = Vec::new();
+    for reference in members {
+        bounds.poll()?;
+        if types.conforms(reference.object_type(), target, bounds, storage)? {
+            selected.push(Value::Reference(reference.clone()));
+        }
+    }
+    Ok(selected)
 }
 
 impl From<CompositeHalt> for Halt {
@@ -503,7 +527,7 @@ enum RationalBinaryOp {
 pub struct Executor<'a, 'e> {
     exec: &'a mut EvalContext<'e>,
     types: &'a TypeEnvironment,
-    graph: &'a SourceCheckedGraph,
+    source: Option<&'a SourceCheckedGraph>,
     environment: Option<&'a ObjectEnvironment>,
     /// The exact values register handles index, each holding its storage.
     values: Vec<StorageBox<Value>>,
@@ -563,10 +587,45 @@ impl<'a, 'e> Executor<'a, 'e> {
         initial_live_occurrences: u64,
         live_occurrence_limit: u64,
     ) -> Self {
+        Self::begin(
+            exec,
+            graph.scope().types(),
+            Some(graph),
+            environment,
+            initial_live_occurrences,
+            live_occurrence_limit,
+        )
+    }
+
+    pub(crate) fn new_reader(
+        exec: &'a mut EvalContext<'e>,
+        world: &'a BareWorld,
+        environment: Option<&'a ObjectEnvironment>,
+        initial_live_occurrences: u64,
+        live_occurrence_limit: u64,
+    ) -> Self {
+        Self::begin(
+            exec,
+            world.types(),
+            None,
+            environment,
+            initial_live_occurrences,
+            live_occurrence_limit,
+        )
+    }
+
+    fn begin(
+        exec: &'a mut EvalContext<'e>,
+        types: &'a TypeEnvironment,
+        source: Option<&'a SourceCheckedGraph>,
+        environment: Option<&'a ObjectEnvironment>,
+        initial_live_occurrences: u64,
+        live_occurrence_limit: u64,
+    ) -> Self {
         Self {
             exec,
-            types: graph.scope().types(),
-            graph,
+            types,
+            source,
             environment,
             values: Vec::new(),
             builders: Vec::new(),
@@ -1346,18 +1405,13 @@ impl Executor<'_, '_> {
         let listed = environment
             .population_members(&key)
             .ok_or(Halt::Fault("executor-population-members-are-observed"))?;
-        let mut selected = Vec::new();
-        for reference in listed {
-            self.exec.bounds().poll()?;
-            if self.types.conforms(
-                reference.object_type(),
-                data.target,
-                self.exec.bounds(),
-                self.exec.builder(),
-            )? {
-                selected.push(Value::Reference(reference.clone()));
-            }
-        }
+        let selected = select_named_population_members(
+            listed,
+            data.target,
+            self.types,
+            self.exec.bounds(),
+            self.exec.builder(),
+        )?;
         let result_type = filament_exact::CollectionType::new(
             data.kind,
             ValueType::Reference(data.target.clone()),
@@ -1507,7 +1561,11 @@ impl Executor<'_, '_> {
         Ok(handle)
     }
 
-    pub fn run_build_record(&mut self, data: &BuildRecordData, handle: i64) -> Result<i64, Halt> {
+    pub fn run_build_record<C>(
+        &mut self,
+        data: &BuildRecordData<C>,
+        handle: i64,
+    ) -> Result<i64, Halt> {
         let index = usize::try_from(handle)
             .ok()
             .filter(|index| *index < self.builders.len())
@@ -1635,7 +1693,7 @@ impl Executor<'_, '_> {
         let Self {
             exec,
             types,
-            graph,
+            source,
             values,
             ..
         } = self;
@@ -1644,10 +1702,15 @@ impl Executor<'_, '_> {
             *types,
             record,
             &data.field,
-            |declaration, field| {
-                graph
-                    .scope()
-                    .record_slot(&declaration, field, exec.bounds(), exec.builder())
+            |declaration, field: &RecordField| match source {
+                Some(graph) => {
+                    graph
+                        .scope()
+                        .record_slot(&declaration, field, exec.bounds(), exec.builder())
+                }
+                None => {
+                    record_slot_by_name(types, &declaration, field, exec.bounds(), exec.builder())
+                }
             },
             data.optional,
             data.value_type,
@@ -2235,6 +2298,21 @@ impl Executor<'_, '_> {
             .ok_or(Halt::Fault("executor-call-frame-index"))?;
         Ok(i64::try_from(slots.as_mut_ptr() as usize)
             .map_err(|_| Halt::Fault("executor-call-frame-address"))?)
+    }
+
+    pub(crate) fn validate_frame_words(&self, frame: i64, arity: usize) -> Result<i64, Halt> {
+        let slots = usize::try_from(frame)
+            .ok()
+            .and_then(|index| self.call_slots.get(index));
+        match slots {
+            Some(slots) if slots.len() == arity => Ok(0),
+            _ => Err(Halt::Fault("executor-call-frame-arity")),
+        }
+    }
+
+    pub(crate) fn frame_word(&self, frame: i64, position: usize) -> Option<i64> {
+        let index = usize::try_from(frame).ok()?;
+        self.call_slots.get(index)?.get(position).copied()
     }
 
     pub fn run_continuation_start(&mut self, count_word: i64) -> Result<i64, Halt> {

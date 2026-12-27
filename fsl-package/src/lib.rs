@@ -200,6 +200,8 @@ pub use fsl_package_read::{
 #[cfg(feature = "std")]
 pub use fsl_package_write::emit::emit;
 #[cfg(feature = "std")]
+pub use fsl_package_write::emit::{read_original_package, OriginalPackageRead};
+#[cfg(feature = "std")]
 pub use fsl_package_write::write_operand_slots;
 #[cfg(feature = "std")]
 pub use fsl_package_write::UseEmissionBudget;
@@ -301,6 +303,8 @@ pub use fsl_package_base::{ClosureProvision, PackageProvision};
 pub use fsl_package_base::{DependencyJoinRefusal, NativeJoinCause, NativeJoinFailure};
 #[cfg(feature = "std")]
 pub use fsl_package_read::dependency_artifact::{AdmittedDependencyPackage, DependencyArtifact};
+#[cfg(feature = "std")]
+pub use fsl_package_read::{CanonicalPackageBinding, CanonicalPackageRead};
 #[cfg(feature = "std")]
 pub use fsl_package_read::internal::package_admission::{
     admit_checked_package_with_catalog, admit_checked_package_with_evidence_bounded,
