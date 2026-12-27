@@ -651,7 +651,7 @@ impl<'a, 'e> Executor<'a, 'e> {
 
     /// Lose the live-occurrence count while keeping the open activations, so
     /// that releasing them underflows.
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     pub fn forget_live_occurrences_for_test(&mut self) {
         self.live_occurrences = 0;
     }
