@@ -8,6 +8,45 @@ use fsl_eval::simulation::model::{
 
 use super::*;
 
+fn scalar_counter(operations: &[&str], clauses: &str) -> World {
+    let operations = operations
+        .iter()
+        .map(|name| operation(name, &[], None, frame(&["value"], false, false)))
+        .collect();
+    let mut document: Json = serde_json::from_slice(&counters_document(operations, false)).unwrap();
+    let types = document["types"].as_array_mut().unwrap();
+    *types
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Level"))
+        .unwrap() = bound_type("Level", 5);
+    let counter = types
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Counter"))
+        .unwrap();
+    counter["fields"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|field| field["name"] != "next");
+    build_world_document(document.to_string().into_bytes(), clauses, false, false)
+        .expect("the scalar counter checks")
+}
+
+fn scalar_root(world: &mut World, name: &str, value: i64) -> DocumentRef {
+    let root = world.start(name, &[Obj("c1", value, 0, None)]);
+    let bytes = world
+        .snapshots
+        .get_mut(&root)
+        .expect("the selected snapshot");
+    let mut document: Json = serde_json::from_slice(bytes).unwrap();
+    document["populations"][0]["objects"][0]["fields"]
+        .as_object_mut()
+        .unwrap()
+        .remove("next")
+        .expect("the generic counter fixture declares next");
+    *bytes = document.to_string().into_bytes();
+    root
+}
+
 fn limits() -> BoundedCoverageLimits {
     BoundedCoverageLimits {
         horizon: 2,
@@ -23,9 +62,10 @@ fn limits() -> BoundedCoverageLimits {
 #[trace("FR-1074-AC-2")]
 #[test]
 fn native_walks_cover_every_edge_without_covering_any_pair() {
-    let mut fixture = counter_run_world("Safe", "self.value <= 5");
+    let clauses = format!("{INC}\n{RESET}\n{JAM}");
+    let mut fixture = scalar_counter(&["inc", "reset", "jam"], &clauses);
     let roots = (0..=5)
-        .map(|value| fixture.start(&format!("s{value}"), &[Obj("c1", value, 0, None)]))
+        .map(|value| scalar_root(&mut fixture, &format!("s{value}"), value))
         .collect();
     let system = system(&fixture, roots, &["c1"]);
     let bounds = route::bounds();
@@ -101,15 +141,13 @@ fn native_walks_cover_every_edge_without_covering_any_pair() {
 #[trace("FR-1074-AC-2")]
 #[test]
 fn native_closure_retains_both_incoming_edges_and_rejects_a_forged_endpoint() {
-    let ops = ["inc", "also", "reset"]
-        .map(|name| operation(name, &[], None, frame(&["value"], false, false)));
     let clauses = format!(
         "{INC}\n{RESET}\n\
         pre CanAlso using v on M::Counter::also {{ self.value < 5 }}\n\
         post Also using v on M::Counter::also {{ self.value = pre(self.value) + 1 }}"
     );
-    let mut fixture = world_with_level_bound(Vec::from(ops), &clauses, 5);
-    let root = fixture.start("s0", &[Obj("c1", 0, 0, None)]);
+    let mut fixture = scalar_counter(&["inc", "also", "reset"], &clauses);
+    let root = scalar_root(&mut fixture, "s0", 0);
     let system = system(&fixture, vec![root], &["c1"]);
     let bounds = route::bounds();
     let ctx = &mut route::root(&bounds);
