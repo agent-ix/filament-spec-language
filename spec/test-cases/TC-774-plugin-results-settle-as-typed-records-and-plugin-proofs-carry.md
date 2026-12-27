@@ -20,7 +20,7 @@ Scope: FR-290-AC-1 to FR-290-AC-20 and FR-281-AC-24.
 
 ## Test Procedure
 
-1. Settle a process-provider FR-331 result of `proved` for a routed item; settle FR-281-AC-1's `analyze` record; settle FR-281-AC-4's record from EN-1 under partial-order reduction, which no core certificate checker covers; build a Kani `proved` record as CG's C-09 map settles it.
+1. Settle a process-provider FR-331 result of `proved` for a routed item; settle FR-281-AC-1's `analyze` record; settle FR-281-AC-4's record from EN-1 under partial-order reduction, which no core certificate checker covers; build a positive-check Kani `proved` record with satisfied cover, a zero-check Kani outcome, a positive-check Kani outcome with unsatisfied cover, and a vacuous Kani outcome as CG's C-09 map settles them.
 2. Settle a process-provider counterexample replay reproduces, one whose assignment replay evaluates `true`, and one naming a parameter the function lacks.
 3. Settle a process-provider result body that fails the FR-331 reader.
 4. Render step 1's plugin record, its `uncertified` record and its Kani record as text, and serialize the plugin record as JSON.
@@ -41,10 +41,10 @@ Tag the tests `#[trace("TC-774", "<AC id>")]`.
 
 ## Expected Results
 
-- Step 1: the plugin record is `proved` with the provider's `BackendId` and certification `trusted`; the `analyze` record's certification is `certified`, naming the EN-5 checker; EN-1's record under partial-order reduction is `proved` with certification `uncertified`, naming EN-1; the Kani record is `proved` with certification `certified`.
+- Step 1: the plugin record is `proved` with the provider's `BackendId` and certification `trusted`; the `analyze` record's certification is `certified`, naming the EN-5 checker; EN-1's record under partial-order reduction is `proved` with certification `uncertified`, naming EN-1; the positive-check Kani record with satisfied cover is `proved` with basis `bounded-proof`, certification `uncertified` and the Kani backend named. The zero-check and vacuous Kani outcomes, and the positive-check Kani outcome with unsatisfied cover, are `inconclusive` with cause `kani_vacuous_proof`, and carry no proof basis or certification.
 - Step 2: `refuted`; `inconclusive` with cause `replay_parity`; `inconclusive` with cause `replay_refused`.
 - Step 3: no record is built from the body, and the items settle as FR-291 states.
-- Step 4: the plugin text shows `proved` with `trusted` beside it and the JSON holds certification `trusted`; the `uncertified` text shows `proved` with `uncertified` beside it; the Kani text shows `proved` with `certified` beside it.
+- Step 4: the plugin text shows `proved` with `trusted` beside it and the JSON holds certification `trusted`; the `uncertified` text shows `proved` with `uncertified` beside it; the positive-check Kani text shows `proved` with `uncertified` beside it.
 - Step 5: each accepted vector reads as the value FR-290-AC-5, AC-7 or AC-8 names and settles as stated; bounded-solver is not settled through `from_plugin_proof`; each refused vector returns the refusal and pointer FR-290-AC-6, AC-7 or AC-9 names.
 - Step 6: the assignments and refusals of FR-290-AC-10.
 - Step 7: each diagnostic carries the code and cause of FR-290's diagnostics table, the item index and the received spelling, every `invalid_result` diagnostic its refusal's pointer as `document_pointer`, and `CertificationNotTrusted`'s `expected` `trusted` and `actual` the received value; each record is `failed` naming the plugin.
