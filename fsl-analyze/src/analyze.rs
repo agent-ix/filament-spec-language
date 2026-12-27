@@ -7448,6 +7448,7 @@ enum Overlay {
 #[implements("FR-289-AC-3")]
 #[implements("FR-731-AC-3", "FSpec-FR-051-AC-9")]
 #[implements("FR-104-AC-20")]
+#[implements("FR-356-AC-9")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -7862,6 +7863,43 @@ fn settle(
                 ..AnalyzeRecord::of(index, settlement)
             })
         })?,
+        // Keep the operation-contract disposition off the refusal frame:
+        // that frame also holds temporaries for unrelated refusal variants.
+        EngineReport::Refused(Refusal::OperationContractRequiresBound {
+            finite_bound_available,
+            name,
+        }) => boxed_arm(|| {
+            if finite_bound_available {
+                disposed(
+                    DispositionKind::RequiresBound,
+                    DispositionDiagnostic {
+                        code: CatalogCode::new("requires_bound", "requires-bound"),
+                        payload: name.map_or(Payload::None, |name| {
+                            Payload::OperationContractBound {
+                                name,
+                                suggested_type: "Int[lo, hi]",
+                            }
+                        }),
+                    },
+                    backend,
+                )
+            } else {
+                disposed(
+                    DispositionKind::Unsupported,
+                    DispositionDiagnostic {
+                        code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
+                        payload: Payload::Unbounded {
+                            kind,
+                            candidate: backend.clone(),
+                            modes: engine.modes(kind),
+                            bound: None,
+                            operation_contract_bound: name.map(|name| (name, "Int[lo, hi]")),
+                        },
+                    },
+                    backend,
+                )
+            }
+        }),
         EngineReport::Refused(refusal) => fallible_arm(|| {
             Ok::<_, AnalyzeRefusal>(match refusal {
                 Refusal::Declined(cause, code, diagnostic) => record(
@@ -8219,27 +8257,10 @@ fn settle(
                     };
                     disposed(DispositionKind::Unsupported, diagnostic, backend)
                 }
-                Refusal::OperationContractRequiresBound {
-                    finite_bound_available: false,
-                    name: Some(name),
-                } => {
-                    let diagnostic = DispositionDiagnostic {
-                        code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
-                        payload: Payload::Unbounded {
-                            kind,
-                            candidate: backend.clone(),
-                            modes: engine.modes(kind),
-                            bound: None,
-                            operation_contract_bound: Some((name, "Int[lo, hi]")),
-                        },
-                    };
-                    disposed(DispositionKind::Unsupported, diagnostic, backend)
+                Refusal::OperationContractRequiresBound { .. } => {
+                    unreachable!("operation-contract bound dispositions have their own frame")
                 }
-                Refusal::RequiresBound
-                | Refusal::OperationContractRequiresBound {
-                    finite_bound_available: false,
-                    name: None,
-                } => {
+                Refusal::RequiresBound => {
                     let diagnostic = DispositionDiagnostic {
                         code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
                         payload: Payload::Unbounded {
@@ -8252,22 +8273,6 @@ fn settle(
                     };
                     disposed(DispositionKind::Unsupported, diagnostic, backend)
                 }
-                Refusal::OperationContractRequiresBound {
-                    finite_bound_available: true,
-                    name,
-                } => disposed(
-                    DispositionKind::RequiresBound,
-                    DispositionDiagnostic {
-                        code: CatalogCode::new("requires_bound", "requires-bound"),
-                        payload: name.map_or(Payload::None, |name| {
-                            Payload::OperationContractBound {
-                                name,
-                                suggested_type: "Int[lo, hi]",
-                            }
-                        }),
-                    },
-                    backend,
-                ),
                 Refusal::RequiresFiniteHyperBound { bound, found } => disposed(
                     DispositionKind::RequiresBound,
                     DispositionDiagnostic {
