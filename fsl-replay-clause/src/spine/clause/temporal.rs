@@ -2285,8 +2285,7 @@ fn admit_and_evaluate(
         ..
     } = trace
     {
-        // FR-645 keeps each refusal's existing stage: an empty timestamped
-        // trace was refused at admit before the trace refusals were named.
+        // FR-645 keeps the empty timestamped trace refusal at admission.
         if observations.is_empty() {
             return early(refused("invalid-value", BTreeMap::new()));
         }
