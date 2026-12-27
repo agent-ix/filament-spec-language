@@ -542,6 +542,52 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
     compare_clause("true");
 }
 
+#[trace("FR-294-AC-8")]
+#[test]
+fn jit_refuses_a_full_clause_report_before_dispatch() {
+    let (package, _) = reach_package();
+    let name = crate::common::name("Reach");
+    let graph = package.checker_record().checked();
+    let checked = graph.state_clause("Reach").expect("Reach is checked");
+    let root = checked.body().root();
+    let key = graph.node_key(root).expect("the checked root has a key").clone();
+    let input = reach_observations(&package, true);
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    let prepared = Jit
+        .prepare(
+            &package,
+            &[EntrySelection::clause(name.clone())],
+            &PrepareLimits::default(),
+            bounds.cancel(),
+        )
+        .expect("the JIT prepares the clause for projected evaluation");
+    assert!(prepared.unsupported().is_empty());
+
+    let prepared: &dyn PreparedEntries = &prepared;
+    crate::common::with_ctx(&bounds, None, |ctx| {
+        let result = prepared.evaluate_clause(
+            &name,
+            &input,
+            &fsl_eval::execution::CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
+            ctx,
+            bounds.cancel(),
+        );
+        assert!(matches!(
+            result,
+            Err(filament_eval::CallFailure::Unsupported(filament_eval::UnsupportedEntry {
+                backend: ExecutionBackendChoice::Jit,
+                cause: UnsupportedCause::Untranslatable {
+                    construct: UntranslatableConstruct::Operation(operation),
+                    location: filament_eval::UntranslatableLocation::Expression(location),
+                },
+            })) if operation == key && &location == root.location()
+        ));
+        assert_eq!(ctx.begin_dispatch().expect("the context remains active"), 1);
+    });
+}
+
 #[trace("FR-1054-AC-2")]
 #[test]
 fn four_workers_share_one_prepared_jit_with_independent_bindings_and_dispatches() {

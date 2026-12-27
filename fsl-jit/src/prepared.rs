@@ -23,7 +23,7 @@ use fsl_eval::execution::{
     CallLimits, EntryKind, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits,
     PrepareSteps, PreparedCall, PreparedEntries,
 };
-use fsl_eval::value::admit_arguments;
+use fsl_eval::value::{admit_arguments, ClauseEvaluation};
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -596,6 +596,67 @@ impl PreparedEntries for PreparedJit<'_> {
         )
     }
 
+    fn evaluate_clause(
+        &self,
+        clause: &QualifiedName,
+        input: &AdmittedObservations,
+        _limits: &CallLimits,
+        exec: &mut EvalContext<'_>,
+        cancel: &Cancel,
+    ) -> Result<ClauseEvaluation, CallFailure> {
+        if let Some(cause) = cancel.cause() {
+            return Err(CallFailure::Cancelled(cause));
+        }
+        if let Some((_, reason)) = self.unsupported.iter().find(|(selection, _)| {
+            selection.kind() == EntryKind::Clause && selection.name() == Some(clause)
+        }) {
+            return Err(match reason.checked_copy(exec.bounds(), exec.builder()) {
+                Ok(reason) => CallFailure::Unsupported(reason),
+                Err(Stop::Cancelled { cause }) => CallFailure::Cancelled(cause),
+                Err(stop) => CallFailure::Storage { parameter: 0, stop },
+            });
+        }
+        if !self.compiled_clauses.contains_key(clause) {
+            return Err(InputRefusal::UnknownClause(clause.render_double_colon()).into());
+        }
+        let graph = self.package.checker_record().checked();
+        let checked_clause = graph
+            .state_clause(&clause.render_double_colon())
+            .ok_or_else(|| InputRefusal::UnknownClause(clause.render_double_colon()))?;
+        if input.clause != *checked_clause.identity() {
+            return Err(InputRefusal::ObservationsMismatch.into());
+        }
+        let root = checked_clause.body().root();
+        let key = graph.node_key(root).ok_or_else(|| {
+            CallFailure::Fault(InternalFault::new(
+                "FR-560",
+                "jit-clause-report-root-has-key",
+            ))
+        })?;
+        let ExpressionOwner::StateClause { clause: owner, .. } = &root.location().origin else {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-560",
+                "jit-clause-report-root-has-clause-owner",
+            )));
+        };
+        let _location_storage = exec
+            .bounds()
+            .poll()
+            .and_then(|()| exec.builder().reserve(filament_exact::length_amount(owner.len())))
+            .map_err(|stop| match stop {
+                Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
+                stop => CallFailure::Storage { parameter: 0, stop },
+            })?;
+        // The generated body produces the scalar outcome without the native clause trail.
+        Err(CallFailure::Unsupported(UnsupportedEntry {
+            backend: ExecutionBackendChoice::Jit,
+            cause: UnsupportedCause::Untranslatable {
+                construct: UntranslatableConstruct::Operation(key.clone()),
+                location: filament_eval::UntranslatableLocation::Expression(root.location().clone()),
+            },
+        }))
+    }
+
     #[implements("FR-279-AC-6", "FR-294-AC-3")]
     fn evaluate_expression(
         &self,
@@ -925,7 +986,7 @@ pub(super) fn finish_evaluation(
         (Status::Stopped, Some(Halt::FamilyRefused(cause, location, record))) => Ok(Evaluation {
             outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)),
             location: Some(location),
-            losses,
+            losses: Vec::new(),
             stop: Some(record),
             peak_live_occurrences,
         }),
@@ -940,7 +1001,7 @@ pub(super) fn finish_evaluation(
             Ok(Evaluation {
                 outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)),
                 location: Some(location),
-                losses,
+                losses: Vec::new(),
                 stop: Some(record),
                 peak_live_occurrences,
             })

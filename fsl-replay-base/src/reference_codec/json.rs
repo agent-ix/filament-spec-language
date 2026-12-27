@@ -480,25 +480,41 @@ impl Admission<'_> {
     }
 
     fn json_value_with(&self, bytes: &[u8], policy: NumberPolicy) -> Result<Value, ModelKeyError> {
+        let document = self.admit_document(bytes, u64::MAX)?;
+        self.parsed_json(document.root(), policy)
+    }
+
+    pub(super) fn admit_document(
+        &self,
+        bytes: &[u8],
+        max_bytes: u64,
+    ) -> Result<filament_canonical::Document, ModelKeyError> {
         self.work(bytes.len())?;
-        let document =
-            filament_canonical::read_with_reservation(bytes, u64::MAX, &mut Provision(self))
-                .map_err(|error| match error {
-                    ReadError::Allocation { requested } => ModelKeyError::Encoding(
-                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-                    ),
-                    ReadError::ReservationDenied { .. } => self
-                        .failure
-                        .borrow_mut()
-                        .take()
-                        .unwrap_or(ModelKeyError::Unsupported("canonical reader reservation")),
-                    ReadError::Limit(_) => ModelKeyError::SizeOverflow,
-                    ReadError::Malformed { .. }
-                    | ReadError::NumberOutOfRange { .. }
-                    | ReadError::DuplicateName { .. } => ModelKeyError::Unsupported(MALFORMED),
-                    _ => ModelKeyError::Unsupported(MALFORMED),
-                })?;
-        self.build_json(Input::Parsed(document.root()), usize::MAX, policy, None)
+        filament_canonical::read_with_reservation(bytes, max_bytes, &mut Provision(self)).map_err(
+            |error| match error {
+                ReadError::Allocation { requested } => ModelKeyError::Encoding(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                ),
+                ReadError::ReservationDenied { .. } => self
+                    .failure
+                    .borrow_mut()
+                    .take()
+                    .unwrap_or(ModelKeyError::Unsupported("canonical reader reservation")),
+                ReadError::Limit(_) => ModelKeyError::SizeOverflow,
+                ReadError::Malformed { .. }
+                | ReadError::NumberOutOfRange { .. }
+                | ReadError::DuplicateName { .. } => ModelKeyError::Unsupported(MALFORMED),
+                _ => ModelKeyError::Unsupported(MALFORMED),
+            },
+        )
+    }
+
+    pub(super) fn admitted_member(&self, node: NodeRef<'_>) -> Result<Value, ModelKeyError> {
+        self.parsed_json(node, NumberPolicy::LegacyText)
+    }
+
+    fn parsed_json(&self, node: NodeRef<'_>, policy: NumberPolicy) -> Result<Value, ModelKeyError> {
+        self.build_json(Input::Parsed(node), usize::MAX, policy, None)
             .map_err(|error| match error {
                 RecordingJsonBuildError::Key(error) => error,
                 RecordingJsonBuildError::NumberHintMismatch { .. } => {

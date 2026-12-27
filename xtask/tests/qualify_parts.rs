@@ -200,15 +200,17 @@ impl fsl_eval::execution::PreparedEntries for RoundingPrepared<'_> {
         Ok(result)
     }
 
-    fn evaluate(
+    fn evaluate_clause(
         &self,
         clause: &fsl_foundation::QualifiedName,
         input: &fsl_semantics::model::observation::AdmittedObservations,
         limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &filament_exact::Cancel,
-    ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
-        fsl_eval::execution::PreparedEntries::evaluate(&self.0, clause, input, limits, ctx, cancel)
+    ) -> Result<fsl_eval::value::ClauseEvaluation, filament_eval::CallFailure> {
+        fsl_eval::execution::PreparedEntries::evaluate_clause(
+            &self.0, clause, input, limits, ctx, cancel,
+        )
     }
 }
 
