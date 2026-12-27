@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use filament_contract_model::{
     CheckedAbstractionFrame, CheckedNodeId, CheckedOccurrence, CheckedPackageV2,
-    CheckedSemanticNodeV2, CheckedTerm,
+    CheckedSemanticNodeV2, CheckedTerm, RequirementItemRow,
 };
-use filament_exact::{StopRecord, Value, ValueType};
+use filament_exact::{StopRecord, StorageLease, Value, ValueType};
 use ix_trace_rs::implements;
 
 use crate::goal::{Goal, GoalRecord};
@@ -134,7 +134,7 @@ impl<'a> Occurrence<'a> {
         self.node
     }
 
-    fn same(self, other: Self) -> bool {
+    pub(crate) fn same(self, other: Self) -> bool {
         std::ptr::eq(self.package, other.package)
             && std::ptr::eq(self.node, other.node)
             && std::ptr::eq(self.site, other.site)
@@ -528,6 +528,7 @@ impl EffectSet {
 pub struct PreparedMember<'a, Job, Snapshot, Abi> {
     job: &'a Job,
     invocation: &'a Invocation<'a, Snapshot, Abi>,
+    operation: Option<CheckedOperation<'a>>,
     program: Program<'a>,
 }
 
@@ -547,6 +548,11 @@ impl<'a, Job, Snapshot, Abi> PreparedMember<'a, Job, Snapshot, Abi> {
     /// The sealed semantic program used by this member.
     pub const fn program(&self) -> &Program<'a> {
         &self.program
+    }
+
+    /// The exact checked operation joined to this member's resolved call.
+    pub const fn operation(&self) -> Option<CheckedOperation<'a>> {
+        self.operation
     }
     /// The original effect comparisons.
     pub const fn effects(&self) -> &EffectSet {
@@ -780,6 +786,7 @@ pub struct InstructionInput<'a> {
 pub struct Program<'a> {
     id: ProgramId,
     original: Occurrence<'a>,
+    requirement: Option<&'a RequirementItemRow>,
     shapes: Box<[Shape<'a>]>,
     sites: Box<[Site<'a>]>,
     reads: Box<[SiteId]>,
@@ -797,6 +804,7 @@ pub struct Program<'a> {
     slots: Box<[ShapeId]>,
     abi_types: u32,
     effects: EffectSet,
+    _shape_storage: Option<StorageLease>,
 }
 
 impl<'a> Program<'a> {
@@ -807,6 +815,11 @@ impl<'a> Program<'a> {
     /// The original checked occurrence retained by this program.
     pub const fn original(&self) -> Occurrence<'a> {
         self.original
+    }
+
+    /// The original requirement row, when the program was prepared from one.
+    pub const fn requirement(&self) -> Option<&'a RequirementItemRow> {
+        self.requirement
     }
     /// The source rule that owns these obligations.
     pub const fn kind(&self) -> RuleKind {
@@ -1134,6 +1147,8 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     member: &'a Job,
     invocation: &'a Invocation<'a, Snapshot, Abi>,
     original: Occurrence<'a>,
+    requirement: Option<&'a RequirementItemRow>,
+    operation: Option<CheckedOperation<'a>>,
     bounds: &'a Bounds,
     kind: RuleKind,
     shapes: Vec<Option<Shape<'a>>>,
@@ -1151,6 +1166,7 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     goals: u32,
     abi_types: u32,
     effects: Vec<SiteId>,
+    pub(crate) shape_storage: Option<StorageLease>,
 }
 
 impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
@@ -1164,6 +1180,8 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             member,
             invocation: member.invocation(),
             original: member.original(),
+            requirement: None,
+            operation: None,
             kind: member.kind(),
             bounds: member.bounds(),
             shapes: Vec::new(),
@@ -1181,6 +1199,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             goals: 0,
             abi_types: 0,
             effects: Vec::new(),
+            shape_storage: None,
         })
     }
 
@@ -1676,6 +1695,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                 index: 0,
             },
             original: self.original,
+            requirement: self.requirement,
             shapes,
             sites: self.sites.into(),
             reads: self.reads.into(),
@@ -1695,10 +1715,12 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             effects: EffectSet {
                 sites: self.effects.into(),
             },
+            _shape_storage: self.shape_storage,
         };
         Ok(PreparedMember {
             job: self.member,
             invocation: self.invocation,
+            operation: self.operation,
             program,
         })
     }

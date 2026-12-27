@@ -406,6 +406,7 @@ dependencies = [
  "fsl-cst",
  "fsl-eval",
  "fsl-foundation",
+ "fsl-proof-ir",
  "fsl-replay",
  "ix-trace-rs",
 ]

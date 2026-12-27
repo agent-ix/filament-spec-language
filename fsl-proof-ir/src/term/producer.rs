@@ -50,6 +50,7 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
     if !admitted || !checked_rule(builder.kind, occurrence, requirement) {
         return Err(invalid().into());
     }
+    builder.requirement = Some(requirement);
     let condition_term = match (builder.kind, &occurrence.original().body) {
         (
             RuleKind::Precondition
@@ -60,7 +61,7 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         ) => arguments.last().ok_or_else(missing)?,
         (_, body) => body,
     };
-    let invocation = match builder.invocation {
+    builder.operation = match builder.invocation {
         Invocation::InputsOnly => None,
         Invocation::Call(_, resolved) => Some(checked_call(
             occurrence,
@@ -73,12 +74,21 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
     let entry = builder.reserve_block()?;
     let mut sites = Vec::new();
     let mut goal = None;
+    let mut previous_input = None;
     for read in builder.expected_reads {
         bounds.poll()?;
         let condition =
             read.occurrence().same(occurrence) && std::ptr::eq(read.path(), condition_term);
         if !std::ptr::eq(read.occurrence().package(), package) {
             return Err(invalid().into());
+        }
+        if !condition {
+            let position = input_position(occurrence, requirement, read.occurrence().node())
+                .ok_or_else(invalid)?;
+            if previous_input.is_some_and(|previous| position <= previous) {
+                return Err(invalid().into());
+            }
+            previous_input = Some(position);
         }
         let type_subject =
             if condition && !std::ptr::eq(condition_term, &occurrence.original().body) {
@@ -119,7 +129,7 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         builder.record_read(site)?;
         if condition {
             if !matches!(read.domain(), ValueType::Boolean)
-                || invocation.is_some() && read.phase() == Phase::Entry
+                || builder.operation.is_some() && read.phase() == Phase::Entry
             {
                 return Err(invalid().into());
             }
@@ -131,7 +141,10 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
     }
     let (goal_site, condition) = goal.ok_or_else(missing)?;
     let mut body = Vec::new();
-    let mut call = invocation.map(|anchor| builder.call(anchor)).transpose()?;
+    let mut call = builder
+        .operation
+        .map(|_| builder.call(occurrence))
+        .transpose()?;
     let mut phase = Phase::Entry;
     for (site, value, shape, read) in sites {
         if !phase_in_order(phase, read.phase()) {
@@ -202,6 +215,32 @@ fn same_node(
         .structural_key(left)
         .zip(package.structural_key(right))
         .is_some_and(|(left, right)| std::ptr::eq(left, right))
+}
+
+fn input_position(
+    original: Occurrence<'_>,
+    requirement: &RequirementItemRow,
+    node: &CheckedNodeId,
+) -> Option<usize> {
+    match &requirement.record {
+        Some(RequirementRecord::ValueValidity(record)) => record
+            .extent_roots
+            .iter()
+            .position(|key| same_node(original, key, node)),
+        Some(RequirementRecord::OperationContract(_)) => {
+            let CheckedTerm::Application { arguments, .. } = &original.original().body else {
+                return None;
+            };
+            let Some(CheckedTerm::Aggregate { members, .. }) = arguments.first() else {
+                return None;
+            };
+            members.iter().position(|member| {
+                matches!(member,
+                CheckedTerm::Reference { target } if same_node(original, target, node))
+            })
+        }
+        None => None,
+    }
 }
 
 /// The original checked operation's context, name, frame and anchor.
@@ -298,7 +337,7 @@ fn checked_call<'a, Abi>(
     resolved: &Resolved<'a, Abi>,
     bounds: &ExecutionBounds,
     storage: &StorageBudget,
-) -> Result<Occurrence<'a>, ShapeProjectionRefusal<'a>> {
+) -> Result<CheckedOperation<'a>, ShapeProjectionRefusal<'a>> {
     let missing = || Diagnostic::at(DiagnosticCode::MissingMember, original);
     let invalid = || Diagnostic::at(DiagnosticCode::InvalidProgram, original);
     let Some(RequirementRecord::OperationContract(record)) = &requirement.record else {
@@ -331,9 +370,7 @@ fn checked_call<'a, Abi>(
     if !retained {
         return Err(invalid().into());
     }
-    // Preserve the selected clause occurrence. The exact operation and Rust
-    // projection remain in the original invocation loan.
-    Ok(original)
+    Ok(checked)
 }
 
 fn checked_rule(

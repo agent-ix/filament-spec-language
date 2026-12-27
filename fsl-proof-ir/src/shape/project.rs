@@ -97,12 +97,20 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             pending: Vec::new(),
             nominal: Vec::new(),
             scratch: storage.reserve(0)?,
+            retained: storage.reserve(0)?,
         };
         let root = work.enqueue(ty)?;
         while let Some((id, ty)) = work.pending.pop() {
             work.bounds.poll()?;
             let shape = work.shape(ty)?;
             work.builder.define_shape(id, shape)?;
+        }
+        if let Some(owner) = &mut work.builder.shape_storage {
+            owner
+                .merge(work.retained)
+                .map_err(|_| Diagnostic::new(DiagnosticCode::ForeignOwner))?;
+        } else {
+            work.builder.shape_storage = Some(work.retained);
         }
         Ok(root)
     }
@@ -116,6 +124,7 @@ struct Projection<'work, 'a, J, S, A, D> {
     pending: Vec<(ShapeId, &'a ValueType)>,
     nominal: Vec<(&'a NodeKey, ShapeId)>,
     scratch: StorageLease,
+    retained: StorageLease,
 }
 
 impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
@@ -132,7 +141,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 }
             }
         }
-        let id = self.builder.reserve_shape()?;
+        let id = self.reserve_shape()?;
         push(&mut self.pending, (id, ty), &mut self.scratch, self.storage)?;
         if let Some(key) = nominal {
             push(
@@ -146,6 +155,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
     }
 
     fn fields(&mut self, fields: &[DeclaredField<'a>]) -> Result<'a, Box<[Field]>> {
+        retain::<Field>(&mut self.retained, fields.len())?;
+        retain::<FieldInput<'_>>(&mut self.retained, fields.len())?;
         let mut projected = Vec::new();
         for field in fields {
             self.bounds.poll()?;
@@ -169,6 +180,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             ShapeInput::Tag(declaration) => Shape::Tag(declaration),
             ShapeInput::Option(payload) => {
                 let child = self.enqueue(payload)?;
+                retain::<super::Arm>(&mut self.retained, 2)?;
+                retain::<FieldInput<'_>>(&mut self.retained, 1)?;
+                retain::<Field>(&mut self.retained, 1)?;
                 let field =
                     self.builder
                         .field(FieldInput::BuiltinPayload(0), child, Presence::Required)?;
@@ -180,28 +194,27 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     ]),
                 }
             }
-            ShapeInput::Composite(key) => {
-                match self.declarations.nominal(key).ok_or_else(missing)? {
-                    Nominal::Product(declaration, fields) => Shape::Product {
+            ShapeInput::Composite(key) => match self.nominal(key)? {
+                Nominal::Product(declaration, fields) => Shape::Product {
+                    declaration,
+                    fields: self.fields(fields)?,
+                },
+                Nominal::Sum(declaration, members) => {
+                    retain::<super::Arm>(&mut self.retained, members.len())?;
+                    let mut arms = Vec::new();
+                    for (position, arm) in members.iter().enumerate() {
+                        let position = u32::try_from(position)
+                            .map_err(|_| Diagnostic::new(DiagnosticCode::Capacity))?;
+                        let fields = self.fields(arm.fields)?;
+                        let arm = self.builder.arm(position, fields)?;
+                        push(&mut arms, arm, &mut self.scratch, self.storage)?;
+                    }
+                    Shape::Sum {
                         declaration,
-                        fields: self.fields(fields)?,
-                    },
-                    Nominal::Sum(declaration, members) => {
-                        let mut arms = Vec::new();
-                        for (position, arm) in members.iter().enumerate() {
-                            let position = u32::try_from(position)
-                                .map_err(|_| Diagnostic::new(DiagnosticCode::Capacity))?;
-                            let fields = self.fields(arm.fields)?;
-                            let arm = self.builder.arm(position, fields)?;
-                            push(&mut arms, arm, &mut self.scratch, self.storage)?;
-                        }
-                        Shape::Sum {
-                            declaration,
-                            arms: arms.into_boxed_slice(),
-                        }
+                        arms: arms.into_boxed_slice(),
                     }
                 }
-            }
+            },
             ShapeInput::Collection(domain) => Shape::Seq {
                 elem: self.enqueue(domain.element())?,
                 size: size(domain.bound()),
@@ -244,6 +257,52 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         })
     }
 
+    fn nominal(&self, key: &NodeKey) -> Result<'a, Nominal<'a>> {
+        let missing = || Diagnostic::new(DiagnosticCode::MissingMember);
+        let invalid = || Diagnostic::new(DiagnosticCode::InvalidProgram);
+        let nominal = self.declarations.nominal(key).ok_or_else(missing)?;
+        let identities = self.declarations.exact_identities();
+        if let Nominal::Product(ProductDeclaration::Record(declaration), fields) = nominal {
+            for row in identities.source_record_rows() {
+                self.bounds.poll()?;
+                if &row.record_key != key {
+                    continue;
+                }
+                if declaration.package().structural_key(declaration.node())
+                    != Some(&row.structural_node)
+                    || fields.len() != row.members.len()
+                {
+                    return Err(invalid().into());
+                }
+                for (position, (field, original)) in fields.iter().zip(&row.members).enumerate() {
+                    self.bounds.poll()?;
+                    let correct_type = original.value_type.as_deref().map_or_else(
+                        || {
+                            matches!(field.ty, ValueType::ClockReference)
+                                && original.collections.is_empty()
+                        },
+                        |original_type| original_type == field.ty,
+                    );
+                    let presence = match original.presence {
+                        filament_exact::Presence::Required => Presence::Required,
+                        filament_exact::Presence::Optional => Presence::OptionalNullable,
+                    };
+                    if !correct_type
+                        || field.presence != presence
+                        || !matches!(field.identity,
+                        FieldInput::Named { declaration: owner, name, position: ordinal }
+                            if owner.same(declaration) && name == original.admitted_name.as_ref()
+                                && ordinal as usize == position)
+                    {
+                        return Err(invalid().into());
+                    }
+                }
+                break;
+            }
+        }
+        Ok(nominal)
+    }
+
     fn sequence(&mut self, scalar: ScalarLaw<'a>, size: Size) -> Result<'a, Shape<'a>> {
         let elem = self.finish(Shape::Scalar(scalar))?;
         Ok(Shape::Seq {
@@ -254,13 +313,21 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
     }
 
     fn finish(&mut self, shape: Shape<'a>) -> Result<'a, ShapeId> {
-        let id = self.builder.reserve_shape()?;
+        let id = self.reserve_shape()?;
         self.builder.define_shape(id, shape)?;
         Ok(id)
     }
 
+    fn reserve_shape(&mut self) -> Result<'a, ShapeId> {
+        retain::<Shape<'_>>(&mut self.retained, 1)?;
+        Ok(self.builder.reserve_shape()?)
+    }
+
     fn json(&mut self) -> Result<'a, Shape<'a>> {
-        let value = self.builder.reserve_shape()?;
+        retain::<super::Arm>(&mut self.retained, 6)?;
+        retain::<Field>(&mut self.retained, 5)?;
+        retain::<FieldInput<'_>>(&mut self.retained, 5)?;
+        let value = self.reserve_shape()?;
         let text = self.sequence(ScalarLaw::Unicode(UnicodeProfile::Raw), Size::Mathematical)?;
         let key = self.finish(text)?;
         let object = self.finish(Shape::Map {
@@ -299,6 +366,16 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
 
 fn size(bound: Option<CardinalityBound>) -> Size {
     bound.map_or(Size::Mathematical, Size::Finite)
+}
+
+fn retain<T>(lease: &mut StorageLease, count: usize) -> std::result::Result<(), Stop> {
+    let bytes = (std::mem::size_of::<T>() as u128) * count as u128 + u128::from(lease.bytes());
+    let bytes = u64::try_from(bytes).map_err(|_| {
+        Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Unrepresentable,
+        })
+    })?;
+    lease.resize(bytes)
 }
 
 fn push<T>(
