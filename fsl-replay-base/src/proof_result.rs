@@ -2408,11 +2408,10 @@ impl<A> TerminalStorage<A> {
     /// The linked result reader must compare the scope before calling this.
     #[implements("FSpec-FR-331-AC-91", "FSpec-FR-331-AC-99")]
     pub fn from_linked_proof(
-        index: RequestIndex,
-        backend: BackendId,
         basis: ProofBasis,
         scope: fsl_package_read::export::AdmittedProofScope,
     ) -> Result<Self, TerminalRecordRefusal> {
+        let (index, backend, scope) = scope.into_parts();
         if !matches!(
             (backend.as_str(), &basis),
             (
@@ -2430,7 +2429,7 @@ impl<A> TerminalStorage<A> {
             TerminalValue::Proved {
                 basis: ProofBasis::Linked {
                     basis: Box::new(basis),
-                    scope: std::sync::Arc::new(scope.into_scope()),
+                    scope: std::sync::Arc::new(scope),
                 },
                 certification: Certification::Uncertified,
             },

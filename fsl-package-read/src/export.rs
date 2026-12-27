@@ -28,7 +28,7 @@ mod proof_job;
 
 pub use proof_job::{
     AdmittedProofScope, EmittedMemberScope, InvariantMembers, OperationBinding, PreparedProof,
-    ProofJob, ProofSelectionRefusal, ProofSource, SelectedConstraint, Target,
+    ProofJob, ProofMember, ProofSelectionRefusal, ProofSource, SelectedConstraint, Target,
 };
 
 /// An item with every binding it references, in ascending key order.

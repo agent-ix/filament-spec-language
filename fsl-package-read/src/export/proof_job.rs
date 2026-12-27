@@ -9,6 +9,7 @@ use filament_contract_model::{
 };
 use filament_exact::{Bounds, Stop, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package_base::obligation_identity::{ObligationIdentity, ObligationIdentityError};
 use fsl_package_base::wire_id::{try_structural_id_bounded, BoundedStructuralIdError};
 
@@ -138,6 +139,15 @@ pub struct PreparedProof<'p> {
 /// A proof consumer borrows one projection from its preparation owner.
 pub struct ProofJob<'a>(&'a PreparedProof<'a>);
 
+/// One semantic member of the selected linked proof in original order.
+#[derive(Clone, Copy, Debug)]
+pub enum ProofMember<'a> {
+    /// A value, definedness or initial-state member owes no Rust invocation.
+    Inputs,
+    /// This member owes the original checked operation invocation.
+    Call(&'a OperationBinding<'a>),
+}
+
 /// The original identity authority of a checked proof input.
 pub enum ProofSource<'a> {
     /// The strict read of the original source emission.
@@ -181,6 +191,9 @@ impl<'a> ProofSource<'a> {
 #[derive(Debug)]
 pub struct AdmittedProofScope {
     obligation: ObligationIdentity,
+    index: RequestIndex,
+    backend: BackendId,
+    member_count: usize,
     scope: Vec<serde_json::Value>,
 }
 
@@ -203,9 +216,14 @@ impl AdmittedProofScope {
         &self.scope
     }
 
-    /// Consume the receipt in the existing FSL terminal record owner.
-    pub fn into_scope(self) -> Vec<serde_json::Value> {
-        self.scope
+    /// Number of original members whose emission the package reader checked.
+    pub const fn member_count(&self) -> usize {
+        self.member_count
+    }
+
+    /// Consume the receipt with its original request item and linked backend.
+    pub fn into_parts(self) -> (RequestIndex, BackendId, Vec<serde_json::Value>) {
+        (self.index, self.backend, self.scope)
     }
 }
 
@@ -238,6 +256,40 @@ impl<'a> ProofJob<'a> {
     /// The semantic target retained by this preparation.
     pub fn target(&self) -> &'a Target<'a> {
         &self.0.target
+    }
+
+    /// Count all required members of the original linked proof.
+    pub fn member_count(&self) -> usize {
+        match self.target() {
+            Target::Value { .. }
+            | Target::Definedness(_)
+            | Target::Post { .. }
+            | Target::Frame(_) => 1,
+            Target::Invariant { members, .. } => 1 + members.operations().len(),
+            Target::Model(_) => 0,
+        }
+    }
+
+    /// Read the original member at this zero-based proof position.
+    pub fn member(&self, position: usize) -> Option<ProofMember<'a>> {
+        match (self.target(), position) {
+            (Target::Value { .. } | Target::Definedness(_) | Target::Invariant { .. }, 0) => {
+                Some(ProofMember::Inputs)
+            }
+            (Target::Post { call, .. } | Target::Frame(call), 0) => Some(ProofMember::Call(call)),
+            (Target::Invariant { members, .. }, position) => members
+                .operations()
+                .get(position - 1)
+                .map(ProofMember::Call),
+            (
+                Target::Model(_)
+                | Target::Value { .. }
+                | Target::Definedness(_)
+                | Target::Post { .. }
+                | Target::Frame(_),
+                _,
+            ) => None,
+        }
     }
 
     /// Read a scalar domain from this proof's admitted package.
@@ -281,13 +333,33 @@ impl<'a> ProofJob<'a> {
     /// Authenticate every ordered member and the restrictions it recorded.
     pub fn admit_emitted_scope(
         &self,
+        index: RequestIndex,
+        backend: &BackendId,
         emitted: &[EmittedMemberScope<'_>],
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<AdmittedProofScope, ProofSelectionRefusal> {
+        let constrained = matches!(
+            self.target(),
+            Target::Invariant {
+                constraint: Some(_),
+                ..
+            }
+        );
+        if !matches!(backend.as_str(), "kani" | "verus")
+            || (constrained && backend.as_str() != "kani")
+        {
+            return Err(ProofSelectionRefusal::EmittedScope);
+        }
+        if emitted.is_empty() || emitted.len() != self.member_count() {
+            return Err(ProofSelectionRefusal::EmittedScope);
+        }
         let scope = scope::admit(self.package(), self.target(), emitted, bounds, storage)?;
         Ok(AdmittedProofScope {
             obligation: self.obligation().clone(),
+            index,
+            backend: backend.clone(),
+            member_count: emitted.len(),
             scope,
         })
     }
