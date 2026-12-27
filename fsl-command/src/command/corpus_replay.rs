@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Bounded offline replay of admitted, immutable temporal revisions (FR-1076).
+//! Bounded offline replay of admitted, immutable trace revisions (FR-1076).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use filament_exact::{Cancel, CancelCause};
+use fsl_analyze::analyze::document::Negotiate;
 use fsl_replay_spine::spine::evidence_ledger::{read_evidence_ledger, EvidenceLedgerFile};
 use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
 use ix_trace_rs::implements;
 
-use super::{execute_prepared_clause, PreparedClauseRun, RunError};
+use super::{
+    execute_prepared_clause, PreparedClauseRun, PreparedProtocolReplay, RunError, RunResult,
+};
 
 /// One host-owned correction ledger provision for a corpus execution.
 ///
@@ -41,6 +44,69 @@ pub struct CorpusRevision {
     pub authority: Option<LedgerAuthority>,
     /// Native request and source provisions captured by `prepare_run`.
     pub request: PreparedClauseRun,
+}
+
+/// One immutable linked Analyze revision with its supplied protocol trace.
+pub struct ProtocolCorpusRevision {
+    /// The stable position in the published corpus.
+    pub ordinal: u64,
+    /// The caller's immutable revision identity, unique within this corpus.
+    pub revision: String,
+    /// A known in-corpus predecessor's ordinal, when supplied for ordering.
+    pub after: Option<u64>,
+    /// Admitted request, selected sources and documents, and original clock.
+    pub request: PreparedProtocolReplay,
+}
+
+/// An admitted native revision for the mixed replay corpus.
+pub enum ReplayCorpusRevision {
+    /// Temporal clause replay, optionally bound to a correction authority.
+    Temporal(CorpusRevision),
+    /// Linked finite protocol replay of a supplied trace.
+    Protocol(ProtocolCorpusRevision),
+}
+
+struct CorpusRow {
+    ordinal: u64,
+    revision: String,
+    after: Option<u64>,
+    request: RowRequest,
+}
+
+enum RowRequest {
+    Temporal {
+        request: PreparedClauseRun,
+        authority: Option<LedgerAuthority>,
+    },
+    Protocol(PreparedProtocolReplay),
+}
+
+impl From<CorpusRevision> for CorpusRow {
+    fn from(row: CorpusRevision) -> Self {
+        Self {
+            ordinal: row.ordinal,
+            revision: row.revision,
+            after: row.after,
+            request: RowRequest::Temporal {
+                request: row.request,
+                authority: row.authority,
+            },
+        }
+    }
+}
+
+impl From<ReplayCorpusRevision> for CorpusRow {
+    fn from(row: ReplayCorpusRevision) -> Self {
+        match row {
+            ReplayCorpusRevision::Temporal(row) => row.into(),
+            ReplayCorpusRevision::Protocol(row) => Self {
+                ordinal: row.ordinal,
+                revision: row.revision,
+                after: row.after,
+                request: RowRequest::Protocol(row.request),
+            },
+        }
+    }
 }
 
 /// Caller limits for the entire corpus, in addition to each native row's limits.
@@ -107,12 +173,25 @@ pub struct CorpusPublication {
     pub ledger: Option<Vec<u8>>,
 }
 
+/// A protocol row's original linked Analyze result or native refusal.
+#[derive(Debug, Eq, PartialEq)]
+pub struct ProtocolCorpusPublication {
+    /// Native Analyze command exit code for this row.
+    pub exit_code: u8,
+    /// Canonical native Analyze result bytes, or the outcome of a whole-request refusal.
+    pub document: Vec<u8>,
+    /// Canonical native diagnostic when no Analyze result was produced.
+    pub diagnostic: Option<Vec<u8>>,
+}
+
 /// Publication state of a row.
 #[derive(Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum CorpusOutcome {
     /// A native result or refusal admitted at the corpus publication boundary.
     Published(CorpusPublication),
+    /// A native linked Analyze result or refusal admitted at publication.
+    PublishedProtocol(ProtocolCorpusPublication),
     /// The fixed corpus allowance could not admit this row's result.
     ResultBudget,
     /// A native result could not be serialized or its own ledger was invalid.
@@ -191,7 +270,7 @@ impl Ready {
 }
 
 fn plan_waves(
-    rows: &[CorpusRevision],
+    rows: &[CorpusRow],
     groups: &[Group],
     maximum: NonZeroUsize,
 ) -> Result<Vec<Vec<usize>>, CorpusRefusal> {
@@ -249,7 +328,7 @@ fn charge_ledger(
 }
 
 fn admit_rows(
-    rows: &mut [CorpusRevision],
+    rows: &mut [CorpusRow],
     limit: usize,
 ) -> Result<(Vec<Group>, Vec<Option<EvidenceLedgerFile>>), CorpusRefusal> {
     let mut input_bytes = 0;
@@ -266,25 +345,32 @@ fn admit_rows(
         if row.revision.is_empty() || !revisions.insert(row.revision.as_str()) {
             return Err(CorpusRefusal::RevisionIdentity(row.ordinal));
         }
+        let (request, authority) = match &mut row.request {
+            RowRequest::Protocol(request) => {
+                charge_input_bytes(&mut input_bytes, limit, request.input_bytes())?;
+                groups.push(Group::Independent(index));
+                continue;
+            }
+            RowRequest::Temporal { request, authority } => (request, authority),
+        };
         if !matches!(
-            &row.request.selection,
+            &request.selection,
             ClauseRunSelection::Temporal { .. } | ClauseRunSelection::SampledTemporal { .. }
         ) {
             return Err(CorpusRefusal::OutsideCoverage(row.ordinal));
         }
-        for source in row.request.sources.as_slice() {
+        for source in request.sources.as_slice() {
             charge_input_bytes(&mut input_bytes, limit, source.text().len())?;
         }
-        for bytes in row
-            .request
+        for bytes in request
             .snapshots
             .values()
-            .chain(row.request.invocations.values())
+            .chain(request.invocations.values())
         {
             charge_input_bytes(&mut input_bytes, limit, bytes.len())?;
         }
-        let row_ledger = temporal_ledger(&mut row.request.selection);
-        let group = if let Some(authority) = &row.authority {
+        let row_ledger = temporal_ledger(&mut request.selection);
+        let group = if let Some(authority) = authority {
             let Some(row_ledger) = row_ledger else {
                 return Err(CorpusRefusal::OutsideCoverage(row.ordinal));
             };
@@ -334,7 +420,12 @@ impl Staged {
     }
 }
 
-fn stage_native(request: PreparedClauseRun, allowance: usize, cancel: &Cancel) -> Staged {
+fn stage_request(
+    request: RowRequest,
+    allowance: usize,
+    cancel: &Cancel,
+    stage_protocol: &impl Fn(PreparedProtocolReplay, usize, &Cancel) -> Staged,
+) -> Staged {
     if let Some(cause) = cancel.cause() {
         return Staged {
             outcome: CorpusOutcome::Cancelled {
@@ -345,9 +436,11 @@ fn stage_native(request: PreparedClauseRun, allowance: usize, cancel: &Cancel) -
             started: false,
         };
     }
-    match stage_native_result(request, allowance, cancel) {
-        Ok(staged) => staged,
-        Err(outcome) => Staged::failed(outcome),
+    match request {
+        RowRequest::Temporal { request, .. } => {
+            stage_native_result(request, allowance, cancel).unwrap_or_else(Staged::failed)
+        }
+        RowRequest::Protocol(request) => stage_protocol(request, allowance, cancel),
     }
 }
 
@@ -427,16 +520,53 @@ fn stage_native_result(
     })
 }
 
+#[implements("FR-1076-AC-3")]
+fn stage_protocol_result(
+    result: std::result::Result<RunResult, Box<RunError>>,
+    allowance: usize,
+) -> Result<Staged, CorpusOutcome> {
+    let mut remaining = allowance;
+    let (exit_code, document, diagnostic) = match result {
+        Ok(result) => (
+            result.exit_code,
+            encode_staged(result.value.as_value(), &mut remaining)?,
+            None,
+        ),
+        Err(error) => {
+            let message = error.value().map_err(|_| CorpusOutcome::OutputFault)?;
+            let diagnostic = encode_staged(&message, &mut remaining);
+            fsl_foundation::node_wire::discard_node_json(message);
+            let diagnostic = diagnostic?;
+            let projection =
+                crate::outcome_format::outcome_document_value(&error.outcome_document())
+                    .map_err(|_| CorpusOutcome::OutputFault)?;
+            let document = encode_staged(&projection, &mut remaining);
+            fsl_foundation::node_wire::discard_node_json(projection);
+            (error.category().exit_code(), document?, Some(diagnostic))
+        }
+    };
+    Ok(Staged {
+        outcome: CorpusOutcome::PublishedProtocol(ProtocolCorpusPublication {
+            exit_code,
+            document,
+            diagnostic,
+        }),
+        ledger: None,
+        started: true,
+    })
+}
+
 fn execute_wave(
-    jobs: Vec<(usize, PreparedClauseRun)>,
+    jobs: Vec<(usize, RowRequest)>,
     workers: NonZeroUsize,
     allowance: usize,
     cancel: &Cancel,
+    stage_protocol: &(impl Fn(PreparedProtocolReplay, usize, &Cancel) -> Staged + Sync),
 ) -> Vec<(usize, Staged)> {
     if workers == NonZeroUsize::MIN || jobs.len() < 2 {
         return jobs
             .into_iter()
-            .map(|(index, job)| (index, stage_native(job, allowance, cancel)))
+            .map(|(index, job)| (index, stage_request(job, allowance, cancel, stage_protocol)))
             .collect();
     }
     let mut jobs = jobs.into_iter();
@@ -450,7 +580,9 @@ fn execute_wave(
             let handles: Vec<_> = batch
                 .into_iter()
                 .map(|(index, job)| {
-                    scope.spawn(move || (index, stage_native(job, allowance, cancel)))
+                    scope.spawn(move || {
+                        (index, stage_request(job, allowance, cancel, stage_protocol))
+                    })
                 })
                 .collect();
             completed.extend(
@@ -479,7 +611,46 @@ pub fn replay_temporal_corpus(
     limits: &CorpusLimits,
     cancel: &Cancel,
 ) -> Result<Vec<CorpusResult>, CorpusRefusal> {
-    replay_temporal_corpus_with_publication(rows, limits, cancel, |_| {})
+    replay_with_publication(
+        rows.into_iter().map(CorpusRow::from),
+        limits,
+        cancel,
+        |_| {},
+        temporal_only,
+    )
+}
+
+/// Replay a mixed corpus over the native temporal and linked Analyze owners.
+///
+/// The caller supplies its ordinary Analyze negotiator factory. Each protocol
+/// invocation constructs its own negotiator and finishes the original native
+/// result inside the worker, publishing bounded canonical bytes in ordinal order.
+///
+/// # Errors
+/// Returns a corpus admission refusal for invalid metadata or input limits.
+/// Native declines and whole-request refusals remain per-row.
+#[implements("FR-1076-AC-1", "FR-1076-AC-2", "FR-1076-AC-3")]
+pub fn replay_corpus<N: Negotiate>(
+    rows: Vec<ReplayCorpusRevision>,
+    limits: &CorpusLimits,
+    cancel: &Cancel,
+    new_negotiator: impl Fn() -> N + Sync,
+) -> Result<Vec<CorpusResult>, CorpusRefusal> {
+    replay_with_publication(
+        rows.into_iter().map(CorpusRow::from),
+        limits,
+        cancel,
+        |_| {},
+        |request, allowance, cancel| {
+            request.with_result(&mut new_negotiator(), cancel, |result| {
+                stage_protocol_result(result, allowance).unwrap_or_else(Staged::failed)
+            })
+        },
+    )
+}
+
+fn temporal_only(_: PreparedProtocolReplay, _: usize, _: &Cancel) -> Staged {
+    unreachable!("the temporal corpus entry admits only temporal rows")
 }
 
 /// Exercise the normal producer and publication path with a controlled
@@ -493,14 +664,21 @@ pub fn replay_temporal_corpus_with_test_publication(
     cancel: &Cancel,
     before_publication: impl FnMut(usize),
 ) -> Result<Vec<CorpusResult>, CorpusRefusal> {
-    replay_temporal_corpus_with_publication(rows, limits, cancel, before_publication)
+    replay_with_publication(
+        rows.into_iter().map(CorpusRow::from),
+        limits,
+        cancel,
+        before_publication,
+        temporal_only,
+    )
 }
 
-fn replay_temporal_corpus_with_publication(
-    mut rows: Vec<CorpusRevision>,
+fn replay_with_publication(
+    rows: impl ExactSizeIterator<Item = CorpusRow>,
     limits: &CorpusLimits,
     cancel: &Cancel,
     mut before_publication: impl FnMut(usize),
+    stage_protocol: impl Fn(PreparedProtocolReplay, usize, &Cancel) -> Staged + Sync,
 ) -> Result<Vec<CorpusResult>, CorpusRefusal> {
     if rows.len() > limits.rows {
         return Err(CorpusRefusal::Rows {
@@ -508,6 +686,7 @@ fn replay_temporal_corpus_with_publication(
             limit: limits.rows,
         });
     }
+    let mut rows: Vec<_> = rows.collect();
     rows.sort_unstable_by_key(|row| row.ordinal);
     let (groups, mut authorities) = admit_rows(&mut rows, limits.input_bytes)?;
     let waves = plan_waves(&rows, &groups, limits.wave_rows)?;
@@ -545,13 +724,16 @@ fn replay_temporal_corpus_with_publication(
                     .take()
                     .expect("each admitted revision dispatches once");
                 if let Group::Authority(slot) = groups[index] {
-                    *temporal_ledger(&mut row.selection).expect("admitted timestamped authority") =
-                        authorities[slot].clone();
+                    let RowRequest::Temporal { request, .. } = &mut row else {
+                        unreachable!("correction authority can only bind temporal replay");
+                    };
+                    *temporal_ledger(&mut request.selection)
+                        .expect("admitted timestamped authority") = authorities[slot].clone();
                 }
                 (index, row)
             })
             .collect();
-        let staged = execute_wave(jobs, workers, allowance, cancel);
+        let staged = execute_wave(jobs, workers, allowance, cancel, &stage_protocol);
         before_publication(wave_index);
         let cancelled = cancel.cause();
         for (index, staged) in staged {

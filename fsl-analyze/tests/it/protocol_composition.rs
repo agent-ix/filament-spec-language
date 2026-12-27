@@ -210,6 +210,18 @@ fn prepare_replay_item(identity: &str, trace: &Value) -> (Workspace, std::path::
     (ws, path)
 }
 
+fn prepared_protocol_replay_cases() -> [(&'static str, Vec<Value>, &'static str, Option<usize>); 3]
+{
+    let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
+    let mut malformed = vec![steps[1].clone(), steps[0].clone(), steps[2].clone()];
+    malformed[2].as_object_mut().unwrap().remove("post_state");
+    [
+        ("malformed-later", malformed, "declined", Some(2)),
+        ("stale-first", steps[1..2].to_vec(), "declined", Some(0)),
+        ("bare-prefix", steps[..2].to_vec(), "proved", None),
+    ]
+}
+
 #[trace("FR-1076-AC-3", "FR-941-AC-1", "FR-941-AC-2", "FR-941-AC-3")]
 #[test]
 fn prepared_protocol_replay_keeps_native_bytes_after_all_files_are_removed() {
@@ -217,15 +229,8 @@ fn prepared_protocol_replay_keeps_native_bytes_after_all_files_are_removed() {
     use filament_exact::Cancel;
     use fsl_command::command::{analyze, prepare_protocol_replay, RunLimits};
 
-    let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
-    let mut malformed = vec![steps[1].clone(), steps[0].clone(), steps[2].clone()];
-    malformed[2].as_object_mut().unwrap().remove("post_state");
-    for (name, prefix, expected, position) in [
-        ("malformed-later", malformed.as_slice(), "declined", Some(2)),
-        ("stale-first", &steps[1..2], "declined", Some(0)),
-        ("bare-prefix", &steps[..2], "proved", None),
-    ] {
-        let trace = trace_document(name, prefix);
+    for (name, prefix, expected, position) in prepared_protocol_replay_cases() {
+        let trace = trace_document(name, &prefix);
         let (workspace, path) = prepare_replay_item(name, &trace);
         let serial = analyze(&path, &mut Fr290, &Cancel::new()).expect("native analyze record");
         let item = &serial.value.as_value()["items"][0];
@@ -254,6 +259,203 @@ fn prepared_protocol_replay_keeps_native_bytes_after_all_files_are_removed() {
             "{name}"
         );
     }
+}
+
+#[trace("FR-1076-AC-3", "FR-941-AC-1", "FR-941-AC-2", "FR-941-AC-3")]
+#[test]
+fn replay_corpus_protocol_keeps_native_bytes_and_fixed_ordinals() {
+    use std::num::NonZeroUsize;
+
+    use crate::analyze_cli_support::Fr290;
+    use filament_exact::Cancel;
+    use fsl_command::command::corpus_replay::{
+        replay_corpus, CorpusLimits, CorpusOutcome, CorpusRefusal, ProtocolCorpusRevision,
+        ReplayCorpusRevision,
+    };
+    use fsl_command::command::{analyze, prepare_protocol_replay, RunLimits};
+
+    let parent = Cancel::new();
+    let cases = prepared_protocol_replay_cases();
+    let mut serial = Vec::new();
+    for (name, steps, _, _) in &cases {
+        let (_workspace, path) = prepare_replay_item(name, &trace_document(name, steps));
+        let run = analyze(&path, &mut Fr290, &parent).expect("ordinary Analyze settles");
+        serial.push((run.exit_code, run.value.to_bytes().unwrap()));
+    }
+    let prepare = || {
+        cases
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(index, (name, steps, _, _))| {
+                let (workspace, path) = prepare_replay_item(name, &trace_document(name, steps));
+                let request =
+                    prepare_protocol_replay(&path, RunLimits::default(), 4 << 20, &parent)
+                        .expect("frozen replay source");
+                drop(workspace);
+                ReplayCorpusRevision::Protocol(ProtocolCorpusRevision {
+                    ordinal: index as u64 + 1,
+                    revision: (*name).to_owned(),
+                    after: (index == 2).then_some(1),
+                    request,
+                })
+            })
+            .collect()
+    };
+    let allowance = NonZeroUsize::new(64 << 10).unwrap();
+    let mut limits = CorpusLimits {
+        rows: 3,
+        input_bytes: 4 << 20,
+        result_bytes: 3 * allowance.get(),
+        row_result_bytes: allowance,
+        wave_rows: NonZeroUsize::new(3).unwrap(),
+        workers: NonZeroUsize::MIN,
+    };
+    for width in [1, 2, 4] {
+        limits.workers = NonZeroUsize::new(width).unwrap();
+        let actual = replay_corpus(prepare(), &limits, &parent, || Fr290).unwrap();
+        assert_eq!(actual.len(), serial.len());
+        for (index, (row, (exit_code, document))) in actual.iter().zip(&serial).enumerate() {
+            assert_eq!(row.ordinal, index as u64 + 1);
+            assert_eq!(row.revision, cases[index].0);
+            let CorpusOutcome::PublishedProtocol(publication) = &row.outcome else {
+                panic!("native protocol bytes at width {width}: {row:?}");
+            };
+            assert_eq!(publication.exit_code, *exit_code);
+            assert_eq!(publication.document, *document);
+            assert!(publication.diagnostic.is_none());
+        }
+    }
+
+    limits.row_result_bytes = NonZeroUsize::MIN;
+    limits.result_bytes = 3;
+    let refused = replay_corpus(prepare(), &limits, &parent, || Fr290).unwrap();
+    assert!(refused
+        .iter()
+        .all(|row| row.outcome == CorpusOutcome::ResultBudget));
+    limits.input_bytes = 1;
+    assert_eq!(
+        replay_corpus(prepare(), &limits, &parent, || Fr290),
+        Err(CorpusRefusal::InputBytes { limit: 1 })
+    );
+}
+
+#[trace("FR-1076-AC-3", "FR-941-AC-1")]
+#[test]
+fn replay_corpus_protocol_keeps_one_rows_deadline_local() {
+    use std::num::NonZeroUsize;
+
+    use crate::analyze_cli_support::Fr290;
+    use filament_exact::Cancel;
+    use fsl_command::command::corpus_replay::{
+        replay_corpus, CorpusLimits, CorpusOutcome, ProtocolCorpusRevision, ReplayCorpusRevision,
+    };
+    use fsl_command::command::{
+        analyze_with_limits, prepare_protocol_replay, CommandLimits, RunLimits,
+    };
+
+    let steps = order_steps(&[StepKind::Send, StepKind::Receive]);
+    let (workspace, path) = prepare_replay_item("deadline", &trace_document("deadline", &steps));
+    let cancel = Cancel::new();
+    let mut rows = Vec::new();
+    let mut expected = Vec::new();
+    for (index, (deadline_ms, settlement)) in [(Some(0), "incomplete"), (None, "proved")]
+        .into_iter()
+        .enumerate()
+    {
+        let limits = RunLimits {
+            deadline_ms,
+            ..RunLimits::default()
+        };
+        let native = analyze_with_limits(
+            &path,
+            limits,
+            &CommandLimits::analyze(),
+            &mut Fr290,
+            &Cancel::new(),
+        )
+        .expect("the native request has an item to settle");
+        assert_eq!(label(&native.value.as_value()["items"][0]), settlement);
+        expected.push((native.exit_code, native.value.to_bytes().unwrap()));
+        let request = prepare_protocol_replay(&path, limits, 4 << 20, &cancel)
+            .expect("preserve open item at a reached deadline");
+        rows.push(ReplayCorpusRevision::Protocol(ProtocolCorpusRevision {
+            ordinal: index as u64,
+            revision: settlement.to_owned(),
+            after: None,
+            request,
+        }));
+    }
+    drop(workspace);
+    let limits = CorpusLimits {
+        rows: 2,
+        input_bytes: 4 << 20,
+        result_bytes: 128 << 10,
+        row_result_bytes: NonZeroUsize::new(64 << 10).unwrap(),
+        wave_rows: NonZeroUsize::new(2).unwrap(),
+        workers: NonZeroUsize::new(2).unwrap(),
+    };
+    let results = replay_corpus(rows, &limits, &cancel, || Fr290).unwrap();
+    assert!(cancel.cause().is_none());
+    for (result, (exit_code, bytes)) in results.into_iter().zip(expected) {
+        let CorpusOutcome::PublishedProtocol(publication) = result.outcome else {
+            panic!("native deadline item: {result:?}");
+        };
+        assert_eq!(
+            (publication.exit_code, publication.document),
+            (exit_code, bytes)
+        );
+    }
+}
+
+#[trace("FR-1076-AC-3", "FR-941-AC-2")]
+#[test]
+fn replay_corpus_protocol_capture_meters_repeated_source_occurrences() {
+    use filament_exact::Cancel;
+    use fsl_command::command::{prepare_protocol_replay, IntakeLimitKind, RunCause, RunLimits};
+
+    let (workspace, path) = prepare_replay_item("empty", &trace_document("empty", &[]));
+    let mut envelope: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    envelope["request"]["libraries"] = json!([
+        {"identity": "alpha", "source": {"file": "program.fsl", "authority": "test", "identity": "alpha", "document": "Alpha", "formal_revision": 1}},
+        {"identity": "beta", "source": {"file": "program.fsl", "authority": "test", "identity": "beta", "document": "Beta", "formal_revision": 1}}
+    ]);
+    let request = envelope.to_string().into_bytes();
+    workspace.write("analyze.json", &request);
+    let bytes = |name| std::fs::read(workspace.path(name)).unwrap().len();
+    let dependent = 3 * bytes("program.fsl")
+        + bytes("model.json")
+        + envelope["request"]["documents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|document| bytes(document["file"].as_str().unwrap()))
+            .sum::<usize>();
+    let total = request.len() + dependent;
+    let cancel = Cancel::new();
+    let native_limits = RunLimits {
+        dependent_bytes: dependent,
+        ..RunLimits::default()
+    };
+    let prepared = prepare_protocol_replay(&path, native_limits, total, &cancel)
+        .expect("all selected occurrences exactly fit");
+    assert_eq!(prepared.input_bytes(), total);
+    let error = prepare_protocol_replay(&path, native_limits, total - 1, &cancel)
+        .err()
+        .expect("a repeated occurrence exceeds the capture ceiling");
+    assert!(
+        matches!(error.cause, RunCause::Limit(IntakeLimitKind::DependentBytes { maximum }) if maximum == total - 1)
+    );
+    let native_limits = RunLimits {
+        dependent_bytes: dependent - 1,
+        ..native_limits
+    };
+    let error = prepare_protocol_replay(&path, native_limits, total, &cancel)
+        .err()
+        .expect("the native ceiling also counts every selection");
+    assert!(
+        matches!(error.cause, RunCause::Limit(IntakeLimitKind::DependentBytes { maximum }) if maximum == dependent - 1)
+    );
 }
 
 /// Reusing a trace identity for separate requests must keep each request's
