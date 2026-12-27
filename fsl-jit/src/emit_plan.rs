@@ -228,11 +228,8 @@ fn visit_code(
     allowed_imports: &[FuncId],
     meter: &mut PrepareSteps<'_>,
 ) -> Result<(), Failed> {
-    audit_relocations(context, function, allowed_functions, allowed_imports).map_err(|failure| {
-        #[cfg(feature = "test-support")]
-        eprintln!("JIT relocation audit failure: {failure}");
-        fault(failure.reason)
-    })?;
+    audit_relocations(context, function, allowed_functions, allowed_imports)
+        .map_err(|failure| fault(failure.reason))?;
     let code = context
         .compiled_code()
         .ok_or_else(|| fault("jit-plan-code-present"))?;
@@ -424,22 +421,6 @@ fn audit_compiled_x86_call_associations(
             _ => false,
         };
         if !valid_encoding {
-            #[cfg(feature = "test-support")]
-            {
-                let start = usize::try_from(relocation.offset.saturating_sub(8)).unwrap_or(0);
-                let end = usize::try_from(site.saturating_add(8))
-                    .unwrap_or(bytes.len())
-                    .min(bytes.len());
-                eprintln!(
-                    "JIT relocation encoding failure: function={function} block={} target={} marker={marker} kind={:?} relocation={} site={} bytes={:02x?}",
-                    call.block,
-                    call.target,
-                    relocation.kind,
-                    relocation.offset,
-                    site,
-                    bytes.get(start..end).unwrap_or_default(),
-                );
-            }
             return Err(AuditFailure::new(
                 function,
                 Some(call.block),
