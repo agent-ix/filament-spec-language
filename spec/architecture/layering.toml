@@ -1635,7 +1635,7 @@ name = "checked-closure-consumer"
 layer = "acceptance-support"
 core = false
 normal = ["filament-eval", "filament-exact", "filament-semantic-value", "fsl-cst", "fsl-replay"]
-dev = ["fsl-package", "fsl-proof-ir"]
+dev = ["fsl-model-intake", "fsl-package", "fsl-proof-ir"]
 build = []
 
 [[packages]]
