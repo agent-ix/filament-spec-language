@@ -524,7 +524,7 @@ fn original_argument_range(
 ) -> serde_json::Value {
     use serde_json::json;
 
-    let operation = crate::BarePackage::new(&checked)
+    let operation = crate::BarePackage::new(checked)
         .node_key(member.anchor(), bounds, storage)
         .unwrap()
         .unwrap();

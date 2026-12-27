@@ -130,7 +130,7 @@ pub use model::{
 };
 pub(crate) use model::{
     model_node_content, population_node_content, SelectedModelEnumDeclaration,
-    SelectedModelEnumMember, SelectedOperationMember,
+    SelectedModelEnumMember,
 };
 pub(crate) use protocol::{
     compensation_origin, declaration_origin, protocol_location, AdmittedProtocolMembers,
