@@ -1023,6 +1023,55 @@ mod tp4 {
         World::new(&["v"], false, &format!("{FORALL_EXISTS}\n{temporal}"))
     }
 
+    #[trace("FR-314-AC-1", "FR-314-AC-22")]
+    #[test]
+    #[ignore = "requires FILAMENT_CVC5_BIN pointing to cvc5 1.4.2"]
+    fn cvc5_k_induction_base_and_step_settle_certified() {
+        use fsl_replay::SmtProofCheck;
+        use fsl_replay_certificate_check::certificate::smt::qualification;
+
+        let world = infinite_world();
+        let request = temporal_request(&world);
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
+        let tool = crate::cvc5_proof::qualified_cvc5();
+        let refute = |kind| {
+            let query = encode_smt_query(
+                &world.subject(),
+                SmtItem::Clause(clause),
+                kind,
+                &request.smt_encoding,
+                &mut super::ctx(),
+            ).expect("the admitted conjunction has a canonical query");
+            let part = crate::cvc5_proof::refute(&tool, query, true);
+            let (checked, unchecked) = qualification::captured_proof(&part, &mut super::ctx());
+            assert!(matches!(checked, SmtProofCheck::Verified), "{checked:?}: {unchecked:?}");
+            assert!(unchecked.is_empty());
+            part
+        };
+        let certificate = SmtProofCertificate::Inductive {
+            format: ProofFormat::Alethe,
+            base: refute(SmtQueryKind::InductionBase { depth: 1 }),
+            step: refute(SmtQueryKind::InductionStep { depth: 1 }),
+        };
+        let outcome = settle_smt_proof(
+            &request,
+            &SmtProofOutcome {
+                basis: SmtProofBasis::Inductive { depth: 1 },
+                certificate: Some(certificate),
+            },
+            &CertificateCheckLimits::default(),
+            &mut super::settlement_output_owner(),
+            &mut super::ctx(),
+        ).expect("the emitted certificate belongs to the independently rebuilt queries");
+        assert!(matches!(
+            outcome,
+            TerminalValue::Proved {
+                basis: ProofBasis::Inductive { depth: 1 },
+                certification: fsl_replay::Certification::Certified,
+            }
+        ), "{outcome:?}");
+    }
+
     fn tautology_refutation(query: &[u8], positions: &[u64]) -> Vec<u8> {
         let script = String::from_utf8(query.to_vec()).expect("SMT script is UTF-8");
         let assertion = script
