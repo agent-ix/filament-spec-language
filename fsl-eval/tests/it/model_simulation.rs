@@ -1031,6 +1031,30 @@ fn typed_product_directory_restores_original_sharing_for_a_checked_write() {
         .successors
         .remove(0);
 
+    // A checked successor commits its origins as a delta. A subsequent
+    // native cell assignment, even of the same value, also creates a
+    // negative-write mask for that actual holder.
+    let (population, objects) = state
+        .state()
+        .populations
+        .iter()
+        .next()
+        .expect("the state population");
+    let object = objects.get("c1").expect("the counter");
+    let (field, value) = object
+        .fields
+        .iter()
+        .find(|(field, _)| field.node == ident("Counter/value"))
+        .expect("the admitted value field");
+    let cell = fsl_eval::simulation::model::Cell {
+        population: population.clone(),
+        key: "c1".to_owned(),
+        field: field.clone(),
+        name: "value".to_owned(),
+    };
+    let value = value.clone();
+    state.set_product_test_cell(&cell, value);
+
     // Preserve an existing sharer so the next write must copy the population.
     let shared = state.clone();
     let population = Arc::as_ptr(
@@ -1069,7 +1093,8 @@ fn typed_product_directory_restores_original_sharing_for_a_checked_write() {
     let (original_indices, original_writes) = shared
         .product_test_origin_custody()
         .expect("the checked successor has its original admission");
-    let original_writes = original_writes.expect("the checked step wrote its value");
+    let original_writes = original_writes.expect("the native cell assignment has a write mask");
+    assert!(original_writes.contains(&(cell.population, cell.key, cell.field)));
     let (_, key) = system
         .state_key(&state, Default::default(), &ctx)
         .expect("native key");

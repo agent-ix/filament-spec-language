@@ -755,9 +755,11 @@ fn typed_products_retain_restore_and_fall_back_on_the_checked_routes() {
         &request(json!([{"claim": "WithinCapacity"}])),
     );
     let (_refinement_case, refinement) = refinement_packing_fixture("self.value");
-    for (path, claim, max_transitions) in [
-        (temporal.as_path(), "WithinCapacity", 2),
-        (refinement.as_path(), "CounterIdentity", 1),
+    for (path, claim, max_transitions, attempted_transitions) in [
+        (temporal.as_path(), "WithinCapacity", 2, &[0, 1, 2][..]),
+        // The first concrete edge also charges its one abstract successor.
+        // The next concrete attempt is refused at total 2 by the bound of 1.
+        (refinement.as_path(), "CounterIdentity", 1, &[0, 2][..]),
     ] {
         let (ordinary, events) = observe_product_packing(Packing::Auto, || analyze(path));
         let expected = ordinary.expect("analyze", "success", 0);
@@ -863,10 +865,16 @@ fn typed_products_retain_restore_and_fall_back_on_the_checked_routes() {
             packed_charges, native_charges,
             "{claim}: ordered route charges"
         );
+        let charged_totals: Vec<_> = packed_charges
+            .iter()
+            .filter_map(|charge| match charge {
+                ProductRouteCharge::Transition(total) => Some(*total),
+                ProductRouteCharge::RetainedBytes(_) => None,
+            })
+            .collect();
         assert_eq!(
-            packed_charges.last(),
-            Some(&ProductRouteCharge::Transition(max_transitions as usize)),
-            "{claim}: the next transition is the denied charge",
+            charged_totals, attempted_transitions,
+            "{claim}: attempts through the denial"
         );
         assert_eq!(
             packed_tight.expect("analyze", "incomplete", 22),
