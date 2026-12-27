@@ -148,6 +148,39 @@ fn admit_state(prepared: &PreparedProtocolModel, clock: Option<&str>) -> ModelSt
         .0
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn proof_observation_retains_exact_admission_and_population_binding() {
+    let (bounds, storage) = crate::emit::tests::execution();
+    let packages = fsl_model_intake::package_input([DOCUMENT], &bounds, &storage).unwrap();
+    with_bare("prepared-proof", HEADER, &packages, |bare| {
+        let world = bare.world(&bounds, &storage).unwrap();
+        let selections = [selection()];
+        let prepared = bare.prepare_protocol_model(
+            &world, ModelSelections::new(&selections, &[]), &packages,
+            ModelNormalizationLimits::default(), &bounds, &storage,
+        ).unwrap();
+        let state = admit_state(&prepared, None);
+        let admit = || bare.admit_prepared_protocol_state(
+            &prepared, &selection(), &state, identity(), &bounds, &storage,
+        ).unwrap();
+        let first = admit();
+        let second = admit();
+        let original = first.authority().expect("the original prepared observation");
+        let substitute = second.authority().expect("an independently admitted identical snapshot");
+        let borrowed = bare.proof_observation(original).unwrap();
+        assert!(borrowed.same(original));
+        assert!(!borrowed.same(substitute));
+        assert!(BarePackage::new(bare.package()).proof_observation(original).is_none());
+        let key = PopulationKey::decode(POPULATION.to_owned());
+        let binding = original.environment().population_binding(&key).expect("original population");
+        assert!(std::ptr::eq(borrowed.population(&key).unwrap(), binding));
+        let object = &original.environment().population_members(&key).unwrap()[0];
+        let domain = borrowed.reference(&key, object.object_type()).unwrap().expect("typed original reference domain");
+        assert!(std::ptr::eq(domain.population(), binding.population_id_ref()));
+    });
+}
+
 fn assert_wrong_selection<T: std::fmt::Debug>(admission: ObservationAdmission<T>) {
     let ObservationAdmission::Refused(record) = admission else {
         panic!("foreign authority refuses: {admission:?}");

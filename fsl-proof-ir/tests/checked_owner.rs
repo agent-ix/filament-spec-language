@@ -296,6 +296,9 @@ fn generated_function_retains_its_declaration_and_nonboolean_completion_goal() {
     let goal = checked.program().goals().next().unwrap();
     assert_eq!(goal.kind(), GoalKind::Definedness);
     assert!(std::ptr::eq(goal.origin().original(), function));
+    assert!(goal
+        .reify(goal.evidence(), Eval::Val(Value::Boolean(true), ()))
+        .is_err());
     assert!(matches!(
         goal.reify(goal.evidence(), Eval::Val(Value::Integer(filament_exact::Integer::from(4_u64)), ())),
         Ok(Eval::Val(GoalValue::Defined(Value::Integer(value)), ())) if value.to_u64() == Some(4)

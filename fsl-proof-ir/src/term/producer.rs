@@ -14,8 +14,9 @@ use super::{
     Diagnostic, DiagnosticCode, Instruction, InstructionInput, Invocation, MemberSource,
     Occurrence, Op, Phase, PreparedMember, ProgramBuilder, SiteId, Slot, ValueType,
 };
+use super::{InvariantProofMember, ProofRefusal};
 use crate::rule::{ClaimRoute, RuleKind};
-use crate::shape::{Declarations, ShapeProjectionRefusal};
+use crate::shape::Declarations;
 
 /// An original requirement or a generated goal owned by a checked declaration.
 #[derive(Clone, Copy, Debug)]
@@ -24,6 +25,8 @@ pub enum MemberOrigin<'a> {
     Requirement(&'a RequirementItemRow),
     /// The checked function declaration whose own term supplies the goal.
     Function(Occurrence<'a>),
+    /// A generated member of the original ordered invariant census.
+    Invariant(InvariantProofMember<'a>),
 }
 
 /// Prepare the shared checked-read program from its original selected member.
@@ -38,11 +41,12 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
     original: &'a Job,
     source: MemberOrigin<'a>,
     declarations: &impl Declarations<'a>,
-    bounds: &ExecutionBounds,
-    storage: &StorageBudget,
-) -> Result<PreparedMember<'a, Job, Snapshot, Abi>, ShapeProjectionRefusal<'a>> {
+    bounds: &'a ExecutionBounds,
+    storage: &'a StorageBudget,
+) -> Result<PreparedMember<'a, Job, Snapshot, Abi>, ProofRefusal<'a>> {
     bounds.poll()?;
     let mut builder = ProgramBuilder::new(original)?;
+    builder.evaluation = Some((bounds, storage));
     let occurrence = builder.original;
     let invalid = || Diagnostic::at(DiagnosticCode::InvalidProgram, occurrence);
     let missing = || Diagnostic::at(DiagnosticCode::MissingMember, occurrence);
@@ -52,12 +56,16 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         return Err(invalid().into());
     }
     builder.requirement = requirement;
+    if let MemberOrigin::Invariant(member) = source {
+        builder.invariant_member = Some(member);
+    }
     let original_term = &occurrence.original().body;
     let condition_term = match (builder.kind, original_term) {
         (
             RuleKind::Precondition
             | RuleKind::Postcondition
             | RuleKind::Initial
+            | RuleKind::Preserved
             | RuleKind::Constraint,
             CheckedTerm::Application { arguments, .. },
         ) => arguments.last().ok_or_else(missing)?,
@@ -80,7 +88,7 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         bounds.poll()?;
         let condition =
             read.occurrence().same(occurrence) && std::ptr::eq(read.path(), condition_term);
-        if !std::ptr::eq(read.occurrence().package(), package) {
+        if read.lane() != 0 || !std::ptr::eq(read.occurrence().package(), package) {
             return Err(invalid().into());
         }
         if !condition {
@@ -108,12 +116,8 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
                 storage,
             )
             .map_err(|error| match error {
-                ExactTypeProjectionBoundedError::Refused(_) => {
-                    ShapeProjectionRefusal::Admission(invalid())
-                }
-                ExactTypeProjectionBoundedError::Stopped(stop) => {
-                    ShapeProjectionRefusal::Stopped(stop)
-                }
+                ExactTypeProjectionBoundedError::Refused(_) => ProofRefusal::Admission(invalid()),
+                ExactTypeProjectionBoundedError::Stopped(stop) => ProofRefusal::Stopped(stop),
             })?;
         if original_type.value_type() != read.domain() {
             return Err(invalid().into());
@@ -124,7 +128,7 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         builder.record_read(site)?;
         if condition {
             if !builder.kind.completion_goal() && !matches!(read.domain(), ValueType::Boolean)
-                || builder.operation.is_some() && read.phase() == Phase::Entry
+                || read.phase() != goal_phase(builder.kind)
             {
                 return Err(invalid().into());
             }
@@ -173,10 +177,41 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         goal_site,
         &[condition],
     )?);
+    if builder.kind == RuleKind::Precondition {
+        body.push(instruction(&builder, Op::Cover, goal_site, &[condition])?);
+    }
     let exit = instruction(&builder, Op::Return, goal_site, &[])?;
     builder.define_block(entry, Box::new([]), body.into_boxed_slice(), exit)?;
     bounds.poll()?;
-    Ok(builder.seal(entry)?)
+    let prepared = builder.seal(entry)?;
+    for position in 0..prepared.program().bounds().sizes().len() {
+        bounds.poll()?;
+        let position = u32::try_from(position)
+            .map_err(|_| Diagnostic::at(DiagnosticCode::Capacity, occurrence))?;
+        if prepared.program().bound(position).is_none() {
+            return Err(invalid().into());
+        }
+    }
+    Ok(prepared)
+}
+
+fn goal_phase(kind: RuleKind) -> Phase {
+    match kind {
+        RuleKind::Value | RuleKind::Definedness | RuleKind::Precondition | RuleKind::Function => {
+            Phase::Entry
+        }
+        RuleKind::Postcondition | RuleKind::Preserved | RuleKind::Frame => Phase::Result,
+        RuleKind::Initial
+        | RuleKind::Constraint
+        | RuleKind::Temporal
+        | RuleKind::Fairness
+        | RuleKind::Graph
+        | RuleKind::TwoRun
+        | RuleKind::StepRelation
+        | RuleKind::Timing
+        | RuleKind::Protocol
+        | RuleKind::Refinement => Phase::Current,
+    }
 }
 
 fn instruction<'a, Job, S, A>(
@@ -220,28 +255,43 @@ fn admit_source<'a>(
     rule: RuleKind,
     original: Occurrence<'a>,
     bounds: &ExecutionBounds,
-) -> Result<Option<&'a RequirementItemRow>, ShapeProjectionRefusal<'a>> {
+) -> Result<Option<&'a RequirementItemRow>, ProofRefusal<'a>> {
     let invalid = || Diagnostic::at(DiagnosticCode::ForeignOwner, original).into();
     match source {
-        MemberOrigin::Requirement(selected) => {
-            for row in original.package().requirement_items() {
-                bounds.poll()?;
-                if std::ptr::eq(row, selected)
-                    && &row.occurrence == original.site()
-                    && same_node(original, &row.claim, original.node())
-                {
-                    return Ok(Some(row));
-                }
-            }
-            Err(invalid())
+        MemberOrigin::Requirement(selected)
+            if !matches!(rule, RuleKind::Initial | RuleKind::Preserved) =>
+        {
+            admit_requirement(selected, original, bounds).map(Some)
         }
         MemberOrigin::Function(declaration)
             if rule == RuleKind::Function && declaration.same(original) =>
         {
             Ok(None)
         }
-        MemberOrigin::Function(_) => Err(invalid()),
+        MemberOrigin::Invariant(member)
+            if member.original().same(original) && member.kind() == rule =>
+        {
+            Ok(Some(member.requirement()))
+        }
+        _ => Err(invalid()),
     }
+}
+
+pub(super) fn admit_requirement<'a>(
+    selected: &'a RequirementItemRow,
+    original: Occurrence<'a>,
+    bounds: &ExecutionBounds,
+) -> Result<&'a RequirementItemRow, ProofRefusal<'a>> {
+    for row in original.package().requirement_items() {
+        bounds.poll()?;
+        if std::ptr::eq(row, selected)
+            && &row.occurrence == original.site()
+            && same_node(original, &row.claim, original.node())
+        {
+            return Ok(row);
+        }
+    }
+    Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original).into())
 }
 
 /// Borrow a checked function's retained parameter list and exact body edge.
@@ -446,7 +496,7 @@ fn admit_invocation<'a, Snapshot, Abi>(
     invocation: &Invocation<'a, Snapshot, Abi>,
     bounds: &ExecutionBounds,
     storage: &StorageBudget,
-) -> Result<Option<CheckedOperation<'a>>, ShapeProjectionRefusal<'a>> {
+) -> Result<Option<CheckedOperation<'a>>, ProofRefusal<'a>> {
     let missing = || Diagnostic::at(DiagnosticCode::MissingMember, original);
     let invalid = || Diagnostic::at(DiagnosticCode::InvalidProgram, original);
     let anchor = requirement.and_then(|row| match &row.record {

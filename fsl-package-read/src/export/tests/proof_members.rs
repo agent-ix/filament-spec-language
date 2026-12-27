@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use filament_contract_model::{
+    CapabilityKind, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageReadLimits,
+    CheckedPackageV2, CheckedPackageV2ReadResult,
+};
+use fsl_proof_ir::rule::RuleKind;
+use ix_trace_rs::trace;
+use serde_json::Value;
+
+use super::{clause_item, fixture, limits, package_in_domain};
+use crate::CheckedPackage;
+use fsl_proof_ir::term::{invariant_members, Occurrence};
+
+const CLAUSES: &str = "\
+    invariant Safe using v on M::Leaf at current { self.f >= 0 }\n\
+    invariant Other using v on M::Leaf at current { self.f >= 1 }\n\
+    constraint Limited using v on M::Leaf at current { self.f <= 10 }\n\
+    constraint Foreign using v on M::Base at current { self.f <= 10 }\n\
+    abstraction A using v {\n\
+      type M::Leaf to \"store::Leaf\";\n\
+      type M::Base to \"store::Base\" { f to \"f\"; };\n\
+      operation M::Base::op to \"store::Base::op\" receiver \"store\" ();\n\
+      operation M::Leaf::step to \"store::Leaf::step\" receiver \"store\" ();\n\
+    }\n";
+
+fn emit_and_admit(source: &CheckedPackage, domain: &Value) -> Box<CheckedPackageV2> {
+    let emission = fsl_package_write::emit(
+        source,
+        &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 20)),
+    )
+    .expect("the checked source emits a strict package");
+    let mut evidence = emission.evidence().clone();
+    evidence
+        .insert_domain_package_document(
+            domain["package"]["identity"].as_str().unwrap().to_owned(),
+            serde_json::to_vec(domain).unwrap(),
+        )
+        .expect("the selected model is available as reader evidence");
+    match CheckedPackageV2::read(
+        emission.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+    ) {
+        CheckedPackageV2ReadResult::Admitted(package) => package,
+        failure => panic!("the emitted package admits: {failure:?}"),
+    }
+}
+
+fn occurrence<'a>(
+    checked: &'a CheckedPackageV2,
+    source: &CheckedPackage,
+    name: &str,
+) -> Occurrence<'a> {
+    let item = clause_item(source, name);
+    let node = fsl_package_base::wire_id::structural_id(item.node());
+    let site = CheckedOccurrence {
+        role: CheckedOccurrenceRole::from_wire(item.origin().role().as_str()).unwrap(),
+        ordinal: item.origin().ordinal(),
+    };
+    Occurrence::from_checked(checked, &node, &site).expect("the package owns the source occurrence")
+}
+
+fn requirement_row(checked: &CheckedPackageV2, occurrence: Occurrence<'_>) -> usize {
+    let node = checked.structural_key(occurrence.node()).unwrap();
+    checked
+        .requirement_items()
+        .iter()
+        .position(|row| {
+            row.kind == CapabilityKind::OperationContract
+                && &row.occurrence == occurrence.site()
+                && checked.structural_key(&row.claim) == Some(node)
+        })
+        .expect("the invariant's original operation-contract requirement")
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-6")]
+fn invariant_proof_members_keep_initialization_then_the_checked_operation_order() {
+    let domain = fixture::lineage_document();
+    let source = package_in_domain(CLAUSES, &domain);
+    let checked = emit_and_admit(&source, &domain);
+    let original = occurrence(&checked, &source, "Safe");
+    let constraint = occurrence(&checked, &source, "Limited");
+    let row = requirement_row(&checked, original);
+    let (bounds, storage) = limits();
+    let members = invariant_members(
+        original,
+        &checked.requirement_items()[row],
+        Some(constraint),
+        &bounds,
+        &storage,
+    )
+    .expect("complete census");
+    let members: Vec<_> = members.iter().collect();
+
+    assert_eq!(
+        members
+            .iter()
+            .map(|member| (member.ordinal(), member.kind()))
+            .collect::<Vec<_>>(),
+        [
+            (0, RuleKind::Initial),
+            (1, RuleKind::Preserved),
+            (2, RuleKind::Preserved)
+        ]
+    );
+    assert_eq!(
+        members
+            .iter()
+            .filter_map(|member| member.operation().map(|operation| operation.name()))
+            .collect::<Vec<_>>(),
+        ["op", "step"],
+    );
+    assert!(members[0].operation().is_none());
+    assert!(members[0].constraint().is_none());
+    for member in &members {
+        assert!(core::ptr::eq(
+            member.original().original(),
+            original.original()
+        ));
+        assert!(core::ptr::eq(member.original().site(), original.site()));
+    }
+    for member in &members[1..] {
+        let retained = member
+            .constraint()
+            .expect("the exact preservation constraint");
+        assert!(core::ptr::eq(retained.original(), constraint.original()));
+        assert!(core::ptr::eq(retained.site(), constraint.site()));
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-6")]
+fn invariant_proof_selection_refuses_substituted_rows_owners_and_constraints() {
+    let domain = fixture::lineage_document();
+    let source = package_in_domain(CLAUSES, &domain);
+    let checked = emit_and_admit(&source, &domain);
+    let other_package = emit_and_admit(&source, &domain);
+    let original = occurrence(&checked, &source, "Safe");
+    let other = occurrence(&checked, &source, "Other");
+    let (bounds, storage) = limits();
+    let row = &checked.requirement_items()[requirement_row(&checked, original)];
+    let other_row = &checked.requirement_items()[requirement_row(&checked, other)];
+    assert!(invariant_members(original, other_row, None, &bounds, &storage).is_err());
+    assert!(invariant_members(
+        occurrence(&other_package, &source, "Safe"),
+        row,
+        None,
+        &bounds,
+        &storage
+    )
+    .is_err());
+    for wrong in [
+        other,
+        occurrence(&checked, &source, "Foreign"),
+        occurrence(&other_package, &source, "Limited"),
+    ] {
+        assert!(invariant_members(original, row, Some(wrong), &bounds, &storage).is_err());
+    }
+}

@@ -58,6 +58,26 @@ mod contract_subject {
 }
 
 type Abi = fn(&contract_subject::Item, contract_subject::Payload) -> bool;
+const SNAPSHOT: &str = include_str!("proof_consumer.rs");
+
+struct FixtureResolution<'a> {
+    operation: CheckedOperation<'a>,
+    invoke: Abi,
+}
+
+impl<'a> FixtureResolution<'a> {
+    fn admit(operation: CheckedOperation<'a>, snapshot: &str, invoke: Abi) -> Option<Self> {
+        let binding = operation.binding()?;
+        (snapshot == SNAPSHOT
+            && std::ptr::fn_addr_eq(invoke, contract_subject::label as Abi)
+            && binding
+                .function
+                .iter()
+                .map(AsRef::<str>::as_ref)
+                .eq(["contract_subject", "label"]))
+        .then_some(Self { operation, invoke })
+    }
+}
 
 struct OriginalMember<'a> {
     occurrence: Occurrence<'a>,
@@ -116,12 +136,12 @@ struct BackendPlan<'a> {
     shape_path: Vec<&'static str>,
     reads: [Representation; 1],
     bound: [BoundId; 1],
-    resolved: Option<&'a Abi>,
+    resolved: Option<&'a FixtureResolution<'a>>,
 }
 
-impl PhysicalPlan for BackendPlan<'_> {
+impl<'a> PhysicalPlan for BackendPlan<'a> {
     type Agreement = ();
-    type Invocation = Abi;
+    type Invocation = FixtureResolution<'a>;
     fn program(&self) -> ProgramId {
         self.program.id()
     }
@@ -129,7 +149,7 @@ impl PhysicalPlan for BackendPlan<'_> {
         self.tool
     }
     fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)> {
-        self.program.operation().zip(self.resolved)
+        self.resolved.map(|resolved| (resolved.operation, resolved))
     }
     fn encodings(&self) -> &[Encoding<'_, Self::Agreement>] {
         &[]
@@ -264,9 +284,10 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         declaration,
         fields: &fields,
     };
-    let snapshot = include_str!("proof_consumer.rs");
+    let snapshot = SNAPSHOT;
     let item = ["contract_subject".to_owned(), "label".to_owned()];
     let abi: Abi = contract_subject::label;
+    let result_domain = ValueType::Boolean;
     let cloned_binding = frame.clone();
     let ValueType::Map(flags) = fields[0].ty else {
         panic!("original flags map")
@@ -284,7 +305,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
                 &input.original().body,
                 projected.value_type(),
             ),
-            ReadSite::project(occurrence, Phase::Result, 0, condition, &ValueType::Boolean),
+            ReadSite::project(occurrence, Phase::Result, 0, condition, &result_domain),
         ],
         invocation: Invocation::Call(
             &snapshot,
@@ -333,7 +354,10 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     .unwrap();
     let (bound, original_size) = program.bound(0).expect("checked positional bound");
     assert_eq!(original_size, Size::Finite(cardinality));
-    for tool in ProofTool::ALL {
+    let operation = program.operation().expect("semantic call");
+    let resolution = FixtureResolution::admit(operation, snapshot, abi)
+        .expect("fixture's registered executable");
+    let plan = |tool, resolved| {
         let representation = program
             .representation(
                 goal.site(),
@@ -341,17 +365,19 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
                 RepresentationValidity::ExactDomain,
             )
             .unwrap();
-        let material = program
-            .material(BackendPlan {
-                program,
-                goal: goal.evidence(),
-                tool,
-                shape_path: shape_path.clone(),
-                reads: [representation],
-                bound: [bound],
-                resolved: (tool != ProofTool::Lean).then_some(&abi),
-            })
-            .unwrap();
+        BackendPlan {
+            program,
+            goal: goal.evidence(),
+            tool,
+            shape_path: shape_path.clone(),
+            reads: [representation],
+            bound: [bound],
+            resolved,
+        }
+    };
+    for tool in ProofTool::ALL {
+        let resolved = (tool != ProofTool::Lean).then_some(&resolution);
+        let material = program.material(plan(tool, resolved)).unwrap();
         assert_eq!(material.plan().backend(), tool);
         assert_eq!(material.plan().layout()[0].site(), goal.site());
         assert_eq!(material.plan().unwind(), [bound]);
@@ -360,23 +386,24 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
             material.program().goals().next().unwrap().evidence(),
             material.plan().goal
         );
+        if let Some((_, admitted)) = material.plan().invocation() {
+            for input in [true, false] {
+                let observation = (admitted.invoke)(
+                    &contract_subject::Item,
+                    contract_subject::Payload {
+                        flags: [(true, vec![input])].into(),
+                    },
+                );
+                assert!(
+                    matches!(goal.reify(goal.evidence(), Eval::Val(Value::Boolean(observation), ())), Ok(Eval::Val(GoalValue::Truth(value), ())) if value == input)
+                );
+            }
+        }
     }
-    let Invocation::Call(retained, resolved) = prepared.invocation() else {
-        panic!("exact bound Rust call")
-    };
-    assert!(std::ptr::eq(*retained, &snapshot));
-    let invoke = resolved.abi();
-    for input in [true, false] {
-        let observation = invoke(
-            &contract_subject::Item,
-            contract_subject::Payload {
-                flags: [(true, vec![input])].into(),
-            },
-        );
-        assert!(
-            matches!(goal.reify(goal.evidence(), Eval::Val(Value::Boolean(observation), ())), Ok(Eval::Val(GoalValue::Truth(value), ())) if value == input)
-        );
-    }
+    let substitute: Abi = |_, _| false;
+    assert!(FixtureResolution::admit(operation, snapshot, substitute).is_none());
+    assert!(FixtureResolution::admit(operation, "other source", abi).is_none());
+    assert!(program.material(plan(ProofTool::Kani, None)).is_err());
     let counterfeit = member(&cloned_binding);
     assert!(prepare_member(&counterfeit, source, &types, &bounds, &storage).is_err());
     let mut missing_input = member(frame);
@@ -385,4 +412,22 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     let mut missing_call = member(frame);
     missing_call.invocation = Invocation::InputsOnly;
     assert!(prepare_member(&missing_call, source, &types, &bounds, &storage).is_err());
+    let mut wrong_phase = member(frame);
+    wrong_phase.reads[1] = ReadSite::project(
+        occurrence,
+        Phase::Current,
+        0,
+        condition,
+        &ValueType::Boolean,
+    );
+    assert!(prepare_member(&wrong_phase, source, &types, &bounds, &storage).is_err());
+    let mut wrong_lane = member(frame);
+    wrong_lane.reads[1] =
+        ReadSite::project(occurrence, Phase::Result, 1, condition, &ValueType::Boolean);
+    assert!(prepare_member(&wrong_lane, source, &types, &bounds, &storage).is_err());
+    let mut wrong_bound = member(frame);
+    let changed = filament_exact::CardinalityBound::new(0, 3).unwrap();
+    wrong_bound.bounds =
+        Bounds::admit(Box::new([]), Box::new([Size::Finite(changed)]), 3, None).unwrap();
+    assert!(prepare_member(&wrong_bound, source, &types, &bounds, &storage).is_err());
 }

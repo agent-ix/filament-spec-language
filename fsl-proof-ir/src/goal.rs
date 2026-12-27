@@ -6,7 +6,8 @@ use ix_trace_rs::implements;
 
 use crate::rule::RuleKind;
 use crate::term::{
-    BlockId, Diagnostic, DiagnosticCode, Eval, GoalId, Occurrence, Program, ProgramId, SiteId, Slot,
+    BlockId, Diagnostic, DiagnosticCode, Eval, GoalId, Occurrence, Program, ProgramId,
+    ProofRefusal, SiteId, Slot,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -125,17 +126,17 @@ impl<'program, 'source> Goal<'program, 'source> {
         }
     }
 
-    /// Reify a result for this exact obligation. Both Boolean values are
-    /// completed evaluations; only a true value satisfies the goal.
+    /// Reify a result for this exact obligation under the original evaluation
+    /// allowance. An evaluation result must inhabit the original domain.
     #[implements("FSpec-FR-840-AC-6")]
     pub fn reify<Observations>(
         self,
         evidence: EvidenceIdentity,
         evaluation: Eval<Value, Observations>,
-    ) -> Result<Eval<GoalValue, Observations>, Diagnostic<'source>> {
+    ) -> Result<Eval<GoalValue, Observations>, ProofRefusal<'source>> {
         let refusal = |code| Diagnostic::at(code, self.program.original());
         if self.evidence() != evidence {
-            return Err(refusal(DiagnosticCode::ForeignOwner));
+            return Err(refusal(DiagnosticCode::ForeignOwner).into());
         }
         let own = |site| {
             self.program
@@ -146,10 +147,23 @@ impl<'program, 'source> Goal<'program, 'source> {
         };
         Ok(match evaluation {
             Eval::Val(value, observations) => {
+                let site = self
+                    .program
+                    .site(self.site())
+                    .ok_or_else(|| refusal(DiagnosticCode::ForeignOwner))?;
+                let (bounds, storage) = self
+                    .program
+                    .evaluation
+                    .ok_or_else(|| refusal(DiagnosticCode::MissingMember))?;
+                if !site.read().domain().admits(&value, bounds, storage)? {
+                    return Err(refusal(DiagnosticCode::InvalidProgram).into());
+                }
                 let value = match (self.kind(), value) {
                     (GoalKind::Definedness, value) => GoalValue::Defined(value),
                     (GoalKind::Truth, Value::Boolean(value)) => GoalValue::Truth(value),
-                    (GoalKind::Truth, _) => return Err(refusal(DiagnosticCode::InvalidProgram)),
+                    (GoalKind::Truth, _) => {
+                        return Err(refusal(DiagnosticCode::InvalidProgram).into())
+                    }
                 };
                 Eval::Val(value, observations)
             }

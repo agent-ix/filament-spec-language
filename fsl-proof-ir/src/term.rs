@@ -8,7 +8,9 @@ use filament_contract_model::{
     CheckedAbstractionFrame, CheckedNodeId, CheckedOccurrence, CheckedPackageV2,
     CheckedSemanticNodeV2, CheckedTerm, RequirementItemRow,
 };
-use filament_exact::{StopRecord, StorageLease, Value, ValueType};
+use filament_exact::{
+    Bounds as ExecutionBounds, Stop, StopRecord, StorageBudget, StorageLease, Value, ValueType,
+};
 use ix_trace_rs::implements;
 
 use crate::goal::{Goal, GoalRecord};
@@ -141,7 +143,9 @@ impl<'a> Occurrence<'a> {
     }
 }
 
+mod invariant_members;
 mod producer;
+pub use invariant_members::{invariant_members, InvariantProofMember, InvariantProofMembers};
 #[cfg(test)]
 mod tests;
 pub use producer::{
@@ -650,6 +654,27 @@ impl<'a> Diagnostic<'a> {
     }
 }
 
+/// Checked proof preparation or value reification could not complete.
+#[derive(Debug)]
+pub enum ProofRefusal<'a> {
+    /// The original checked input disagreed at the given locus.
+    Admission(Diagnostic<'a>),
+    /// The original owner stopped the operation.
+    Stopped(Stop),
+}
+
+impl<'a> From<Diagnostic<'a>> for ProofRefusal<'a> {
+    fn from(value: Diagnostic<'a>) -> Self {
+        Self::Admission(value)
+    }
+}
+
+impl From<Stop> for ProofRefusal<'_> {
+    fn from(value: Stop) -> Self {
+        Self::Stopped(value)
+    }
+}
+
 /// One instruction in the shared typed SSA program.
 #[derive(Debug)]
 pub enum Op {
@@ -790,6 +815,7 @@ pub struct Program<'a> {
     id: ProgramId,
     original: Occurrence<'a>,
     requirement: Option<&'a RequirementItemRow>,
+    invariant_member: Option<InvariantProofMember<'a>>,
     operation: Option<CheckedOperation<'a>>,
     shapes: Box<[Shape<'a>]>,
     sites: Box<[Site<'a>]>,
@@ -807,6 +833,7 @@ pub struct Program<'a> {
     bounds: &'a Bounds,
     slots: Box<[ShapeId]>,
     effects: EffectSet,
+    pub(crate) evaluation: Option<(&'a ExecutionBounds, &'a StorageBudget)>,
     _shape_storage: Option<StorageLease>,
 }
 
@@ -823,6 +850,11 @@ impl<'a> Program<'a> {
     /// The original requirement row, when the program was prepared from one.
     pub const fn requirement(&self) -> Option<&'a RequirementItemRow> {
         self.requirement
+    }
+
+    /// A generated invariant member, retaining its exact ordered census loan.
+    pub const fn invariant_member(&self) -> Option<InvariantProofMember<'a>> {
+        self.invariant_member
     }
 
     /// The semantic operation owed by this program. Rust execution custody
@@ -845,15 +877,22 @@ impl<'a> Program<'a> {
 
     /// Borrow an original checked size in the program's bound arena.
     pub fn bound(&self, position: u32) -> Option<(BoundId, Size)> {
-        self.bounds.sizes.get(position as usize).map(|size| {
-            (
+        let size = *self.bounds.sizes.get(position as usize)?;
+        self.shapes
+            .iter()
+            .any(|shape| match shape {
+                Shape::Seq { size: declared, .. }
+                | Shape::Map { size: declared, .. }
+                | Shape::Population { cap: declared, .. } => *declared == size,
+                _ => false,
+            })
+            .then_some((
                 BoundId {
                     arena: self.id.arena,
                     index: position,
                 },
-                *size,
-            )
-        })
+                size,
+            ))
     }
     /// Every interned shape in arena order.
     pub fn shapes(&self) -> &[Shape<'a>] {
@@ -1003,12 +1042,8 @@ impl<'a> Program<'a> {
             .iter()
             .any(|layout| self.site(layout.site()).is_none())
             || plan.unwind().iter().any(|bound| {
-                !owns(
-                    self.id.arena,
-                    bound.arena,
-                    bound.index,
-                    self.bounds.sizes.len(),
-                )
+                self.bound(bound.index)
+                    .is_none_or(|(original, _)| original != *bound)
             })
         {
             return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
@@ -1191,6 +1226,7 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     invocation: &'a Invocation<'a, Snapshot, Abi>,
     original: Occurrence<'a>,
     requirement: Option<&'a RequirementItemRow>,
+    invariant_member: Option<InvariantProofMember<'a>>,
     operation: Option<CheckedOperation<'a>>,
     bounds: &'a Bounds,
     kind: RuleKind,
@@ -1209,6 +1245,7 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     goals: u32,
     abi_types: u32,
     effects: Vec<SiteId>,
+    evaluation: Option<(&'a ExecutionBounds, &'a StorageBudget)>,
     pub(crate) shape_storage: Option<StorageLease>,
 }
 
@@ -1224,6 +1261,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             invocation: member.invocation(),
             original: member.original(),
             requirement: None,
+            invariant_member: None,
             operation: None,
             kind: member.kind(),
             bounds: member.bounds(),
@@ -1242,6 +1280,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             goals: 0,
             abi_types: 0,
             effects: Vec::new(),
+            evaluation: None,
             shape_storage: None,
         })
     }
@@ -1740,6 +1779,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             },
             original: self.original,
             requirement: self.requirement,
+            invariant_member: self.invariant_member,
             operation: self.operation,
             shapes,
             sites: self.sites.into(),
@@ -1759,6 +1799,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             effects: EffectSet {
                 sites: self.effects.into(),
             },
+            evaluation: self.evaluation,
             _shape_storage: self.shape_storage,
         };
         Ok(PreparedMember {
@@ -1844,7 +1885,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         }
     }
 
-    fn require_origin(&self, occurrence: Occurrence<'a>) -> Result<(), Diagnostic<'a>> {
+    pub(crate) fn require_origin(&self, occurrence: Occurrence<'a>) -> Result<(), Diagnostic<'a>> {
         let root = self.original.package();
         if std::ptr::eq(root, occurrence.package()) {
             return Ok(());

@@ -2,7 +2,8 @@
 //! Admit the children of each Exact type in the existing program arena.
 
 use filament_contract_model::{
-    ExactTypeProjectionBoundedError, SelectedExactIdentities, SelectedExactIdentity,
+    CheckedOccurrenceRole, ExactTypeProjectionBoundedError, SelectedExactIdentities,
+    SelectedExactIdentity,
 };
 use filament_exact::{
     Bounds, CardinalityBound, Needed, NodeKey, PhysicalStop, PopulationId, Stop, StorageBudget,
@@ -14,7 +15,7 @@ use super::{
     Field, FieldInput, Order, Presence, ProductDeclaration, ReferenceDomain, ScalarLaw, Shape,
     ShapeInput, Size, SumDeclaration, UnicodeProfile,
 };
-use crate::term::{Diagnostic, DiagnosticCode, ProgramBuilder, ShapeId};
+use crate::term::{Diagnostic, DiagnosticCode, ProgramBuilder, ProofRefusal, ShapeId};
 
 /// One original declared field, including its Exact positional type.
 #[derive(Clone, Copy, Debug)]
@@ -57,28 +58,7 @@ pub trait Declarations<'a> {
     fn population(&self, ty: &'a ValueType) -> Option<(&'a ValueType, &'a PopulationId)>;
 }
 
-/// A shape's original authority was unavailable or its execution was stopped.
-#[derive(Debug)]
-pub enum ShapeProjectionRefusal<'a> {
-    /// An original declaration or graph invariant could not be joined.
-    Admission(Diagnostic<'a>),
-    /// The original kernel owner stopped projection.
-    Stopped(Stop),
-}
-
-impl<'a> From<Diagnostic<'a>> for ShapeProjectionRefusal<'a> {
-    fn from(value: Diagnostic<'a>) -> Self {
-        Self::Admission(value)
-    }
-}
-
-impl From<Stop> for ShapeProjectionRefusal<'_> {
-    fn from(value: Stop) -> Self {
-        Self::Stopped(value)
-    }
-}
-
-type Result<'a, T> = std::result::Result<T, ShapeProjectionRefusal<'a>>;
+type Result<'a, T> = std::result::Result<T, ProofRefusal<'a>>;
 
 impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     /// Intern the checked positional type in this draft, keeping all children
@@ -263,6 +243,20 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         let missing = || Diagnostic::new(DiagnosticCode::MissingMember);
         let invalid = || Diagnostic::new(DiagnosticCode::InvalidProgram);
         let nominal = self.declarations.nominal(key).ok_or_else(missing)?;
+        let declaration = match nominal {
+            Nominal::Product(
+                ProductDeclaration::Record(declaration) | ProductDeclaration::Tuple(declaration),
+                _,
+            )
+            | Nominal::Sum(SumDeclaration::Union(declaration), _) => declaration,
+            Nominal::Sum(SumDeclaration::Option | SumDeclaration::Json, _) => {
+                return Err(invalid().into())
+            }
+        };
+        if declaration.site().role != CheckedOccurrenceRole::Declaration {
+            return Err(invalid().into());
+        }
+        self.builder.require_origin(declaration)?;
         let identities = self.declarations.exact_identities();
         for row in identities.source_record_rows() {
             self.bounds.poll()?;
@@ -393,11 +387,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     self.storage,
                 )
                 .map_err(|error| match error {
-                    ExactTypeProjectionBoundedError::Stopped(stop) => {
-                        ShapeProjectionRefusal::Stopped(stop)
-                    }
+                    ExactTypeProjectionBoundedError::Stopped(stop) => ProofRefusal::Stopped(stop),
                     ExactTypeProjectionBoundedError::Refused(_) => {
-                        ShapeProjectionRefusal::Admission(invalid())
+                        ProofRefusal::Admission(invalid())
                     }
                 })?;
             let original = projected.record_view().ok_or_else(missing)?;

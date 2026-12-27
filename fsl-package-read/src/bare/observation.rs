@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{
-    Bounds, CardinalityBound, CollectionKind, CollectionType, Integer, IntegerInterval, Stop,
+    Bounds, CardinalityBound, CollectionKind, CollectionType, EffectiveId, Integer, IntegerInterval, Stop,
     StorageBudget, ValueType,
 };
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
@@ -26,6 +26,48 @@ use ix_trace_rs::implements;
 
 use super::BarePackage;
 use crate::AdmittedProtocolObservation;
+use fsl_proof_ir::shape::ReferenceDomain;
+use fsl_semantics::model::key::PopulationKey;
+
+/// A loan from the original snapshot admission for a prepared proof member.
+#[derive(Clone, Copy, Debug)]
+pub struct ProofObservation<'a> {
+    observation: &'a AdmittedProtocolObservation<'static>,
+}
+
+impl<'a> ProofObservation<'a> {
+    /// The exact prepared observation. A second admission of the same bytes
+    /// is not the same loan.
+    pub const fn original(self) -> &'a AdmittedProtocolObservation<'static> {
+        self.observation
+    }
+
+    /// Whether another observation is this exact admitted instance.
+    pub fn same(self, other: &AdmittedProtocolObservation<'static>) -> bool {
+        std::ptr::eq(self.observation, other)
+    }
+
+    /// Borrow the original binding of a checked population projection.
+    pub fn population(
+        self,
+        key: &PopulationKey,
+    ) -> Option<&'a fsl_semantics::model::population::PopulationBinding> {
+        self.observation.environment().population_binding(key)
+    }
+
+    /// Borrow a typed reference domain independently of current liveness.
+    #[implements("FSpec-FR-840-AC-5")]
+    pub fn reference(
+        self,
+        key: &PopulationKey,
+        target: &'a EffectiveId,
+    ) -> Result<Option<ReferenceDomain<'a>>, fsl_semantics::model::normalize::ModelRefusal> {
+        let Some(binding) = self.population(key) else { return Ok(None); };
+        let Some(object) = binding.type_key_of(target) else { return Ok(None); };
+        Ok(binding.covers_declared_type(object)?
+            .then(|| ReferenceDomain::project(target, binding.population_id_ref())))
+    }
+}
 
 /// The caller's domain package documents and the limits their models are
 /// normalized under.
@@ -106,6 +148,16 @@ fn not_admitted<T>(failure: AdmissionFailure) -> Result<ObservationAdmission<T>,
 }
 
 impl BarePackage<'_> {
+    /// Retain the original deposited observation from this exact package
+    /// instance for proof lowering and confirmation.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn proof_observation<'a>(
+        &self,
+        observation: &'a AdmittedProtocolObservation<'static>,
+    ) -> Option<ProofObservation<'a>> {
+        observation.is_for_bare_package(self).then_some(ProofObservation { observation })
+    }
+
     /// Retain the selected model's `Call` declaration so snapshot admission
     /// and later Bare calls use the same narrow model type projection.
     ///
