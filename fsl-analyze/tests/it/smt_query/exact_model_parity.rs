@@ -14,16 +14,31 @@ use fsl_replay::{
     CounterexampleKind, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
     ModelTraceSubject, ModelTraceValue,
 };
+use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
+use serde_json::{json, Value};
 
 use crate::counter::CounterStarts as _;
 
 use super::{subject, ModelCheckItem, ModelDocuments, SmtEncodingLimits, CONTRACT};
 
-const CASES: [(&str, &str); 3] = [
-    ("holds", "always[0,2] holds((let d: Decimal[-30, 30; 0, 2; exact] = decimal(5, 1) in d * d = decimal(25, 2)) and (let q: Rational[-4, 4; 1, 4] = 1 / (c.value + 1) in q > rational(0, 1)))"),
+const CASES: [(&str, &str); 5] = [
+    ("holds", concat!(
+        "always[0,2] holds((let d: Decimal[-30, 30; 0, 2; exact] = decimal(5, 1) in ",
+        "d + d = decimal(1, 0) and d - d = decimal(0, 0) and d * d = decimal(25, 2) ",
+        "and d / decimal(2, 0) = decimal(25, 2) and -d < d) ",
+        "and (let q: Rational[-4, 4; 1, 4] = 1 / (c.value + 1) in q > rational(0, 1)))",
+    )),
     ("false", "always[0,2] holds(let q: Rational[-4, 4; 1, 4] = 1 / (c.value + 1) in q >= rational(1, 2))"),
     ("refused", "always[0,2] holds(if c.value = 0 then true else (let d: Decimal[0, 20; 0, 2; exact] = decimal(1,0) in d / decimal(3,0) = d))"),
+    ("rational-holds", concat!(
+        "always[0,2] holds((let a: Rational[-12,12;1,4] = c.rate + c.rate in a >= rational(1,1) and a <= rational(3,1)) ",
+        "and (let b: Rational[-12,12;1,4] = c.rate - c.rate in b = rational(0,1)) ",
+        "and (let p: Rational[-12,12;1,4] = c.rate * c.rate in p >= rational(1,4) and p <= rational(9,4)) ",
+        "and (let q: Rational[-8,8;1,6] = c.rate / c.rate in q = rational(1,1)) ",
+        "and (let n: Rational[-3,3;1,2] = -c.rate in n < rational(0,1)))",
+    )),
+    ("rational-false", "always[0,2] holds(c.value = 0 or c.rate <= rational(1,2))"),
 ];
 
 #[trace("FR-315-AC-68", "FSpec-FR-837-AC-2")]
@@ -36,11 +51,18 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
         );
     }
     for (case, formula) in CASES {
-        let mut documents = ModelDocuments::new(crate::counter::document(false));
-        let mut starts = vec![documents.start("s0", &[("c", 0)])];
-        if case == "holds" {
-            starts.push(documents.start("s1", &[("c", 1)]));
-        }
+        let rational_state = matches!(case, "rational-holds" | "rational-false");
+        let holds = matches!(case, "holds" | "rational-holds");
+        let (documents, starts) = if rational_state {
+            rational_state_inputs()
+        } else {
+            let mut documents = ModelDocuments::new(crate::counter::document(false));
+            let mut starts = vec![documents.start("s0", &[("c", 0)])];
+            if holds {
+                starts.push(documents.start("s1", &[("c", 1)]));
+            }
+            (documents, starts)
+        };
         let unit = crate::counter::unit_text(CONTRACT).replace(
             "filament.temporal.infinite-trace/v1",
             "filament.temporal.event-position.false-extension/v1",
@@ -93,19 +115,31 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
         let query =
             encode_exact_model_candidate(&original(), node.clause(), 2, &encoding, &mut ctx)
                 .unwrap_or_else(|error| panic!("{case}: exact query refused: {error:?}"));
-        assert!(
-            matches!(
-                super::bytes(
-                    &original(),
-                    node.clause(),
-                    fsl_replay::SmtQueryKind::Unrolling { depth: 2 }
-                ),
-                Err(fsl_eval::smt::SmtEncodingRefusal::Refused(
-                    fsl_eval::smt::Refusal::OutOfFragment { .. }
-                )),
-            ),
-            "the legacy proof route stays fenced for the exact predicate"
+        let legacy = super::bytes(
+            &original(),
+            node.clause(),
+            fsl_replay::SmtQueryKind::Unrolling { depth: 2 },
         );
+        if rational_state {
+            assert!(
+                matches!(legacy, Err(fsl_eval::smt::SmtEncodingRefusal::Refused(
+                fsl_eval::smt::Refusal::FieldSort { field, sort: "a Rational", .. }
+            )) if field == "rate")
+            );
+            let script = std::str::from_utf8(query.bytes()).expect("canonical SMT-LIB");
+            assert!(script.contains("(declare-const s0.c.rate Real)"));
+            assert!(script.contains("(= s1.c.rate s0.c.rate)"));
+        } else {
+            assert!(
+                matches!(
+                    legacy,
+                    Err(fsl_eval::smt::SmtEncodingRefusal::Refused(
+                        fsl_eval::smt::Refusal::OutOfFragment { .. }
+                    ))
+                ),
+                "the legacy proof route stays fenced for the exact predicate"
+            );
+        }
         if case == "holds" {
             assert!(std::str::from_utf8(query.bytes())
                 .expect("canonical SMT-LIB")
@@ -135,7 +169,7 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             continue;
         };
         let output = execute(executable, query.bytes());
-        let status = if case == "holds" {
+        let status = if holds {
             b"unsat".as_slice()
         } else {
             b"sat".as_slice()
@@ -146,7 +180,7 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             "{case}: native {native:?}, solver {}",
             String::from_utf8_lossy(&output)
         );
-        if case == "holds" {
+        if holds {
             continue;
         }
         let candidate =
@@ -163,6 +197,17 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
         let candidate = candidate
             .expect("solver model agrees with native expansion")
             .expect("a replayable candidate");
+        if rational_state {
+            assert_eq!(
+                candidate.initial_state, 1,
+                "only the original 3/2 row refutes"
+            );
+            assert_eq!(
+                candidate.prefix.len(),
+                2,
+                "the Rational-state trace covers its horizon"
+            );
+        }
         assert_eq!(
             Some(&candidate.kind),
             native_kind,
@@ -217,8 +262,8 @@ fn check_native<'a>(
     native: &'a Result<ModelCheckOutcome, ModelCheckRefusal>,
 ) -> Option<&'a CounterexampleKind> {
     match (native, case) {
-        (Ok(ModelCheckOutcome::Holds { .. }), "holds") => None,
-        (Ok(ModelCheckOutcome::Violated { counterexample, .. }), "false")
+        (Ok(ModelCheckOutcome::Holds { .. }), "holds" | "rational-holds") => None,
+        (Ok(ModelCheckOutcome::Violated { counterexample, .. }), "false" | "rational-false")
             if counterexample.kind == CounterexampleKind::Formula =>
         {
             Some(&counterexample.kind)
@@ -231,6 +276,51 @@ fn check_native<'a>(
         ) => None,
         _ => panic!("{case}: unexpected independent native result {native:?}"),
     }
+}
+
+fn rational_state_inputs() -> (ModelDocuments, Vec<DocumentRef>) {
+    let mut document: Value =
+        serde_json::from_slice(&crate::counter::document(false)).expect("Counter document");
+    let identity = "ix://test/counter/Ratio";
+    let origin = |identity| {
+        json!({"generated": {
+            "generatorIdentity": identity, "generatorVersion": "1.0.0", "inputIdentities": [identity],
+        }})
+    };
+    let constraint = |keyword, value| {
+        json!({
+            "identity": format!("{identity}/constraints/{keyword}"), "keyword": keyword,
+            "operands": {"value": value}, "appliesTo": identity,
+            "diagnosticCode": format!("rational.{keyword}"), "origin": origin(identity),
+        })
+    };
+    let field = "ix://test/counter/Counter/rate";
+    document["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Counter fields")
+        .push(json!({
+            "identity": field, "name": "rate", "typeRef": identity,
+            "presence": "required", "nullable": false, "defaultKind": "none",
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "origin": origin(field),
+        }));
+    document["types"].as_array_mut().expect("Counter types").push(json!({
+        "identity": identity, "displayName": identity,
+        "kind": {"module": crate::counter::PACKAGE, "name": "value_type"}, "roles": [],
+        "origin": origin(identity), "extensions": [], "unknownPolicy": "reject", "scalar": "rational",
+        "constraints": [constraint("minNumerator", 1), constraint("maxNumerator", 3), constraint("minDenominator", 2), constraint("maxDenominator", 2)],
+    }));
+    let mut documents =
+        ModelDocuments::new(serde_json::to_vec(&document).expect("Rational field document"));
+    let starts = [("one-half", "1"), ("three-halves", "3")].into_iter().map(|(name, numerator)| {
+        documents.write(name, crate::counter::PACKAGE, vec![json!({
+            "population": "ix://test/counter/counters", "complete": true,
+            "objects": [{"key": "c", "type": "ix://test/counter/Counter", "fields": {
+                "value": {"integer": "0"}, "rate": {"kind":"rational", "numerator":numerator, "denominator":"2"},
+            }}],
+        })])
+    }).collect();
+    (documents, starts)
 }
 
 pub(super) fn execute(executable: &std::ffi::OsStr, bytes: &[u8]) -> Vec<u8> {
