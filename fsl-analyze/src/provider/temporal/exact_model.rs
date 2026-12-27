@@ -397,10 +397,7 @@ pub(super) fn recovery_report(
             ));
         }
     };
-    Ok(super::account_engine_report(
-        super::EngineReport::Refused(refusal),
-        accounting,
-    ))
+    Ok(super::EngineReport::Refused(refusal).with_accounting(Ok(accounting)))
 }
 
 /// Why a selected exact attempt could not supply a model candidate.
