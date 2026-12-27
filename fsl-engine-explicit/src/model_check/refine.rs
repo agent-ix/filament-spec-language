@@ -298,6 +298,8 @@ pub fn check_refinement_with_accounting(
     accounting: &mut Result<ItemAccounting, AccountingError>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
+    #[cfg(feature = "test-support")]
+    let _observed = fsl_eval::simulation::model::begin_product_observation();
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let result = check_with(
         request,
@@ -963,7 +965,13 @@ impl Run<'_, '_> {
         }
         let concrete = self.concrete;
         let expansion = self
-            .with_concrete_state(at, |state| concrete.successors(state, ctx))
+            .with_concrete_state(at, |state| {
+                #[cfg(feature = "test-support")]
+                fsl_eval::simulation::model::record_product_boundary(
+                    fsl_eval::simulation::model::ProductRouteBoundary::BeforeExpansion(at),
+                );
+                concrete.successors(state, ctx)
+            })
             .map_err(|stop| self.expansion_stop(stop, ctx))?;
         Ok((
             Expansion {

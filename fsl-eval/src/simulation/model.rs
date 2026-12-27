@@ -93,9 +93,10 @@ use packed::CanonicalModelSnapshot;
 pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
 #[cfg(feature = "test-support")]
 pub use product_packed::test_support::{
-    observe_first_backed_product_decline, observe_product_charges, observe_product_packing,
-    product_packing_events, record_native_product_state, record_product_charge,
-    ProductPackingEvents, ProductRouteCharge,
+    begin_product_observation, observe_first_backed_product_decline, observe_product_boundaries,
+    observe_product_charges, observe_product_packing, product_packing_events,
+    record_native_product_state, record_product_boundary, record_product_charge,
+    ProductObservation, ProductPackingEvents, ProductRouteBoundary, ProductRouteCharge,
 };
 pub use product_packed::{PackedProductDirectory, PreparedProductDirectory};
 mod model_based_test;

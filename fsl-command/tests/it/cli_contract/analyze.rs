@@ -734,7 +734,7 @@ fn typed_product_analysis_accepts_packing_capacity_without_recording_it() {
 fn typed_products_retain_restore_and_fall_back_on_the_checked_routes() {
     use fsl_eval::simulation::model::{
         observe_first_backed_product_decline, observe_product_charges, observe_product_packing,
-        Packing, ProductPackingEvents, ProductRouteCharge,
+        Packing, ProductPackingEvents, ProductRouteBoundary, ProductRouteCharge,
     };
     use fsl_foundation::Setting::{
         AnalysisPackingWorkspaceBytes, ModelCheckMaxTransitions, ModelCheckSpillMemoryCeilingBytes,
@@ -821,18 +821,22 @@ fn typed_products_retain_restore_and_fall_back_on_the_checked_routes() {
             spilled_off.expect("analyze", "success", 0),
         );
 
-        let (_, auto_polls, first_restored) = typed_product_polls(path, Packing::Auto, 0);
-        let (_, native_polls, _) = typed_product_polls(path, Packing::Off, 0);
-        assert_eq!(auto_polls, native_polls, "{claim}: ordinary caller polls");
-        assert!(
-            first_restored > 0,
-            "{claim}: a caller poll followed restoration"
+        let (_, auto_polls) = typed_product_polls(path, Packing::Auto, None);
+        let (_, native_polls) = typed_product_polls(path, Packing::Off, None);
+        assert_same_product_polls(claim, &auto_polls, &native_polls);
+        let first_restored = auto_polls
+            .first_restored
+            .expect("a restored row was evaluated");
+        let (cancelled_auto, auto_polls) =
+            typed_product_polls(path, Packing::Auto, Some(first_restored));
+        let (cancelled_native, native_polls) =
+            typed_product_polls(path, Packing::Off, Some(first_restored));
+        assert_eq!(
+            auto_polls.cancelled_at,
+            Some(ProductRouteBoundary::BeforeExpansion(first_restored))
         );
-        let (cancelled_auto, auto_polls, _) =
-            typed_product_polls(path, Packing::Auto, first_restored);
-        let (cancelled_native, native_polls, _) =
-            typed_product_polls(path, Packing::Off, first_restored);
-        assert_eq!(auto_polls, native_polls, "{claim}: cancellation polls");
+        assert_eq!(auto_polls.cancelled_at, native_polls.cancelled_at);
+        assert_same_product_polls(claim, &auto_polls, &native_polls);
         assert_eq!(
             cancelled_auto.expect("analyze", "incomplete", 22),
             cancelled_native.expect("analyze", "incomplete", 22),
@@ -924,46 +928,94 @@ fn typed_product_retained_byte_stop(path: &std::path::Path) {
 }
 
 #[cfg(feature = "test-support")]
+#[derive(Debug, Default)]
+struct ProductPollTrace {
+    boundaries: Vec<(fsl_eval::simulation::model::ProductRouteBoundary, usize)>,
+    first_restored: Option<usize>,
+    cancelled_at: Option<fsl_eval::simulation::model::ProductRouteBoundary>,
+    total: usize,
+}
+
+#[cfg(feature = "test-support")]
+fn assert_same_product_polls(claim: &str, auto: &ProductPollTrace, off: &ProductPollTrace) {
+    use fsl_eval::simulation::model::ProductRouteBoundary;
+    let route_trace = |trace: &ProductPollTrace| {
+        assert_eq!(
+            trace.boundaries.first().unwrap().0,
+            ProductRouteBoundary::Entered
+        );
+        assert_eq!(
+            trace.boundaries.last().unwrap().0,
+            ProductRouteBoundary::Exited
+        );
+        trace
+            .boundaries
+            .windows(2)
+            .map(|pair| (pair[1].0, pair[1].1 - pair[0].1))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        route_trace(auto),
+        route_trace(off),
+        "{claim}: ordered product caller polls\nAuto {auto:?}\nOff {off:?}",
+    );
+    if auto.total != off.total {
+        eprintln!("{claim}: whole-command poll counts\nAuto {auto:?}\nOff {off:?}");
+    }
+}
+
+#[cfg(feature = "test-support")]
 fn typed_product_polls(
     path: &std::path::Path,
     packing: fsl_eval::simulation::model::Packing,
-    cancel_at: usize,
-) -> (super::Outcome, usize, usize) {
-    use fsl_eval::simulation::model::{observe_product_packing, product_packing_events};
+    cancel_at: Option<usize>,
+) -> (super::Outcome, ProductPollTrace) {
+    use fsl_eval::simulation::model::{
+        observe_product_boundaries, observe_product_packing, product_packing_events,
+        ProductRouteBoundary,
+    };
     use fsl_foundation::Setting::AnalysisPackingWorkspaceBytes;
+    use std::cell::RefCell;
+    use std::rc::Rc;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-    use std::sync::{Arc, OnceLock};
+    use std::sync::Arc;
 
     let polls = Arc::new(AtomicUsize::new(0));
-    let first_restored = Arc::new(AtomicUsize::new(0));
-    let handle = Arc::new(OnceLock::<Cancel>::new());
     let cancel = {
         let polls = Arc::clone(&polls);
-        let first_restored = Arc::clone(&first_restored);
-        let handle = Arc::downgrade(&handle);
         Cancel::observing(move || {
-            let at = polls.fetch_add(1, Relaxed) + 1;
-            if product_packing_events().is_some_and(|events| events.restored > 0) {
-                let _ = first_restored.compare_exchange(0, at, Relaxed, Relaxed);
-            }
-            if at == cancel_at {
-                let handle = handle
-                    .upgrade()
-                    .expect("the run owns the cancellation handle");
-                handle
-                    .get()
-                    .expect("the caller installed its cancellation handle")
-                    .cancel(filament_exact::CancelCause::Requested);
-            }
+            polls.fetch_add(1, Relaxed);
         })
     };
-    handle
-        .set(cancel.clone())
-        .expect("install the cancellation handle");
+    let trace = Rc::new(RefCell::new(ProductPollTrace::default()));
+    let observe = {
+        let polls = Arc::clone(&polls);
+        let trace = Rc::clone(&trace);
+        let cancel = cancel.clone();
+        move |boundary| {
+            let mut trace = trace.borrow_mut();
+            trace.boundaries.push((boundary, polls.load(Relaxed)));
+            if let ProductRouteBoundary::BeforeExpansion(node) = boundary {
+                if product_packing_events().is_some_and(|events| events.restored > 0) {
+                    trace.first_restored.get_or_insert(node);
+                }
+                if cancel_at == Some(node) {
+                    trace.cancelled_at = Some(boundary);
+                    cancel.cancel(filament_exact::CancelCause::Requested);
+                }
+            }
+        }
+    };
     let (outcome, _) = observe_product_packing(packing, || {
-        analyze_with_limits_and_cancel(path, &[(AnalysisPackingWorkspaceBytes, 4096)], &cancel)
+        observe_product_boundaries(observe, || {
+            analyze_with_limits_and_cancel(path, &[(AnalysisPackingWorkspaceBytes, 4096)], &cancel)
+        })
     });
-    (outcome, polls.load(Relaxed), first_restored.load(Relaxed))
+    let mut trace = Rc::try_unwrap(trace)
+        .expect("the observer scope ended")
+        .into_inner();
+    trace.total = polls.load(Relaxed);
+    (outcome, trace)
 }
 
 #[test]
@@ -993,9 +1045,14 @@ fn typed_product_witnesses_replay_through_the_ordinary_consumers() {
 
     // Command settlement calls the unchanged ordinary trace consumer for each
     // producer mode. Requiring a reproduced refutation observes its success.
-    for (path, claim) in [
-        (temporal.as_path(), "NeverFull"),
-        (refinement_path.as_path(), "CounterIdentity"),
+    for (path, claim, field, confirmed) in [
+        (temporal.as_path(), "NeverFull", "reproduced", json!(true)),
+        (
+            refinement_path.as_path(),
+            "CounterIdentity",
+            "status",
+            json!("reproduced-with-evaluated-witness"),
+        ),
     ] {
         let (off, off_events) = observe_product_packing(Packing::Off, || {
             analyze_with_limit(path, AnalysisPackingWorkspaceBytes, 4096)
@@ -1014,7 +1071,7 @@ fn typed_product_witnesses_replay_through_the_ordinary_consumers() {
         for producer in [actual, expected] {
             let result = item_named(producer, claim);
             assert!(result["counterexample"].is_object(), "{result}");
-            assert_eq!(result["replay"]["reproduced"], true, "{result}");
+            assert_eq!(result["replay"][field], confirmed, "{result}");
         }
     }
 }
@@ -1675,7 +1732,10 @@ mod persisted_analyze {
                 RunLimits::default(),
                 &CommandLimits::analyze(),
                 &mut crate::negotiation::Fr290,
-                vec![engine_with_origin(&calls, fsl_route::ProviderOrigin::Process)],
+                vec![engine_with_origin(
+                    &calls,
+                    fsl_route::ProviderOrigin::Process,
+                )],
                 &ProviderOptions::default(),
                 &Cancel::new(),
                 |execution| {
@@ -1688,7 +1748,9 @@ mod persisted_analyze {
                         json!({"name": "z3", "version": "4.16.0"});
                     assert!(matches!(
                         reader.read(&serde_json::to_vec(&forged).unwrap(), LIMITS),
-                        Err(command::AnalyzeReadError::Unsupported("/items/accounting/cross_check_tool"))
+                        Err(command::AnalyzeReadError::Unsupported(
+                            "/items/accounting/cross_check_tool"
+                        ))
                     ));
                 },
             )

@@ -329,6 +329,20 @@ pub(super) mod test_support {
         Transition(usize),
     }
 
+    /// Ordinary product-route boundaries, observed without calling its
+    /// cancellation handle or retaining any state.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum ProductRouteBoundary {
+        /// Entry to the checked product before optional packing.
+        Entered,
+        /// The given discovered row is about to be expanded by its evaluator.
+        BeforeExpansion(usize),
+        /// The checked product returned to its caller.
+        Exited,
+    }
+
+    type BoundaryObserver = Box<dyn Fn(ProductRouteBoundary)>;
+
     #[derive(Clone, Copy, Default)]
     struct Observation {
         events: ProductPackingEvents,
@@ -339,6 +353,7 @@ pub(super) mod test_support {
     thread_local! {
         static OBSERVED: Cell<Option<Observation>> = const { Cell::new(None) };
         static CHARGES: RefCell<Option<Vec<ProductRouteCharge>>> = const { RefCell::new(None) };
+        static BOUNDARIES: RefCell<Option<BoundaryObserver>> = const { RefCell::new(None) };
     }
 
     /// Observe the actual typed product storage operations on this thread
@@ -384,6 +399,50 @@ pub(super) mod test_support {
     #[must_use]
     pub fn product_packing_events() -> Option<ProductPackingEvents> {
         OBSERVED.get().map(|observation| observation.events)
+    }
+
+    /// Observe checked product dispatch boundaries under the ordinary entry.
+    pub fn observe_product_boundaries<R>(
+        observer: impl Fn(ProductRouteBoundary) + 'static,
+        run: impl FnOnce() -> R,
+    ) -> R {
+        struct Restore(Option<BoundaryObserver>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = BOUNDARIES.replace(self.0.take());
+            }
+        }
+
+        let _restore = Restore(BOUNDARIES.replace(Some(Box::new(observer))));
+        run()
+    }
+
+    /// Mark entry and exit of an ordinary checked product for a test.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn begin_product_observation() -> ProductObservation {
+        record_product_boundary(ProductRouteBoundary::Entered);
+        ProductObservation(())
+    }
+
+    /// Scope of one observed product.
+    #[doc(hidden)]
+    pub struct ProductObservation(());
+
+    impl Drop for ProductObservation {
+        fn drop(&mut self) {
+            record_product_boundary(ProductRouteBoundary::Exited);
+        }
+    }
+
+    /// Mark an ordinary evaluation boundary for a test.
+    #[doc(hidden)]
+    pub fn record_product_boundary(boundary: ProductRouteBoundary) {
+        BOUNDARIES.with_borrow(|observer| {
+            if let Some(observer) = observer {
+                observer(boundary);
+            }
+        });
     }
 
     /// Observe the ordinary route's ordered product charges and first attempt

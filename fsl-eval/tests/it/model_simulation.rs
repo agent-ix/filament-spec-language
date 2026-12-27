@@ -1012,7 +1012,12 @@ fn typed_product_directory_restores_original_sharing_for_a_checked_write() {
         false,
     )
     .expect("the scalar counter checks");
-    let root = world.start("s0", &[Obj("c1", 0, 0, None)]);
+    let mut initial = object_json(&Obj("c1", 0, 0, None), false, false);
+    initial["fields"]
+        .as_object_mut()
+        .expect("counter fields")
+        .remove("next");
+    let root = store_counter_snapshot(&mut world, "s0", initial);
     let system = system(&world, vec![root], &["c1"]);
     let bounds = route::bounds();
     let mut ctx = route::root(&bounds);
@@ -3367,10 +3372,10 @@ fn float_snapshot(world: &mut World, name: &str, overrides: Json) -> DocumentRef
     for (field, value) in overrides.as_object().expect("field overrides") {
         object["fields"][field] = value.clone();
     }
-    store_float_snapshot(world, name, object)
+    store_counter_snapshot(world, name, object)
 }
 
-fn store_float_snapshot(world: &mut World, name: &str, object: Json) -> DocumentRef {
+fn store_counter_snapshot(world: &mut World, name: &str, object: Json) -> DocumentRef {
     let document = json!({
         "format": "filament.state.snapshot/v1",
         "identity": {"authority": "test", "identity": name},
@@ -3475,7 +3480,7 @@ fn float_model_state_keys_distinguish_signed_zero() {
     let mut zero = |name, bits| {
         let mut object = object_json(&Obj("c1", 0, 0, None), false, false);
         object["fields"]["a"] = json!({"kind":"float64", "bits":bits});
-        store_float_snapshot(&mut world, name, object)
+        store_counter_snapshot(&mut world, name, object)
     };
     let plus_zero = zero("plus-zero", "0000000000000000");
     let minus_zero = zero("minus-zero", "8000000000000000");

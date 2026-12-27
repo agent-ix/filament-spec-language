@@ -1356,6 +1356,8 @@ fn check_safety<'a>(
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    #[cfg(feature = "test-support")]
+    let _observed = fsl_eval::simulation::model::begin_product_observation();
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
     let (mut item, automaton, certified) = match prepare(
@@ -4397,7 +4399,15 @@ where
             }
             None => states
                 .iter()
-                .map(|(_, state)| system.successors_bounded_with_identity(state, identity, ctx))
+                .map(|(_position, state)| {
+                    #[cfg(feature = "test-support")]
+                    fsl_eval::simulation::model::record_product_boundary(
+                        fsl_eval::simulation::model::ProductRouteBoundary::BeforeExpansion(
+                            *_position,
+                        ),
+                    );
+                    system.successors_bounded_with_identity(state, identity, ctx)
+                })
                 .collect(),
         };
         Ok(states
