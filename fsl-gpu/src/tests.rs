@@ -233,11 +233,11 @@ fn gpu_kernel_fault_discards_output_and_retires_the_context() {
         ])
         .output()
         .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        output.status.success(),
-        "CUDA fault child failed:\n{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        output.status.success() && stdout.contains("test tests::gpu_kernel_fault_child ... ok"),
+        "CUDA fault child failed:\n{stdout}\n{stderr}"
     );
 }
 
