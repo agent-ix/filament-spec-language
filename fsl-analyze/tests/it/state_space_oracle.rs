@@ -229,7 +229,18 @@ fn actual_model_successor_order_matches_native_for_two_receivers_and_parameter_v
         .iter()
         .map(|(transition, _)| (transition.receiver(), transition.arguments().to_vec()))
         .collect();
-    assert_eq!(reference_transitions, native_transitions, "successor order");
+    assert_eq!(
+        reference_transitions.len(),
+        native_transitions.len(),
+        "successor count"
+    );
+    for (index, (reference, native)) in reference_transitions
+        .iter()
+        .zip(&native_transitions)
+        .enumerate()
+    {
+        assert_eq!(reference, native, "successor order at index {index}");
+    }
     let reference_keys: Vec<_> = reference_sequence.iter().map(|(_, key)| key).collect();
     let native_keys: Vec<_> = native_sequence.iter().map(|(_, key)| key).collect();
     assert_eq!(
