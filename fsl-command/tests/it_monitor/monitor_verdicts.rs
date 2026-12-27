@@ -433,18 +433,36 @@ temporal Check using t over (r: Event) clock "records" on each (e: Event) when (
         json!({"progress": too_short}),
     );
     let (exit, summary, events) = monitor_request(&path, short_input.as_bytes());
-    assert_eq!(exit, 20, "{summary}");
-    assert_admitted_progress(&summary, 5, 2, &prior);
+    assert_eq!(exit, 0, "{summary}");
+    assert_eq!(summary["records"], 5, "{summary}");
+    assert_eq!(summary["checked"], 2, "{summary}");
+    assert_eq!(summary["refused"], 1, "{summary}");
+    assert_eq!(summary["gaps"], 1, "{summary}");
+    let retained = &summary["ledger"]["entries"][0];
+    for field in ["watermark", "completeness", "scope", "execution"] {
+        assert_eq!(retained[field], prior[field], "{summary}");
+    }
     assert!(
         events.iter().all(|event| event["settled"] == false),
         "{events:?}"
     );
-    let refused = &summary["clauses"][0];
-    assert_eq!(refused["settled"], false, "{summary}");
-    let refusal = &refused["disposition"]["refusal"];
-    assert_eq!(refusal["code"], "invalid_runtime_input", "{summary}");
-    assert_eq!(refusal["cause"], "invalid-value", "{summary}");
-    assert_eq!(refusal["fields"]["member"], "completeness", "{summary}");
+    let pending = &summary["clauses"][0];
+    assert_eq!(pending["category"], "pending", "{summary}");
+    assert_eq!(pending["settled"], false, "{summary}");
+    assert_eq!(
+        pending["settlement"],
+        json!({"step": "3", "trigger": "finish"}),
+        "{summary}"
+    );
+    let refusal = events
+        .iter()
+        .find(|event| event["record"] == 3)
+        .expect("the invalid progress record writes a refusal event");
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
+    assert_eq!(refusal["clause"], Value::Null, "{refusal}");
+    let diagnostic = &refusal["disposition"]["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "invalid_runtime_input", "{refusal}");
+    assert_eq!(diagnostic["cause"], "invalid-value", "{refusal}");
 }
 
 /// FR-501-AC-33: completeness must reach the last observation and the window
