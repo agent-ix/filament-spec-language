@@ -1786,6 +1786,33 @@ impl<'p> BarePackage<'p> {
                 WalkFailure::Fault(failure) => SlotSelectionFailure::Fault(failure).into(),
                 WalkFailure::Stopped(stop) => BareSelectionFailure::stopped("bare-walk")(stop),
             })?;
+        if let Some(projection) = projection.as_ref() {
+            if let (Some(function), Some(selected)) = (
+                projection.selected_function(),
+                projection.selected_function_node(),
+            ) {
+                for (position, parameter) in function.parameters.iter().enumerate() {
+                    if !crate::bare_world::identity_free_call_type(&parameter.value_type) {
+                        return Err(BareSelectionFailure::FunctionParameterType {
+                            position,
+                            view: Box::new(UnsupportedView::missing_type(
+                                self.package().name(),
+                                selected.clone(),
+                            )),
+                        });
+                    }
+                }
+                if !crate::bare_world::identity_free_call_type(function.result_type) {
+                    return Err(BareSelectionFailure::FunctionResultType {
+                        function: function.name.to_owned(),
+                        view: Box::new(UnsupportedView::missing_type(
+                            self.package().name(),
+                            selected.clone(),
+                        )),
+                    });
+                }
+            }
+        }
         if projection
             .as_ref()
             .is_some_and(|projection| !projection.identity_free_call_closure())

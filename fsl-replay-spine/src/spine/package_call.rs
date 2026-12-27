@@ -181,14 +181,24 @@ fn run_package_resolving(
             fsl_foundation::QualifiedNameError::Stopped(stop) => stopped(stop),
             fsl_foundation::QualifiedNameError::Invalid(_) => missing(),
         })?;
-    let mut identity_free_projection = false;
-    let selected_projection = match package.project_function(segment, &bounds, &storage) {
-        Err(BareSelectionFailure::Identity(fsl_package_read::IdentityWitnessRefusal::Missing)) => {
-            identity_free_projection = true;
-            package.project_identity_free_function(segment, &bounds, &storage)
-        }
-        result => result,
-    };
+    let (selected_projection, identity_free_projection) =
+        match package.project_identity_free_function(segment, &bounds, &storage) {
+            Ok(projection) => (Ok(projection), true),
+            Err(identity_free_failure) => {
+                let named_type_refusal = matches!(
+                    &identity_free_failure,
+                    BareSelectionFailure::FunctionParameterType { .. }
+                        | BareSelectionFailure::FunctionResultType { .. }
+                );
+                match package.project_function(segment, &bounds, &storage) {
+                    Ok(projection) => (Ok(projection), false),
+                    Err(BareSelectionFailure::Identity(_)) if named_type_refusal => {
+                        (Err(identity_free_failure), false)
+                    }
+                    Err(failure) => (Err(failure), false),
+                }
+            }
+        };
     let projection = match selected_projection {
         Ok(Some(projection)) => projection,
         Ok(None) => return Err(missing()),
