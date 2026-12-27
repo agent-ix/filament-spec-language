@@ -103,6 +103,19 @@ pub enum NotSimulated {
     /// `explore_request` never returns this.
     #[error("the system has no initial state to sample from")]
     EmptyInitial,
+    /// Parallel exploration needs at least one requested worker.
+    #[error("parallel exploration requires a positive worker count")]
+    Workers,
+    /// The supplied workspace cannot hold the admitted per-state job envelope.
+    #[error(
+        "parallel exploration needs {needed} staging bytes, but only {available} are available"
+    )]
+    ParallelWorkspace {
+        /// Bytes physically backed by the caller's workspace.
+        available: u64,
+        /// Bytes needed for one complete job.
+        needed: u64,
+    },
     /// A protocol initial state could not settle.
     #[error(transparent)]
     ProtocolInitial(Box<crate::simulation::protocol::ProtocolRefusal>),
@@ -211,6 +224,7 @@ impl NotSimulated {
                 "conflicting-identity",
             )),
             Self::EmptyInitial
+            | Self::Workers
             | Self::KeyEncoding(EncodingRefusal::NoEncoding(_))
             | Self::GeneratorMismatch { .. } => {
                 Some(CatalogCode::new("invalid_runtime_input", "invalid-value"))
@@ -218,6 +232,10 @@ impl NotSimulated {
             Self::KeyEncoding(EncodingRefusal::Allocation { .. }) => {
                 Some(CatalogCode::new("resource_exhausted", "allocation-failed"))
             }
+            Self::ParallelWorkspace { .. } => Some(CatalogCode::new(
+                "resource_exhausted",
+                "insufficient-next-charge",
+            )),
             Self::Extent(ClassifyFailure::Limit(exceeded))
             | Self::KeyEncoding(EncodingRefusal::Limit(exceeded)) => Some(exceeded.catalog_code()),
             Self::Extent(ClassifyFailure::Fault(fault)) => Some(fault.catalog_code()),
@@ -243,13 +261,20 @@ impl NotSimulated {
     /// The structured payload for [`Self::catalog_code`]'s cause, when one
     /// applies (ADR-013 O-17, FR-096). `Extent(ClassifyFailure::Limit(_))`
     /// delegates to `LimitExceeded`'s own fields (`kind`, `bound`,
-    /// `actual`). Every other case is `None`: `RequiresBound` carries no
+    /// `actual`). Parallel workspace refusal reports `available` and
+    /// `needed` bytes. `RequiresBound` carries no
     /// catalog code at all; `InternalFault` carries no catalog fields; and
     /// FR-096's key table has no row for `invalid-value` (the same shape
     /// `BoundRefusal::catalog_fields` uses at `fsl-route/src/
     /// request.rs:179`).
     pub fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
         match self {
+            Self::ParallelWorkspace { available, needed } => {
+                Some(std::collections::BTreeMap::from([
+                    ("available", available.to_string()),
+                    ("needed", needed.to_string()),
+                ]))
+            }
             Self::KernelFailure(crate::simulation::ExpansionFailure::Allocation {
                 requested_bytes,
             }) => Some(std::collections::BTreeMap::from([(
@@ -265,6 +290,7 @@ impl NotSimulated {
             | Self::UnboundCapacity(_)
             | Self::ConflictingIdentity(_)
             | Self::EmptyInitial
+            | Self::Workers
             | Self::ProtocolInitial(_)
             | Self::KeyEncoding(EncodingRefusal::NoEncoding(_))
             | Self::Extent(ClassifyFailure::Fault(_))

@@ -3870,6 +3870,8 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ModelCheckRefusal {
         NotSimulated::KernelFailure(stop) => ModelCheckRefusal::StateUnobservable(stop),
         NotSimulated::GeneratorMismatch { .. }
         | NotSimulated::EmptyInitial
+        | NotSimulated::Workers
+        | NotSimulated::ParallelWorkspace { .. }
         | NotSimulated::ProtocolInitial(_) => {
             fault("bounds-precheck-returns-only-requires-bound-or-extent")
         }

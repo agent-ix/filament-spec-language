@@ -11,8 +11,9 @@
 //! relation (`sample_request`, producing a `Trace`). `replay` re-runs a
 //! `Trace` against a `TransitionSystem`, independently of the engine.
 //!
-//! `explore_request`, `sample_request` and `sample_request_observed` are the
-//! only public entries that explore or sample: `explore`, `sample` and
+//! `explore_request`, `explore_request_parallel`, `sample_request` and
+//! `sample_request_observed` are the only public entries that explore or sample.
+//! `explore`, `sample` and
 //! `Sampler` are `pub(crate)`, so no caller skips the requires-bound check or
 //! the sampler's `GeneratorMismatch` check. `weighted_choice` is the generator's one
 //! selection function (FR-188): it reads draws at a choice point and runs no
@@ -31,6 +32,7 @@ pub use key::{IdentityMap, IdentitySet, StateKeyMap, StateKeySet};
 pub mod model;
 mod not_simulated;
 mod order;
+mod parallel;
 pub mod protocol;
 mod reduction;
 mod sample;
@@ -57,6 +59,11 @@ pub use frontier::{Frontier, Limit};
 pub use key::{StateKey, StateKeyError};
 pub use not_simulated::{
     ClockReferenceDomain, ConflictingIdentity, NotSimulated, RequiresBound, Root, BOUND_POSITIONS,
+};
+pub use parallel::{
+    explore_request_parallel, CheckedParallelSubject, ParallelAction, ParallelDeclaredStop,
+    ParallelDescription, ParallelEffect, ParallelExploration, ParallelRule, ParallelStopDetail,
+    ParallelStorage, ParallelSubjectRefusal, ParallelWorkspace,
 };
 pub use reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryClass, SymmetryGroup,
