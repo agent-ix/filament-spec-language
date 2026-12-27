@@ -89,6 +89,7 @@ pub(super) struct NativeOutcome {
 )]
 #[ix_trace_rs::string_edge]
 #[implements("FR-563-AC-22")]
+#[implements("FR-945-AC-5")]
 pub(super) fn build(
     root: &Path,
     files: &[Value],
@@ -219,7 +220,7 @@ pub(super) fn build(
             == Some(0)
         {
             return Err(UnbuildableCause::UnrepresentedAccountingLimit(
-                "accounting.work_units".to_owned(),
+                "s1.work_units".to_owned(),
             ));
         }
         return run_package_outcome(path, request, package, id, expected, &read, cancel);
@@ -231,7 +232,7 @@ pub(super) fn build(
             == Some(0)
     {
         return Err(UnbuildableCause::UnrepresentedAccountingLimit(
-            "accounting.work_units".to_owned(),
+            "s1.work_units".to_owned(),
         ));
     }
     let source = read(&request["program"]["source"]["file"])?;
@@ -1289,7 +1290,7 @@ mod back004_tests {
     }
 
     #[test]
-    #[trace("FR-563-AC-17")]
+    #[trace("FR-563-AC-17", "FR-945-AC-5")]
     fn fr945_back004_zero_work_refusals_are_explicitly_unrepresented() {
         let ids = [
             "V1-BACK-004-refusal-boolean-source",
@@ -1307,7 +1308,7 @@ mod back004_tests {
         assert!(report.unbuildable.iter().all(|case| matches!(
             &case.cause,
             UnbuildableCause::UnrepresentedAccountingLimit(limit)
-                if limit == "accounting.work_units"
+                if limit == "s1.work_units"
         )));
     }
 

@@ -6656,7 +6656,12 @@ pub(crate) fn node_value_type(
         Ok(projection) => return index.copy_type(projection.value_type()),
         Err(error) => error,
     };
-    if error.code == Code::UnavailableIdentityWitness {
+    if matches!(
+        error.code,
+        Code::UnavailableIdentityWitness
+            | Code::UnresolvedSelectedDeclaration
+            | Code::UnsupportedExactType
+    ) {
         if let Some(value_type) = identity_free_type_without_witness(index, id)? {
             return Ok(value_type);
         }
