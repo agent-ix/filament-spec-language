@@ -925,6 +925,33 @@ fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunRead
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-267-AC-43")]
+fn validate_evaluation_incomplete(value: &Disposition) -> Result<(), NativeRunReadError> {
+    let wrong_outcome = || {
+        NativeRunReadError::invalid("disposition.outcome", "incomplete needs its FR-100 outcome")
+    };
+    if value.internal_fault.is_some() || value.refusal.is_some() || value.truth.is_some() {
+        return Err(wrong_outcome());
+    }
+    let code = match value.outcome.as_ref() {
+        Some(outcome @ Outcome::Refused { code, .. }) => {
+            validate_refused_outcome(outcome)?;
+            code
+        }
+        Some(Outcome::FamilyIncomplete { code, .. }) => code,
+        Some(Outcome::Incomplete { .. } | Outcome::Stopped { .. }) => return Ok(()),
+        _ => return Err(wrong_outcome()),
+    };
+    if catalog_category(code) != Some(value.category.as_str()) {
+        return Err(NativeRunReadError::invalid(
+            "disposition.category",
+            "category disagrees with outcome catalog code",
+        ));
+    }
+    Ok(())
+}
+
+#[ix_trace_rs::string_edge]
 #[implements("FR-941-AC-8")]
 fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
     let invalid = |member, reason| NativeRunReadError::invalid(member, reason);
@@ -1211,53 +1238,7 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
                 }
             }
         }
-        (Stage::Evaluate, Category::Incomplete) => {
-            if !matches!(
-                value.outcome.as_ref(),
-                Some(
-                    Outcome::Incomplete { .. }
-                        | Outcome::Stopped { .. }
-                        | Outcome::Refused { .. }
-                        | Outcome::FamilyIncomplete { .. }
-                )
-            ) || value.internal_fault.is_some()
-                || value.refusal.is_some()
-                || value.truth.is_some()
-            {
-                return Err(invalid(
-                    "disposition.outcome",
-                    "incomplete needs its FR-100 outcome",
-                ));
-            }
-            if let Some(outcome) = value.outcome.as_ref() {
-                match outcome {
-                    Outcome::Refused { code, .. } => {
-                        validate_refused_outcome(outcome)?;
-                        if catalog_category(code) != Some(value.category.as_str()) {
-                            return Err(invalid(
-                                "disposition.category",
-                                "category disagrees with outcome catalog code",
-                            ));
-                        }
-                    }
-                    Outcome::FamilyIncomplete { code, .. } => {
-                        if catalog_category(code) != Some(value.category.as_str()) {
-                            return Err(invalid(
-                                "disposition.category",
-                                "category disagrees with outcome catalog code",
-                            ));
-                        }
-                    }
-                    Outcome::Incomplete { .. } | Outcome::Stopped { .. } => {}
-                    _ => {
-                        return Err(invalid(
-                            "disposition.outcome",
-                            "incomplete needs its FR-100 outcome",
-                        ));
-                    }
-                }
-            }
-        }
+        (Stage::Evaluate, Category::Incomplete) => validate_evaluation_incomplete(value)?,
         (Stage::Evaluate, Category::Inconclusive) => {
             return Err(invalid(
                 "disposition.category",

@@ -1092,7 +1092,7 @@ impl ExecutionBackend for Translator {
                         backend: ExecutionBackendChoice::Jit,
                         cause: UnsupportedCause::Untranslatable {
                             construct,
-                            location,
+                            location: filament_eval::UntranslatableLocation::Expression(location),
                         },
                     },
                 ));

@@ -2015,9 +2015,11 @@ impl PreparedEntries for CompletingPrepared<'_> {
                 construct: filament_eval::UntranslatableConstruct::ExpressionForm(
                     "standalone-expression-entry".into(),
                 ),
-                location: filament_semantic_value::location::ExpressionLocation::at(
-                    filament_semantic_value::location::ExpressionOwner::Expression,
-                    &[],
+                location: filament_eval::UntranslatableLocation::Expression(
+                    filament_semantic_value::location::ExpressionLocation::at(
+                        filament_semantic_value::location::ExpressionOwner::Expression,
+                        &[],
+                    ),
                 ),
             },
         }))

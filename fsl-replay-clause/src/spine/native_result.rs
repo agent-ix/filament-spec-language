@@ -42,6 +42,36 @@ fn wire_limits() -> fsl_foundation::identity_text::WireLimits<'static> {
     fsl_foundation::identity_text::WireLimits::new(bounds, storage)
 }
 
+fn unsupported_fields(
+    entry: &filament_eval::UnsupportedEntry,
+) -> Result<BTreeMap<&'static str, String>, NativeRunResultError> {
+    use filament_eval::UntranslatableLocation;
+    use fsl_replay_spine::spine::call::{
+        function_parameter_location_json, untranslatable_construct_name,
+    };
+
+    let payload = entry.payload();
+    let mut fields = BTreeMap::from([("backend", payload.backend.to_owned())]);
+    if let Some(construct) = payload.construct {
+        fields.insert("construct", construct.to_owned());
+    }
+    if let Some(name) = untranslatable_construct_name(entry) {
+        fields.insert("construct_name", name);
+    }
+    if let Some(location) = payload.location {
+        let text = match location {
+            UntranslatableLocation::Expression(location) => {
+                serde_json::to_string(&CallLocation::from(location))
+            }
+            UntranslatableLocation::FunctionParameter { function, slot } => {
+                serde_json::to_string(&function_parameter_location_json(function, *slot))
+            }
+        }?;
+        fields.insert("location", text);
+    }
+    Ok(fields)
+}
+
 trait ClauseDispositionWire: Sized {
     fn of(
         value: &ClauseDisposition,
@@ -483,31 +513,7 @@ impl ClauseDispositionWire for Disposition {
                         record = record.fields(fields);
                     }
                     RunRefusal::Unsupported(entry) => {
-                        let payload = entry.payload();
-                        let mut fields = BTreeMap::from([("backend", payload.backend.to_owned())]);
-                        if let Some(construct) = payload.construct {
-                            fields.insert("construct", construct.to_owned());
-                        }
-                        if let Some(name) =
-                            fsl_replay_spine::spine::call::untranslatable_construct_name(entry)
-                        {
-                            fields.insert("construct_name", name);
-                        }
-                        if let Some(location) = payload.location {
-                            use filament_eval::UntranslatableLocation;
-                            let text = match location {
-                                UntranslatableLocation::Expression(location) => {
-                                    serde_json::to_string(&CallLocation::from(location))
-                                }
-                                UntranslatableLocation::FunctionParameter { function, slot } => {
-                                    serde_json::to_string(&fsl_replay_spine::spine::call::function_parameter_location_json(
-                                        function, *slot,
-                                    ))
-                                }
-                            }?;
-                            fields.insert("location", text);
-                        }
-                        record = record.fields(fields);
+                        record = record.fields(unsupported_fields(entry)?);
                     }
                     RunRefusal::PrepareLimit(limit) => {
                         record = record.fields(BTreeMap::from([

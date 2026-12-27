@@ -58,6 +58,9 @@ use super::{
 };
 use fsl_foundation::SourceIdentity;
 
+mod backend_refusal;
+pub use backend_refusal::{function_parameter_location_json, untranslatable_construct_name};
+
 /// NFR-130, FR-255: the default `evaluation.live_occurrences` limit when a
 /// request omits it.
 pub const DEFAULT_LIVE_OCCURRENCES: u64 = 1_048_576;
@@ -827,30 +830,7 @@ impl RunRefusal {
                 "actual": limit.actual.to_string(),
                 "setting": limit.setting.name(),
             })),
-            Self::Unsupported(entry) => {
-                let payload = entry.payload();
-                let mut details = json!({"backend": payload.backend});
-                match &entry.cause {
-                    filament_eval::UnsupportedCause::NotSupplied => {}
-                    filament_eval::UnsupportedCause::Untranslatable { location, .. } => {
-                        details["construct"] = json!(payload.construct);
-                        details["construct_name"] = json!(untranslatable_construct_name(entry));
-                        details["location"] = match location {
-                            filament_eval::UntranslatableLocation::Expression(location) => {
-                                fsl_replay_base::result::expression_location_json(location)
-                            }
-                            filament_eval::UntranslatableLocation::FunctionParameter {
-                                function,
-                                slot,
-                            } => function_parameter_location_json(function, *slot),
-                        };
-                    }
-                    filament_eval::UnsupportedCause::EnvironmentRefused(
-                        filament_eval::EnvironmentRefusal::ExecutableMemoryRefused,
-                    ) => details["resource"] = json!("executable-memory"),
-                }
-                object(details)
-            }
+            Self::Unsupported(entry) => object(backend_refusal::details(entry)),
             Self::Compile(_)
             | Self::RunTokenExhausted
             | Self::ObjectEnvironment(_)
@@ -3243,35 +3223,6 @@ fn convert_stop(
             }
         },
     }
-}
-
-/// The `construct_name` FSL writes for `entry`: an operation is named by its
-/// whole node, whose kernel `Debug` text omits the package and path; every
-/// other construct keeps the name its payload gives.
-#[must_use]
-#[implements("FR-401-AC-11")]
-pub fn untranslatable_construct_name(entry: &filament_eval::UnsupportedEntry) -> Option<String> {
-    match &entry.cause {
-        filament_eval::UnsupportedCause::Untranslatable {
-            construct: filament_eval::UntranslatableConstruct::Operation(key),
-            ..
-        } => Some(fsl_foundation::identity_text::node_for_message(key)),
-        _ => entry.payload().construct_name,
-    }
-}
-
-/// The backend refusal's parameter location, with the declaring function's
-/// structural identity and the original zero-based slot.
-#[doc(hidden)]
-pub fn function_parameter_location_json(
-    function: &filament_exact::NodeKey,
-    slot: usize,
-) -> serde_json::Value {
-    serde_json::json!({
-        "kind": "function-parameter",
-        "function": super::identity_form::node_form(function.view()),
-        "slot": slot,
-    })
 }
 
 #[cfg(test)]
