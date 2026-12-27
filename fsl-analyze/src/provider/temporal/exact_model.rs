@@ -184,9 +184,8 @@ impl<'a> ExactTemporalModelAttempt<'a> {
                 .alternate
                 .as_ref()
                 .is_some_and(|run| !same_query(run))
-            || result.alternate.as_ref().is_some_and(|run| {
-                Some(run.attempt) != self.solver_attempts.and_then(|(_, alternate)| alternate)
-            })
+            || result.alternate.as_ref().map(|run| run.attempt)
+                != self.solver_attempts.and_then(|(_, alternate)| alternate)
             || matches!((&result.primary, &result.alternate), (Some(primary), Some(z3)) if primary.attempt == z3.attempt)
             || (result.proof.is_some() && result.completion != SolverStatus::Unsat)
         {

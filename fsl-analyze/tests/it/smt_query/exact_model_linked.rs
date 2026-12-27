@@ -76,6 +76,8 @@ enum ExactReplyControl {
     StalePrimary,
     ErasedAlternate,
     StaleAlternate,
+    MissingAlternateObservation,
+    MissingAlternateTool,
     LateStop,
 }
 
@@ -107,9 +109,14 @@ impl ExternalProvider for ExactUnrollingProof {
                 let identity = u64::try_from(position).unwrap() + 1;
                 let alternate_identity = matches!(
                     self.control,
-                    ExactReplyControl::ErasedAlternate | ExactReplyControl::StaleAlternate
+                    ExactReplyControl::ErasedAlternate
+                        | ExactReplyControl::StaleAlternate
+                        | ExactReplyControl::MissingAlternateObservation
+                        | ExactReplyControl::MissingAlternateTool
                 )
                 .then(|| NonZeroU64::new(identity + 2).unwrap());
+                let alternate_tool_missing =
+                    self.control == ExactReplyControl::MissingAlternateTool;
                 let cross_check = if self.control == ExactReplyControl::StaleAlternate {
                     CrossCheckRun::Ran(CrossCheck {
                         tool: "z3".to_owned(),
@@ -143,8 +150,11 @@ impl ExternalProvider for ExactUnrollingProof {
                                 version_refused: false,
                                 stdout: Some(self.stdout),
                             }),
-                            alternate: alternate_identity.map(|id| {
-                                ExactTemporalSolverObservation {
+                            alternate: alternate_identity
+                                .filter(|_| {
+                                    self.control != ExactReplyControl::MissingAlternateObservation
+                                })
+                                .map(|id| ExactTemporalSolverObservation {
                                     role,
                                     query: &query,
                                     attempt: if self.control == ExactReplyControl::StaleAlternate {
@@ -152,13 +162,17 @@ impl ExternalProvider for ExactUnrollingProof {
                                     } else {
                                         id
                                     },
-                                    tool: Some(&z3),
-                                    status: SolverStatus::Sat,
-                                    started: true,
+                                    tool: (!alternate_tool_missing).then_some(&z3),
+                                    status: if alternate_tool_missing {
+                                        SolverStatus::MissingTool
+                                    } else {
+                                        SolverStatus::Sat
+                                    },
+                                    started: !alternate_tool_missing,
                                     version_refused: false,
-                                    stdout: Some(b"sat\n"),
-                                }
-                            }),
+                                    stdout: (!alternate_tool_missing)
+                                        .then_some(b"sat\n".as_slice()),
+                                }),
                             cross_check,
                             proof: self.proof,
                         },
@@ -658,6 +672,11 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
         (None, b"unsat\n", ExactReplyControl::StalePrimary),
         (None, b"unsat\n", ExactReplyControl::ErasedAlternate),
         (None, b"unsat\n", ExactReplyControl::StaleAlternate),
+        (
+            None,
+            b"unsat\n",
+            ExactReplyControl::MissingAlternateObservation,
+        ),
     ] {
         let outcome = run(exact_proof_engine(proof, stdout, true, control));
         assert!(outcome.counterexamples.is_empty());
@@ -666,6 +685,20 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
             .iter()
             .all(|record| !matches!(record.value().native_value(), TerminalValue::Proved { .. })));
     }
+    let absent_tool = run(exact_proof_engine(
+        None,
+        b"unsat\n",
+        false,
+        ExactReplyControl::MissingAlternateTool,
+    ));
+    assert_eq!(absent_tool.records.len(), 2);
+    assert!(absent_tool.records.iter().all(|record| matches!(
+        record.value().native_value(),
+        TerminalValue::Proved {
+            certification: fsl_replay::Certification::Uncertified,
+            ..
+        }
+    )));
     let malformed = run(exact_proof_engine(
         None,
         b"unsat\n() junk",
