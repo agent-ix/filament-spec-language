@@ -42,6 +42,17 @@ fn wire_limits() -> fsl_foundation::identity_text::WireLimits<'static> {
     fsl_foundation::identity_text::WireLimits::new(bounds, storage)
 }
 
+fn state_stop(
+    incomplete: &fsl_replay_spine::spine::CallIncomplete,
+    wire: &fsl_foundation::identity_text::WireLimits<'_>,
+) -> Result<Outcome, NativeRunResultError> {
+    let mut stop = std::borrow::Cow::Borrowed(&incomplete.stop);
+    if stop.location.is_none() && incomplete.location.is_some() {
+        stop.to_mut().location = incomplete.location.clone();
+    }
+    Outcome::stopped(&stop, wire)
+}
+
 trait ClauseDispositionWire: Sized {
     fn of(
         value: &ClauseDisposition,
@@ -229,7 +240,7 @@ impl ClauseDispositionWire for Disposition {
                 }
                 // A carried stop is the run's outcome, never a refusal.
                 if let RunRefusal::Stopped(record) = refusal.as_ref() {
-                    result.outcome = Some(Outcome::stopped(record));
+                    result.outcome = Some(Outcome::stopped(record, wire)?);
                     return Ok(result);
                 }
                 if let RunRefusal::KernelStop(stop) = refusal.as_ref() {
@@ -570,7 +581,7 @@ impl ClauseDispositionWire for Disposition {
                     result.outcome = Some(Outcome::undefined(reason));
                 }
                 CallOutcome::Incomplete(incomplete) => {
-                    result.outcome = Some(Outcome::stopped(&incomplete.stop));
+                    result.outcome = Some(state_stop(incomplete, wire)?);
                 }
                 CallOutcome::FamilyIncomplete(cause) => {
                     let fields = cause

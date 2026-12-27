@@ -159,9 +159,12 @@ the same document (FSpec FR-300-AC-3). The document's members are:
     `value-limit`, `storage-limit`, `search-limit`, `live-frames`,
     `input-limit`, `deadline` or `cancelled`; the cause vocabulary is closed.
     For a setting-bound stop, the cause and `needed.unit` agree with that
-    setting's limit kind in FR-255; value limits use their value-dimension
-    unit, storage and input limits use `bytes`, live-frame limits use `frames`,
-    and discrete count and edge limits use `count` and `edges`, respectively.
+    setting's measured quantity in FR-255. Value limits use their
+    value-dimension unit, storage and input limits use `bytes`, and live-frame
+    limits use `frames`. A discrete visit or row count uses `count`, including
+    the EN-1 `model_check.max_transitions` allowance shared by its state,
+    edge and permutation visits, while a limit measured in edges uses
+    `edges`.
     A `deadline` interruption retains its deadline setting (such as
     `evaluation.deadline_ms`) and has `bound` and `needed` set to `null`; a
     `cancelled` interruption has `setting`, `bound` and `needed` set to
@@ -245,7 +248,7 @@ category:
 | violation (an `Undefined` evaluation, FR-283's `Undefined`) | `refuted` | `undefined-evaluation{where, cause}` |
 | pending (a finite-trace or finite-window `Pending`) | `pending` | null |
 | indeterminate (FR-501's `Indeterminate`) | `indeterminate` | FR-501's reason, as its result report spells it |
-| incomplete | `incomplete` | the common `StopRecord` for an exhausted bound, deadline or cancellation |
+| incomplete | `incomplete` | `{"kind":"stopped","stop":StopRecord}` for an exhausted bound, deadline or cancellation |
 | unsupported (for example a missing fairness premise) | `unsupported` | the refusal cause |
 | refusal | `declined` | the refusal cause |
 | undefined (FR-283's `InsufficientData`) | `undefined` | `insufficient-data` |

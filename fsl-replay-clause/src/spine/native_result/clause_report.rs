@@ -17,7 +17,7 @@ use ix_trace_rs::implements;
 
 use super::wire::{
     AdmissionUsage, AdmittedWire, ClauseRunDocument, Disposition, FrameWitnessRecord, LateWire,
-    RunResultFormat, SupportWire, Usage,
+    Outcome, RunResultFormat, SupportWire, Usage,
 };
 use super::{
     run_limits, temporal, ClauseItemSource, ExtractionRecord, ItemRecord, NativeClauseRun,
@@ -26,7 +26,7 @@ use super::{
 use crate::spine::clause::{run_correction, ClauseDisposition, ClauseRunReport};
 use fsl_replay_base::result::wire::witness_record::RecordWire;
 use fsl_replay_spine::spine::{
-    ClauseRunSelection, TemporalIndeterminateReason as Reason, TemporalUndefinedCause,
+    CallOutcome, ClauseRunSelection, RunRefusal, TemporalIndeterminateReason as Reason, TemporalUndefinedCause,
     TemporalVerdict,
 };
 
@@ -42,6 +42,34 @@ fn member_reads_item(report: &ClauseRunReport) -> Option<serde_json::Value> {
         .map(|(member, value)| serde_json::json!({"member": member, "value": value}))
         .collect();
     Some(serde_json::Value::Array(members))
+}
+
+fn monitor_stop(
+    disposition: &ClauseDisposition,
+) -> Result<Option<Box<serde_json::Value>>, NativeRunResultError> {
+    let wire = super::wire_limits();
+    let outcome = match disposition.semantic() {
+        ClauseDisposition::Temporal(TemporalVerdict::Incomplete(stop)) => {
+            Outcome::stopped(stop, &wire)?
+        }
+        ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(stop)) => {
+            Outcome::stopped(stop, &wire)?
+        }
+        ClauseDisposition::Evaluate(CallOutcome::Incomplete(incomplete)) => {
+            super::state_stop(incomplete, &wire)?
+        }
+        ClauseDisposition::ArgumentRefusal(refusal) => {
+            let RunRefusal::Stopped(stop) = refusal.as_ref() else {
+                return Ok(None);
+            };
+            Outcome::stopped(stop, &wire)?
+        }
+        _ => return Ok(None),
+    };
+    let Outcome::Stopped { stop } = outcome else {
+        unreachable!("the stop writer produces a stopped outcome");
+    };
+    Ok(Some(stop))
 }
 
 impl ClauseItemSource for ClauseRunReport {
@@ -76,6 +104,7 @@ impl ClauseItemSource for ClauseRunReport {
         let base = ItemRecord {
             witness,
             member_reads,
+            stop: monitor_stop(&report.disposition)?,
             ..ItemRecord::default()
         };
         let ClauseDisposition::Temporal(verdict) = &report.disposition else {

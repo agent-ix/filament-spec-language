@@ -109,8 +109,7 @@ impl ClaimKind {
 /// The largest FR-331 count, 2^53 - 1.
 pub const MAX_COUNT: u64 = (1 << 53) - 1;
 use filament_exact::Needed;
-use fsl_foundation::scalar_wire::U64String;
-use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
+use fsl_foundation::stop_record::{StopNeeded, StopRecord, StopUnit};
 use fsl_replay_base::not_digitisable::vocabulary::NotDigitisable;
 use fsl_replay_base::outcome::recording::{
     is_recording_result_entry, is_recording_result_member, read_recording_result_entry,
@@ -1225,136 +1224,28 @@ fn read_inconclusive(value: &Value) -> Result<InconclusiveCause, Defect> {
 #[ix_trace_rs::string_edge]
 #[implements("FR-621-AC-34", "FR-286-AC-5")]
 fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> {
-    let Value::Object(members) = value else {
-        return Err(Defect::wrong_kind(pointer.to_owned()));
-    };
-    let allowed = [
-        "cause",
-        "setting",
-        "bound",
-        "needed",
-        "location",
-        "call_stack",
-        "position",
-        "steps",
-    ];
-    if let Some(name) = members
-        .keys()
-        .find(|name| !allowed.contains(&name.as_str()))
-    {
-        return Err(Defect::unknown(child(pointer, name)));
-    }
-    let cause_text = read_text(
-        member_of(members, "cause", pointer)?,
-        &child(pointer, "cause"),
-    )?;
-    let cause = StopCause::from_code(&cause_text)
-        .ok_or_else(|| Defect::invalid(child(pointer, "cause")))?;
-    let setting = match members.get("setting") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(name)) => {
-            let known = fsl_foundation::Setting::ALL
-                .iter()
-                .copied()
-                .find(|setting| setting.name() == name);
-            Some(
-                known
-                    .ok_or_else(|| Defect::unsupported(child(pointer, "setting"), name))?
-                    .name(),
-            )
-        }
-        Some(_) => return Err(Defect::wrong_kind(child(pointer, "setting"))),
-    };
-    let bound = optional_stop_counter(members, "bound", pointer)?;
-    let needed = match members.get("needed") {
-        None | Some(Value::Null) => None,
-        Some(Value::Object(needed)) => {
-            let base = child(pointer, "needed");
-            let unit_text = read_text(member_of(needed, "unit", &base)?, &child(&base, "unit"))?;
-            let unit = [
-                StopUnit::Bits,
-                StopUnit::Digits,
-                StopUnit::Places,
-                StopUnit::Bytes,
-                StopUnit::Scalars,
-                StopUnit::Edges,
-                StopUnit::Occurrences,
-                StopUnit::Frames,
-                StopUnit::Count,
-            ]
-            .into_iter()
-            .find(|unit| unit.as_str() == unit_text)
-            .ok_or_else(|| Defect::invalid(child(&base, "unit")))?;
-            let kind = read_text(member_of(needed, "kind", &base)?, &child(&base, "kind"))?;
-            let amount = match kind.as_str() {
-                "unrepresentable" if needed.get("amount").is_none_or(Value::is_null) => {
-                    Needed::Unrepresentable
-                }
-                "unrepresentable" => return Err(Defect::invalid(child(&base, "amount"))),
-                "exact" | "at-least" => {
-                    let pointer = child(&base, "amount");
-                    let raw = read_text(member_of(needed, "amount", &base)?, &pointer)?;
-                    let amount = U64String::parse(&raw).ok_or_else(|| Defect::invalid(pointer))?;
-                    if kind == "exact" {
-                        Needed::Exact(amount)
-                    } else {
-                        Needed::AtLeast(amount)
-                    }
-                }
-                _ => return Err(Defect::invalid(child(&base, "kind"))),
-            };
-            Some(StopNeeded { amount, unit })
-        }
-        Some(_) => return Err(Defect::wrong_kind(child(pointer, "needed"))),
-    };
-    let steps = optional_stop_counter(members, "steps", pointer)?;
-    if let Some(position) = members
-        .get("position")
-        .filter(|position| !position.is_null())
-    {
-        let base = child(pointer, "position");
-        let position = position
-            .as_object()
-            .ok_or_else(|| Defect::wrong_kind(base.clone()))?;
-        read_text(member_of(position, "kind", &base)?, &child(&base, "kind"))?;
-        let index = read_text(member_of(position, "index", &base)?, &child(&base, "index"))?;
-        U64String::parse(&index).ok_or_else(|| Defect::invalid(child(&base, "index")))?;
-    }
-    if let Some(limit) = setting.and_then(ModelCheckLimit::native_search_limit) {
-        if limit.stop_record(0, None).cause != cause {
-            return Err(Defect::unsupported(
-                child(pointer, "setting"),
-                limit.setting(),
-            ));
-        }
-    }
-    // Plugin result entries use the common record but carry no source-map
-    // locations or evaluator stack that this reader could reconstruct. The
-    // route-defined position remains in the source entry rather than its projection.
-    Ok(StopRecord {
-        cause,
-        setting,
-        bound,
-        needed,
-        location: None,
-        call_stack: Vec::new(),
-        position: None,
-        steps,
-    })
-}
+    use fsl_replay_spine::spine::native_result::read_result_entry_stop;
 
-fn optional_stop_counter(
-    members: &Map<String, Value>,
-    name: &str,
-    pointer: &str,
-) -> Result<Option<u64>, Defect> {
-    match members.get(name) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(raw)) => U64String::parse(raw)
-            .map(Some)
-            .ok_or_else(|| Defect::invalid(child(pointer, name))),
-        Some(_) => Err(Defect::wrong_kind(child(pointer, name))),
-    }
+    read_result_entry_stop(value).map_err(|error| {
+        let member = format!("{pointer}{}", error.member.as_str());
+        let message = error.source.to_string();
+        if message.starts_with("missing field ") {
+            Defect::missing(member)
+        } else if message.starts_with("unknown field ") {
+            Defect::unknown(member)
+        } else if message.starts_with("invalid type:") {
+            Defect::wrong_kind(member)
+        } else if let Some(setting) = value.get("setting").and_then(Value::as_str).filter(|_| {
+            matches!(
+                message.as_str(),
+                "stop.setting: unknown stop setting" | "stop.setting: stop cause disagrees with its setting"
+            )
+        }) {
+            Defect::unsupported(member, setting)
+        } else {
+            Defect::invalid(member)
+        }
+    })
 }
 
 /// FSpec FR-331's `limit-reached` payload as the FR-286 record of the named
@@ -2060,6 +1951,7 @@ fn assemble(
 #[cfg(test)]
 mod analyze_spill {
     use super::*;
+    use fsl_foundation::stop_record::StopCause;
     use fsl_replay_base::result::terminal_data::ModelCheckLimit;
     use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
@@ -2131,6 +2023,7 @@ mod analyze_spill {
         assert_eq!(stop.bound, Some(5));
         assert_eq!(stop.needed.unwrap().amount, Needed::Exact(u64::MAX));
         assert_eq!(stop.steps, Some(u64::MAX));
+        assert_eq!(stop.position.unwrap().kind, "state");
 
         for member in ["bound", "needed/amount", "position/index", "steps"] {
             let pointer = format!("/cause/stop/{member}");
@@ -2142,6 +2035,25 @@ mod analyze_spill {
                 assert_eq!(refusal.cause, EntryCause::InvalidValue);
             }
         }
+    }
+
+    #[test]
+    #[trace("FR-286-AC-5")]
+    fn native_stop_record_keeps_a_provider_route_position_and_requires_nullable_members() {
+        let mut valid = record();
+        let stop = &mut valid["cause"]["stop"];
+        stop["cause"] = json!("value-limit");
+        stop["setting"] = json!("exact_prob.max_rational_bits");
+        stop["needed"] = json!({"kind": "exact", "amount": "1025", "unit": "bits"});
+        stop["position"] = json!({"kind": "step", "index": "7"});
+        stop["call_stack"] = json!([{"callee": "advance", "location": null}]);
+        let stop = read(&valid).unwrap().stop.unwrap();
+        assert_eq!(serde_json::to_value(stop.wire(|_| Value::Null)).unwrap(), valid["cause"]["stop"]);
+        let mut missing = valid;
+        missing["cause"]["stop"].as_object_mut().unwrap().remove("location");
+        let refusal = read(&missing).expect_err("location is required even when null");
+        assert_eq!(refusal.pointer, "/cause/stop/location");
+        assert_eq!(refusal.cause, EntryCause::MissingMember);
     }
 
     #[test]

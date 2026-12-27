@@ -1813,35 +1813,17 @@ fn package_read_stopped(
     })
 }
 
-/// FR-286's common record for a byte-bounded stop (a package read or a
-/// kernel stop with no position), shared
-/// between the command error and its outcome diagnostic.
+/// FR-286's common stop, with the package reader's owned pointer when present.
 #[implements("FR-286-AC-42")]
 fn package_read_stop_details(
     record: &fsl_foundation::stop_record::StopRecord,
     pointer: Option<&str>,
 ) -> serde_json::Map<String, serde_json::Value> {
-    use filament_exact::Needed;
-    use serde_json::json;
-    let needed = record.needed.map(|needed| {
-        let (kind, amount) = match needed.amount {
-            Needed::Exact(amount) => ("exact", Some(amount.to_string())),
-            Needed::AtLeast(amount) => ("at-least", Some(amount.to_string())),
-            Needed::Unrepresentable => ("unrepresentable", None),
-        };
-        json!({"kind": kind, "amount": amount, "unit": needed.unit.as_str()})
-    });
+    let stop = fsl_foundation::stop_record::wire_at(record, pointer)
+        .expect("a portable stop and package pointer serialize as JSON");
     serde_json::Map::from_iter([(
         "stop".to_owned(),
-        json!({
-            "cause": record.cause.as_str(),
-            "setting": record.setting,
-            "bound": record.bound.map(|bound| bound.to_string()),
-            "needed": needed,
-            "location": pointer,
-            "call_stack": null,
-            "position": null,
-        }),
+        serde_json::Value::Object(stop),
     )])
 }
 
@@ -2239,18 +2221,17 @@ fn recording_native_prefix_details(
     }
 }
 
-/// The details of a record carried in place of a kernel stop: that stop's
-/// members, or the FR-286 record itself where no kernel stop has its cause.
+/// The portable details of a configured stop. Interruptions keep their
+/// command-specific cancellation details.
 fn stop_record_details(
     record: &fsl_foundation::stop_record::StopRecord,
 ) -> serde_json::Map<String, serde_json::Value> {
-    if let Some(stop) = fsl_eval::simulation::kernel_stop(record) {
-        return kernel_stop_details(&stop);
+    if fsl_foundation::stop_record::is_interruption(record) {
+        if let Some(stop) = fsl_eval::simulation::kernel_stop(record) {
+            return kernel_stop_details(&stop);
+        }
     }
-    match serde_json::to_value(record.wire(|_| serde_json::Value::Null)) {
-        Ok(serde_json::Value::Object(members)) => members,
-        _ => serde_json::Map::new(),
-    }
+    package_read_stop_details(record, None)
 }
 
 /// The outcome diagnostic's details for a kernel stop: the portable stop
@@ -8887,6 +8868,33 @@ mod tests {
         assert_eq!(cause(work, true).category().exit_code(), 20);
         assert_eq!(cause(work, false).category().exit_code(), 22);
         assert_eq!(cause(storage, true).category().exit_code(), 22);
+    }
+
+    #[trace("FR-286-AC-42")]
+    #[test]
+    fn a_package_read_stop_retains_only_the_common_stop_and_its_pointer() {
+        use fsl_foundation::stop_record::{CallFrame, RoutePosition, StopCause, StopRecord, StopUnit};
+        let mut stop = StopRecord::named_limit(
+            StopCause::StorageLimit,
+            fsl_foundation::Setting::I2ReadStorageBytes.name(),
+            10,
+            11,
+            StopUnit::Bytes,
+        );
+        stop.call_stack.push(CallFrame { callee: "read".to_owned(), location: None });
+        stop.position = Some(RoutePosition { kind: "step", index: 1 });
+        stop.steps = Some(2);
+        let details = package_read_stop_details(&stop, Some("/values/0"));
+        assert_eq!(details.len(), 1);
+        assert_eq!(
+            details["stop"],
+            serde_json::json!({
+                "cause": "storage-limit", "setting": "i2.read_storage_bytes", "bound": "10",
+                "needed": {"kind": "exact", "amount": "11", "unit": "bytes"},
+                "location": "/values/0", "call_stack": [{"callee": "read", "location": null}],
+                "position": {"kind": "step", "index": "1"}, "steps": "2"
+            })
+        );
     }
 
     #[trace("NFR-141-AC-5", "NFR-141-AC-30")]

@@ -36,7 +36,6 @@ use super::{ClauseDisposition, ClauseRunUsage, CompiledRun};
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedSite,
 };
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceEnd, ModelTraceRefusal, ModelTraceRun,
 };
@@ -341,7 +340,7 @@ pub(super) fn run_model(
     let evaluated = match evaluate_model_trace(&system, &payload, evaluator_clause, &letters, ctx) {
         Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
         Ok(ModelTraceEnd::Stopped(stop)) => {
-            return stopped(expansion_stop(stop, *max_candidates, ctx), admitted);
+            return stopped(expansion_stop(stop), admitted);
         }
         Err(refusal) => return stopped(replay_refusal(refusal, ctx), admitted),
     };
@@ -699,17 +698,12 @@ fn behaviour_valuation_refusal(refusal: ReplayRefusal, ctx: &EvalContext<'_>) ->
 /// replayed (FR-203, FR-126): the candidate bound it reached and its value
 /// in the run, or the kernel stop it carries, carried as the route's stop.
 /// A stop that names neither is a fault, never a completed run.
-pub(super) fn expansion_stop(
-    stop: ExpansionFailure,
-    max_candidates: u64,
-    ctx: &EvalContext<'_>,
-) -> ClauseDisposition {
-    if let Some(ExpansionLimit::MaxCandidates) = stop.limit() {
-        return ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(
-            ModelCheckLimit::MaxCandidates.stop_record(max_candidates, None),
-        ));
-    }
+pub(super) fn expansion_stop(stop: ExpansionFailure) -> ClauseDisposition {
+    let candidate_limit = stop.limit() == Some(ExpansionLimit::MaxCandidates);
     match stop {
+        ExpansionFailure::Stopped(record) if candidate_limit => {
+            ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(record))
+        }
         ExpansionFailure::Stopped(record) => {
             ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(record)))
         }
@@ -885,27 +879,26 @@ fn faulted_run(invariant: &'static str) -> ModelRun {
 mod tests {
     use super::*;
     use filament_semantic_value::catalog::CatalogCode;
-    use fsl_replay_base::test_support::prelude::*;
+    use fsl_foundation::stop_record::{StopCause, StopRecord, StopUnit};
 
     /// FR-255: the candidate bound is reported as `max_candidates`, raised by
     /// `expansion.max_candidates`, with the value the run ran under.
     #[test]
     fn a_stop_at_the_candidate_bound_names_max_candidates() {
-        let stop = ExpansionFailure::Stopped(ModelCheckLimit::MaxCandidates.stop_record(7, None));
-        let fixture = FixtureContext::new();
-        let ctx = fsl_replay_spine::route::route_ctx(
-            fixture.bounds(),
-            filament_eval::StorageLimits::default(),
+        let stop = StopRecord::named_limit(
+            StopCause::SearchLimit,
+            "expansion.max_candidates",
+            7,
+            8,
+            StopUnit::Count,
         );
-        let disposition = expansion_stop(stop, 7, &ctx);
+        let disposition = expansion_stop(ExpansionFailure::Stopped(stop.clone()));
         let ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(reached)) =
             &disposition
         else {
             panic!("a stop at the candidate bound is a limit");
         };
-        assert_eq!(reached.setting, Some("expansion.max_candidates"));
-        assert_eq!(reached.bound, Some(7));
-        assert_eq!(reached.needed, None);
+        assert_eq!(reached, &stop);
     }
 
     /// A stop that names no bound is a fault, never a completed run.
@@ -915,13 +908,8 @@ mod tests {
             "resource_exhausted",
             "insufficient-next-charge",
         ));
-        let fixture = FixtureContext::new();
-        let ctx = fsl_replay_spine::route::route_ctx(
-            fixture.bounds(),
-            filament_eval::StorageLimits::default(),
-        );
         assert!(matches!(
-            expansion_stop(stop, 7, &ctx),
+            expansion_stop(stop),
             ClauseDisposition::EvaluateFault(_)
         ));
     }

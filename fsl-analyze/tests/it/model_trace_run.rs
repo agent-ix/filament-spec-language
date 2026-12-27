@@ -283,20 +283,19 @@ fn a_model_trace_whose_expansion_stops_is_incomplete_naming_the_limit() {
     // The record reads back as the limit it wrote.
     let bytes = fsl_replay::spine::write_clause_run_result(&report).expect("the report writes");
     let written: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
-    // FR-267 registers the `incomplete` row only: its outcome names the
-    // exhausted counter, its bound and its setting.
+    // The incomplete temporal row retains its common execution stop.
     assert_eq!(
         written["disposition"]["temporal"]["kind"], "incomplete",
         "{written}"
     );
     let outcome = &written["disposition"]["outcome"];
-    assert_eq!(outcome["kind"], "incomplete", "{written}");
+    assert_eq!(outcome["kind"], "stopped", "{written}");
     assert_eq!(
-        outcome["value"],
+        outcome["stop"]["bound"],
         reached.bound.expect("a bound").to_string(),
         "{written}"
     );
-    assert_eq!(outcome["setting"], setting, "{written}");
+    assert_eq!(outcome["stop"]["setting"], setting, "{written}");
     let fsl_replay::spine::NativeRunResult::Clause(read_back) =
         fsl_replay::spine::read_native_run_result(&bytes).expect("the written record reads back")
     else {
@@ -310,11 +309,7 @@ fn a_model_trace_whose_expansion_stops_is_incomplete_naming_the_limit() {
     assert_eq!(read_back.truth(), None);
     assert!(matches!(
         read_back.outcome(),
-        Some(fsl_replay::spine::NativeRunOutcome::Incomplete {
-            limit: "max_candidates",
-            setting: Some(read_setting),
-            ..
-        }) if read_setting == setting
+        Some(fsl_replay::spine::NativeRunOutcome::Stopped(stop)) if stop == reached
     ));
 }
 
@@ -360,28 +355,23 @@ fn a_model_trace_with_an_unreachable_post_state_is_refused() {
 /// The `stuttering` behaviour with the candidate bound `max_candidates`.
 fn stuttering_under(max_candidates: u64) -> ClauseRunReport {
     let (fixture, payload) = stuttering();
+    run(&fixture, model_trace_with_bound(&fixture, &payload, max_candidates))
+}
+
+fn model_trace_with_bound(
+    fixture: &Fixture,
+    payload: &TemporalCounterexample,
+    bound: u64,
+) -> TraceInput {
+    let mut trace = model_trace(fixture, payload);
     let TraceInput::Model {
-        initial,
-        universes,
-        prefix,
-        repeat,
-        terminal_stutter,
-        ..
-    } = model_trace(&fixture, &payload)
+        max_candidates, ..
+    } = &mut trace
     else {
         unreachable!("model_trace builds a model trace");
     };
-    run(
-        &fixture,
-        TraceInput::Model {
-            initial,
-            universes,
-            prefix,
-            repeat,
-            terminal_stutter,
-            max_candidates,
-        },
-    )
+    *max_candidates = bound;
+    trace
 }
 
 /// The most candidates any one step of the `stuttering` behaviour expands.
@@ -414,10 +404,14 @@ fn a_model_trace_over_its_candidate_bound_is_incomplete() {
     assert_eq!(
         written["disposition"]["outcome"],
         serde_json::json!({
-            "kind": "incomplete",
-            "limit": "max_candidates",
-            "value": (LARGEST_STEP - 1).to_string(),
-            "setting": "expansion.max_candidates",
+            "kind": "stopped",
+            "stop": {
+                "cause": "search-limit",
+                "setting": "expansion.max_candidates",
+                "bound": (LARGEST_STEP - 1).to_string(),
+                "needed": {"kind": "exact", "amount": LARGEST_STEP.to_string(), "unit": "count"},
+                "location": null, "call_stack": null, "position": null
+            }
         }),
         "{written}"
     );
@@ -428,12 +422,99 @@ fn a_model_trace_over_its_candidate_bound_is_incomplete() {
     };
     assert!(matches!(
         read_back.outcome(),
-        Some(fsl_replay::spine::NativeRunOutcome::Incomplete {
-            limit: "max_candidates",
-            value: Some("4"),
-            setting: Some("expansion.max_candidates"),
-        })
+        Some(fsl_replay::spine::NativeRunOutcome::Stopped(stop)) if stop == reached
     ));
+}
+
+#[trace("FR-267-AC-43", "FSpec-FR-352-AC-30")]
+#[test]
+fn a_model_trace_stop_keeps_the_refused_candidate_on_both_routes() {
+    use filament_exact::{Needed, StopNeeded, StopUnit};
+    use fsl_replay::spine::{PackageEmissionLimits, PackageSnapshotRequest};
+
+    let (fixture, behavior) = stuttering();
+    let source = run(&fixture, model_trace_with_bound(&fixture, &behavior, 1));
+    let handoff =
+        crate::model_settle_support::handoff_package(&fixture.package, &fixture.documents.packages);
+    let bare = handoff.bare();
+    let cancel = Cancel::new();
+    let root = crate::route::TestRoot::with_cancel(&cancel);
+    let ctx = root.exec();
+    let limits = SpineLimits::default();
+    let packages = &fixture.documents.packages;
+    let model = fsl_eval::simulation::model::PackageModelInput::of_bounded(
+        &bare, packages, limits.model, ctx.bounds(), ctx.builder(),
+    )
+    .expect("the original package admits");
+    let model = model.with_reference_budget(
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            ctx.bounds(), ctx.builder(),
+        )),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
+    let claim = &fixture.claims[0];
+    let (clause, _) = model.temporal_run_clause_with_source(
+        claim,
+        filament_semantic_value::checking::CheckingLimits::default().nodes(),
+        ctx.bounds(),
+        ctx.builder(),
+    ).expect("the package carries its clause");
+    let input = fsl_replay::PackageModelCheckInput::from(model.input());
+    let ClauseRunSelection::Temporal { trace, over, .. } =
+        selection(model_trace_with_bound(&fixture, &behavior, 1))
+    else {
+        unreachable!("temporal selection");
+    };
+    let packaged = fsl_replay::spine::run_package_snapshots(&PackageSnapshotRequest {
+        sources: &[],
+        progress_capacity: limits.progress.covered_positions,
+        package: &bare,
+        input: &input,
+        name: "C",
+        clause: Some((&clause, claim.node())),
+        packages,
+        model_limits: limits.model,
+        snapshots: &fixture.documents.snapshots,
+        observation_limits: ObservationLimits::default(),
+        accounting: scalar_limits(),
+        trace: &trace,
+        over: &over,
+        ledger: None,
+        emit: PackageEmissionLimits::default().emit(),
+        cancel: &cancel,
+    }).expect("the package route reports");
+    let schema: serde_json::Value =
+        serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
+    let schema = jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .compile(&schema)
+        .expect("the outcome schema compiles");
+    for report in [&source, &packaged] {
+        let ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(stop)) =
+            &report.disposition
+        else {
+            panic!("the second candidate stops the run: {:?}", report.disposition);
+        };
+        assert_eq!(stop.bound, Some(1));
+        assert_eq!(stop.needed, Some(StopNeeded { amount: Needed::Exact(2), unit: StopUnit::Count }));
+        let bytes = fsl_replay::spine::write_clause_run_result(report).unwrap();
+        let fsl_replay::spine::NativeRunResult::Clause(read) =
+            fsl_replay::spine::read_native_run_result(&bytes).unwrap()
+        else {
+            panic!("the written stop is a clause result");
+        };
+        assert!(matches!(read.outcome(), Some(fsl_replay::spine::NativeRunOutcome::Stopped(restored))
+            if restored == stop));
+        let native: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let monitor = fsl_replay::outcome::OutcomeDocument::from_clause_runs(
+            Some(fsl_replay::outcome::OutcomeStage::S6a), [("C", report)],
+        ).unwrap();
+        let mut monitor = serde_json::to_value(monitor).unwrap();
+        assert_eq!(monitor["items"][0]["cause"], native["disposition"]["outcome"]);
+        assert!(schema.is_valid(&monitor), "{monitor}");
+        monitor["items"][0]["cause"]["setting"] = serde_json::json!("expansion.max_candidates");
+        assert!(!schema.is_valid(&monitor), "a common stop has no legacy setting sibling");
+    }
 }
 
 /// FR-641-AC-7: a step with exactly `max_candidates` candidates is expanded
