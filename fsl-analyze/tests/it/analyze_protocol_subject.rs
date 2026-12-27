@@ -256,7 +256,7 @@ fn three_cell_request(ws: &Workspace, body: &str, extra: Value) -> std::path::Pa
 /// bound as reached; without `Zero` they settle `MemoryBoundReached`.
 #[trace("TC-2959", "FR-1033-AC-6")]
 #[trace("TC-670", "FR-225-AC-4")]
-#[trace("FR-620-AC-21", "FR-621-AC-37", "FSpec-FR-331-AC-82")]
+#[trace("FR-620-AC-21", "FR-621-AC-37", "FR-226-AC-13", "FSpec-FR-331-AC-82")]
 #[test]
 fn a_constrained_store_buffer_run_settles_constraint_reached() {
     use crate::litmus::attempt;
@@ -443,26 +443,38 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
     assert_eq!(executed_item["record"]["result"], "incomplete");
     assert_eq!(executed_item["record"]["cause"]["kind"], "cancelled");
     assert_eq!(executed_item["record"]["cause"]["source"], "requested");
-    let cancelled_accounting = &executed_item["accounting"];
+    let executed_accounting = &executed_item["accounting"];
     assert!(
-        cancelled_accounting.get("constraint").is_some(),
-        "{cancelled_accounting}"
+        executed_accounting.get("constraint").is_some(),
+        "{executed_accounting}"
     );
-    assert_eq!(cancelled_accounting["spill_memory_ceiling_bytes"], 1024);
-    assert_eq!(cancelled_accounting["limits"]["max_states"], 10_000_000);
+    assert_eq!(executed_accounting["spill_memory_ceiling_bytes"], 1024);
+    assert_eq!(executed_accounting["limits"]["max_states"], 10_000_000);
     assert_eq!(
-        cancelled_accounting["limits"]["max_transitions"],
+        executed_accounting["limits"]["max_transitions"],
         100_000_000
     );
-    assert_eq!(cancelled_accounting["limits"]["max_candidates"], 1_000_000);
-    assert_eq!(cancelled_accounting["limits"]["max_messages"], 4);
+    assert_eq!(executed_accounting["limits"]["max_candidates"], 1_000_000);
+    assert_eq!(executed_accounting["limits"]["max_messages"], 4);
+
+    // The zero grant refused the stream envelope before the post-search
+    // verdict cancellation. Both owners retain their original stop.
     assert_eq!(
-        executed_item["load_buffering_diagnostics"]["cause"]["type"], "cancelled",
-        "diagnostic cancellation retains the verdict cancellation authority: {executed_item}"
-    );
-    assert_eq!(
-        executed_item["load_buffering_diagnostics"]["warnings"],
-        json!([])
+        executed_item["load_buffering_diagnostics"],
+        json!({
+            "owner": "memory.load-buffering-shape",
+            "status": "incomplete",
+            "cause": {
+                "type": "limit-reached",
+                "limit": "retained_bytes",
+                "setting": "analysis.retained_bytes",
+                "value": "0",
+                "attempted": fsl_replay::DiagnosticStreamReservation::retained_bytes().to_string()
+            },
+            "usage": {"retained_bytes": "0"},
+            "warnings": []
+        }),
+        "{executed_item}"
     );
     let ws = Workspace::new("protocol-memory-bound-reached");
     let run_without = analyze(&three_cell_request(
