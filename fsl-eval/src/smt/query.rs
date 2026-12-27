@@ -37,6 +37,7 @@ use crate::automaton::{bounded_shape, closure_shape, invariant_atom, BoundedKind
 use crate::context::EvalContext;
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
+use crate::simulation::ExpansionFailure;
 use crate::smt::exact_model::ExactModelQuery;
 use crate::smt::exact_tuple::ExactBindings;
 use crate::smt::expression::{Reader, Sym, Views};
@@ -548,11 +549,17 @@ fn encode_query<'a>(
     };
     // Rows 9 to 13: the subject.
     if exact {
-        let initial = system.initial_states(ctx).map_err(|failure| {
-            SmtEncodingRefusal::admission(failure, |failure| {
-                Refusal::SubjectAdmission(Box::new(failure)).into()
-            })
-        })?;
+        let initial = system
+            .initial_states(ctx)
+            .map_err(|failure| match failure {
+                ExpansionFailure::Stopped(record) => SmtEncodingRefusal::Stopped(record),
+                ExpansionFailure::Allocation { requested_bytes } => {
+                    SmtEncodingRefusal::Allocation {
+                        requested: requested_bytes,
+                    }
+                }
+                ExpansionFailure::Fault(_) => SmtEncodingRefusal::fault("model-construction"),
+            })?;
         if initial
             .iter()
             .any(|state| !state.state().extents.is_empty())

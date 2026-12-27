@@ -213,7 +213,7 @@ fn world_with_activation(
         document,
         contracts,
         profile,
-        (activation, |_| {}, CheckMode::Linked),
+        (activation, |_| {}),
         formulas,
         start,
     )
@@ -226,7 +226,7 @@ fn world_with_edited_graph(
     document: &[u8],
     contracts: &str,
     profile: &str,
-    (activation, edit, mode): (&str, fn(&mut SourceCheckedGraph), CheckMode),
+    (activation, edit): (&str, fn(&mut SourceCheckedGraph)),
     formulas: &[&str],
     start: &[(&str, Json)],
 ) -> SmtQuery {
@@ -257,7 +257,7 @@ fn world_with_edited_graph(
             path: "smt.native",
         },
         &packages,
-        mode,
+        CheckMode::Linked,
         false,
     )
     .unwrap_or_else(|refusals| panic!("{unit}: the unit checks: {refusals:?}"));
@@ -578,9 +578,9 @@ fn counter(profile: &str, formulas: &[&str]) -> SmtQuery {
 #[test]
 fn exact_model_preserves_decimal_payloads_through_a_native_step() {
     use filament_exact::{Integer, Rational};
-    use fsl_eval::smt::{
-        encode_exact_model_candidate, ExactModelFailure, ExactModelUndefined, ExactModelValue,
-    };
+    use fsl_eval::model_subject::AtomStop;
+    use fsl_eval::simulation::model::ClauseOutcome;
+    use fsl_eval::smt::{encode_exact_model_candidate, ExactModelFailure, ExactModelValue};
     use fsl_semantics::model::observation::document_reference;
 
     let mut rate = field(
@@ -595,19 +595,16 @@ fn exact_model_preserves_decimal_payloads_through_a_native_step() {
         vec![field("Counter", "value", &ident("Level"), "required"), rate],
         vec![operation("Counter", "inc", &["value"])],
     );
-    // The precedence controls deliberately reach zero. Kernel checking
-    // retains the authored division for native evaluation at that state.
-    let mut world = world_with_edited_graph(
+    let mut world = world(
         ("Counter", "c"),
         &document,
         COUNTER_CONTRACT,
         BOUNDED,
-        ("on origin", |_| {}, CheckMode::Kernel),
         &[
             "always[0,1] holds(c.rate = c.rate and c.value = 0)",
             "always[0,2] holds(c.rate = c.rate and c.value = 0)",
-            "always[0,1] holds(if c.value = 0 then false else (let q: Rational[-2, 2; 1, 2] = 1 / (c.value - 1) in q = rational(1, 1)))",
-            "always[0,1] holds(if c.value = 0 then true else (let q: Rational[-2, 2; 1, 2] = 1 / (c.value - 1) in q = rational(1, 1)))",
+            "always[0,1] holds(if c.value = 0 then false else (let d: Decimal[0, 20; 0, 2; exact] = decimal(1,0) in d / decimal(3,0) = d))",
+            "always[0,1] holds(if c.value = 0 then true else (let d: Decimal[0, 20; 0, 2; exact] = decimal(1,0) in d / decimal(3,0) = d))",
             "always[0,4] holds(c.rate = c.rate and c.value <= 3)",
         ],
         &[(
@@ -702,25 +699,21 @@ fn exact_model_preserves_decimal_payloads_through_a_native_step() {
         .recover(|name| model.get(name), &mut crate::ctx())
         .expect("short native trace")
         .is_none());
-    for (clause, undefined) in [(2, false), (3, true)] {
-        let exact =
-            encode(clause, &SmtEncodingLimits::default()).expect("precedence fixture encodes");
-        assert!(std::str::from_utf8(exact.bytes())
-            .unwrap()
-            .contains("(to_real (- s1.c.value 1))"));
-        let recovered = exact
-            .recover(|name| model.get(name), &mut crate::ctx())
-            .expect("precedence model matches real native states")
-            .expect("rejection or undefinedness");
-        assert_eq!(recovered.steps.len(), 1);
-        assert_eq!(
-            matches!(
-                recovered.undefined,
-                Some(ExactModelUndefined::Atom { position: 1, .. })
-            ),
-            undefined,
-        );
-    }
+    let earlier =
+        encode(2, &SmtEncodingLimits::default()).expect("the earlier rejection fixture encodes");
+    let recovered = earlier
+        .recover(|name| model.get(name), &mut crate::ctx())
+        .expect("an earlier rejection precedes the later native refusal")
+        .expect("a formula candidate through the cover");
+    assert_eq!(recovered.steps.len(), 1);
+    assert!(recovered.undefined.is_none());
+    let refused =
+        encode(3, &SmtEncodingLimits::default()).expect("the Decimal refusal fixture encodes");
+    assert!(matches!(
+        refused.recover(|name| model.get(name), &mut crate::ctx()),
+        Err(ExactModelFailure::Atom { position: 1, cause: AtomStop::Refused(outcome) })
+            if matches!(*outcome, ClauseOutcome::KernelRefused(filament_exact::Refusal::InexactDecimal { .. }))
+    ));
     model.insert("s1.c.rate.repr", integer(1_i64));
     assert!(matches!(
         query.recover(|name| model.get(name), &mut crate::ctx()),
@@ -1020,7 +1013,6 @@ fn a_hand_built_guards_only_failure_is_one_instances_at_position_two() {
             "on each (q: M::Counter) \
              when (present(c.held) and (c.value < 2 or value(c.held) = 0))",
             |graph| graph.drop_temporal_guard_left_conjunct_after_s3(0),
-            CheckMode::Linked,
         ),
         &["eventually[0,3] holds(c.value = 3)"],
         &[

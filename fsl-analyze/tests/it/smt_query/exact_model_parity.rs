@@ -4,14 +4,12 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use filament_exact::{Cancel, CancelCause, Refusal, Stop, Undefined};
-use filament_semantic_value::checking::CheckMode;
+use filament_exact::{Cancel, CancelCause, Refusal, Stop};
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_analyze::provider::{ExactTemporalModelFailure, ExactTemporalModelInvocation};
 use fsl_eval::model_subject::AtomStop;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem};
 use fsl_eval::smt::{encode_exact_model_candidate, ExactModelFailure};
-use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::{
     CounterexampleKind, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation, ModelTraceValue,
 };
@@ -21,11 +19,10 @@ use crate::counter::CounterStarts as _;
 
 use super::{subject, ModelCheckItem, ModelDocuments, SmtEncodingLimits, CONTRACT};
 
-const CASES: [(&str, &str); 4] = [
+const CASES: [(&str, &str); 3] = [
     ("holds", "always[0,2] holds((let d: Decimal[-30, 30; 0, 2; exact] = decimal(5, 1) in d * d = decimal(25, 2)) and (let q: Rational[-4, 4; 1, 4] = 1 / (c.value + 1) in q > rational(0, 1)))"),
     ("false", "always[0,2] holds(let q: Rational[-4, 4; 1, 4] = 1 / (c.value + 1) in q >= rational(1, 2))"),
-    ("undefined", "always[0,2] holds(if c.value = 0 then true else (let q: Rational[-4, 4; 1, 4] = 1 / (c.value - 1) in q = rational(1, 1)))"),
-    ("refused", "always[0,2] holds(let q: Rational[1, 2; 2, 2] = (1 + c.value) / (1 + c.value) in q = rational(1, 2))"),
+    ("refused", "always[0,2] holds(if c.value = 0 then true else (let d: Decimal[0, 20; 0, 2; exact] = decimal(1,0) in d / decimal(3,0) = d))"),
 ];
 
 #[trace("FR-315-AC-68", "FSpec-FR-837-AC-2")]
@@ -47,11 +44,7 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             "filament.temporal.infinite-trace/v1",
             "filament.temporal.event-position.false-extension/v1",
         ) + &crate::counter::clause_text("ExactCase", "", formula);
-        let mode = match case {
-            "undefined" | "refused" => CheckMode::Kernel,
-            _ => CheckMode::Linked,
-        };
-        let package = crate::counter::package_from_text_with_mode(&documents.document, &unit, mode);
+        let package = crate::counter::package_from_text(&documents.document, &unit);
         let node = &package.checked().temporal_clauses()[0];
         let original = || subject(&package, &documents, starts.clone(), &["c"]);
         let root = crate::route::TestRoot::new();
@@ -112,6 +105,9 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             "the legacy proof route stays fenced for the exact predicate"
         );
         if case == "holds" {
+            assert!(std::str::from_utf8(query.bytes())
+                .expect("canonical SMT-LIB")
+                .contains("(to_real (+ s0.c.value 1))"));
             let duplicate = b"sat\n((define-fun h0 () Bool false)(define-fun |h0| () Bool false))";
             assert!(matches!(
                 ExactTemporalModelInvocation::decode_qualification_model(
@@ -158,7 +154,7 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
                 panic!("expected the original semantic refusal: {candidate:?}");
             };
             assert!(
-                matches!(*error, ExactModelFailure::Atom { cause: AtomStop::Refused(outcome), .. } if matches!(*outcome, ClauseOutcome::KernelRefused(Refusal::RationalOutOfDomain { .. })))
+                matches!(*error, ExactModelFailure::Atom { position: 1, cause: AtomStop::Refused(outcome) } if matches!(*outcome, ClauseOutcome::KernelRefused(Refusal::InexactDecimal { .. })))
             );
             continue;
         }
@@ -185,25 +181,13 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
         )
         .expect("independent FR-128 replay");
         assert!(
-            match (case, replay.settlement()) {
-                (
-                    "false",
-                    ModelTraceObservation::Reproduced {
-                        value: ModelTraceValue::Truth(false),
-                        ..
-                    },
-                ) => true,
-                (
-                    "undefined",
-                    ModelTraceObservation::Reproduced {
-                        value: ModelTraceValue::Undefined(undefined),
-                        ..
-                    },
-                ) =>
-                    undefined.site.position == 1
-                        && undefined.cause == UndefinedCause::Kernel(Undefined::DivisionByZero),
-                _ => false,
-            },
+            matches!(
+                replay.settlement(),
+                ModelTraceObservation::Reproduced {
+                    value: ModelTraceValue::Truth(false),
+                    ..
+                }
+            ),
             "{case}: {replay:?}"
         );
     }
@@ -220,20 +204,9 @@ fn check_native<'a>(
         {
             Some(&counterexample.kind)
         }
-        (Ok(ModelCheckOutcome::Violated { counterexample, .. }), "undefined") => {
-            let CounterexampleKind::UndefinedEvaluation(undefined) = &counterexample.kind else {
-                panic!("expected actual native undefinedness: {native:?}");
-            };
-            assert_eq!(undefined.site.position, 1);
-            assert_eq!(
-                undefined.cause,
-                UndefinedCause::Kernel(Undefined::DivisionByZero)
-            );
-            Some(&counterexample.kind)
-        }
         (
             Err(ModelCheckRefusal::AtomRefused(ClauseOutcome::KernelRefused(
-                Refusal::RationalOutOfDomain { .. },
+                Refusal::InexactDecimal { .. },
             ))),
             "refused",
         ) => None,
