@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use filament_exact::Cancel;
 use fsl_gpu::{GpuDevice, GpuError, PreparedU32Kernel, U32Launch};
+use ix_trace_rs::implements;
 use rayon::prelude::*;
 
 mod ptx;
@@ -39,6 +40,7 @@ fn next(random: &mut u32, state: &mut u32, violation: &mut u32) {
     *violation |= u32::from(*state & 3 == 3) * VIOLATION_FLAG;
 }
 
+#[implements("FR-1072-AC-5")]
 fn cpu_batch(seeds: &[u32], output: &mut [u32], steps: u32) {
     let mut input_tiles = seeds.chunks_exact(CPU_TILE);
     let mut output_tiles = output.chunks_exact_mut(CPU_TILE);
@@ -90,6 +92,41 @@ fn gpu_batch(
     )
 }
 
+fn parallel_batch(pool: &rayon::ThreadPool, seeds: &[u32], output: &mut [u32], steps: u32) {
+    pool.install(|| {
+        output
+            .par_chunks_mut(PARALLEL_CHUNK)
+            .zip(seeds.par_chunks(PARALLEL_CHUNK))
+            .for_each(|(output, input)| cpu_batch(input, output, steps));
+    });
+}
+
+fn check_qualification(
+    pool: &rayon::ThreadPool,
+    mut kernel: Option<&mut PreparedU32Kernel>,
+) -> Result<(), GpuError> {
+    let length = u32::try_from(PARALLEL_CHUNK + 1).expect("the fixture fits the launch ABI");
+    let mut seeds: Vec<u32> = (0..length).collect();
+    let last = seeds.len() - 1;
+    seeds[last] = 0;
+    let mut serial = vec![u32::MAX; seeds.len()];
+    let mut parallel = serial.clone();
+    for (steps, expected) in [(0, 0), (3, VIOLATION_FLAG | 3), (4, VIOLATION_FLAG)] {
+        cpu_batch(&seeds, &mut serial, steps);
+        parallel_batch(pool, &seeds, &mut parallel, steps);
+        assert_eq!(serial[0], expected);
+        assert_eq!(serial[last], expected);
+        if steps > 0 {
+            assert!(serial.iter().any(|&word| word != expected));
+        }
+        assert_eq!(parallel, serial);
+        if let Some(kernel) = kernel.as_deref_mut() {
+            assert_eq!(gpu_batch(kernel, &seeds, steps)?, serial);
+        }
+    }
+    Ok(())
+}
+
 fn median(samples: &mut [Duration]) -> Duration {
     samples.sort_unstable();
     samples[samples.len() / 2]
@@ -126,12 +163,7 @@ fn compare_case(
         cpu_batch(black_box(&seeds), black_box(&mut serial), steps);
         let serial_time = start.elapsed();
         let start = Instant::now();
-        pool.install(|| {
-            parallel
-                .par_chunks_mut(PARALLEL_CHUNK)
-                .zip(seeds.par_chunks(PARALLEL_CHUNK))
-                .for_each(|(output, input)| cpu_batch(input, output, steps));
-        });
+        parallel_batch(pool, &seeds, &mut parallel, steps);
         let parallel_time = start.elapsed();
         assert_eq!(serial, parallel);
 
@@ -174,6 +206,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if kernel.is_some() {
         println!("cuda_prepare_us={:.3}", start.elapsed().as_secs_f64() * 1e6);
     }
+    check_qualification(&pool, kernel.as_mut())?;
     println!("steps    items    serial_us       cpu4_us       cuda_us    speedup");
     for (items, steps) in CASES {
         compare_case(&pool, kernel.as_mut(), items, steps)?;
@@ -188,14 +221,12 @@ mod tests {
 
     #[test]
     #[trace("FR-1072-AC-5")]
-    fn parallel_tiles_preserve_endpoints_and_visited_verdicts() {
-        let mut seeds = vec![1; 33];
-        seeds[32] = 0;
-        let mut actual = vec![u32::MAX; seeds.len()];
-        cpu_batch(&seeds, &mut actual, 4);
-        // Seed zero selects the first cell every time. It wraps to zero on
-        // step four, but the step-three violation remains in the result.
-        assert_eq!(actual[32], VIOLATION_FLAG);
-        assert_eq!(actual[0], actual[31]);
+    fn ordered_walks_preserve_endpoints_and_visited_verdicts() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .expect("build the four-worker CPU reference");
+        let mut kernel = open_gpu().expect("probe and prepare the optional GPU oracle");
+        check_qualification(&pool, kernel.as_mut()).expect("all admitted paths agree");
     }
 }
