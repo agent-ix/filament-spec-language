@@ -183,7 +183,12 @@ substituted predecessor before reading the step's guards. The Step query
 SHALL constrain both arguments to that domain. It SHALL read the next
 property only after a true step and a true predecessor property, and read
 the integer ranks only on a true step. A role's reached undefinedness
-prevents proof. A dedicated witness SHALL retain only the defined original
+prevents proof. Distribute each conditional rank into guarded comparison
+branches in declaration operand order, with the true branch before the
+false branch. Apply this to rank floor, Step descent and StepWitness
+descent without changing when the ranks are demanded. This leaves no
+conditional rank expression inside an arithmetic comparison.
+A dedicated witness SHALL retain only the defined original
 property-violation case and require native replay. Missing coverage and a
 failed rank alone remain inconclusive.
 
@@ -201,13 +206,13 @@ It SHALL refuse absent or replaced rows needed by a role's projection.
 The ordinary persisted path remains gated until it can retain and recover
 those original rows with the authored obligation.
 
-The current cvc5 1.4.2 Rational conditional-rank fixture agrees with the
-complete native oracle on both query statuses. Its Step proof is rejected at
-command 46, `la_generic`, with coefficients `(-1 1 1 1 -1 1/1)`. The
-command uses integer-valued conditional rank expressions. The current
-integer-strengthening check admits integer-sorted constants as atoms and
-does not establish integer sorting for these conditional atoms. This
-rejected proof does not qualify the authored exact induction route.
+Before guarded comparison distribution, the cvc5 1.4.2 Rational
+conditional-rank fixture agreed with the complete native oracle on both
+query statuses. Its Step proof was rejected at command 46, `la_generic`,
+with coefficients `(-1 1 1 1 -1 1/1)`. The command used integer-valued
+conditional rank expressions. The integer-strengthening check admits
+integer-sorted constants as atoms and does not establish integer sorting
+for those conditional atoms. That proof does not qualify the exact route.
 
 Decimal qualification with the canonical representatives establishes
 parity for those inputs. Authored coefficients with extra zero padding can

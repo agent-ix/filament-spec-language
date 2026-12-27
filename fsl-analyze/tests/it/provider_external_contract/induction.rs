@@ -86,6 +86,9 @@ impl ExternalProvider for ExactInductionCandidate {
                 .expect("finite exact induction candidate encodes");
                 let step = std::str::from_utf8(candidate.bytes(InductionQueryPart::Step)).unwrap();
                 assert!(step.starts_with("(set-logic QF_LIA)\n"));
+                assert!(!step.contains("(<= (ite") && !step.contains("(>= (ite"));
+                let base_query = std::str::from_utf8(candidate.bytes(InductionQueryPart::Base)).unwrap();
+                assert!(!base_query.contains("(< (ite") && !base_query.contains("(<= (ite"));
                 let offset_spelling = step
                     .split_once("(= p1 (+ p0 ")
                     .expect("affine edge")
@@ -269,7 +272,7 @@ fn check_live_candidate_proof(
     result: Result<fsl_replay::SmtProofCheck, fsl_replay::CertificateRejection>,
     domain: &ValueType,
 ) {
-    use fsl_replay::{CertificateLocus, CertificateRule, QueryPart, SmtProofCheck};
+    use fsl_replay::{CertificateLocus, CertificateRule, SmtProofCheck};
 
     match result {
         Ok(SmtProofCheck::Verified) => {
@@ -282,12 +285,6 @@ fn check_live_candidate_proof(
                 );
             };
             let command = proof_command(certificate, part, index);
-            if matches!(domain, ValueType::Rational(_)) {
-                assert_eq!(part, QueryPart::Step { row: None });
-                assert_eq!(index, 46);
-                assert!(command.starts_with("(step t7.t5.t25 "));
-                assert!(command.contains(":rule la_generic :args (-1 1 1 1 -1 1/1)"));
-            }
             eprintln!("exact authored-induction qualification rejected {domain:?} {part:?} command {index}: {command}");
         }
         Ok(SmtProofCheck::Unverifiable { part, step }) => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Guarded exact finite-domain formulas for authored induction.
 
-use super::{Comparison, Encoder, Encoding, Term};
+use super::{Encoder, Encoding, RankRelation, Term};
 
 #[derive(Clone)]
 pub(super) struct Role {
@@ -85,13 +85,15 @@ pub(super) fn formulae(
             Term::all([predecessor_domain, coverage.failure(encoder)?]),
         ]),
     ]);
+    encoder.admit_copies([&rank.defined])?;
+    let floor_cases = encoder.rank_cases(
+        rank.value,
+        Term::Int(super::IntLiteral::zero()),
+        RankRelation::Strict,
+    )?;
     let bad_floor = Term::any([
-        !rank.copy(encoder)?.defined,
-        Term::all([
-            rank.defined,
-            rank.value
-                .compare(Comparison::Less, Term::Int(super::IntLiteral::zero())),
-        ]),
+        !rank.defined.clone(),
+        Term::all([rank.defined, Term::any(floor_cases)]),
     ]);
     let base_query = Term::all([
         domain,
@@ -110,6 +112,8 @@ pub(super) fn formulae(
     encoder.admit_copies([&predecessor_domain, &next_domain])?;
     let predecessor = predecessor_rank.copy(encoder)?;
     let next = next_rank.copy(encoder)?;
+    let decreases =
+        Term::any(encoder.rank_cases(predecessor.value, next.value, RankRelation::Strict)?);
     let step_witness = Term::all([
         predecessor_domain.clone(),
         next_domain.clone(),
@@ -118,7 +122,7 @@ pub(super) fn formulae(
         next_property.copy(encoder)?.false_value(),
         predecessor.defined,
         next.defined,
-        predecessor.value.compare(Comparison::Less, next.value),
+        decreases,
     ]);
     let failing_step = Term::any([
         !edge.copy(encoder)?.defined,
@@ -133,20 +137,21 @@ pub(super) fn formulae(
             ]),
         ]),
     ]);
+    encoder.admit_copies([&predecessor_rank.defined, &next_rank.defined])?;
+    let nondecrease = Term::any(encoder.rank_cases(
+        predecessor_rank.value,
+        next_rank.value,
+        RankRelation::Nondecreasing,
+    )?);
     let bad_descent = Term::all([
         edge.holds(),
         Term::any([
-            !predecessor_rank.copy(encoder)?.defined,
+            !predecessor_rank.defined.clone(),
             Term::all([
                 predecessor_rank.defined,
                 Term::any([
-                    !next_rank.copy(encoder)?.defined,
-                    Term::all([
-                        next_rank.defined,
-                        predecessor_rank
-                            .value
-                            .compare(Comparison::GreaterOrEqual, next_rank.value),
-                    ]),
+                    !next_rank.defined.clone(),
+                    Term::all([next_rank.defined, nondecrease]),
                 ]),
             ]),
         ]),

@@ -123,12 +123,10 @@ pub(crate) fn encode(
             Term::all([previous, coverage_edge.failing(&mut meter)?]),
         ]),
     ]);
+    let below_floor = Term::any(meter.rank_branches(rank_next.value, Term::int(0), true)?);
     let floor = Term::any([
         !meter.copy(&rank_next.defined)?,
-        Term::all([
-            rank_next.defined,
-            rank_next.value.compare(Comparison::Less, Term::int(0)),
-        ]),
+        Term::all([rank_next.defined, below_floor]),
     ]);
     let base_predicate = Term::all([original, Term::any([base_property, coverage, floor])]);
 
@@ -151,6 +149,8 @@ pub(crate) fn encode(
             ]),
         ]),
     ]);
+    let nondecrease =
+        Term::any(meter.rank_branches(earlier_rank.value, later_rank.value, false)?);
     let descent = Term::all([
         edge.true_in(&mut meter)?,
         Term::any([
@@ -159,12 +159,7 @@ pub(crate) fn encode(
                 earlier_rank.defined,
                 Term::any([
                     !meter.copy(&later_rank.defined)?,
-                    Term::all([
-                        later_rank.defined,
-                        earlier_rank
-                            .value
-                            .compare(Comparison::GreaterOrEqual, later_rank.value),
-                    ]),
+                    Term::all([later_rank.defined, nondecrease]),
                 ]),
             ]),
         ]),
