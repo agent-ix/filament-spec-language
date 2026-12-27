@@ -73,6 +73,9 @@ impl SuppliedObservation {
         // may exceed serde_json's default 128-level recursion ceiling
         // (FR-261).
         let root = parsed.root();
+        if !matches!(root.node(), Node::Object(_)) {
+            return Err(invalid(key, "expected an object"));
+        }
         let text = |path: &str, value: Option<NodeRef<'_>>| match value.map(|node| node.node()) {
             Some(Node::String(value)) => Ok(value.to_owned()),
             _ => Err(invalid(
@@ -84,16 +87,13 @@ impl SuppliedObservation {
         if format != "filament.state.snapshot/v1" && format != "filament.state.invocation/v1" {
             return Err(invalid(format!("observations.{key}.format"), format));
         }
-        let identity = root.get("identity");
+        let identity = root
+            .get("identity")
+            .filter(|node| matches!(node.node(), Node::Object(_)))
+            .ok_or_else(|| invalid(format!("observations.{key}.identity"), "expected an object"))?;
         let reference = DocumentRef {
-            authority: text(
-                "identity.authority",
-                identity.and_then(|id| id.get("authority")),
-            )?,
-            identity: text(
-                "identity.identity",
-                identity.and_then(|id| id.get("identity")),
-            )?,
+            authority: text("identity.authority", identity.get("authority"))?,
+            identity: text("identity.identity", identity.get("identity"))?,
         };
         let role = root.get("observation").and_then(|node| match node.node() {
             Node::String(value) => Some(value.to_owned()),

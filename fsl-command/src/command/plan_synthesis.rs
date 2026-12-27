@@ -27,9 +27,10 @@ use fsl_eval::simulation::model::{
 use fsl_foundation::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::plan_certificate::{CheckedPlanReader, PlanReaderError};
+use fsl_replay::{OutcomeDiagnostic, OutcomeLocus};
 use fsl_replay_base::limits::ValueLimitsExt as _;
 use fsl_semantics::check::CheckedSynthesis;
-use fsl_semantics::model::observation::DocumentProvision;
+use fsl_semantics::model::observation::{AdmissionRecord, DocumentProvision, PathStep};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value as Json};
 
@@ -98,6 +99,69 @@ fn request_refusal(refusal: PlanRequestRefusal) -> RunCause {
         code: Code::InvalidRuntimeInput,
         cause: refusal.cause.name(),
     }
+}
+
+#[implements("FR-1013-AC-4")]
+fn read_initial_snapshot(
+    intake: &mut Intake<'_>,
+    file: &str,
+) -> Result<fsl_replay::spine::SuppliedObservation, RunCause> {
+    let bytes = intake.file(file, intake.remaining)?;
+    fsl_replay::spine::SuppliedObservation::from_document("synthesis.initial", bytes).map_err(
+        |error| RunCause::SynthesisSnapshot {
+            file: file.to_owned(),
+            record: Box::new(AdmissionRecord {
+                catalog: filament_semantic_value::catalog::CatalogCode::new(
+                    Code::InvalidRuntimeInput.as_str(),
+                    "invalid-value",
+                ),
+                fields: std::collections::BTreeMap::from([("schema_reason", error.reason)]),
+                path: error
+                    .at
+                    .strip_prefix("observations.synthesis.initial.")
+                    .into_iter()
+                    .flat_map(|member| member.split('.'))
+                    .map(|member| PathStep::Field(member.to_owned()))
+                    .collect(),
+                kernel: None,
+            }),
+        },
+    )
+}
+
+#[implements("FR-1013-AC-4")]
+pub(super) fn snapshot_diagnostic(
+    file: &str,
+    record: &AdmissionRecord,
+    admission_message: impl FnOnce() -> String,
+) -> OutcomeDiagnostic {
+    let request_pointer = "/request/synthesis/initial";
+    let snapshot_pointer = fsl_replay_base::outcome::locus::snapshot_admission_pointer(record);
+    let reason = record.fields.get("schema_reason");
+    let snapshot_located = !snapshot_pointer.is_empty() || reason.is_some();
+    let pointer = if snapshot_located {
+        snapshot_pointer
+    } else {
+        request_pointer.to_owned()
+    };
+    let message = match reason {
+        Some(reason) if pointer.is_empty() => format!("invalid initial snapshot {file}: {reason}"),
+        Some(reason) => format!("invalid initial snapshot {file} at {pointer}: {reason}"),
+        None => admission_message(),
+    };
+    OutcomeDiagnostic::new(
+        Some(record.catalog.cause()),
+        record.catalog.code(),
+        Some(OutcomeLocus::Input {
+            operand: file.to_owned(),
+            member: None,
+            pointer: Some(pointer),
+        }),
+        message,
+    )
+    .with_details(
+        snapshot_located.then(|| Map::from_iter([("pointer".to_owned(), json!(request_pointer))])),
+    )
 }
 
 #[implements("FR-1012-AC-12")]
@@ -267,15 +331,7 @@ pub(super) fn run(
     };
 
     // The initial snapshot is the plan's initial state and its universe.
-    let bytes = intake.file(initial, intake.remaining)?;
-    let read = fsl_replay::spine::SuppliedObservation::from_document("synthesis.initial", bytes)
-        .map_err(|error| {
-            refusal(
-                &format!("{NATIVE_RUN_POINTER}/initial"),
-                "invalid-value",
-                error.reason,
-            )
-        })?;
+    let read = read_initial_snapshot(intake, initial)?;
     let selection = DocumentSelection {
         authority: read.reference.authority.clone(),
         identity: read.reference.identity.clone(),
@@ -529,17 +585,7 @@ pub(super) fn run_package(
         ))
     })?;
     intake.admit_additional_file(super::FileCategory::Observation)?;
-    let read = fsl_replay::spine::SuppliedObservation::from_document(
-        "synthesis.initial",
-        intake.file(initial, intake.remaining)?,
-    )
-    .map_err(|original| {
-        refusal(
-            &format!("{NATIVE_RUN_POINTER}/initial"),
-            "invalid-value",
-            original.reason,
-        )
-    })?;
+    let read = read_initial_snapshot(intake, initial)?;
     let selection = DocumentSelection {
         authority: read.reference.authority.clone(),
         identity: read.reference.identity.clone(),
@@ -692,6 +738,14 @@ pub(super) fn run_package(
                 },
                 PlanExecutionError::PolicyPopulation(identity) => {
                     policy_population_failure(initial, identity)
+                }
+                PlanExecutionError::Model(PlanModelError::Admission(
+                    fsl_semantics::model::observation::AdmissionFailure::Refused(record),
+                )) if !record.path.is_empty() || record.fields.contains_key("path") => {
+                    RunCause::SynthesisSnapshot {
+                        file: initial.to_owned(),
+                        record,
+                    }
                 }
                 PlanExecutionError::Model(PlanModelError::Admission(original)) => {
                     super::analyze::package_input_refusal(

@@ -2598,16 +2598,7 @@ impl RunError {
             }
             RunCause::SynthesisSnapshot { file, record } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
-                    OutcomeDiagnostic::new(
-                        Some(record.catalog.cause()),
-                        record.catalog.code(),
-                        Some(OutcomeLocus::Input {
-                            operand: file.clone(),
-                            member: None,
-                            pointer: Some("/request/synthesis/initial".to_owned()),
-                        }),
-                        self.to_string(),
-                    ),
+                    plan_synthesis::snapshot_diagnostic(file, record, || self.to_string()),
                 ])
             }
             RunCause::SynthesisUnsupported {
