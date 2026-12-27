@@ -1357,7 +1357,7 @@ mod persisted_analyze {
             fsl_foundation::budget::OutputAdmissionFailure,
         > {
             use fsl_analyze::provider::RefinementSmtFailure;
-            use fsl_replay::{CrossCheckRun, SolverStatus};
+            use fsl_replay::{CrossCheck, CrossCheckRun, CrossCheckVerdict, SolverStatus};
 
             assert!(matches!(request.targets(), [ProviderTarget::Refinement(_)]));
             let index = request.items()[0].index();
@@ -1367,7 +1367,10 @@ mod persisted_analyze {
                     RefinementSmtFailure::Solver {
                         role: None,
                         status: SolverStatus::StoppedAtWallClockLimit,
-                        cross_check: CrossCheckRun::Absent { tool: "z3".into() },
+                        cross_check: CrossCheckRun::Ran(CrossCheck {
+                            tool: "z3".into(),
+                            verdict: CrossCheckVerdict::Inconclusive,
+                        }),
                     },
                 )
                 .unwrap();
@@ -1384,7 +1387,7 @@ mod persisted_analyze {
 
     #[test]
     #[trace("FR-621-AC-50")]
-    fn stopped_selected_refinement_reads_with_or_without_alternate_accounting() {
+    fn stopped_selected_refinement_retains_fresh_alternate_accounting() {
         use filament_checked::model::capability::Capability;
         use fsl_foundation::{bound::DomainKind, BackendId};
         use fsl_route::{
@@ -1463,33 +1466,25 @@ mod persisted_analyze {
             &Cancel::new(),
             |execution| {
                 let (reader, compute) = execution.into_parts();
-                let live = compute.execute().unwrap();
-                let bytes = reader.encode(&live, LIMITS).unwrap();
-                let decoded = reader.read(&bytes, LIMITS).unwrap();
-                let tool = decoded
-                    .document()
-                    .accounting(0)
-                    .unwrap()
-                    .cross_check_tool()
-                    .unwrap();
-                assert_eq!((tool.name(), tool.version()), ("z3", "4.16.0"));
-                let mut older: Value = serde_json::from_slice(&bytes).unwrap();
-                older["outcome"]["items"][0]["accounting"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("cross_check_tool");
-                let decoded = reader
-                    .read(&serde_json::to_vec(&older).unwrap(), LIMITS)
-                    .unwrap();
-                assert!(decoded
-                    .document()
-                    .accounting(0)
-                    .unwrap()
-                    .cross_check_tool()
-                    .is_none());
+                let (live, facts) = compute.execute_with_facts().unwrap();
                 assert!(matches!(
-                    decoded.facts().records[0].value(),
+                    facts.records[0].value(),
                     fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::TimedOut)
+                ));
+                let item = &live.value.as_value()["items"][0];
+                assert_eq!(
+                    item["axes"],
+                    json!({"activation":"active","execution":"failed",
+                           "truth":null,"settlement":"unsettled"})
+                );
+                assert!(item.get("notes").is_none(), "{item}");
+                let bytes = live.value.to_bytes().unwrap();
+                let document = fsl_replay::read_outcome_document(&bytes).unwrap();
+                let tool = document.accounting(0).unwrap().cross_check_tool().unwrap();
+                assert_eq!((tool.name(), tool.version()), ("z3", "4.16.0"));
+                assert!(matches!(
+                    reader.encode(&live, LIMITS),
+                    Err(command::AnalyzeReadError::Unsupported("/items/evidence"))
                 ));
             },
         )
@@ -1533,7 +1528,7 @@ mod persisted_analyze {
                 panic!("the checked type admits the witness");
             };
             let item = &request.items()[0];
-            let answer = fsl_analyze::provider::ProviderAnswer::new(
+            let mut answer = fsl_analyze::provider::ProviderAnswer::new(
                 item.index(),
                 item.kind(),
                 ProviderVerdict::Refuted {
@@ -1541,12 +1536,19 @@ mod persisted_analyze {
                 },
             )
             .unwrap();
+            request
+                .attach_smt_cross_check_tool(
+                    item.index(),
+                    &mut answer,
+                    BackendTool::new("z3", "4.16.0").unwrap(),
+                )
+                .unwrap();
             Ok(vec![answer])
         }
     }
 
     #[test]
-    #[trace("FR-1065-AC-11", "FR-621-AC-34")]
+    #[trace("FR-1065-AC-11", "FR-621-AC-34", "FR-621-AC-50")]
     fn persisted_integer_set_universal_refutation_replays_without_provider() {
         use filament_checked::model::capability::Capability;
         use fsl_foundation::bound::DomainKind;
@@ -1614,9 +1616,27 @@ mod persisted_analyze {
             |execution| {
                 let (reader, compute) = execution.into_parts();
                 let replayed = reader.read(&bytes, LIMITS).unwrap();
+                let accounting = replayed.document().accounting(0).unwrap();
+                let tool = accounting.cross_check_tool().unwrap();
+                assert_eq!((tool.name(), tool.version()), ("z3", "4.16.0"));
                 assert_supported_facts(replayed.facts(), "refuted");
                 compute.finish(&reader, replayed).unwrap();
                 let original: Value = serde_json::from_slice(&bytes).unwrap();
+                let mut older = original.clone();
+                older["outcome"]["items"][0]["accounting"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("cross_check_tool");
+                let older = reader
+                    .read(&serde_json::to_vec(&older).unwrap(), LIMITS)
+                    .expect("older value records still replay");
+                assert_supported_facts(older.facts(), "refuted");
+                assert!(older
+                    .document()
+                    .accounting(0)
+                    .unwrap()
+                    .cross_check_tool()
+                    .is_none());
                 for (pointer, replacement) in [
                     ("/request/claim/occurrence/ordinal", json!(1)),
                     ("/counterexample/values/0/value/elements", json!([])),
