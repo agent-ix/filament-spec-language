@@ -1,7 +1,6 @@
 //! Kani proof evidence from the report exported by the original selected process.
 
 use std::{
-    ffi::OsStr,
     fs, io,
     num::{NonZeroU64, NonZeroUsize},
     path::Path,
@@ -31,6 +30,7 @@ use crate::settling::{
 
 #[cfg(test)]
 mod joint_controls;
+mod source;
 mod targets;
 
 struct KaniLaunchMember<'a> {
@@ -95,10 +95,8 @@ pub fn run_kani_members(
         return Err(invalid());
     }
     let count = NonZeroUsize::new(selection.members.len()).ok_or_else(invalid)?;
-    let library_path = command
-        .get_current_dir()
-        .ok_or_else(invalid)?
-        .join("src/lib.rs");
+    let directory = command.get_current_dir().ok_or_else(invalid)?;
+    let library_path = directory.join(source::LIBRARY);
     let joint = selection
         .members
         .iter()
@@ -119,11 +117,12 @@ pub fn run_kani_members(
         .collect::<Option<_>>()
         .ok_or_else(invalid)?;
     let selected: Vec<_> = members.iter().map(|entry| entry.selector.clone()).collect();
-    if !command_matches(&command, &selected, selection.report_path)
+    if !source::command_matches(&command, &selected, selection.report_path)
         || !targets::match_all(selection.library, &members)
     {
         return Err(invalid());
     }
+    let manifest = source::BoundManifest::read(directory, budget).ok_or_else(invalid)?;
     match fs::remove_file(selection.report_path) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -167,6 +166,7 @@ pub fn run_kani_members(
         )
         && budget.poll().is_ok()
         && matches_source(&library_path, selection.library.as_bytes(), budget)
+        && manifest.matches(budget)
     {
         report
             .as_ref()
@@ -194,21 +194,6 @@ fn whole_invocation(members: &[LinkedMemberLaunch<'_>]) -> bool {
         && members.iter().enumerate().all(|(position, member)| {
             member.position == position && std::sync::Arc::ptr_eq(&member.identity, &first.identity)
         })
-}
-
-fn command_matches(command: &Command, selectors: &[String], report: &Path) -> bool {
-    let arguments: Vec<_> = command.get_args().collect();
-    let selected = arguments
-        .windows(3)
-        .filter_map(|row| (row[0] == "--harness" && row[2] == "--exact").then_some(row[1]));
-    if !selected.eq(selectors.iter().map(OsStr::new)) {
-        return false;
-    }
-    let mut reports = arguments.windows(2).filter(|row| row[0] == "--export-json");
-    reports
-        .next()
-        .is_some_and(|row| row[1] == report.as_os_str())
-        && reports.next().is_none()
 }
 
 fn bind_emission<'a>(

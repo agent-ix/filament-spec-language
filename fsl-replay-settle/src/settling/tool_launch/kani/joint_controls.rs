@@ -447,7 +447,7 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
             command
                 .current_dir(directory)
                 .env("CARGO_TARGET_DIR", directory.join("target"))
-                .arg("kani");
+                .args(["kani", "--lib"]);
             if matches!(case, Case::Split) {
                 entries.truncate(1);
             }
