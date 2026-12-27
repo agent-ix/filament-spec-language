@@ -7235,7 +7235,7 @@ fn reference_node_type(
         .ok_or(TypeError::Unsupported)
 }
 
-fn reference_type_target(body: &CheckedTerm) -> Result<&CheckedNodeId, TypeError> {
+pub(crate) fn reference_type_target(body: &CheckedTerm) -> Result<&CheckedNodeId, TypeError> {
     let CheckedTerm::Aggregate { members, .. } = body else {
         return Err(TypeError::Unsupported);
     };

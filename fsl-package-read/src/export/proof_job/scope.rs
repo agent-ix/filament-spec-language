@@ -15,7 +15,7 @@ use super::{
     EmittedMemberScope, OperationBinding, ProofScope, ProofSelectionRefusal as Refusal,
     SelectedConstraint, Target,
 };
-use crate::reader_protocol_projection::{integer_range_type, TypeError};
+use crate::reader_protocol_projection::{integer_range_type, reference_type_target, TypeError};
 
 pub(super) fn scalar_domain(
     package: &CheckedPackageV2,
@@ -127,7 +127,7 @@ fn member_scope<'p, 'b>(
             return Ok((scope, None));
         };
         let call = members.operations().get(position).ok_or(Refusal::Form)?;
-        scope.operation_entry(call, arguments)?;
+        scope.operation_entry(call, arguments, context)?;
         return Ok((scope, Some(call.anchor())));
     }
     if position != 0 {
@@ -142,7 +142,7 @@ fn member_scope<'p, 'b>(
             scope.parameters(parameters, None)?;
         }
         Target::Definedness(clause) => {
-            let (parameters, anchor) = clause_entry(clause)?;
+            let (parameters, anchor, _) = clause_entry(clause)?;
             let (context, _) = crate::BarePackage::new(package)
                 .operation_anchor_ref(anchor, bounds, storage)
                 .map_err(Refusal::Stopped)?
@@ -159,7 +159,7 @@ fn member_scope<'p, 'b>(
             }
         }
         Target::Post { clause, call } => {
-            let (parameters, selected_anchor) = clause_entry(clause)?;
+            let (parameters, selected_anchor, self_parameter) = clause_entry(clause)?;
             if selected_anchor != call.anchor() {
                 return Err(Refusal::Binding);
             }
@@ -172,11 +172,12 @@ fn member_scope<'p, 'b>(
                 scope.check_parameters(call, parameters)?;
                 scope.parameters(parameters, Some(call))?;
             }
-            scope.authored_preconditions(call.anchor())?;
+            let receiver = scope.receiver_context(self_parameter)?;
+            scope.authored_preconditions(call, receiver)?;
             anchor = Some(call.anchor());
         }
         Target::Frame(call) => {
-            scope.operation_entry(call, arguments)?;
+            scope.operation_entry(call, arguments, &call.receiver().type_id)?;
             anchor = Some(call.anchor());
         }
         Target::Invariant { .. } | Target::Model(_) => return Err(Refusal::Form),
@@ -381,7 +382,7 @@ pub(super) fn merge_contract_scope(
 
 pub(super) fn clause_entry(
     term: &CheckedTerm,
-) -> Result<(&[CheckedTerm], &CheckedNodeId), Refusal> {
+) -> Result<(&[CheckedTerm], &CheckedNodeId, &CheckedNodeId), Refusal> {
     let CheckedTerm::Application { arguments, .. } = term else {
         return Err(Refusal::Form);
     };
@@ -390,10 +391,13 @@ pub(super) fn clause_entry(
     else {
         return Err(Refusal::Form);
     };
-    let [CheckedTerm::Reference { .. }, parameters @ ..] = members.as_slice() else {
+    let [CheckedTerm::Reference {
+        target: self_parameter,
+    }, parameters @ ..] = members.as_slice()
+    else {
         return Err(Refusal::Form);
     };
-    Ok((parameters, anchor))
+    Ok((parameters, anchor, self_parameter))
 }
 
 struct Scope<'p, 'b> {
@@ -529,6 +533,7 @@ impl<'p, 'b> Scope<'p, 'b> {
         &mut self,
         call: &OperationBinding<'_>,
         arguments: &fsl_semantics::check::OperationArgumentSites,
+        receiver: &CheckedNodeId,
     ) -> Result<(), Refusal> {
         self.fields(call)?;
         if !self.operation_parameters(call, arguments)?
@@ -547,7 +552,7 @@ impl<'p, 'b> Scope<'p, 'b> {
                 })?;
             }
         }
-        self.authored_preconditions(call.anchor())
+        self.authored_preconditions(call, receiver)
     }
 
     /// Recover an original clause-owned binder only when the checked term and
@@ -576,7 +581,7 @@ impl<'p, 'b> Scope<'p, 'b> {
                 }
                 _ => continue,
             };
-            let (parameters, anchor) = clause_entry(clause)?;
+            let (parameters, anchor, _) = clause_entry(clause)?;
             let owner = bare
                 .operation_anchor_ref(anchor, self.bounds, self.storage)
                 .map_err(Refusal::Stopped)?;
@@ -1008,12 +1013,23 @@ impl<'p, 'b> Scope<'p, 'b> {
         Ok(())
     }
 
-    fn authored_preconditions(&mut self, anchor: &CheckedNodeId) -> Result<(), Refusal> {
-        let bare = crate::BarePackage::new(self.package);
-        let binding = bare
-            .operation_anchor_ref(anchor, self.bounds, self.storage)
-            .map_err(Refusal::Stopped)?
+    fn receiver_context(&self, parameter: &CheckedNodeId) -> Result<&'p CheckedNodeId, Refusal> {
+        let parameter =
+            super::read_node(self.package, parameter, self.bounds)?.ok_or(Refusal::Binding)?;
+        let ty = self
+            .package
+            .term(&parameter.semantic_type)
             .ok_or(Refusal::Binding)?;
+        reference_type_target(ty).map_err(|_| Refusal::Binding)
+    }
+
+    fn authored_preconditions(
+        &mut self,
+        call: &OperationBinding<'_>,
+        receiver: &CheckedNodeId,
+    ) -> Result<(), Refusal> {
+        let bare = crate::BarePackage::new(self.package);
+        let binding = (&call.frame().context, call.frame().operation.as_ref());
         for row in self.package.requirement_items() {
             self.poll()?;
             if row.occurrence.role != CheckedOccurrenceRole::Claim {
@@ -1030,11 +1046,11 @@ impl<'p, 'b> Scope<'p, 'b> {
             ) {
                 continue;
             }
-            let (_, declared_anchor) = clause_entry(clause)?;
+            let (_, declared_anchor, self_parameter) = clause_entry(clause)?;
             let declared = bare
                 .operation_anchor_ref(declared_anchor, self.bounds, self.storage)
                 .map_err(Refusal::Stopped)?;
-            if declared == Some(binding) {
+            if declared == Some(binding) && self.receiver_context(self_parameter)? == receiver {
                 self.fund_row(&row.claim, 0)?;
                 reserve(&mut self.premises, 1, &mut self.held)?;
                 self.premises.push(json!({"kind": "authored-precondition", "locus": {"node": row.claim, "occurrence": row.occurrence}}));

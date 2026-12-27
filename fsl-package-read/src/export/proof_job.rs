@@ -53,7 +53,7 @@ fn read_node<'a>(
     Ok(None)
 }
 
-fn source_node_position(
+pub(super) fn source_node_position(
     package: &CheckedPackageV2,
     key: &filament_exact::NodeKey,
     bounds: &Bounds,
@@ -531,7 +531,7 @@ impl<'a> ProofJob<'a> {
                 Ok(parameters)
             }
             Target::Definedness(clause) => {
-                scope::clause_entry(clause).map(|(parameters, _)| parameters)
+                scope::clause_entry(clause).map(|(parameters, _, _)| parameters)
             }
             Target::Invariant { .. } => Ok(&[]),
             Target::Post { .. } | Target::Frame(_) | Target::Model(_) => {
@@ -1110,7 +1110,7 @@ fn target<'p, 'w>(
     };
     if row.occurrence.role == CheckedOccurrenceRole::Anchor {
         let binding = call()?;
-        if binding.anchor() != &row.claim
+        if binding.frame_node() != &row.claim
             || package.node_kind(binding.frame_node())
                 != Some(CheckedNodeKind::State(StateForm::Frame))
         {
@@ -1123,10 +1123,20 @@ fn target<'p, 'w>(
     };
     match operation.state_clause_kind() {
         Ok(Some(StateClauseKind::Precondition)) => Ok(Target::Definedness(term)),
-        Ok(Some(StateClauseKind::Postcondition)) => Ok(Target::Post {
-            clause: term,
-            call: call()?,
-        }),
+        Ok(Some(StateClauseKind::Postcondition)) => {
+            let recorded = call()?;
+            let (_, anchor, _) = scope::clause_entry(term)?;
+            let selected = operation_binding(package, anchor, bounds, storage)?;
+            if selected.frame_node() != recorded.frame_node()
+                || !std::ptr::eq(selected.frame(), recorded.frame())
+            {
+                return Err(ProofSelectionRefusal::Binding);
+            }
+            Ok(Target::Post {
+                clause: term,
+                call: selected,
+            })
+        }
         Ok(Some(StateClauseKind::Invariant)) => {
             invariant_target(package, term, identities, bounds, storage)
         }
@@ -1267,6 +1277,48 @@ fn operation_anchor<'p>(
     storage: &StorageBudget,
 ) -> Result<&'p CheckedNodeId, ProofSelectionRefusal> {
     let bare = crate::BarePackage::new(package);
+    let mut frame_occurrence = None;
+    let mut clause_anchor = None;
+    let mut same_clause_anchor = true;
+    let mut frame = None;
+    for row in package.requirement_items() {
+        bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+        let Some(RequirementRecord::OperationContract(record)) = &row.record else {
+            continue;
+        };
+        let Some(anchor) = &record.operation else {
+            continue;
+        };
+        let observed = bare
+            .operation_anchor_ref(anchor, bounds, storage)
+            .map_err(ProofSelectionRefusal::Stopped)?;
+        if observed != Some((declaring, operation)) {
+            continue;
+        }
+        let selected_frame = operation_anchor_frame(package, anchor)?;
+        if frame
+            .replace(selected_frame)
+            .is_some_and(|other| other != selected_frame)
+        {
+            return Err(ProofSelectionRefusal::Binding);
+        }
+        if row.occurrence.role == CheckedOccurrenceRole::Anchor {
+            if selected_frame != &row.claim
+                || frame_occurrence
+                    .replace(anchor)
+                    .is_some_and(|other| other != anchor)
+            {
+                return Err(ProofSelectionRefusal::Binding);
+            }
+        } else {
+            same_clause_anchor &= clause_anchor
+                .replace(anchor)
+                .is_none_or(|other| other == anchor);
+        }
+    }
+    if let Some(anchor) = frame_occurrence.or(clause_anchor.filter(|_| same_clause_anchor)) {
+        return Ok(anchor);
+    }
     let mut point_free = None;
     let mut pointed = None;
     let mut multiple_points = false;
@@ -1303,15 +1355,7 @@ fn operation_binding<'p>(
         .operation_anchor_ref(anchor, bounds, storage)
         .map_err(ProofSelectionRefusal::Stopped)?
         .ok_or(ProofSelectionRefusal::Binding)?;
-    let Some(CheckedTerm::OperationAnchorBody(body)) = package.term(anchor) else {
-        return Err(ProofSelectionRefusal::Binding);
-    };
-    let CheckedTerm::Binding { value, .. } = &body.members[2] else {
-        return Err(ProofSelectionRefusal::Binding);
-    };
-    let CheckedTerm::Reference { target: frame_node } = value.as_ref() else {
-        return Err(ProofSelectionRefusal::Binding);
-    };
+    let frame_node = operation_anchor_frame(package, anchor)?;
     let mut frame = None;
     let mut receiver = None;
     for node in &package.resolved_graph().nodes {
@@ -1344,4 +1388,20 @@ fn operation_binding<'p>(
         frame: frame.ok_or(ProofSelectionRefusal::Binding)?,
         receiver: receiver.ok_or(ProofSelectionRefusal::Binding)?,
     })
+}
+
+fn operation_anchor_frame<'p>(
+    package: &'p CheckedPackageV2,
+    anchor: &CheckedNodeId,
+) -> Result<&'p CheckedNodeId, ProofSelectionRefusal> {
+    let Some(CheckedTerm::OperationAnchorBody(body)) = package.term(anchor) else {
+        return Err(ProofSelectionRefusal::Binding);
+    };
+    let CheckedTerm::Binding { value, .. } = &body.members[2] else {
+        return Err(ProofSelectionRefusal::Binding);
+    };
+    let CheckedTerm::Reference { target } = value.as_ref() else {
+        return Err(ProofSelectionRefusal::Binding);
+    };
+    Ok(target)
 }

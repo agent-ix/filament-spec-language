@@ -957,10 +957,10 @@ fn explicit_point_member_retains_the_original_argument_without_a_point_free_anch
 
 #[test]
 #[trace("FR-105-AC-12", "FR-307-AC-7", "FSpec-FR-331-AC-95")]
-fn invariant_refuses_ambiguous_point_anchors_for_its_operation() {
+fn explicit_pre_and_post_use_the_same_checked_operation_frame() {
     use filament_contract_model::{
         AnchorName, CapabilityKind, CheckedOccurrenceRole, CheckedTerm, ExecutionPoint,
-        StateClauseKind,
+        RequirementRecord, StateClauseKind,
     };
     use fsl_semantics::value::AcceptedPoint;
     use serde_json::json;
@@ -992,23 +992,40 @@ fn invariant_refuses_ambiguous_point_anchors_for_its_operation() {
         let CheckedTerm::OperationAnchorBody(body) = &node.body else {
             return None;
         };
-        Some(body.execution_point.as_ref())
+        Some((&node.node_id, body.execution_point.as_ref()))
     });
-    assert!(matches!(
-        (points.next(), points.next(), points.next()),
-        (Some(Some(first)), Some(Some(second)), None)
-            if (first == &pre && second == &post) || (first == &post && second == &pre)
-    ));
+    let (pre_anchor, post_anchor) = match (points.next(), points.next(), points.next()) {
+        (Some((a, Some(first))), Some((b, Some(second))), None)
+            if first == &pre && second == &post =>
+        {
+            (a, b)
+        }
+        (Some((a, Some(first))), Some((b, Some(second))), None)
+            if first == &post && second == &pre =>
+        {
+            (b, a)
+        }
+        other => panic!("the two original phase anchors must both be retained: {other:?}"),
+    };
     let updated = clause_item(&package, "Updated");
-    let selected = super::PreparedProof::select_from_source(
-        &checked,
-        &emission,
-        &updated,
-        CapabilityKind::OperationContract,
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    let invariant = clause_item(&package, "Versioned");
+    let frame = frame_item(&package);
+    let select = |item| {
+        super::PreparedProof::select_from_source(
+            &checked,
+            &emission,
+            item,
+            CapabilityKind::OperationContract,
+            &bounds,
+            &storage,
+        )
+        .unwrap()
+    };
+    let selected = select(&updated);
+    let Some(super::ProofMember::Call(post_binding)) = selected.job().member(0) else {
+        panic!("the postcondition must retain the original call");
+    };
+    assert_eq!(post_binding.anchor(), post_anchor);
     let projected = selected.job().member_scope(0, &bounds, &storage).unwrap();
     let [_, premise] = projected.as_slice() else {
         panic!("the postcondition retains the range and its authored precondition");
@@ -1026,18 +1043,61 @@ fn invariant_refuses_ambiguous_point_anchors_for_its_operation() {
         premise,
         &json!({"kind": "authored-precondition", "locus": {"node": entry.claim, "occurrence": entry.occurrence}})
     );
-    let invariant = clause_item(&package, "Versioned");
-    assert!(matches!(
-        super::PreparedProof::select_from_source(
+    let Some(RequirementRecord::OperationContract(record)) = &entry.record else {
+        panic!("the entry premise has its canonical operation record");
+    };
+    assert_eq!(record.operation.as_ref(), Some(pre_anchor));
+    for (proof, position) in [(select(&invariant), 1), (select(&frame), 0)] {
+        let job = proof.job();
+        let Some(super::ProofMember::Call(member)) = job.member(position) else {
+            panic!("the frame and preservation each retain the checked operation");
+        };
+        assert_eq!(member.anchor(), pre_anchor);
+        assert_eq!(member.frame_node(), post_binding.frame_node());
+        assert_eq!(
+            job.member_scope(position, &bounds, &storage)
+                .unwrap()
+                .as_slice(),
+            projected.as_slice()
+        );
+    }
+}
+
+#[test]
+#[trace("FR-307-AC-7", "FSpec-FR-331-AC-95")]
+fn invariant_excludes_an_entry_predicate_for_a_different_receiver() {
+    use filament_contract_model::CapabilityKind;
+
+    let (bounds, storage) = limits();
+    let document = fixture::document();
+    let source = "invariant SubInvariant using v on M::Sub at current { true }\n\
+        invariant BaseInvariant using v on M::Base at current { true }\n\
+        pre Allowed using v on M::Base::op { true }\n\
+        abstraction A using v {\n\
+            type M::Sub to \"store::Sub\";\n\
+            type M::Base to \"store::Base\" { f to \"f\"; };\n\
+            operation M::Base::op to \"store::Base::op\" receiver \"store\" ();\n\
+        }";
+    let package = package_with_document(source, &document);
+    let (emission, checked) = emit_operation_scope(&package, &document);
+    for (name, expected) in [("SubInvariant", 0), ("BaseInvariant", 1)] {
+        let item = clause_item(&package, name);
+        let proof = super::PreparedProof::select_from_source(
             &checked,
             &emission,
-            &invariant,
+            &item,
             CapabilityKind::OperationContract,
             &bounds,
             &storage,
-        ),
-        Err(super::ProofSelectionRefusal::Binding)
-    ));
+        )
+        .unwrap();
+        let scope = proof.job().member_scope(1, &bounds, &storage).unwrap();
+        let premises = scope
+            .as_slice()
+            .iter()
+            .filter(|row| row["kind"] == "authored-precondition");
+        assert_eq!(premises.count(), expected);
+    }
 }
 
 #[test]
