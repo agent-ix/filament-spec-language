@@ -5289,6 +5289,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            provider_checker,
             authored_induction,
             stopped_exploration,
         } = self;
@@ -5346,6 +5347,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            provider_checker,
             authored_induction,
             stopped_exploration,
         }
@@ -5416,6 +5418,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            provider_checker,
             authored_induction,
             stopped_exploration,
         } = self;
@@ -5473,6 +5476,7 @@ impl<Record> AnalyzeRecord<Record> {
                             item_admission_diagnostic,
                             item_diagnostics,
                             provider_diagnostic,
+                            provider_checker,
                             authored_induction,
                             stopped_exploration,
                         },
@@ -5530,6 +5534,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            provider_checker,
             authored_induction,
             stopped_exploration,
         })
