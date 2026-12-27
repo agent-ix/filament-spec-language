@@ -4,14 +4,22 @@ mod worker_determinism_tests {
     use super::*;
     use crate::counter;
     use crate::counter::CounterStarts as _;
+    use crate::model_check::NativePreparationLimits;
+    use crate::units::{config_object, unit, Atoms, Domain, World};
     use filament_semantic_value::checking::CheckMode;
     use fsl_eval::simulation::test_route::with_ctx;
+    use fsl_eval::simulation::{
+        ExpansionFailure, NativeKernelCompileError, NativeKernelCompiler,
+        NativeKernelPreparationMeter, NativeKernelPreparationStopped,
+    };
+    use fsl_foundation::stop_record::{StopCause, StopRecord};
     use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
     use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
     use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-    use fsl_foundation::stop_record::{StopCause, StopRecord};
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     fn cancellation_stop() -> StopRecord {
         StopRecord {
@@ -24,6 +32,147 @@ mod worker_determinism_tests {
             position: None,
             steps: None,
         }
+    }
+
+    #[derive(Debug)]
+    struct StopDuringNativeCompile(Arc<AtomicUsize>);
+
+    impl NativeKernelCompiler for StopDuringNativeCompile {
+        fn compile(
+            &self,
+            _ir: fsl_eval::simulation::NativeModelIr,
+            meter: &mut dyn NativeKernelPreparationMeter,
+        ) -> Result<Arc<dyn fsl_eval::simulation::NativeSuccessorKernel>, NativeKernelCompileError>
+        {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            meter
+                .retain_code(1)
+                .map_err(|NativeKernelPreparationStopped| {
+                    NativeKernelCompileError::PreparationStopped
+                })?;
+            Err(NativeKernelCompileError::Backend)
+        }
+    }
+
+    fn finite_safety_world() -> (World, Atoms<'static>) {
+        let domain = Domain::config_version().with_versions_up_to(2);
+        let text = unit(
+            &domain,
+            "Config",
+            &crate::units::clause("c: Config::ConfigVersion", "", "always holds(true)"),
+        );
+        let world = World::new(domain, &text, &[("a", config_object(0))]);
+        let letters = Atoms::new(&world, vec![Box::new(|_, _| true)]);
+        (world, letters)
+    }
+
+    fn safety_request<'a>(
+        world: &'a World,
+        letters: &'a Atoms<'_>,
+        native_prepare_limits: NativePreparationLimits,
+        fingerprint: Option<FingerprintOptions>,
+    ) -> ModelCheckRequest<'a> {
+        ModelCheckRequest {
+            subject: world.subject(),
+            workers: 1,
+            temporal_clock_selections: &[],
+            item: ModelCheckItem::Clause {
+                clause: &world.extra.clauses[0],
+                letters,
+            },
+            max_depth: Some(0),
+            limits: ModelCheckLimits::default(),
+            fingerprint,
+            spill_memory_ceiling_bytes: None,
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+            native_prepare_limits,
+        }
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-6", "FR-1070-AC-9")]
+    fn native_preparation_stop_is_typed_and_does_not_fall_back() {
+        let (world, letters) = finite_safety_world();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let compiler: Arc<dyn NativeKernelCompiler> =
+            Arc::new(StopDuringNativeCompile(Arc::clone(&calls)));
+        let mut subject = world.subject();
+        subject.simulation.input = subject
+            .simulation
+            .input
+            .clone()
+            .with_native_kernel_compiler(compiler);
+        let mut request = safety_request(
+            &world,
+            &letters,
+            NativePreparationLimits {
+                compile_work_units: 1_000_000,
+                code_bytes: 0,
+            },
+            None,
+        );
+        request.subject = subject;
+
+        let refusal = with_ctx(|ctx| check_model(request, ctx))
+            .expect_err("a native preparation stop is returned without reference fallback");
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        let ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(stop)) = refusal else {
+            panic!("expected the native preparation stop, got {refusal:?}");
+        };
+        assert_eq!(stop.setting, Some("model_check.native_prepare_code_bytes"));
+        assert_eq!(stop.bound, Some(0));
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-5")]
+    fn unsupported_checked_call_routes_to_reference_without_compiler_call() {
+        let document = counter::document(false);
+        let contract = counter::CONTRACT.replace("self.value < 3", "IsZero(self.value)");
+        let body = format!(
+            "function IsZero using v(x: Int[0, 3]): Boolean pure {{ x = 0 }}\n\
+             {contract}\n\
+             temporal C using t0 over (c: M::Counter) clock \"model-steps\" on origin {{ always holds(true) }}\n"
+        );
+        let package = counter::package_with_mode(&document, &body, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let mut subject = counter::subject(&package, &documents, initial, &["a"]);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let compiler: Arc<dyn NativeKernelCompiler> =
+            Arc::new(StopDuringNativeCompile(Arc::clone(&calls)));
+        subject.simulation.input = subject
+            .simulation
+            .input
+            .clone()
+            .with_native_kernel_compiler(compiler);
+        let letters = counter::Letters {
+            atom: |_| Some(true),
+        };
+        let request = ModelCheckRequest {
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            item: ModelCheckItem::Clause {
+                clause: package.checked().temporal_clauses()[0].clause(),
+                letters: &letters,
+            },
+            max_depth: Some(0),
+            limits: ModelCheckLimits::default(),
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+            native_prepare_limits: NativePreparationLimits::default(),
+        };
+        let outcome = with_ctx(|ctx| check_model(request, ctx));
+        assert!(
+            outcome.is_ok(),
+            "the reference route handles the request: {outcome:?}"
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
     }
 
     #[test]
@@ -42,6 +191,7 @@ mod worker_determinism_tests {
 
         let refusal = with_ctx(|ctx| check_model(
             ModelCheckRequest {
+                native_prepare_limits: Default::default(),
                 subject,
                 workers: 1,
                 temporal_clock_selections: &[],
@@ -95,6 +245,7 @@ mod worker_determinism_tests {
         );
         let result = check_model_with_probe(
             ModelCheckRequest {
+                native_prepare_limits: Default::default(),
                 subject,
                 workers: 1,
                 temporal_clock_selections: &[],
@@ -240,6 +391,7 @@ mod worker_determinism_tests {
 
         let outcome = with_ctx(|ctx| check_model(
             ModelCheckRequest {
+                native_prepare_limits: Default::default(),
                 subject,
                 workers: 1,
                 temporal_clock_selections: &[],
@@ -375,6 +527,7 @@ mod worker_determinism_tests {
         WORKER_TEST_STOP_MERGE.set(None);
         let outcome = with_ctx(|ctx| check_model(
             ModelCheckRequest {
+                native_prepare_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 subject,

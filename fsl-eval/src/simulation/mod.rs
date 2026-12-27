@@ -30,6 +30,20 @@ mod frontier;
 mod key;
 pub use key::{IdentityMap, IdentitySet, StateKeyMap, StateKeySet};
 pub mod model;
+pub use model::native_ir::{
+    NativeCandidateResult, NativeCandidateStep, NativeCandidateWrite, NativeClause,
+    NativeClausePhase, NativeCreateVariant, NativeExpression, NativeExpressionNode,
+    NativeFieldLayout, NativeFrameAction, NativeFrameObject, NativeInitialStates,
+    NativeInvariantOutcome, NativeIrExportError, NativeIrNodeIdentity, NativeIrUnsupported,
+    NativeLiteral, NativeModelIr, NativeObjectIdentity, NativeObjectLayout, NativeObservation,
+    NativeOperation, NativeParameter, NativeReferenceIdentity, NativeSourceLocus,
+    NativeStateLayout, NativeValueDomain, NativeVariantLayout,
+};
+pub use model::NativeCandidateMeter;
+pub use model::{
+    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter,
+    NativeKernelPreparationStopped, NativeSuccessorKernel,
+};
 mod not_simulated;
 mod order;
 mod parallel;

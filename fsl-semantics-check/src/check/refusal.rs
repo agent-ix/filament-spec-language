@@ -3103,6 +3103,8 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::PlanSearchMaxStateKeyBytes
             | Setting::ProgressCoveredPositions
             | Setting::EvaluationLiveOccurrences
+            | Setting::ModelCheckNativePrepareWorkUnits
+            | Setting::ModelCheckNativePrepareCodeBytes
             | Setting::EvaluationDeadlineMs => Err(setting),
         }
     }

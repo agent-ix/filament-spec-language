@@ -100,6 +100,7 @@ fn run_letters_with_spill(
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     check_model(
         ModelCheckRequest {
+            native_prepare_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes,
             workers: 1,
@@ -155,6 +156,7 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
     let run = |fingerprint, spill_memory_ceiling_bytes| {
         check_model(
             ModelCheckRequest {
+            native_prepare_limits: Default::default(),
                 subject: world.subject(&["c"]),
                 workers: 1,
                 temporal_clock_selections: &temporal_clock_selections,
@@ -371,6 +373,7 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
             crate::fill::tcb_01_event_position_selection(&world.package);
         let outcome = check_model(
             ModelCheckRequest {
+                native_prepare_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
@@ -459,6 +462,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let item = ModelItem {
         request: ModelCheckRequest {
+            native_prepare_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
@@ -805,6 +809,7 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
         .expect("the production temporal letters admit");
     let outcome = check_model(
         ModelCheckRequest {
+            native_prepare_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
@@ -1297,6 +1302,7 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
             .expect("the guard has a footprint");
         let outcome = check_model(
             ModelCheckRequest {
+                native_prepare_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
@@ -1372,6 +1378,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
             .expect("the production letters build");
         let outcome = check_model(
             ModelCheckRequest {
+                native_prepare_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
@@ -1931,6 +1938,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
     let selections = crate::fill::tcb_01_event_position_selection(&built.package);
     let outcome = check_model(
         ModelCheckRequest {
+            native_prepare_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
@@ -2094,6 +2102,7 @@ fn a_partial_order_run_reads_the_guards_footprint() {
             .guarded(value(|v| Some(v >= 1)), reads);
         check_model(
             ModelCheckRequest {
+                native_prepare_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,

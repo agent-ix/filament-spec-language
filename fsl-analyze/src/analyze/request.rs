@@ -798,6 +798,11 @@ pub(crate) fn with_analyze_bound<'a, R>(
         source_read,
         checkpoint,
     } = execution;
+    if let Some(compiler) = engines.native_kernel_compiler() {
+        analysis.model = analysis
+            .model
+            .with_native_kernel_compiler(std::sync::Arc::clone(compiler));
+    }
     use fsl_foundation::diagnostic::{StageFailure, Staged};
     check_invocation_requirements(&analysis, binding, requested).map_err(StageFailure::Refused)?;
     let root = limits.route_root(cancel);
@@ -982,6 +987,11 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .map(|(index, package)| {
             let mut input = super::RunInput::source(package);
             input.invocation = invocation.clone();
+            if let Some(compiler) = engines.native_kernel_compiler() {
+                input.model = input
+                    .model
+                    .with_native_kernel_compiler(std::sync::Arc::clone(compiler));
+            }
             input.model = component_models
                 .entry(Arc::as_ptr(package))
                 .or_insert_with(|| {

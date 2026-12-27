@@ -705,6 +705,7 @@ mod tests {
                             seed: FingerprintSeed::from_hex(&"19".repeat(32)).unwrap(),
                         }),
                         spill_memory_ceiling_bytes: ceiling,
+                        ..ModelCheckSearchOptions::default()
                     },
                     &mut accounting,
                 )
@@ -761,6 +762,7 @@ mod tests {
                     ModelCheckSearchOptions {
                         fingerprint: None,
                         spill_memory_ceiling_bytes: Some(1024),
+                        ..ModelCheckSearchOptions::default()
                     },
                     &mut capture(),
                 );

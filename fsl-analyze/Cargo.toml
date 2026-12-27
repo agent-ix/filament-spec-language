@@ -90,6 +90,10 @@ test-support = ["fsl-eval/test-support", "fsl-replay/test-support", "fsl-replay-
 engine-probe = ["fsl-eval/engine-probe", "fsl-engine-explicit/engine-probe"]
 [dev-dependencies]
 fsl-replay-base = { workspace = true, features = ["test-support"] }
+# QSL-5063 differential tests inject the command-owned native compiler into
+# the existing EN-1 subject seam; this edge is test-only and does not alter
+# ADR-029 production layering.
+fsl-jit = { path = "../fsl-jit" }
 # Unit tests exercise the shared producer kernel's scripted test seam.
 fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"] }
 fsl-forms = { path = "../fsl-forms" }

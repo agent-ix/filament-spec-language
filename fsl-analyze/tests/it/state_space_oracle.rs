@@ -3,8 +3,11 @@
 
 use crate::route::TestRoot;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
 use fsl_route::reductions::Reductions;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use crate::state_space_catalogue::{Case, Family};
 use crate::state_space_oracle_support::{enumerate, Counts};
@@ -18,6 +21,7 @@ fn engine_counts(case: &Case) -> Counts {
     let root = TestRoot::new();
     let outcome = check_model(
         ModelCheckRequest {
+            native_prepare_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             subject: world.subject(&["x"]),
@@ -37,6 +41,95 @@ fn engine_counts(case: &Case) -> Counts {
     Counts {
         states: usize::try_from(stats.product_states).expect("small state count"),
         edges: usize::try_from(stats.product_edges).expect("small edge count"),
+    }
+}
+
+#[derive(Debug)]
+struct CountingNativeCompiler(Arc<AtomicUsize>);
+
+impl fsl_eval::simulation::NativeKernelCompiler for CountingNativeCompiler {
+    fn compile(
+        &self,
+        ir: fsl_eval::simulation::NativeModelIr,
+        meter: &mut dyn fsl_eval::simulation::NativeKernelPreparationMeter,
+    ) -> Result<
+        Arc<dyn fsl_eval::simulation::NativeSuccessorKernel>,
+        fsl_eval::simulation::NativeKernelCompileError,
+    > {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        fsl_eval::simulation::NativeKernelCompiler::compile(
+            &fsl_jit::NativeModelCompiler,
+            ir,
+            meter,
+        )
+    }
+}
+
+fn check_case(
+    case: &Case,
+    workers: usize,
+    native: bool,
+    max_states: usize,
+) -> (fsl_replay::ModelCheckOutcome, Arc<AtomicUsize>) {
+    let world = case.world();
+    let mut subject = world.subject(&["x"]);
+    let compiler_calls = Arc::new(AtomicUsize::new(0));
+    if native {
+        subject.simulation.input = subject
+            .simulation
+            .input
+            .clone()
+            .with_native_kernel_compiler(Arc::new(CountingNativeCompiler(Arc::clone(
+                &compiler_calls,
+            ))));
+    }
+    let root = TestRoot::new();
+    let outcome = check_model(
+        ModelCheckRequest {
+            native_prepare_limits: Default::default(),
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            subject,
+            workers,
+            temporal_clock_selections: &[],
+            item: ModelCheckItem::DeadlockFreedom,
+            max_depth: None,
+            limits: ModelCheckLimits {
+                limits: ExplorationLimits {
+                    max_states,
+                    ..ExplorationLimits::default()
+                },
+                ..ModelCheckLimits::default()
+            },
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &mut root.exec(),
+    )
+    .expect("the model-check outcome is produced");
+    (outcome, compiler_calls)
+}
+
+#[test]
+fn compiled_native_expansion_matches_reference_for_workers_and_limit_stops() {
+    let case = Case::catalogue()
+        .into_iter()
+        .find(|case| case.family == Family::CounterGrid && case.initial.len() == 2)
+        .expect("the small two-dimensional counter case exists");
+
+    for max_states in [usize::MAX, 1] {
+        let (reference, reference_calls) = check_case(&case, 1, false, max_states);
+        assert_eq!(reference_calls.load(Ordering::Relaxed), 0);
+        for workers in [1, 4] {
+            let (native, native_calls) = check_case(&case, workers, true, max_states);
+            assert_eq!(native_calls.load(Ordering::Relaxed), 1);
+            assert_eq!(
+                format!("{native:?}"),
+                format!("{reference:?}"),
+                "native worker count {workers} and max_states {max_states}"
+            );
+        }
     }
 }
 

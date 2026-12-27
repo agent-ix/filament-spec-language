@@ -631,6 +631,8 @@ impl CompileRefusal {
                 | Setting::RenderOutputBytes
                 | Setting::PrepareCompileSteps
                 | Setting::PrepareCodeBytes
+                | Setting::ModelCheckNativePrepareWorkUnits
+                | Setting::ModelCheckNativePrepareCodeBytes
                 // A lifecycle deadline is reported through CancelCause, never a compile limit.
                 | Setting::EvaluationDeadlineMs
                 // S0 extraction preflight limits are represented directly by

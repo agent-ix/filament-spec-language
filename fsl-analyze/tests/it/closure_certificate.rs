@@ -340,6 +340,7 @@ impl World {
     fn run_in(&self, package: &CheckedPackage, item: ModelCheckItem<'_>) -> ModelCheckOutcome {
         check_model(
             ModelCheckRequest {
+                native_prepare_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
@@ -378,6 +379,7 @@ impl Invariant {
     ) -> fsl_analyze::analyze::ModelItem<'w> {
         fsl_analyze::analyze::ModelItem {
             request: ModelCheckRequest {
+                native_prepare_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
@@ -1037,6 +1039,7 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
     }
     let refused = check_model(
         ModelCheckRequest {
+            native_prepare_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
@@ -1498,6 +1501,7 @@ fn a_loop_proof_item_is_refused_over_a_model_subject() {
     ] {
         let refused = check_model(
             ModelCheckRequest {
+                native_prepare_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
@@ -2220,6 +2224,7 @@ fn spill_search_parity_for_model_invariants() {
     crate::model_settle_support::search::assert_clean(|fingerprint, spill_memory_ceiling_bytes| {
         check_model(
             ModelCheckRequest {
+            native_prepare_limits: Default::default(),
                 fingerprint,
                 spill_memory_ceiling_bytes,
                 workers: 1,

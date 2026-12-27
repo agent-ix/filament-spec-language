@@ -405,6 +405,7 @@ fn check_item_with_options(
     let mut context = crate::route::root(&bounds);
     check_model(
         ModelCheckRequest {
+            native_prepare_limits: Default::default(),
             workers: 1,
             temporal_clock_selections: &[],
             subject: world.subject(),
@@ -580,6 +581,7 @@ pub fn run_engine_probe(
     let mut context = crate::route::root(&bounds);
     let outcome = check_model_with_probe_counters(
         ModelCheckRequest {
+            native_prepare_limits: Default::default(),
             workers: 1,
             temporal_clock_selections: &[],
             subject,
@@ -1049,6 +1051,7 @@ pub fn run_identity_probe(
             let mut context = crate::route::root(&bounds);
             let outcome = check_model_with_probe_counters(
                 ModelCheckRequest {
+            native_prepare_limits: Default::default(),
                     workers: 1,
                     temporal_clock_selections: &[],
                     subject,

@@ -2257,7 +2257,9 @@ pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) ->
         EngineSet::Linked => crate::linked::linked_engines().map_err(|_| RunCause::AnalyzeFault)?,
         EngineSet::Empty => Engines::default(),
     };
-    let mut engines = linked.under(*options);
+    let mut engines = linked
+        .under(*options)
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
     for provider in providers {
         engines.with(provider).map_err(|duplicate| {
             invalid(

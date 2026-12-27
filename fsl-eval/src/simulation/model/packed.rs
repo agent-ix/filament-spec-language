@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::context::EvalContext;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     evaluate_integer_arithmetic, Bounds, EffectiveId, EnumMember, IeeeValue, IeeeWidth, Integer,
@@ -13,7 +14,7 @@ use filament_exact::{
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 
-use super::{ModelSimState, ModelStateProvenance};
+use super::{ExpansionFailure, ModelSimState, ModelStateProvenance};
 
 /// One immutable layout for the finite scalar state fields of a checked model.
 ///
@@ -23,12 +24,29 @@ use super::{ModelSimState, ModelStateProvenance};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackedLayout {
     populations: Vec<PackedPopulation>,
+    references: Vec<ObjectReference>,
     bit_len: usize,
 }
 
 /// A packed model state. Its bytes are private to the model checker.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackedModelState(Vec<u8>);
+
+impl PackedModelState {
+    /// Wrap bytes returned by the native candidate kernel. Validation still
+    /// occurs when the owning layout unpacks them.
+    pub(crate) fn from_native_bytes(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    /// Borrow the exact injective packed-state bytes for the native EN-1
+    /// transition compiler. The owning `PackedLayout` still validates every
+    /// generated candidate before it is materialized as a model state.
+    #[must_use]
+    pub fn native_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
 
 /// A packed model payload with the provenance needed to restore its simulator
 /// state exactly.
@@ -113,6 +131,7 @@ struct PackedObjectType {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PackedField {
     key: DeclarationKey,
+    name: String,
     optional: bool,
     value: PackedValueType,
 }
@@ -136,9 +155,11 @@ enum PackedValueType {
     },
     Enum {
         variants: Vec<filament_exact::VariantId>,
+        ordered: bool,
         bits: u8,
     },
     Reference {
+        target: EffectiveId,
         references: Vec<ObjectReference>,
         bits: u8,
     },
@@ -149,6 +170,189 @@ enum PackedValueType {
 }
 
 impl PackedLayout {
+    /// Export the exact packed bit layout as an immutable native-kernel
+    /// descriptor. The fixed object identities live beside runtime presence
+    /// and variant bits; neither is inferred from the other.
+    #[implements("FR-1070-AC-1", "FR-1070-AC-5")]
+    pub(crate) fn native_ir_layout<E>(
+        &self,
+        meter: &mut impl FnMut() -> Result<(), E>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<super::native_ir::NativeStateLayout>, super::native_ir::NativeIrExportError<E>>
+    {
+        use super::native_ir::{
+            NativeFieldLayout, NativeIrExportError, NativeObjectIdentity, NativeObjectLayout,
+            NativeReferenceIdentity, NativeStateLayout, NativeValueDomain, NativeVariantLayout,
+        };
+
+        fn domain<E>(
+            value: &PackedValueType,
+            meter: &mut impl FnMut() -> Result<(), E>,
+            ctx: &EvalContext<'_>,
+        ) -> Result<Option<NativeValueDomain>, NativeIrExportError<E>> {
+            meter().map_err(NativeIrExportError::Meter)?;
+            let domain = match value {
+                PackedValueType::Boolean => NativeValueDomain::Boolean,
+                PackedValueType::Binary64 => NativeValueDomain::Binary64,
+                PackedValueType::Integer { lower, upper, .. } => NativeValueDomain::Integer {
+                    lower: lower
+                        .to_decimal_text(ctx.bounds(), ctx.builder())
+                        .map_err(|stop| {
+                            NativeIrExportError::Model(ExpansionFailure::from_stop(stop))
+                        })?
+                        .as_str()
+                        .to_owned(),
+                    lower_value: std::sync::Arc::new(
+                        lower
+                            .checked_copy(ctx.bounds(), ctx.builder())
+                            .map_err(|stop| {
+                                NativeIrExportError::Model(ExpansionFailure::from_stop(stop))
+                            })?,
+                    ),
+                    upper: upper
+                        .to_decimal_text(ctx.bounds(), ctx.builder())
+                        .map_err(|stop| {
+                            NativeIrExportError::Model(ExpansionFailure::from_stop(stop))
+                        })?
+                        .as_str()
+                        .to_owned(),
+                    upper_value: std::sync::Arc::new(
+                        upper
+                            .checked_copy(ctx.bounds(), ctx.builder())
+                            .map_err(|stop| {
+                                NativeIrExportError::Model(ExpansionFailure::from_stop(stop))
+                            })?,
+                    ),
+                },
+                PackedValueType::Enum {
+                    variants, ordered, ..
+                } => {
+                    let Some(first) = variants.first() else {
+                        return Ok(None);
+                    };
+                    NativeValueDomain::Enumeration {
+                        declaration: first.owner().clone(),
+                        variants: variants.clone(),
+                        ordered: *ordered,
+                    }
+                }
+                PackedValueType::Reference {
+                    target, references, ..
+                } => {
+                    let identities = references
+                        .iter()
+                        .cloned()
+                        .map(|reference| NativeReferenceIdentity { reference })
+                        .collect();
+                    NativeValueDomain::Reference {
+                        target: target.clone(),
+                        identities,
+                    }
+                }
+                PackedValueType::Option { payload, .. } => {
+                    let Some(inner) = domain(payload, meter, ctx)? else {
+                        return Ok(None);
+                    };
+                    let depth = match &inner {
+                        NativeValueDomain::Optional { depth, .. } => {
+                            let Some(depth) = depth.checked_add(1) else {
+                                return Ok(None);
+                            };
+                            depth
+                        }
+                        _ => 1,
+                    };
+                    NativeValueDomain::Optional {
+                        inner: Box::new(inner),
+                        depth,
+                    }
+                }
+            };
+            Ok(Some(domain))
+        }
+
+        let mut offset = 0_usize;
+        let mut objects = Vec::new();
+        for population in &self.populations {
+            for object in &population.objects {
+                meter().map_err(NativeIrExportError::Meter)?;
+                let presence_bit = offset;
+                let Some(variant_bit) = presence_bit.checked_add(1) else {
+                    return Err(NativeIrExportError::UnrepresentableLayout);
+                };
+                let Some(payload_start) = variant_bit.checked_add(usize::from(object.type_bits))
+                else {
+                    return Err(NativeIrExportError::UnrepresentableLayout);
+                };
+                let mut variants = Vec::with_capacity(object.variants.len());
+                for variant in &object.variants {
+                    meter().map_err(NativeIrExportError::Meter)?;
+                    let mut field_offset = payload_start;
+                    let mut fields = Vec::with_capacity(variant.fields.len());
+                    for field in &variant.fields {
+                        meter().map_err(NativeIrExportError::Meter)?;
+                        let Some(width) = field.bit_len() else {
+                            return Err(NativeIrExportError::UnrepresentableLayout);
+                        };
+                        let Ok(bit_width) = u8::try_from(width) else {
+                            return Err(NativeIrExportError::UnrepresentableLayout);
+                        };
+                        let Some(value_domain) = domain(&field.value, meter, ctx)? else {
+                            return Ok(None);
+                        };
+                        fields.push(NativeFieldLayout {
+                            index: u32::MAX,
+                            owner: None,
+                            declaration: field.key.clone(),
+                            name: field.name.clone(),
+                            domain: value_domain,
+                            optional: field.optional,
+                            bit_offset: field_offset,
+                            bit_width,
+                        });
+                        let Some(next) = field_offset.checked_add(width) else {
+                            return Err(NativeIrExportError::UnrepresentableLayout);
+                        };
+                        field_offset = next;
+                    }
+                    variants.push(NativeVariantLayout {
+                        declaration: variant.identity.clone(),
+                        effective: None,
+                        conforms_to: Vec::new(),
+                        fields,
+                    });
+                }
+                objects.push(NativeObjectLayout {
+                    identity: NativeObjectIdentity {
+                        population: population.key.clone(),
+                        key: object.key.as_bytes().to_vec(),
+                        universe: None,
+                    },
+                    variants,
+                    presence_bit,
+                    variant_bit,
+                    variant_width: object.type_bits,
+                });
+                let Some(next) = payload_start.checked_add(object.payload_bits) else {
+                    return Err(NativeIrExportError::UnrepresentableLayout);
+                };
+                offset = next;
+            }
+        }
+        let mut references = Vec::new();
+        for reference in &self.references {
+            meter().map_err(NativeIrExportError::Meter)?;
+            references.push(NativeReferenceIdentity {
+                reference: reference.clone(),
+            });
+        }
+        Ok(Some(NativeStateLayout {
+            objects,
+            references,
+            bit_len: self.bit_len,
+        }))
+    }
+
     /// Derive the fixed layout from checked population and field declarations;
     /// `None` when they have no finite packed form.
     ///
@@ -194,6 +398,7 @@ impl PackedLayout {
                         };
                         let packed = PackedField {
                             key: field.key.clone(),
+                            name: field.name.clone(),
                             optional: field.optional,
                             value,
                         };
@@ -238,8 +443,13 @@ impl PackedLayout {
                 objects,
             });
         }
+        let references = references
+            .values()
+            .flat_map(|values| values.iter().cloned())
+            .collect();
         Ok(Some(Self {
             populations: packed_populations,
+            references,
             bit_len,
         }))
     }
@@ -475,11 +685,16 @@ impl PackedValueType {
             }
             ValueType::Enum(shape) => {
                 let variants: Vec<_> = shape.variants().cloned().collect();
-                bits_for_count(variants.len()).map(|bits| Self::Enum { bits, variants })
+                bits_for_count(variants.len()).map(|bits| Self::Enum {
+                    bits,
+                    variants,
+                    ordered: shape.is_ordered(),
+                })
             }
             ValueType::Reference(target) => references.get(target).and_then(|references| {
                 bits_for_count(references.len()).map(|bits| Self::Reference {
                     bits,
+                    target: target.clone(),
                     references: references.clone(),
                 })
             }),
@@ -541,7 +756,7 @@ impl PackedValueType {
                 };
                 writer.write(offset, *bits);
             }
-            (Self::Enum { variants, bits }, Value::Enum(value)) => {
+            (Self::Enum { variants, bits, .. }, Value::Enum(value)) => {
                 let Some(rank) = variants
                     .iter()
                     .position(|variant| *variant == *value.variant())
@@ -551,7 +766,12 @@ impl PackedValueType {
                 };
                 writer.write(rank as u64, *bits);
             }
-            (Self::Reference { references, bits }, Value::Reference(value)) => {
+            (
+                Self::Reference {
+                    references, bits, ..
+                },
+                Value::Reference(value),
+            ) => {
                 let Some(rank) = references.iter().position(|reference| reference == value) else {
                     return Ok(None);
                 };
@@ -592,7 +812,7 @@ impl PackedValueType {
                     storage,
                 ))?))
             }
-            Self::Enum { variants, bits } => {
+            Self::Enum { variants, bits, .. } => {
                 let Some(rank) = reader.read(*bits).and_then(|rank| u32::try_from(rank).ok())
                 else {
                     return Ok(None);
@@ -610,7 +830,9 @@ impl PackedValueType {
                     storage,
                 )?))
             }
-            Self::Reference { references, bits } => reader
+            Self::Reference {
+                references, bits, ..
+            } => reader
                 .read(*bits)
                 .and_then(|rank| usize::try_from(rank).ok())
                 .and_then(|rank| references.get(rank))

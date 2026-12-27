@@ -22,6 +22,7 @@ filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 cranelift-codegen = "0.137.1"
+cranelift-control = "0.137.1"
 cranelift-frontend = "0.137.1"
 cranelift-jit = "0.137.1"
 cranelift-module = "0.137.1"

@@ -715,6 +715,8 @@ pub struct Engines {
     /// The run's provider options (FR-964), which every provider request
     /// this run sends carries.
     options: ProviderOptions,
+    /// Safe native model compiler supplied by the outer composition root.
+    native_kernel_compiler: Option<std::sync::Arc<dyn fsl_eval::simulation::NativeKernelCompiler>>,
 }
 
 /// What every item of one analyze run reads of its package (FR-531,
@@ -975,8 +977,8 @@ const MODEL_CHECK_COUNTS: [Setting; 11] = [
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 54] = {
-    let mut settings = [Setting::IdentityInputBytes; 54];
+pub const ENGINE_SETTINGS: [Setting; 56] = {
+    let mut settings = [Setting::IdentityInputBytes; 56];
     settings[1] = Setting::ExpansionMaxCandidates;
     let (_, engines) = settings.split_at_mut(2);
     let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
@@ -1008,6 +1010,8 @@ pub const ENGINE_SETTINGS: [Setting; 54] = {
         Setting::ExactProbMaxStates,
         Setting::ExactProbMaxTransitions,
         Setting::ExactProbMaxAutomatonStates,
+        Setting::ModelCheckNativePrepareWorkUnits,
+        Setting::ModelCheckNativePrepareCodeBytes,
         Setting::ExactProbMaxIterations,
         Setting::ExactProbPrecisionBits,
         Setting::ExactProbMaxPrecisionBits,
@@ -1800,6 +1804,8 @@ pub struct ModelCheckSearchOptions {
     pub fingerprint: Option<crate::model_check::FingerprintOptions>,
     /// Positive resident-memory ceiling for frontier and seen-set storage.
     pub spill_memory_ceiling_bytes: Option<u64>,
+    /// Bounds for compiling the packed native CPU transition kernel.
+    pub native_prepare_limits: crate::model_check::NativePreparationLimits,
 }
 
 impl AnalyzeLimits {
@@ -1815,11 +1821,19 @@ impl AnalyzeLimits {
     #[must_use]
     #[implements("FR-255-AC-49")]
     pub fn effective_model_check_search(&self) -> ModelCheckSearchOptions {
+        let mut native_prepare_limits = self.model_check_search.native_prepare_limits;
+        if let Some(bound) = self.engines.get(Setting::ModelCheckNativePrepareWorkUnits) {
+            native_prepare_limits.compile_work_units = bound;
+        }
+        if let Some(bound) = self.engines.get(Setting::ModelCheckNativePrepareCodeBytes) {
+            native_prepare_limits.code_bytes = bound;
+        }
         ModelCheckSearchOptions {
             spill_memory_ceiling_bytes: self
                 .engines
                 .get(Setting::ModelCheckSpillMemoryCeilingBytes)
                 .or(self.model_check_search.spill_memory_ceiling_bytes),
+            native_prepare_limits,
             ..self.model_check_search
         }
     }
@@ -3834,6 +3848,7 @@ impl Engines {
     pub fn fsl() -> Result<Self, RegistrationRefusal> {
         Ok(Self {
             options: ProviderOptions::default(),
+            native_kernel_compiler: None,
             engines: vec![
                 Engine::model_check()?,
                 Engine::statistical()?,
@@ -3886,6 +3901,22 @@ impl Engines {
     pub fn under(mut self, options: ProviderOptions) -> Self {
         self.options = options;
         self
+    }
+
+    /// Add the optional safe native model compiler supplied by the caller.
+    #[must_use]
+    pub fn with_native_kernel_compiler(
+        mut self,
+        compiler: std::sync::Arc<dyn fsl_eval::simulation::NativeKernelCompiler>,
+    ) -> Self {
+        self.native_kernel_compiler = Some(compiler);
+        self
+    }
+
+    pub(crate) fn native_kernel_compiler(
+        &self,
+    ) -> Option<&std::sync::Arc<dyn fsl_eval::simulation::NativeKernelCompiler>> {
+        self.native_kernel_compiler.as_ref()
     }
 
     /// The registry snapshot a process request carries (FSpec FR-331): the
@@ -8687,6 +8718,19 @@ mod caller_count_tests {
                 .spill_memory_ceiling_bytes,
             Some(37)
         );
+        assert!(limits
+            .engines
+            .set(Setting::ModelCheckNativePrepareWorkUnits, 7));
+        assert!(limits
+            .engines
+            .set(Setting::ModelCheckNativePrepareCodeBytes, 4096));
+        assert_eq!(
+            limits.effective_model_check_search().native_prepare_limits,
+            crate::model_check::NativePreparationLimits {
+                compile_work_units: 7,
+                code_bytes: 4096,
+            }
+        );
     }
 
     #[test]
@@ -8827,6 +8871,44 @@ mod probabilistic_engine_bounds_tests {
             bounds.conflict(&[item]),
             Some((0, Setting::ExactProbMaxStates))
         );
+    }
+}
+
+#[cfg(test)]
+mod native_compiler_injection_tests {
+    use super::Engines;
+    use fsl_eval::simulation::{
+        NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter,
+        NativeModelIr, NativeSuccessorKernel,
+    };
+    use ix_trace_rs::trace;
+
+    #[derive(Debug)]
+    struct RefusingCompiler;
+
+    impl NativeKernelCompiler for RefusingCompiler {
+        fn compile(
+            &self,
+            _ir: NativeModelIr,
+            _meter: &mut dyn NativeKernelPreparationMeter,
+        ) -> Result<std::sync::Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError> {
+            Err(NativeKernelCompileError::Backend)
+        }
+    }
+
+    #[trace("FR-1070-AC-9")]
+    #[test]
+    fn native_compiler_is_carried_by_the_analyze_engine_set() {
+        let compiler: std::sync::Arc<dyn NativeKernelCompiler> =
+            std::sync::Arc::new(RefusingCompiler);
+        let engines = Engines::default().with_native_kernel_compiler(compiler.clone());
+        let copied = engines.clone();
+        assert!(std::sync::Arc::ptr_eq(
+            copied
+                .native_kernel_compiler()
+                .expect("the compiler survives the cloned run registry"),
+            &compiler,
+        ));
     }
 }
 

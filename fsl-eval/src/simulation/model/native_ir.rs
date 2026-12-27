@@ -1,0 +1,1097 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Immutable, checked finite-model input for the native EN-1 transition
+//! compiler. This IR contains no source text and is built only from admitted
+//! model owners.
+
+use filament_checked::key::DeclarationKey;
+use filament_checked::{CheckedBody, NodeKind};
+use filament_exact::{IeeeWidth, Integer, NodeKey, OrderingOperator, Value, ValueType, VariantId};
+use filament_semantic_value::declaration::EqualityOperator;
+use filament_semantic_value::location::ExpressionLocation;
+use fsl_foundation::SourceCoordinates;
+use ix_trace_rs::implements;
+use std::sync::Arc;
+
+/// One immutable object identity in the finite model universe.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct NativeObjectIdentity {
+    /// The population declaration owning the identity.
+    pub population: DeclarationKey,
+    /// The canonical UTF-8 object key.
+    pub key: Vec<u8>,
+    /// The exact fixed universe identity used by reference values.
+    pub universe: Option<filament_exact::UniverseId>,
+}
+
+/// A value-level object reference, which includes the admitted variant type
+/// as well as the fixed object slot.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct NativeReferenceIdentity {
+    /// Exact admitted `(universe, type, object)` reference identity.
+    pub reference: filament_exact::ObjectReference,
+}
+
+/// The injective scalar domain of one packed field or operation parameter.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NativeValueDomain {
+    /// A Boolean field.
+    Boolean,
+    /// A binary64 value encoded by its complete bit pattern.
+    Binary64,
+    /// A bounded integer interval, inclusive at both ends.
+    Integer {
+        /// Inclusive lower endpoint.
+        lower: String,
+        /// Inclusive upper endpoint.
+        upper: String,
+        /// Exact lower endpoint used to materialize typed operation arguments.
+        lower_value: Arc<Integer>,
+        /// Exact upper endpoint used to authenticate integer literals.
+        upper_value: Arc<Integer>,
+    },
+    /// A declaration-order finite enumeration.
+    Enumeration {
+        /// The enum declaration.
+        declaration: NodeKey,
+        /// Members in checked declaration order.
+        variants: Vec<VariantId>,
+        /// Whether declaration order defines ordering semantics.
+        ordered: bool,
+    },
+    /// A reference into the fixed identity universe.
+    Reference {
+        /// Declared reference target, retained independently of populated
+        /// identities so transition values can be reconstructed exactly.
+        target: filament_exact::EffectiveId,
+        /// Valid identities in canonical order.
+        identities: Vec<NativeReferenceIdentity>,
+    },
+    /// A recursively optional value. `depth` is at most 16.
+    Optional {
+        /// The inner finite domain.
+        inner: Box<Self>,
+        /// Nesting depth including this option.
+        depth: u8,
+    },
+}
+
+/// Native-neutral refusal category emitted by checked IR export.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeIrUnsupported {
+    /// The checked value has no finite identity domain.
+    RequiresExplicitBound,
+    /// Binary32 is outside the fixed-width profile.
+    Binary32,
+    /// Rational numbers are outside the scalar expression grammar.
+    Rational,
+    /// Text and byte strings are outside the finite identity profile.
+    Text,
+    /// Composite, record or union values are outside the scalar profile.
+    CompositeValue,
+    /// Sequences are outside the finite scalar profile.
+    Sequence,
+    /// Sets are outside the finite scalar profile.
+    Set,
+    /// Maps are outside the finite scalar profile.
+    Map,
+    /// A relationship has dynamic extent.
+    RelationshipExtent,
+    /// Dynamic function or operation calls are outside the expression grammar.
+    DynamicCall,
+    /// Operation result values are outside the transition profile.
+    OperationResult,
+    /// Random or probabilistic operation effects are outside the profile.
+    ProbabilisticEffect,
+    /// A value type lies outside the named profile categories.
+    ValueShape,
+    /// An expression node lies outside the scalar grammar.
+    Expression,
+    /// A selected operation has an unsupported effect or result.
+    Operation,
+    /// A state constraint clause is outside the safety/reachability profile.
+    ConstraintClause,
+    /// An operation frame exceeds the fixed identity universe.
+    Frame,
+}
+
+/// A finite-domain refusal or an owner-bounded export stop.
+pub(crate) enum NativeDomainFailure<E> {
+    /// A checked scalar shape is outside the published profile.
+    Unsupported(NativeIrUnsupported),
+    /// Decimal rendering or another retained-model operation stopped.
+    Export(NativeIrExportError<E>),
+}
+
+/// Generic export error, independent of the engine's typed budget/error API.
+#[derive(Debug)]
+pub enum NativeIrExportError<E> {
+    /// The caller's work meter denied a checked-node visit.
+    Meter(E),
+    /// Existing model admission or packed-layout preparation stopped.
+    Model(crate::simulation::ExpansionFailure),
+    /// The checked model's original identity/reference admission failed.
+    Admission(fsl_semantics::model::observation::AdmissionFailure),
+    /// The smallest checked occurrence outside the published profile.
+    Unsupported {
+        /// Stable native-neutral refusal family.
+        kind: NativeIrUnsupported,
+        /// Source-authenticated checked locus.
+        locus: NativeSourceLocus,
+    },
+    /// Checked arithmetic could not represent a finite packed layout.
+    UnrepresentableLayout,
+}
+
+/// A fixed object layout. Presence and variant are state bits; `identity` is
+/// constant across the whole exploration and is never inferred from them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeObjectLayout {
+    /// Fixed identity of this object slot.
+    pub identity: NativeObjectIdentity,
+    /// Admitted variants in declaration order.
+    pub variants: Vec<NativeVariantLayout>,
+    /// Bit offset of the runtime presence bit.
+    pub presence_bit: usize,
+    /// Bit offset of the runtime variant tag.
+    pub variant_bit: usize,
+    /// Width of the runtime variant tag.
+    pub variant_width: u8,
+}
+
+/// One variant's packed field region.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeVariantLayout {
+    /// Checked variant declaration.
+    pub declaration: DeclarationKey,
+    /// Effective runtime type identity for reference dispatch.
+    pub effective: Option<filament_exact::EffectiveId>,
+    /// Checked object declarations this variant conforms to, in canonical
+    /// declaration-key order. Frame type selectors consume this table.
+    pub conforms_to: Vec<DeclarationKey>,
+    /// Fields in checked effective-attribute order.
+    pub fields: Vec<NativeFieldLayout>,
+}
+
+/// One field's packed bit range and finite domain.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeFieldLayout {
+    /// Stable field slot shared by every object variant that carries this
+    /// effective field identity.
+    pub index: u32,
+    /// Effective declaring object type of the field.
+    pub owner: Option<filament_exact::EffectiveId>,
+    /// Checked field declaration.
+    pub declaration: DeclarationKey,
+    /// Source-visible field name, for diagnostics only.
+    pub name: String,
+    /// Field's injective finite domain.
+    pub domain: NativeValueDomain,
+    /// Whether the field may be absent.
+    pub optional: bool,
+    /// Bit offset in the complete packed state.
+    pub bit_offset: usize,
+    /// Bit width in the complete packed state.
+    pub bit_width: u8,
+}
+
+/// Complete fixed identity universe and packed state width.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeStateLayout {
+    /// Populations and identities in canonical declaration/key order.
+    pub objects: Vec<NativeObjectLayout>,
+    /// Every checked object-reference value in canonical packed order.
+    pub references: Vec<NativeReferenceIdentity>,
+    /// Exact packed width in bits.
+    pub bit_len: usize,
+}
+
+/// A stable checked source locus carried by copied IR nodes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeSourceLocus {
+    /// Owning checked declaration or clause occurrence.
+    pub declaration: DeclarationKey,
+    /// The checked declaration or smallest checked expression occurrence.
+    pub node: NativeIrNodeIdentity,
+    /// Artifact identity when the package retained it.
+    pub artifact_id: Option<String>,
+    /// Authored source coordinates when retained by checking.
+    pub coordinates: Option<SourceCoordinates>,
+}
+
+/// Stable checked identity for a declaration or one checked expression node.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NativeIrNodeIdentity {
+    /// A checked declaration occurrence.
+    Declaration(DeclarationKey),
+    /// A checked state clause not admitted by native profile v1.
+    Clause(NodeKey),
+    /// A node in one checked clause body, distinguished by owner and arena id.
+    Expression {
+        /// Checked owning clause occurrence.
+        owner: NodeKey,
+        /// Arena index of the smallest expression child.
+        index: u32,
+        /// Authored expression path retained by the checked body.
+        location: Option<ExpressionLocation>,
+    },
+}
+
+/// One scalar local slot in an operation predicate.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeParameter {
+    /// Checked parameter name, including `self` when present on an
+    /// operation-clause local binding.
+    pub name: Option<String>,
+    /// Checked parameter declaration, when authored as a declaration.
+    pub declaration: Option<DeclarationKey>,
+    /// Operation argument slot, in declaration order. Clause-local slots are
+    /// carried separately by each `NativeClause`.
+    pub slot: u32,
+    /// Original declared type used to reconstruct typed transition arguments.
+    /// Injective finite value domain.
+    pub domain: NativeValueDomain,
+}
+
+/// Value observed by a checked scalar expression.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeObservation {
+    /// Current state value.
+    Current,
+    /// Operation pre-state value.
+    Pre,
+    /// Operation post-state value.
+    Post,
+}
+
+/// One node in the checked scalar expression arena. Child indices refer only
+/// to earlier nodes, so lowering can visit each node once in source arena
+/// order and preserve short-circuit connectives.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NativeExpression {
+    /// Scalar or recursively optional literal.
+    Literal(NativeLiteral),
+    /// Test whether an optional value is present.
+    Present(usize),
+    /// Read the payload of a statically admitted present option.
+    Unwrap(usize),
+    /// Evaluate the wrapped field reads against the operation pre-state.
+    Pre(usize),
+    /// Optional payload presence and child value.
+    Some(usize),
+    /// Operation local slot read.
+    Local(u32),
+    /// Checked narrowing to an admitted bounded-integer interval.
+    Coerce {
+        /// Operand node.
+        value: usize,
+        /// Inclusive lower endpoint.
+        lower: String,
+        /// Inclusive upper endpoint.
+        upper: String,
+    },
+    /// State field read, with explicit observation.
+    Field {
+        /// Object-reference expression, `None` for the operation receiver.
+        object: Option<usize>,
+        /// Field's index in `NativeStateLayout`.
+        field: u32,
+        /// State version being read.
+        observation: NativeObservation,
+    },
+    /// Boolean negation.
+    Not(usize),
+    /// Short-circuit conjunction.
+    And(usize, usize),
+    /// Short-circuit disjunction.
+    Or(usize, usize),
+    /// Scalar equality.
+    Equal(usize, usize),
+    /// Scalar inequality.
+    NotEqual(usize, usize),
+    /// Bounded-integer less-than.
+    Less(usize, usize),
+    /// Bounded-integer less-than or equal.
+    LessEqual(usize, usize),
+    /// Bounded-integer greater-than.
+    Greater(usize, usize),
+    /// Bounded-integer greater-than or equal.
+    GreaterEqual(usize, usize),
+}
+
+/// A literal value in the injective scalar profile.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NativeLiteral {
+    /// Boolean value.
+    Boolean(bool),
+    /// Complete binary64 bit pattern.
+    Binary64(u64),
+    /// Exact integer value.
+    Integer(u64),
+    /// Enum ordinal in its checked declaration.
+    EnumMember(u32),
+    /// Fixed object identity ordinal.
+    ObjectIdentity(u32),
+    /// Absent optional value.
+    None,
+    /// Present optional payload.
+    Some(Box<Self>),
+}
+
+/// One copied node and the authored locus that justifies its semantics.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeExpressionNode {
+    /// Admitted operation.
+    pub expression: NativeExpression,
+    /// The checked finite result domain used by packing/lowering.
+    pub domain: NativeValueDomain,
+    /// Checked declaration and source coordinates.
+    pub locus: NativeSourceLocus,
+}
+
+/// A checked Boolean clause flattened to a topological expression arena.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeClause {
+    /// Authored clause name used by FR-120 findings.
+    pub name: String,
+    /// Stable clause identity.
+    pub identity: NodeKey,
+    /// Clause owner and source locus.
+    pub locus: NativeSourceLocus,
+    /// Clause-local parameters in checked slot order.
+    pub parameters: Vec<NativeParameter>,
+    /// Every checked node in source arena order.
+    pub nodes: Vec<NativeExpressionNode>,
+    /// Root index in `nodes`.
+    pub root: usize,
+}
+
+/// The read-only checked representation of one clause body on either
+/// admission route. Source bodies are borrowed; package projections retain
+/// their admitted evaluator nodes without reconstructing source text.
+pub(crate) enum NativeClauseSource<'a> {
+    /// Source-checked body.
+    Checked(&'a CheckedBody),
+    /// Package-native checked projection.
+    Package(fsl_package_read::BareStateClause),
+}
+
+impl NativeClause {
+    /// Copy one checked body into the native scalar arena, charging exactly
+    /// once before each checked node visit. The caller supplies only identity
+    /// lookups derived from the admitted state layout; source text is never
+    /// read or reparsed.
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-1070-AC-5")]
+    pub(crate) fn from_checked_body<E>(
+        body: &CheckedBody,
+        name: String,
+        identity: NodeKey,
+        declaration: DeclarationKey,
+        parameters: Vec<NativeParameter>,
+        observation: NativeObservation,
+        artifact_id: Option<String>,
+        coordinates: Option<SourceCoordinates>,
+        mut field_index: impl FnMut(&filament_semantic_value::declaration::FieldRef) -> Option<u32>,
+        mut reference_index: impl FnMut(&filament_exact::EffectiveId, &[u8]) -> Option<u32>,
+        mut reference_value_index: impl FnMut(&filament_exact::ObjectReference) -> Option<u32>,
+        mut value_domain: impl FnMut(&ValueType) -> Result<NativeValueDomain, NativeDomainFailure<E>>,
+        integer_ordinal: &mut impl FnMut(
+            &Integer,
+            &Integer,
+            &Integer,
+        ) -> Result<Option<u64>, NativeIrExportError<E>>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Self, NativeIrExportError<E>> {
+        let mut nodes = Vec::new();
+        let mut work = |_: u64| Ok::<(), NativeIrExportError<E>>(());
+        let result = body.try_for_each_node_with_work(&mut work, &mut |node| {
+            meter().map_err(NativeIrExportError::Meter)?;
+            let index = node.id().index();
+            let Ok(index_u32) = u32::try_from(index) else {
+                return Err(NativeIrExportError::UnrepresentableLayout);
+            };
+            let locus = NativeSourceLocus {
+                declaration: declaration.clone(),
+                node: NativeIrNodeIdentity::Expression {
+                    owner: identity.clone(),
+                    index: index_u32,
+                    location: Some(node.location().clone()),
+                },
+                artifact_id: artifact_id.clone(),
+                coordinates: coordinates.clone(),
+            };
+            let domain = match value_domain(node.value_type()) {
+                Ok(domain) => domain,
+                Err(NativeDomainFailure::Unsupported(kind)) => {
+                    return Err(NativeIrExportError::Unsupported { kind, locus });
+                }
+                Err(NativeDomainFailure::Export(error)) => return Err(error),
+            };
+            let expression = lower_expression(
+                node.kind(),
+                |id| id.index(),
+                &domain,
+                observation,
+                locus.clone(),
+                &mut field_index,
+                &mut reference_index,
+                &mut reference_value_index,
+                integer_ordinal,
+            )?;
+            nodes.push(NativeExpressionNode {
+                expression,
+                domain,
+                locus,
+            });
+            Ok(())
+        });
+        result?;
+        let root = body.root().id().index();
+        Ok(Self {
+            name,
+            identity: identity.clone(),
+            locus: NativeSourceLocus {
+                declaration,
+                node: NativeIrNodeIdentity::Expression {
+                    owner: identity,
+                    index: u32::try_from(root)
+                        .map_err(|_| NativeIrExportError::UnrepresentableLayout)?,
+                    location: Some(body.root().location().clone()),
+                },
+                artifact_id,
+                coordinates,
+            },
+            parameters,
+            nodes,
+            root,
+        })
+    }
+
+    /// Copy a package-native admitted projection without reconstructing a
+    /// source graph. Child indices and checked domains come from the reader's
+    /// projection arena itself.
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-1070-AC-5")]
+    pub(crate) fn from_projection<E>(
+        projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
+        name: String,
+        identity: NodeKey,
+        declaration: DeclarationKey,
+        parameters: Vec<NativeParameter>,
+        observation: NativeObservation,
+        artifact_id: Option<String>,
+        coordinates: Option<SourceCoordinates>,
+        mut field_index: impl FnMut(&filament_semantic_value::declaration::FieldRef) -> Option<u32>,
+        mut reference_index: impl FnMut(&filament_exact::EffectiveId, &[u8]) -> Option<u32>,
+        mut reference_value_index: impl FnMut(&filament_exact::ObjectReference) -> Option<u32>,
+        mut value_domain: impl FnMut(&ValueType) -> Result<NativeValueDomain, NativeDomainFailure<E>>,
+        integer_ordinal: &mut impl FnMut(
+            &Integer,
+            &Integer,
+            &Integer,
+        ) -> Result<Option<u64>, NativeIrExportError<E>>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Self, NativeIrExportError<E>> {
+        let mut nodes = Vec::new();
+        for (index, projected) in projection.nodes.iter().enumerate() {
+            meter().map_err(NativeIrExportError::Meter)?;
+            let Ok(index_u32) = u32::try_from(index) else {
+                return Err(NativeIrExportError::UnrepresentableLayout);
+            };
+            let locus = NativeSourceLocus {
+                declaration: declaration.clone(),
+                node: NativeIrNodeIdentity::Expression {
+                    owner: identity.clone(),
+                    index: index_u32,
+                    location: None,
+                },
+                artifact_id: artifact_id.clone(),
+                coordinates: coordinates.clone(),
+            };
+            let Some(checked_type) = projection.value_type(index) else {
+                return Err(NativeIrExportError::UnrepresentableLayout);
+            };
+            let domain = match value_domain(checked_type) {
+                Ok(domain) => domain,
+                Err(NativeDomainFailure::Unsupported(kind)) => {
+                    return Err(NativeIrExportError::Unsupported { kind, locus });
+                }
+                Err(NativeDomainFailure::Export(error)) => return Err(error),
+            };
+            let expression = lower_expression(
+                &projected.kind,
+                |child| child,
+                &domain,
+                observation,
+                locus.clone(),
+                &mut field_index,
+                &mut reference_index,
+                &mut reference_value_index,
+                integer_ordinal,
+            )?;
+            nodes.push(NativeExpressionNode {
+                expression,
+                domain,
+                locus,
+            });
+        }
+        let root = projection.root();
+        let Ok(root_index) = u32::try_from(root) else {
+            return Err(NativeIrExportError::UnrepresentableLayout);
+        };
+        Ok(Self {
+            name,
+            identity: identity.clone(),
+            locus: NativeSourceLocus {
+                declaration,
+                node: NativeIrNodeIdentity::Expression {
+                    owner: identity,
+                    index: root_index,
+                    location: None,
+                },
+                artifact_id,
+                coordinates,
+            },
+            parameters,
+            nodes,
+            root,
+        })
+    }
+}
+
+fn lower_expression<E, Child: Copy>(
+    kind: &NodeKind<Child>,
+    child: impl Fn(Child) -> usize,
+    domain: &NativeValueDomain,
+    observation: NativeObservation,
+    locus: NativeSourceLocus,
+    field_index: &mut impl FnMut(&filament_semantic_value::declaration::FieldRef) -> Option<u32>,
+    reference_index: &mut impl FnMut(&filament_exact::EffectiveId, &[u8]) -> Option<u32>,
+    reference_value_index: &mut impl FnMut(&filament_exact::ObjectReference) -> Option<u32>,
+    integer_ordinal: &mut impl FnMut(
+        &Integer,
+        &Integer,
+        &Integer,
+    ) -> Result<Option<u64>, NativeIrExportError<E>>,
+) -> Result<NativeExpression, NativeIrExportError<E>> {
+    Ok(match kind {
+        NodeKind::Literal(literal) => {
+            let Some(literal) =
+                native_literal(&literal.0, domain, reference_value_index, integer_ordinal)?
+            else {
+                return Err(NativeIrExportError::Unsupported {
+                    kind: NativeIrUnsupported::ValueShape,
+                    locus,
+                });
+            };
+            NativeExpression::Literal(literal)
+        }
+        NodeKind::ReferenceLiteral {
+            object_type,
+            identity: key,
+        } => {
+            let Some(ordinal) = reference_index(object_type, key) else {
+                return Err(NativeIrExportError::Unsupported {
+                    kind: NativeIrUnsupported::RequiresExplicitBound,
+                    locus,
+                });
+            };
+            NativeExpression::Literal(NativeLiteral::ObjectIdentity(ordinal))
+        }
+        NodeKind::Local(slot) => {
+            let Ok(slot) = u32::try_from(*slot) else {
+                return Err(NativeIrExportError::UnrepresentableLayout);
+            };
+            NativeExpression::Local(slot)
+        }
+        NodeKind::Attribute {
+            reference,
+            field,
+            optional: _,
+            derefed: _,
+        } => {
+            let Some(field) = field_index(field) else {
+                return Err(NativeIrExportError::Unsupported {
+                    kind: NativeIrUnsupported::Expression,
+                    locus,
+                });
+            };
+            NativeExpression::Field {
+                object: Some(child(*reference)),
+                field,
+                observation,
+            }
+        }
+        NodeKind::Present(value) => NativeExpression::Present(child(*value)),
+        NodeKind::Value(value) => NativeExpression::Unwrap(child(*value)),
+        NodeKind::Pre(value) => NativeExpression::Pre(child(*value)),
+        NodeKind::OptionSome(value) => NativeExpression::Some(child(*value)),
+        NodeKind::Coerce(value, _) => {
+            let NativeValueDomain::Integer { lower, upper, .. } = domain else {
+                return Err(NativeIrExportError::Unsupported {
+                    kind: NativeIrUnsupported::Expression,
+                    locus,
+                });
+            };
+            NativeExpression::Coerce {
+                value: child(*value),
+                lower: lower.clone(),
+                upper: upper.clone(),
+            }
+        }
+        NodeKind::Not(value) => NativeExpression::Not(child(*value)),
+        NodeKind::Connective(connective, _, left, right) => match connective {
+            filament_checked::node::Connective::And => {
+                NativeExpression::And(child(*left), child(*right))
+            }
+            filament_checked::node::Connective::Or => {
+                NativeExpression::Or(child(*left), child(*right))
+            }
+            filament_checked::node::Connective::Implies => {
+                return Err(NativeIrExportError::Unsupported {
+                    kind: NativeIrUnsupported::Expression,
+                    locus,
+                });
+            }
+        },
+        NodeKind::Equality(operator, _, left, right) => match operator {
+            EqualityOperator::Equal => NativeExpression::Equal(child(*left), child(*right)),
+            EqualityOperator::NotEqual => NativeExpression::NotEqual(child(*left), child(*right)),
+        },
+        NodeKind::Order(operator, kind, left, right)
+            if *kind == filament_checked::node::OrderedKind::Integers =>
+        {
+            match operator {
+                OrderingOperator::Less => NativeExpression::Less(child(*left), child(*right)),
+                OrderingOperator::LessOrEqual => {
+                    NativeExpression::LessEqual(child(*left), child(*right))
+                }
+                OrderingOperator::Greater => NativeExpression::Greater(child(*left), child(*right)),
+                OrderingOperator::GreaterOrEqual => {
+                    NativeExpression::GreaterEqual(child(*left), child(*right))
+                }
+            }
+        }
+        _ => {
+            return Err(NativeIrExportError::Unsupported {
+                kind: NativeIrUnsupported::Expression,
+                locus,
+            });
+        }
+    })
+}
+
+fn native_literal<E>(
+    value: &Value,
+    domain: &NativeValueDomain,
+    reference_index: &mut impl FnMut(&filament_exact::ObjectReference) -> Option<u32>,
+    integer_ordinal: &mut impl FnMut(
+        &Integer,
+        &Integer,
+        &Integer,
+    ) -> Result<Option<u64>, NativeIrExportError<E>>,
+) -> Result<Option<NativeLiteral>, NativeIrExportError<E>> {
+    let literal = match (value, domain) {
+        (Value::Boolean(value), NativeValueDomain::Boolean) => NativeLiteral::Boolean(*value),
+        (Value::Float(value), NativeValueDomain::Binary64)
+            if value.width() == IeeeWidth::Binary64 =>
+        {
+            NativeLiteral::Binary64(value.bits())
+        }
+        (Value::Integer(value), NativeValueDomain::Integer { .. }) => {
+            let NativeValueDomain::Integer {
+                lower_value,
+                upper_value,
+                ..
+            } = domain
+            else {
+                return Ok(None);
+            };
+            let Some(ordinal) = integer_ordinal(value, lower_value, upper_value)? else {
+                return Ok(None);
+            };
+            NativeLiteral::Integer(ordinal)
+        }
+        (Value::Enum(value), NativeValueDomain::Enumeration { variants, .. })
+            if (value.rank() as usize) < variants.len() =>
+        {
+            NativeLiteral::EnumMember(value.rank())
+        }
+        (Value::Reference(value), NativeValueDomain::Reference { .. }) => {
+            let Some(index) = reference_index(value) else {
+                return Ok(None);
+            };
+            NativeLiteral::ObjectIdentity(index)
+        }
+        (Value::Option(value), NativeValueDomain::Optional { inner, .. }) => {
+            match value.payload() {
+                Some(payload) => {
+                    let Some(payload) =
+                        native_literal(payload, inner, reference_index, integer_ordinal)?
+                    else {
+                        return Ok(None);
+                    };
+                    NativeLiteral::Some(Box::new(payload))
+                }
+                None => NativeLiteral::None,
+            }
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(literal))
+}
+
+/// Derive one fully finite scalar domain from checked type identity and the
+/// fixed subject universe. An unbounded integer or unresolved reference is a
+/// bound refusal; every other unsupported shape is an unsupported value.
+pub(crate) fn native_value_domain<E>(
+    value_type: &ValueType,
+    layout: &NativeStateLayout,
+    integer_bound: &mut impl FnMut(&Integer) -> Result<(String, Arc<Integer>), NativeIrExportError<E>>,
+) -> Result<NativeValueDomain, NativeDomainFailure<E>> {
+    fn inner<E>(
+        value_type: &ValueType,
+        layout: &NativeStateLayout,
+        depth: u8,
+        integer_bound: &mut impl FnMut(
+            &Integer,
+        )
+            -> Result<(String, Arc<Integer>), NativeIrExportError<E>>,
+    ) -> Result<NativeValueDomain, NativeDomainFailure<E>> {
+        Ok(match value_type {
+            ValueType::Boolean => NativeValueDomain::Boolean,
+            ValueType::Float(float) if float.width() == IeeeWidth::Binary64 => {
+                NativeValueDomain::Binary64
+            }
+            ValueType::Float(_) => {
+                return Err(NativeDomainFailure::Unsupported(
+                    NativeIrUnsupported::Binary32,
+                ));
+            }
+            ValueType::Int(interval) => {
+                let (lower, lower_value) =
+                    integer_bound(interval.lower()).map_err(NativeDomainFailure::Export)?;
+                let (upper, upper_value) =
+                    integer_bound(interval.upper()).map_err(NativeDomainFailure::Export)?;
+                NativeValueDomain::Integer {
+                    lower,
+                    upper,
+                    lower_value,
+                    upper_value,
+                }
+            }
+            ValueType::Integer => {
+                return Err(NativeDomainFailure::Unsupported(
+                    NativeIrUnsupported::RequiresExplicitBound,
+                ));
+            }
+            ValueType::Enum(shape) => {
+                let variants = shape.variants().cloned().collect::<Vec<_>>();
+                let Some(first) = variants.first() else {
+                    return Err(NativeDomainFailure::Unsupported(
+                        NativeIrUnsupported::ValueShape,
+                    ));
+                };
+                NativeValueDomain::Enumeration {
+                    declaration: first.owner().clone(),
+                    variants,
+                    ordered: shape.is_ordered(),
+                }
+            }
+            ValueType::Reference(target) => {
+                let identities = layout
+                    .references
+                    .iter()
+                    .filter(|reference| reference.reference.object_type() == target)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if identities.is_empty() {
+                    return Err(NativeDomainFailure::Unsupported(
+                        NativeIrUnsupported::RequiresExplicitBound,
+                    ));
+                }
+                NativeValueDomain::Reference {
+                    target: target.clone(),
+                    identities,
+                }
+            }
+            ValueType::Option(payload) => {
+                let Some(next_depth) = depth.checked_add(1) else {
+                    return Err(NativeDomainFailure::Unsupported(
+                        NativeIrUnsupported::ValueShape,
+                    ));
+                };
+                if next_depth > 16 {
+                    return Err(NativeDomainFailure::Unsupported(
+                        NativeIrUnsupported::ValueShape,
+                    ));
+                }
+                NativeValueDomain::Optional {
+                    inner: Box::new(inner(payload.payload(), layout, next_depth, integer_bound)?),
+                    depth: next_depth,
+                }
+            }
+            ValueType::Rational(_) => {
+                return Err(NativeDomainFailure::Unsupported(
+                    NativeIrUnsupported::Rational,
+                ));
+            }
+            ValueType::Text(_) | ValueType::String | ValueType::Bytes => {
+                return Err(NativeDomainFailure::Unsupported(NativeIrUnsupported::Text));
+            }
+            ValueType::Composite(_) => {
+                return Err(NativeDomainFailure::Unsupported(
+                    NativeIrUnsupported::CompositeValue,
+                ));
+            }
+            ValueType::Collection(collection) => {
+                return Err(NativeDomainFailure::Unsupported(match collection.kind() {
+                    filament_exact::CollectionKind::Sequence => NativeIrUnsupported::Sequence,
+                    filament_exact::CollectionKind::Set
+                    | filament_exact::CollectionKind::Bag
+                    | filament_exact::CollectionKind::OrderedSet => NativeIrUnsupported::Set,
+                }));
+            }
+            ValueType::Map(_) => {
+                return Err(NativeDomainFailure::Unsupported(NativeIrUnsupported::Map));
+            }
+            _ => {
+                return Err(NativeDomainFailure::Unsupported(
+                    NativeIrUnsupported::ValueShape,
+                ));
+            }
+        })
+    }
+    inner(value_type, layout, 0, integer_bound)
+}
+
+/// One operation's exact, finite transition contract.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeOperation {
+    /// Checked operation declaration.
+    pub declaration: DeclarationKey,
+    /// Canonical source-visible operation spelling used by FR-120 anchors.
+    pub operation_text: String,
+    /// Receiver's effective object variant.
+    pub receiver_variant: DeclarationKey,
+    /// Parameters in checked declaration order.
+    pub parameters: Vec<NativeParameter>,
+    /// Ordered preconditions; all must hold before a candidate is enabled.
+    pub preconditions: Vec<NativeClause>,
+    /// Ordered postconditions over the candidate post-state.
+    pub postconditions: Vec<NativeClause>,
+    /// Ordered frame actions that define candidate post-state generation.
+    /// The actions are emitted in checked frame order; repeated writes remain
+    /// repeated and are not coalesced.
+    pub frame: Vec<NativeFrameAction>,
+    /// Whether this operation may produce multiple candidates from one
+    /// receiver/parameter binding. The compiler preserves the candidate
+    /// order represented by `candidate_order`.
+    pub candidate_order: Vec<NativeCandidateStep>,
+    /// Source locus of the checked operation declaration.
+    pub locus: NativeSourceLocus,
+}
+
+/// One fixed-universe operation frame action.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NativeFrameAction {
+    /// Enumerate and assign one field value at the selected object slot.
+    WriteField {
+        /// Fixed object identity ordinal or operation receiver/parameter slot.
+        object: NativeFrameObject,
+        /// Field index in the state layout.
+        field: u32,
+        /// Candidate-local finite value ordinal. Slots are assigned in the
+        /// checked frame table; `FieldValues` determines active iteration
+        /// order after membership choices.
+        value_slot: u32,
+    },
+    /// Change presence of a fixed identity.
+    SetPresence {
+        /// Fixed object identity ordinal or operation receiver/parameter slot.
+        object: NativeFrameObject,
+        /// Whether the object is present in the candidate post-state.
+        present: bool,
+    },
+    /// Set a created object's declared runtime variant.
+    SetVariant {
+        /// Fixed object identity ordinal or operation receiver/parameter slot.
+        object: NativeFrameObject,
+        /// Variant ordinal in the fixed object's checked layout.
+        variant: u32,
+    },
+    /// Delete a selected object only when its runtime variant conforms to
+    /// one of these checked type declarations.
+    DeleteMatchingType {
+        /// Fixed object identity ordinal or operation receiver/parameter slot.
+        object: NativeFrameObject,
+        /// Declared target types from the checked effect frame.
+        types: Vec<DeclarationKey>,
+        /// Whether a binding to this operation's receiver makes this identity
+        /// deletable.
+        receiver: bool,
+        /// Parameter slots whose reference binding makes this identity
+        /// deletable.
+        arguments: Vec<u32>,
+        /// Candidate-local inclusion bit in checked deletion order. A value
+        /// of zero keeps the object; one deletes it when its active variant
+        /// conforms to `types`.
+        selection_slot: u32,
+    },
+    /// Enumerate an unused fixed identity and admitted variant for creation.
+    Create {
+        /// Population owning the fixed identity slots.
+        population: DeclarationKey,
+        /// Candidate local selecting the unused identity.
+        object: u32,
+        /// Candidate-local choice: zero means no creation; positive values
+        /// select the corresponding entry in `variants`.
+        choice_slot: u32,
+        /// Admitted concrete variants in checked canonical order, each with
+        /// its own field dimensions for newly created objects.
+        variants: Vec<NativeCreateVariant>,
+    },
+}
+
+/// One runtime variant that a fixed unused identity may receive.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeCreateVariant {
+    /// Checked concrete object declaration.
+    pub declaration: DeclarationKey,
+    /// Every field on the new object, in effective field order.
+    pub fields: Vec<NativeCreateField>,
+}
+
+/// One created-object field dimension in the transition frame.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeCreateField {
+    /// Global field slot in the state layout.
+    pub field: u32,
+    /// Candidate-local finite value ordinal for this variant's field.
+    pub value_slot: u32,
+    /// Exact finite field domain.
+    pub domain: NativeValueDomain,
+    /// Whether absence is one admitted field value.
+    pub optional: bool,
+}
+
+/// A candidate-generation step in checked execution order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NativeCandidateStep {
+    /// Enumerate this finite parameter domain in its canonical order.
+    Parameter(u32),
+    /// Apply this ordered frame action index.
+    Frame(u32),
+    /// Enumerate all writable and newly created field dimensions in exact
+    /// post-membership population/key/effective-field order.
+    FieldValues,
+    /// Evaluate one ordered clause at its specified transition phase.
+    Clause {
+        /// Which candidate phase owns the clause.
+        phase: NativeClausePhase,
+        /// Clause index in that phase's ordered clause list.
+        index: u32,
+    },
+}
+
+/// The observation phase for a compiled operation clause.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeClausePhase {
+    /// Operation pre-state before frame candidate generation.
+    Precondition,
+    /// Candidate post-state after frame application.
+    Postcondition,
+    /// Candidate post-state invariant validation.
+    Invariant,
+}
+
+/// How an operation frame selects one of the fixed object slots.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NativeFrameObject {
+    /// Fixed identity ordinal.
+    Fixed(u32),
+    /// The receiver local slot.
+    Receiver(u32),
+    /// An operation parameter local slot.
+    Parameter(u32),
+}
+
+/// Initial states supplied by the checked model or generated by its admitted
+/// finite domain, both in the exact packed state encoding.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NativeInitialStates {
+    /// Keep EN-1's admitted initial stream and pack each root at the native
+    /// provider boundary, preserving the exact generator and root ordering.
+    ReferenceGenerator,
+    /// Explicit model initial states in original order.
+    Explicit(Vec<Vec<u8>>),
+    /// Cartesian finite-domain initial generator in canonical layout order.
+    DomainProduct,
+}
+
+/// Complete immutable input to native kernel preparation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeModelIr {
+    /// Fixed identity and bit layout.
+    pub layout: NativeStateLayout,
+    /// Initial roots in exact model order.
+    pub initial: NativeInitialStates,
+    /// Every operation in canonical checked order.
+    pub operations: Vec<NativeOperation>,
+    /// All model invariants in canonical checked order.
+    pub invariants: Vec<NativeClause>,
+}
+
+/// One explicit native write, retained even when its resulting value equals
+/// the predecessor value. This is required to shadow only the written field's
+/// original reference-origin evidence.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeCandidateWrite {
+    /// Fixed object identity in `NativeStateLayout::objects`.
+    pub object: u32,
+    /// Global field slot in `NativeStateLayout`.
+    pub field: u32,
+}
+
+/// One invariant outcome in checked invariant order and fixed object order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeInvariantOutcome {
+    /// Invariant index in `NativeModelIr::invariants`.
+    pub invariant: u32,
+    /// Object slot used as `self`, or `None` for a model invariant.
+    pub object: Option<u32>,
+    /// Whether the invariant evaluated to false.
+    pub violated: bool,
+}
+
+/// A fully evaluated native successor candidate. The CPU kernel emits these
+/// in reference frame/candidate order; the adapter materializes them without
+/// invoking the reference operation interpreter.
+#[derive(Debug)]
+pub struct NativeCandidateResult {
+    /// Operation index in `NativeModelIr::operations`.
+    pub operation: u32,
+    /// Checked source-visible operation spelling used by FR-120 anchors.
+    pub operation_text: String,
+    /// Canonical transition identity for the operation, receiver and ordered
+    /// typed arguments, built under the request's FR-181 identity limits.
+    pub transition: filament_semantic_value::model_transition::ModelTransition,
+    /// Receiver's fixed identity ordinal.
+    pub receiver: u32,
+    /// Typed operation arguments in checked declaration order.
+    pub arguments: Vec<Value>,
+    /// Typed result value, when the checked operation returns one.
+    pub result: Option<Value>,
+    /// Exact packed post-state bytes.
+    pub post_state: Vec<u8>,
+    /// Every explicit field write in frame order, including equal writes.
+    pub writes: Vec<NativeCandidateWrite>,
+    /// Created object identities in frame order.
+    pub created: Vec<u32>,
+    /// Deleted object identities in frame order.
+    pub deleted: Vec<u32>,
+    /// Invariant outcomes evaluated by the compiled kernel.
+    pub invariants: Vec<NativeInvariantOutcome>,
+    /// Number of candidate/result charges already applied by the kernel.
+    pub charged_candidates: u64,
+}

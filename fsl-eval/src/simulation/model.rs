@@ -55,7 +55,12 @@ pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
 mod initial_domain;
 mod input;
+pub mod native_ir;
 mod nested_shape;
+use native_ir::{
+    NativeClause, NativeIrExportError, NativeIrNodeIdentity, NativeIrUnsupported,
+    NativeObservation, NativeParameter, NativeSourceLocus, NativeStateLayout, NativeValueDomain,
+};
 mod plan_native;
 /// Native timestamp constraints over the caller's exact zone representation.
 pub mod plan_zone;
@@ -1693,12 +1698,91 @@ impl std::ops::Deref for AdmittedModel {
 }
 
 /// FR-120 transition system for exploring one checked package's state family.
+///
+/// The explicit engine can install one prepared provider that replaces only
+/// this system's successor generation. The provider must return complete
+/// transitions, states and findings; a runtime refusal is never permission to
+/// rerun the reference interpreter.
+pub trait NativeSuccessorKernel: Send + Sync {
+    /// Produce one complete expansion from the compiled checked model.
+    fn successors(
+        &self,
+        system: &ModelSystem<'_>,
+        state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionFailure>;
+}
+
+/// A safe compiler for a completely admitted native finite-model profile.
+///
+/// The explicit engine owns route selection, preparation limits and the
+/// no-fallback rule. A compiler owns only lowering the accepted IR and
+/// returning a successor provider; it cannot change search or settlement.
+pub trait NativeKernelCompiler: Send + Sync + std::fmt::Debug {
+    /// Compile a fully admitted model IR under the caller's preparation meter.
+    fn compile(
+        &self,
+        ir: native_ir::NativeModelIr,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<std::sync::Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError>;
+}
+
+/// The backend-neutral work and code-output charges a native compiler makes.
+pub trait NativeKernelPreparationMeter {
+    /// Charge one bounded preparation visit.
+    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped>;
+
+    /// Reserve an exact emitted code/output chunk before retaining it.
+    fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped>;
+}
+
+/// A stop observed while charging native compiler preparation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeKernelPreparationStopped;
+
+/// A native compiler failure distinct from a caller preparation stop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeKernelCompileError {
+    /// The backend could not initialize a host executable module.
+    Target,
+    /// The admitted IR could not be lowered consistently.
+    MalformedIr,
+    /// The backend could not retain or finalize generated code.
+    Backend,
+    /// The meter stopped before compilation completed.
+    PreparationStopped,
+}
+
+/// One expansion's native candidate meter, backed by EN-1's existing
+/// `expansion.max_candidates` dispatch and cancellation accounting.
+pub struct NativeCandidateMeter {
+    inner: walk::CandidateCount,
+}
+
+impl NativeCandidateMeter {
+    /// Charge one native candidate or candidate/result pair through the same
+    /// route-level dispatch counter as the reference frame walker.
+    pub fn charge(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionFailure> {
+        self.inner.charge(ctx)
+    }
+
+    /// Candidates charged in this expansion so far.
+    #[must_use]
+    pub const fn used(&self) -> u64 {
+        self.inner.used()
+    }
+}
+
 pub struct ModelSystem<'a> {
     identity: IdentityLimits,
     /// Original constructor inputs for an independently scoped probability worker.
     worker_request: ModelSimulationRequest<'a>,
     /// The expansions this system shares with the request's other claims.
     shared_expansions: Option<claim_expansions::SharedExpansions>,
+    /// A fully prepared native successor provider. It replaces only the
+    /// successor walk; this ModelSystem remains the owner of every other
+    /// subject, key, replay and retention operation.
+    native_successors: std::sync::OnceLock<std::sync::Arc<dyn NativeSuccessorKernel>>,
     /// One cumulative owner across every sampled and rebuilt trace of this request.
     output_admission: std::sync::Mutex<OutputAdmission>,
     worker_selections: Vec<filament_checked::model::domain_package::DomainPackageRef>,
@@ -2122,6 +2206,14 @@ fn record(code: Code, cause: &'static str, fields: &[(&'static str, String)]) ->
 }
 
 impl<'a> ModelSystem<'a> {
+    /// Start an expansion-local native candidate counter with the exact
+    /// reference bound and cancellation dispatch semantics.
+    #[must_use]
+    pub fn native_candidate_meter(&self) -> NativeCandidateMeter {
+        NativeCandidateMeter {
+            inner: walk::CandidateCount::scoped(self.limits.max_candidates, self),
+        }
+    }
     /// The actual admitted model used by this system's reference operations.
     /// Borrowing this owner preserves the connection to native state identity.
     pub fn reference_model(&self) -> &StateModel {
@@ -3551,6 +3643,7 @@ impl<'a> ModelSystem<'a> {
         let system = Self {
             identity: input.operation_identity_limits(),
             shared_expansions: None,
+            native_successors: std::sync::OnceLock::new(),
             output_admission: std::sync::Mutex::new(OutputAdmission::new(output_admission_limits(
                 &worker_request.limits.emit,
             ))),
@@ -3661,6 +3754,846 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
     ) -> Result<Option<std::sync::Arc<PackedLayout>>, ExpansionFailure> {
         self.packed_layout_for(true, ctx)
+    }
+
+    /// Export the immutable finite packed layout for native compilation.
+    /// Every identity slot remains fixed while runtime presence and variant
+    /// are represented by separate state bits.
+    #[implements("FR-1070-AC-1", "FR-1070-AC-5")]
+    pub fn native_state_layout<E>(
+        &self,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<NativeStateLayout>, NativeIrExportError<E>> {
+        let Some(layout) = self
+            .packed_layout(ctx)
+            .map_err(NativeIrExportError::Model)?
+        else {
+            return Ok(None);
+        };
+        let Some(mut native) = layout.native_ir_layout(meter, ctx)? else {
+            return Ok(None);
+        };
+        let mut field_indices = Vec::<(EffectiveId, String, u32)>::new();
+        for object in &mut native.objects {
+            let object_key = std::str::from_utf8(&object.identity.key)
+                .map_err(|_| NativeIrExportError::UnrepresentableLayout)?;
+            let Some(first_variant) = object.variants.first() else {
+                return Err(NativeIrExportError::UnrepresentableLayout);
+            };
+            let universe_reference = self
+                .model
+                .object_reference(
+                    &first_variant.declaration,
+                    object_key,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .map_err(|failure| NativeIrExportError::Admission(failure))?;
+            object.identity.universe = Some(universe_reference.universe().clone());
+            for variant in &mut object.variants {
+                let Some(effective) = self.model.type_identity(&variant.declaration) else {
+                    return Err(NativeIrExportError::Unsupported {
+                        kind: NativeIrUnsupported::ValueShape,
+                        locus: NativeSourceLocus {
+                            declaration: variant.declaration.clone(),
+                            node: NativeIrNodeIdentity::Declaration(variant.declaration.clone()),
+                            artifact_id: None,
+                            coordinates: None,
+                        },
+                    });
+                };
+                variant.effective = Some(effective.clone());
+                let Some(attributes) = self.types.attributes(effective) else {
+                    return Err(NativeIrExportError::Unsupported {
+                        kind: NativeIrUnsupported::ValueShape,
+                        locus: NativeSourceLocus {
+                            declaration: variant.declaration.clone(),
+                            node: NativeIrNodeIdentity::Declaration(variant.declaration.clone()),
+                            artifact_id: None,
+                            coordinates: None,
+                        },
+                    });
+                };
+                for field in &mut variant.fields {
+                    meter().map_err(NativeIrExportError::Meter)?;
+                    let Some(attribute) = attributes
+                        .iter()
+                        .find(|attribute| attribute.field().name() == field.name)
+                    else {
+                        return Err(NativeIrExportError::Unsupported {
+                            kind: NativeIrUnsupported::ValueShape,
+                            locus: NativeSourceLocus {
+                                declaration: field.declaration.clone(),
+                                node: NativeIrNodeIdentity::Declaration(field.declaration.clone()),
+                                artifact_id: None,
+                                coordinates: None,
+                            },
+                        });
+                    };
+                    let owner = attribute.owner();
+                    let existing = field_indices
+                        .iter()
+                        .find(|(candidate, name, _)| candidate == &owner && name == &field.name)
+                        .map(|(_, _, index)| *index);
+                    let index = if let Some(index) = existing {
+                        index
+                    } else {
+                        let index = u32::try_from(field_indices.len())
+                            .map_err(|_| NativeIrExportError::UnrepresentableLayout)?;
+                        field_indices.push((owner.clone(), field.name.clone(), index));
+                        index
+                    };
+                    field.owner = Some(owner);
+                    field.index = index;
+                }
+            }
+        }
+        let variant_declarations = native
+            .objects
+            .iter()
+            .flat_map(|object| object.variants.iter())
+            .map(|variant| variant.declaration.clone())
+            .collect::<BTreeSet<_>>();
+        for object in &mut native.objects {
+            for variant in &mut object.variants {
+                let Some(effective) = self.model.type_identity(&variant.declaration) else {
+                    return Err(NativeIrExportError::UnrepresentableLayout);
+                };
+                for target_key in &variant_declarations {
+                    meter().map_err(NativeIrExportError::Meter)?;
+                    let Some(target) = self.model.type_identity(target_key) else {
+                        return Err(NativeIrExportError::UnrepresentableLayout);
+                    };
+                    if self
+                        .types
+                        .conforms(&effective, &target, ctx.bounds(), ctx.builder())
+                        .map_err(|stop| {
+                            NativeIrExportError::Model(ExpansionFailure::from_stop(stop))
+                        })?
+                    {
+                        variant.conforms_to.push(target_key.clone());
+                    }
+                }
+            }
+        }
+        Ok(Some(native))
+    }
+
+    /// Export one selected state clause directly from its checked source body
+    /// or admitted package projection, preserving the first unsupported node's
+    /// checked identity and expression locus.
+    #[implements("FR-1070-AC-5")]
+    pub(crate) fn native_state_clause<E>(
+        &self,
+        entry: &StateClauseEntry,
+        layout: &NativeStateLayout,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<NativeClause, NativeIrExportError<E>> {
+        let declaration = self
+            .model
+            .type_key(entry.context.clone())
+            .cloned()
+            .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+        let observation = match entry.observation {
+            Observation::Current => NativeObservation::Current,
+            Observation::Pre => NativeObservation::Pre,
+            Observation::Post => NativeObservation::Post,
+        };
+        let source = self
+            .input
+            .evaluator
+            .native_state_clause_source(&entry.identity, &entry.name, ctx.bounds(), ctx.builder())
+            .map_err(|stop| NativeIrExportError::Model(ExpansionFailure::Stopped(stop)))?
+            .ok_or_else(|| NativeIrExportError::Unsupported {
+                kind: NativeIrUnsupported::Expression,
+                locus: NativeSourceLocus {
+                    declaration: declaration.clone(),
+                    node: NativeIrNodeIdentity::Declaration(declaration.clone()),
+                    artifact_id: None,
+                    coordinates: None,
+                },
+            })?;
+
+        let mut parameters = Vec::new();
+        match &source {
+            native_ir::NativeClauseSource::Checked(_) => {
+                let checked = self
+                    .input
+                    .evaluator
+                    .state_clause(&entry.name)
+                    .filter(|clause| clause.identity() == &entry.identity)
+                    .ok_or_else(|| NativeIrExportError::Unsupported {
+                        kind: NativeIrUnsupported::Expression,
+                        locus: NativeSourceLocus {
+                            declaration: declaration.clone(),
+                            node: NativeIrNodeIdentity::Declaration(declaration.clone()),
+                            artifact_id: None,
+                            coordinates: None,
+                        },
+                    })?;
+                for (slot, (name, value_type)) in checked.parameters().iter().enumerate() {
+                    meter().map_err(NativeIrExportError::Meter)?;
+                    let slot = u32::try_from(slot)
+                        .map_err(|_| NativeIrExportError::UnrepresentableLayout)?;
+                    let domain = native_domain_at(
+                        value_type,
+                        layout,
+                        ctx,
+                        NativeSourceLocus {
+                            declaration: declaration.clone(),
+                            node: NativeIrNodeIdentity::Declaration(declaration.clone()),
+                            artifact_id: None,
+                            coordinates: None,
+                        },
+                    )?;
+                    parameters.push(NativeParameter {
+                        name: Some(name.clone()),
+                        declaration: None,
+                        slot,
+                        domain,
+                    });
+                }
+            }
+            native_ir::NativeClauseSource::Package(clause) => {
+                let mut declared_types = BTreeMap::<String, filament_exact::ValueType>::new();
+                declared_types.insert(
+                    "self".to_owned(),
+                    filament_exact::ValueType::Reference(entry.context.clone()),
+                );
+                if let Some((declaring, operation)) = &entry.operation {
+                    if let Ok(filament_checked::model::operation::OperationLookup::Declared {
+                        operation: checked,
+                        ..
+                    }) = self.operations.resolve(
+                        self.types,
+                        declaring.clone(),
+                        operation,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    ) {
+                        for (name, value_type) in checked.parameters() {
+                            meter().map_err(NativeIrExportError::Meter)?;
+                            let copied = value_type
+                                .checked_copy(ctx.bounds(), ctx.builder())
+                                .map_err(|stop| {
+                                    NativeIrExportError::Model(ExpansionFailure::from_stop(stop))
+                                })?;
+                            declared_types.insert(name.clone(), copied);
+                        }
+                    }
+                }
+                for (name, slot) in clause.parameters() {
+                    meter().map_err(NativeIrExportError::Meter)?;
+                    let value_type = declared_types.get(name).ok_or_else(|| {
+                        NativeIrExportError::Unsupported {
+                            kind: NativeIrUnsupported::Operation,
+                            locus: NativeSourceLocus {
+                                declaration: declaration.clone(),
+                                node: NativeIrNodeIdentity::Declaration(declaration.clone()),
+                                artifact_id: None,
+                                coordinates: None,
+                            },
+                        }
+                    })?;
+                    let slot = u32::try_from(*slot)
+                        .map_err(|_| NativeIrExportError::UnrepresentableLayout)?;
+                    let domain = native_domain_at(
+                        value_type,
+                        layout,
+                        ctx,
+                        NativeSourceLocus {
+                            declaration: declaration.clone(),
+                            node: NativeIrNodeIdentity::Declaration(declaration.clone()),
+                            artifact_id: None,
+                            coordinates: None,
+                        },
+                    )?;
+                    parameters.push(NativeParameter {
+                        name: Some(name.clone()),
+                        declaration: None,
+                        slot,
+                        domain,
+                    });
+                }
+            }
+        }
+
+        let mut field_index = |field: &filament_semantic_value::declaration::FieldRef| {
+            layout
+                .objects
+                .iter()
+                .flat_map(|object| &object.variants)
+                .flat_map(|variant| &variant.fields)
+                .find(|candidate| {
+                    candidate.owner.as_ref() == Some(&field.owner) && candidate.name == field.name
+                })
+                .map(|candidate| candidate.index)
+        };
+        let mut reference_index = |object_type: &EffectiveId, key: &[u8]| {
+            layout
+                .references
+                .iter()
+                .position(|candidate| {
+                    candidate.reference.object_type() == object_type
+                        && candidate.reference.object().as_str().as_bytes() == key
+                })
+                .and_then(|index| u32::try_from(index).ok())
+        };
+        let mut reference_value_index = |reference: &ObjectReference| {
+            layout
+                .references
+                .iter()
+                .position(|candidate| candidate.reference == *reference)
+                .and_then(|index| u32::try_from(index).ok())
+        };
+        let value_domain = |value_type: &filament_exact::ValueType| {
+            native_ir::native_value_domain(value_type, layout, &mut |integer| {
+                native_integer_bound(integer, ctx)
+            })
+        };
+        let mut integer_ordinal = |value: &Integer, lower: &Integer, upper: &Integer| {
+            if value < lower || value > upper {
+                return Ok(None);
+            }
+            let offset = integer_arithmetic(IntegerArithmetic::Subtract(value, lower), ctx)
+                .map_err(|stop| NativeIrExportError::Model(ExpansionFailure::from_stop(stop)))?;
+            Ok(offset.to_u64())
+        };
+        match source {
+            native_ir::NativeClauseSource::Checked(body) => NativeClause::from_checked_body(
+                body,
+                entry.name.clone(),
+                entry.identity.clone(),
+                declaration,
+                parameters,
+                observation,
+                None,
+                None,
+                &mut field_index,
+                &mut reference_index,
+                &mut reference_value_index,
+                value_domain,
+                &mut integer_ordinal,
+                meter,
+            ),
+            native_ir::NativeClauseSource::Package(clause) => NativeClause::from_projection(
+                clause.projection(),
+                entry.name.clone(),
+                entry.identity.clone(),
+                declaration,
+                parameters,
+                observation,
+                None,
+                None,
+                &mut field_index,
+                &mut reference_index,
+                &mut reference_value_index,
+                value_domain,
+                &mut integer_ordinal,
+                meter,
+            ),
+        }
+    }
+
+    /// Export one checked operation, its ordered clauses, and its complete
+    /// finite-universe frame description for the native transition compiler.
+    #[implements("FR-1070-AC-5")]
+    fn native_operation<E>(
+        &self,
+        application: &Application<'a>,
+        layout: &NativeStateLayout,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<native_ir::NativeOperation, NativeIrExportError<E>> {
+        let locus = NativeSourceLocus {
+            declaration: application.key.clone(),
+            node: NativeIrNodeIdentity::Declaration(application.key.clone()),
+            artifact_id: None,
+            coordinates: None,
+        };
+        if application.declaration.result().is_some() {
+            return Err(NativeIrExportError::Unsupported {
+                kind: NativeIrUnsupported::OperationResult,
+                locus,
+            });
+        }
+        if (0..application.declaration.parameters().len()).any(|position| {
+            self.probabilistic
+                .support(application.declaring.clone(), &application.name, position)
+                .is_some()
+        }) {
+            return Err(NativeIrExportError::Unsupported {
+                kind: NativeIrUnsupported::ProbabilisticEffect,
+                locus,
+            });
+        }
+        let receiver_variant = self
+            .model
+            .type_key(application.declaring.clone())
+            .cloned()
+            .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+        let mut parameters = Vec::new();
+        for (slot, (name, value_type)) in application.declaration.parameters().iter().enumerate() {
+            meter().map_err(NativeIrExportError::Meter)?;
+            let slot =
+                u32::try_from(slot).map_err(|_| NativeIrExportError::UnrepresentableLayout)?;
+            let domain = native_domain_at(value_type, layout, ctx, locus.clone())?;
+            parameters.push(NativeParameter {
+                name: Some(name.clone()),
+                declaration: None,
+                slot,
+                domain,
+            });
+        }
+
+        let mut pre_entries = Vec::new();
+        let mut post_entries = Vec::new();
+        for entry in &self.input.state_clauses {
+            meter().map_err(NativeIrExportError::Meter)?;
+            if entry.operation.as_ref().is_some_and(|(declaring, name)| {
+                declaring == &application.declaring && name == &application.name
+            }) {
+                match entry.observation {
+                    Observation::Pre => pre_entries.push(entry),
+                    Observation::Post => post_entries.push(entry),
+                    Observation::Current => {
+                        return Err(NativeIrExportError::Unsupported {
+                            kind: NativeIrUnsupported::Operation,
+                            locus: NativeSourceLocus {
+                                declaration: application.key.clone(),
+                                node: NativeIrNodeIdentity::Declaration(application.key.clone()),
+                                artifact_id: None,
+                                coordinates: None,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        pre_entries.sort_by(|left, right| left.name.as_bytes().cmp(right.name.as_bytes()));
+        post_entries.sort_by(|left, right| left.name.as_bytes().cmp(right.name.as_bytes()));
+        let mut preconditions = Vec::new();
+        for entry in pre_entries {
+            meter().map_err(NativeIrExportError::Meter)?;
+            preconditions.push(self.native_state_clause(entry, layout, ctx, meter)?);
+        }
+        let mut postconditions = Vec::new();
+        for entry in post_entries {
+            meter().map_err(NativeIrExportError::Meter)?;
+            postconditions.push(self.native_state_clause(entry, layout, ctx, meter)?);
+        }
+
+        let frame = native_operation_frame(application, layout, meter)?;
+        let mut candidate_order = Vec::new();
+        for parameter in 0..parameters.len() {
+            let parameter =
+                u32::try_from(parameter).map_err(|_| NativeIrExportError::UnrepresentableLayout)?;
+            candidate_order.push(native_ir::NativeCandidateStep::Parameter(parameter));
+        }
+        for index in 0..preconditions.len() {
+            candidate_order.push(native_ir::NativeCandidateStep::Clause {
+                phase: native_ir::NativeClausePhase::Precondition,
+                index: u32::try_from(index)
+                    .map_err(|_| NativeIrExportError::UnrepresentableLayout)?,
+            });
+        }
+        for (index, action) in frame.iter().enumerate() {
+            if matches!(action, native_ir::NativeFrameAction::WriteField { .. }) {
+                continue;
+            }
+            candidate_order.push(native_ir::NativeCandidateStep::Frame(
+                u32::try_from(index).map_err(|_| NativeIrExportError::UnrepresentableLayout)?,
+            ));
+        }
+        let has_field_dimensions = frame.iter().any(|action| match action {
+            native_ir::NativeFrameAction::WriteField { .. } => true,
+            native_ir::NativeFrameAction::Create { variants, .. } => {
+                variants.iter().any(|variant| !variant.fields.is_empty())
+            }
+            _ => false,
+        });
+        if has_field_dimensions {
+            candidate_order.push(native_ir::NativeCandidateStep::FieldValues);
+        }
+        for index in 0..postconditions.len() {
+            candidate_order.push(native_ir::NativeCandidateStep::Clause {
+                phase: native_ir::NativeClausePhase::Postcondition,
+                index: u32::try_from(index)
+                    .map_err(|_| NativeIrExportError::UnrepresentableLayout)?,
+            });
+        }
+        let mut invariants = self
+            .input
+            .state_clauses
+            .iter()
+            .filter(|entry| entry.invariant)
+            .collect::<Vec<_>>();
+        invariants.sort_by(|left, right| left.name.as_bytes().cmp(right.name.as_bytes()));
+        for index in 0..invariants.len() {
+            candidate_order.push(native_ir::NativeCandidateStep::Clause {
+                phase: native_ir::NativeClausePhase::Invariant,
+                index: u32::try_from(index)
+                    .map_err(|_| NativeIrExportError::UnrepresentableLayout)?,
+            });
+        }
+        Ok(native_ir::NativeOperation {
+            declaration: application.key.clone(),
+            operation_text: application.text.clone(),
+            receiver_variant,
+            parameters,
+            preconditions,
+            postconditions,
+            frame,
+            candidate_order,
+            locus,
+        })
+    }
+
+    /// Export every model invariant and operation for one complete native
+    /// model profile. `None` means the identity/value layout is not finite.
+    #[implements("FR-1070-AC-1", "FR-1070-AC-2", "FR-1070-AC-5")]
+    pub fn native_model_ir<E>(
+        &self,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<native_ir::NativeModelIr>, NativeIrExportError<E>> {
+        for entry in &self.input.state_clauses {
+            meter().map_err(NativeIrExportError::Meter)?;
+            if !entry.invariant && entry.operation.is_none() {
+                let declaration = self
+                    .model
+                    .type_key(entry.context.clone())
+                    .cloned()
+                    .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+                return Err(NativeIrExportError::Unsupported {
+                    kind: NativeIrUnsupported::ConstraintClause,
+                    locus: NativeSourceLocus {
+                        declaration,
+                        node: NativeIrNodeIdentity::Clause(entry.identity.clone()),
+                        artifact_id: None,
+                        coordinates: None,
+                    },
+                });
+            }
+        }
+        let Some(layout) = self.native_state_layout(ctx, meter)? else {
+            return Ok(None);
+        };
+
+        let mut invariant_entries = self
+            .input
+            .state_clauses
+            .iter()
+            .filter(|entry| entry.invariant)
+            .collect::<Vec<_>>();
+        invariant_entries.sort_by(|left, right| left.name.as_bytes().cmp(right.name.as_bytes()));
+        let mut invariants = Vec::new();
+        for entry in invariant_entries {
+            meter().map_err(NativeIrExportError::Meter)?;
+            invariants.push(self.native_state_clause(entry, &layout, ctx, meter)?);
+        }
+
+        let mut operations = self.applications.values().flatten().collect::<Vec<_>>();
+        operations.sort_by(|left, right| {
+            (left.declaring.clone(), left.name.as_bytes())
+                .cmp(&(right.declaring.clone(), right.name.as_bytes()))
+        });
+        operations
+            .dedup_by(|next, kept| next.declaring == kept.declaring && next.name == kept.name);
+        let mut native_operations = Vec::new();
+        for application in operations {
+            meter().map_err(NativeIrExportError::Meter)?;
+            native_operations.push(self.native_operation(application, &layout, ctx, meter)?);
+        }
+
+        Ok(Some(native_ir::NativeModelIr {
+            layout,
+            initial: native_ir::NativeInitialStates::ReferenceGenerator,
+            operations: native_operations,
+            invariants,
+        }))
+    }
+
+    /// Build the exact FR-181 transition identity for an already enumerated
+    /// native operation binding, without invoking the transition walker.
+    pub fn native_transition_for_candidate(
+        &self,
+        operation: &native_ir::NativeOperation,
+        layout: &NativeStateLayout,
+        receiver: u32,
+        encoded_arguments: &[u64],
+        ctx: &EvalContext<'_>,
+    ) -> Result<(ModelTransition, Vec<Value>), ExpansionFailure> {
+        let application = self
+            .applications
+            .values()
+            .flatten()
+            .find(|application| application.key == operation.declaration)
+            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+        if encoded_arguments.len() != operation.parameters.len() {
+            return Err(ExpansionFailure::fault(BROKEN));
+        }
+        let receiver_object = layout
+            .objects
+            .get(usize::try_from(receiver).map_err(|_| ExpansionFailure::fault(BROKEN))?)
+            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+        let receiver_variant = receiver_object
+            .variants
+            .iter()
+            .find(|variant| variant.declaration == operation.receiver_variant)
+            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+        let receiver_reference = layout
+            .references
+            .iter()
+            .find(|reference| {
+                reference.reference.universe()
+                    == receiver_object
+                        .identity
+                        .universe
+                        .as_ref()
+                        .unwrap_or(reference.reference.universe())
+                    && reference.reference.object().as_str().as_bytes()
+                        == receiver_object.identity.key
+                    && receiver_variant.effective.as_ref()
+                        == Some(reference.reference.object_type())
+            })
+            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+        let receiver_text = encode::reference_enc(&receiver_reference.reference)
+            .canonical_text(frames::text_limits())
+            .map_err(|_| ExpansionFailure::fault(BROKEN))?;
+
+        let mut arguments = Vec::new();
+        arguments
+            .try_reserve_exact(operation.parameters.len())
+            .map_err(|_| {
+                ExpansionFailure::allocation(
+                    operation
+                        .parameters
+                        .len()
+                        .saturating_mul(std::mem::size_of::<Value>()),
+                )
+            })?;
+        for ((_, value_type), ordinal) in application
+            .declaration
+            .parameters()
+            .iter()
+            .zip(encoded_arguments)
+        {
+            arguments.push(native_value_from_ordinal(
+                value_type,
+                &operation.parameters[arguments.len()].domain,
+                *ordinal,
+                ctx,
+            )?);
+        }
+        let argument_texts = arguments
+            .iter()
+            .map(|value| frames::text_of(value, self.typing()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let transition = ModelTransition::new(
+            application.text.clone(),
+            Some(receiver_text),
+            argument_texts,
+            frames::text_limits(),
+        )
+        .map_err(|_| ExpansionFailure::fault(BROKEN))?;
+        Ok((transition, arguments))
+    }
+
+    /// Install the one completely prepared successor provider for this EN-1
+    /// run. A second install is an internal route error; after installation,
+    /// provider failures are returned directly and never fall back to the
+    /// reference interpreter.
+    #[implements("FR-1070-AC-9")]
+    pub fn install_native_successors(
+        &self,
+        kernel: std::sync::Arc<dyn NativeSuccessorKernel>,
+    ) -> Result<(), std::sync::Arc<dyn NativeSuccessorKernel>> {
+        self.native_successors.set(kernel)
+    }
+
+    /// Materialize one fully evaluated native candidate. This path only
+    /// decodes the generated packed state and reconstructs FR-120 result data;
+    /// it never calls the reference transition interpreter.
+    #[implements("FR-1070-AC-8", "FR-226-AC-9", "FR-226-AC-13")]
+    pub fn native_materialize_candidate(
+        &self,
+        predecessor: &ModelSimState,
+        layout: &NativeStateLayout,
+        result: native_ir::NativeCandidateResult,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(ModelTransition, ModelSimState), ExpansionFailure> {
+        let packed_layout = self
+            .packed_layout(ctx)?
+            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+        let packed = PackedModelState::from_native_bytes(result.post_state);
+        let candidate = packed_layout
+            .unpack(&packed, ctx.bounds(), ctx.builder())?
+            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+
+        let identity =
+            |ordinal: u32| -> Result<&native_ir::NativeObjectIdentity, ExpansionFailure> {
+                layout
+                    .objects
+                    .get(usize::try_from(ordinal).map_err(|_| ExpansionFailure::fault(BROKEN))?)
+                    .map(|object| &object.identity)
+                    .ok_or_else(|| ExpansionFailure::fault(BROKEN))
+            };
+        let decode_key = |ordinal: u32| -> Result<
+            (filament_checked::key::DeclarationKey, String),
+            ExpansionFailure,
+        > {
+            let object = identity(ordinal)?;
+            let key = String::from_utf8(object.key.clone())
+                .map_err(|_| ExpansionFailure::fault(BROKEN))?;
+            Ok((object.population.clone(), key))
+        };
+        let created = result
+            .created
+            .iter()
+            .map(|ordinal| decode_key(*ordinal))
+            .collect::<Result<Vec<_>, _>>()?;
+        let deleted = result
+            .deleted
+            .iter()
+            .map(|ordinal| decode_key(*ordinal))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut effect = self.native_effect_for_candidate(
+            predecessor.state(),
+            &candidate,
+            &created,
+            &deleted,
+            ctx,
+        )?;
+        effect.result = result
+            .result
+            .as_ref()
+            .map(|value| frames::text_of(value, self.typing()))
+            .transpose()?;
+
+        let reached = if !result.writes.is_empty() {
+            if let Some((indices, _)) = predecessor.origin_custody() {
+                let mut writes = Vec::new();
+                writes.try_reserve_exact(result.writes.len()).map_err(|_| {
+                    ExpansionFailure::allocation(result.writes.len().saturating_mul(
+                        std::mem::size_of::<(
+                            filament_checked::key::DeclarationKey,
+                            String,
+                            fsl_semantics::model::state::StateField,
+                        )>(),
+                    ))
+                })?;
+                for write in &result.writes {
+                    let identity = identity(write.object)?;
+                    let key = String::from_utf8(identity.key.clone())
+                        .map_err(|_| ExpansionFailure::fault(BROKEN))?;
+                    let object = candidate
+                        .populations
+                        .get(&identity.population)
+                        .and_then(|objects| objects.get(key.as_str()))
+                        .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+                    let variant = layout.objects[write.object as usize]
+                        .variants
+                        .iter()
+                        .find(|variant| variant.declaration == object.type_identity)
+                        .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+                    let declaration = variant
+                        .fields
+                        .iter()
+                        .find(|field| field.index == write.field)
+                        .map(|field| &field.declaration)
+                        .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+                    let field = self
+                        .fields
+                        .get(&object.type_identity)
+                        .and_then(|fields| fields.iter().find(|field| &field.key == declaration))
+                        .cloned()
+                        .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+                    writes.push((identity.population.clone(), key, field));
+                }
+                let empty_origins =
+                    fsl_semantics::model::object_environment::ReferenceOrigins::default();
+                let rows = self
+                    .model
+                    .field_origin_rows_with_budget(
+                        indices,
+                        writes.iter().map(|(population, key, field)| {
+                            (population, key.as_str(), field, &empty_origins)
+                        }),
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(frames::preparation_stop)?;
+                let delta = indices
+                    .with_delta_with_budget(rows, ctx.bounds(), ctx.builder())
+                    .map_err(frames::preparation_stop)?;
+                predecessor.reached_with_origins(
+                    candidate,
+                    handler_anchor(&result.operation_text),
+                    effect,
+                    delta,
+                )
+            } else {
+                predecessor.reached(candidate, handler_anchor(&result.operation_text), effect)
+            }
+        } else {
+            predecessor.reached(candidate, handler_anchor(&result.operation_text), effect)
+        };
+        Ok((result.transition, reached))
+    }
+
+    /// Convert the native kernel's already evaluated invariant outcomes into
+    /// FR-120 findings in the kernel's checked clause/reference order.
+    #[implements("FR-1070-AC-8", "FR-120-AC-5")]
+    pub fn native_materialize_invariant_findings(
+        &self,
+        predecessor: &ModelSimState,
+        layout: &NativeStateLayout,
+        clauses: &[NativeClause],
+        outcomes: &[native_ir::NativeInvariantOutcome],
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<ModelFinding>, ExpansionFailure> {
+        let mut findings = Vec::new();
+        for outcome in outcomes {
+            if !outcome.violated {
+                continue;
+            }
+            let clause = clauses
+                .get(
+                    usize::try_from(outcome.invariant)
+                        .map_err(|_| ExpansionFailure::fault(BROKEN))?,
+                )
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            let object = outcome
+                .object
+                .and_then(|ordinal| layout.objects.get(ordinal as usize))
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            let key = std::str::from_utf8(&object.identity.key)
+                .map_err(|_| ExpansionFailure::fault(BROKEN))?;
+            let state_object = predecessor
+                .state()
+                .populations
+                .get(&object.identity.population)
+                .and_then(|population| population.get(key))
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            let self_object = self
+                .model
+                .object_reference(
+                    &state_object.type_identity,
+                    key,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .map_err(native_admission_stop)?;
+            findings.push(ModelFinding::InvariantViolated {
+                clause: clause.name.clone(),
+                self_object,
+                anchor: predecessor.required_anchor()?.clone(),
+            });
+        }
+        Ok(findings)
     }
 
     fn packed_layout_for(
@@ -6357,6 +7290,316 @@ impl<'a> ModelSystem<'a> {
     }
 }
 
+/// Copy a checked operation effect into finite object/field actions. Dynamic
+/// receiver and parameter references remain selectors in the IR; fixed type
+/// effects are constrained by the same checked type declaration keys.
+#[implements("FR-1070-AC-5")]
+fn native_admission_stop(failure: AdmissionFailure) -> ExpansionFailure {
+    match failure {
+        AdmissionFailure::Stopped(stop) => ExpansionFailure::from_stop(stop),
+        AdmissionFailure::Recorded(record) => ExpansionFailure::Stopped(record),
+        _ => ExpansionFailure::fault(BROKEN),
+    }
+}
+
+fn native_integer_bound<E>(
+    value: &Integer,
+    ctx: &EvalContext<'_>,
+) -> Result<(String, Arc<Integer>), NativeIrExportError<E>> {
+    let text = value
+        .to_decimal_text(ctx.bounds(), ctx.builder())
+        .map_err(|stop| NativeIrExportError::Model(ExpansionFailure::from_stop(stop)))?;
+    let copy = value
+        .checked_copy(ctx.bounds(), ctx.builder())
+        .map_err(|stop| NativeIrExportError::Model(ExpansionFailure::from_stop(stop)))?;
+    Ok((text.as_str().to_owned(), Arc::new(copy)))
+}
+
+fn native_domain_at<E>(
+    value_type: &ValueType,
+    layout: &NativeStateLayout,
+    ctx: &EvalContext<'_>,
+    locus: NativeSourceLocus,
+) -> Result<NativeValueDomain, NativeIrExportError<E>> {
+    match native_ir::native_value_domain(value_type, layout, &mut |integer| {
+        native_integer_bound(integer, ctx)
+    }) {
+        Ok(domain) => Ok(domain),
+        Err(native_ir::NativeDomainFailure::Unsupported(kind)) => {
+            Err(NativeIrExportError::Unsupported { kind, locus })
+        }
+        Err(native_ir::NativeDomainFailure::Export(error)) => Err(error),
+    }
+}
+
+fn native_operation_frame<E>(
+    application: &Application<'_>,
+    layout: &NativeStateLayout,
+    meter: &mut impl FnMut() -> Result<(), E>,
+) -> Result<Vec<native_ir::NativeFrameAction>, NativeIrExportError<E>> {
+    use native_ir::{NativeFrameAction as Action, NativeFrameObject as Object};
+
+    let effect = application.declaration.effect();
+    let mut frame = Vec::new();
+    let mut next_candidate_slot = u32::try_from(application.declaration.parameters().len())
+        .map_err(|_| NativeIrExportError::UnrepresentableLayout)?;
+
+    // Reference frame enumeration visits deletions before creation and field
+    // dimensions. Keep one binary choice for every fixed identity that can
+    // match a type-wide delete; membership is still evaluated by the kernel.
+    let mut delete_arguments = Vec::new();
+    for name in &effect.deletes_arguments {
+        meter().map_err(NativeIrExportError::Meter)?;
+        let Some(index) = application
+            .declaration
+            .parameters()
+            .iter()
+            .position(|(parameter, _)| parameter == name)
+        else {
+            return Err(NativeIrExportError::Unsupported {
+                kind: NativeIrUnsupported::Frame,
+                locus: NativeSourceLocus {
+                    declaration: application.key.clone(),
+                    node: NativeIrNodeIdentity::Declaration(application.key.clone()),
+                    artifact_id: None,
+                    coordinates: None,
+                },
+            });
+        };
+        delete_arguments
+            .push(u32::try_from(index).map_err(|_| NativeIrExportError::UnrepresentableLayout)?);
+    }
+    for (object_index, object) in layout.objects.iter().enumerate() {
+        meter().map_err(NativeIrExportError::Meter)?;
+        let by_type = object.variants.iter().any(|variant| {
+            effect
+                .deletes
+                .iter()
+                .any(|target| variant.conforms_to.contains(target))
+        });
+        if !by_type && !effect.deletes_receiver && delete_arguments.is_empty() {
+            continue;
+        }
+        frame.push(Action::DeleteMatchingType {
+            object: Object::Fixed(
+                u32::try_from(object_index)
+                    .map_err(|_| NativeIrExportError::UnrepresentableLayout)?,
+            ),
+            types: effect.deletes.clone(),
+            receiver: effect.deletes_receiver,
+            arguments: delete_arguments.clone(),
+            selection_slot: next_candidate_slot,
+        });
+        next_candidate_slot = next_candidate_slot
+            .checked_add(1)
+            .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+    }
+
+    // A create choice belongs to one identity slot. Zero leaves it absent;
+    // each positive digit selects one checked concrete variant. Its field
+    // value dimensions remain attached to that variant and are enumerated
+    // only when the corresponding create digit is selected.
+    if !effect.creates.is_empty() {
+        for (object_index, object) in layout.objects.iter().enumerate() {
+            meter().map_err(NativeIrExportError::Meter)?;
+            let mut variants = Vec::new();
+            for variant in &object.variants {
+                meter().map_err(NativeIrExportError::Meter)?;
+                if !effect
+                    .creates
+                    .iter()
+                    .any(|target| variant.conforms_to.contains(target))
+                {
+                    continue;
+                }
+                let mut fields = Vec::new();
+                for field in &variant.fields {
+                    meter().map_err(NativeIrExportError::Meter)?;
+                    fields.push(native_ir::NativeCreateField {
+                        field: field.index,
+                        value_slot: next_candidate_slot,
+                        domain: field.domain.clone(),
+                        optional: field.optional,
+                    });
+                    next_candidate_slot = next_candidate_slot
+                        .checked_add(1)
+                        .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+                }
+                variants.push(native_ir::NativeCreateVariant {
+                    declaration: variant.declaration.clone(),
+                    fields,
+                });
+            }
+            if !variants.is_empty() {
+                frame.push(Action::Create {
+                    population: object.identity.population.clone(),
+                    object: u32::try_from(object_index)
+                        .map_err(|_| NativeIrExportError::UnrepresentableLayout)?,
+                    choice_slot: next_candidate_slot,
+                    variants,
+                });
+                next_candidate_slot = next_candidate_slot
+                    .checked_add(1)
+                    .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+            }
+        }
+    }
+
+    // Existing-object writes follow membership choices. Every action keeps a
+    // distinct value dimension so equal writes and frame order are retained.
+    for (object_index, object) in layout.objects.iter().enumerate() {
+        meter().map_err(NativeIrExportError::Meter)?;
+        let mut fields = BTreeSet::new();
+        for variant in &object.variants {
+            for field in &variant.fields {
+                if effect.modifies.contains(&field.declaration) {
+                    fields.insert(field.index);
+                }
+            }
+        }
+        for field in fields {
+            meter().map_err(NativeIrExportError::Meter)?;
+            frame.push(Action::WriteField {
+                object: Object::Fixed(
+                    u32::try_from(object_index)
+                        .map_err(|_| NativeIrExportError::UnrepresentableLayout)?,
+                ),
+                field,
+                value_slot: next_candidate_slot,
+            });
+            next_candidate_slot = next_candidate_slot
+                .checked_add(1)
+                .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+        }
+    }
+
+    let mut receiver_fields = BTreeSet::new();
+    for declaration in &effect.receiver_modifies {
+        meter().map_err(NativeIrExportError::Meter)?;
+        for object in &layout.objects {
+            for variant in &object.variants {
+                for field in &variant.fields {
+                    if &field.declaration == declaration {
+                        receiver_fields.insert(field.index);
+                    }
+                }
+            }
+        }
+    }
+    for field in receiver_fields {
+        meter().map_err(NativeIrExportError::Meter)?;
+        frame.push(Action::WriteField {
+            object: Object::Receiver(0),
+            field,
+            value_slot: next_candidate_slot,
+        });
+        next_candidate_slot = next_candidate_slot
+            .checked_add(1)
+            .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+    }
+
+    Ok(frame)
+}
+
+fn native_value_from_ordinal(
+    value_type: &ValueType,
+    domain: &NativeValueDomain,
+    ordinal: u64,
+    _ctx: &EvalContext<'_>,
+) -> Result<Value, ExpansionFailure> {
+    use native_ir::NativeValueDomain as Domain;
+    let value = match (value_type, domain) {
+        (ValueType::Boolean, Domain::Boolean) if ordinal <= 1 => Value::Boolean(ordinal != 0),
+        (ValueType::Float(float_type), Domain::Binary64)
+            if float_type.width() == filament_exact::IeeeWidth::Binary64 =>
+        {
+            Value::Float(filament_exact::IeeeValue::binary64(ordinal))
+        }
+        (
+            ValueType::Int(_),
+            Domain::Integer {
+                lower_value,
+                upper_value,
+                ..
+            },
+        ) => {
+            let value = integer_arithmetic(
+                IntegerArithmetic::Add(lower_value, &Integer::from(ordinal)),
+                _ctx,
+            )
+            .map_err(ExpansionFailure::from_stop)?;
+            if &value > upper_value.as_ref() {
+                return Err(ExpansionFailure::fault(BROKEN));
+            }
+            Value::Integer(value)
+        }
+        (ValueType::Enum(shape), Domain::Enumeration { variants, .. }) => {
+            let index = usize::try_from(ordinal).map_err(|_| ExpansionFailure::fault(BROKEN))?;
+            let variant = variants
+                .get(index)
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            if shape.variants().nth(index) != Some(variant) {
+                return Err(ExpansionFailure::fault(BROKEN));
+            }
+            Value::Enum(
+                filament_exact::EnumMember::construct(
+                    variant.clone(),
+                    u32::try_from(index).map_err(|_| ExpansionFailure::fault(BROKEN))?,
+                    _ctx.bounds(),
+                    _ctx.builder(),
+                )
+                .map_err(ExpansionFailure::from_stop)?,
+            )
+        }
+        (ValueType::Reference(effective), Domain::Reference { identities, .. }) => {
+            let index = usize::try_from(ordinal).map_err(|_| ExpansionFailure::fault(BROKEN))?;
+            let reference = identities
+                .get(index)
+                .filter(|reference| reference.reference.object_type() == effective)
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            Value::Reference(reference.reference.clone())
+        }
+        (ValueType::Option(inner_type), Domain::Optional { .. }) if ordinal == 0 => {
+            let payload_type = inner_type
+                .payload()
+                .checked_copy(_ctx.bounds(), _ctx.builder())
+                .map_err(ExpansionFailure::from_stop)?;
+            match filament_exact::OptionValue::construct_admitted(
+                payload_type,
+                None,
+                _ctx.bounds(),
+                _ctx.builder(),
+            ) {
+                filament_exact::Outcome::Completed(value) => value,
+                filament_exact::Outcome::Stopped(stop) => {
+                    return Err(ExpansionFailure::from_stop(stop))
+                }
+            }
+        }
+        (ValueType::Option(inner_type), Domain::Optional { inner, .. }) => {
+            let payload =
+                native_value_from_ordinal(inner_type.payload(), inner, ordinal - 1, _ctx)?;
+            let payload_type = inner_type
+                .payload()
+                .checked_copy(_ctx.bounds(), _ctx.builder())
+                .map_err(ExpansionFailure::from_stop)?;
+            match filament_exact::OptionValue::construct_admitted(
+                payload_type,
+                Some(payload),
+                _ctx.bounds(),
+                _ctx.builder(),
+            ) {
+                filament_exact::Outcome::Completed(value) => value,
+                filament_exact::Outcome::Stopped(stop) => {
+                    return Err(ExpansionFailure::from_stop(stop))
+                }
+            }
+        }
+        _ => return Err(ExpansionFailure::fault(BROKEN)),
+    };
+    Ok(value)
+}
+
 /// A model key or domain expansion failure before any state is explored. A
 /// kernel stop stays the stop and a key with no encoding keeps its refusal;
 /// an explorer stop keeps its allocation, as native domain construction
@@ -6682,7 +7925,10 @@ impl TransitionSystem for ModelSystem<'_> {
         state: &Self::State,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure> {
-        walk::expand_state(self, state, None, ctx)
+        match self.native_successors.get() {
+            Some(kernel) => kernel.successors(self, state, ctx),
+            None => walk::expand_state(self, state, None, ctx),
+        }
     }
 
     /// FR-162: symmetry, partial-order reduction and state constraints.

@@ -427,6 +427,7 @@ impl World {
         let subject = self.model_subject();
         check_model(
             ModelCheckRequest {
+                native_prepare_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,

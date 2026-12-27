@@ -216,6 +216,7 @@ impl Case {
         fsl_analyze::analyze::ModelItem {
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             request: ModelCheckRequest {
+                native_prepare_limits: Default::default(),
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
@@ -334,6 +335,7 @@ fn case_in_mode(body: &str, values: &[i64], mode: CheckMode) -> Case {
         .collect();
     let outcome = check_model(
         ModelCheckRequest {
+            native_prepare_limits: Default::default(),
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,

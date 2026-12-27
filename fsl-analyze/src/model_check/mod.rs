@@ -21,6 +21,7 @@ pub use fsl_engine_explicit::model_check::{
     ProductTransition, PropertyComponent, ProtocolBindingData, ProtocolCheckRequest,
     RefinementCheckRequest, RequestRefusal, RetainError, RetainedEdge, RetainedGraph,
     RetainedState, RetainedTransitionSystem, SingleExistentialRequest, SingleExistentialRun,
+    NativePreparationLimits,
     StateGraphItem, StateGraphNodeIndex, StateGraphRequest, StateGraphRun, StateRebuildError,
     SubjectContext, SubjectIdentity, TableForm,
 };

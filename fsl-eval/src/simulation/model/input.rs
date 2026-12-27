@@ -86,6 +86,7 @@ use filament_checked::CheckedBody;
 use filament_checked::CheckedNode;
 // Remaining evaluator families are migrated in their own batches; their FSL
 // source adapters stay checker-owned until those projections are wired.
+use super::native_ir::NativeClauseSource;
 use filament_checked::model::scope::{CheckedEnumBinding, CheckedVariantType};
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::model::state_graph::PredicateRole;
@@ -338,6 +339,9 @@ pub struct ModelCheckInput<'a> {
     /// The run's `storage.cache_bytes` owner, shared by every clone of this
     /// input and every model system built from one.
     cache: filament_exact::StorageBudget,
+    /// The safe native-model compiler injected by the caller's composition
+    /// root, when this run is linked with one.
+    native_kernel_compiler: Option<std::sync::Arc<dyn super::NativeKernelCompiler>>,
     /// The request's live-evaluation ceiling for model-check state clauses.
     pub(crate) session_limits: filament_eval::SessionLimits,
     /// The expansions the claims of one request keep for each other, shared by
@@ -391,6 +395,24 @@ pub type ReferenceBudget = (
 );
 
 impl<'a> ModelCheckInput<'a> {
+    /// Inject the safe compiler used by automatic EN-1 native routing.
+    #[must_use]
+    pub fn with_native_kernel_compiler(
+        mut self,
+        compiler: std::sync::Arc<dyn super::NativeKernelCompiler>,
+    ) -> Self {
+        self.native_kernel_compiler = Some(compiler);
+        self
+    }
+
+    /// The injected compiler, if this request's composition root supplied one.
+    #[must_use]
+    pub fn native_kernel_compiler(
+        &self,
+    ) -> Option<&std::sync::Arc<dyn super::NativeKernelCompiler>> {
+        self.native_kernel_compiler.as_ref()
+    }
+
     /// Use the caller's live-occurrence ceiling for state-clause evaluation.
     #[must_use]
     pub fn with_session_limits(mut self, limits: filament_eval::SessionLimits) -> Self {
@@ -553,6 +575,7 @@ impl<'a> ModelCheckInput<'a> {
             reference_budget: None,
             package_owner: None,
             cache: fsl_foundation::cache::default_cache_owner(),
+            native_kernel_compiler: None,
             session_limits: filament_eval::SessionLimits::default(),
             claim_expansions: None,
             #[cfg(feature = "engine-probe")]
@@ -1613,6 +1636,17 @@ pub struct PackageModelInput<'p> {
 }
 
 impl<'p> PackageModelInput<'p> {
+    /// Visit the retained package's checked semantic nodes without building a
+    /// reader projection. Native route classification uses this borrowed
+    /// traversal before any preparation budget or compiled table is started.
+    #[implements("FR-1070-AC-2", "FR-1070-AC-5")]
+    pub fn visit_checked_nodes<B>(
+        &self,
+        visitor: impl FnMut(&filament_contract_model::CheckedSemanticNodeV2) -> std::ops::ControlFlow<B>,
+    ) -> std::ops::ControlFlow<B> {
+        self.package.visit_checked_nodes(visitor)
+    }
+
     /// Prepare an original declaration key through the retained canonical graph.
     ///
     /// # Errors
@@ -3010,6 +3044,7 @@ impl<'p> PackageModelInput<'p> {
             reference_budget: self.reference_budget.clone(),
             package_owner: Some(self),
             cache: fsl_foundation::cache::default_cache_owner(),
+            native_kernel_compiler: None,
             session_limits: filament_eval::SessionLimits::default(),
             claim_expansions: self.claim_expansions.clone(),
             #[cfg(feature = "engine-probe")]
@@ -3810,6 +3845,18 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
 
     /// The checked state clause `name`, for a reading of its body.
     fn state_clause(&self, name: &str) -> Option<&CheckedStateClause>;
+
+    /// The immutable evaluator body for native-profile compilation. The
+    /// source route lends its checked body; the package route returns its
+    /// already admitted reader projection. No source text is reconstructed.
+    #[implements("FR-1070-AC-5")]
+    fn native_state_clause_source<'s>(
+        &'s self,
+        identity: &NodeKey,
+        name: &str,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<NativeClauseSource<'s>>, StopRecord>;
 
     /// Where the body of the state clause `name` is, on either route.
     fn state_clause_location(
@@ -4860,6 +4907,21 @@ impl ModelEvaluator for CheckedPackage {
 
     fn state_clause(&self, name: &str) -> Option<&CheckedStateClause> {
         self.checked().state_clause(name)
+    }
+
+    #[implements("FR-1070-AC-5")]
+    fn native_state_clause_source<'s>(
+        &'s self,
+        identity: &NodeKey,
+        name: &str,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<Option<NativeClauseSource<'s>>, StopRecord> {
+        Ok(self
+            .checked()
+            .state_clause(name)
+            .filter(|clause| clause.identity() == identity)
+            .map(|clause| NativeClauseSource::Checked(clause.body())))
     }
 
     fn state_clause_location(
@@ -5923,6 +5985,35 @@ impl ModelEvaluator for BarePackage<'_> {
 
     fn state_clause(&self, _name: &str) -> Option<&CheckedStateClause> {
         None
+    }
+
+    #[implements("FR-1070-AC-5")]
+    fn native_state_clause_source<'s>(
+        &'s self,
+        identity: &NodeKey,
+        name: &str,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<NativeClauseSource<'s>>, StopRecord> {
+        let Some(declarations) = selected(self.state_clause_declarations(bounds, storage))? else {
+            return Ok(None);
+        };
+        let Some(declaration) = declarations
+            .into_iter()
+            .find(|declaration| declaration.name == name && declaration.identity == *identity)
+        else {
+            return Ok(None);
+        };
+        let Some(clause) = selected(self.project_state_clause(
+            &declaration.identity,
+            &declaration.name,
+            bounds,
+            storage,
+        ))?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(NativeClauseSource::Package(clause)))
     }
 
     fn state_clause_location(

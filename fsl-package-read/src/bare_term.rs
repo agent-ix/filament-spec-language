@@ -16,8 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_contract_model::{
     CheckedFairnessGranularity, CheckedFairnessKind, CheckedFairnessTarget, CheckedNodeId,
     CheckedNodeKind, CheckedOperationMember, CheckedSemanticNodeV2, CheckedTerm,
-    CheckedTraversalBudget, NativeJoinLocus, ProtocolForm, SelectedExactIdentity,
-    StateForm, TemporalForm,
+    CheckedTraversalBudget, NativeJoinLocus, ProtocolForm, SelectedExactIdentity, StateForm,
+    TemporalForm,
 };
 use filament_exact::{Bounds, EffectiveId, NodeKey, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
@@ -1133,14 +1133,13 @@ impl<'p> BarePackage<'p> {
             .map_err(crate::row_ledger::stopped("temporal_use_root"))?;
         let budget = &mut ledger;
         let locus = native_row::start(budget, "temporal_use_root")?;
-        let declaration =
-            match self.temporal_clause_node(claim.node(), bounds, storage) {
-                Ok(declaration) => declaration,
-                Err(BareClauseRefusal::Stopped(stop)) => {
-                    return Err(crate::row_ledger::stopped("temporal_use_root")(stop).into());
-                }
-                Err(_) => return Err(OccurrenceSourceRefusal::UnknownNode.into()),
-            };
+        let declaration = match self.temporal_clause_node(claim.node(), bounds, storage) {
+            Ok(declaration) => declaration,
+            Err(BareClauseRefusal::Stopped(stop)) => {
+                return Err(crate::row_ledger::stopped("temporal_use_root")(stop).into());
+            }
+            Err(_) => return Err(OccurrenceSourceRefusal::UnknownNode.into()),
+        };
         let mut authentic = false;
         for row in self.package().temporal_clause_names().into_iter().flatten() {
             native_row::poll(budget, locus)?;
@@ -1717,12 +1716,11 @@ impl BarePackage<'_> {
         };
         let source_objects = match &prepared {
             Some(prepared) => std::borrow::Cow::Borrowed(prepared.source_objects),
-            None => std::borrow::Cow::Owned(
-                self.source_object_effective_ids(bounds, storage)
-                    .map_err(source_model_fault(
-                        "source-object-rows-have-declaring-unit-identities",
-                    ))?,
-            ),
+            None => {
+                std::borrow::Cow::Owned(self.source_object_effective_ids(bounds, storage).map_err(
+                    source_model_fault("source-object-rows-have-declaring-unit-identities"),
+                )?)
+            }
         };
         let graph = match &prepared {
             Some(prepared) => std::borrow::Cow::Borrowed(prepared.graph),
@@ -1916,9 +1914,7 @@ impl BarePackage<'_> {
         Ok(declarations)
     }
 
-    pub(super) fn reject_ambiguous_state_clause_names(
-        &self,
-    ) -> Result<(), BareSelectionFailure> {
+    pub(super) fn reject_ambiguous_state_clause_names(&self) -> Result<(), BareSelectionFailure> {
         use filament_contract_model::{CheckedNodeKind, StateForm};
 
         let package = self.package();
@@ -2016,6 +2012,27 @@ pub(crate) struct StateClauseSite<'a> {
 }
 
 impl<'p> BarePackage<'p> {
+    /// Visit the immutable checked package graph in stored order without
+    /// projecting terms or retaining any derived reader state. This is the
+    /// route-classification seam for providers that must decide admission
+    /// before allocating a compiled representation.
+    ///
+    /// The visitor receives each original checked node with its exact node
+    /// identity, declarations, occurrences and body. It may stop early. The
+    /// package graph is borrowed read-only for the full visit.
+    #[implements("FR-1070-AC-2", "FR-1070-AC-5")]
+    pub fn visit_checked_nodes<B>(
+        &self,
+        mut visitor: impl FnMut(&CheckedSemanticNodeV2) -> std::ops::ControlFlow<B>,
+    ) -> std::ops::ControlFlow<B> {
+        for node in &self.package().resolved_graph().nodes {
+            if let std::ops::ControlFlow::Break(value) = visitor(node) {
+                return std::ops::ControlFlow::Break(value);
+            }
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+
     /// Project a state clause using this package's original world and the
     /// caller's diagnostic admission for every native preparation step.
     #[implements("FR-226-AC-13")]
@@ -2424,7 +2441,9 @@ impl<'p> BarePackage<'p> {
                             bounds,
                             storage,
                         )
-                        .map_err(BareSelectionFailure::stopped("bare-state-clause-occurrences"))?;
+                        .map_err(BareSelectionFailure::stopped(
+                            "bare-state-clause-occurrences",
+                        ))?;
                 }
                 if projection
                     .has_unrepresented_types(types, bounds, storage)
@@ -2694,9 +2713,9 @@ impl<'p> BarePackage<'p> {
                     },
                 };
                 let copied = {
-                    let cursor = self
-                        .package()
-                        .use_locations_bounded(&interval_root, bounds, storage);
+                    let cursor =
+                        self.package()
+                            .use_locations_bounded(&interval_root, bounds, storage);
                     match cursor {
                         Err(filament_contract_model::CheckedUseLocationReadError::MissingRoot)
                             if entry.interval.is_none() =>
@@ -2969,8 +2988,8 @@ impl<'p> BarePackage<'p> {
         let malformed =
             || BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(clause.clone()));
         let node = self.temporal_clause_semantic_node(clause, bounds, storage)?;
-        let view = temporal_subject(package, &node.node_id, bounds, storage)?
-            .map_err(|_| malformed())?;
+        let view =
+            temporal_subject(package, &node.node_id, bounds, storage)?.map_err(|_| malformed())?;
         // W58: structurally equal clauses share one node; each declaration is
         // its own `claim` occurrence with its own name row.
         let row = view

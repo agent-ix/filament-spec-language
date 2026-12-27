@@ -20,6 +20,7 @@
 //! bypasses it.
 
 use std::ffi::c_void;
+use std::sync::Mutex;
 
 use cranelift_codegen::ir::{types, AbiParam};
 use cranelift_codegen::settings::{self, Configurable};
@@ -407,6 +408,116 @@ impl Machine {
     }
 }
 
+/// One finalized packed-kernel module. The only raw function-address casts
+/// and calls for the native model provider live in this module, preserving
+/// ADR-035's single unsafe boundary.
+pub(crate) struct PackedModule {
+    module: Mutex<Option<JITModule>>,
+    functions: Vec<FuncId>,
+    state_bytes: usize,
+    local_slots: Vec<usize>,
+}
+
+impl PackedModule {
+    /// Keep finalized executable memory and its function IDs together.
+    pub(crate) fn new(
+        module: JITModule,
+        functions: Vec<FuncId>,
+        state_bytes: usize,
+        local_slots: Vec<usize>,
+    ) -> Self {
+        Self {
+            module: Mutex::new(Some(module)),
+            functions,
+            state_bytes,
+            local_slots,
+        }
+    }
+
+    pub(crate) fn contains(&self, index: usize) -> bool {
+        index < self.functions.len()
+    }
+
+    /// Invoke a finalized packed clause entry while its executable module is
+    /// locked and therefore alive for the full call.
+    pub(crate) fn call_clause(
+        &self,
+        index: usize,
+        pre: &[u8],
+        post: &[u8],
+        locals: &[u64],
+        receiver: u64,
+    ) -> Option<u64> {
+        if pre.len() < self.state_bytes
+            || post.len() < self.state_bytes
+            || locals.len() < *self.local_slots.get(index)?
+        {
+            return None;
+        }
+        let guard = self.module.lock().ok()?;
+        let module = guard.as_ref()?;
+        let function = *self.functions.get(index)?;
+        let address = module.get_finalized_function(function);
+        // SAFETY: native_model declares each ID with the packed-clause ABI;
+        // the module lock keeps its finalized code alive through this call.
+        let entry = unsafe {
+            std::mem::transmute::<
+                *const u8,
+                unsafe extern "C" fn(*const u8, *const u8, *const u64, u64) -> u64,
+            >(address)
+        };
+        // SAFETY: the ABI above is the signature used to define this entry;
+        // each slice pointer remains valid for the duration of the call.
+        Some(unsafe { entry(pre.as_ptr(), post.as_ptr(), locals.as_ptr(), receiver) })
+    }
+
+    /// Invoke a finalized packed frame entry while its executable module is
+    /// locked and therefore alive for the full call.
+    pub(crate) fn call_frame(
+        &self,
+        index: usize,
+        pre: &[u8],
+        post: &mut [u8],
+        locals: &[u64],
+        receiver: u64,
+    ) -> Option<u64> {
+        if pre.len() < self.state_bytes
+            || post.len() < self.state_bytes
+            || locals.len() < *self.local_slots.get(index)?
+        {
+            return None;
+        }
+        let guard = self.module.lock().ok()?;
+        let module = guard.as_ref()?;
+        let function = *self.functions.get(index)?;
+        let address = module.get_finalized_function(function);
+        // SAFETY: native_model declares each ID with the packed-frame ABI;
+        // the module lock keeps its finalized code alive through this call.
+        let entry = unsafe {
+            std::mem::transmute::<
+                *const u8,
+                unsafe extern "C" fn(*const u8, *mut u8, *const u64, u64) -> u64,
+            >(address)
+        };
+        // SAFETY: the ABI above is the signature used to define this entry;
+        // each slice pointer remains valid for the duration of the call.
+        Some(unsafe { entry(pre.as_ptr(), post.as_mut_ptr(), locals.as_ptr(), receiver) })
+    }
+}
+
+impl Drop for PackedModule {
+    fn drop(&mut self) {
+        if let Ok(module) = self.module.get_mut() {
+            if let Some(module) = module.take() {
+                // SAFETY: the exclusive `&mut self` means no call can hold the
+                // module lock; all generated entries are private to this
+                // owner and cannot be invoked after drop.
+                unsafe { module.free_memory() };
+            }
+        }
+    }
+}
+
 impl Drop for Machine {
     fn drop(&mut self) {
         if let Some(module) = self.module.take() {
@@ -553,7 +664,6 @@ impl Entry {
 mod exit_tests {
     use super::*;
     use crate::shim::{FrameOp, ShimOp};
-    use fsl_plan::Repr;
     use filament_eval::{CallFailure, FamilyOutcome, FamilyResult, StorageLimits};
     use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
     use filament_semantic_value::catalog::InternalFault;
@@ -565,6 +675,7 @@ mod exit_tests {
     };
     use fsl_eval::context::StorageSettings;
     use fsl_eval::value::S6aRewardEvaluator;
+    use fsl_plan::Repr;
     use fsl_semantics::check::PackageDeclarations;
     use ix_trace_rs::trace;
 

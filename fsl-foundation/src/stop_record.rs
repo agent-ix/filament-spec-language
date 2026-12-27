@@ -84,6 +84,7 @@ pub fn portable_setting(
             Setting::EvaluationLiveOccurrences => (StopCause::LiveFrames, StopUnit::Frames),
             Setting::ExactProbMaxRationalBits => (StopCause::ValueLimit, StopUnit::Bits),
             Setting::ModelCheckSpillMemoryCeilingBytes
+            | Setting::ModelCheckNativePrepareCodeBytes
             | Setting::CertificateCheckMaxWorkingBytes
             | Setting::ZoneCheckMaxZoneBytes
             | Setting::I2ReadStorageBytes => (StopCause::StorageLimit, StopUnit::Bytes),

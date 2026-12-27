@@ -35,8 +35,8 @@ pub use fsl_engine_kernel::model_check::{
 mod hyper;
 mod initial;
 mod liveness;
-mod native_prepare;
 pub mod manifest;
+mod native_prepare;
 #[cfg(feature = "engine-probe")]
 mod probe;
 mod quotient;
@@ -61,11 +61,6 @@ pub use check::ProtocolFinalizer;
 pub use check::{
     check_model, check_protocol, check_protocol_constrained, ModelCheckRequest,
     ModelCheckRequestIdentity, ProtocolCheckRequest,
-};
-pub use native_prepare::{
-    NativePreparationBudget, NativePreparationFailure, NativePreparationLimit,
-    NativePreparationLimits, NativePreparationNeeded, NativePreparationRefusal,
-    NativeRefusalCode, NativeRefusalLocus, NativeUnsupportedConstruct,
 };
 #[doc(hidden)]
 pub use check::{
@@ -100,6 +95,11 @@ pub use hyper::{
 pub use hyper::{read_closed_undefined, ClosedRead};
 #[cfg(feature = "test-support")]
 pub use initial::keyed_initial_states;
+pub use native_prepare::{
+    NativePreparationBudget, NativePreparationFailure, NativePreparationLimit,
+    NativePreparationLimits, NativePreparationNeeded, NativePreparationRefusal, NativeRefusalCode,
+    NativeRefusalLocus, NativeUnsupportedConstruct,
+};
 #[cfg(feature = "engine-probe")]
 pub use probe::{ModelCheckProbe, ModelCheckProbeSnapshot};
 pub use product::{

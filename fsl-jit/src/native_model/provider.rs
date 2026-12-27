@@ -1,0 +1,423 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! EN-1 adapter for the compiled native candidate and clause entries.
+
+use super::frame_candidates::for_each_candidate;
+use super::odometer::{cardinality, Odometer};
+use super::{
+    compile::{CompiledClauses, CompiledFrames},
+    CompileError,
+};
+use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::{
+    model::{ModelFinding, ModelSimState, ModelSystem},
+    Expansion, ExpansionFailure, NativeClause, NativeInvariantOutcome, NativeKernelCompileError,
+    NativeKernelCompiler, NativeKernelPreparationMeter, NativeModelIr, NativeOperation,
+    NativeSuccessorKernel,
+};
+
+pub(crate) struct NativeKernel {
+    ir: NativeModelIr,
+    clauses: CompiledClauses,
+    frames: CompiledFrames,
+}
+
+impl NativeKernel {
+    pub(super) fn prepare(
+        ir: NativeModelIr,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<Self, CompileError> {
+        let clauses = CompiledClauses::compile(&ir, meter)?;
+        let frames = CompiledFrames::compile(&ir, meter)?;
+        Ok(Self {
+            ir,
+            clauses,
+            frames,
+        })
+    }
+}
+
+impl NativeKernelCompiler for super::NativeModelCompiler {
+    fn compile(
+        &self,
+        ir: NativeModelIr,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<std::sync::Arc<dyn NativeSuccessorKernel>, NativeKernelCompileError> {
+        NativeKernel::prepare(ir, meter)
+            .map(|kernel| std::sync::Arc::new(kernel) as std::sync::Arc<dyn NativeSuccessorKernel>)
+            .map_err(Into::into)
+    }
+}
+
+impl NativeSuccessorKernel for NativeKernel {
+    fn successors(
+        &self,
+        system: &ModelSystem<'_>,
+        state: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<
+        Expansion<
+            filament_semantic_value::model_transition::ModelTransition,
+            ModelSimState,
+            ModelFinding,
+        >,
+        ExpansionFailure,
+    > {
+        let packed = system
+            .pack_state(state, ctx)
+            .map_err(|error| error)?
+            .ok_or_else(broken)?;
+        let predecessor = packed.native_bytes();
+        let mut meter = system.native_candidate_meter();
+        let mut successors = Vec::new();
+        let mut findings = Vec::new();
+        for (operation_index, operation) in self.ir.operations.iter().enumerate() {
+            let parameter_radices = operation
+                .parameters
+                .iter()
+                .map(|parameter| cardinality(&parameter.domain).ok_or_else(broken))
+                .collect::<Result<Vec<_>, _>>()?;
+            let Some(mut parameter_odometer) = Odometer::new(parameter_radices) else {
+                continue;
+            };
+            while let Some(parameter_digits) = parameter_odometer.next() {
+                let parameter_values = parameter_digits
+                    .iter()
+                    .map(|value| *value as u64)
+                    .collect::<Vec<_>>();
+                for (receiver_index, receiver_layout) in self.ir.layout.objects.iter().enumerate() {
+                    if !object_is_operation_receiver(predecessor, receiver_layout, operation)? {
+                        continue;
+                    }
+                    let receiver = u64::try_from(receiver_index).map_err(|_| broken())?;
+                    if !self.preconditions_hold(
+                        operation_index,
+                        operation,
+                        predecessor,
+                        &parameter_values,
+                        receiver,
+                    )? {
+                        continue;
+                    }
+                    for_each_candidate(
+                        &self.ir,
+                        operation_index,
+                        operation,
+                        &self.frames,
+                        predecessor,
+                        receiver,
+                        &parameter_values,
+                        &mut meter,
+                        ctx,
+                        |locals, post, writes, charged_candidates, ctx| {
+                            if !self.postconditions_hold(
+                                operation_index,
+                                operation,
+                                predecessor,
+                                post,
+                                locals,
+                                receiver,
+                            )? {
+                                return Ok(());
+                            }
+                            let invariant_outcomes = self.invariant_outcomes(post)?;
+                            let finding_outcomes = invariant_outcomes.clone();
+                            let (transition, arguments) = system.native_transition_for_candidate(
+                                operation,
+                                &self.ir.layout,
+                                u32::try_from(receiver_index).map_err(|_| broken())?,
+                                &parameter_values,
+                                ctx,
+                            )?;
+                            let (created, deleted) = membership_delta(&self.ir, predecessor, post)?;
+                            let result = fsl_eval::simulation::NativeCandidateResult {
+                                operation: u32::try_from(operation_index).map_err(|_| broken())?,
+                                operation_text: operation.operation_text.clone(),
+                                transition,
+                                receiver: u32::try_from(receiver_index).map_err(|_| broken())?,
+                                arguments,
+                                result: None,
+                                post_state: post.to_vec(),
+                                writes: writes.to_vec(),
+                                created,
+                                deleted,
+                                invariants: invariant_outcomes,
+                                charged_candidates,
+                            };
+                            let (transition, reached) = system.native_materialize_candidate(
+                                state,
+                                &self.ir.layout,
+                                result,
+                                ctx,
+                            )?;
+                            let candidate_findings = system.native_materialize_invariant_findings(
+                                &reached,
+                                &self.ir.layout,
+                                &self.ir.invariants,
+                                &finding_outcomes,
+                                ctx,
+                            )?;
+                            successors.push((transition, reached));
+                            findings.extend(candidate_findings);
+                            Ok(())
+                        },
+                    )?;
+                }
+            }
+        }
+        Ok(Expansion {
+            successors,
+            findings,
+        })
+    }
+}
+
+impl NativeKernel {
+    fn preconditions_hold(
+        &self,
+        operation_index: usize,
+        operation: &NativeOperation,
+        state: &[u8],
+        values: &[u64],
+        receiver: u64,
+    ) -> Result<bool, ExpansionFailure> {
+        for (clause_index, compiled_index) in self
+            .clauses
+            .precondition_indices(operation_index)
+            .ok_or_else(broken)?
+            .iter()
+            .enumerate()
+        {
+            let clause = operation
+                .preconditions
+                .get(clause_index)
+                .ok_or_else(broken)?;
+            let locals = bind_clause_locals(clause, Some(operation), values, &self.ir, receiver)?;
+            if !self
+                .clauses
+                .evaluate(*compiled_index, state, state, &locals, receiver)
+                .map_err(compile_failure)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn postconditions_hold(
+        &self,
+        operation_index: usize,
+        operation: &NativeOperation,
+        predecessor: &[u8],
+        post: &[u8],
+        values: &[u64],
+        receiver: u64,
+    ) -> Result<bool, ExpansionFailure> {
+        for (clause_index, compiled_index) in self
+            .clauses
+            .postcondition_indices(operation_index)
+            .ok_or_else(broken)?
+            .iter()
+            .enumerate()
+        {
+            let clause = operation
+                .postconditions
+                .get(clause_index)
+                .ok_or_else(broken)?;
+            let locals = bind_clause_locals(clause, Some(operation), values, &self.ir, receiver)?;
+            if !self
+                .clauses
+                .evaluate(*compiled_index, predecessor, post, &locals, receiver)
+                .map_err(compile_failure)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn invariant_outcomes(
+        &self,
+        post: &[u8],
+    ) -> Result<Vec<NativeInvariantOutcome>, ExpansionFailure> {
+        let mut outcomes = Vec::new();
+        for (invariant_index, compiled_index) in self.clauses.invariant_indices().iter().enumerate()
+        {
+            let clause = self.ir.invariants.get(invariant_index).ok_or_else(broken)?;
+            let self_parameter = clause
+                .parameters
+                .iter()
+                .find(|parameter| parameter.name.as_deref() == Some("self"));
+            if let Some(parameter) = self_parameter {
+                let fsl_eval::simulation::NativeValueDomain::Reference {
+                    target: effective, ..
+                } = &parameter.domain
+                else {
+                    return Err(broken());
+                };
+                for (object_index, object) in self.ir.layout.objects.iter().enumerate() {
+                    if read_bits(post, object.presence_bit, 1)? == 0 {
+                        continue;
+                    }
+                    let tag =
+                        read_bits(post, object.variant_bit, usize::from(object.variant_width))?
+                            as usize;
+                    let variant = object.variants.get(tag).ok_or_else(broken)?;
+                    if variant.effective.as_ref() != Some(effective) {
+                        continue;
+                    }
+                    let receiver = u64::try_from(object_index).map_err(|_| broken())?;
+                    let locals = bind_clause_locals(clause, None, &[], &self.ir, receiver)?;
+                    let holds = self
+                        .clauses
+                        .evaluate(*compiled_index, post, post, &locals, receiver)
+                        .map_err(compile_failure)?;
+                    outcomes.push(NativeInvariantOutcome {
+                        invariant: u32::try_from(invariant_index).map_err(|_| broken())?,
+                        object: Some(u32::try_from(object_index).map_err(|_| broken())?),
+                        violated: !holds,
+                    });
+                }
+            } else {
+                let locals = bind_clause_locals(clause, None, &[], &self.ir, 0)?;
+                let holds = self
+                    .clauses
+                    .evaluate(*compiled_index, post, post, &locals, 0)
+                    .map_err(compile_failure)?;
+                outcomes.push(NativeInvariantOutcome {
+                    invariant: u32::try_from(invariant_index).map_err(|_| broken())?,
+                    object: None,
+                    violated: !holds,
+                });
+            }
+        }
+        Ok(outcomes)
+    }
+}
+
+fn bind_clause_locals(
+    clause: &NativeClause,
+    operation: Option<&NativeOperation>,
+    values: &[u64],
+    ir: &NativeModelIr,
+    receiver: u64,
+) -> Result<Vec<u64>, ExpansionFailure> {
+    let max_slot = clause
+        .parameters
+        .iter()
+        .map(|parameter| parameter.slot)
+        .max()
+        .unwrap_or(0);
+    let mut locals = vec![
+        0;
+        usize::try_from(max_slot)
+            .map_err(|_| broken())?
+            .saturating_add(1)
+    ];
+    let receiver_index = usize::try_from(receiver).map_err(|_| broken())?;
+    let receiver_layout = ir.layout.objects.get(receiver_index).ok_or_else(broken)?;
+    for parameter in &clause.parameters {
+        let value = if parameter.name.as_deref() == Some("self") {
+            let fsl_eval::simulation::NativeValueDomain::Reference {
+                target: effective, ..
+            } = &parameter.domain
+            else {
+                return Err(broken());
+            };
+            reference_ordinal(ir, receiver_layout, effective)?
+        } else if let Some(operation) = operation {
+            let operation_parameter = operation
+                .parameters
+                .iter()
+                .position(|candidate| candidate.name == parameter.name)
+                .ok_or_else(broken)?;
+            *values.get(operation_parameter).ok_or_else(broken)?
+        } else {
+            0
+        };
+        let target = locals.get_mut(parameter.slot as usize).ok_or_else(broken)?;
+        *target = value;
+    }
+    Ok(locals)
+}
+
+fn reference_ordinal(
+    ir: &NativeModelIr,
+    object: &fsl_eval::simulation::NativeObjectLayout,
+    effective: &filament_exact::EffectiveId,
+) -> Result<u64, ExpansionFailure> {
+    let reference_index = ir
+        .layout
+        .references
+        .iter()
+        .position(|reference| {
+            reference.reference.universe()
+                == object
+                    .identity
+                    .universe
+                    .as_ref()
+                    .unwrap_or(reference.reference.universe())
+                && reference.reference.object().as_str().as_bytes() == object.identity.key
+                && reference.reference.object_type() == effective
+        })
+        .ok_or_else(broken)?;
+    u64::try_from(reference_index).map_err(|_| broken())
+}
+
+fn object_is_operation_receiver(
+    state: &[u8],
+    object: &fsl_eval::simulation::NativeObjectLayout,
+    operation: &NativeOperation,
+) -> Result<bool, ExpansionFailure> {
+    if read_bits(state, object.presence_bit, 1)? == 0 {
+        return Ok(false);
+    }
+    let tag = read_bits(state, object.variant_bit, usize::from(object.variant_width))? as usize;
+    Ok(object
+        .variants
+        .get(tag)
+        .is_some_and(|variant| variant.declaration == operation.receiver_variant))
+}
+
+fn membership_delta(
+    ir: &NativeModelIr,
+    predecessor: &[u8],
+    post: &[u8],
+) -> Result<(Vec<u32>, Vec<u32>), ExpansionFailure> {
+    let mut created = Vec::new();
+    let mut deleted = Vec::new();
+    for (index, object) in ir.layout.objects.iter().enumerate() {
+        let before = read_bits(predecessor, object.presence_bit, 1)? != 0;
+        let after = read_bits(post, object.presence_bit, 1)? != 0;
+        if !before && after {
+            created.push(u32::try_from(index).map_err(|_| broken())?);
+        }
+        if before && !after {
+            deleted.push(u32::try_from(index).map_err(|_| broken())?);
+        }
+    }
+    Ok((created, deleted))
+}
+
+fn read_bits(bytes: &[u8], offset: usize, width: usize) -> Result<u64, ExpansionFailure> {
+    if width > 64 {
+        return Err(broken());
+    }
+    let mut value = 0_u64;
+    for bit in 0..width {
+        let absolute = offset.checked_add(bit).ok_or_else(broken)?;
+        if bytes.get(absolute / 8).ok_or_else(broken)? & (1 << (absolute % 8)) != 0 {
+            value |= 1 << bit;
+        }
+    }
+    Ok(value)
+}
+
+fn compile_failure(_: CompileError) -> ExpansionFailure {
+    broken()
+}
+fn broken() -> ExpansionFailure {
+    ExpansionFailure::fault(filament_semantic_value::catalog::CatalogCode::new(
+        "runtime_invariant",
+        "established-invariant-broken",
+    ))
+}

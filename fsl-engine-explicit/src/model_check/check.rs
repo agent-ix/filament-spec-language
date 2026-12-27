@@ -99,6 +99,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::InitialStream;
 use fsl_foundation::stop_record::StopRecord;
 
+use super::NativePreparationBudget;
 use crate::model_check::exec;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
@@ -129,6 +130,7 @@ use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
     WeakAccessShape, DEFAULT_MEMORY_BOUND,
 };
+use fsl_eval::simulation::NativeIrExportError;
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionFailure, ExpansionLimit,
     InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation, SubjectSystem,
@@ -212,6 +214,10 @@ pub struct ModelCheckRequest<'a> {
     pub smt_encoding: SmtEncodingLimits,
     /// FR-315's limits for running this item's SMT queries.
     pub smt_run: SmtRunLimits,
+    /// Independent bounds for preparing the optional packed native CPU
+    /// transition kernel. These operational limits do not affect request
+    /// identity and are read only after the native route is selected.
+    pub native_prepare_limits: super::NativePreparationLimits,
 }
 
 /// The identity contribution of one EN-1 request's SMT limits.
@@ -337,6 +343,78 @@ fn read_system<'a>(
     } else {
         system.sharing_expansions(ExpansionReader::Engine, ctx)
     })
+}
+
+/// Classify and, only for a complete admitted profile, prepare/install the
+/// native EN-1 successor provider. The first projection is route-only and is
+/// discarded; the second starts the caller-metered preparation phase.
+fn maybe_install_native<'a>(
+    request: &ModelCheckRequest<'_>,
+    system: &ModelSystem<'a>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(), ModelCheckRefusal> {
+    let Some(compiler) = system.input().native_kernel_compiler() else {
+        return Ok(());
+    };
+    if request.fingerprint.is_some()
+        || request.spill_memory_ceiling_bytes.is_some()
+        || !request.reductions.is_empty()
+        || !request.temporal_clock_selections.is_empty()
+        || !matches!(
+            &request.item,
+            ModelCheckItem::Clause { clause, .. }
+                if matches!(clause.property_form(), Some(PropertyForm::Safety | PropertyForm::ReachableInvariant))
+        )
+    {
+        return Ok(());
+    }
+
+    // This structural/profile walk is explicitly outside native preparation
+    // limits. It only decides the route and retains no generated layout/code.
+    let classified = system.native_model_ir(ctx, &mut || Ok::<(), std::convert::Infallible>(()));
+    if !matches!(classified, Ok(Some(_))) {
+        return Ok(());
+    }
+
+    let mut budget =
+        NativePreparationBudget::with_bounds(request.native_prepare_limits, ctx.bounds());
+    let prepared_ir = match system.native_model_ir(ctx, &mut || budget.visit()) {
+        Ok(Some(ir)) => ir,
+        Ok(None) => return Err(native_route_fault()),
+        Err(NativeIrExportError::Meter(failure)) => {
+            return Err(ModelCheckRefusal::StateUnobservable(
+                ExpansionFailure::Stopped(failure.stop_record()),
+            ));
+        }
+        Err(NativeIrExportError::Model(error)) => {
+            return Err(ModelCheckRefusal::StateUnobservable(error));
+        }
+        Err(_) => return Err(native_route_fault()),
+    };
+    let kernel = match compiler.compile(prepared_ir, &mut budget) {
+        Ok(kernel) => kernel,
+        Err(fsl_eval::simulation::NativeKernelCompileError::PreparationStopped) => {
+            let Some(failure) = budget.last_failure() else {
+                return Err(native_route_fault());
+            };
+            return Err(ModelCheckRefusal::StateUnobservable(
+                ExpansionFailure::Stopped(failure.stop_record()),
+            ));
+        }
+        Err(_) => return Err(native_route_fault()),
+    };
+    system
+        .install_native_successors(kernel)
+        .map_err(|_| native_route_fault())
+}
+
+fn native_route_fault() -> ModelCheckRefusal {
+    ModelCheckRefusal::StateUnobservable(ExpansionFailure::fault(
+        filament_semantic_value::catalog::CatalogCode::new(
+            "runtime_invariant",
+            "established-invariant-broken",
+        ),
+    ))
 }
 
 #[implements("FSpec-FR-828-AC-6", "FR-503-AC-7")]
@@ -1371,6 +1449,7 @@ fn check_safety<'a>(
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
     let system = read_system(request, ctx)?;
+    maybe_install_native(request, &system, ctx)?;
     let outcome = (|| {
         check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
         // A loop-proof item is decided over a protocol subject only; a stated

@@ -93,6 +93,7 @@ pub(super) fn invariant_item<'a>(
     };
     let search = limits.effective_model_check_search();
     let request = ModelCheckRequest {
+        native_prepare_limits: search.native_prepare_limits,
         fingerprint: search.fingerprint,
         spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
         workers: 1,
@@ -274,6 +275,7 @@ impl<'a, 'f> PackageInvariantSubject<'a, 'f> {
         };
         let search = self.limits.effective_model_check_search();
         let request = ModelCheckRequest {
+            native_prepare_limits: search.native_prepare_limits,
             fingerprint: search.fingerprint,
             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
             workers: 1,

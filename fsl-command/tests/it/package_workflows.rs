@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 mod controls;
 mod literal_bodies;
 mod native_budget;
+mod native_explorer_parity;
 mod parameter_inputs;
 mod preparation;
 

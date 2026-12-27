@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1070: independent native-kernel preparation budgets.
 
-use filament_exact::{Cancel, Needed};
 use filament_checked::key::DeclarationKey;
 use filament_exact::NodeKey;
+use filament_exact::{Cancel, Needed};
 use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 use ix_trace_rs::implements;
 
@@ -236,10 +236,10 @@ impl NativePreparationFailure {
                 },
             )
             .expect("native preparation limits use registered FR-255 settings"),
-            Self::Cancelled(cause) => StopRecord::from_kernel(
-                filament_exact::Stop::Cancelled { cause },
-                "model.check",
-            ),
+            Self::Cancelled(cause) => {
+                StopRecord::from_kernel(filament_exact::Stop::Cancelled { cause }, "model.check")
+                    .expect("cancellation is a registered common stop")
+            }
         }
     }
 }
@@ -247,9 +247,16 @@ impl NativePreparationFailure {
 /// Meter used only while deriving and emitting a native transition kernel.
 pub struct NativePreparationBudget<'a> {
     limits: NativePreparationLimits,
-    cancel: &'a Cancel,
+    poll: NativePreparationPoll<'a>,
     work_units: u64,
     code_bytes: u64,
+    last_failure: Option<NativePreparationFailure>,
+}
+
+#[derive(Clone, Copy)]
+enum NativePreparationPoll<'a> {
+    Cancel(&'a Cancel),
+    Bounds(&'a filament_exact::Bounds),
 }
 
 impl<'a> NativePreparationBudget<'a> {
@@ -258,9 +265,26 @@ impl<'a> NativePreparationBudget<'a> {
     pub const fn new(limits: NativePreparationLimits, cancel: &'a Cancel) -> Self {
         Self {
             limits,
-            cancel,
+            poll: NativePreparationPoll::Cancel(cancel),
             work_units: 0,
             code_bytes: 0,
+            last_failure: None,
+        }
+    }
+
+    /// Create a meter over the cancellation handle already owned by EN-1's
+    /// route context.
+    #[must_use]
+    pub const fn with_bounds(
+        limits: NativePreparationLimits,
+        bounds: &'a filament_exact::Bounds,
+    ) -> Self {
+        Self {
+            limits,
+            poll: NativePreparationPoll::Bounds(bounds),
+            work_units: 0,
+            code_bytes: 0,
+            last_failure: None,
         }
     }
 
@@ -320,12 +344,43 @@ impl<'a> NativePreparationBudget<'a> {
         self.code_bytes
     }
 
+    /// The typed request stop stored by the neutral compiler meter, if any.
+    #[must_use]
+    pub const fn last_failure(&self) -> Option<NativePreparationFailure> {
+        self.last_failure
+    }
+
     fn poll(&self) -> Result<(), NativePreparationFailure> {
-        self.cancel.poll().map_err(|stop| match stop {
-            filament_exact::Stop::Cancelled { cause } => {
-                NativePreparationFailure::Cancelled(cause)
-            }
-            _ => NativePreparationFailure::Cancelled(filament_exact::CancelCause::Requested),
+        match self.poll {
+            NativePreparationPoll::Cancel(cancel) => match cancel.cause() {
+                Some(cause) => Err(NativePreparationFailure::Cancelled(cause)),
+                None => Ok(()),
+            },
+            NativePreparationPoll::Bounds(bounds) => bounds.poll().map_err(|stop| match stop {
+                filament_exact::Stop::Cancelled { cause } => {
+                    NativePreparationFailure::Cancelled(cause)
+                }
+                _ => NativePreparationFailure::Cancelled(filament_exact::CancelCause::Requested),
+            }),
+        }
+    }
+}
+
+impl fsl_eval::simulation::NativeKernelPreparationMeter for NativePreparationBudget<'_> {
+    fn visit(&mut self) -> Result<(), fsl_eval::simulation::NativeKernelPreparationStopped> {
+        NativePreparationBudget::visit(self).map_err(|failure| {
+            self.last_failure = Some(failure);
+            fsl_eval::simulation::NativeKernelPreparationStopped
+        })
+    }
+
+    fn retain_code(
+        &mut self,
+        bytes: u64,
+    ) -> Result<(), fsl_eval::simulation::NativeKernelPreparationStopped> {
+        NativePreparationBudget::retain_code(self, bytes).map_err(|failure| {
+            self.last_failure = Some(failure);
+            fsl_eval::simulation::NativeKernelPreparationStopped
         })
     }
 }
@@ -333,7 +388,7 @@ impl<'a> NativePreparationBudget<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{CancelCause, Cancel};
+    use filament_exact::{Cancel, CancelCause};
     use fsl_foundation::stop_record::{StopCause, StopUnit};
     use ix_trace_rs::trace;
 
@@ -354,8 +409,10 @@ mod tests {
         assert_eq!(stop.cause, StopCause::SearchLimit);
         assert_eq!(stop.setting, Some("model_check.native_prepare_work_units"));
         assert_eq!(stop.bound, Some(1));
-        assert_eq!(stop.needed.map(|needed| (needed.amount, needed.unit)),
-            Some((Needed::AtLeast(2), StopUnit::Count)));
+        assert_eq!(
+            stop.needed.map(|needed| (needed.amount, needed.unit)),
+            Some((Needed::AtLeast(2), StopUnit::Count))
+        );
         assert_eq!(budget.work_units(), 1);
     }
 
@@ -375,8 +432,10 @@ mod tests {
         assert_eq!(stop.cause, StopCause::StorageLimit);
         assert_eq!(stop.setting, Some("model_check.native_prepare_code_bytes"));
         assert_eq!(stop.bound, Some(4));
-        assert_eq!(stop.needed.map(|needed| (needed.amount, needed.unit)),
-            Some((Needed::AtLeast(5), StopUnit::Bytes)));
+        assert_eq!(
+            stop.needed.map(|needed| (needed.amount, needed.unit)),
+            Some((Needed::AtLeast(5), StopUnit::Bytes))
+        );
         assert_eq!(budget.code_bytes(), 4);
     }
 
@@ -394,5 +453,30 @@ mod tests {
         let stop = NativePreparationFailure::Cancelled(CancelCause::Requested).stop_record();
         assert_eq!(stop.cause, StopCause::Cancelled);
         assert_eq!(stop.setting, None);
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-6")]
+    fn neutral_compiler_meter_preserves_the_typed_native_limit() {
+        let cancel = Cancel::new();
+        let mut budget = NativePreparationBudget::new(
+            NativePreparationLimits {
+                compile_work_units: 0,
+                code_bytes: 0,
+            },
+            &cancel,
+        );
+        assert_eq!(
+            fsl_eval::simulation::NativeKernelPreparationMeter::visit(&mut budget),
+            Err(fsl_eval::simulation::NativeKernelPreparationStopped)
+        );
+        assert_eq!(
+            budget.last_failure(),
+            Some(NativePreparationFailure::Limit {
+                limit: NativePreparationLimit::CompileWorkUnits,
+                bound: 0,
+                needed: NativePreparationNeeded::AtLeast(1),
+            })
+        );
     }
 }

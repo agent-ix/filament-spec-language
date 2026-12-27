@@ -2121,6 +2121,7 @@ mod search_accounting_tests {
         let search = ModelCheckSearchOptions {
             fingerprint: Some(fingerprint),
             spill_memory_ceiling_bytes: Some(37),
+            ..ModelCheckSearchOptions::default()
         };
         let mut accounting = ItemAccounting::new(
             fsl_foundation::RequestIndex::new(0),
