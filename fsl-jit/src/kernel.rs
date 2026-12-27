@@ -699,8 +699,7 @@ impl KernelState<'_, '_> {
         value_word: i64,
     ) -> Result<i64, Halt> {
         let OperandRecord { data, meta } = record;
-        let index = usize::try_from(frame_word)
-            .map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+        let index = usize::try_from(frame_word).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
         let argument = scalar_operand(
             meta.operands,
             &self.values,
@@ -745,8 +744,7 @@ impl KernelState<'_, '_> {
     }
 
     pub(crate) fn run_frame_address(&mut self, frame_word: i64) -> Result<i64, Halt> {
-        let index = usize::try_from(frame_word)
-            .map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+        let index = usize::try_from(frame_word).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
         let slots = self
             .call_slots
             .get_mut(index)
@@ -903,7 +901,8 @@ impl KernelState<'_, '_> {
                 count_occurrence,
             }) => {
                 let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
-                let argument = scalar_operand(op.operands, values, (b, 1), (*boolean, *is_integer))?;
+                let argument =
+                    scalar_operand(op.operands, values, (b, 1), (*boolean, *is_integer))?;
                 let slot = if *target_boolean {
                     match argument.get() {
                         Value::Boolean(value) => i64::from(*value),
@@ -1399,8 +1398,12 @@ impl KernelState<'_, '_> {
                 source_integer,
                 integer_result,
             }) => {
-                let source =
-                    scalar_operand(op.operands, values, (a, 0), (*source_boolean, *source_integer))?;
+                let source = scalar_operand(
+                    op.operands,
+                    values,
+                    (a, 0),
+                    (*source_boolean, *source_integer),
+                )?;
                 let converted = convert_exact_scalar(
                     types,
                     operand,
@@ -1449,8 +1452,13 @@ impl KernelState<'_, '_> {
                 let spec = Spec::new(*shape, value_type);
                 let identity = if *has_identity {
                     Some(
-                        scalar_operand(op.operands, values, (b, 1), (*identity_boolean, *identity_integer))?
-                            .into_owned(exec)?,
+                        scalar_operand(
+                            op.operands,
+                            values,
+                            (b, 1),
+                            (*identity_boolean, *identity_integer),
+                        )?
+                        .into_owned(exec)?,
                     )
                 } else {
                     None
@@ -1522,9 +1530,13 @@ impl KernelState<'_, '_> {
                 result_integer,
             }) => {
                 let index = iteration_index(iterations, a)?;
-                let result =
-                    scalar_operand(op.operands, values, (b, 1), (*result_boolean, *result_integer))?
-                        .into_owned(exec)?;
+                let result = scalar_operand(
+                    op.operands,
+                    values,
+                    (b, 1),
+                    (*result_boolean, *result_integer),
+                )?
+                .into_owned(exec)?;
                 let spec = Spec::new(*shape, value_type);
                 let mut decimal_loss = None;
                 let absorbed = iterations[index]
@@ -1622,7 +1634,8 @@ impl KernelState<'_, '_> {
                 item_boolean,
                 item_integer,
             }) => {
-                let item = scalar_operand(op.operands, values, (b, 1), (*item_boolean, *item_integer))?;
+                let item =
+                    scalar_operand(op.operands, values, (b, 1), (*item_boolean, *item_integer))?;
                 let collection = held(values, a)?;
                 let Value::Collection(collection) = &*collection else {
                     return Err(Halt::Fault("jit-contains-collection-is-covered"));
@@ -1690,7 +1703,8 @@ impl KernelState<'_, '_> {
                 item_boolean,
                 item_integer,
             }) => {
-                let item = scalar_operand(op.operands, values, (b, 1), (*item_boolean, *item_integer))?;
+                let item =
+                    scalar_operand(op.operands, values, (b, 1), (*item_boolean, *item_integer))?;
                 let collection = held(values, a)?;
                 let Value::Collection(collection) = &*collection else {
                     return Err(Halt::Fault("jit-remove-one-collection-is-covered"));
@@ -1863,10 +1877,16 @@ impl KernelState<'_, '_> {
                 right_boolean,
                 right_integer,
             }) => {
-                let left = scalar_operand(op.operands, values, (a, 0), (*left_boolean, *left_integer))
-                    .map_err(|_| Halt::Fault("jit-left-equality-handle-is-valid"))?;
-                let right = scalar_operand(op.operands, values, (b, 1), (*right_boolean, *right_integer))
-                    .map_err(|_| Halt::Fault("jit-right-equality-handle-is-valid"))?;
+                let left =
+                    scalar_operand(op.operands, values, (a, 0), (*left_boolean, *left_integer))
+                        .map_err(|_| Halt::Fault("jit-left-equality-handle-is-valid"))?;
+                let right = scalar_operand(
+                    op.operands,
+                    values,
+                    (b, 1),
+                    (*right_boolean, *right_integer),
+                )
+                .map_err(|_| Halt::Fault("jit-right-equality-handle-is-valid"))?;
                 let holds = completed(checked.evaluate(
                     types,
                     left.get(),

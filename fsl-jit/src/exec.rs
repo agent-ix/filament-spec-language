@@ -36,7 +36,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
 use crate::kernel::{Halt as KernelHalt, KernelState};
-use crate::operand_pool::{OperandPool, OperandRecord};
+use crate::operand_pool::OperandRecord;
 use crate::shim::Op;
 
 /// Why the backend stopped a run.
@@ -380,15 +380,17 @@ typed_shim!(
 typed_shim!(
     frame_argument_shim,
     crate::shim::FrameArgumentData,
-    |state: &mut KernelState<'_, '_>, record: &OperandRecord<crate::shim::FrameArgumentData>, a, b| {
-        state.run_frame_argument(record, a, b)
-    }
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::FrameArgumentData>,
+     a,
+     b| { state.run_frame_argument(record, a, b) }
 );
-typed_shim!(
-    frame_enter_shim,
-    (),
-    |state: &mut KernelState<'_, '_>, _, a, _| state.enter_frame(a)
-);
+typed_shim!(frame_enter_shim, (), |state: &mut KernelState<'_, '_>,
+                                   _,
+                                   a,
+                                   _| {
+    state.enter_frame(a)
+});
 typed_shim!(
     frame_address_shim,
     (),
@@ -418,11 +420,12 @@ typed_shim!(
     (),
     |state: &mut KernelState<'_, '_>, _, a, _| state.release_continuation(a)
 );
-typed_shim!(
-    frame_leave_shim,
-    (),
-    |state: &mut KernelState<'_, '_>, _, a, _| state.leave_frame(a)
-);
+typed_shim!(frame_leave_shim, (), |state: &mut KernelState<'_, '_>,
+                                   _,
+                                   a,
+                                   _| {
+    state.leave_frame(a)
+});
 
 /// The declared kernel shim of a module.
 #[derive(Clone, Copy)]
@@ -449,15 +452,33 @@ impl Shim {
         self.literal
     }
 
-    pub(crate) fn frame_start(&self) -> FuncId { self.frame_start }
-    pub(crate) fn frame_argument(&self) -> FuncId { self.frame_argument }
-    pub(crate) fn frame_enter(&self) -> FuncId { self.frame_enter }
-    pub(crate) fn frame_address(&self) -> FuncId { self.frame_address }
-    pub(crate) fn continuation_start(&self) -> FuncId { self.continuation_start }
-    pub(crate) fn continuation_store(&self) -> FuncId { self.continuation_store }
-    pub(crate) fn continuation_load(&self) -> FuncId { self.continuation_load }
-    pub(crate) fn continuation_release(&self) -> FuncId { self.continuation_release }
-    pub(crate) fn frame_leave(&self) -> FuncId { self.frame_leave }
+    pub(crate) fn frame_start(&self) -> FuncId {
+        self.frame_start
+    }
+    pub(crate) fn frame_argument(&self) -> FuncId {
+        self.frame_argument
+    }
+    pub(crate) fn frame_enter(&self) -> FuncId {
+        self.frame_enter
+    }
+    pub(crate) fn frame_address(&self) -> FuncId {
+        self.frame_address
+    }
+    pub(crate) fn continuation_start(&self) -> FuncId {
+        self.continuation_start
+    }
+    pub(crate) fn continuation_store(&self) -> FuncId {
+        self.continuation_store
+    }
+    pub(crate) fn continuation_load(&self) -> FuncId {
+        self.continuation_load
+    }
+    pub(crate) fn continuation_release(&self) -> FuncId {
+        self.continuation_release
+    }
+    pub(crate) fn frame_leave(&self) -> FuncId {
+        self.frame_leave
+    }
 }
 
 /// A module of generated functions and the executable memory behind them.
@@ -500,10 +521,22 @@ impl Machine {
         builder.symbol("fsl_jit_frame_argument", frame_argument_shim as *const u8);
         builder.symbol("fsl_jit_frame_enter", frame_enter_shim as *const u8);
         builder.symbol("fsl_jit_frame_address", frame_address_shim as *const u8);
-        builder.symbol("fsl_jit_continuation_start", continuation_start_shim as *const u8);
-        builder.symbol("fsl_jit_continuation_store", continuation_store_shim as *const u8);
-        builder.symbol("fsl_jit_continuation_load", continuation_load_shim as *const u8);
-        builder.symbol("fsl_jit_continuation_release", continuation_release_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_continuation_start",
+            continuation_start_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_continuation_store",
+            continuation_store_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_continuation_load",
+            continuation_load_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_continuation_release",
+            continuation_release_shim as *const u8,
+        );
         builder.symbol("fsl_jit_frame_leave", frame_leave_shim as *const u8);
         let mut module = JITModule::new(builder);
         let pointer = module.target_config().pointer_type();
@@ -523,15 +556,53 @@ impl Machine {
         let literal = module
             .declare_function("fsl_jit_literal", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
-        let frame_start = module.declare_function("fsl_jit_frame_start", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
-        let frame_argument = module.declare_function("fsl_jit_frame_argument", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
-        let frame_enter = module.declare_function("fsl_jit_frame_enter", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
-        let frame_address = module.declare_function("fsl_jit_frame_address", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
-        let continuation_start = module.declare_function("fsl_jit_continuation_start", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
-        let continuation_store = module.declare_function("fsl_jit_continuation_store", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
-        let continuation_load = module.declare_function("fsl_jit_continuation_load", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
-        let continuation_release = module.declare_function("fsl_jit_continuation_release", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
-        let frame_leave = module.declare_function("fsl_jit_frame_leave", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
+        let frame_start = module
+            .declare_function("fsl_jit_frame_start", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let frame_argument = module
+            .declare_function(
+                "fsl_jit_frame_argument",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let frame_enter = module
+            .declare_function("fsl_jit_frame_enter", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let frame_address = module
+            .declare_function("fsl_jit_frame_address", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let continuation_start = module
+            .declare_function(
+                "fsl_jit_continuation_start",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let continuation_store = module
+            .declare_function(
+                "fsl_jit_continuation_store",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let continuation_load = module
+            .declare_function(
+                "fsl_jit_continuation_load",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let continuation_release = module
+            .declare_function(
+                "fsl_jit_continuation_release",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let frame_leave = module
+            .declare_function("fsl_jit_frame_leave", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
         Ok((
             Self {
                 module: Some(module),
@@ -732,7 +803,6 @@ impl Entry {
 mod exit_tests {
     use super::*;
     use crate::shim::{FrameOp, ShimOp};
-    use fsl_plan::Repr;
     use filament_eval::{CallFailure, FamilyOutcome, FamilyResult, StorageLimits};
     use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
     use filament_semantic_value::catalog::InternalFault;
@@ -744,6 +814,7 @@ mod exit_tests {
     };
     use fsl_eval::context::StorageSettings;
     use fsl_eval::value::S6aRewardEvaluator;
+    use fsl_plan::Repr;
     use fsl_semantics::check::PackageDeclarations;
     use ix_trace_rs::trace;
 

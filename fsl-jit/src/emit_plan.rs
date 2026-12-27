@@ -223,7 +223,7 @@ struct Emit<'b, 'm, 'g> {
     return_record: Option<Variable>,
 }
 
-impl Emit<'_, '_, '_> {
+impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
     fn body(mut self) -> Result<(), Failed> {
         let function = self.function;
         self.return_function = Some(self.builder.declare_var(types::I64));
@@ -685,15 +685,7 @@ impl Emit<'_, '_, '_> {
             ..
         }) = self.ops.get(id)
         {
-            return self.typed_call(
-                self.literal_shim,
-                *value,
-                operands,
-                location,
-                sites,
-                a,
-                b,
-            );
+            return self.typed_call(self.literal_shim, *value, operands, location, sites, a, b);
         }
         if let Some(Operation {
             kind: ShimOp::Frame(kind),
@@ -731,24 +723,12 @@ impl Emit<'_, '_, '_> {
                     a,
                     b,
                 ),
-                FrameOp::FrameEnter => self.typed_call(
-                    self.frame_enter_shim,
-                    (),
-                    operands,
-                    location,
-                    sites,
-                    a,
-                    b,
-                ),
-                FrameOp::FrameAddress => self.typed_call(
-                    self.frame_address_shim,
-                    (),
-                    operands,
-                    location,
-                    sites,
-                    a,
-                    b,
-                ),
+                FrameOp::FrameEnter => {
+                    self.typed_call(self.frame_enter_shim, (), operands, location, sites, a, b)
+                }
+                FrameOp::FrameAddress => {
+                    self.typed_call(self.frame_address_shim, (), operands, location, sites, a, b)
+                }
                 FrameOp::ContinuationStart => self.typed_call(
                     self.continuation_start_shim,
                     (),
@@ -785,15 +765,9 @@ impl Emit<'_, '_, '_> {
                     a,
                     b,
                 ),
-                FrameOp::FrameLeave => self.typed_call(
-                    self.frame_leave_shim,
-                    (),
-                    operands,
-                    location,
-                    sites,
-                    a,
-                    b,
-                ),
+                FrameOp::FrameLeave => {
+                    self.typed_call(self.frame_leave_shim, (), operands, location, sites, a, b)
+                }
             };
         }
         let index = i64::try_from(id).map_err(|_| fault("jit-plan-op-index"))?;
@@ -825,8 +799,8 @@ impl Emit<'_, '_, '_> {
                 sites,
             },
         });
-        let address = i64::try_from(record as usize)
-            .map_err(|_| fault("jit-operand-record-address"))?;
+        let address =
+            i64::try_from(record as usize).map_err(|_| fault("jit-operand-record-address"))?;
         let record = self.builder.ins().iconst(self.pointer, address);
         let function = self.module.declare_func_in_func(shim, self.builder.func);
         let call = self.builder.ins().call(function, &[self.ctx, record, a, b]);
@@ -834,7 +808,6 @@ impl Emit<'_, '_, '_> {
         self.leave_on_failure();
         Ok(value)
     }
-
 
     fn leave_on_failure(&mut self) {
         let failed =
