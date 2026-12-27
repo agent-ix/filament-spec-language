@@ -70,10 +70,12 @@ original proving context as an FR-071 replay request:
 - `fsl_replay::settle_verified_shadow` for a verified item. It derives the
   claim's declared bounds itself, checks CG's harness bounds against them,
   and settles `Failed`, `Incomplete`, `Inconclusive(KaniVacuousProof)` when
-  there are zero success checks, `Proved { Checks { n }, Uncertified }` for a
-  positive-check Kani proof, or `Tested`. The positive-check proof uses the
-  `bounded-proof` basis and names the Kani backend; an inconclusive result has
-  no proof basis or certification. It takes no native observation.
+  there are zero success checks or `cover_status` is `Unsatisfied`,
+  `Proved { Checks { n }, Uncertified }` only when `cover_status` is
+  `Satisfied` and all proof conditions hold, or `Tested`. The positive-check
+  proof uses the `bounded-proof` basis and names the Kani backend; an
+  inconclusive result has no proof basis or certification. It takes no native
+  observation.
 
 Both entries, like `fsl_replay::replay`, take a `ReplayLimits` (the
 `replay.input_bytes` bound) as their last argument, so a caller can raise it;
@@ -115,9 +117,14 @@ With the request, both entries take a `CompositeParityClaim`:
 
 `settle_verified_shadow` also takes a `VerifiedShadow`:
 
+`CoverStatus` is a closed enum: `Satisfied` means Kani's cover goal was met;
+`Unsatisfied` means the run was cover-unsatisfied. The settlement reads this
+status independently of the success-check count.
+
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `success_checks` | `u32` | The SUCCESS count of the verified run |
+| `success_checks` | `u32` | The SUCCESS count reported by the Kani run |
+| `cover_status` | `CoverStatus` | Whether Kani's cover goal was satisfied; `Unsatisfied` cannot support a proof |
 | `refinement` | `Refinement` | The refinement evidence of the verified harness (below) |
 
 **Refinement.** One closed enum, used by both entries, records what the
@@ -163,8 +170,8 @@ strengths and its `ShadowCounterexample` row for a falsified shadow harness.
   `operator`, `obligation_kind`, `harness_bounds`, `limits`
   and the observation as supplied. A falsified item's
   observation is its operands, `shadow`, `native` and `refinement`; a
-  verified item's is its `success_checks` and `refinement`. There is no
-  partial shape on any outcome. The consumer's check is
+  verified item's is its `success_checks`, `cover_status` and `refinement`.
+  There is no partial shape on any outcome. The consumer's check is
   `report.claim() == CompositeIdentity::new(obligation, &claim, evidence)`
   over what it sent, as in FR-357; a changed observation member makes them
   differ.
@@ -349,9 +356,9 @@ observation:
 | --- | --- | --- | --- |
 | V-1 | `refinement` is `Disagreed` | `Failed`, the plain variant with no cause of its own. The shadow disagrees with the production code, a CG defect; CG maps `Failed` to its own `CgDefect`. Never `Refuted` | internal failure |
 | V-2 | `refinement` is `CeilingReached` | `Incomplete(ResourceExhausted)`; the result records the refinement-ceiling stage | incomplete |
-| V-3 | `success_checks` is 0 | `Inconclusive(KaniVacuousProof)`, with no proof basis or certification | inconclusive, cause `kani_vacuous_proof` |
-| V-4 | `refinement` is `Exhausted`, and every derived position covered | `Proved { basis: Checks { success_checks }, certification: Uncertified }`, with the `bounded-proof` basis and Kani backend named | success |
-| V-5 | otherwise: `NotExhausted`, or `Exhausted` with a derived position not covered | `Tested`: success, never promoted to proof | success |
+| V-3 | `success_checks` is 0, or `cover_status` is `Unsatisfied` | `Inconclusive(KaniVacuousProof)`, with no proof basis or certification | inconclusive, cause `kani_vacuous_proof` |
+| V-4 | `cover_status` is `Satisfied`, `success_checks` is positive, `refinement` is `Exhausted`, and every derived position is covered | `Proved { basis: Checks { success_checks }, certification: Uncertified }`, with the `bounded-proof` basis and Kani backend named | success |
+| V-5 | `cover_status` is `Satisfied` and `success_checks` is positive, but `refinement` is `NotExhausted`, or `Exhausted` with a derived position not covered | `Tested`: success, never promoted to proof | success |
 
 - `Tested` SHALL map to `success` and SHALL never be promoted to `Proved`
   (FR-069).
@@ -377,10 +384,10 @@ request carries an `obligation_identity` that the replay carries unchanged.
 | FR-358-AC-1 | Falsified (row F-7), at `E`, with `refinement: Exhausted`, operands `Q { x: 1, s: [2] }` and `Q { x: 1, s: [3] }`, and `native` `Completed` or `Refused`: the exact equality verdict is `false`. A retained shadow `{ equal: true }` diverges; a shadow `{ equal: false }` agrees and settles `Inconclusive(ScalarAgrees)` with a `CompositeEquality` claim and an `Equality` outcome. At `N`, the exact verdict is the negation of `Equal`'s and agreement depends only on that verdict. No case settles `Refuted`. | Test (TC-907) |
 | FR-358-AC-2 | Falsified across rows F-2 to F-6: an `ExecutionFault` settles `Failed`; deadline, cancellation and storage stops preserve their common `StopRecord` without comparison; a value/search stop is compared by cause, setting, bound, needed amount, location and position. A right operand at `N` other than the package literal and a left operand at `E` with `x: 12` settle `RefusedInput` with no evaluation (F-3). A value or storage stop during operand admission settles `Incomplete { stage: Admission, stop }`; a value, search or storage stop during exact evaluation settles `Incomplete { stage: ExactEvaluation, stop }`, each with the common stop shape and without partial results. A refinement ceiling with admitted operands and completed native output settles `Incomplete { stage: RefinementCeiling, stop }`. The report preserves which stage stopped and does not carry evaluator usage totals. | Test (TC-907) |
 | FR-358-AC-3 | Both entries refuse, with the obligation identity carried, before any evaluation or settlement row: an undeclared `function` replay target (`UnknownFunction`, `missing-name`); a `node` the package does not hold, a `node` outside `f`'s body, and `operator` `NotEqual` at `E` (each `ScalarIdentity`, `invalid-request`, with its own cause); an `occurrence` the node does not have in `f`'s body, and one of another function (each `ScalarIdentity::Occurrence`). At `d(a: Q, b: Q): Boolean { (a = b) and (a = b) }`, one node with two occurrences, each occurrence settles under its own identity. Every outcome of both entries carries the full claim (`report.claim()`), and a changed observation member makes it differ from the claim sent. A raised `ReplayLimits.input_bytes` admits an S1 limit that the default refuses (`LimitAboveReader`). Neither entry calls `fsl_replay::replay` or selects a `Boolean` function to call. | Test (TC-907) |
-| FR-358-AC-4 | Verified, at `E`, with `success_checks` 4, `refinement: Exhausted` and `B`: `Proved { basis: Checks { success_checks: 4 }, certification: Uncertified }`, category success (row V-4), with the `bounded-proof` basis and Kani backend named. The same holds with harness `[-1, 10]` on the first `x`. At `N`, the literal operand derives no position, and `B`'s left half covers. At `k`, with request `DeclaredDomain`s substituting cardinality 5 for each `s`, harness cardinality 5 and `[0, 9]` on each element give `Proved`. With `enum Color { Red, Green, Blue }` and `c(a: Color, b: Color): Boolean { a == b }`, harness bounds `Variants { Blue, Green, Red }` on each operand give `Proved { basis: Checks { success_checks: 4 }, certification: Uncertified }`. | Test (TC-907) |
-| FR-358-AC-5 | Verified, with `success_checks` 4, `Tested`, category success and never `Proved` (row V-5), for each of: `NotExhausted` (CG's `_sampled` and `_not_run`) with `B`; `Exhausted` at `c` with `Variants { Green, Red }` on `a` and every variant on `b` (a partial variant set); `Exhausted` with `B` over `t(a: R, b: R): Boolean { a == b }`, where `record R { x: Int[0, 9]; label: Text[0, 4]; }` and `B` covers each `x` (a text leaf's whole declared domain cannot be shown covered); `Exhausted` with cardinality 2 on one `s`; `[0, 8]` on one `x`; no harness bound on one `x`; an empty harness list at `E`; harness depth 3 at `h`, whose recursive position has no `DeclaredDomain`; and harness cardinality 5 at `k` with no `DeclaredDomain`. | Test (TC-907) |
-| FR-358-AC-6 | Verified: `refinement: Disagreed` (CG's `refinement_failed`) settles `Failed`, category internal failure, never `Refuted`, whatever `success_checks` and the bounds (row V-1). `CeilingReached` (CG's `_inconclusive`) settles `Incomplete(ResourceExhausted)` (row V-2), with 4 checks and with 0. With `success_checks` 0, `Exhausted` and `B`, it settles `Inconclusive(KaniVacuousProof)`, category inconclusive with cause `kani_vacuous_proof` and no proof basis or certification (row V-3). | Test (TC-907) |
-| FR-358-AC-7 | Verified, each of these refuses with no settlement row, including with `success_checks` 0, so the refusal takes precedence over row V-3: a harness bound keyed at a path `Q` does not have (refused input, naming the key); two harness bounds on one key; an `IntegerRange` harness bound keyed at an `s`; and a request `DeclaredDomain` keyed at an `x`, which has an authored bound. At `c`, a `Variants` bound naming `Purple`, and a request `DeclaredDomain` over an enum position, each refuse naming the key. | Test (TC-907) |
+| FR-358-AC-4 | Verified with `cover_status: Satisfied`, at `E`, with `success_checks` 4, `refinement: Exhausted` and `B`: `Proved { basis: Checks { success_checks: 4 }, certification: Uncertified }`, category success (row V-4), with the `bounded-proof` basis and Kani backend named. The same holds with harness `[-1, 10]` on the first `x`. At `N`, the literal operand derives no position, and `B`'s left half covers. At `k`, with request `DeclaredDomain`s substituting cardinality 5 for each `s`, harness cardinality 5 and `[0, 9]` on each element give `Proved`. With `enum Color { Red, Green, Blue }` and `c(a: Color, b: Color): Boolean { a == b }`, harness bounds `Variants { Blue, Green, Red }` on each operand give `Proved { basis: Checks { success_checks: 4 }, certification: Uncertified }`. | Test (TC-907) |
+| FR-358-AC-5 | Verified with `cover_status: Satisfied` and `success_checks` 4, `Tested`, category success and never `Proved` (row V-5), for each of: `NotExhausted` (CG's `_sampled` and `_not_run`) with `B`; `Exhausted` at `c` with `Variants { Green, Red }` on `a` and every variant on `b` (a partial variant set); `Exhausted` with `B` over `t(a: R, b: R): Boolean { a == b }`, where `record R { x: Int[0, 9]; label: Text[0, 4]; }` and `B` covers each `x` (a text leaf's whole declared domain cannot be shown covered); `Exhausted` with cardinality 2 on one `s`; `[0, 8]` on one `x`; no harness bound on one `x`; an empty harness list at `E`; harness depth 3 at `h`, whose recursive position has no `DeclaredDomain`; and harness cardinality 5 at `k` with no `DeclaredDomain`. | Test (TC-907) |
+| FR-358-AC-6 | Verified: `refinement: Disagreed` (CG's `refinement_failed`) settles `Failed`, category internal failure, never `Refuted`, whatever `success_checks`, `cover_status` and the bounds (row V-1). `CeilingReached` (CG's `_inconclusive`) settles `Incomplete(ResourceExhausted)` (row V-2), with 4 checks and with 0. With `cover_status: Satisfied`, `success_checks` 0, `Exhausted` and `B`, it settles `Inconclusive(KaniVacuousProof)`, category inconclusive with cause `kani_vacuous_proof` and no proof basis or certification (row V-3). With `cover_status: Unsatisfied`, 4 checks, `Exhausted` and `B`, it also settles `Inconclusive(KaniVacuousProof)` with no proof basis or certification, never V-4. | Test (TC-907) |
+| FR-358-AC-7 | Verified with `cover_status: Satisfied`; each of these refuses with no settlement row, including with `success_checks` 0, so the refusal takes precedence over row V-3: a harness bound keyed at a path `Q` does not have (refused input, naming the key); two harness bounds on one key; an `IntegerRange` harness bound keyed at an `s`; and a request `DeclaredDomain` keyed at an `x`, which has an authored bound. At `c`, a `Variants` bound naming `Purple`, and a request `DeclaredDomain` over an enum position, each refuse naming the key. | Test (TC-907) |
 | FR-358-AC-8 | Falsified, row F-1: `refinement: Disagreed` settles `Disagreed`, which is `Failed`, never `Refuted`, for each of: a diverging shadow; an agreeing shadow; a left operand with `x: 12` (overriding the admission refusal); `native` `ExecutionFault` (overriding the native fault); and limits too small for the exact evaluation. A common-step refusal (an edited source) still refuses with `refinement: Disagreed`. | Test (TC-907) |
 | FR-358-AC-9 | `replay_composite_parity` refuses a request whose replay target is `frame_operation` (`Config::ConfigVersion`, `attemptUpdate`) or `state_clause` (`VersionAdvances`) `invalid_runtime_input`/`unknown-member` at `/replay/frame_operation` or `/replay/state_clause`, naming the target, the entry and the member `function`, before the recompile. | Test (TC-907) |
 
