@@ -104,17 +104,21 @@ and one provider answer per routed item, which FR-290 and FR-281 settle.
   when no applicable checker verifies them. An explicitly selected solver
   outside its declared capability or exact obligation form SHALL produce
   the named unsupported result.
-- FSL SHALL admit alternate solver attribution only from the first-party
-  linked SMT provider selected for the exact item in its original batch.
-  The provider SHALL supply the checked Z3 tool name and version only
-  after a query for that item actually starts under a tool selection
-  confirmed by the selection and final version probes. FSL SHALL check the
-  answer's batch, local index and capability association before preserving
-  that attribution in the item's existing FSpec FR-331
-  `accounting.cross_check_tool`. FSL SHALL refuse an answer that claims
-  this attribution without that association, including an answer from a
-  process provider. Missing configuration, failed probes, or a refusal to
-  launch SHALL supply no attribution when no query for that item started.
+- When a live answer reports alternate solver attribution, FSL SHALL admit
+  it only from the first-party linked SMT provider selected for the exact
+  item in its original batch. The provider SHALL associate the reported Z3
+  name and version with an actual started query attempt for that item.
+  The provider SHALL require that the version match both the selection and
+  final probe observations for that attempt. FSL SHALL check the answer's
+  batch, local index and capability
+  association before preserving the attribution in the
+  item's existing FSpec FR-331 `accounting.cross_check_tool`. FSL SHALL
+  refuse an answer that claims this attribution without that association,
+  including an answer from a process provider. Missing configuration,
+  failed probes, pre-launch cancellation, or a refusal to launch SHALL
+  supply no attribution when no query for that item started. A later
+  caller deadline or backend expiry SHALL preserve earlier admitted
+  attribution for the same item. Persisted readback follows FR-621.
 - The request's package bytes SHALL be the admitted bytes (FR-940). A
   request's `package` decodes with the v2 reader to the package the run
   analysed.
@@ -141,7 +145,7 @@ and one provider answer per routed item, which FR-290 and FR-281 settle.
 | FR-950-AC-4 | Negative: an item routed to a process provider over a package that `package` refuses to emit (FR-185) settles `unsupported` `unsupported_projection`/`unsupported-requested-capability` naming the capability kind and the backend, and the provider's `settle` is never called. | Test (TC-2660) |
 | FR-950-AC-5 | `fsl_command::run` over a run request whose call `Even(n)` holds a `value-validity` item named for the recording provider, with `options.provider_limits` setting `deadline_ms` 250, calls `provider::settle_items`, so the provider's `settle` receives one `ProviderRequest` built as AC-1 states with `request.deadline_ms` 250; the returned run outcome holds the call's result and the item's `proved` verdict naming the provider; the same request through `fsl_command::command::run` with no providers settles the item without calling the provider. | Test (TC-2664) |
 | FR-950-AC-6 | An analyze request selecting admitted linked SMT value, temporal, refinement and two-run items dispatches one provider batch in request order. Its schema-valid FR-331 items retain checked occurrences, effective FR-368 subjects and solver limits where those members apply. The linked selections retain the exact checked targets and per-item run limits for encoders and checkers. Stale or mismatched evidence cannot settle an item as proved or refuted. A named linked SMT route refuses an unadvertised checked form with no query execution or alternative native verdict. | Test |
-| FR-950-AC-7 | An eligible linked answer retains the checked Z3 version at the item's original request index when a same-item query starts. A probe alone or an attempt that never starts supplies no alternate tool. A stale batch, wrong index, mismatched capability or process provider answer carrying the attribution refuses through provider result admission. An independent item keeps its own accounting. | Test |
+| FR-950-AC-7 | An eligible linked answer retains the checked Z3 version at the item's original request index when an actual same-item query attempt starts after both probes. A later caller deadline or backend expiry preserves it. Missing configuration, failed probes, an attempt that never starts and a foreign attempt supply no alternate tool. A stale batch, wrong item index, mismatched capability or process provider answer claiming the attribution refuses through FSL live provider admission. An independent item keeps its own accounting. | Test |
 
 ## Dependencies
 
