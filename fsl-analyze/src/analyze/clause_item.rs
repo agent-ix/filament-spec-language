@@ -53,6 +53,8 @@ use crate::analyze::derived_item::NoLetters;
 use crate::analyze::protocol_item::over_instance;
 use crate::model_check::{manifest as en1, ModelCheckRequest, ProtocolCheckRequest};
 
+pub mod temporal_mutation;
+
 /// The replay source an EN-1 authored-clause counterexample carries: a
 /// witness transcript with no values, since the clause's lasso is the
 /// envelope's payload (FR-128).

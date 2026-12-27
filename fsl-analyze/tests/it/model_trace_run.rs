@@ -249,6 +249,102 @@ fn model_trace_with_a_disabled_step_has_no_activation_evidence() {
     assert!(activation.is_none());
 }
 
+#[test]
+#[trace("FR-1075-AC-3")]
+fn paired_mutation_replays_the_checked_activation_and_scores_only_its_fixed_oracle() {
+    use crate::counter::{clause_text_on, package_from_text, unit_text, universe, CounterStarts, CONTRACT};
+    use fsl_analyze::analyze::temporal_mutation::{
+        assess_model_lasso, TemporalCasePurpose, TemporalCaseResult, TemporalMutationCase,
+        TemporalMutationRefusal, TemporalMutationSide, TemporalSide,
+    };
+    use fsl_analyze::analyze::{
+        AnalyzeLimits, ClauseExplorationLimits, ClauseSubject, DeadlineSupply, RunInput,
+        SourceProvision, SubjectBinding,
+    };
+    use fsl_eval::temporal::TemporalPosition;
+
+    let (mut fixture, payload) = stuttering();
+    let other_initial = fixture.documents.start("other-initial", &[("c", 2)]);
+    let mut body = CONTRACT.to_owned();
+    for (name, guard, endpoint) in [
+        ("Narrow", "q.value = 1", 1),
+        ("Wide", "q.value = 1", 2),
+        ("Alternate", "q.value = 1", 1),
+        ("Inactive", "q.value < 0", 1),
+    ] {
+        body.push_str(&clause_text_on(
+            name,
+            &format!("on each (q: M::Counter) when ({guard})"),
+            &format!("eventually[0,{endpoint}] holds(c.value = 3)"),
+        ));
+    }
+    let unit = unit_text(&body);
+    let package = package_from_text(&fixture.documents.document, &unit);
+    let source = package.checker_record().source();
+    let provision = SourceProvision::single(source, unit.as_bytes());
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let binding = SubjectBinding {
+        packages: &fixture.documents.packages,
+        snapshots: &fixture.documents.snapshots,
+        initial: vec![other_initial, fixture.initial[0].clone()],
+        universe_selectors: fixture.initial.clone(),
+        universes: universe(&fixture.keys),
+    };
+    let at = TemporalPosition::new(1);
+    let make_subject = |name| {
+        let node = package.checked().temporal_clauses().iter()
+            .find(|node| node.clause().name() == name).expect("the source declares both variants and controls");
+        ClauseSubject::new(
+            &RunInput::source(&package),
+            binding.clone(),
+            limits,
+            &provision,
+            &fsl_replay::node_occurrence(node),
+            ClauseExplorationLimits::default(),
+        ).expect("the authored claim has independent checked identity")
+    };
+    let original = make_subject("Narrow");
+    let wide = make_subject("Wide");
+    let alternate = make_subject("Alternate");
+    let inactive = make_subject("Inactive");
+    let run = |original, names: (&str, &str), mutant, purpose| {
+        let side = |subject, name: &str| TemporalMutationSide {
+            subject,
+            source: ClauseRunSource::Program {
+                identity: SourceIdentity::new(source.authority(), source.identity()),
+                path: "counter.native".to_owned(),
+                bytes: unit.as_bytes().to_vec(),
+            },
+            name: name.to_owned(),
+            package_name: "package".to_owned(),
+            dependencies: DependencyInput::default(),
+        };
+        let ClauseRunSelection::Temporal { trace, over, .. } = selection(model_trace(&fixture, &payload)) else {
+            unreachable!("the fixture selects a model temporal claim");
+        };
+        assess_model_lasso(side(original, names.0), side(mutant, names.1), TemporalMutationCase {
+            trace, over, activation: at, purpose, source_limits: SpineLimits::default(),
+        }, &Cancel::new())
+    };
+    let semantic = run(&original, ("Narrow", "Wide"), &wide, TemporalCasePurpose::Semantic)
+        .expect("both declared variants bind");
+    let TemporalCaseResult::Different(witness) = semantic.result else {
+        panic!("the native false outcome must replay at the actual activation: {:?}", semantic.result);
+    };
+    assert_eq!(witness.violated, TemporalSide::Original);
+    assert_eq!(witness.witness.trace_position, at);
+    let fixed = |expected_original| TemporalCasePurpose::Fixed { expected_original };
+    assert!(matches!(run(&original, ("Narrow", "Wide"), &wide, fixed(false)).unwrap().result, TemporalCaseResult::Detected(_)));
+    assert!(matches!(run(&original, ("Narrow", "Wide"), &wide, fixed(true)).unwrap().result, TemporalCaseResult::OracleMismatch));
+    assert!(matches!(run(&original, ("Narrow", "Alternate"), &alternate, fixed(false)).unwrap().result, TemporalCaseResult::Missed));
+    let inactive_pair = run(&original, ("Narrow", "Inactive"), &inactive, fixed(false)).unwrap();
+    assert!(matches!(inactive_pair.mutant, ClauseDisposition::Temporal(TemporalVerdict::Inactive)));
+    assert!(matches!(inactive_pair.result, TemporalCaseResult::Unresolved));
+    // Alternate has the same source package and native false result. Use its
+    // name with Narrow's checked occurrence to try to substitute that witness.
+    assert!(matches!(run(&original, ("Alternate", "Wide"), &wide, fixed(false)), Err(TemporalMutationRefusal::Binding(TemporalSide::Original))));
+}
+
 /// FR-641-AC-4, FR-330-AC-16: over the model lasso `0, 1, 2, 3` and its
 /// terminal stutter, `always holds(c.value <= 1)` is violated at position 0.
 /// The decisive atom is read at position 2, the first state where it is

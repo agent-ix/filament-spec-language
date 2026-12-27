@@ -123,6 +123,7 @@ pub use clause_item::{
     ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
     CLAUSE_TRANSCRIPT,
 };
+pub use clause_item::temporal_mutation;
 pub use derived_item::{deadlock_model_item, PackageDeadlockSubject};
 pub(crate) use derived_item::{derived_target, NoLetters};
 #[cfg(feature = "test-support")]
