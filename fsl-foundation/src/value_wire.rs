@@ -1166,34 +1166,20 @@ impl ScalarWire {
 /// `filament-canonical` limit or number bound is reached.
 /// Encode a native value using the canonical iterative value writer.
 pub fn encode_element(value: &Value, w: &WireLimits<'_>) -> Result<Box<RawValue>, ValueWireError> {
-    let mut bytes = Vec::new();
-    let mut writer = Writer::new(&mut bytes, Limits::new(u64::MAX));
-    write_element(value, w, &mut writer)?;
-    writer.finish()?;
-    let text = String::from_utf8(bytes).map_err(|_| ValueWireError::Value("canonical text"))?;
-    Ok(RawValue::from_string(text)?)
-}
-
-/// Write a single native value into the caller's canonical document.
-///
-/// This uses the existing FR-181 value representation and the enclosing
-/// writer's limit and reservation. No separate encoded value is retained.
-///
-/// # Errors
-/// Returns the original typed value, kernel stop or canonical writer refusal.
-#[implements("FR-1059-AC-3")]
-pub fn write_element<S: Sink + ?Sized>(
-    value: &Value,
-    w: &WireLimits<'_>,
-    writer: &mut Writer<'_, S>,
-) -> Result<(), ValueWireError> {
     let encode = ElementEncode {
         value,
         limits: *w,
         unsupported: Cell::new(false),
         stopped: core::cell::RefCell::new(None),
     };
-    filament_canonical::Encode::encode_into(&encode, writer).map_err(|error| encode.failure(error))
+    match filament_canonical::to_vec(&encode, Limits::new(u64::MAX)) {
+        Ok(bytes) => {
+            let text =
+                String::from_utf8(bytes).map_err(|_| ValueWireError::Value("canonical text"))?;
+            Ok(RawValue::from_string(text)?)
+        }
+        Err(error) => Err(encode.failure(error)),
+    }
 }
 
 /// Count a value's canonical wire bytes without allocating the encoded text.
@@ -1854,38 +1840,6 @@ pub fn decode_element(
     match (values.pop(), values.is_empty()) {
         (Some(value), true) => Ok(value),
         _ => Err(underflow()),
-    }
-}
-
-#[cfg(test)]
-mod writer_tests {
-    use super::*;
-    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
-    use ix_trace_rs::trace;
-
-    #[trace("FR-1059-AC-3")]
-    #[test]
-    fn native_value_member_uses_the_enclosing_canonical_writer() {
-        let bounds = Bounds::new(crate::setting::default_value_limits(), Cancel::new());
-        let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
-        let wire = WireLimits::new(&bounds, &storage);
-        let value = Value::Boolean(true);
-        let expected = encode_element(&value, &wire).unwrap();
-        let mut bytes = Vec::new();
-        let mut writer = Writer::new(&mut bytes, Limits::new(256));
-        writer.begin_array().unwrap();
-        write_element(&value, &wire, &mut writer).unwrap();
-        writer.end_array().unwrap();
-        writer.finish().unwrap();
-        assert_eq!(&bytes[1..bytes.len() - 1], expected.get().as_bytes());
-
-        let mut limited = Vec::new();
-        let mut writer = Writer::new(&mut limited, Limits::new(2));
-        writer.begin_array().unwrap();
-        assert!(matches!(
-            write_element(&value, &wire, &mut writer),
-            Err(ValueWireError::Canonical(_))
-        ));
     }
 }
 
