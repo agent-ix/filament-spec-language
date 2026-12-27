@@ -18,7 +18,7 @@ const CELL_MASK: u32 = CELLS - 1;
 const VIOLATION_FLAG: u32 = 1 << (CELLS * 2);
 const MAX_STEPS: u32 = 4_096;
 const CPU_TILE: usize = 32;
-const PARALLEL_CHUNK: usize = CPU_TILE * 64;
+const MAX_CHUNK_TILES: usize = 64;
 const ROUNDS: usize = 11;
 const WARMUPS: usize = 2;
 const CASES: [(u32, u32); 6] = [
@@ -93,10 +93,15 @@ fn gpu_batch(
 }
 
 fn parallel_batch(pool: &rayon::ThreadPool, seeds: &[u32], output: &mut [u32], steps: u32) {
+    let tiles = seeds.len().div_ceil(CPU_TILE);
+    let chunk = tiles
+        .div_ceil(pool.current_num_threads())
+        .clamp(1, MAX_CHUNK_TILES)
+        * CPU_TILE;
     pool.install(|| {
         output
-            .par_chunks_mut(PARALLEL_CHUNK)
-            .zip(seeds.par_chunks(PARALLEL_CHUNK))
+            .par_chunks_mut(chunk)
+            .zip(seeds.par_chunks(chunk))
             .for_each(|(output, input)| cpu_batch(input, output, steps));
     });
 }
@@ -105,7 +110,8 @@ fn check_qualification(
     pool: &rayon::ThreadPool,
     mut kernel: Option<&mut PreparedU32Kernel>,
 ) -> Result<(), GpuError> {
-    let length = u32::try_from(PARALLEL_CHUNK + 1).expect("the fixture fits the launch ABI");
+    let length =
+        u32::try_from(CPU_TILE * MAX_CHUNK_TILES + 1).expect("the fixture fits the launch ABI");
     let mut seeds: Vec<u32> = (0..length).collect();
     let last = seeds.len() - 1;
     seeds[last] = 0;

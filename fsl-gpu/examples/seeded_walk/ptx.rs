@@ -5,10 +5,12 @@ use std::ffi::CString;
 
 use filament_exact::Cancel;
 use fsl_gpu::{GpuDevice, GpuError, PreparedU32Kernel, U32_BLOCK_THREADS};
+use ix_trace_rs::implements;
 
 use super::{CELL_MASK, MAX_STEPS, VIOLATION_FLAG};
 
 #[allow(unsafe_code)]
+#[implements("FR-1072-AC-5")]
 pub(super) fn prepare(device: &GpuDevice) -> Result<PreparedU32Kernel, GpuError> {
     let ptx = CString::new(format!(
         r#".version 7.1
