@@ -4259,6 +4259,10 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
         meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<Option<native_ir::NativeModelIr>, NativeIrExportError<E>> {
+        // Check the caller's preparation/cancellation meter before asking the
+        // ordinary model path to materialize its packed projection. This is
+        // the first potentially allocating step in complete-profile export.
+        meter().map_err(NativeIrExportError::Meter)?;
         for entry in &self.input.state_clauses {
             meter().map_err(NativeIrExportError::Meter)?;
             if !entry.invariant && entry.operation.is_none() {

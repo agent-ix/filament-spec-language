@@ -71,97 +71,101 @@ impl NativeSuccessorKernel for NativeKernel {
         let mut successors = Vec::new();
         let mut findings = Vec::new();
         for (operation_index, operation) in self.ir.operations.iter().enumerate() {
+            // FR-101 visits each operation's receivers in canonical reference
+            // order before advancing its argument odometer. The packed object
+            // slots are a separate layout order, so recover this sequence from
+            // the layout's canonical reference universe.
+            let receiver_indices = receiver_order(&self.ir, operation)?;
             let parameter_radices = operation
                 .parameters
                 .iter()
                 .map(|parameter| cardinality(&parameter.domain).ok_or_else(broken))
                 .collect::<Result<Vec<_>, _>>()?;
-            let Some(mut parameter_odometer) = Odometer::new(parameter_radices) else {
-                continue;
-            };
-            while let Some(parameter_digits) = parameter_odometer.next() {
-                let parameter_values = parameter_digits
-                    .iter()
-                    .map(|value| *value as u64)
-                    .collect::<Vec<_>>();
-                for (receiver_index, receiver_layout) in self.ir.layout.objects.iter().enumerate() {
-                    if !object_is_operation_receiver(predecessor, receiver_layout, operation)? {
-                        continue;
-                    }
-                    let receiver = u64::try_from(receiver_index).map_err(|_| broken())?;
-                    if !self.preconditions_hold(
-                        operation_index,
-                        operation,
-                        predecessor,
-                        &parameter_values,
-                        receiver,
-                    )? {
-                        continue;
-                    }
-                    for_each_candidate(
-                        &self.ir,
-                        operation_index,
-                        operation,
-                        &self.frames,
-                        predecessor,
-                        receiver,
-                        &parameter_values,
-                        &mut meter,
-                        ctx,
-                        |locals, post, writes, charged_candidates, ctx| {
-                            if !self.postconditions_hold(
-                                operation_index,
-                                operation,
-                                predecessor,
-                                post,
-                                locals,
-                                receiver,
-                            )? {
-                                return Ok(());
-                            }
-                            let invariant_outcomes = self.invariant_outcomes(post)?;
-                            let finding_outcomes = invariant_outcomes.clone();
-                            let (transition, arguments) = system.native_transition_for_candidate(
-                                operation,
-                                &self.ir.layout,
-                                u32::try_from(receiver_index).map_err(|_| broken())?,
-                                &parameter_values,
-                                ctx,
-                            )?;
-                            let (created, deleted) = membership_delta(&self.ir, predecessor, post)?;
-                            let result = fsl_eval::simulation::NativeCandidateResult {
-                                operation: u32::try_from(operation_index).map_err(|_| broken())?,
-                                operation_text: operation.operation_text.clone(),
-                                transition,
-                                receiver: u32::try_from(receiver_index).map_err(|_| broken())?,
-                                arguments,
-                                result: None,
-                                post_state: post.to_vec(),
-                                writes: writes.to_vec(),
-                                created,
-                                deleted,
-                                invariants: invariant_outcomes,
-                                charged_candidates,
-                            };
-                            let (transition, reached) = system.native_materialize_candidate(
-                                state,
-                                &self.ir.layout,
-                                result,
-                                ctx,
-                            )?;
-                            let candidate_findings = system.native_materialize_invariant_findings(
-                                &reached,
-                                &self.ir.layout,
-                                &self.ir.invariants,
-                                &finding_outcomes,
-                                ctx,
-                            )?;
-                            successors.push((transition, reached));
-                            findings.extend(candidate_findings);
-                            Ok(())
-                        },
-                    )?;
+            for (receiver_index, parameter_values) in
+                ReceiverParameterOrder::new(&receiver_indices, parameter_radices)
+            {
+                let receiver_layout = self
+                    .ir
+                    .layout
+                    .objects
+                    .get(receiver_index)
+                    .ok_or_else(broken)?;
+                if !object_is_operation_receiver(predecessor, receiver_layout, operation)? {
+                    continue;
                 }
+                let receiver = u64::try_from(receiver_index).map_err(|_| broken())?;
+                if !self.preconditions_hold(
+                    operation_index,
+                    operation,
+                    predecessor,
+                    &parameter_values,
+                    receiver,
+                )? {
+                    continue;
+                }
+                for_each_candidate(
+                    &self.ir,
+                    operation_index,
+                    operation,
+                    &self.frames,
+                    predecessor,
+                    receiver,
+                    &parameter_values,
+                    &mut meter,
+                    ctx,
+                    |locals, post, writes, charged_candidates, ctx| {
+                        if !self.postconditions_hold(
+                            operation_index,
+                            operation,
+                            predecessor,
+                            post,
+                            locals,
+                            receiver,
+                        )? {
+                            return Ok(());
+                        }
+                        let invariant_outcomes = self.invariant_outcomes(post)?;
+                        let finding_outcomes = invariant_outcomes.clone();
+                        let (transition, arguments) = system.native_transition_for_candidate(
+                            operation,
+                            &self.ir.layout,
+                            u32::try_from(receiver_index).map_err(|_| broken())?,
+                            &parameter_values,
+                            ctx,
+                        )?;
+                        let (created, deleted) = membership_delta(&self.ir, predecessor, post)?;
+                        let result = fsl_eval::simulation::NativeCandidateResult {
+                            operation: u32::try_from(operation_index).map_err(|_| broken())?,
+                            operation_text: operation.operation_text.clone(),
+                            transition,
+                            receiver: u32::try_from(receiver_index).map_err(|_| broken())?,
+                            arguments,
+                            result: None,
+                            post_state: post.to_vec(),
+                            writes: writes.to_vec(),
+                            created,
+                            deleted,
+                            invariants: invariant_outcomes,
+                            charged_candidates,
+                        };
+                        let (transition, reached) = system.native_materialize_candidate(
+                            state,
+                            &self.ir.layout,
+                            result,
+                            ctx,
+                        )?;
+                        let candidate_findings = system.native_materialize_invariant_findings(
+                            &reached,
+                            &self.ir.layout,
+                            &self.ir.invariants,
+                            &finding_outcomes,
+                            ctx,
+                        )?;
+                        successors.push((transition, reached));
+                        findings.extend(candidate_findings);
+                        Ok(())
+                    },
+                )?;
             }
         }
         Ok(Expansion {
@@ -169,6 +173,75 @@ impl NativeSuccessorKernel for NativeKernel {
             findings,
         })
     }
+}
+
+/// Receiver-major invocation order: the receiver sequence is already sorted
+/// by canonical reference identity, and each receiver owns a fresh typed
+/// parameter odometer.
+struct ReceiverParameterOrder<'a> {
+    receivers: &'a [usize],
+    parameter_radices: Vec<u128>,
+    receiver: usize,
+    parameters: Option<Odometer>,
+}
+
+impl<'a> ReceiverParameterOrder<'a> {
+    fn new(receivers: &'a [usize], parameter_radices: Vec<u128>) -> Self {
+        Self {
+            receivers,
+            parameter_radices,
+            receiver: 0,
+            parameters: None,
+        }
+    }
+}
+
+impl Iterator for ReceiverParameterOrder<'_> {
+    type Item = (usize, Vec<u64>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let receiver = *self.receivers.get(self.receiver)?;
+            if self.parameters.is_none() {
+                self.parameters = Odometer::new(self.parameter_radices.clone());
+                if self.parameters.is_none() {
+                    return None;
+                }
+            }
+            if let Some(digits) = self.parameters.as_mut().and_then(Odometer::next) {
+                return Some((receiver, digits.iter().map(|value| *value as u64).collect()));
+            }
+            self.receiver += 1;
+            self.parameters = None;
+        }
+    }
+}
+
+/// Return fixed object slots in the same order as their canonical admitted
+/// receiver references. The packed state layout order is not the transition
+/// enumeration order.
+fn receiver_order(
+    ir: &NativeModelIr,
+    operation: &NativeOperation,
+) -> Result<Vec<usize>, ExpansionFailure> {
+    let mut ordered = Vec::new();
+    for reference in &ir.layout.references {
+        let Some((object_index, _)) = ir.layout.objects.iter().enumerate().find(|(_, object)| {
+            object.identity.universe.as_ref() == Some(reference.reference.universe())
+                && object.identity.key.as_slice()
+                    == reference.reference.object().as_str().as_bytes()
+                && object.variants.iter().any(|variant| {
+                    variant.declaration == operation.receiver_variant
+                        && variant.effective.as_ref() == Some(reference.reference.object_type())
+                })
+        }) else {
+            continue;
+        };
+        if !ordered.contains(&object_index) {
+            ordered.push(object_index);
+        }
+    }
+    Ok(ordered)
 }
 
 impl NativeKernel {
@@ -420,4 +493,31 @@ fn broken() -> ExpansionFailure {
         "runtime_invariant",
         "established-invariant-broken",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ReceiverParameterOrder;
+
+    #[test]
+    fn two_receivers_then_two_parameter_dimensions_match_reference_order() {
+        // The canonical reference walk yields object slots [3, 1] for this
+        // fixture; the reference invocation loop exhausts every parameter
+        // tuple for one receiver before advancing to the next receiver.
+        let actual = ReceiverParameterOrder::new(&[3, 1], vec![2, 2]).collect::<Vec<_>>();
+        let mut reference = Vec::new();
+        for receiver in [3, 1] {
+            for first in 0..2 {
+                for second in 0..2 {
+                    reference.push((receiver, vec![first, second]));
+                }
+            }
+        }
+        assert_eq!(
+            reference.len(),
+            8,
+            "two receivers × two parameters × two values"
+        );
+        assert_eq!(actual, reference);
+    }
 }

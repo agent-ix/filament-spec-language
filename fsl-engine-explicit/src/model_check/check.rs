@@ -99,7 +99,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::InitialStream;
 use fsl_foundation::stop_record::StopRecord;
 
-use super::NativePreparationBudget;
+use super::{NativePreparationBudget, NativePreparationRefusal};
 use crate::model_check::exec;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
@@ -369,18 +369,22 @@ fn maybe_install_native<'a>(
         return Ok(());
     }
 
-    // This structural/profile walk is explicitly outside native preparation
-    // limits. It only decides the route and retains no generated layout/code.
-    let classified = system.native_model_ir(ctx, &mut || Ok::<(), std::convert::Infallible>(()));
-    if !matches!(classified, Ok(Some(_))) {
-        return Ok(());
-    }
-
     let mut budget =
         NativePreparationBudget::with_bounds(request.native_prepare_limits, ctx.bounds());
     let prepared_ir = match system.native_model_ir(ctx, &mut || budget.visit()) {
         Ok(Some(ir)) => ir,
-        Ok(None) => return Err(native_route_fault()),
+        // The complete checked export is the sole profile classifier. An
+        // unsupported occurrence is returned with its typed source locus and
+        // no compiler has run, so the exact reference provider remains valid.
+        Ok(None) => return Ok(()),
+        Err(fsl_eval::simulation::NativeIrExportError::Unsupported { kind, locus }) => {
+            // Keep the typed refusal available at the preparation boundary
+            // before selecting the exact reference route. No compiler was
+            // invoked, so this is a profile admission decision, not fallback
+            // after native preparation.
+            let _refusal = NativePreparationRefusal::from_export(kind, locus);
+            return Ok(());
+        }
         Err(NativeIrExportError::Meter(failure)) => {
             return Err(ModelCheckRefusal::StateUnobservable(
                 ExpansionFailure::Stopped(failure.stop_record()),

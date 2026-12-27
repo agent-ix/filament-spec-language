@@ -126,6 +126,38 @@ mod worker_determinism_tests {
     }
 
     #[test]
+    #[trace("FR-1070-AC-6", "FR-1070-AC-8")]
+    fn zero_work_limit_stops_before_native_export_or_compiler() {
+        let (world, letters) = finite_safety_world();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut subject = world.subject();
+        subject.simulation.input = subject
+            .simulation
+            .input
+            .clone()
+            .with_native_kernel_compiler(Arc::new(StopDuringNativeCompile(Arc::clone(&calls))));
+        let mut request = safety_request(
+            &world,
+            &letters,
+            NativePreparationLimits {
+                compile_work_units: 0,
+                code_bytes: 1_000_000,
+            },
+            None,
+        );
+        request.subject = subject;
+
+        let refusal = with_ctx(|ctx| check_model(request, ctx))
+            .expect_err("zero preparation work stops before the exporter");
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        let ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(stop)) = refusal else {
+            panic!("expected the native preparation work stop, got {refusal:?}");
+        };
+        assert_eq!(stop.setting, Some("model_check.native_prepare_work_units"));
+        assert_eq!(stop.bound, Some(0));
+    }
+
+    #[test]
     #[trace("FR-1070-AC-5")]
     fn unsupported_checked_call_routes_to_reference_without_compiler_call() {
         let document = counter::document(false);

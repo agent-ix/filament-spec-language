@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1070: independent native-kernel preparation budgets.
 
-use filament_checked::key::DeclarationKey;
-use filament_exact::NodeKey;
 use filament_exact::{Cancel, Needed};
 use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 use ix_trace_rs::implements;
@@ -125,6 +123,8 @@ pub enum NativeUnsupportedConstruct {
     Rational,
     /// An integer without a proven finite interval.
     UnboundedInteger,
+    /// A value domain with no proven finite identity universe.
+    UnboundedValueDomain,
     /// Text values.
     Text,
     /// Composite, record, or union values.
@@ -141,10 +141,16 @@ pub enum NativeUnsupportedConstruct {
     DynamicCall,
     /// An operation with a result value.
     OperationResult,
+    /// Operation declaration or operation contract outside the profile.
+    Operation,
+    /// State constraint clause outside the profile.
+    ConstraintClause,
     /// Random or probabilistic effects.
     ProbabilisticEffect,
     /// Expression outside the profile grammar.
     Expression,
+    /// Value shape outside the named scalar categories.
+    ValueShape,
     /// Operation frame outside the profile.
     Frame,
     /// Temporal or liveness request feature outside the profile.
@@ -165,6 +171,7 @@ impl NativeUnsupportedConstruct {
             Self::Binary32 => "binary32",
             Self::Rational => "rational",
             Self::UnboundedInteger => "unbounded-integer",
+            Self::UnboundedValueDomain => "unbounded-value-domain",
             Self::Text => "text",
             Self::CompositeValue => "composite-record-union",
             Self::Sequence => "sequence",
@@ -173,8 +180,11 @@ impl NativeUnsupportedConstruct {
             Self::RelationshipExtent => "relationship-extent",
             Self::DynamicCall => "dynamic-call",
             Self::OperationResult => "operation-result",
+            Self::Operation => "operation",
+            Self::ConstraintClause => "constraint-clause",
             Self::ProbabilisticEffect => "random-probabilistic-effect",
             Self::Expression => "expression-outside-grammar",
+            Self::ValueShape => "value-shape-outside-profile",
             Self::Frame => "frame-outside-profile",
             Self::TemporalRequest => "temporal-request",
             Self::ReductionRequest => "reduction-request",
@@ -187,17 +197,9 @@ impl NativeUnsupportedConstruct {
 /// Source location for a stable native refusal.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NativeRefusalLocus {
-    /// Checked declaration and smallest inadmissible child occurrence.
-    Checked {
-        /// The owning checked declaration occurrence.
-        declaration: DeclarationKey,
-        /// The checked child node that causes refusal.
-        node: NodeKey,
-        /// Source artifact id, when supplied by the checked input.
-        artifact_id: Option<String>,
-        /// Original source coordinates, when supplied by the checked input.
-        coordinates: Option<fsl_foundation::SourceCoordinates>,
-    },
+    /// Exact checked exporter locus, including declaration, child identity,
+    /// artifact and coordinates where the checked input retained them.
+    Checked(fsl_eval::simulation::native_ir::NativeSourceLocus),
     /// Request-only feature that has no authored source node.
     RequestMember {
         /// Stable request path such as `request.fingerprint`.
@@ -214,6 +216,48 @@ pub struct NativePreparationRefusal {
     pub construct: NativeUnsupportedConstruct,
     /// The checked occurrence or request-member path that caused refusal.
     pub locus: NativeRefusalLocus,
+}
+
+impl NativePreparationRefusal {
+    /// Preserve the checked exporter’s typed refusal family and exact source
+    /// locus at the public native preparation boundary.
+    #[must_use]
+    pub fn from_export(
+        kind: fsl_eval::simulation::native_ir::NativeIrUnsupported,
+        locus: fsl_eval::simulation::native_ir::NativeSourceLocus,
+    ) -> Self {
+        use fsl_eval::simulation::native_ir::NativeIrUnsupported as Source;
+
+        let code = if matches!(kind, Source::RequiresExplicitBound) {
+            NativeRefusalCode::RequiresExplicitBound
+        } else {
+            NativeRefusalCode::Unsupported
+        };
+        let construct = match kind {
+            Source::RequiresExplicitBound => NativeUnsupportedConstruct::UnboundedValueDomain,
+            Source::Binary32 => NativeUnsupportedConstruct::Binary32,
+            Source::Rational => NativeUnsupportedConstruct::Rational,
+            Source::Text => NativeUnsupportedConstruct::Text,
+            Source::CompositeValue => NativeUnsupportedConstruct::CompositeValue,
+            Source::Sequence => NativeUnsupportedConstruct::Sequence,
+            Source::Set => NativeUnsupportedConstruct::Set,
+            Source::Map => NativeUnsupportedConstruct::Map,
+            Source::RelationshipExtent => NativeUnsupportedConstruct::RelationshipExtent,
+            Source::DynamicCall => NativeUnsupportedConstruct::DynamicCall,
+            Source::OperationResult => NativeUnsupportedConstruct::OperationResult,
+            Source::ProbabilisticEffect => NativeUnsupportedConstruct::ProbabilisticEffect,
+            Source::ValueShape => NativeUnsupportedConstruct::ValueShape,
+            Source::Expression => NativeUnsupportedConstruct::Expression,
+            Source::Operation => NativeUnsupportedConstruct::Operation,
+            Source::ConstraintClause => NativeUnsupportedConstruct::ConstraintClause,
+            Source::Frame => NativeUnsupportedConstruct::Frame,
+        };
+        Self {
+            code,
+            construct,
+            locus: NativeRefusalLocus::Checked(locus),
+        }
+    }
 }
 
 impl NativePreparationFailure {
@@ -389,6 +433,7 @@ impl fsl_eval::simulation::NativeKernelPreparationMeter for NativePreparationBud
 mod tests {
     use super::*;
     use filament_exact::{Cancel, CancelCause};
+    use fsl_eval::simulation::native_ir::{NativeIrNodeIdentity, NativeSourceLocus};
     use fsl_foundation::stop_record::{StopCause, StopUnit};
     use ix_trace_rs::trace;
 
@@ -478,5 +523,96 @@ mod tests {
                 needed: NativePreparationNeeded::AtLeast(1),
             })
         );
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-5")]
+    fn every_export_refusal_family_has_a_stable_public_code_and_source_locus() {
+        use fsl_eval::simulation::native_ir::NativeIrUnsupported as Source;
+
+        let declaration = filament_checked::key::DeclarationKey {
+            package: "test/native-profile".to_owned(),
+            node: "ix://test/native-profile/Counter".to_owned(),
+        };
+        let source_locus = NativeSourceLocus {
+            declaration: declaration.clone(),
+            node: NativeIrNodeIdentity::Declaration(declaration.clone()),
+            artifact_id: Some("model.native".to_owned()),
+            coordinates: None,
+        };
+        let cases = [
+            (
+                Source::RequiresExplicitBound,
+                NativeRefusalCode::RequiresExplicitBound,
+                "unbounded-value-domain",
+            ),
+            (Source::Binary32, NativeRefusalCode::Unsupported, "binary32"),
+            (Source::Rational, NativeRefusalCode::Unsupported, "rational"),
+            (Source::Text, NativeRefusalCode::Unsupported, "text"),
+            (
+                Source::CompositeValue,
+                NativeRefusalCode::Unsupported,
+                "composite-record-union",
+            ),
+            (Source::Sequence, NativeRefusalCode::Unsupported, "sequence"),
+            (Source::Set, NativeRefusalCode::Unsupported, "set"),
+            (Source::Map, NativeRefusalCode::Unsupported, "map"),
+            (
+                Source::RelationshipExtent,
+                NativeRefusalCode::Unsupported,
+                "relationship-extent",
+            ),
+            (
+                Source::DynamicCall,
+                NativeRefusalCode::Unsupported,
+                "dynamic-call",
+            ),
+            (
+                Source::OperationResult,
+                NativeRefusalCode::Unsupported,
+                "operation-result",
+            ),
+            (
+                Source::ProbabilisticEffect,
+                NativeRefusalCode::Unsupported,
+                "random-probabilistic-effect",
+            ),
+            (
+                Source::ValueShape,
+                NativeRefusalCode::Unsupported,
+                "value-shape-outside-profile",
+            ),
+            (
+                Source::Expression,
+                NativeRefusalCode::Unsupported,
+                "expression-outside-grammar",
+            ),
+            (
+                Source::Operation,
+                NativeRefusalCode::Unsupported,
+                "operation",
+            ),
+            (
+                Source::ConstraintClause,
+                NativeRefusalCode::Unsupported,
+                "constraint-clause",
+            ),
+            (
+                Source::Frame,
+                NativeRefusalCode::Unsupported,
+                "frame-outside-profile",
+            ),
+        ];
+
+        for (kind, code, construct) in cases {
+            let refusal = NativePreparationRefusal::from_export(kind, source_locus.clone());
+            assert_eq!(refusal.code, code, "{kind:?}");
+            assert_eq!(refusal.construct.as_str(), construct, "{kind:?}");
+            assert_eq!(
+                refusal.locus,
+                NativeRefusalLocus::Checked(source_locus.clone()),
+                "{kind:?} preserves its source-authenticated locus"
+            );
+        }
     }
 }
