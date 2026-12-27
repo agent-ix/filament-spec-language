@@ -495,7 +495,11 @@ enum RationalBinaryOp {
 /// Each `run_*` method implements one operation and preserves its typed stop,
 /// refusal, incomplete outcome, loss records, locations, and live-frame
 /// accounting. Backends provide the compiled control flow and call the
-/// operation method selected by the lowered plan.
+/// operation method selected by the lowered plan. For each operation, the
+/// caller must first call [`Self::dispatch`], then check any register operands
+/// with [`Self::operand_refusal_meta`], and preserve [`Self::stop_record`]
+/// before calling [`Self::unwind_calls`] after a stop. Dropping the executor
+/// also clears open frames as a fallback for early exits.
 pub struct Executor<'a, 'e> {
     exec: &'a mut EvalContext<'e>,
     types: &'a TypeEnvironment,
@@ -736,6 +740,18 @@ impl<'a, 'e> Executor<'a, 'e> {
         self.clear_call(index)
             .map_err(|invariant| Halt::Fault(invariant.invariant()))?;
         Ok(index)
+    }
+}
+
+impl Drop for Executor<'_, '_> {
+    fn drop(&mut self) {
+        // Generated callers normally preserve a stop record and then call
+        // `unwind_calls`. Keep the borrowed context balanced as a fallback
+        // when a caller exits early with `?` or is otherwise dropped.
+        while self.call_frames.pop().is_some() {
+            self.exec.pop_frame();
+        }
+        self.continuations.clear();
     }
 }
 
