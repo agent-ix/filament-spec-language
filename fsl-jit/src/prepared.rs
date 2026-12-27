@@ -968,8 +968,8 @@ pub(super) fn finish_evaluation(
             })
         }
         (_, Some(Halt::Fault(invariant))) => {
-            // Keep the established JIT diagnostic identifiers stable while
-            // the operation implementation is owned by fsl-plan.
+            // Keep the established JIT frame-accounting identifiers stable while
+            // the shared executor owns their invariant checks.
             let invariant = match invariant {
                 "executor-value-handle-overflow" => "jit-value-handle-overflow",
                 "executor-live-occurrences-do-not-underflow" => {
