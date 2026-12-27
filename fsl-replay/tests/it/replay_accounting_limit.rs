@@ -175,15 +175,6 @@ fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
         ),
         ("s1.tokens", SOURCE, "p", 0, 100_000, SpineStage::Source, 1),
         ("s1.nodes", SOURCE, "p", 0, 50_000, SpineStage::Source, 1),
-        (
-            "s1.work_units",
-            SOURCE,
-            "p",
-            0,
-            1_000_000,
-            SpineStage::Source,
-            1,
-        ),
         ("s3.nodes", SOURCE, "p", 0, 100_000, SpineStage::Check, 1),
         (
             "s3.input_bytes",
@@ -256,6 +247,19 @@ fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
             "raising {setting} to {raised} lets the same source recompile"
         );
     }
+
+    let mut retired_work_limit = request(SOURCE, "p", 3);
+    retired_work_limit
+        .stage_limits
+        .insert("s1.work_units".to_owned(), 0);
+    assert!(matches!(
+        fsl_replay::decode_replay_request(
+            retired_work_limit,
+            ReplayLimits::default()
+        ),
+        Err(fsl_replay::ReplayRequestRefusal::StageLimitEntry { name })
+            if name == "s1.work_units"
+    ));
 
     let invalid = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
