@@ -279,7 +279,9 @@ fn a_replayed_call_resolves_and_round_trips_its_live_occurrence_stop() {
             let record = outcome.stop().expect("an evaluation stop");
             let json = serde_json::to_value(record.wire::<(), _>(|_| ())).unwrap();
             let decoded = fsl_replay_spine::spine::native_result::read_result_entry_stop(&json)
-                .expect("the production strict reader accepts the projected stop");
+                .unwrap_or_else(|error| {
+                    panic!("strict read at {}: {}", error.member.as_str(), error.source)
+                });
             assert_eq!(decoded.cause, StopCause::LiveFrames);
             assert_eq!(decoded.setting, Some("evaluation.live_occurrences"));
             assert_eq!(decoded.bound, Some(0));

@@ -608,7 +608,7 @@ mod cancellation_tests {
 
     use ix_trace_rs::trace;
 
-    use super::{ExploreStop, Graph};
+    use super::{poll, ExploreStop, Graph};
     use crate::exec_fixture::Root;
     use filament_exact::{Cancel, CancelCause};
     use fsl_foundation::stop_record::StopCause;

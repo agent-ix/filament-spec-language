@@ -250,7 +250,10 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
     assert!(stop.needed.is_none());
     let wire = serde_json::to_value(stop.wire::<(), _>(|_| ())).unwrap();
     assert!(wire["needed"].is_null());
-    let decoded = fsl_replay_spine::spine::native_result::read_result_entry_stop(&wire).unwrap();
+    let decoded = fsl_replay_spine::spine::native_result::read_result_entry_stop(&wire)
+        .unwrap_or_else(|error| {
+            panic!("strict read at {}: {}", error.member.as_str(), error.source)
+        });
     assert_eq!(decoded.setting, stop.setting);
     assert_eq!(decoded.bound, stop.bound);
     assert_eq!(decoded.needed, stop.needed);
