@@ -496,7 +496,7 @@ fn broken() -> ExpansionFailure {
 #[cfg(test)]
 mod tests {
     use super::{receiver_order, ReceiverParameterOrder};
-    use fsl_eval::simulation::native_ir::{
+    use fsl_eval::simulation::{
         NativeInitialStates, NativeIrNodeIdentity, NativeModelIr, NativeObjectIdentity,
         NativeObjectLayout, NativeOperation, NativeSourceLocus, NativeStateLayout,
         NativeVariantLayout,
