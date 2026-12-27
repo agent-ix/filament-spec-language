@@ -26,6 +26,7 @@ use ix_trace_rs::trace;
 use crate::temporal_trace::{fixture, Fixture, EVENT, INFINITE};
 
 const LIMIT: u64 = 1 << 16;
+const FIXED_SAMPLE: &str = "filament.temporal.fixed-sample.false-extension/v1";
 const WHEN: &str = "on each (q: Counter) when (true)";
 const EACH: &str = "on each (q: Counter)";
 const ORIGIN: &str = "on origin";
@@ -172,7 +173,7 @@ fn reading(holds: bool) -> AtomReading {
 }
 
 /// Whether the clause holds on `trace` over `word`, by the evaluator.
-fn evaluator_holds(subject: &Subject, word: &[Letter], trace: TemporalTrace) -> bool {
+fn evaluator_outcome(subject: &Subject, word: &[Letter], trace: TemporalTrace) -> TemporalOutcome {
     let loop_edge_counts = match (trace, subject.property.uncounted()) {
         (TemporalTrace::Lasso { prefix, .. }, Some(uncounted)) => usize::try_from(prefix)
             .ok()
@@ -186,11 +187,120 @@ fn evaluator_holds(subject: &Subject, word: &[Letter], trace: TemporalTrace) -> 
         loop_edge_counts,
     };
     let mut meter = crate::ctx();
-    match evaluate(&subject.fixture.clause, trace, &mut letters, &mut meter) {
-        Ok(TemporalOutcome::Holds) => true,
-        Ok(TemporalOutcome::Violated { .. }) => false,
+    evaluate(&subject.fixture.clause, trace, &mut letters, &mut meter)
+        .unwrap_or_else(|error| panic!("{}: the evaluator stopped: {error:?}", subject.body))
+}
+
+fn evaluator_holds(subject: &Subject, word: &[Letter], trace: TemporalTrace) -> bool {
+    match evaluator_outcome(subject, word, trace) {
+        TemporalOutcome::Holds => true,
+        TemporalOutcome::Violated { .. } => false,
         other => panic!("{}: the evaluator settled {other:?}", subject.body),
     }
+}
+
+/// The first finite bad prefix, if the supplied word already violates the
+/// automaton. Terminal false extension is checked separately because it can
+/// settle a closed trace without changing the activation's failure position.
+fn monitor_first_bad_prefix(automaton: PropertyAutomaton, word: &[Letter]) -> Option<u64> {
+    let mut monitor = Monitor::bad_prefix(automaton, LIMIT).expect("a safety automaton");
+    let mut state = monitor.initial().expect("the initial state fits");
+    for (position, letter) in word.iter().enumerate() {
+        state = monitor
+            .step(state, *letter)
+            .expect("the monitor reads the letter");
+        if monitor.is_rejecting(state).expect("a reached state") {
+            return Some(u64::try_from(position).expect("a small position"));
+        }
+    }
+    None
+}
+
+fn letter(subject: &Subject, holds: bool, activates: bool) -> Letter {
+    let mut result = if holds {
+        Letter::default().with(atom(0))
+    } else {
+        Letter::default()
+    };
+    if activates {
+        if let Some(when) = subject.property.when() {
+            result = result.with(when);
+        }
+    }
+    result
+}
+
+/// IR-1783 X7: the same short prefix is interpreted by the evaluator and
+/// automaton at each untimed profile boundary. Closed event/fixed-sample
+/// traces settle at the first failing position; an infinite lasso reports
+/// the same position and its violation is accepted by the automaton of the
+/// negation. A closed finite window additionally settles by false extension.
+#[trace("TC-837", "FR-327-AC-1", "FR-338-AC-6")]
+#[test]
+fn published_profile_boundary_vectors_match_temporal_trace() {
+    for profile in [EVENT, FIXED_SAMPLE] {
+        let subject = subject_with(profile, ORIGIN, "always holds(p)");
+        let word = [
+            letter(&subject, true, false),
+            letter(&subject, false, false),
+        ];
+        assert_eq!(
+            evaluator_outcome(&subject, &word, TemporalTrace::Finite { len: 2 }),
+            TemporalOutcome::Violated {
+                at: TemporalPosition::new(1),
+            },
+            "{profile}: closed trace first failure"
+        );
+        assert_eq!(
+            monitor_first_bad_prefix(subject.property, &word),
+            Some(1),
+            "{profile}: monitor first failure"
+        );
+    }
+
+    let subject = infinite("always holds(p)");
+    let word = [
+        letter(&subject, true, false),
+        letter(&subject, false, false),
+    ];
+    assert_eq!(
+        evaluator_outcome(
+            &subject,
+            &word,
+            TemporalTrace::Lasso {
+                prefix: 1,
+                loop_len: 1,
+            },
+        ),
+        TemporalOutcome::Violated {
+            at: TemporalPosition::new(1),
+        },
+        "infinite lasso first failure"
+    );
+    assert!(accepts(&subject.gba, &word, 1));
+
+    let subject = bounded("eventually[0,2] holds(p)");
+    let word = [letter(&subject, false, false); 2];
+    assert_eq!(
+        evaluator_outcome(&subject, &word, TemporalTrace::Finite { len: 2 }),
+        TemporalOutcome::Violated {
+            at: TemporalPosition::new(0),
+        },
+        "closed window fails at its activation"
+    );
+    let mut monitor = Monitor::bad_prefix(&subject.gba, LIMIT).expect("a safety automaton");
+    let mut state = monitor.initial().expect("the initial state fits");
+    for letter in word {
+        state = monitor
+            .step(state, letter)
+            .expect("the monitor reads the letter");
+    }
+    assert!(
+        monitor
+            .false_extension_rejects(state)
+            .expect("terminal false extension fits"),
+        "closed window terminal false extension"
+    );
 }
 
 /// Whether `gba` accepts the lasso `word`, whose loop starts at `prefix`: a
