@@ -2,6 +2,7 @@
 //! Original occurrences, private arena identifiers and the shared program.
 
 use std::collections::HashSet;
+use std::fmt::Debug;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use filament_contract_model::{
@@ -466,14 +467,20 @@ pub enum Invocation<'a, Snapshot, Abi> {
 /// Read-only projection supplied by the adapter for the one original checked
 /// member and its resolved invocation. A production consumer specifies that
 /// adapter's concrete type as its source.
-pub trait MemberSource<'a, Snapshot, Abi> {
+pub trait MemberSource<'a, Snapshot, Abi>: Debug + Send + Sync {
     /// The original selected member occurrence.
     fn original(&self) -> Occurrence<'a>;
+    /// The original selected semantic rule.
+    fn kind(&self) -> RuleKind;
+    /// The complete scoped semantic widths, sizes and trace bounds.
+    fn bounds(&self) -> &Bounds;
     /// The complete ordered checked census of original read paths and domains.
     fn reads(&self) -> &[ReadSite<'a>];
     /// The original input-only or resolved code invocation for this member.
     fn invocation(&self) -> &Invocation<'a, Snapshot, Abi>;
 }
+
+type MemberBorrow<'a> = &'a (dyn Debug + Send + Sync);
 
 /// The effect comparison sites in their original order.
 #[derive(Debug)]
@@ -517,23 +524,13 @@ impl<'a, Job, Snapshot, Abi> PreparedMember<'a, Job, Snapshot, Abi> {
         Job: MemberSource<'a, Snapshot, Abi>,
     {
         let original = job.original();
-        if !program.original.same(original) {
+        let member: MemberBorrow<'a> = job;
+        if !std::ptr::addr_eq(program.member, member) || !program.original.same(original) {
             return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original));
-        }
-        let invocation = job.invocation();
-        if program.invokes_implementation != matches!(invocation, Invocation::Call(..))
-            || !program
-                .reads()
-                .map(Site::read)
-                .zip(job.reads())
-                .all(|(checked, original)| checked.same(*original))
-            || program.reads.len() != job.reads().len()
-        {
-            return Err(Diagnostic::at(DiagnosticCode::InvalidProgram, original));
         }
         Ok(Self {
             job,
-            invocation,
+            invocation: job.invocation(),
             program,
         })
     }
@@ -785,12 +782,12 @@ pub struct InstructionInput<'a> {
 #[derive(Debug)]
 pub struct Program<'a> {
     id: ProgramId,
+    member: MemberBorrow<'a>,
     original: Occurrence<'a>,
     shapes: Box<[Shape<'a>]>,
     sites: Box<[Site<'a>]>,
     reads: Box<[SiteId]>,
     fields: Box<[FieldInput<'a>]>,
-    invokes_implementation: bool,
     laws: Box<[Law<'a>]>,
     blocks: Box<[Block<'a>]>,
     entry: BlockId,
@@ -799,7 +796,7 @@ pub struct Program<'a> {
     dependencies: Box<[Receipt]>,
     products: Box<[Product]>,
     constants: Box<[&'a Value]>,
-    bounds: Bounds,
+    bounds: &'a Bounds,
     slots: Box<[ShapeId]>,
     abi_types: u32,
     effects: EffectSet,
@@ -824,7 +821,7 @@ impl<'a> Program<'a> {
     }
     /// The original semantic bounds.
     pub const fn bounds(&self) -> &Bounds {
-        &self.bounds
+        self.bounds
     }
     /// Every interned shape in arena order.
     pub fn shapes(&self) -> &[Shape<'a>] {
@@ -1123,13 +1120,14 @@ pub trait Emit {
 /// ```
 pub struct ProgramBuilder<'a> {
     arena: Arena,
+    member: MemberBorrow<'a>,
     original: Occurrence<'a>,
-    bounds: Bounds,
+    bounds: &'a Bounds,
     kind: RuleKind,
     shapes: Vec<Option<Shape<'a>>>,
     sites: Vec<Site<'a>>,
     reads: Vec<SiteId>,
-    invokes_implementation: bool,
+    expected_reads: &'a [ReadSite<'a>],
     laws: Vec<Law<'a>>,
     blocks: Vec<Option<Block<'a>>>,
     calls: Vec<Occurrence<'a>>,
@@ -1145,21 +1143,20 @@ pub struct ProgramBuilder<'a> {
 
 impl<'a> ProgramBuilder<'a> {
     /// Begin a draft for the checked reader's original item and admitted imports.
-    pub fn new(
-        original: Occurrence<'a>,
-        kind: RuleKind,
-        bounds: Bounds,
-        invokes_implementation: bool,
-    ) -> Result<Self, Diagnostic<'a>> {
+    pub fn new<Job, Snapshot, Abi>(member: &'a Job) -> Result<Self, Diagnostic<'a>>
+    where
+        Job: MemberSource<'a, Snapshot, Abi>,
+    {
         Ok(Self {
             arena: Arena::allocate()?,
-            original,
-            kind,
-            bounds,
+            member,
+            original: member.original(),
+            kind: member.kind(),
+            bounds: member.bounds(),
             shapes: Vec::new(),
             sites: Vec::new(),
             reads: Vec::new(),
-            invokes_implementation,
+            expected_reads: member.reads(),
             laws: Vec::new(),
             blocks: Vec::new(),
             calls: Vec::new(),
@@ -1596,6 +1593,16 @@ impl<'a> ProgramBuilder<'a> {
         if reads.len() != self.reads.len() || !self.reads.iter().all(|site| reads.contains(site)) {
             return Err(missing);
         }
+        if self.reads.len() != self.expected_reads.len()
+            || !self
+                .reads
+                .iter()
+                .map(|id| self.sites[id.index as usize].read())
+                .zip(self.expected_reads)
+                .all(|(checked, original)| checked.same(*original))
+        {
+            return Err(invalid);
+        }
         let mut definitions = HashSet::new();
         for block in &blocks {
             for (slot, _) in block
@@ -1640,12 +1647,12 @@ impl<'a> ProgramBuilder<'a> {
                 arena: self.arena,
                 index: 0,
             },
+            member: self.member,
             original: self.original,
             shapes,
             sites: self.sites.into(),
             reads: self.reads.into(),
             fields: self.fields.into(),
-            invokes_implementation: self.invokes_implementation,
             laws: self.laws.into(),
             blocks,
             entry,
