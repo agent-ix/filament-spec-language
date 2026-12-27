@@ -332,6 +332,55 @@ pub fn read_native_response<T>(
     wire: &WireLimits<'_>,
     guard: impl for<'d> FnOnce(NodeRef<'d>) -> T,
 ) -> Result<T, FrameError> {
+    let admitted = admit_native_frame(reader, budget, wire)?;
+    let (id, kind, body) = native_header(admitted.document.root())?;
+    if id != request_id
+        || kind != Kind::Result
+        || !bound_body(body, 5, expected)
+        || body.get("state_delta").is_none()
+    {
+        return Err(FrameError::Identity);
+    }
+    let outcome = body.get("outcome").ok_or(FrameError::Identity)?;
+    require_eof(reader)?;
+    wire.bounds.poll().map_err(FrameError::Stopped)?;
+    Ok(guard(outcome))
+}
+
+/// Admit one canonical call or evaluation request for the prepared binding.
+/// `admit` receives the kind, inputs, limits and state in that order. The
+/// returned request ID can be used to write the correlated result. The
+/// callback's value is returned unchanged alongside it.
+#[implements("FR-1059-AC-3", "FR-1059-AC-6")]
+pub fn read_native_request<T>(
+    reader: &mut impl Read,
+    budget: &mut FrameBudget,
+    expected: &Binding,
+    wire: &WireLimits<'_>,
+    admit: impl for<'d> FnOnce(Kind, NodeRef<'d>, NodeRef<'d>, NodeRef<'d>) -> T,
+) -> Result<(u64, T), FrameError> {
+    let admitted = admit_native_frame(reader, budget, wire)?;
+    let (request_id, kind, body) = native_header(admitted.document.root())?;
+    if !matches!(kind, Kind::Call | Kind::Evaluate) || !bound_body(body, 6, expected) {
+        return Err(FrameError::Identity);
+    }
+    let inputs = body.get("inputs").ok_or(FrameError::Identity)?;
+    let limits = body.get("limits").ok_or(FrameError::Identity)?;
+    let state = body.get("state").ok_or(FrameError::Identity)?;
+    wire.bounds.poll().map_err(FrameError::Stopped)?;
+    Ok((request_id, admit(kind, inputs, limits, state)))
+}
+
+struct NativeDocument {
+    document: filament_canonical::Document,
+    _held: StorageLease,
+}
+
+fn admit_native_frame(
+    reader: &mut impl Read,
+    budget: &mut FrameBudget,
+    wire: &WireLimits<'_>,
+) -> Result<NativeDocument, FrameError> {
     wire.bounds.poll().map_err(FrameError::Stopped)?;
     let (size, payload) = read_size(reader, budget)?;
     let bytes_lease = wire.storage.reserve(payload).map_err(FrameError::Stopped)?;
@@ -353,29 +402,39 @@ pub fn read_native_response<T>(
     compare_canonical(&bytes, payload, &document, wire)?;
     drop(bytes);
     drop(bytes_lease);
+    Ok(NativeDocument {
+        document,
+        _held: admitted.held,
+    })
+}
 
-    let frame = document.root();
-    let body = frame.get("body").ok_or(FrameError::Identity)?;
-    let occurrence = body.get("occurrence").ok_or(FrameError::Identity)?;
-    if !object_len(frame, 4)
-        || text(frame, "protocol") != Some(PROTOCOL)
-        || text(frame, "kind") != Some("result")
-        || index(frame.get("request_id")) != Some(request_id)
-        || !object_len(body, 5)
-        || text(body, "package_digest") != Some(expected.package_digest.as_str())
-        || text(body, "plan_digest") != Some(expected.plan_digest.as_str())
-        || body.get("state_delta").is_none()
-        || !object_len(occurrence, 3)
-        || text(occurrence, "node_id") != Some(expected.occurrence.node_id.as_str())
-        || text(occurrence, "role") != Some(expected.occurrence.role.as_str())
-        || index(occurrence.get("ordinal")) != Some(expected.occurrence.ordinal)
-    {
+fn native_header(frame: NodeRef<'_>) -> Result<(u64, Kind, NodeRef<'_>), FrameError> {
+    if !object_len(frame, 4) || text(frame, "protocol") != Some(PROTOCOL) {
         return Err(FrameError::Identity);
     }
-    let outcome = body.get("outcome").ok_or(FrameError::Identity)?;
-    require_eof(reader)?;
-    wire.bounds.poll().map_err(FrameError::Stopped)?;
-    Ok(guard(outcome))
+    let kind = match text(frame, "kind") {
+        Some("call") => Kind::Call,
+        Some("evaluate") => Kind::Evaluate,
+        Some("result") => Kind::Result,
+        Some("cancel") => Kind::Cancel,
+        _ => return Err(FrameError::Identity),
+    };
+    let request_id = index(frame.get("request_id")).ok_or(FrameError::Identity)?;
+    let body = frame.get("body").ok_or(FrameError::Identity)?;
+    Ok((request_id, kind, body))
+}
+
+fn bound_body(body: NodeRef<'_>, len: usize, expected: &Binding) -> bool {
+    let Some(occurrence) = body.get("occurrence") else {
+        return false;
+    };
+    object_len(body, len)
+        && text(body, "package_digest") == Some(expected.package_digest.as_str())
+        && text(body, "plan_digest") == Some(expected.plan_digest.as_str())
+        && object_len(occurrence, 3)
+        && text(occurrence, "node_id") == Some(expected.occurrence.node_id.as_str())
+        && text(occurrence, "role") == Some(expected.occurrence.role.as_str())
+        && index(occurrence.get("ordinal")) == Some(expected.occurrence.ordinal)
 }
 
 fn object_len(node: NodeRef<'_>, expected: usize) -> bool {
@@ -815,6 +874,62 @@ mod tests {
                 ordinal: u64::MAX,
             },
         }
+    }
+
+    #[test]
+    fn native_request_correlates_and_funds_before_admitting_leaves() {
+        let bounds = bounds();
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+        let wire = WireLimits::new(&bounds, &storage);
+        let expected = binding();
+        let mut framed = Vec::new();
+        write_request(
+            &mut framed,
+            &mut FrameBudget::new(8192, 8192),
+            u64::MAX,
+            Kind::Evaluate,
+            &Request::new(expected.clone(), true, "limits", ()),
+        )
+        .unwrap();
+
+        let mut wrong = expected.clone();
+        wrong.occurrence.ordinal -= 1;
+        let read_refusal = |binding, wire| {
+            read_native_request::<()>(
+                &mut framed.as_slice(),
+                &mut FrameBudget::new(8192, 8192),
+                binding,
+                wire,
+                |_, _, _, _| panic!("inadmissible request reached native admission"),
+            )
+        };
+        assert!(matches!(
+            read_refusal(&wrong, &wire),
+            Err(FrameError::Identity)
+        ));
+        let payload = length_amount(framed.len() - HEADER_BYTES as usize);
+        let bytes_only = StorageBudget::new(StorageClass::Workspace, payload);
+        let bytes_only_wire = WireLimits::new(&bounds, &bytes_only);
+        assert!(matches!(
+            read_refusal(&expected, &bytes_only_wire),
+            Err(FrameError::Stopped(_))
+        ));
+
+        let admitted = read_native_request(
+            &mut framed.as_slice(),
+            &mut FrameBudget::new(8192, 8192),
+            &expected,
+            &wire,
+            |kind, inputs, limits, state| {
+                assert_eq!(kind, Kind::Evaluate);
+                assert!(matches!(inputs.node(), Node::Bool(true)));
+                assert!(matches!(limits.node(), Node::String("limits")));
+                assert!(matches!(state.node(), Node::Null));
+                Err::<(), _>("original admission refusal")
+            },
+        )
+        .unwrap();
+        assert_eq!(admitted, (u64::MAX, Err("original admission refusal")));
     }
 
     #[test]
