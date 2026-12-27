@@ -669,8 +669,8 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
     let malformed = run(exact_proof_engine(
         None,
         b"unsat\n() junk",
-        ExactReplyControl::Ordinary,
         false,
+        ExactReplyControl::Ordinary,
     ));
     assert!(malformed.records.iter().all(|record| matches!(
         record.value().native_value(),
