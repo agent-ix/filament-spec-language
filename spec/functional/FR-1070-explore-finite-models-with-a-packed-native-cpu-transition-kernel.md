@@ -30,10 +30,20 @@ returns a typed refusal if it is invoked for an unsupported model.
 
 ## Inputs
 
+FR-1070 extends FR-126's `ModelCheckRequest` for the native EN-1 provider
+with one request member:
+
+```rust
+pub native_prepare_limits: NativePreparationLimits,
+```
+
+The extension is defined here; FR-126's base request remains unchanged. The
+member is read only after the EN-1 router selects the native provider. It does
+not affect reference-engine requests or protocol subjects.
+
 - A checked model subject and EN-1 request.
 - The declared finite-layout support profile and caller limits.
-- A `ModelCheckRequest.native_prepare_limits` `NativePreparationLimits` value,
-  with independent
+- The request's `native_prepare_limits` value, with independent
   `compile_work_units` and `code_bytes` bounds. `compile_work_units` counts
   each checked model node visit made while deriving the finite layout and
   transition kernel; `code_bytes` counts bytes emitted for executable code
