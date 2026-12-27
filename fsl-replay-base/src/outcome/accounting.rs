@@ -179,6 +179,12 @@ impl BackendTool {
     pub fn version(&self) -> &str {
         &self.version
     }
+
+    fn malformed_collections(&self) -> bool {
+        self.bounds.as_ref().is_some_and(|bounds| {
+            bounds.is_empty() || bounds.keys().any(|name| !limit_name(name))
+        }) || self.options.as_ref().is_some_and(BTreeMap::is_empty)
+    }
 }
 
 /// One fingerprint run's actual parameters and input occurrence count.
@@ -274,6 +280,12 @@ pub struct AccountingRecord<W> {
         deserialize_with = "present"
     )]
     tool: Option<BackendTool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_tool_object"
+    )]
+    cross_check_tool: Option<BackendTool>,
 }
 
 #[derive(Debug, Default)]
@@ -474,6 +486,9 @@ pub enum AccountingError {
     /// Fingerprint metadata is outside its closed vocabulary.
     #[error("accounting carries invalid fingerprint parameters")]
     Fingerprint,
+    /// Alternate solver attribution did not come from the linked Z3 owner.
+    #[error("alternate solver accounting requires the linked Z3 owner")]
+    CrossCheckTool,
 }
 
 impl<W> AccountingRecord<W> {
@@ -503,6 +518,7 @@ impl<W> AccountingRecord<W> {
             warnings: None,
             warning_storage: WarningStorage::default(),
             tool: None,
+            cross_check_tool: None,
         })
     }
 
@@ -523,6 +539,12 @@ impl<W> AccountingRecord<W> {
     /// The actual tool retained from the producing owner, when supplied.
     pub fn tool(&self) -> Option<&BackendTool> {
         self.tool.as_ref()
+    }
+
+    /// The alternate tool recorded for a started linked SMT query, if present.
+    #[implements("FR-621-AC-50")]
+    pub fn cross_check_tool(&self) -> Option<&BackendTool> {
+        self.cross_check_tool.as_ref()
     }
 
     /// The actual fingerprint measurement, including zero inputs after setup.
@@ -768,6 +790,24 @@ impl<W> AccountingRecord<W> {
         Ok(())
     }
 
+    /// Store the linked owner's admitted alternate identity. Live provider
+    /// result admission independently verifies the item's attribution.
+    ///
+    /// # Errors
+    /// Refuses disposition accounting, a non-Z3 tool, or malformed tool fields.
+    #[implements("FR-621-AC-50")]
+    pub fn set_cross_check_tool(&mut self, tool: BackendTool) -> Result<(), AccountingError> {
+        self.result_only()?;
+        if crate::proof_result::SmtCrossCheckTool::from_name(tool.name()).is_none() {
+            return Err(AccountingError::CrossCheckTool);
+        }
+        if tool.malformed_collections() {
+            return Err(AccountingError::Collection);
+        }
+        self.cross_check_tool = Some(tool);
+        Ok(())
+    }
+
     /// Check the identity against the routed item before accepting or rebinding it.
     ///
     /// # Errors
@@ -815,7 +855,8 @@ impl<W> AccountingRecord<W> {
                 || self.reached.is_some()
                 || self.constraint.is_some()
                 || self.warnings.is_some()
-                || self.tool.is_some())
+                || self.tool.is_some()
+                || self.cross_check_tool.is_some())
         {
             return Err(AccountingError::DispositionExtras);
         }
@@ -832,13 +873,17 @@ impl<W> AccountingRecord<W> {
             || self
                 .spill_memory_ceiling_bytes
                 .is_some_and(|bound| bound.get() == 0)
-            || self.tool.as_ref().is_some_and(|tool| {
-                tool.bounds.as_ref().is_some_and(|bounds| {
-                    bounds.is_empty() || bounds.keys().any(|name| !limit_name(name))
-                }) || tool.options.as_ref().is_some_and(BTreeMap::is_empty)
-            })
+            || [self.tool.as_ref(), self.cross_check_tool.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(BackendTool::malformed_collections)
         {
             return Err(AccountingError::Collection);
+        }
+        if self.cross_check_tool.as_ref().is_some_and(|tool| {
+            crate::proof_result::SmtCrossCheckTool::from_name(tool.name()).is_none()
+        }) {
+            return Err(AccountingError::CrossCheckTool);
         }
         if self.fingerprint.as_ref().is_some_and(|fingerprint| {
             !matches!(fingerprint.bits.get(), 64 | 128)
@@ -1035,6 +1080,9 @@ impl<W: serde::de::DeserializeOwned> AccountingRecord<W> {
     pub fn read_provider(value: serde_json::Value) -> Result<Self, AccountingReadError> {
         let record: Self = serde_json::from_value(value)?;
         record.validate()?;
+        if record.cross_check_tool().is_some() {
+            return Err(AccountingError::CrossCheckTool.into());
+        }
         Ok(record)
     }
 
@@ -1046,7 +1094,7 @@ impl<W: serde::de::DeserializeOwned> AccountingRecord<W> {
     #[implements("FR-621-AC-38")]
     pub fn read_native(value: serde_json::Value) -> Result<Self, AccountingReadError> {
         validate_native_node_shapes(&value)?;
-        let record = Self::read_provider(value)?;
+        let record: Self = serde_json::from_value(value)?;
         record.validate_native()?;
         Ok(record)
     }
@@ -1152,6 +1200,26 @@ fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(decoder).map(Some)
+}
+
+fn present_tool_object<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<BackendTool>, D::Error> {
+    struct ToolObject;
+
+    impl<'de> serde::de::Visitor<'de> for ToolObject {
+        type Value = BackendTool;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a closed tool record object")
+        }
+
+        fn visit_map<M: serde::de::MapAccess<'de>>(self, members: M) -> Result<Self::Value, M::Error> {
+            BackendTool::deserialize(serde::de::value::MapAccessDeserializer::new(members))
+        }
+    }
+
+    decoder.deserialize_map(ToolObject).map(Some)
 }
 
 fn nonempty<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {

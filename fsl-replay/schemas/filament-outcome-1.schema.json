@@ -125,7 +125,8 @@
       "request_index": {"$ref": "#/$defs/accountingCount"}, "settled_by": {"enum": ["result", "disposition"]},
       "method": {"enum": ["exploration", "reduced-exploration", "induction"]}, "max_depth": {"$ref": "#/$defs/accountingCount"}, "seed": {"$ref": "#/$defs/accountingSeed"}, "witness_samples": {"$ref": "#/$defs/accountingCount"},
       "fingerprint": {"type": "object", "required": ["bits", "seed", "key_inputs"], "properties": {"bits": {"enum": [64, 128]}, "seed": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "key_inputs": {"$ref": "#/$defs/accountingSeed"}}, "additionalProperties": false},
-      "spill_memory_ceiling_bytes": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}, "limits": {"$ref": "#/$defs/accountingLimits"}, "reached": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/accountingLimitName"}}, "constraint": {"$ref": "#/$defs/accountingNode"}, "warnings": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/accountingWarning"}}, "tool": {"$ref": "#/$defs/accountingTool"}
+      "spill_memory_ceiling_bytes": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}, "limits": {"$ref": "#/$defs/accountingLimits"}, "reached": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/accountingLimitName"}}, "constraint": {"$ref": "#/$defs/accountingNode"}, "warnings": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/accountingWarning"}}, "tool": {"$ref": "#/$defs/accountingTool"},
+      "cross_check_tool": {"$ref": "#/$defs/accountingTool", "properties": {"name": {"const": "z3"}}}
     }, "if": {"properties": {"settled_by": {"const": "disposition"}}}, "then": {"maxProperties": 2}, "additionalProperties": false},
     "identity": {
       "type": "object", "required": ["authority", "identity"],

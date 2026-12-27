@@ -605,6 +605,7 @@ impl WorkPackage<'_> {
 /// build its query, and what a reported counterexample is replayed at.
 pub struct ProviderRequest<'r> {
     induction: induction::Bindings,
+    batch: std::sync::Arc<()>,
     package: PackageBytes<'r>,
     graph: &'r WireGraph,
     items: Vec<RequirementItem>,
@@ -752,6 +753,62 @@ impl<'r> ProviderRequest<'r> {
                         | ProviderTarget::Hyper(_)
                 )
             )
+    }
+
+    /// Attribute an actual started Z3 query to this linked provider answer.
+    /// Pass the tool version confirmed by both probes for the original
+    /// attempt. The accounting member is installed at result admission.
+    ///
+    /// # Errors
+    /// Refuses a nonmatching answer, unsupported provider or non-Z3 tool.
+    #[implements("FR-950-AC-7")]
+    pub fn attach_smt_cross_check_tool(
+        &self,
+        index: RequestIndex,
+        answer: &mut ProviderAnswer,
+        tool: crate::analyze::BackendTool,
+    ) -> Result<(), TemporalSmtAnswerRefusal> {
+        use fsl_replay::outcome::accounting::AccountingSettlement;
+
+        if self.descriptor.party() != ProviderParty::FirstParty
+            || !self.linked_smt_target(index)
+            || self.items.get(index.get()).map(RequirementItem::kind) != Some(answer.kind)
+            || answer.smt_cross_check_tool.is_some()
+            || answer.accounting.cross_check_tool().is_some()
+            || fsl_replay::SmtCrossCheckTool::from_name(tool.name()).is_none()
+        {
+            return Err(TemporalSmtAnswerRefusal::Association);
+        }
+        answer
+            .accounting
+            .validate_identity(index, AccountingSettlement::Result)?;
+        answer.smt_cross_check_tool = Some(SmtCrossCheckToolAttribution {
+            batch: std::sync::Arc::clone(&self.batch),
+            index,
+            tool,
+        });
+        Ok(())
+    }
+
+    #[implements("FR-950-AC-7")]
+    fn admit_smt_cross_check_tool(
+        &self,
+        index: RequestIndex,
+        answer: &mut ProviderAnswer,
+    ) -> Result<(), fsl_replay::outcome::accounting::AccountingError> {
+        use fsl_replay::outcome::accounting::AccountingError;
+
+        if answer.accounting.cross_check_tool().is_some() {
+            return Err(AccountingError::CrossCheckTool);
+        }
+        if let Some(attribution) = answer.smt_cross_check_tool.take() {
+            if attribution.index != index || !std::sync::Arc::ptr_eq(&attribution.batch, &self.batch)
+            {
+                return Err(AccountingError::CrossCheckTool);
+            }
+            answer.accounting.set_cross_check_tool(attribution.tool)?;
+        }
+        Ok(())
     }
 
     /// The caller's FSpec FR-462 limits for this provider.
@@ -2414,6 +2471,7 @@ pub struct ProviderAnswer {
     refinement_smt: Option<Box<refinement::Contribution>>,
     hyper_smt: Option<Box<hyper::Contribution>>,
     smt_tool_unavailable: Option<SmtToolRefusal>,
+    smt_cross_check_tool: Option<SmtCrossCheckToolAttribution>,
     kind: Capability,
     verdict: ProviderVerdict,
     plugin: Option<ProviderPluginInput>,
@@ -2421,6 +2479,13 @@ pub struct ProviderAnswer {
     accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
     _storage: Option<StorageLease>,
     _assignment_storage: Option<StorageLease>,
+}
+
+#[derive(Debug)]
+struct SmtCrossCheckToolAttribution {
+    batch: std::sync::Arc<()>,
+    index: RequestIndex,
+    tool: crate::analyze::BackendTool,
 }
 
 #[derive(Debug)]
@@ -2504,6 +2569,7 @@ impl ProviderAnswer {
             refinement_smt: None,
             hyper_smt: None,
             smt_tool_unavailable: None,
+            smt_cross_check_tool: None,
             plugin: None,
             cross_check: None,
             _storage: None,
@@ -2544,6 +2610,16 @@ impl ProviderAnswer {
         tool: crate::analyze::BackendTool,
     ) -> Result<(), fsl_replay::outcome::accounting::AccountingError> {
         self.accounting.set_tool(tool)
+    }
+
+    /// Keep already admitted execution accounting when the caller interrupts
+    /// before the ordinary terminal projection.
+    #[implements("FR-621-AC-50")]
+    pub(crate) fn into_cross_check_accounting(
+        self,
+    ) -> Option<fsl_replay::outcome::accounting::ItemAccounting> {
+        self.accounting.cross_check_tool()?;
+        Some(self.accounting)
     }
 
     fn with_storage(mut self, storage: StorageLease, assignment: Option<StorageLease>) -> Self {
@@ -4065,6 +4141,7 @@ pub(crate) fn settle_items(
         };
         let request = ProviderRequest {
             induction,
+            batch: std::sync::Arc::new(()),
             dependencies,
             package: bytes,
             graph: &graph,
@@ -4147,6 +4224,15 @@ pub(crate) fn settle_items(
             } else {
                 defect(ToolFailure::UnroutedItem)
             };
+            let admitted = admitted.and_then(|mut answer| {
+                if request
+                    .admit_smt_cross_check_tool(local_index, &mut answer)
+                    .is_err()
+                {
+                    return defect(ToolFailure::UnroutedItem);
+                }
+                Ok(answer)
+            });
             let answer = match admitted {
                 Ok(answer) => answer,
                 Err(_) => {

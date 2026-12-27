@@ -6784,11 +6784,17 @@ fn run(
     // and settle this and later supported items as incomplete without asking
     // result materialization to run under the newly cancelled context.
     if let Some(source) = checkpoint(index).or_else(|| cancel.cause()) {
-        return record(terminal(TerminalRecord::incomplete(
+        let mut interrupted = record(terminal(TerminalRecord::incomplete(
             index,
             backend,
             interrupted_cause(source),
-        )));
+        )))?;
+        if let Some(Ok(answer)) = settled.remove(&index) {
+            if let Some(accounting) = answer.into_cross_check_accounting() {
+                *interrupted.accounting = Ok(accounting);
+            }
+        }
+        return Ok(interrupted);
     }
     let report = match work {
         ItemWork::Engine(work) => work(

@@ -853,10 +853,7 @@ fn retain_cross_check(
     wire: &Value,
 ) -> Result<ObservedTerminalRecord, AnalyzeReadError> {
     const POINTER: &str = "/items/record/cross_check";
-    if provider.origin() != ProviderOrigin::Linked
-        || provider.party() != ProviderParty::FirstParty
-        || provider.obligation_forms().is_empty()
-    {
+    if !is_linked_smt_provider(provider) {
         return Err(AnalyzeReadError::Unsupported(POINTER));
     }
     if !wire.is_object() {
@@ -866,6 +863,12 @@ fn retain_cross_check(
     record
         .with_observed_smt_cross_check(check)
         .ok_or(AnalyzeReadError::Context(POINTER))
+}
+
+fn is_linked_smt_provider(provider: &BackendDescriptor) -> bool {
+    provider.origin() == ProviderOrigin::Linked
+        && provider.party() == ProviderParty::FirstParty
+        && !provider.obligation_forms().is_empty()
 }
 
 /// Finalize from actual retained engine owners before exposing a command failure.
@@ -1522,6 +1525,7 @@ impl<'a> AnalyzeReadContext<'a> {
     #[implements("FR-621-AC-34")]
     #[implements("FR-621-AC-33", "FR-621-AC-36")]
     #[implements("FR-621-AC-38")]
+    #[implements("FR-621-AC-50")]
     #[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
     fn validate(
         &self,
@@ -1626,6 +1630,13 @@ impl<'a> AnalyzeReadContext<'a> {
             let kind = expected["kind"]
                 .as_str()
                 .ok_or(AnalyzeReadError::Context("/items/request/kind"))?;
+            let accounting = document.accounting(position);
+            if accounting.is_some_and(|accounting| accounting.cross_check_tool().is_some())
+                && !(is_linked_smt_provider(provider)
+                    && matches!(kind, "value-validity" | "temporal-satisfaction"))
+            {
+                return Err(AnalyzeReadError::Unsupported("/items/accounting/cross_check_tool"));
+            }
             let cross_check = read
                 .record
                 .as_object_mut()
@@ -1651,7 +1662,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 search,
                 record.value(),
                 &item["accounting"],
-                document.accounting(position),
+                accounting,
             )?;
             if record.value().category().as_str() != read.category {
                 return Err(AnalyzeReadError::Context("/items/category"));
