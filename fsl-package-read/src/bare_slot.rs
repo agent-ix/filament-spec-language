@@ -1779,10 +1779,7 @@ impl<'p> BarePackage<'p> {
                     crate::CallableReadFailure::Selection(failure) => failure,
                     crate::CallableReadFailure::InvalidBinding
                     | crate::CallableReadFailure::Preparation(_) => {
-                        SlotSelectionFailure::Fault(fault(
-                            "identity-free-signature-read-retains-selection",
-                        ))
-                        .into()
+                        fault("identity-free-signature-read-retains-selection").into()
                     }
                 })?;
             if let Some(parameters) = parameters {
