@@ -285,7 +285,7 @@ pub(super) enum StreamingBody<'a> {
 
 #[implements("FSpec-FR-322-AC-553", "NFR-141-AC-29")]
 pub(super) fn streaming_body<'a>(
-    term: CheckedTerm,
+    mut term: CheckedTerm,
     view: Option<&'a fsl_semantics::model::normalize::EffectiveView>,
     type_kinds: &std::collections::BTreeMap<CheckedNodeId, LiteralKind>,
     admission: Admission<'_>,
@@ -297,10 +297,10 @@ pub(super) fn streaming_body<'a>(
             canonical_term(term).map(StreamingBody::Encoded)
         };
     };
-    let CheckedTerm::ModelCorrespondence { literal_types, .. } = term else {
+    let CheckedTerm::ModelCorrespondence { literal_types, .. } = &mut term else {
         return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     };
-    let mut types = literal_types
+    let mut types = std::mem::take(literal_types)
         .into_iter()
         .map(|id| {
             let kind = type_kinds
