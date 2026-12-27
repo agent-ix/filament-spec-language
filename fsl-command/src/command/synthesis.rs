@@ -1109,9 +1109,10 @@ impl Requested {
         // Validate the closed union of request members before source intake.
         // The checked declaration, never the presence of a file member,
         // determines whether the request selects value or plan synthesis.
-        // Requests without an initial snapshot defer I2 members to the
-        // selected declaration. Value synthesis rejects the whole object.
-        if !requested.has_initial() {
+        // Plan-shaped requests name an initial snapshot or dwell grid.
+        // Otherwise defer I2 to the selected declaration: value synthesis
+        // rejects the whole object.
+        if !requested.has_initial() && !early.contains_key("dwell_grid") {
             early.remove("i2");
         }
         if let Some(limits) = early.get_mut("limits").and_then(Value::as_object_mut) {

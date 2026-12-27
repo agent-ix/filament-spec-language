@@ -6988,13 +6988,21 @@ fn plan_i2_members_refuse_by_pointer_and_empty_preserves_defaults() {
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     assert_eq!(run_plan_path(&path), (exit, without_i2));
 
+    let ordinary = request["request"]["synthesis"].clone();
+    let hybrid = tank_member(Some(rational("1", "1")));
     request["request"]["program"]["source"]["file"] = json!("missing-source.native");
-    for package_route in [false, true] {
+    for (package_route, member) in [
+        (false, &ordinary),
+        (false, &hybrid),
+        (true, &ordinary),
+        (true, &hybrid),
+    ] {
         if package_route {
             let host = request["request"].as_object_mut().unwrap();
             host.remove("program");
             host.insert("package".to_owned(), json!({"file": "missing-package.json"}));
         }
+        request["request"]["synthesis"] = member.clone();
         for name in ["steps", "work_units", "nodes"] {
             request["request"]["synthesis"]["i2"] = json!({(name): 1});
             std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
