@@ -53,6 +53,11 @@ use fsl_package::{AnalysisView, BarePackage, BareSelectionFailure, CheckedPackag
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 pub(crate) use induction::InductionBody;
 pub use induction::InductionObligation;
+#[cfg(feature = "test-support")]
+pub use induction::{
+    NativeInductionCheck, NativeInductionFinding, NativeInductionQualification,
+    NativeInductionQualificationRefusal,
+};
 use std::sync::Arc;
 
 use fsl_replay_base::outcome::label::{self, kernel_undefined_reason};

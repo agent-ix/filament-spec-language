@@ -58,7 +58,7 @@ impl ExternalProvider for ExactInductionCandidate {
         use fsl_replay::{InductionEncodingRefusal, InductionQueryPart, SmtEncodingLimits};
 
         let root = crate::route::TestRoot::with_cancel(cancel);
-        let exec = root.exec();
+        let mut exec = root.exec();
         request
             .items()
             .iter()
@@ -107,6 +107,25 @@ impl ExternalProvider for ExactInductionCandidate {
                     .decode_exact_coordinate(&filament_exact::Integer::from(999_u32), &exec)
                     .expect("coordinate lookup finishes")
                     .is_none());
+                use fsl_replay::value_check::{
+                    NativeInductionCheck, NativeInductionQualificationRefusal,
+                };
+                assert!(matches!(
+                    selection
+                        .target()
+                        .qualify_native_exact_induction(&mut exec, 4, 8, 100),
+                    Err(NativeInductionQualificationRefusal::Cases),
+                ));
+                let native = selection
+                    .target()
+                    .qualify_native_exact_induction(&mut exec, 4, 9, 100)
+                    .expect("native evaluated the complete exact domain and its Cartesian square");
+                assert_eq!((native.members, native.edges), (3, 9));
+                assert!(native.failures.iter().any(|finding| {
+                    finding.check == NativeInductionCheck::RankDescent
+                        && finding.predecessor.is_some()
+                        && finding.stop.is_none()
+                }));
                 Ok(selection
                     .inconclusive_answer()
                     .expect("the candidate test proposes no verdict"))

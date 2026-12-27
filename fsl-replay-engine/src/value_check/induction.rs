@@ -20,6 +20,15 @@ use ix_trace_rs::implements;
 
 use crate::execute::{argument, checked_package_enum_declarations, stop_refusal, ReplayRefusal};
 
+#[cfg(feature = "test-support")]
+#[path = "induction/qualification.rs"]
+mod qualification;
+#[cfg(feature = "test-support")]
+pub use qualification::{
+    NativeInductionCheck, NativeInductionFinding, NativeInductionQualification,
+    NativeInductionQualificationRefusal,
+};
+
 type ReplayResult = (Result<Option<ReproducedViolation>, label::Stop>, u64, bool);
 
 #[derive(Debug, Eq, PartialEq)]
