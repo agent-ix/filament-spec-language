@@ -498,7 +498,15 @@ impl Admission<'_> {
                     | ReadError::DuplicateName { .. } => ModelKeyError::Unsupported(MALFORMED),
                     _ => ModelKeyError::Unsupported(MALFORMED),
                 })?;
-        self.build_json(Input::Parsed(document.root()), usize::MAX, policy, None)
+        self.parsed_json(document.root(), policy)
+    }
+
+    pub(super) fn admitted_member(&self, node: NodeRef<'_>) -> Result<Value, ModelKeyError> {
+        self.parsed_json(node, NumberPolicy::LegacyText)
+    }
+
+    fn parsed_json(&self, node: NodeRef<'_>, policy: NumberPolicy) -> Result<Value, ModelKeyError> {
+        self.build_json(Input::Parsed(node), usize::MAX, policy, None)
             .map_err(|error| match error {
                 RecordingJsonBuildError::Key(error) => error,
                 RecordingJsonBuildError::NumberHintMismatch { .. } => {

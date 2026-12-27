@@ -57,6 +57,30 @@ impl Budget {
     }
 }
 
+#[trace("FR-1059-AC-4")]
+#[test]
+fn canonical_result_member_stays_funded_through_typed_admission() {
+    let frame = br#"{"outcome":{"type":"integer","value":"1"}}"#;
+    let document = filament_canonical::read(frame, frame.len() as u64).unwrap();
+    let outcome = document.root().get("outcome").unwrap();
+    let funded = Budget::new(1 << 20);
+    let decoded = super::with_admitted_json_member(outcome, funded.resources(), |node| {
+        assert!(funded.storage.live() > 0);
+        assert_eq!(node, &json!({"type": "integer", "value": "1"}));
+        node["value"].as_str().unwrap().parse::<i64>().unwrap()
+    })
+    .unwrap();
+    assert_eq!(decoded, 1);
+    assert_eq!(funded.storage.live(), 0);
+
+    let empty = Budget::new(0);
+    let refusal = super::with_admitted_json_member(outcome, empty.resources(), |_| {
+        panic!("an unfunded result never reaches typed admission")
+    });
+    assert!(refusal.is_err());
+    assert_eq!(empty.storage.live(), 0);
+}
+
 /// The least byte allowance under which `succeeds` holds, found by search.
 fn least_storage(succeeds: impl Fn(usize) -> bool) -> usize {
     let mut high = 1_usize;

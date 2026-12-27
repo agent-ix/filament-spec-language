@@ -2375,6 +2375,27 @@ pub fn clone_recording_json_with_budget(
     admission.finish(result)
 }
 
+/// Borrow a materialized member of an already admitted canonical document.
+///
+/// The temporary JSON owner remains charged for the entire callback. The
+/// callback can admit an owned semantic value through the usual typed reader
+/// without copying or reserializing the surrounding document.
+///
+/// # Errors
+/// The original materialization failure, including cancellation and storage.
+#[implements("FR-1059-AC-4")]
+pub fn with_admitted_json_member<T>(
+    node: filament_canonical::NodeRef<'_>,
+    resources: ReferenceResources<'_>,
+    receive: impl FnOnce(&Value) -> T,
+) -> Result<T, ModelKeyError> {
+    let held = RefCell::new(None);
+    let admission = Admission::new(resources.bounds, resources.storage, &held);
+    let materialized = admission.admitted_member(node);
+    let value = json::DeepJson(Some(admission.finish(materialized)?));
+    Ok(receive(value.0.as_ref().expect("the admitted member remains owned")))
+}
+
 /// Materialize one already-admitted canonical document with privately held
 /// original number ownership hints. Hints confer no result/native authority.
 #[implements("FR-895-AC-57", "FR-895-AC-58")]
