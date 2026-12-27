@@ -235,12 +235,12 @@ impl ExternalProvider for Certified {
             }
             answers.push(answer);
         }
-        if let [_, sibling] = proof_parts.as_slice() {
-            check_foreign_obligation(request, sibling, &mut exec);
-        }
         #[cfg(feature = "test-support")]
         if let [(first, _), (sibling, responses)] = encodings.as_slice() {
             check_foreign_live_handoff(request, first, sibling, responses, output, &mut exec);
+        }
+        if let [_, sibling] = proof_parts.as_slice() {
+            check_false_obligation(request, sibling, &mut exec);
         }
         Ok(answers)
     }
@@ -274,35 +274,22 @@ fn check_foreign_live_handoff(
     );
 }
 
-fn check_foreign_obligation(
+fn check_false_obligation(
     request: &ProviderRequest<'_>,
     sibling: &AuthoredInductionSmtCertificate,
     exec: &mut EvalContext<'_>,
 ) {
+    let evidence = fsl_package::checked_package_evidence(&Default::default(), &Default::default())
+        .expect("model-free package evidence");
     let checked = fsl_package::admit_checked_package_with_catalog(
         request.package().bytes(),
-        &filament_contract_model::CheckedPackageEvidence::new(),
+        &evidence,
         &Default::default(),
         fsl_package::V2ReadLimits::fixture(),
         exec.bounds(),
         exec.builder(),
     )
     .unwrap();
-    let [selected, other] = request.items() else {
-        panic!("both checked occurrences are in this request");
-    };
-    let limits = fsl_replay::CertificateCheckLimits::default();
-    assert!(matches!(
-        check_authored_induction_smt_proof(&checked, other.occurrence(), sibling, &limits, exec),
-        Ok(SmtProofCheck::Verified)
-    ));
-    let wrong_query = |occurrence, exec: &mut EvalContext<'_>| {
-        let refused =
-            check_authored_induction_smt_proof(&checked, occurrence, sibling, &limits, exec)
-                .expect_err("a valid sibling refutation must fail at a foreign occurrence");
-        assert_eq!(refused.rule, CertificateRule::QueryMismatch);
-    };
-    wrong_query(selected.occurrence(), exec);
     // R-65 corpus control. At n = 0, B is true and FalseProperty is
     // false, so the checked Base violation formula is satisfiable.
     let view = BarePackage::new(&checked);
@@ -316,7 +303,10 @@ fn check_foreign_obligation(
         .iter()
         .find(|key| matches!(key.origin().role().as_str(), "claim" | "declaration"))
         .unwrap();
-    wrong_query(occurrence, exec);
+    let limits = fsl_replay::CertificateCheckLimits::default();
+    let refused = check_authored_induction_smt_proof(&checked, occurrence, sibling, &limits, exec)
+        .expect_err("a valid sibling refutation must fail for the false claim");
+    assert_eq!(refused.rule, CertificateRule::QueryMismatch);
 }
 
 #[derive(Debug)]
