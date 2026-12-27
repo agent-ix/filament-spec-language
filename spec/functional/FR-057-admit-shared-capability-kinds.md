@@ -183,6 +183,7 @@ application in its body is one claim of its own, its value validity
 | State clause containing a `case` expression over a sum type | `operation-contract`, one record, the clause's own; the `case` adds none |
 | `case` exhaustiveness obligation | none; language admission discharges it (filament-specification FR-146), and an unproved obligation refuses as `undefined_expression`/`unproved-exhaustiveness` |
 | Operation precondition, postcondition or invariant | `operation-contract` |
+| Executable protocol-role check at the original bound operation-contract occurrence, with the checked FSpec FR-174 role projection as a premise | `operation-contract` |
 | Frame obligation (`modifies`, `creates`, `deletes`) | `operation-contract` |
 | Replay of one finite execution against protocol semantics | `finite-replay` |
 | Initial or per-step obligation of a model refinement (ADR-020 RE-2), or a refinement implication between two operation contracts | `operation-contract`, one claim per implication |
@@ -201,6 +202,10 @@ a source requirement record. Planner-local implementation guarantees and
 fairness-correspondence items (FSpec FR-488/490) consume the required evidence
 without creating backend request items. The ADR-017 RF-1 refinement corpus
 gates remain tests of sampled cases.
+
+The checked role projection supplies a premise and creates no executable
+claim node. Model projection and finite protocol replay are separate model
+items with their own `local-projection` and `finite-replay` kinds.
 
 Under FSpec FR-838, a model-behaviour hyperproperty keeps its declared
 execution quantifiers. A bound step relation compares independently invoked
@@ -351,17 +356,27 @@ and FSpec FR-776's selection rules.
 
 For a checked linked implementation item, FSL SHALL apply the FSpec FR-290
 operation-to-tool rule before the generic table, on the original admitted
-subject, occurrence, operation laws, domain and extent. An unnamed exhaustive
-finite obligation within its qualified envelope selects eligible Kani; an
-unnamed inductive obligation selects eligible Verus. Bounded trace searches
+subject, occurrence, operation laws, domain and extent. Before selection,
+FSL checks in order for an absent or unknown kind, an inapplicable
+declaration family, and an absent extent classification. The first
+applicable refusal settles the item without dispatch. For an unnamed
+obligation, prefer eligible Kani when it can exhaust the same finite claim
+within its measured envelope, including an inductive obligation for which
+both methods qualify over that domain. Otherwise prefer Verus when both
+qualify. Select eligible Verus for a Verus-only universal or inductive
+obligation, or when Kani cannot check the same laws and extent. An admitted
+unmeasured finite encoding may run under containment without borrowing
+qualification credit from another encoding. Bounded trace searches
 keep their bounded extent under FSpec FR-839. Item options alone select no
 provider. An explicitly selected provider stays binding. Explicit Kani on a
 Verus-only obligation settles before dispatch as `unsupported` with
 `unsupported_projection`/`unsupported-requested-capability`, retaining
 `backend: kani` and `required_backend: verus` under FSpec FR-272-AC-9.
-FSL passes the one resulting selection or refusal through the existing
-Driver/Codegen boundary; dispatch uses the selected provider and a refusal
-dispatches no tool. No other provider retries that item. FSpec TC-271 NG-28
+FSL settles a linked selection refusal before the candidate table and
+preserves its cause. For a selected item, FSL passes the computed candidates
+and original occurrence, backend and extent through the existing boundary.
+Codegen consumes that selection and checks the candidate entry and selected
+arm's domain and mode. No other provider retries that item. FSpec TC-271 NG-28
 and FR-833-AC-25 own the dispatch controls. Full NG-28 dispatch qualification
 is Planned; forwarding unchanged options and request identity is a separate
 control.
@@ -437,11 +452,11 @@ in `fsl-route`, because `fsl-replay` does not depend on `fsl-route` (ADR-011
 X-10). `fsl-route`, `fsl-replay`, `fsl-analyze` and `fsl-conformance` each
 depend on `fsl-semantics`.
 
-`fsl-route` SHALL re-export both types at its crate root. It SHALL NOT define
-a conversion from a `CandidateOutcome` to a cause or a settlement: FSL owns no
-candidate table, because Codegen's `negotiate_*` is the single negotiation
-point (FR-281, AD-016). `Registry::candidates` returns the candidate outcome as
-data and `CandidateOutcome` stays.
+`fsl-route` SHALL re-export both types at its crate root. For generic items,
+`Registry::candidates` returns the candidate outcome as data and Codegen's
+`negotiate_*` owns the conversion to the table's disposition (FR-281, AD-016).
+The checked linked refusal above uses the existing typed outcome and cause;
+it does not add a generic candidate-to-cause conversion.
 
 A consumer imports the types and does not copy the spellings.
 
@@ -473,13 +488,13 @@ checker's definition permissions. Their ownership is decided in #211.
 | FR-057-AC-5 | The admission entry point takes no registry or backend parameter. Admitting the same requested pairs yields identical admitted pairs and static meaning whatever backends are registered. A declaration whose names resolved reaches its family checker without any capability request. | Test (TC-155) |
 | FR-057-AC-6 | Given settled dispositions in which one item is `unsupported` for an empty candidate set and one is `supported`, routing routes only the `supported` item. The `unsupported` item gets no target and no artifact, and is not turned into a refusal or a hold. The other item routes without delay. | Test (TC-155) |
 | FR-057-AC-7 | The FSL source tree defines one type carrying capability-kind labels, and no other type parses or emits an FR-290 label. | Test (TC-153) |
-| FR-057-AC-8 | A backend registration advertising an absent or unknown kind or an unknown mode is refused with `invalid_capability` and its cause, keyed by backend identity; the refused registration contributes nothing, and any registration already held under that identity stands. A registration repeating an already-held identity with an equal complete descriptor is not refused; with an unequal descriptor, every registration of that identity -- the one already held and the new one -- is refused `invalid_capability`/`duplicate-backend` and the held registration is withdrawn (FR-075-AC-4, FR-075-AC-7). Candidate sets, their order, and the routing of `supported` items are identical under every registration order; two capable backends with no named backend yield two candidates, never a chosen one. | Test (TC-155) |
+| FR-057-AC-8 | A backend registration advertising an absent or unknown kind or an unknown mode is refused with `invalid_capability` and its cause, keyed by backend identity; the refused registration contributes nothing, and any registration already held under that identity stands. A registration repeating an already-held identity with an equal complete descriptor is not refused; with an unequal descriptor, every registration of that identity -- the one already held and the new one -- is refused `invalid_capability`/`duplicate-backend` and the held registration is withdrawn (FR-075-AC-4, FR-075-AC-7). Candidate sets, their order, and the routing of `supported` items are identical under every registration order; under the generic candidate rule, two capable backends with no named backend yield two candidates unless FSpec FR-776 narrows the set. | Test (TC-155) |
 | FR-057-AC-10 | Each requested item has its listed kind. The model and code claims of a bound step relation keep separate identities and kinds. A model refinement's generated initial and per-step obligations keep `operation-contract` and their own identities. A scalar operation application in a `Value` function body requests `value-validity` once per occurrence (FR-062-AC-13). Nested operands, `case` exhaustiveness and an abstraction relation add no request item. | Test (TC-153, TC-160) |
 | FR-057-AC-11 | Each kind is applicable to exactly the declaration families whose FR-507 row lists it. A required `operation-contract` request on a state declaration is admitted; a `finite-replay` request on a state declaration and a `probabilistic-satisfaction` request on a state declaration are inapplicable, name the declaration family `state-model`, and leave its body reaching its family checker; a `probabilistic-satisfaction` request on a probabilistic claim, a `schedulability` request on a task-set claim, and both the `temporal-satisfaction` model claim and the `operation-contract` code claim of one `relation` clause with an implementation binding are applicable (FR-507). | Test (TC-115, TC-971, TC-1302) |
 | FR-057-AC-12 | A registration whose `domains` is present but empty, holds `quantity`, `loop`, `infinite-trace` or a label not byte-equal to an FR-331 domain kind (such as `Collection`), or repeats a kind, is refused `invalid_capability`/`invalid-domains`, keyed by backend identity, both when it advertises a `bounded` pair and when it advertises only `unbounded` pairs; a refusal for an unknown or non-boundable label names the received bytes. A registration with no `domains` is refused `invalid-domains` when it advertises a `bounded` pair and is admitted when it advertises only `unbounded` pairs. A registration with both a pair defect and a `domains` defect refuses with the pair's cause. A registration whose `domains` holds each of `collection`, `population`, `integer` and `recursive` once is admitted, and its descriptor's `domains()` returns those four kinds. | Test (TC-155) |
 | FR-057-AC-13 | The family projection for each capability label equals the FR-290 family column in this requirement's table, including `probabilistic-satisfaction` → `probabilistic` and `schedulability` → `real-time`; it introduces no FSL alias. | Test (TC-971) |
 | FR-057-AC-14 | **RETIRED in #2518 (the composed linker is deleted); historical only. Spine stage ownership is FR-057-AC-5 and FR-057-AC-11.** The composed admission stage projection preserves this requirement's stage ownership for every kind: requested labels are admitted by the composed linker without registry input; advertised labels are admitted by `descriptor_from_manifest`; and candidate sets are computed by the registry only after descriptor admission. | Test (TC-973) |
-| FR-057-AC-15 | `NegotiationOutcome::code()` returns `invalid_capability`/`unknown-backend` for `UnknownBackend`, `invalid_capability`/`ambiguous-backend` for `AmbiguousBackend` and `unsupported_projection`/`unsupported-requested-capability` for `UnsupportedRequestedCapability`, and each `NegotiationCause` returns its outcome and that outcome's code with the payload it carries. FSL defines no candidate-to-cause conversion and no candidate table: Codegen's `negotiate_*` is the single negotiation point (FR-281, AD-016). | Test (TC-155) |
+| FR-057-AC-15 | `NegotiationOutcome::code()` returns `invalid_capability`/`unknown-backend` for `UnknownBackend`, `invalid_capability`/`ambiguous-backend` for `AmbiguousBackend` and `unsupported_projection`/`unsupported-requested-capability` for `UnsupportedRequestedCapability`, and each `NegotiationCause` returns its outcome and that outcome's code with the payload it carries. For generic items, Codegen's `negotiate_*` owns the candidate-to-disposition table (FR-281, AD-016). Checked linked admission and selection use the FSL rule above. | Test (TC-155) |
 
 ## Dependencies
 

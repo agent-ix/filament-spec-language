@@ -41,7 +41,8 @@ FR-057-AC-1, FR-057-AC-2, FR-057-AC-4, FR-057-AC-7 and FR-057-AC-10.
    `case`.
 8. Inspect the admitted item descriptions for a model-behaviour hyperproperty,
    both claims of a bound step relation, a whole model refinement and its
-   initial and per-step obligations, and a task-set schedulability claim.
+   initial and per-step obligations, a task-set schedulability claim, and a
+   bound operation-contract check with a checked role projection.
    Include step and clock references as operands of applicable claims.
    Compare the correspondence and planner-local cases against FR-507.
    This planned alignment control inspects kinds and identities; the linked
@@ -75,6 +76,10 @@ FR-057-AC-1, FR-057-AC-2, FR-057-AC-4, FR-057-AC-7 and FR-057-AC-10.
   step-relation claim and each generated refinement premise require
   `operation-contract`; a correspondence proof item keeps that kind and its
   own identity. Task-set schedulability requires `schedulability`.
+  The executable role check retains the original `operation-contract`
+  occurrence in the `state-model` family. Its projection premise does not
+  supply a new occurrence. A model projection or finite replay keeps its own
+  kind and item.
   Planner-local guarantees, fairness correspondence and operand references
   create no backend request item.
 - Assertions compare typed codes, causes and received bytes, never message

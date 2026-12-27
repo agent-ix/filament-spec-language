@@ -136,17 +136,25 @@ directed edges and open frontier. For a trap, record a path to the required
 vertex and a target-free forward closure. Establish closure by enumerating
 all admitted outgoing alternatives for each asserted closed vertex or by a
 checked exhaustive successor certificate. A repeated vertex or a sampled
-absence of an edge supplies no closure evidence. GX-3 replay confirms the
-closure and target exclusion. For SG-3 reproduce both distinct first-hit
-paths under GX-1. For undefinedness reproduce the exact predicate,
-position and cause on its path (GV-7).
+absence of an edge supplies no closure evidence. GX-1 and GX-3 describe the
+model graph evidence and its checks. For a code claim, ADR-018's shared
+typed confirmation (FSpec FR-839-AC-4 and FR-197/841) reconstructs the
+candidate from the same proof artifact and replays it against the original
+resolved Rust source snapshot. Confirm target exclusion and closure on the
+actual Runtime graph for a trap, retaining each actual state and successor
+even when distinct implementation states have the same model image. For
+SG-3 reproduce both distinct first-hit paths in Runtime. For undefinedness
+reproduce the exact predicate, position and cause on its Runtime path
+(GV-7). A separate model witness or closure
+cannot authenticate any of these code refutations.
 
-An SG-1 path to the target is witness evidence only for its recorded initial
-state and bounded search, with source `Unrolled{depth: k}`. It supplies
-neither global well-definedness nor the other required initial-state
-witnesses. The native EN-1 graph and
-existing model-subject witness verdicts retain their semantics. An open
-frontier without a decisive violation, or completion with none through
+An SG-1 target path, SG-2 witness for an instance or SG-3 single first-hit
+path can accompany `BoundReached` once replay confirms it from that same
+artifact and Runtime state (FSpec FR-839-AC-7). An SG-1 path is evidence only
+for its recorded initial state and bounded search, with source
+`Unrolled{depth: k}`. These paths supply no code-claim proof. The native
+EN-1 graph and existing model-subject witness verdicts retain their
+semantics. An open frontier without a decisive violation, or completion with none through
 `k`, gives `BoundReached` in the code search. Admission refusal, unavailable
 tool, resource or cancellation stop, and replay disagreement keep their
 existing typed results. A completed bounded code search cannot establish

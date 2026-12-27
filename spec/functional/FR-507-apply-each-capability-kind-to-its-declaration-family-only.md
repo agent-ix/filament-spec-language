@@ -91,6 +91,7 @@ the kind FR-057's claim-form table gives where that table has the form:
 | Boolean clause over pure expressions, including one holding a `case` expression | `value-validity` | `value` |
 | Scalar operation application in a `Value` function body (FR-062), one claim per occurrence | `value-validity` | `value` |
 | State precondition, postcondition and invariant (FR-104) | `operation-contract` | `state-model` |
+| Executable protocol-role check at the original bound operation-contract occurrence, with the checked FSpec FR-174 role projection as a premise | `operation-contract` | `state-model` |
 | Frame obligation (`modifies`, `creates`, `deletes`) | `operation-contract` | `state-model` |
 | Temporal clause under a finite-trace or infinite-trace profile, including over a timed (FR-231) or hybrid (FR-447) subject | `temporal-satisfaction` | `temporal-trace` |
 | State-graph claim (FR-165) | `temporal-satisfaction` | `temporal-trace` |
@@ -102,6 +103,7 @@ the kind FR-057's claim-form table gives where that table has the form:
 | Per-step and initial-state obligation of a model refinement (FR-146); refinement between two operation contracts or state models | `operation-contract` | `relation-claim` |
 | Initialization, transition simulation, frame or no-divergence obligation of an implementation guarantee (FSpec FR-490) | `operation-contract` carrying `correspondence` | `relation-claim` |
 | Replay of one finite execution against protocol semantics | `finite-replay` | `protocol` |
+| Compatibility of a selected model role projection under its checked premises | `local-projection` | `protocol` |
 | Refinement between two protocols | `refinement` | `protocol` |
 | Composition of component guarantees under any of the four rules (FSpec FR-491): `protocol-refinement`, `refinement-transfer`, `interface`, and `assume-guarantee` when selected by name as an item of an analyze request | `composition` | `protocol` |
 | Other protocol analysis claim | its `protocol`-family kind | `protocol` |
@@ -113,6 +115,11 @@ A refinement declaration is a model refinement whatever its abstract side:
 its items are `temporal-satisfaction` and `operation-contract` on
 `relation-claim`, never `refinement`. The `refinement` kind applies only to a
 refinement between two protocols, which a protocol declaration holds.
+
+A role projection used as a code premise does not add a declaration family,
+claim node or occurrence. Read the existing operation-contract occurrence
+for the executable check. A model projection claim and protocol replay keep
+their own items.
 
 A guarantee transferred through a refinement (FSpec FR-380), and a temporal
 implementation guarantee or its fairness-correspondence item (FSpec

@@ -272,7 +272,7 @@ whether the source default or the request's selection.
 | EN-1 | **Explicit-state product.** The product of the subject's state graph with the property automaton, explored breadth-first by EN-1's own graph exploration in `fsl-analyze`, in FR-101's canonical successor order and with FR-101's state keys. The product is itself a `TransitionSystem`: its state is (model state, automaton state), its key is (model state key, automaton state index). The engine retains every product edge it explores. Initial states are generated and admitted in order under `max_states`. Admission stops at the first distinct key over the limit. A construction refusal seen before then retains its type and location. Later states are never constructed (FR-126-AC-26). A second phase decomposes the retained graph into strongly connected components and finds a fair accepting cycle (§4). A safety form (TP-1, TP-2, TP-3, the deadlock-freedom item) needs only the first phase: reaching the monitor's rejecting state is a violation (SM-6). At a terminal model state a TP-2 monitor is closed by the profile's closed-boundary rule: it reads the remaining positions of its horizon with every atomic predicate false and every constant unchanged (FSpec FR-091), and the item is violated when that closure reaches the rejecting state. Under infinite-trace a terminal model state continues along its stutter edge (SM-4). | FSL layer A, crate `fsl-analyze`, module `model_check` (LA-1) | TP-1 to TP-4. V-1, V-4, V-5 (with `max_depth`), V-6, V-7 |
 | EN-2 | **SMT unrolling.** The transition relation encoded over `k` steps, for bounded violations and for lasso-shaped violations with a loop back-edge inside `k`; fairness constraints are constraints on the loop segment. | the SMT backend in the contract IR lane, reached by negotiation | TP-1 to TP-4 refutation (V-4); V-2 for TP-2 `on origin` at `k >= h`; V-5 otherwise |
 | EN-3 | **`k`-induction.** Base case: no violation in the first `k` steps. Step case: `k` consecutive states that satisfy the property, with pairwise distinct states, have no violating successor. | the same SMT backend | TP-1, TP-3 and TP-2 `on each`, through the safety monitor product. V-3, V-6 `InductionNotClosed` |
-| EN-8 | **Kani bounded model checking.** One FR-839 transition product searches checked prefixes through `k`. It uses the profile's closing rule at established terminal states. A liveness violation requires ADR-019 BE-6's checked lasso. SM-6 supplies the monitor and CX-3/4 confirm a candidate on the retained observations. | The selected Codegen Kani provider on the existing negotiation and replay path | TP-1 to TP-4 refutation only. Reproduced violation gives V-4 `Refuted`. Completion without a decisive violation gives V-5 `Inconclusive(BoundReached{depth: k})`, including TP-2 `on origin` at `k >= h`. Stops give V-7 and replay disagreement gives V-6 `ReplayParity` (SM-7). |
+| EN-8 | **Kani bounded model checking.** One FR-839 transition product searches checked prefixes through `k`. It uses the profile's closing rule at established terminal states. A liveness violation requires ADR-019 BE-6's checked lasso. SM-6 supplies the monitor. Code confirmation follows the shared replay rule below. | The selected Codegen Kani provider on the existing negotiation and replay path | TP-1 to TP-4 refutation only. Reproduced violation gives V-4 `Refuted`. Completion without a decisive violation gives V-5 `Inconclusive(BoundReached{depth: k})`, including TP-2 `on origin` at `k >= h`. Stops give V-7 and replay disagreement gives V-6 `ReplayParity` (SM-7). |
 
 **One code-bound bounded transition product.** FSpec ADR-005 §7 and FR-839
 use the original prepared members and shared shape meanings. Start from every
@@ -292,6 +292,14 @@ the proof budget of 300 seconds and 16,000,000,000 bytes, reduced by the caller
 or remaining parent allowance. Each checked rule supplies its own goal or
 monitor to this product. SM-6's `fsl-eval::automaton` supplies temporal
 monitors and SM-1's `TemporalTrace` remains the semantic authority.
+
+CX-3/4 describe model replay and its evidence. For a code claim the shared
+typed confirmation in FSpec FR-839-AC-4 and FR-197/841 reconstructs the
+candidate from the original proof artifact, using the retained, resolved Rust
+source snapshot. Replay executes the owed production calls and checks the
+same rule and failing position on the resulting Runtime trace. Only a
+reproduced violation of the original item can refute it. A model-subject
+witness cannot authenticate a code claim.
 
 Record the §2 property class, TP-1 reachable invariant, TP-2 bounded MLTL,
 TP-3 LTL safety or TP-4 liveness, independently of the FR-839 observation
