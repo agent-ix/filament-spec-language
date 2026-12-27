@@ -457,13 +457,27 @@ typed_shim!(negate_shim, (), |state: &mut KernelState<'_, '_>,
     state.run_negate(record.meta.operands, a)
 });
 typed_shim!(
-    divide_shim,
+    divide_quotient_shim,
     crate::shim::DivideOperationData,
     |state: &mut KernelState<'_, '_>,
      record: &OperandRecord<crate::shim::DivideOperationData>,
      a,
-     b| { state.run_divide(&record.data, record.meta.operands, a, b) }
+     b| { state.run_divide_quotient(&record.data, record.meta.operands, a, b) }
 );
+typed_shim!(
+    divide_remainder_shim,
+    crate::shim::DivideOperationData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::DivideOperationData>,
+     a,
+     b| { state.run_divide_remainder(&record.data, record.meta.operands, a, b) }
+);
+typed_shim!(modulo_shim, (), |state: &mut KernelState<'_, '_>,
+                              record: &OperandRecord<()>,
+                              a,
+                              b| {
+    state.run_modulo(record.meta.operands, a, b)
+});
 typed_shim!(
     exact_divide_shim,
     &'static filament_exact::RationalDomain,
@@ -855,7 +869,9 @@ pub(crate) struct Shim {
     decimal_divide: FuncId,
     decimal_negate: FuncId,
     negate: FuncId,
-    divide: FuncId,
+    divide_quotient: FuncId,
+    divide_remainder: FuncId,
+    modulo: FuncId,
     exact_divide: FuncId,
     order_less: FuncId,
     order_less_equal: FuncId,
@@ -933,7 +949,9 @@ impl Shim {
             self.decimal_divide,
             self.decimal_negate,
             self.negate,
-            self.divide,
+            self.divide_quotient,
+            self.divide_remainder,
+            self.modulo,
             self.exact_divide,
             self.order_less,
             self.order_less_equal,
@@ -1046,8 +1064,14 @@ impl Shim {
     pub(crate) fn negate(&self) -> FuncId {
         self.negate
     }
-    pub(crate) fn divide(&self) -> FuncId {
-        self.divide
+    pub(crate) fn divide_quotient(&self) -> FuncId {
+        self.divide_quotient
+    }
+    pub(crate) fn divide_remainder(&self) -> FuncId {
+        self.divide_remainder
+    }
+    pub(crate) fn modulo(&self) -> FuncId {
+        self.modulo
     }
     pub(crate) fn exact_divide(&self) -> FuncId {
         self.exact_divide
@@ -1288,7 +1312,12 @@ impl Machine {
         builder.symbol("fsl_jit_decimal_divide", decimal_divide_shim as *const u8);
         builder.symbol("fsl_jit_decimal_negate", decimal_negate_shim as *const u8);
         builder.symbol("fsl_jit_negate", negate_shim as *const u8);
-        builder.symbol("fsl_jit_divide", divide_shim as *const u8);
+        builder.symbol("fsl_jit_divide_quotient", divide_quotient_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_divide_remainder",
+            divide_remainder_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_modulo", modulo_shim as *const u8);
         builder.symbol("fsl_jit_exact_divide", exact_divide_shim as *const u8);
         builder.symbol("fsl_jit_order_less", order_less_shim as *const u8);
         builder.symbol(
@@ -1485,8 +1514,22 @@ impl Machine {
         let negate = module
             .declare_function("fsl_jit_negate", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
-        let divide = module
-            .declare_function("fsl_jit_divide", Linkage::Import, &literal_signature)
+        let divide_quotient = module
+            .declare_function(
+                "fsl_jit_divide_quotient",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let divide_remainder = module
+            .declare_function(
+                "fsl_jit_divide_remainder",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let modulo = module
+            .declare_function("fsl_jit_modulo", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
         let exact_divide = module
             .declare_function("fsl_jit_exact_divide", Linkage::Import, &literal_signature)
@@ -1773,7 +1816,9 @@ impl Machine {
                 decimal_divide,
                 decimal_negate,
                 negate,
-                divide,
+                divide_quotient,
+                divide_remainder,
+                modulo,
                 exact_divide,
                 order_less,
                 order_less_equal,

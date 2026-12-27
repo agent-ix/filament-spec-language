@@ -31,13 +31,14 @@ use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarCon
 use crate::invariant::JitInvariant;
 use crate::operand_pool::{OperandMeta, OperandRecord};
 use crate::shim::{
-    divide, BuildCollectionData, BuildRecordData, BuildTupleData, BuildUnionData, BuildValueData,
-    CoerceData, ContainsData, ConvertCollectionData, ConvertDecimalData, ConvertScalarData,
-    ConvertTextData, DivideOperationData, EqualityOperationData, FieldData, FlattenData,
-    FrameArgumentData, IterationAbsorbData, IterationAccumulatorData, IterationFinishData,
-    IterationNextData, IterationStartData, NamedAllInstancesData, OrderOperationData,
-    PopulationObjectsData, ReachesData, RemoveOneData, SequencePushData, TupleProjectData,
-    UnionMemberData, UnionPayloadData,
+    divide_quotient, divide_remainder, modulo, BuildCollectionData, BuildRecordData,
+    BuildTupleData, BuildUnionData, BuildValueData, CoerceData, ContainsData,
+    ConvertCollectionData, ConvertDecimalData, ConvertScalarData, ConvertTextData,
+    DivideOperationData, EqualityOperationData, FieldData, FlattenData, FrameArgumentData,
+    IterationAbsorbData, IterationAccumulatorData, IterationFinishData, IterationNextData,
+    IterationStartData, NamedAllInstancesData, OrderOperationData, PopulationObjectsData,
+    ReachesData, RemoveOneData, SequencePushData, TupleProjectData, UnionMemberData,
+    UnionPayloadData,
 };
 use filament_checked::node::{Arithmetic, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
@@ -947,7 +948,7 @@ impl KernelState<'_, '_> {
         store(&mut self.values, self.exec, &Value::Integer(result))
     }
 
-    pub(crate) fn run_divide(
+    pub(crate) fn run_divide_quotient(
         &mut self,
         data: &DivideOperationData,
         operands: [Repr; 2],
@@ -956,8 +957,7 @@ impl KernelState<'_, '_> {
     ) -> Result<i64, Halt> {
         let left = integer_operand(operands, &self.values, a, 0)?;
         let right = integer_operand(operands, &self.values, b, 1)?;
-        let outcome = divide(
-            data.operator,
+        let outcome = divide_quotient(
             data.selection.as_ref(),
             left.integer()?,
             right.integer()?,
@@ -969,6 +969,36 @@ impl KernelState<'_, '_> {
             self.exec,
             &Value::Integer(completed(outcome)?),
         )
+    }
+
+    pub(crate) fn run_divide_remainder(
+        &mut self,
+        data: &DivideOperationData,
+        operands: [Repr; 2],
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        let left = integer_operand(operands, &self.values, a, 0)?;
+        let right = integer_operand(operands, &self.values, b, 1)?;
+        let outcome = divide_remainder(
+            data.selection.as_ref(),
+            left.integer()?,
+            right.integer()?,
+            self.exec,
+        )
+        .ok_or(Halt::Fault("jit-division-selection-missing"))?;
+        store(
+            &mut self.values,
+            self.exec,
+            &Value::Integer(completed(outcome)?),
+        )
+    }
+
+    pub(crate) fn run_modulo(&mut self, operands: [Repr; 2], a: i64, b: i64) -> Result<i64, Halt> {
+        let left = integer_operand(operands, &self.values, a, 0)?;
+        let right = integer_operand(operands, &self.values, b, 1)?;
+        let result = completed(modulo(left.integer()?, right.integer()?, self.exec))?;
+        store(&mut self.values, self.exec, &Value::Integer(result))
     }
 
     pub(crate) fn run_exact_divide(

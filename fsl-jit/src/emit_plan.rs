@@ -2,12 +2,12 @@
 //! Emit one Cranelift function per plan function, including its resume entries.
 
 use cranelift_codegen::binemit::Reloc;
-use cranelift_codegen::ir::ExternalName;
 use cranelift_codegen::ir::{
     types, AbiParam, Block, BlockArg, InstBuilder, MemFlagsData, Type, Value,
 };
+use cranelift_codegen::ir::{ExternalName, Opcode};
 use cranelift_codegen::isa::CallConv;
-use cranelift_codegen::machinst::buffer::{MachReloc, RelocTarget};
+use cranelift_codegen::{MachReloc, RelocTarget};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Module};
@@ -59,11 +59,13 @@ pub(crate) fn emit<'g>(
     let resume_dispatch = module
         .declare_anonymous_function(&signature)
         .map_err(|_| fault("jit-declare-resume-dispatch"))?;
-    emit_resume_dispatch(module, &signature, resume_dispatch, &ids, meter)?;
+    let imports = shim.function_ids();
+    emit_resume_dispatch(module, &signature, resume_dispatch, &ids, &imports, meter)?;
     let allowed_functions = ids
         .iter()
         .copied()
-        .chain(shim.function_ids())
+        .chain(std::iter::once(resume_dispatch))
+        .chain(imports.iter().copied())
         .collect::<Vec<_>>();
     let base = ops.len();
     ops.extend(kernel.into_iter().map(|operation| Operation {
@@ -112,7 +114,9 @@ pub(crate) fn emit<'g>(
             decimal_divide_shim: shim.decimal_divide(),
             decimal_negate_shim: shim.decimal_negate(),
             negate_shim: shim.negate(),
-            divide_shim: shim.divide(),
+            divide_quotient_shim: shim.divide_quotient(),
+            divide_remainder_shim: shim.divide_remainder(),
+            modulo_shim: shim.modulo(),
             exact_divide_shim: shim.exact_divide(),
             order_less_shim: shim.order_less(),
             order_less_equal_shim: shim.order_less_equal(),
@@ -187,7 +191,7 @@ pub(crate) fn emit<'g>(
         module
             .define_function(current, &mut context)
             .map_err(|_| fault("jit-define-plan-function"))?;
-        visit_code(&context, &allowed_functions, meter)?;
+        visit_code(&context, &allowed_functions, &imports, meter)?;
     }
     entries
         .iter()
@@ -195,7 +199,14 @@ pub(crate) fn emit<'g>(
             let Some((callee, function)) = ids.get(id.0).zip(functions.get(id.0)) else {
                 return Err(fault("jit-plan-entry-function"));
             };
-            wrapper(module, *callee, function.result, &allowed_functions, meter)
+            wrapper(
+                module,
+                *callee,
+                function.result,
+                &allowed_functions,
+                &imports,
+                meter,
+            )
         })
         .collect()
 }
@@ -203,9 +214,10 @@ pub(crate) fn emit<'g>(
 fn visit_code(
     context: &cranelift_codegen::Context,
     allowed_functions: &[FuncId],
+    allowed_imports: &[FuncId],
     meter: &mut PrepareSteps<'_>,
 ) -> Result<(), Failed> {
-    audit_relocations(context, allowed_functions)?;
+    audit_relocations(context, allowed_functions, allowed_imports)?;
     let code = context
         .compiled_code()
         .ok_or_else(|| fault("jit-plan-code-present"))?;
@@ -216,7 +228,9 @@ fn visit_code(
 fn audit_relocations(
     context: &cranelift_codegen::Context,
     allowed_functions: &[FuncId],
+    allowed_imports: &[FuncId],
 ) -> Result<(), Failed> {
+    audit_indirect_calls(context)?;
     let Some(code) = context.compiled_code() else {
         return Err(fault("jit-relocation-code-is-compiled"));
     };
@@ -224,11 +238,29 @@ fn audit_relocations(
         .iter()
         .map(|id| id.as_u32())
         .collect::<std::collections::BTreeSet<_>>();
+    let allowed_imports = allowed_imports
+        .iter()
+        .map(|id| id.as_u32())
+        .collect::<std::collections::BTreeSet<_>>();
     audit_relocation_records(
         code.buffer.relocs(),
         context.func.params.user_named_funcs(),
         &allowed,
+        &allowed_imports,
+        code.buffer.call_sites().count(),
     )
+}
+
+fn audit_indirect_calls(context: &cranelift_codegen::Context) -> Result<(), Failed> {
+    if context.func.dfg.insts.values().any(|instruction| {
+        matches!(
+            instruction.opcode(),
+            Opcode::CallIndirect | Opcode::ReturnCallIndirect | Opcode::TryCallIndirect
+        )
+    }) {
+        return Err(fault("jit-plan-call-is-direct"));
+    }
+    Ok(())
 }
 
 fn audit_relocation_records(
@@ -238,9 +270,27 @@ fn audit_relocation_records(
         cranelift_codegen::ir::UserExternalName,
     >,
     allowed: &std::collections::BTreeSet<u32>,
+    allowed_imports: &std::collections::BTreeSet<u32>,
+    call_sites: usize,
 ) -> Result<(), Failed> {
+    let mut relocatable_calls = 0;
     for relocation in relocations {
-        if !matches!(
+        let RelocTarget::ExternalName(ExternalName::User(name)) = &relocation.target else {
+            return Err(fault(
+                "jit-relocation-target-is-prepared-function-or-import",
+            ));
+        };
+        let Some(target) = user_functions.get(*name) else {
+            return Err(fault("jit-relocation-user-function-is-declared"));
+        };
+        if matches!(relocation.kind, Reloc::Abs4 | Reloc::Abs8) {
+            if !allowed_imports.contains(&target.index) {
+                return Err(fault("jit-relocation-absolute-target-is-shim-import"));
+            }
+            relocatable_calls += 1;
+            continue;
+        }
+        if matches!(
             relocation.kind,
             Reloc::X86CallPCRel4
                 | Reloc::X86CallPLTRel4
@@ -250,21 +300,18 @@ fn audit_relocation_records(
                 | Reloc::S390xPCRel32Dbl
                 | Reloc::S390xPLTRel32Dbl
         ) {
+            if !allowed.contains(&target.index) {
+                return Err(fault(
+                    "jit-relocation-target-is-prepared-function-or-import",
+                ));
+            }
+            relocatable_calls += 1;
+        } else {
             return Err(fault("jit-relocation-is-direct-call-only"));
         }
-        let RelocTarget::ExternalName(ExternalName::User(name)) = &relocation.target else {
-            return Err(fault(
-                "jit-relocation-target-is-prepared-function-or-import",
-            ));
-        };
-        let Some(target) = user_functions.get(*name) else {
-            return Err(fault("jit-relocation-user-function-is-declared"));
-        };
-        if !allowed.contains(&target.index) {
-            return Err(fault(
-                "jit-relocation-target-is-prepared-function-or-import",
-            ));
-        }
+    }
+    if call_sites != relocatable_calls {
+        return Err(fault("jit-call-site-has-direct-relocation"));
     }
     Ok(())
 }
@@ -287,6 +334,7 @@ mod relocation_tests {
             .params
             .ensure_user_func_name(cranelift_codegen::ir::UserExternalName::new(0, 8));
         let allowed = [7].into_iter().collect();
+        let imported_ids = [7].into_iter().collect();
         let call = MachReloc {
             offset: 0,
             kind: Reloc::X86CallPCRel4,
@@ -297,17 +345,29 @@ mod relocation_tests {
             std::slice::from_ref(&call),
             context.func.params.user_named_funcs(),
             &allowed,
+            &imported_ids,
+            1,
         )
         .is_ok());
 
-        let writable_pointer = MachReloc {
+        let imported_far_call = MachReloc {
             kind: Reloc::Abs8,
             ..call.clone()
         };
         assert!(audit_relocation_records(
-            &[writable_pointer],
+            &[imported_far_call.clone()],
             context.func.params.user_named_funcs(),
             &allowed,
+            &imported_ids,
+            1,
+        )
+        .is_ok());
+        assert!(audit_relocation_records(
+            &[imported_far_call],
+            context.func.params.user_named_funcs(),
+            &allowed,
+            &imported_ids,
+            0,
         )
         .is_err());
 
@@ -319,6 +379,66 @@ mod relocation_tests {
             &[direct_outside],
             context.func.params.user_named_funcs(),
             &allowed,
+            &imported_ids,
+            1,
+        )
+        .is_err());
+
+        let indirect_call_without_relocation = audit_relocation_records(
+            &[],
+            context.func.params.user_named_funcs(),
+            &allowed,
+            &imported_ids,
+            1,
+        );
+        assert!(indirect_call_without_relocation.is_err());
+    }
+
+    #[trace("FR-561-AC-3")]
+    #[test]
+    fn indirect_instruction_audit_rejects_a_frame_loaded_target() {
+        let builder = cranelift_jit::JITBuilder::new(cranelift_module::default_libcall_names())
+            .expect("host JIT is available for this IR contract test");
+        let module = cranelift_jit::JITModule::new(builder);
+        let pointer = module.target_config().pointer_type();
+        let mut context = module.make_context();
+        let mut signature = module.make_signature();
+        signature.params.push(AbiParam::new(pointer));
+        signature.returns.push(AbiParam::new(types::I64));
+        context.func.signature = signature.clone();
+        let mut target_signature = module.make_signature();
+        target_signature.returns.push(AbiParam::new(types::I64));
+        let target_signature = context.func.dfg.signatures.push(target_signature);
+        let mut builder_context = FunctionBuilderContext::new();
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
+        builder.switch_to_block(entry);
+        let frame = builder.block_params(entry)[0];
+        let target = builder.ins().load(pointer, MemFlagsData::new(), frame, 0);
+        let call = builder.ins().call_indirect(target_signature, target, &[]);
+        let result = builder.inst_results(call)[0];
+        builder.ins().return_(&[result]);
+        builder.seal_all_blocks();
+        builder.finalize(module.target_config());
+        assert!(audit_indirect_calls(&context).is_err());
+        let function = module
+            .declare_anonymous_function(&context.func.signature)
+            .expect("indirect-call negative control function is declared");
+        module
+            .define_function(function, &mut context)
+            .expect("indirect-call negative control compiles");
+        let code = context
+            .compiled_code()
+            .expect("indirect-call negative control has machine code");
+        let call_sites = code.buffer.call_sites().count();
+        assert_eq!(call_sites, 1);
+        assert!(audit_relocation_records(
+            code.buffer.relocs(),
+            context.func.params.user_named_funcs(),
+            &[function.as_u32()].into_iter().collect(),
+            &std::collections::BTreeSet::new(),
+            call_sites,
         )
         .is_err());
     }
@@ -329,6 +449,7 @@ fn emit_resume_dispatch(
     signature: &cranelift_codegen::ir::Signature,
     dispatch: FuncId,
     functions: &[FuncId],
+    imports: &[FuncId],
     meter: &mut PrepareSteps<'_>,
 ) -> Result<(), Failed> {
     let mut context = module.make_context();
@@ -385,13 +506,19 @@ fn emit_resume_dispatch(
         builder.seal_block(arm);
     }
     builder.seal_all_blocks();
-    builder.finalize(dispatch);
+    builder.finalize(module.target_config());
     module
         .define_function(dispatch, &mut context)
         .map_err(|_| fault("jit-define-resume-dispatch"))?;
     // The resume dispatcher is allowed to call only these prepared functions.
-    audit_relocations(&context, functions)?;
-    visit_code(&context, functions, meter)
+    let allowed = functions
+        .iter()
+        .copied()
+        .chain(std::iter::once(dispatch))
+        .chain(imports.iter().copied())
+        .collect::<Vec<_>>();
+    audit_relocations(&context, &allowed, imports)?;
+    visit_code(&context, &allowed, imports, meter)
 }
 
 fn wrapper(
@@ -399,6 +526,7 @@ fn wrapper(
     callee: FuncId,
     rep: Rep,
     allowed_functions: &[FuncId],
+    allowed_imports: &[FuncId],
     meter: &mut PrepareSteps<'_>,
 ) -> Result<Translated, Failed> {
     let target = module.target_config();
@@ -436,7 +564,7 @@ fn wrapper(
     module
         .define_function(id, &mut context)
         .map_err(|_| fault("jit-define-entry"))?;
-    visit_code(&context, allowed_functions, meter)?;
+    visit_code(&context, allowed_functions, allowed_imports, meter)?;
     Ok(Translated {
         id,
         result_is_boolean: rep == Rep::Boolean,
@@ -471,7 +599,9 @@ struct Emit<'b, 'm, 'g> {
     decimal_divide_shim: FuncId,
     decimal_negate_shim: FuncId,
     negate_shim: FuncId,
-    divide_shim: FuncId,
+    divide_quotient_shim: FuncId,
+    divide_remainder_shim: FuncId,
+    modulo_shim: FuncId,
     exact_divide_shim: FuncId,
     order_less_shim: FuncId,
     order_less_equal_shim: FuncId,
@@ -1105,18 +1235,24 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             ..
         }) = self.ops.get(id)
         {
-            return self.typed_call(
-                self.divide_shim,
-                crate::shim::DivideOperationData {
-                    operator: *operator,
-                    selection: selection.clone(),
-                },
-                operands,
-                location,
-                sites,
-                a,
-                b,
-            );
+            let (shim, data) = match operator {
+                filament_checked::node::IntegerDivisionOperator::Div => (
+                    self.divide_quotient_shim,
+                    crate::shim::DivideOperationData {
+                        selection: selection.clone(),
+                    },
+                ),
+                filament_checked::node::IntegerDivisionOperator::Rem => (
+                    self.divide_remainder_shim,
+                    crate::shim::DivideOperationData {
+                        selection: selection.clone(),
+                    },
+                ),
+                filament_checked::node::IntegerDivisionOperator::Mod => {
+                    return self.typed_call(self.modulo_shim, (), operands, location, sites, a, b);
+                }
+            };
+            return self.typed_call(shim, data, operands, location, sites, a, b);
         }
         if let Some(Operation {
             kind: ShimOp::Kernel(fsl_plan::KernelOp::ExactDivide(domain)),

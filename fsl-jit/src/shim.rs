@@ -4,7 +4,6 @@
 use crate::exec::Signature;
 use cranelift_module::FuncId;
 use filament_checked::integer_division::AdmittedIntegerDivision;
-use filament_checked::node::IntegerDivisionOperator;
 use filament_exact::{DivisionMember, Integer, IntegerDomain, NodeKey, Outcome, ValueType};
 use fsl_eval::context::EvalContext;
 use fsl_plan::{KernelOp as OpKind, Rep};
@@ -46,7 +45,6 @@ pub(crate) struct FrameArgumentData {
 }
 
 pub(crate) struct DivideOperationData {
-    pub(crate) operator: filament_checked::node::IntegerDivisionOperator,
     pub(crate) selection: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
 }
 
@@ -252,33 +250,52 @@ pub(crate) fn register_kind(value_type: &ValueType) -> Option<RegisterKind> {
 /// `IntegerDivision`), or `None` when `div` or `rem` has no admitted
 /// selection.
 #[implements("FR-562-AC-2", "FR-562-AC-3", "FR-562-AC-4")]
-pub(crate) fn divide(
-    operator: IntegerDivisionOperator,
+pub(crate) fn divide_quotient(
     selection: Option<&AdmittedIntegerDivision>,
     dividend: &Integer,
     divisor: &Integer,
     exec: &EvalContext<'_>,
 ) -> Option<Outcome<Integer>> {
-    let member = match operator {
-        IntegerDivisionOperator::Mod => {
-            return Some(filament_exact::modulo(
-                dividend,
-                divisor,
-                &IntegerDomain::Mathematical,
-                exec.bounds(),
-                exec.builder(),
-            ))
-        }
-        IntegerDivisionOperator::Div => DivisionMember::Quotient,
-        IntegerDivisionOperator::Rem => DivisionMember::Remainder,
-    };
     Some(fsl_semantics::value::divide(
         selection?,
-        member,
+        DivisionMember::Quotient,
         dividend,
         divisor,
         &IntegerDomain::Mathematical,
         exec.bounds(),
         exec.builder(),
     ))
+}
+
+#[implements("FR-562-AC-2", "FR-562-AC-3", "FR-562-AC-4")]
+pub(crate) fn divide_remainder(
+    selection: Option<&AdmittedIntegerDivision>,
+    dividend: &Integer,
+    divisor: &Integer,
+    exec: &EvalContext<'_>,
+) -> Option<Outcome<Integer>> {
+    Some(fsl_semantics::value::divide(
+        selection?,
+        DivisionMember::Remainder,
+        dividend,
+        divisor,
+        &IntegerDomain::Mathematical,
+        exec.bounds(),
+        exec.builder(),
+    ))
+}
+
+#[implements("FR-562-AC-2", "FR-562-AC-3", "FR-562-AC-4")]
+pub(crate) fn modulo(
+    dividend: &Integer,
+    divisor: &Integer,
+    exec: &EvalContext<'_>,
+) -> Outcome<Integer> {
+    filament_exact::modulo(
+        dividend,
+        divisor,
+        &IntegerDomain::Mathematical,
+        exec.bounds(),
+        exec.builder(),
+    )
 }
