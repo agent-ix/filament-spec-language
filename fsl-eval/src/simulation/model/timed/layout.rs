@@ -107,6 +107,21 @@ impl Layout {
 }
 
 impl TimedSystem<'_, '_> {
+    /// Share the original timed subject's exact clock references under its admitted selector bounds.
+    ///
+    /// # Errors
+    /// The original clock-domain admission failure or construction stop under `ctx`.
+    pub fn clock_place_references(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<
+        std::sync::Arc<Vec<filament_exact::ClockPlaceReference>>,
+        super::super::ClockDomainRefusal,
+    > {
+        self.system
+            .clock_reference_candidates(Some(&self.clock_selectors), ctx)
+    }
+
     /// Original operation key and checked signature for each effective
     /// application. A declaration inherited by several types can occur again.
     #[implements("FR-244-AC-9")]

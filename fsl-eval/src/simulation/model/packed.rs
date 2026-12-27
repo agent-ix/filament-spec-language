@@ -13,7 +13,26 @@ use filament_exact::{
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 
-use super::{ModelSimState, ModelStateProvenance};
+use super::{ModelSimState, ModelStateProvenance, ModelSystem};
+
+impl ModelSystem<'_> {
+    /// Borrow the selected population's complete finite key universe in its retained order.
+    /// A key remains available as an identity when no object occupies it in a particular state.
+    ///
+    /// # Errors
+    /// The original caller's stop when reading the universe.
+    pub fn population_slots(
+        &self,
+        population: &DeclarationKey,
+        bounds: &Bounds,
+    ) -> Result<Option<(&DeclarationKey, &[String])>, Stop> {
+        bounds.poll()?;
+        Ok(self
+            .universes
+            .get_key_value(population)
+            .map(|(declaration, keys)| (declaration, keys.as_slice())))
+    }
+}
 
 /// One immutable layout for the finite scalar state fields of a checked model.
 ///
@@ -149,6 +168,45 @@ enum PackedValueType {
 }
 
 impl PackedLayout {
+    /// Borrow the reference vocabulary of the exact field's packed layout.
+    /// Option presence and the live state's occupied slots do not change these identities.
+    ///
+    /// # Errors
+    /// The original caller's stop while selecting the packed field.
+    pub fn field_reference_slots(
+        &self,
+        population: &DeclarationKey,
+        object: &str,
+        object_type: &DeclarationKey,
+        field: &DeclarationKey,
+        bounds: &Bounds,
+    ) -> Result<Option<&[ObjectReference]>, Stop> {
+        let Some(population) = find_slot(&self.populations, |row| &row.key == population, bounds)?
+        else {
+            return Ok(None);
+        };
+        let Some(object) = find_slot(&population.objects, |row| row.key == object, bounds)? else {
+            return Ok(None);
+        };
+        let Some(variant) =
+            find_slot(&object.variants, |row| &row.identity == object_type, bounds)?
+        else {
+            return Ok(None);
+        };
+        let Some(field) = find_slot(&variant.fields, |row| &row.key == field, bounds)? else {
+            return Ok(None);
+        };
+        let mut value = &field.value;
+        loop {
+            bounds.poll()?;
+            match value {
+                PackedValueType::Reference { references, .. } => return Ok(Some(references)),
+                PackedValueType::Option { payload, .. } => value = payload,
+                _ => return Ok(None),
+            }
+        }
+    }
+
     /// Derive the fixed layout from checked population and field declarations;
     /// `None` when they have no finite packed form.
     ///
@@ -418,6 +476,21 @@ impl PackedLayout {
             extents: Vec::new(),
         }))
     }
+}
+
+fn find_slot<'a, T>(
+    rows: &'a [T],
+    mut matches: impl FnMut(&T) -> bool,
+    bounds: &Bounds,
+) -> Result<Option<&'a T>, Stop> {
+    bounds.poll()?;
+    for row in rows {
+        bounds.poll()?;
+        if matches(row) {
+            return Ok(Some(row));
+        }
+    }
+    Ok(None)
 }
 
 /// The result of one kernel operation, with its stop as the error.
@@ -991,9 +1064,19 @@ mod tests {
             .expect("roomy bounds")
         });
         let reference_type = ValueType::Reference(target.clone());
+        let absent = roomy(|bounds, storage| {
+            ObjectReference::construct(
+                reference.universe().clone(),
+                target.clone(),
+                filament_exact::ObjectId::construct("unused".to_owned(), bounds, storage).unwrap(),
+                bounds,
+                storage,
+            )
+            .unwrap()
+        });
         let reference_layout = layout_with_references(
             reference_type,
-            &BTreeMap::from([(target, vec![reference.clone()])]),
+            &BTreeMap::from([(target, vec![reference.clone(), absent.clone()])]),
         );
         let reference_state = state_with_value(Value::Reference(reference.clone()));
         let packed = pack(&reference_layout, &reference_state).expect("bounded reference packs");
@@ -1002,5 +1085,30 @@ mod tests {
             panic!("unpacked reference keeps its type");
         };
         assert_eq!(actual, &reference);
+        roomy(|bounds, _| {
+            let population = declaration("population");
+            let object_type = declaration("object-type");
+            let field = declaration("field");
+            let slots = reference_layout
+                .field_reference_slots(&population, "member", &object_type, &field, bounds)
+                .unwrap()
+                .unwrap();
+            assert_eq!(slots, [&reference, &absent].map(ObjectReference::clone));
+            let repeated = reference_layout
+                .field_reference_slots(&population, "member", &object_type, &field, bounds)
+                .unwrap()
+                .unwrap();
+            assert!(std::ptr::eq(slots, repeated));
+            assert!(reference_layout
+                .field_reference_slots(
+                    &population,
+                    "member",
+                    &object_type,
+                    &declaration("foreign-field"),
+                    bounds
+                )
+                .unwrap()
+                .is_none());
+        });
     }
 }

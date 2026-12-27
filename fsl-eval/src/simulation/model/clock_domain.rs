@@ -317,8 +317,20 @@ impl ModelSystem<'_> {
         &self,
         ctx: &EvalContext<'_>,
     ) -> Result<Arc<Vec<ObjectReference>>, ClockDomainRefusal> {
-        let candidates = self.clock_reference_candidates(None, ctx)?;
+        let candidates = self.clock_place_references(ctx)?;
         Ok(Arc::new(objects_of(&candidates, ctx)?))
+    }
+
+    /// Share the original model's exact clock-place candidates under its declared bounds.
+    /// Includes admitted identities of clock places that are absent in a given state.
+    ///
+    /// # Errors
+    /// The original clock-domain admission failure or construction stop under `ctx`.
+    pub fn clock_place_references(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Arc<Vec<ClockPlaceReference>>, ClockDomainRefusal> {
+        self.clock_reference_candidates(None, ctx)
     }
 
     /// [`Self::clock_reference_identities`] under the exploration-derived
@@ -967,8 +979,12 @@ mod tests {
         let package = fsl_package_base::CheckedPackage::link(checked.graph);
         let snapshots = crate::test_native_clock::snapshots();
         let route_bounds = crate::simulation::test_route::bounds();
+        let mut request =
+            crate::test_native_clock_model::request(&package, &checked.packages, &snapshots);
+        request.universes[0].keys.push("unused".to_owned());
+        let population = request.universes[0].population.clone();
         let system = super::super::ModelSystem::new(
-            crate::test_native_clock_model::request(&package, &checked.packages, &snapshots),
+            request,
             &mut crate::simulation::test_route::root(&route_bounds),
         )
         .expect("the original complete snapshot admits");
@@ -1016,12 +1032,28 @@ mod tests {
         );
         assert!(system.clock_candidates.lock().expect("cache").is_empty());
 
-        let retry = crate::simulation::test_route::with_ctx(|ctx| {
-            system
-                .clock_reference_candidates(None, ctx)
-                .expect("the live retry returns the complete original domain")
+        let (selected, keys) = system
+            .population_slots(&population, &bounds)
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected, &population);
+        assert_eq!(keys, ["c1", "unused"]);
+        let foreign = super::super::DeclarationKey {
+            package: "foreign-model".to_owned(),
+            node: population.node,
+        };
+        assert!(system
+            .population_slots(&foreign, &bounds)
+            .unwrap()
+            .is_none());
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let retry = system
+                .clock_place_references(ctx)
+                .expect("the live retry returns the complete original domain");
+            let repeated = system.clock_place_references(ctx).unwrap();
+            assert!(std::sync::Arc::ptr_eq(&retry, &repeated));
+            assert_eq!(retry.as_ref(), &expected);
         });
-        assert_eq!(retry.as_ref(), &expected);
     }
 
     /// Repeated seed references are still charged during traversal, so a
