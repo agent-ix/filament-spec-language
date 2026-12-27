@@ -105,9 +105,11 @@ and replay runs only through S6a (ADR-029 EB-3, ADR-011 FB-07).
 
 `prepare` takes `&CheckedPackage`, which only S4 constructs (ADR-011 §4), so
 every backend admits checked input only, by type (ADR-029 EB-2). AOT's
-`generate` step takes the `EmittedPackage` that the same run's `check`
-produced, and the IR reader checks it against that run's expected
-`package_id` (ADR-011 E5).
+`generate` step takes the selected typed plan and its checked package
+binding (FR-1059). The binding pairs the exact emitted or admitted handoff
+bytes and dependency closure with the same checked package and confirms
+the expected `package_id` under ADR-011 E5. S5 IR continues to serve the
+proof-harness generator.
 
 ## Inputs
 
@@ -162,7 +164,7 @@ As the trait signatures state.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-294-AC-1 | The interpreter backend, prepared over FR-100-AC-4's unit with every function selected, returns for each AC-4 call, under `SuppliedLimits::default()`, the same completed semantic result or value/search-limit outcome that `CheckedPackage::call` returns for the same arguments and bounds. Prepared over FR-109's ConfigVersion unit with `ParentOrder` and `NoCycle` selected, `evaluate` of `ParentOrder` over the observations FR-106 admits from the healthy-parent and the violating-parent snapshots returns the `evaluation` member of `CheckedPackageEvaluation::evaluate_clause` for the same clause, observations and bounds; `evaluate` over observations admitted for `NoCycle` returns `CallFailure::Input(ObservationsMismatch)`, as `evaluate_clause` does. | Test (TC-778) |
-| FR-294-AC-2 | Passing package bytes, a `ParsedSource` or an unchecked expression to `prepare`, and package bytes read from a file to AOT's `generate` step, each fails to compile (`compile_fail` doctests with compiling controls). | Test (TC-778) |
+| FR-294-AC-2 | Passing package bytes, a `ParsedSource` or an unchecked expression to `prepare`, and passing package bytes alone to AOT's typed `generate` step, each fails to compile (`compile_fail` doctests with compiling controls). | Test (TC-778) |
 | FR-294-AC-3 | A test backend standing in for `jit` that cannot run the third of three selected entries returns `Ok` from `prepare`; `unsupported` lists exactly that entry with `UnsupportedEntry { backend: Jit, cause: Untranslatable { construct, location } }`, `construct` and `location` the construct the test backend names; calling the two other entries returns their interpreter results, and calling the third returns `CallFailure::Unsupported` with the same `UnsupportedEntry`. | Test (TC-778) |
 | FR-294-AC-4 | `prepare`, `call` and `evaluate` with a handle already cancelled return `PrepareFailure::Cancelled`, `CallFailure::Cancelled` and `CallFailure::Cancelled`. | Test (TC-778) |
 | FR-294-AC-5 | `PrepareLimits::default()` has finite `compile_work_units` and `code_bytes` bounds. A backend whose selected entries require more translation nodes than the configured bound returns `PrepareFailure::Limit` naming `prepare.compile_work_units`, the bound and needed count. The interpreter requires no translation nodes or generated-code bytes. | Test (TC-778) |
