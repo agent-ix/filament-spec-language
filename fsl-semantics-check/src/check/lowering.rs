@@ -5062,7 +5062,10 @@ impl<'a> Lowering<'a> {
             )),
         )];
         let mut binders = Binders::new(function.body_slots, &parameters);
-        let body = self.expression(function.body, &mut binders)?;
+        let CapturedLeaf {
+            term: body,
+            edge: body_edge,
+        } = self.captured_expression(function.body, &mut binders)?;
         // FSpec FR-290, FR-484: the Boolean clause of a source-declared
         // function is its Boolean body `expression` node, claimed at roles
         // `claim` and `declaration`.
@@ -5184,6 +5187,9 @@ impl<'a> Lowering<'a> {
                 OccurrenceRole::Declaration,
                 function.location.clone(),
             )?;
+        }
+        if let Some(edge) = body_edge {
+            self.use_captures.function_bodies.insert(index, edge);
         }
         let placeholder = self.functions.get(index).cloned().flatten();
         if let Some(slot) = self.functions.get_mut(index) {
@@ -6744,7 +6750,6 @@ impl<'a> Lowering<'a> {
             NodeKind::ProtocolReference { protocol } => {
                 return self
                     .protocol_reference(node, *protocol)
-                    .map(CapturedLeaf::atomic)
                     .map(LowerStep::Lowered);
             }
             NodeKind::StepRead {

@@ -4692,9 +4692,11 @@ fn checked_term_data(
         graph,
         producer_node_ids,
         nodes,
+        canonical_keys,
         &term_data.dispatch_tables,
         source_keys,
         meter,
+        use_budget,
         Admission { bounds, storage },
     )?;
     term_data.body_locations = locations;

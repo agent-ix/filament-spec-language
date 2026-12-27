@@ -9,15 +9,18 @@ use filament_contract_model::{
     CheckedBindingNameKind, CheckedBodyLocation, CheckedBodyLocationOrigin,
     CheckedBodySemanticLocation, CheckedDispatchCandidateTable, CheckedNodeId, CheckedNodeKind,
     CheckedNodeTag, CheckedSelectedFunctionName, CheckedSemanticNodeV2, CheckedTerm,
-    ExpressionForm, ValueForm,
+    ExpressionForm, ProtocolForm, ValueForm,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionOwner as Origin;
-use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::{
+    NodeTag, SourceCheckedGraph, SourceUseKeyOrder, SourceUseLocations, SourceUseLocus,
+};
 use ix_trace_rs::implements;
 
 use super::location_paths::Paths;
 use super::protocol_locations::{applications_at, ordered, term_rows, PendingRow};
+use super::use_locations::{heap_order, reserve_slot, UseProducerBudget};
 use super::{Admission, EmitRefusal};
 #[cfg(test)]
 use filament_contract_model::CheckedKeyOrdinal;
@@ -52,6 +55,10 @@ fn is_term(node: &CheckedSemanticNodeV2) -> bool {
                 "filament.op.control.let" | "filament.op.control.if" | "filament.op.control.case")))
 }
 
+fn is_carrier(node: &CheckedSemanticNodeV2) -> bool {
+    written_kind(node) == Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolReference))
+}
+
 /// FSpec FR-322-AC-659's named producer correction: map entries participate
 /// in the body walk, matching Contract IR's cursor.
 fn is_map_value_walk_node(node: &CheckedSemanticNodeV2) -> bool {
@@ -62,7 +69,8 @@ fn is_map_value_walk_node(node: &CheckedSemanticNodeV2) -> bool {
 /// the producer's own copy of the rule, which Contract IR's reader checks.
 #[implements("FSpec-FR-322-AC-539", "FSpec-FR-322-AC-540", "FSpec-FR-322-AC-659")]
 fn is_walk_node(node: &CheckedSemanticNodeV2) -> bool {
-    is_map_value_walk_node(node)
+    is_carrier(node)
+        || is_map_value_walk_node(node)
         || matches!(
             written_kind(node),
             Some(
@@ -79,7 +87,7 @@ fn is_walk_node(node: &CheckedSemanticNodeV2) -> bool {
 #[implements("FSpec-FR-322-AC-540")]
 fn references<'a>(
     term: &'a CheckedTerm,
-    nodes: &BTreeMap<&CheckedNodeId, &'a CheckedSemanticNodeV2>,
+    nodes: &BTreeMap<&CheckedNodeId, (&'a CheckedSemanticNodeV2, &NodeKey)>,
     package: &str,
     owner: &str,
 ) -> Vec<&'a CheckedSemanticNodeV2> {
@@ -91,7 +99,7 @@ fn references<'a>(
                 if target.package.as_ref() != package && target.package.as_ref() != owner {
                     continue;
                 }
-                if let Some(node) = nodes.get(target) {
+                if let Some((node, _)) = nodes.get(target) {
                     if is_walk_node(node) {
                         found.push(*node);
                     }
@@ -113,15 +121,18 @@ fn references<'a>(
     "FSpec-FR-322-AC-540",
     "FSpec-FR-322-AC-541",
     "FSpec-FR-322-AC-543",
-    "FSpec-FR-322-AC-678"
+    "FSpec-FR-322-AC-678",
+    "FR-531-AC-85"
 )]
 pub(super) fn checked_body_locations(
     graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     nodes: &[CheckedSemanticNodeV2],
+    canonical_keys: &[NodeKey],
     dispatch_tables: &[CheckedDispatchCandidateTable],
     source_keys: &super::SourceDeclarationKeys,
     meter: &mut super::OutputSteps,
+    budget: &mut impl UseProducerBudget,
     admission: Admission<'_>,
 ) -> Result<
     (
@@ -131,7 +142,14 @@ pub(super) fn checked_body_locations(
     EmitRefusal,
 > {
     let Admission { bounds, storage } = admission;
-    let nodes: BTreeMap<_, _> = nodes.iter().map(|node| (&node.node_id, node)).collect();
+    if nodes.len() != canonical_keys.len() {
+        return Err(EmitRefusal::SourceMapInvariant);
+    }
+    let nodes: BTreeMap<_, _> = nodes
+        .iter()
+        .zip(canonical_keys)
+        .map(|(node, key)| (&node.node_id, (node, key)))
+        .collect();
     let package = graph.checked().package_name();
     let selected: BTreeSet<_> = dispatch_tables
         .iter()
@@ -142,12 +160,12 @@ pub(super) fn checked_body_locations(
         .collect();
     let with_body: BTreeSet<_> = nodes
         .values()
-        .filter(|node| {
+        .filter(|(node, _)| {
             node.node_tag.as_ref() == "function"
                 && (node.node_id.package.as_ref() == package || selected.contains(&node.node_id))
                 && body(node).is_some()
         })
-        .map(|node| &node.node_id)
+        .map(|(node, _)| &node.node_id)
         .collect();
     let mut functions = Vec::new();
     let mut index = 0;
@@ -173,6 +191,8 @@ pub(super) fn checked_body_locations(
     let origins = functions.iter().map(|function| &function.4).collect();
     let applications = applications_at(graph, &origins, bounds, storage)?;
     let mut pending = Vec::new();
+    let mut carriers = Vec::new();
+    let mut carrier_owners = SourceUseKeyOrder::new();
     let mut selected_names = Vec::new();
 
     meter.section(|writer| {
@@ -208,30 +228,44 @@ pub(super) fn checked_body_locations(
                     .push((occurrence, location));
             }
             let mut visits: BTreeMap<&CheckedNodeId, usize> = BTreeMap::new();
+            let mut captures = None;
+            let mut carrier_owner = None;
             let mut previous = 0;
             // The body binding is a reference leaf, so the walk starts only
             // at a node it would follow from anywhere else (FSpec FR-322
             // "body walk").
-            let mut walk = match nodes.get(id).and_then(|node| body(node)) {
+            let (function, key) = nodes.get(id).ok_or(EmitRefusal::SourceMapInvariant)?;
+            let mut walk = match body(function) {
                 Some(root @ CheckedTerm::Reference { .. }) => {
                     references(root, &nodes, package, &id.package)
                 }
                 _ => Vec::new(),
             };
             while let Some(node) = walk.pop() {
-                if is_term(node) {
-                    let rank = visits.entry(&node.node_id).or_default();
-                    let candidates = by_application
-                        .get(&node.node_id)
-                        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-                    // Sharing through distinct value parents can reach a captured
-                    // application again. Retain that application's genuine last
-                    // capture; the new visit gets its own term coordinate.
-                    let (occurrence, location) = candidates
-                        .get(*rank)
-                        .or_else(|| candidates.last())
-                        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-                    *rank += 1;
+                let carrier = is_carrier(node);
+                let capture = if carrier {
+                    let cursor = match &mut captures {
+                        Some(cursor) => cursor,
+                        empty @ None => empty.insert(
+                            graph
+                                .function_body_locations(*index, budget)
+                                .map_err(super::source_use_refusal)?,
+                        ),
+                    };
+                    let original = next_carrier(graph, cursor, budget)?
+                        .ok_or(EmitRefusal::SourceMapInvariant)?;
+                    if emitted_node_ids.get(original.application) != Some(&node.node_id) {
+                        return Err(EmitRefusal::SourceMapInvariant);
+                    }
+                    let occurrence = super::checked_occurrence(original.occurrence)
+                        .ok_or(EmitRefusal::SourceMapInvariant)?;
+                    Some((occurrence, original.location))
+                } else if is_term(node) {
+                    Some(application_capture(node, &by_application, &mut visits)?)
+                } else {
+                    None
+                };
+                if let Some((occurrence, location)) = capture {
                     let current = paths.intern(location);
                     let (up, down) = paths
                         .delta(previous, current)
@@ -249,11 +283,32 @@ pub(super) fn checked_body_locations(
                     };
                     let row = CheckedBodySemanticLocation {
                         application: node.node_id.clone(),
-                        occurrence: (*occurrence).clone(),
+                        occurrence,
                         term_ordinal: 0,
                         location,
                     };
                     writer.push(&row)?;
+                    if carrier {
+                        let locus = SourceUseLocus::Root(*index);
+                        let class = match carrier_owner {
+                            Some(class) => class,
+                            None => {
+                                let class = carrier_owners
+                                    .class(key, budget, locus)
+                                    .map_err(super::source_use_refusal)?;
+                                carrier_owner = Some(class);
+                                class
+                            }
+                        };
+                        reserve_slot(&mut carriers, budget, locus)?;
+                        carriers.push(CarrierRow {
+                            class,
+                            visit: carriers.len(),
+                            locus,
+                            row,
+                        });
+                        continue;
+                    }
                     pending.push(PendingRow {
                         application: row.application,
                         occurrence: row.occurrence,
@@ -268,10 +323,15 @@ pub(super) fn checked_body_locations(
                         .rev(),
                 );
             }
+            if let Some(mut cursor) = captures {
+                if next_carrier(graph, &mut cursor, budget)?.is_some() {
+                    return Err(EmitRefusal::SourceMapInvariant);
+                }
+            }
         }
         Ok(())
     })?;
-    let rows = ordered(
+    let mut rows = ordered(
         pending,
         |application, occurrence, term_ordinal, location| CheckedBodySemanticLocation {
             application,
@@ -280,6 +340,7 @@ pub(super) fn checked_body_locations(
             location,
         },
     );
+    append_carriers(&mut rows, carriers, &mut carrier_owners, budget)?;
     // Each row was charged with term ordinal zero; its ordinal's further
     // digits are bytes the package also carries.
     let digits = rows.iter().fold(0_u64, |total, row| {
@@ -288,6 +349,107 @@ pub(super) fn checked_body_locations(
     meter.charge_bytes(digits)?;
     selected_names.sort_unstable_by(|left, right| left.function.cmp(&right.function));
     Ok((rows, selected_names))
+}
+
+struct CarrierRow {
+    class: usize,
+    visit: usize,
+    locus: SourceUseLocus,
+    row: CheckedBodySemanticLocation,
+}
+
+#[implements("FR-531-AC-85")]
+fn next_carrier<'g>(
+    graph: &'g SourceCheckedGraph,
+    cursor: &mut SourceUseLocations<'g>,
+    budget: &mut impl UseProducerBudget,
+) -> Result<Option<fsl_semantics::check::SourceUseLocation<'g>>, EmitRefusal> {
+    while let Some(capture) = cursor
+        .next_location(budget)
+        .map_err(super::source_use_refusal)?
+    {
+        if graph
+            .semantic_graph()
+            .node(capture.application.clone())
+            .is_some_and(|node| {
+                node.node_tag() == NodeTag::Protocol && node.semantic_form() == "protocol_reference"
+            })
+        {
+            return Ok(Some(capture));
+        }
+    }
+    Ok(None)
+}
+
+type ApplicationCaptures<'a> = BTreeMap<
+    &'a CheckedNodeId,
+    Vec<(
+        &'a filament_contract_model::CheckedOccurrence,
+        &'a filament_semantic_value::location::ExpressionLocation,
+    )>,
+>;
+
+fn application_capture<'a>(
+    node: &'a CheckedSemanticNodeV2,
+    captures: &ApplicationCaptures<'a>,
+    visits: &mut BTreeMap<&'a CheckedNodeId, usize>,
+) -> Result<
+    (
+        filament_contract_model::CheckedOccurrence,
+        &'a filament_semantic_value::location::ExpressionLocation,
+    ),
+    EmitRefusal,
+> {
+    let rank = visits.entry(&node.node_id).or_default();
+    let candidates = captures
+        .get(&node.node_id)
+        .ok_or(EmitRefusal::SourceMapInvariant)?;
+    // Sharing through value parents can reach a captured application again.
+    let (occurrence, location) = candidates
+        .get(*rank)
+        .or_else(|| candidates.last())
+        .ok_or(EmitRefusal::SourceMapInvariant)?;
+    *rank += 1;
+    Ok(((*occurrence).clone(), location))
+}
+
+#[implements("FR-531-AC-85", "FSpec-FR-322-AC-684")]
+fn append_carriers(
+    rows: &mut Vec<CheckedBodySemanticLocation>,
+    mut carriers: Vec<CarrierRow>,
+    owners: &mut SourceUseKeyOrder<'_>,
+    budget: &mut impl UseProducerBudget,
+) -> Result<(), EmitRefusal> {
+    if carriers.is_empty() {
+        return Ok(());
+    }
+    for held in &mut carriers {
+        held.class = owners
+            .rank(held.class, budget, held.locus)
+            .map_err(super::source_use_refusal)?;
+    }
+    heap_order(&mut carriers, budget, &mut |left, right, budget| {
+        budget.visit(1, left.locus)?;
+        Ok((left.class, left.visit).cmp(&(right.class, right.visit)))
+    })?;
+    let mut counts: BTreeMap<CheckedNodeId, u64> = BTreeMap::new();
+    for held in carriers {
+        budget.visit(1, held.locus)?;
+        let mut row = held.row;
+        let count = counts.entry(row.application.clone()).or_default();
+        row.term_ordinal = *count;
+        *count += 1;
+        reserve_slot(rows, budget, held.locus)?;
+        rows.push(row);
+    }
+    rows.sort_unstable_by(|left, right| {
+        (&left.application, &left.occurrence, left.term_ordinal).cmp(&(
+            &right.application,
+            &right.occurrence,
+            right.term_ordinal,
+        ))
+    });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -321,7 +483,7 @@ mod tests {
     #[trace("FR-531-AC-39", "FSpec-FR-322-AC-510", "FSpec-FR-322-AC-513")]
     #[test]
     fn same_bound_ieee_ordering_keeps_shared_equality_body_visits() {
-    let (bounds, storage) = crate::emit::tests::execution();
+        let (bounds, storage) = crate::emit::tests::execution();
         let (_, checked) = super::super::tests::package_from_text(
             "function f using v(): Boolean pure {\n\
              let one: Float64[nearest-even] = float64(bits: 0x3ff0000000000000) in one <= one }",
@@ -378,7 +540,7 @@ mod tests {
     #[ix_trace_rs::trace("FR-531-AC-39", "FSpec-FR-322-AC-510", "FSpec-FR-322-AC-513")]
     #[test]
     fn compact_composite_bodies_keep_each_shared_application_reach() {
-    let (bounds, storage) = crate::emit::tests::execution();
+        let (bounds, storage) = crate::emit::tests::execution();
         let (_, checked) = super::super::tests::package_from_text(
             "record Pair { left: Integer; right: Integer; }\n\
              function pair using v(x: Integer): Pair pure { Pair { right: x - 1, left: x - 1 } }\n",
@@ -436,7 +598,7 @@ mod tests {
     #[ix_trace_rs::trace("FR-531-AC-39", "FSpec-FR-322-AC-510", "FSpec-FR-322-AC-513")]
     #[test]
     fn compact_tuple_body_walks_two_distinct_record_parents() {
-    let (bounds, storage) = crate::emit::tests::execution();
+        let (bounds, storage) = crate::emit::tests::execution();
         let (_, checked) = super::super::tests::package_from_text(
             "record Cell { n: Integer; tag: Integer; }\n\
              tuple Pair(Cell, Cell);\n\
@@ -510,7 +672,7 @@ mod tests {
     )]
     #[test]
     fn option_value_body_roots_and_payloads_preserve_body_location_rows() {
-    let (bounds, storage) = crate::emit::tests::execution();
+        let (bounds, storage) = crate::emit::tests::execution();
         let (_, checked) = super::super::tests::package_from_text(
             "function literal using v(): Option<Integer> pure { Some(3) }\n\
              function plus using v(x: Integer): Option<Integer> pure { Some(x + 1) }\n",
@@ -728,6 +890,3 @@ mod tests {
         }
     }
 }
-
-
-

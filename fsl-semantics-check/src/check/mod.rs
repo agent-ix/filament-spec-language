@@ -3866,6 +3866,17 @@ impl SourceCheckedGraph {
         self.use_captures.roots(&self.occurrences)
     }
 
+    /// Lend the original expression captures reached in this function body.
+    #[implements("FR-531-AC-85")]
+    pub fn function_body_locations<B: SourceUseBudget>(
+        &self,
+        function: usize,
+        budget: &mut B,
+    ) -> Result<SourceUseLocations<'_>, SourceUseRefusal<B::Error>> {
+        self.use_captures
+            .body_locations(&self.occurrences, function, budget)
+    }
+
     /// The authored interval site and original source arena ordinal of the
     /// temporal operator occurrence located at `operator`, when its interval
     /// was written (FSpec FR-322 "Authored temporal interval members").

@@ -2,9 +2,9 @@
 //! Rule targets and ordered members of the original checked proof item.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
-    ClaimForm, CorrespondenceForm, ProtocolForm, RefinementStep, RelationForm, RequirementRecord,
-    StateClauseKind, StateForm, TemporalForm,
+    CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedSchedulabilityClaimRef,
+    CheckedSemanticNodeV2, CheckedTerm, CorrespondenceForm, ProtocolForm, RefinementStep,
+    RelationForm, RequirementRecord, StateClauseKind, StateForm, TemporalForm,
 };
 use filament_exact::{Bounds, StorageBudget};
 use fsl_proof_ir::rule::{ClaimRoute, RuleKind};
@@ -89,6 +89,15 @@ pub enum ProofTarget<'a> {
         /// The originally checked steps, in producer order.
         steps: &'a [RefinementStep],
     },
+    /// A schedulability claim for the dedicated analysis route. Its bound
+    /// release and mode-switch premises are part of this checked loan.
+    #[non_exhaustive]
+    Schedulability {
+        /// The original declaration and request occurrence.
+        subject: ProofSubject<'a>,
+        /// The admitted schedulability contract at that occurrence.
+        claim: CheckedSchedulabilityClaimRef<'a>,
+    },
     /// The selected target belongs to the package's dedicated analysis reader.
     #[non_exhaustive]
     Analysis(ProofSubject<'a>),
@@ -102,6 +111,7 @@ impl<'a> ProofTarget<'a> {
             | Self::Invariant { subject, .. }
             | Self::Temporal { subject, .. }
             | Self::Refinement { subject, .. }
+            | Self::Schedulability { subject, .. }
             | Self::Analysis(subject) => *subject,
         }
     }
@@ -129,14 +139,7 @@ impl<'a> ProofJob<'a> {
         if matches!(record, Some(RequirementRecord::ValueValidity(_))) {
             return Ok(rule(subject, RuleKind::Value, None));
         }
-        let mut subject = subject;
-        let mut kind = package.node_kind(&subject.body.node_id);
-        if kind == Some(CheckedNodeKind::Claim(ClaimForm::VerificationClaim)) {
-            let target = reference(&subject.body.body).ok_or(ProofSelectionRefusal::Target)?;
-            subject.body =
-                local_node(package, target, bounds)?.ok_or(ProofSelectionRefusal::Target)?;
-            kind = package.node_kind(&subject.body.node_id);
-        }
+        let kind = package.node_kind(&subject.body.node_id);
         let anchor = match record {
             Some(RequirementRecord::OperationContract(record)) => record.operation.as_ref(),
             _ => None,
@@ -144,11 +147,21 @@ impl<'a> ProofJob<'a> {
         match kind {
             Some(CheckedNodeKind::Claim(form)) => match ClaimRoute::from_form(form) {
                 ClaimRoute::Rule(kind) => Ok(rule(subject, kind, None)),
-                ClaimRoute::Analysis | ClaimRoute::TimingMembers => {
-                    Ok(ProofTarget::Analysis(subject))
-                }
-                ClaimRoute::Operation | ClaimRoute::VerificationTarget => {
+                ClaimRoute::Analysis => Ok(ProofTarget::Analysis(subject)),
+                ClaimRoute::TimingMembers => {
+                    for claim in package.schedulability_claims() {
+                        bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+                        if claim.declaration() == original.node()
+                            && claim.occurrence() == original.site()
+                        {
+                            return Ok(ProofTarget::Schedulability { subject, claim });
+                        }
+                    }
                     Err(ProofSelectionRefusal::Target)
+                }
+                ClaimRoute::Operation => Err(ProofSelectionRefusal::Target),
+                ClaimRoute::VerificationTarget => {
+                    Err(ProofSelectionRefusal::VerificationTargetMissing)
                 }
             },
             Some(CheckedNodeKind::Function(_)) => Ok(rule(subject, RuleKind::Function, None)),
@@ -183,7 +196,7 @@ impl<'a> ProofJob<'a> {
                 Ok(rule(subject, RuleKind::Fairness, None))
             }
             Some(CheckedNodeKind::Temporal(TemporalForm::Deadline)) => {
-                Ok(rule(subject, RuleKind::Timing, None))
+                Ok(ProofTarget::Analysis(subject))
             }
             Some(CheckedNodeKind::Protocol(
                 ProtocolForm::ProtocolClause

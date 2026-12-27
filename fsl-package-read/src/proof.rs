@@ -15,6 +15,7 @@ pub use invariant_members::{InvariantProofMember, InvariantProofMembers};
 mod invariant_members;
 mod protocol_targets;
 mod target;
+pub use protocol_targets::{ProtocolCall, ProtocolVisit};
 pub use target::{CheckedInvocation, ProofSubject, ProofTarget};
 
 /// The authenticated checked subject of a proof. The request owner lends
@@ -116,12 +117,14 @@ impl<'a> ProofJob<'a> {
         if package.node_kind(original.node())
             == Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolReference))
         {
-            let function_site =
-                Occurrence::from_checked(package, &function.node, &function.declaration)
-                    .ok_or(ProofSelectionRefusal::WrongRequirement)?;
-            if !protocol_targets::within_source(original, function_site, bounds)? {
+            if !protocol_targets::is_exact_body_carrier(original, declaration, bounds, storage)? {
                 return Err(ProofSelectionRefusal::WrongProtocolOccurrence);
             }
+        } else if !matches!(
+            original.site().role,
+            CheckedOccurrenceRole::Claim | CheckedOccurrenceRole::Declaration
+        ) {
+            return Err(ProofSelectionRefusal::WrongRequirement);
         }
         Ok(Self {
             original,
@@ -166,14 +169,18 @@ fn local_node<'a>(
 pub struct ProtocolTarget<'a> {
     carrier: Occurrence<'a>,
     target: &'a CheckedSemanticNodeV2,
+    visit: ProtocolVisit<'a>,
+    caller: Option<ProtocolCall<'a>>,
 }
 
 impl<'a> ProtocolTarget<'a> {
     /// Project the local, already-admitted protocol edge at `/body/target`.
     #[implements("FSpec-FR-322-AC-66", "FSpec-FR-330-AC-4")]
-    pub fn select(
+    fn select(
         package: &'a CheckedPackageV2,
         carrier: Occurrence<'a>,
+        visit: ProtocolVisit<'a>,
+        caller: Option<ProtocolCall<'a>>,
         bounds: &Bounds,
     ) -> Result<Self, ProofSelectionRefusal> {
         bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
@@ -207,6 +214,8 @@ impl<'a> ProtocolTarget<'a> {
             return Ok(Self {
                 carrier,
                 target: node,
+                visit,
+                caller,
             });
         }
         Err(ProofSelectionRefusal::MissingProtocolTarget)
@@ -221,6 +230,34 @@ impl<'a> ProtocolTarget<'a> {
     pub const fn target(&self) -> &'a CheckedSemanticNodeV2 {
         self.target
     }
+
+    /// The original admitted body or consuming-use visit carrying this target.
+    pub const fn visit(&self) -> ProtocolVisit<'a> {
+        self.visit
+    }
+
+    /// The checked call that selected this callee, if reached through a call.
+    pub const fn caller(&self) -> Option<ProtocolCall<'a>> {
+        self.caller
+    }
+
+    /// Whether another loan has this exact checked carrier and visit authority.
+    #[implements("FR-531-AC-86", "FSpec-FR-322-AC-685")]
+    pub fn same_visit(&self, other: &Self) -> bool {
+        same_occurrence(self.carrier, other.carrier)
+            && self.visit.same(other.visit)
+            && match (self.caller, other.caller) {
+                (None, None) => true,
+                (Some(caller), Some(other)) => caller.same(other),
+                _ => false,
+            }
+    }
+}
+
+fn same_occurrence(left: Occurrence<'_>, right: Occurrence<'_>) -> bool {
+    std::ptr::eq(left.package(), right.package())
+        && std::ptr::eq(left.original(), right.original())
+        && std::ptr::eq(left.site(), right.site())
 }
 
 /// A proof selection refused before any physical backend work.
@@ -255,6 +292,9 @@ pub enum ProofSelectionRefusal {
     /// The selected checked subject cannot lend the required target.
     #[error("the selected checked occurrence has no matching proof target")]
     Target,
+    /// Verification requires an explicit target loan from the checked declaration.
+    #[error("the checked verification declaration supplies no target binding")]
+    VerificationTargetMissing,
     /// The original occurrence does not select a checked protocol carrier.
     #[error("the proof occurrence is not a protocol-reference carrier")]
     WrongProtocolOccurrence,
@@ -264,9 +304,6 @@ pub enum ProofSelectionRefusal {
     /// The local target does not have the carrier's checked protocol type.
     #[error("the checked local protocol target is ineligible at /body/target")]
     IneligibleProtocolTarget,
-    /// The reached carrier has no unique checked source occurrence for this proof.
-    #[error("the reached protocol reference lacks an exact source occurrence")]
-    AmbiguousProtocolOccurrence,
     /// The caller's original owner stopped the selection.
     #[error("proof selection stopped: {0:?}")]
     Stopped(Stop),

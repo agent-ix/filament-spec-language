@@ -372,6 +372,7 @@ pub(super) fn reference_unit() -> String {
 fn prepared_protocol_target_keeps_the_exact_local_binding() {
     use filament_contract_model::{CheckedNodeKind, ProtocolForm};
     use fsl_package_read::proof::{ProofJob, ProofSelectionRefusal, ProofSource, ProtocolTarget};
+    use fsl_package_read::{analysis_view::AnalysisView, BarePackage};
     use fsl_proof_ir::term::Occurrence;
 
     let read = |text: &str| {
@@ -383,8 +384,10 @@ fn prepared_protocol_target_keeps_the_exact_local_binding() {
     };
     let original = read(&reference_unit());
     let changed = read(&reference_unit().replace("Fill", "Store"));
-    fn select(package: &filament_contract_model::CheckedPackageV2) -> ProtocolTarget<'_> {
-        let (bounds, _) = crate::emit::tests::execution();
+    fn select(
+        package: &filament_contract_model::CheckedPackageV2,
+    ) -> fsl_foundation::eval_storage::LeasedVec<ProtocolTarget<'_>> {
+        let (bounds, storage) = crate::emit::tests::execution();
         let carrier = package
             .resolved_graph()
             .nodes
@@ -397,28 +400,36 @@ fn prepared_protocol_target_keeps_the_exact_local_binding() {
         let occurrence =
             Occurrence::from_checked(package, &carrier.node_id, &carrier.occurrences[0])
                 .expect("the exact original occurrence");
-        ProtocolTarget::select(package, occurrence, &bounds).expect("the checked local target")
+        let function = BarePackage::new(package).value_function("refers").unwrap();
+        ProofJob::for_function(occurrence, &function, &bounds, &storage)
+            .expect("the original checked body selects this carrier")
+            .protocol_targets(&bounds, &storage)
+            .expect("the checked local target")
     }
-    let actual = select(original.as_ref());
-    let updated = select(changed.as_ref());
+    let original_targets = select(original.as_ref());
+    let changed_targets = select(changed.as_ref());
+    let [actual] = original_targets.as_slice() else {
+        panic!("one original carrier");
+    };
+    let [updated] = changed_targets.as_slice() else {
+        panic!("one updated carrier");
+    };
     assert_ne!(actual.carrier().node(), updated.carrier().node());
     assert_ne!(actual.target().node_id, updated.target().node_id);
     assert_ne!(original, changed);
 
-    let (bounds, _) = crate::emit::tests::execution();
-    assert!(matches!(
-        ProtocolTarget::select(&changed, actual.carrier(), &bounds),
-        Err(ProofSelectionRefusal::ForeignPackage)
-    ));
+    let (bounds, storage) = crate::emit::tests::execution();
     let target = actual.target();
     let declaration = Occurrence::from_checked(&original, &target.node_id, &target.occurrences[0])
         .expect("the target has its own distinct declaration occurrence");
+    let function = BarePackage::new(&original)
+        .value_function("refers")
+        .unwrap();
     assert!(matches!(
-        ProtocolTarget::select(&original, declaration, &bounds),
-        Err(ProofSelectionRefusal::WrongProtocolOccurrence)
+        ProofJob::for_function(declaration, &function, &bounds, &storage),
+        Err(ProofSelectionRefusal::WrongRequirement)
     ));
 
-    let (bounds, _) = crate::emit::tests::execution();
     let (row_index, row) = original
         .requirement_items()
         .iter()
@@ -510,7 +521,8 @@ fn prepared_protocol_job_projects_the_reference_reached_in_its_checked_body() {
         .expect("original body key");
     let site = body
         .occurrences
-        .first()
+        .iter()
+        .find(|site| site.origin().role().as_str() == "claim")
         .expect("body source occurrence")
         .origin();
     let occurrence = Occurrence::from_checked(

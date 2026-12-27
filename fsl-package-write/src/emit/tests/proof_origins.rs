@@ -55,6 +55,17 @@ fn generated_claim_origin_stays_with_its_own_function() {
     });
     assert_eq!(originals[0].node(), originals[1].node());
     assert_ne!(originals[0].site(), originals[1].site());
+    let expressions = originals[0]
+        .original()
+        .occurrences
+        .iter()
+        .filter(|site| site.role == CheckedOccurrenceRole::Expression)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        expressions.len(),
+        2,
+        "both source expression sites were admitted"
+    );
 
     for (index, function) in functions.iter().enumerate() {
         let job = ProofJob::for_function(originals[index], function, &bounds, &storage).unwrap();
@@ -71,5 +82,13 @@ fn generated_claim_origin_stays_with_its_own_function() {
             ProofJob::for_function(originals[1 - index], function, &bounds, &storage),
             Err(ProofSelectionRefusal::WrongRequirement)
         ));
+        for site in &expressions {
+            let expression = Occurrence::from_checked(&admitted, originals[index].node(), site)
+                .expect("the original package owns this expression occurrence");
+            assert!(matches!(
+                ProofJob::for_function(expression, function, &bounds, &storage),
+                Err(ProofSelectionRefusal::WrongRequirement)
+            ));
+        }
     }
 }

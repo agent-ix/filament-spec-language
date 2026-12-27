@@ -257,6 +257,7 @@ pub(crate) struct Captures {
     pub(super) records: Vec<Record>,
     pub(super) edges: Vec<Edge>,
     pub(super) owners: Vec<Owner>,
+    pub(super) function_bodies: std::collections::BTreeMap<usize, usize>,
     /// Each interval-bearing operator's location to its interval site and
     /// source arena ordinal.
     pub(crate) operator_intervals: std::collections::BTreeMap<Location, (Location, u64)>,
@@ -301,6 +302,28 @@ pub(super) struct CapturedMember {
 }
 
 impl Captures {
+    #[implements("FR-531-AC-85")]
+    pub(crate) fn body_locations<'g, B: SourceUseBudget>(
+        &'g self,
+        occurrences: &'g DeclarationOccurrences<Location>,
+        function: usize,
+        budget: &mut B,
+    ) -> Result<SourceUseLocations<'g>, SourceUseRefusal<B::Error>> {
+        visit(budget, 1, SourceUseLocus::Root(function))?;
+        let mut pending = Vec::new();
+        if let Some(&edge) = self.function_bodies.get(&function) {
+            push(&mut pending, edge, SourceUseLocus::Edge(edge), budget)?;
+        }
+        Ok(SourceUseLocations {
+            captures: self,
+            occurrences,
+            pending,
+            interval: None,
+            visit: 0,
+            fused: false,
+        })
+    }
+
     pub(in crate::check) fn record<E>(
         &self,
         at: usize,
@@ -778,6 +801,7 @@ mod tests {
                 records,
                 edges,
                 owners,
+                function_bodies: Default::default(),
                 operator_intervals: Default::default(),
             },
             occurrences,
