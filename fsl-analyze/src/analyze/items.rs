@@ -382,53 +382,7 @@ fn settle_model_item_inner(
                 let Some(claim) = claim_context else {
                     return Ok(EngineReport::Model(Box::new(record)));
                 };
-                let bound = system.as_ref().zip(
-                    record
-                        .counterexample()
-                        .and_then(|found| found.over_binding.as_ref())
-                        .zip(clause),
-                );
-                let over = match bound {
-                    Some((system, (instance, clause))) => {
-                        match bound_over(system, clause, instance, &exec) {
-                            Ok(over) => over,
-                            Err(stop) => {
-                                return Ok(EngineReport::Refused(kernel_stop_refusal(stop)))
-                            }
-                        }
-                    }
-                    None => None,
-                };
-                let output = match (system.as_ref(), record.counterexample()) {
-                    (Some(system), Some(found)) if system.input().reference_budget().is_some() => {
-                        let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
-                            Ok(wire) => wire,
-                            Err(error) => {
-                                return Ok(EngineReport::Refused(counterexample_wire_refusal(
-                                    error,
-                                )))
-                            }
-                        };
-                        match super::reference_output::with_system(
-                            system,
-                            exec.bounds(),
-                            exec.builder(),
-                            |scope| {
-                                scope
-                                    .retain_output(&wire, fsl_replay::ReferenceOutputKind::Temporal)
-                            },
-                        ) {
-                            Ok(output) => output,
-                            Err(cause) => {
-                                return Ok(EngineReport::Refused(Refusal::ReferenceOutput(
-                                    Box::new(cause),
-                                )))
-                            }
-                        }
-                    }
-                    _ => None,
-                };
-                EngineReport::Clause(Box::new(record), over, None, output)
+                clause_report(record, system.as_ref(), clause, claim, &exec)
             }
             Err(refusal) => EngineReport::Refused(model_refusal(refusal, &exec)),
         })
@@ -436,6 +390,50 @@ fn settle_model_item_inner(
     Ok(report
         .with_accounting(accounting)
         .with_exploration(explored))
+}
+
+/// Write a reproduced clause counterexample with the selected model subject.
+pub(super) fn clause_report(
+    record: fsl_replay::ModelCheckRecord,
+    system: Option<&ModelSystem<'_>>,
+    clause: Option<&CheckedTemporalClause>,
+    claim: Option<&OccurrenceKey>,
+    exec: &EvalContext<'_>,
+) -> EngineReport {
+    let bound = system.zip(
+        record
+            .counterexample()
+            .and_then(|found| found.over_binding.as_ref())
+            .zip(clause),
+    );
+    let over = match bound {
+        Some((system, (instance, clause))) => match bound_over(system, clause, instance, exec) {
+            Ok(over) => over,
+            Err(stop) => return EngineReport::Refused(kernel_stop_refusal(stop)),
+        },
+        None => None,
+    };
+    let output = match (system, record.counterexample()) {
+        (Some(system), Some(found)) if system.input().reference_budget().is_some() => {
+            let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
+                Ok(wire) => wire,
+                Err(error) => return EngineReport::Refused(counterexample_wire_refusal(error)),
+            };
+            match super::reference_output::with_system(
+                system,
+                exec.bounds(),
+                exec.builder(),
+                |scope| scope.retain_output(&wire, fsl_replay::ReferenceOutputKind::Temporal),
+            ) {
+                Ok(output) => output,
+                Err(cause) => {
+                    return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause)))
+                }
+            }
+        }
+        _ => None,
+    };
+    EngineReport::Clause(Box::new(record), over, None, output)
 }
 
 /// An EN-1 item over a protocol subject (FR-215): the run, the certificate

@@ -21,7 +21,8 @@ use fsl_replay::outcome::accounting::AccountingError;
 use fsl_replay::value_check::ValueTarget;
 use fsl_replay::{
     check_authored_induction_smt_proof, AuthoredInductionSmtCertificate, CertificateCheckLimits,
-    CertificateRejection, RefutedQuery, SmtEncodingLimits, SmtProofCheck, SolverStatus,
+    CertificateRejection, CrossCheckRun, CrossCheckVerdict, RefutedQuery, SmtEncodingLimits,
+    SmtProofCheck, SolverStatus,
 };
 pub use fsl_replay::{InductionEncodingRefusal, InductionQueries, InductionQueryPart};
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
@@ -168,6 +169,76 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
             part,
             attempt,
         })
+    }
+
+    /// Attach the existing FR-349 result only after the secondary attempts
+    /// answer this item's exact canonical Base and Step selection.
+    #[implements("FR-950-AC-6", "FSpec-FR-349-AC-2")]
+    pub fn attach_cross_check(
+        &self,
+        queries: &InductionQueries,
+        answer: &mut ProviderAnswer,
+        primary_attempts: &[NonZeroU64],
+        secondary: &[&dyn InductionInvocationEvidence],
+        cross_check: CrossCheckRun,
+    ) -> Result<(), InductionEvidenceRefusal> {
+        if answer.cross_check.is_some()
+            || !answer
+                .induction
+                .as_ref()
+                .is_some_and(|evidence| std::sync::Arc::ptr_eq(&evidence.binding, self.binding))
+            || !queries.is_for_target(self.target())
+            || secondary.len() > 2
+        {
+            return Err(InductionEvidenceRefusal::Association);
+        }
+        let mut previous = None;
+        for (part, run) in [InductionQueryPart::Base, InductionQueryPart::Step]
+            .into_iter()
+            .zip(secondary)
+        {
+            let invocation = run.invocation();
+            let attempt = invocation.attempt();
+            if invocation.part() != part
+                || !invocation.matches(self, queries)
+                || primary_attempts.contains(&attempt)
+                || previous == Some(attempt)
+            {
+                return Err(InductionEvidenceRefusal::Association);
+            }
+            previous = Some(attempt);
+        }
+        let sat = secondary
+            .iter()
+            .position(|run| run.status() == SolverStatus::Sat);
+        let exact = match &cross_check {
+            CrossCheckRun::Absent { tool } => tool == "z3" && sat.is_none(),
+            CrossCheckRun::Ran(run) if run.tool == "z3" => {
+                let expected = match sat {
+                    Some(position) if position + 1 == secondary.len() => CrossCheckVerdict::Refuted,
+                    Some(_) => return Err(InductionEvidenceRefusal::Association),
+                    None if secondary.len() == 2
+                        && secondary
+                            .iter()
+                            .all(|run| run.status() == SolverStatus::Unsat) =>
+                    {
+                        CrossCheckVerdict::Proved
+                    }
+                    None if secondary.len() == 2 => CrossCheckVerdict::Inconclusive,
+                    None => return Err(InductionEvidenceRefusal::Association),
+                };
+                run.verdict == expected
+                    && secondary
+                        .iter()
+                        .all(|run| run.status() != SolverStatus::MissingTool)
+            }
+            CrossCheckRun::Ran(_) => false,
+        };
+        if !exact {
+            return Err(InductionEvidenceRefusal::Association);
+        }
+        answer.cross_check = Some(cross_check);
+        Ok(())
     }
 
     /// Authenticate and independently check both proof parts before assigning

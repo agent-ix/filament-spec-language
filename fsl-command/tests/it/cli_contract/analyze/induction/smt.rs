@@ -9,7 +9,10 @@ use fsl_analyze::provider::{
 };
 use fsl_eval::context::EvalContext;
 use fsl_foundation::Setting;
-use fsl_replay::{IncompleteCause, SmtEncodingLimits, SmtProofCheck, SolverStatus};
+use fsl_replay::{
+    CrossCheck, CrossCheckRun, CrossCheckVerdict, IncompleteCause, SmtEncodingLimits,
+    SmtProofCheck, SolverStatus,
+};
 use std::io::Write;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
@@ -121,7 +124,7 @@ impl ExternalProvider for Certified {
                 .certified_answer(&queries, &step, &base, output, &mut exec)
                 .is_err());
             let checked = selected.certified_answer(&queries, &base, &step, output, &mut exec);
-            let answer = if let Some((setting, bound)) = self.limit {
+            let mut answer = if let Some((setting, bound)) = self.limit {
                 let refusal = checked.expect_err("the caller bound must deny proof credit");
                 let InductionEvidenceRefusal::Unverified(SmtProofCheck::Stopped(
                     IncompleteCause::Stopped { stop },
@@ -141,6 +144,32 @@ impl ExternalProvider for Certified {
                     )
                 })
             };
+            if self.limit.is_none() {
+                let second = |part, attempt| ProofRun {
+                    invocation: selected
+                        .invocation(&queries, part, NonZeroU64::new(attempt).unwrap())
+                        .unwrap(),
+                    response: b"unsat\n".to_vec(),
+                };
+                let z3_base = second(InductionQueryPart::Base, 3);
+                let z3_step = second(InductionQueryPart::Step, 4);
+                let primary = [base.invocation.attempt(), step.invocation.attempt()];
+                let run = CrossCheckRun::Ran(CrossCheck {
+                    tool: "z3".into(),
+                    verdict: CrossCheckVerdict::Proved,
+                });
+                for invalid in [
+                    [&z3_step as &dyn InductionInvocationEvidence, &z3_base],
+                    [&base as &dyn InductionInvocationEvidence, &z3_step],
+                ] {
+                    assert!(selected
+                        .attach_cross_check(&queries, &mut answer, &primary, &invalid, run.clone(),)
+                        .is_err());
+                }
+                selected
+                    .attach_cross_check(&queries, &mut answer, &primary, &[&z3_base, &z3_step], run)
+                    .unwrap();
+            }
             answers.push(answer);
         }
         Ok(answers)

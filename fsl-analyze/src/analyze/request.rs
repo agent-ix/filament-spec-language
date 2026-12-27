@@ -1587,7 +1587,8 @@ fn work<'a>(
         .target()
         .and_then(|candidate| engines.get(candidate.id()))
         .filter(|engine| {
-            engine.provider().is_some()
+            item.backend.as_ref() == Some(engine.id())
+                && engine.provider().is_some()
                 && engine.descriptor().origin() == fsl_route::ProviderOrigin::Linked
                 && !engine.descriptor().obligation_forms().is_empty()
         });
@@ -2431,10 +2432,17 @@ fn work<'a>(
             && !matches!(built.work, Some(super::ItemWork::Provider(_)))
         {
             built.diagnostic_grant_required = false;
+            let unsupported_smt =
+                smt_engine.is_some() && item.kind == Capability::TemporalSatisfaction;
             built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _, _| {
-                Ok(super::EngineReport::Refused(super::Refusal::Unsupported(
-                    fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                )))
+                let refusal = if unsupported_smt {
+                    crate::provider::unsupported_temporal_smt_form(temporal_kind.to_wire())
+                } else {
+                    super::Refusal::Unsupported(
+                        fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+                    )
+                };
+                Ok(super::EngineReport::Refused(refusal))
             })));
         }
     }

@@ -404,7 +404,11 @@ impl<'a> ClauseSubject<'a> {
                         },
                         engines: subject.limits.engines,
                         value: subject.limits.value,
-                        replay: subject.settlement_replay_data(None, exec.bounds(), exec.builder()),
+                        replay: subject.settlement_replay_data(
+                            en1::BACKEND_ID,
+                            exec.bounds(),
+                            exec.builder(),
+                        ),
                     },
                     output_owner,
                     cancel,
@@ -524,7 +528,7 @@ impl<'a> ClauseSubject<'a> {
 
     fn settlement_replay_data(
         &self,
-        _timed: Option<fsl_replay::TimedReplay>,
+        backend: &str,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
@@ -547,10 +551,65 @@ impl<'a> ClauseSubject<'a> {
                 ),
                 transcript: CLAUSE_TRANSCRIPT,
             },
-            en1::BACKEND_ID,
+            backend,
             None,
             None,
         )
+    }
+
+    /// Send a solver's candidate through the same original source replay and
+    /// clause-owned witness projection as a native exploration counterexample.
+    #[implements("FR-950-AC-6", "FR-128-AC-20")]
+    pub(crate) fn settle_linked_counterexample(
+        &self,
+        certificate: &CertificateRequest<'_>,
+        limits: &fsl_replay::ModelCheckLimits,
+        candidate: Box<TemporalCounterexample>,
+        (backend, method): (&str, fsl_replay::SmtMethod),
+        output: &mut fsl_foundation::budget::OutputAdmission,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<EngineReport, super::AnalyzeRefusal> {
+        let replay = self.settlement_replay_data(backend, exec.bounds(), exec.builder());
+        let request = fsl_replay::ModelSettlementRequest {
+            certificate,
+            limits,
+            clocks: self.settlement_clocks(),
+            reading: None,
+            replay,
+        };
+        let outcome = fsl_replay::ModelCheckOutcome::Violated {
+            counterexample: candidate,
+            stats: fsl_replay::RunStats::default(),
+        };
+        let record = match fsl_replay::settle_model_check(outcome, request, output, exec) {
+            Ok(record) => record,
+            Err(error) => {
+                return super::items::model_settlement_refusal(error).map(EngineReport::Refused)
+            }
+        };
+        let mut record = match record.into_canonical() {
+            Ok(record) => record,
+            Err(error) => return Ok(EngineReport::Refused(Refusal::Identity(error))),
+        };
+        record.method = method.as_str().to_owned();
+        let system = if record.counterexample().is_some() {
+            match ModelSystem::new(self.simulation(), exec) {
+                Ok(system) => Some(system),
+                Err(refusal) => {
+                    return Ok(EngineReport::Refused(super::items::admission(&refusal)))
+                }
+            }
+        } else {
+            None
+        };
+        let claim = OccurrenceKey::new(self.node.identity().clone(), self.node.claim().clone());
+        Ok(super::items::clause_report(
+            record,
+            system.as_ref(),
+            Some(self.node.clause()),
+            Some(&claim),
+            exec,
+        ))
     }
     /// FR-128's replay of `payload` over the same source and subject.
     #[implements("FR-621-AC-31", "FR-128-AC-18")]
@@ -746,7 +805,7 @@ pub(crate) fn trace_replay_data<'a>(
     binding: &SubjectBinding<'_>,
     limits: &AnalyzeLimits,
     shape: ReplayShape,
-    backend: &'static str,
+    backend: &str,
     invocation: Option<&filament_semantic_value::value_path::InvocationDocumentRef>,
     observation: Option<&fsl_semantics::model::observation::DocumentRef>,
 ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {

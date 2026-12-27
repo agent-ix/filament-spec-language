@@ -290,7 +290,7 @@ impl<'a> PackageHyperSubject<'a> {
                         |_, alias| slot_of(alias),
                         &exec,
                     ) {
-                        Ok(wire) => EngineReport::Hyper(Box::new(record), wire, None),
+                        Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
                         Err(cause) => EngineReport::Refused(*cause),
                     }
                 }

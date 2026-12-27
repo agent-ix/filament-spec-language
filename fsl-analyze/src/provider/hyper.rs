@@ -23,8 +23,8 @@ use fsl_eval::simulation::model::{
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::{
     settle_hyper_smt, CheckedProductSubject, CrossCheckRun, HyperQueryRequest, HyperReplayRequest,
-    HyperSettleRefusal, HyperSettlementRequest, HyperSmtOutcome, MatchWitness, SmtEncodingRefusal,
-    SmtMethod,
+    HyperSettleRefusal, HyperSettlementRequest, HyperSmtOutcome, HyperSmtResult, MatchWitness,
+    SmtEncodingRefusal, SmtMethod,
 };
 use fsl_route::request::{ExtentClassification, RequirementItem, RequirementItemParts};
 use fsl_semantics::family::ClaimExtent;
@@ -140,6 +140,26 @@ impl HyperSmtSelection<'_> {
             .position(|name| name.as_str() == alias)
     }
 
+    fn answered_by(&self, result: &HyperSmtResult) -> bool {
+        match result {
+            HyperSmtResult::Inductive { depth } | HyperSmtResult::InductionNotClosed { depth } => {
+                self.method == SmtMethod::KInduction && self.depth == *depth
+            }
+            HyperSmtResult::BoundReached { depth } => {
+                self.method == SmtMethod::SmtUnrolling && self.depth == *depth
+            }
+            HyperSmtResult::Unknown { depth, method } => {
+                self.method == *method && self.depth == *depth
+            }
+            HyperSmtResult::Violated { method, .. }
+            | HyperSmtResult::TimedOut { method }
+            | HyperSmtResult::LimitStopped { method, .. }
+            | HyperSmtResult::BackendFault { method }
+            | HyperSmtResult::Cancelled { method, .. } => self.method == *method,
+            HyperSmtResult::EncodingRefused { .. } => true,
+        }
+    }
+
     pub(super) fn projection(&self) -> &TemporalProviderItem<'_> {
         &self.projection
     }
@@ -203,6 +223,16 @@ impl<'a> BoundHyperSmt<'a> {
     pub fn query_request(&self) -> HyperQueryRequest<'a> {
         self.query
     }
+
+    /// Encode the selected query using the original provider execution owner.
+    #[implements("FR-950-AC-6")]
+    pub fn encode_query(
+        &self,
+        role: fsl_replay::SmtQueryKind,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<fsl_replay::HyperQuery, SmtEncodingRefusal> {
+        fsl_replay::encode_hyper_query_in(self.query, role, exec)
+    }
 }
 
 /// Original product preparation, encoding or replay-data refusal.
@@ -256,7 +286,8 @@ impl ProviderRequest<'_> {
         cross_check: CrossCheckRun,
     ) -> Result<ProviderAnswer, super::TemporalSmtAnswerRefusal> {
         if !matches!(self.targets().get(index.get()), Some(ProviderTarget::Hyper(target))
-            if Arc::ptr_eq(&target.projection.binding, &binding.selected.projection.binding))
+            if Arc::ptr_eq(&target.projection.binding, &binding.selected.projection.binding)
+                && target.answered_by(&outcome.result))
         {
             return Err(super::TemporalSmtAnswerRefusal::Association);
         }
@@ -519,7 +550,7 @@ fn settle(
         exec,
     );
     Ok(match reference {
-        Ok(wire) => EngineReport::Hyper(Box::new(record), wire, Some(cross_check)),
+        Ok(wire) => EngineReport::Hyper(Box::new(record), wire).with_smt_cross_check(cross_check),
         Err(refusal) => EngineReport::Refused(*refusal),
     })
 }

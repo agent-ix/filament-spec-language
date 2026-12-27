@@ -112,6 +112,12 @@ impl<'a> BoundSmtProofRequest<'a> {
     pub fn certificate_request(&self) -> &CertificateRequest<'a> {
         &self.certificate_request
     }
+
+    pub(crate) fn belongs_to_provider_selection(&self, selection: &Arc<()>) -> bool {
+        self.provider_binding
+            .as_ref()
+            .is_some_and(|(binding, _)| Arc::ptr_eq(binding, selection))
+    }
 }
 
 /// The model subject a certificate request's `subject` stands for, as the

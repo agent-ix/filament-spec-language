@@ -19,13 +19,13 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Bounds, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::PolicyStateError;
-use fsl_foundation::identity_text::WireLimits;
+use fsl_foundation::{budget::OutputAdmission, identity_text::WireLimits};
 use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::outcome::accounting::AccountingError;
 use fsl_replay::settle::TerminalRecordCrossCheck;
 use fsl_replay::{
-    CertificateRequest, CheckItem, CrossCheckRun, SmtEncodingRefusal, SmtProofBasis, SmtRunLimits,
-    SolverStatus,
+    CertificateRequest, CheckItem, CrossCheckRun, SmtEncodingRefusal, SmtMethod, SmtProofBasis,
+    SmtQueryKind, SmtRunLimits, SolverStatus, TemporalCounterexample,
 };
 use fsl_route::request::ItemKind;
 use ix_trace_rs::implements;
@@ -190,6 +190,16 @@ pub(super) enum Contribution {
         binding: Arc<()>,
         cause: TemporalSmtFailure,
     },
+    InductionNotClosed {
+        binding: Arc<()>,
+        cross_check: CrossCheckRun,
+    },
+    Counterexample {
+        binding: Arc<()>,
+        candidate: Box<TemporalCounterexample>,
+        method: SmtMethod,
+        cross_check: CrossCheckRun,
+    },
 }
 
 impl ProviderRequest<'_> {
@@ -204,13 +214,7 @@ impl ProviderRequest<'_> {
         {
             return Err(TemporalSmtAnswerRefusal::Association);
         }
-        let mut answer = ProviderAnswer::new(
-            index,
-            Capability::TemporalSatisfaction,
-            ProviderVerdict::Unknown,
-        )?;
-        answer.temporal_smt = Some(Box::new(Contribution::Outcome(evidence)));
-        Ok(answer)
+        temporal_answer(index, Contribution::Outcome(evidence))
     }
 
     /// Keep the native cause when an admitted item's subject or evidence
@@ -223,16 +227,88 @@ impl ProviderRequest<'_> {
         let Some(ProviderTarget::Temporal(selected)) = self.targets().get(index.get()) else {
             return Err(TemporalSmtAnswerRefusal::Association);
         };
-        let mut answer = ProviderAnswer::new(
+        temporal_answer(
             index,
-            Capability::TemporalSatisfaction,
-            ProviderVerdict::Unknown,
-        )?;
-        answer.temporal_smt = Some(Box::new(Contribution::Failure {
-            binding: Arc::clone(&selected.selected.binding),
-            cause,
-        }));
-        Ok(answer)
+            Contribution::Failure {
+                binding: Arc::clone(&selected.selected.binding),
+                cause,
+            },
+        )
+    }
+
+    /// Keep an authenticated SAT Step after an UNSAT Base at the original
+    /// induction horizon. The step can be unreachable from the initial set.
+    #[implements("FR-950-AC-6")]
+    pub fn temporal_smt_induction_not_closed(
+        &self,
+        index: RequestIndex,
+        bound: &BoundSmtProofRequest<'_>,
+        cross_check: CrossCheckRun,
+    ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
+        let Some(ProviderTarget::Temporal(selected)) = self.targets().get(index.get()) else {
+            return Err(TemporalSmtAnswerRefusal::Association);
+        };
+        if !bound.belongs_to_provider_selection(&selected.selected.binding)
+            || !matches!(selected.basis, SmtProofBasis::Inductive { .. })
+        {
+            return Err(TemporalSmtAnswerRefusal::Association);
+        }
+        temporal_answer(
+            index,
+            Contribution::InductionNotClosed {
+                binding: Arc::clone(&selected.selected.binding),
+                cross_check,
+            },
+        )
+    }
+
+    /// Attach a finite native trace extracted from a SAT query that reads
+    /// the original initial states. FSL replays it before the item can refute.
+    #[implements("FR-950-AC-6")]
+    pub fn temporal_smt_counterexample(
+        &self,
+        index: RequestIndex,
+        bound: &BoundSmtProofRequest<'_>,
+        role: SmtQueryKind,
+        candidate: Box<TemporalCounterexample>,
+        cross_check: CrossCheckRun,
+    ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
+        let Some(ProviderTarget::Temporal(selected)) = self.targets().get(index.get()) else {
+            return Err(TemporalSmtAnswerRefusal::Association);
+        };
+        let method =
+            match (selected.basis, role) {
+                (
+                    SmtProofBasis::BoundedComplete { depth },
+                    SmtQueryKind::Unrolling { depth: role },
+                ) if depth == role => SmtMethod::SmtUnrolling,
+                (
+                    SmtProofBasis::Inductive { depth },
+                    SmtQueryKind::InductionBase { depth: role },
+                ) if depth == role => SmtMethod::KInduction,
+                _ => return Err(TemporalSmtAnswerRefusal::Association),
+            };
+        let steps = candidate
+            .prefix
+            .len()
+            .checked_add(candidate.closure_stutters.len());
+        if !bound.belongs_to_provider_selection(&selected.selected.binding)
+            || candidate.lasso.is_some()
+            || !steps
+                .and_then(|steps| u64::try_from(steps).ok())
+                .is_some_and(|steps| steps <= role.depth())
+        {
+            return Err(TemporalSmtAnswerRefusal::Association);
+        }
+        temporal_answer(
+            index,
+            Contribution::Counterexample {
+                binding: Arc::clone(&selected.selected.binding),
+                candidate,
+                method,
+                cross_check,
+            },
+        )
     }
 
     pub(super) fn accepts_temporal_smt(
@@ -249,12 +325,29 @@ impl ProviderRequest<'_> {
             }
             (
                 Some(ProviderTarget::Temporal(selected)),
-                Some(Contribution::Failure { binding, .. }),
+                Some(
+                    Contribution::Failure { binding, .. }
+                    | Contribution::InductionNotClosed { binding, .. }
+                    | Contribution::Counterexample { binding, .. },
+                ),
             ) => Arc::ptr_eq(&selected.selected.binding, binding),
             (Some(ProviderTarget::Temporal(_)), None) | (_, Some(_)) => false,
             (_, None) => true,
         }
     }
+}
+
+fn temporal_answer(
+    index: RequestIndex,
+    contribution: Contribution,
+) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
+    let mut answer = ProviderAnswer::new(
+        index,
+        Capability::TemporalSatisfaction,
+        ProviderVerdict::Unknown,
+    )?;
+    answer.temporal_smt = Some(Box::new(contribution));
+    Ok(answer)
 }
 
 pub(crate) fn item<'a>(
@@ -408,6 +501,8 @@ pub(super) fn finish(
     target: &TemporalSmtSelection<'_>,
     answer: Option<Result<ProviderAnswer, Refusal>>,
     engine: &Engine,
+    exec: &EvalContext<'_>,
+    output: &mut OutputAdmission,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     use super::{InternalFault, ProviderReport, ToolFailure};
 
@@ -432,6 +527,61 @@ pub(super) fn finish(
     };
     let evidence = match *evidence {
         Contribution::Outcome(evidence) => evidence,
+        Contribution::Counterexample {
+            candidate,
+            method,
+            cross_check,
+            ..
+        } => {
+            let Some(ItemForm::Temporal(form)) = &target.selected.item.form else {
+                return Ok(EngineReport::Refused(unsupported("temporal-form")));
+            };
+            let mut checker =
+                EvalContext::route_root_with_owner(exec.bounds(), exec.builder().clone());
+            let bound = match target.bind(&checker) {
+                Ok(Some(bound)) => bound,
+                Ok(None) => return Ok(EngineReport::Refused(unsupported("solver-subject"))),
+                Err(PolicyStateError::Stopped(stop)) => {
+                    return Ok(EngineReport::Refused(
+                        crate::analyze::items::kernel_stop_refusal(stop),
+                    ));
+                }
+                Err(_) => {
+                    return Ok(EngineReport::Refused(Refusal::Failed(
+                        InternalFault::new("external-provider", "temporal-smt-evidence")
+                            .catalog_code(),
+                    )));
+                }
+            };
+            let report = target.subject.settle_linked_counterexample(
+                bound.certificate_request(),
+                &form.limits,
+                candidate,
+                (engine.id().as_str(), method),
+                output,
+                &mut checker,
+            )?;
+            return Ok(report
+                .with_smt_cross_check(cross_check)
+                .with_accounting(Ok(answer.accounting)));
+        }
+        Contribution::InductionNotClosed { cross_check, .. } => {
+            let index = target.selected.item.request_index;
+            let backend = engine.id().clone();
+            let record = match target.basis {
+                SmtProofBasis::Inductive { depth } => TerminalRecord::inconclusive(
+                    index,
+                    backend,
+                    fsl_replay::InconclusiveCause::InductionNotClosed { depth },
+                ),
+                _ => TerminalRecord::failed(index, backend),
+            };
+            let record = apply_cross_check(record, cross_check);
+            return Ok(account_report(
+                admitted_owner_result(record, None),
+                answer.accounting,
+            ));
+        }
         Contribution::Failure { cause, .. } => {
             let refusal = match cause {
                 TemporalSmtFailure::NoSubject => unsupported("solver-subject"),
@@ -514,7 +664,7 @@ pub(super) fn finish(
     ))
 }
 
-pub(super) fn unsupported(reason: &'static str) -> Refusal {
+pub(crate) fn unsupported(reason: &'static str) -> Refusal {
     Refusal::unsupported_with_detail(
         fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
         serde_json::Map::from_iter([

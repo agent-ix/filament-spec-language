@@ -4204,6 +4204,11 @@ pub(crate) enum EngineReport {
         original: Box<EngineReport>,
         identity: fsl_replay::ConformanceRecordingIdentity,
     },
+    /// A same-query secondary solver result beside the original native report.
+    SmtCrossChecked {
+        original: Box<EngineReport>,
+        run: fsl_replay::CrossCheckRun,
+    },
     /// One original native report with an exact consuming-use refusal.
     /// Only consuming_use constructs this, at most once per report.
     ConsumingUse {
@@ -4215,7 +4220,6 @@ pub(crate) enum EngineReport {
     Hyper(
         Box<fsl_replay::HyperRecord>,
         Option<fsl_replay::ReferenceOutput>,
-        Option<fsl_replay::CrossCheckRun>,
     ),
     /// EN-1's record, settled by `settle_model_check`.
     Model(Box<ModelCheckRecord>),
@@ -4306,6 +4310,13 @@ pub(crate) struct FiniteHyperReport {
 }
 
 impl EngineReport {
+    pub(crate) fn with_smt_cross_check(self, run: fsl_replay::CrossCheckRun) -> Self {
+        Self::SmtCrossChecked {
+            original: Box::new(self),
+            run,
+        }
+    }
+
     /// Transform the retained report without dropping its original accounting.
     #[implements("FR-621-AC-37")]
     pub(crate) fn map_report(self, map: impl FnOnce(Self) -> Self) -> Self {
@@ -6862,6 +6873,7 @@ fn must_settle_original_refusal(report: &EngineReport) -> bool {
         EngineReport::Provider(report) => provider_has_native_contract_stop(report),
         EngineReport::Accounted { original, .. }
         | EngineReport::RecordingIdentity { original, .. }
+        | EngineReport::SmtCrossChecked { original, .. }
         | EngineReport::ConsumingUse { original, .. } => must_settle_original_refusal(original),
         _ => false,
     }
@@ -6960,6 +6972,7 @@ fn verdict_cancellation(
     let mut report = report;
     while let EngineReport::Accounted { original, .. }
     | EngineReport::RecordingIdentity { original, .. }
+    | EngineReport::SmtCrossChecked { original, .. }
     | EngineReport::ConsumingUse { original, .. } = report
     {
         report = original;
@@ -6999,6 +7012,7 @@ fn explored_counts(report: &EngineReport) -> Option<fsl_replay::RunStats> {
                 original
             }
             EngineReport::RecordingIdentity { original, .. }
+            | EngineReport::SmtCrossChecked { original, .. }
             | EngineReport::ConsumingUse { original, .. } => original,
             _ => break,
         };
@@ -7025,6 +7039,7 @@ fn retained_accounting(
     match report {
         EngineReport::Accounted { accounting, .. } => Some(accounting),
         EngineReport::RecordingIdentity { original, .. }
+        | EngineReport::SmtCrossChecked { original, .. }
         | EngineReport::ConsumingUse { original, .. } => retained_accounting(original),
         _ => None,
     }
@@ -7043,6 +7058,7 @@ fn cancelled_terminal(
     match report {
         EngineReport::Accounted { original, .. }
         | EngineReport::RecordingIdentity { original, .. }
+        | EngineReport::SmtCrossChecked { original, .. }
         | EngineReport::ConsumingUse { original, .. } => {
             cancelled_terminal(*original, index, backend, source)
         }
@@ -7328,6 +7344,7 @@ enum Overlay {
         Option<fsl_replay::RunStats>,
     ),
     RecordingIdentity(fsl_replay::ConformanceRecordingIdentity),
+    SmtCrossCheck(fsl_replay::CrossCheckRun),
     Clause(
         Option<ObjectReference>,
         Option<fsl_replay::NonZeno>,
@@ -7383,6 +7400,10 @@ fn settle(
                 overlays.push(Overlay::RecordingIdentity(identity));
                 pending_report = *original;
             }
+            EngineReport::SmtCrossChecked { original, run } => {
+                overlays.push(Overlay::SmtCrossCheck(run));
+                pending_report = *original;
+            }
             EngineReport::ConsumingUse {
                 original,
                 failure,
@@ -7420,13 +7441,14 @@ fn settle(
         }
         EngineReport::Accounted { .. }
         | EngineReport::RecordingIdentity { .. }
+        | EngineReport::SmtCrossChecked { .. }
         | EngineReport::Clause(..) => {
             unreachable!("report decorators are unwrapped before settlement")
         }
         EngineReport::ConsumingUse { .. } => {
             unreachable!("consuming-use reports are unwrapped before settlement")
         }
-        EngineReport::Hyper(hyper, wire, cross_check) => fallible_arm(|| {
+        EngineReport::Hyper(hyper, wire) => fallible_arm(|| {
             let (terminal_record, hyper) = <TerminalRecord as TerminalRecordSettlement>::of_hyper(
                 index,
                 backend,
@@ -7435,19 +7457,9 @@ fn settle(
                 exec.builder(),
             )
             .map_err(AnalyzeRefusal::HyperTerminalRetention)?;
-            let terminal_record = match cross_check {
-                Some(run) => crate::provider::apply_cross_check(terminal_record, run),
-                None => terminal_record,
-            };
-            let disagreement = matches!(
-                terminal_record.value(),
-                fsl_replay::TerminalValue::Inconclusive(
-                    fsl_replay::InconclusiveCause::CrossCheckDisagreement { .. }
-                )
-            );
             Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
-                hyper_check: (!disagreement).then_some(hyper),
-                backend_counterexample: if disagreement { None } else { wire },
+                hyper_check: Some(hyper),
+                backend_counterexample: wire,
                 ..AnalyzeRecord::of(index, terminal(terminal_record))
             })
         })?,
@@ -8224,6 +8236,25 @@ fn settle(
                 settled.over_reference = over;
                 settled.non_zeno = non_zeno;
                 settled.backend_counterexample = wire;
+            }
+            Overlay::SmtCrossCheck(run) => {
+                let mut disagreement = false;
+                *settled = (*settled).map_terminal(|record| {
+                    let record = crate::provider::apply_cross_check(*record, run);
+                    disagreement = matches!(
+                        record.value(),
+                        fsl_replay::TerminalValue::Inconclusive(
+                            fsl_replay::InconclusiveCause::CrossCheckDisagreement { .. }
+                        )
+                    );
+                    Box::new(record)
+                });
+                if disagreement {
+                    settled.model_check = None;
+                    settled.hyper_check = None;
+                    settled.over_reference = None;
+                    settled.backend_counterexample = None;
+                }
             }
         }
     }

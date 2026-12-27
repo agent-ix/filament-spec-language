@@ -22,6 +22,7 @@ pub use induction::{
 pub(crate) use refinement::item as refinement_smt_item;
 pub use refinement::{RefinementSmtFailure, RefinementSmtSelection};
 pub(crate) use temporal::item as temporal_smt_item;
+pub(crate) use temporal::unsupported as unsupported_temporal_smt_form;
 pub use temporal::{TemporalSmtAnswerRefusal, TemporalSmtFailure, TemporalSmtSelection};
 
 use crate::analyze::{
@@ -2677,6 +2678,7 @@ pub(crate) fn settle_report(
 ) -> SettledProviderItem {
     let mut diagnostic = None;
     let mut accounting = None;
+    let mut cross_check = None;
     loop {
         match report {
             ProviderReport::Accounted {
@@ -2693,13 +2695,17 @@ pub(crate) fn settle_report(
                 diagnostic = Some(found);
                 report = *inner;
             }
+            ProviderReport::CrossChecked { report: inner, run } => {
+                cross_check = Some(run);
+                report = *inner;
+            }
             ProviderReport::Admitted {
                 record,
                 diagnostic: found,
             } => {
                 diagnostic = found.map(|diagnostic| *diagnostic).or(diagnostic);
                 return SettledProviderItem {
-                    record: *record,
+                    record: apply_optional_cross_check(*record, cross_check),
                     counterexample: None,
                     diagnostic,
                     contract_refusal: None,
@@ -2725,10 +2731,13 @@ pub(crate) fn settle_report(
             }
             ProviderReport::AuthoredInduction(certificate) => {
                 return SettledProviderItem {
-                    record: TerminalRecord::proved_by_provider(
-                        index,
-                        backend,
-                        Certification::Certified,
+                    record: apply_optional_cross_check(
+                        TerminalRecord::proved_by_provider(
+                            index,
+                            backend,
+                            Certification::Certified,
+                        ),
+                        cross_check,
                     ),
                     counterexample: None,
                     diagnostic,
@@ -2739,6 +2748,17 @@ pub(crate) fn settle_report(
             }
             base => {
                 let (record, counterexample) = settle_record(base, index, backend, party);
+                let record = apply_optional_cross_check(record, cross_check);
+                let counterexample = if matches!(
+                    record.value(),
+                    fsl_replay::TerminalValue::Inconclusive(
+                        InconclusiveCause::CrossCheckDisagreement { .. }
+                    )
+                ) {
+                    None
+                } else {
+                    counterexample
+                };
                 return SettledProviderItem {
                     record,
                     counterexample,
@@ -2749,6 +2769,16 @@ pub(crate) fn settle_report(
                 };
             }
         }
+    }
+}
+
+fn apply_optional_cross_check(
+    record: TerminalRecord,
+    run: Option<fsl_replay::CrossCheckRun>,
+) -> TerminalRecord {
+    match run {
+        Some(run) => apply_cross_check(record, run),
+        None => record,
     }
 }
 
@@ -3945,7 +3975,9 @@ pub(crate) fn finish(
     let mut composition_scope = None;
     let mut universe_selectors = &[][..];
     let target = match work.selection {
-        ProviderSelection::Temporal(target) => return temporal::finish(&target, settled, engine),
+        ProviderSelection::Temporal(target) => {
+            return temporal::finish(&target, settled, engine, exec, output)
+        }
         ProviderSelection::Refinement(target) => {
             return refinement::finish(&target, settled, engine, exec)
         }
@@ -4036,7 +4068,10 @@ pub(crate) fn finish(
                     index,
                     engine.id().clone(),
                 ) {
-                    Ok(report) => account_report(report, accounting),
+                    Ok(report) => account_engine_report(
+                        with_cross_check(EngineReport::Provider(Box::new(report)), cross_check),
+                        accounting,
+                    ),
                     Err(refusal) => EngineReport::Refused(*refusal),
                 }
             }
