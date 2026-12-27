@@ -743,18 +743,13 @@ fn replay_corpus_temporal_meters_a_native_progress_ledger_before_dispatch() {
         panic!("the native reader retained the progress ledger");
     };
     let (binding, entry) = ledger.entries().next().unwrap();
-    let clause = binding.clause.view();
-    let clause_bytes = clause.package().len()
-        + 8
-        + clause
-            .path()
-            .map(|part| match part {
-                filament_exact::PathSegmentView::Text(text) => 1 + text.len(),
-                filament_exact::PathSegmentView::Node(_) => {
-                    panic!("fixture uses a flat clause identity")
-                }
-            })
-            .sum::<usize>();
+    let clause_text = ledger_json["entries"][0]["binding"]["clause"]
+        .as_str()
+        .unwrap();
+    let clause: Value = serde_json::from_str(clause_text).unwrap();
+    let (clause_bytes, node_count) = progress_fixture_clause_bytes(&clause);
+    assert!(node_count > 1, "native progress retains a nested clause key");
+    assert!(entry.monitor_boundary().is_none());
     let covered_bytes = entry
         .covered()
         .map(|position| {
@@ -793,6 +788,25 @@ fn replay_corpus_temporal_meters_a_native_progress_ledger_before_dispatch() {
             limit: limits.input_bytes
         })
     );
+}
+
+fn progress_fixture_clause_bytes(clause: &Value) -> (usize, usize) {
+    let object = clause.as_object().unwrap();
+    assert_eq!(object.len(), 3);
+    assert!(object["ordinal"].is_u64());
+    let mut bytes = object["package"].as_str().unwrap().len() + 8;
+    let mut nodes = 1;
+    for part in object["path"].as_array().unwrap() {
+        bytes += 1;
+        if let Some(text) = part.as_str() {
+            bytes += text.len();
+        } else {
+            let (nested_bytes, nested_nodes) = progress_fixture_clause_bytes(part);
+            bytes += nested_bytes;
+            nodes += nested_nodes;
+        }
+    }
+    (bytes, nodes)
 }
 
 #[test]
