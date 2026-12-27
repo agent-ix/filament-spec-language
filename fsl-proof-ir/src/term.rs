@@ -144,7 +144,9 @@ impl<'a> Occurrence<'a> {
 mod producer;
 #[cfg(test)]
 mod tests;
-pub use producer::{checked_operation, prepare_member, CheckedOperation};
+pub use producer::{
+    checked_function_parts, checked_operation, prepare_member, CheckedOperation, MemberOrigin,
+};
 
 /// A declaration represented by its original checked declaration occurrence.
 pub type Declaration<'a> = Occurrence<'a>;
@@ -379,6 +381,7 @@ impl<'a> ReadSite<'a> {
 pub struct Site<'a> {
     read: ReadSite<'a>,
     shape: ShapeId,
+    abi: TypeId,
 }
 
 impl<'a> Site<'a> {
@@ -528,7 +531,6 @@ impl EffectSet {
 pub struct PreparedMember<'a, Job, Snapshot, Abi> {
     job: &'a Job,
     invocation: &'a Invocation<'a, Snapshot, Abi>,
-    operation: Option<CheckedOperation<'a>>,
     program: Program<'a>,
 }
 
@@ -537,7 +539,8 @@ impl<'a, Job, Snapshot, Abi> PreparedMember<'a, Job, Snapshot, Abi> {
     pub const fn job(&self) -> &'a Job {
         self.job
     }
-    /// The one owed invocation or input-only reading.
+    /// The source adapter's original invocation projection. The concrete
+    /// backend planner admits its own retained resolver loan before execution.
     pub const fn invocation(&self) -> &Invocation<'a, Snapshot, Abi> {
         self.invocation
     }
@@ -552,7 +555,7 @@ impl<'a, Job, Snapshot, Abi> PreparedMember<'a, Job, Snapshot, Abi> {
 
     /// The exact checked operation joined to this member's resolved call.
     pub const fn operation(&self) -> Option<CheckedOperation<'a>> {
-        self.operation
+        self.program.operation()
     }
     /// The original effect comparisons.
     pub const fn effects(&self) -> &EffectSet {
@@ -787,6 +790,7 @@ pub struct Program<'a> {
     id: ProgramId,
     original: Occurrence<'a>,
     requirement: Option<&'a RequirementItemRow>,
+    operation: Option<CheckedOperation<'a>>,
     shapes: Box<[Shape<'a>]>,
     sites: Box<[Site<'a>]>,
     reads: Box<[SiteId]>,
@@ -802,7 +806,6 @@ pub struct Program<'a> {
     constants: Box<[&'a Value]>,
     bounds: &'a Bounds,
     slots: Box<[ShapeId]>,
-    abi_types: u32,
     effects: EffectSet,
     _shape_storage: Option<StorageLease>,
 }
@@ -821,6 +824,12 @@ impl<'a> Program<'a> {
     pub const fn requirement(&self) -> Option<&'a RequirementItemRow> {
         self.requirement
     }
+
+    /// The semantic operation owed by this program. Rust execution custody
+    /// is the concrete backend plan's own resolver loan.
+    pub const fn operation(&self) -> Option<CheckedOperation<'a>> {
+        self.operation
+    }
     /// The source rule that owns these obligations.
     pub const fn kind(&self) -> RuleKind {
         self.kind
@@ -832,6 +841,19 @@ impl<'a> Program<'a> {
     /// The original semantic bounds.
     pub const fn bounds(&self) -> &Bounds {
         self.bounds
+    }
+
+    /// Borrow an original checked size in the program's bound arena.
+    pub fn bound(&self, position: u32) -> Option<(BoundId, Size)> {
+        self.bounds.sizes.get(position as usize).map(|size| {
+            (
+                BoundId {
+                    arena: self.id.arena,
+                    index: position,
+                },
+                *size,
+            )
+        })
     }
     /// Every interned shape in arena order.
     pub fn shapes(&self) -> &[Shape<'a>] {
@@ -904,23 +926,15 @@ impl<'a> Program<'a> {
     pub fn representation(
         &self,
         site: SiteId,
-        abi: TypeId,
         slots: Box<[Slot]>,
-        validity: BlockId,
+        validity: RepresentationValidity,
     ) -> Result<Representation, Diagnostic<'a>> {
         let read = self
             .site(site)
             .ok_or_else(|| Diagnostic::at(DiagnosticCode::ForeignOwner, self.original))?;
-        if !owns(self.id.arena, abi.arena, abi.index, self.abi_types as usize)
-            || !owns(
-                self.id.arena,
-                validity.arena,
-                validity.index,
-                self.blocks.len(),
-            )
-            || slots
-                .iter()
-                .any(|slot| !owns(self.id.arena, slot.arena, slot.index, self.slots.len()))
+        if slots
+            .iter()
+            .any(|slot| !owns(self.id.arena, slot.arena, slot.index, self.slots.len()))
         {
             return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
         }
@@ -930,19 +944,25 @@ impl<'a> Program<'a> {
                 self.original,
             ));
         }
-        let validity_block = &self.blocks[validity.index as usize];
-        let returned = validity_block.exit().inputs();
-        if !matches!(validity_block.exit().operation(), Op::Return)
-            || !matches!(returned, [slot] if {
-                let shape = self.slots[slot.index as usize];
-                matches!(self.shape(shape), Some(Shape::Bool))
-            })
-            || !validity_block
-                .params()
-                .iter()
-                .map(|(_, shape)| *shape)
-                .eq(slots.iter().map(|slot| self.slots[slot.index as usize]))
-        {
+        let matches_domain = match validity {
+            RepresentationValidity::ExactDomain => matches!(slots.as_ref(), [slot]
+                if self.slot_shape(*slot) == Some(read.shape())),
+            RepresentationValidity::Block(id) => {
+                if !owns(self.id.arena, id.arena, id.index, self.blocks.len()) {
+                    return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
+                }
+                let block = &self.blocks[id.index as usize];
+                matches!(block.exit().operation(), Op::Return)
+                    && matches!(block.exit().inputs(), [slot] if self.slot_shape(*slot)
+                        .is_some_and(|shape| matches!(self.shape(shape), Some(Shape::Bool))))
+                    && block
+                        .params()
+                        .iter()
+                        .map(|(_, shape)| *shape)
+                        .eq(slots.iter().map(|slot| self.slots[slot.index as usize]))
+            }
+        };
+        if !matches_domain {
             return Err(Diagnostic::at(
                 DiagnosticCode::InvalidProgram,
                 self.original,
@@ -951,7 +971,7 @@ impl<'a> Program<'a> {
         Ok(Representation {
             site,
             shape: read.shape(),
-            abi,
+            abi: read.abi,
             slots,
             validity,
         })
@@ -968,6 +988,15 @@ impl<'a> Program<'a> {
         }
         if plan.encodings().len() != self.laws.len() {
             return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
+        }
+        if plan.lemmas() != &*self.dependencies {
+            return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
+        }
+        let expects_call = plan.backend() != ProofTool::Lean && self.operation.is_some();
+        match (expects_call, self.operation, plan.invocation()) {
+            (true, Some(original), Some((operation, _))) if original.same(operation) => {}
+            (false, _, None) => {}
+            _ => return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original)),
         }
         if plan
             .layout()
@@ -1015,7 +1044,16 @@ pub struct Representation {
     pub(crate) shape: ShapeId,
     pub(crate) abi: TypeId,
     pub(crate) slots: Box<[Slot]>,
-    pub(crate) validity: BlockId,
+    pub(crate) validity: RepresentationValidity,
+}
+
+/// The validity check retained by a plan for its original semantic site.
+#[derive(Clone, Copy, Debug)]
+pub enum RepresentationValidity {
+    /// Use the saturated Exact site's original domain and single value slot.
+    ExactDomain,
+    /// An explicitly typed independent predicate over encoded slots.
+    Block(BlockId),
 }
 
 impl Representation {
@@ -1036,7 +1074,7 @@ impl Representation {
         &self.slots
     }
     /// The independent representation-validity block.
-    pub const fn validity(&self) -> BlockId {
+    pub const fn validity(&self) -> RepresentationValidity {
         self.validity
     }
 }
@@ -1059,10 +1097,15 @@ pub enum Encoding<'a, Agreement> {
 pub trait PhysicalPlan {
     /// The backend's concrete agreement row type.
     type Agreement;
+    /// The concrete planner's immutable admitted invocation loan.
+    type Invocation;
     /// Which original program the backend admitted.
     fn program(&self) -> ProgramId;
     /// The selected tool.
     fn backend(&self) -> ProofTool;
+    /// The checked semantic operation and concrete resolver-owned execution
+    /// loan. Lean's model plan has no Rust invocation loan.
+    fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)>;
     /// The plan's encoding selections, in law order.
     fn encodings(&self) -> &[Encoding<'_, Self::Agreement>];
     /// Physical representations of original semantic sites.
@@ -1295,7 +1338,8 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         self.require(shape.arena, shape.index, self.shapes.len())?;
         let arena = self.arena;
         let index = self.next(self.sites.len())?;
-        self.sites.push(Site { read, shape });
+        let abi = self.abi_type()?;
+        self.sites.push(Site { read, shape, abi });
         Ok(SiteId { arena, index })
     }
 
@@ -1696,6 +1740,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             },
             original: self.original,
             requirement: self.requirement,
+            operation: self.operation,
             shapes,
             sites: self.sites.into(),
             reads: self.reads.into(),
@@ -1711,7 +1756,6 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             constants: self.constants.into(),
             bounds: self.bounds,
             slots: self.slots.into(),
-            abi_types: self.abi_types,
             effects: EffectSet {
                 sites: self.effects.into(),
             },
@@ -1720,7 +1764,6 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         Ok(PreparedMember {
             job: self.member,
             invocation: self.invocation,
-            operation: self.operation,
             program,
         })
     }
@@ -1754,7 +1797,9 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             Op::Apply(id) => self.require(id.arena, id.index, self.laws.len()),
             Op::Call(id) => self.require(id.arena, id.index, self.calls.len()),
             Op::Iterate(id) => self.require(id.arena, id.index, self.bounds.sizes.len()),
-            Op::Assert(id) if boolean && effect_only => {
+            Op::Assert(id)
+                if effect_only && (boolean || self.kind.completion_goal() && operand.is_some()) =>
+            {
                 self.require(id.arena, id.index, self.goals as usize)
             }
             Op::RunProduct(id) => self.require(id.arena, id.index, self.products.len()),

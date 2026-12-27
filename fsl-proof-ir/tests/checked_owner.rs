@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A downstream reader can borrow the original checked proof selection.
 
-use filament_contract_model::SelectedExactIdentities;
+use filament_contract_model::{
+    CheckedNodeKind, CheckedOccurrenceRole, CheckedTerm, RequirementRecord, SelectedExactIdentities,
+};
 use filament_exact::{PopulationId, Value, ValueType};
+use fsl_proof_ir::goal::{GoalKind, GoalValue};
 use fsl_proof_ir::inventory::ProofTool;
 use fsl_proof_ir::rule::{ClaimRoute, RuleKind};
 use fsl_proof_ir::shape::{Declarations, Nominal, ReferenceDomain, Shape};
 use fsl_proof_ir::term::{
-    prepare_member, BoundId, Bounds, Encoding, Eval, Invocation, MemberSource, Occurrence, Phase,
-    PhysicalPlan, Program, ProgramId, ReadSite, Receipt, Representation, Selected,
+    checked_function_parts, prepare_member, BoundId, Bounds, CheckedOperation, Encoding, Eval,
+    Invocation, MemberOrigin, MemberSource, Occurrence, Phase, PhysicalPlan, Program, ProgramId,
+    ReadSite, Receipt, Representation, Selected,
 };
 use ix_trace_rs::trace;
 
@@ -41,8 +45,9 @@ fn external_reader_projects_the_original_checked_requirement() {
 
 struct Member<'a> {
     original: Occurrence<'a>,
+    kind: RuleKind,
     bounds: Bounds,
-    reads: [ReadSite<'a>; 1],
+    reads: Vec<ReadSite<'a>>,
 }
 
 impl<'a> MemberSource<'a, (), ()> for Member<'a> {
@@ -50,7 +55,7 @@ impl<'a> MemberSource<'a, (), ()> for Member<'a> {
         self.original
     }
     fn kind(&self) -> RuleKind {
-        RuleKind::Value
+        self.kind
     }
     fn bounds(&self) -> &Bounds {
         &self.bounds
@@ -87,11 +92,15 @@ struct Plan<'a> {
 
 impl PhysicalPlan for Plan<'_> {
     type Agreement = ();
+    type Invocation = ();
     fn program(&self) -> ProgramId {
         self.program.id()
     }
     fn backend(&self) -> ProofTool {
         self.tool
+    }
+    fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)> {
+        None
     }
     fn encodings(&self) -> &[Encoding<'_, Self::Agreement>] {
         &[]
@@ -108,7 +117,7 @@ impl PhysicalPlan for Plan<'_> {
 }
 
 #[test]
-#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6", "FSpec-FR-841-AC-1")]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn external_owner_prepares_checked_read_and_reuses_its_goal() {
     let package = support::checked_package();
     let requirement = &package.requirement_items()[1];
@@ -128,12 +137,37 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
         &original.original().body,
         checked.value_type(),
     );
-    let member = Member {
-        original,
-        bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
-        reads: [read],
+    let Some(RequirementRecord::ValueValidity(original_record)) = &requirement.record else {
+        panic!("the original checked value requirement")
     };
-    let prepared = prepare_member(&member, requirement, &types, &bounds, &storage).unwrap();
+    let [root] = original_record.extent_roots.as_slice() else {
+        panic!("one admitted parameter")
+    };
+    let parameter = package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| &node.node_id == root)
+        .unwrap();
+    let parameter = Occurrence::from_checked(&package, root, &parameter.occurrences[0]).unwrap();
+    let input = package
+        .project_exact_type_bounded(parameter.node(), &types.0, &bounds, &storage)
+        .unwrap();
+    let entry = ReadSite::project(
+        parameter,
+        Phase::Entry,
+        0,
+        &parameter.original().body,
+        input.value_type(),
+    );
+    let mut member = Member {
+        original,
+        kind: RuleKind::Value,
+        bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
+        reads: vec![entry, read],
+    };
+    let source = MemberOrigin::Requirement(requirement);
+    let prepared = prepare_member(&member, source, &types, &bounds, &storage).unwrap();
     assert!(std::ptr::eq(prepared.job(), &member));
     let program = prepared.program();
     assert_eq!(program.goals().len(), 1);
@@ -159,20 +193,111 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
     }
     assert!(matches!(
         goal.reify(goal.evidence(), Eval::Val(Value::Boolean(false), 12)),
-        Ok(Eval::Val(false, 12))
+        Ok(Eval::Val(GoalValue::Truth(false), 12))
     ));
-    let again = prepare_member(&member, requirement, &types, &bounds, &storage).unwrap();
+    let again = prepare_member(&member, source, &types, &bounds, &storage).unwrap();
     let foreign = again.program().goals().next().unwrap().evidence();
     assert!(goal
         .reify(foreign, Eval::Val(Value::Boolean(true), ()))
         .is_err());
-    assert!(prepare_member(&member, &requirement.clone(), &types, &bounds, &storage).is_err());
     assert!(prepare_member(
         &member,
-        &package.requirement_items()[0],
+        MemberOrigin::Requirement(&requirement.clone()),
         &types,
         &bounds,
         &storage
     )
     .is_err());
+    assert!(prepare_member(
+        &member,
+        MemberOrigin::Requirement(&package.requirement_items()[0]),
+        &types,
+        &bounds,
+        &storage
+    )
+    .is_err());
+    drop(again);
+    drop(prepared);
+    member.reads.swap(0, 1);
+    assert!(prepare_member(&member, source, &types, &bounds, &storage).is_err());
+    member.reads.pop();
+    assert!(prepare_member(&member, source, &types, &bounds, &storage).is_err());
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn generated_function_retains_its_declaration_and_nonboolean_completion_goal() {
+    let package = support::checked_package();
+    let function = package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| {
+            matches!(
+                package.node_kind(&node.node_id),
+                Some(CheckedNodeKind::Function(_))
+            )
+        })
+        .unwrap();
+    let declaration = function
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.role == CheckedOccurrenceRole::Declaration)
+        .unwrap();
+    let original = Occurrence::from_checked(&package, &function.node_id, declaration).unwrap();
+    let (parameters, body) = checked_function_parts(&function.body).unwrap();
+    let [CheckedTerm::Reference { target: input }] = parameters else {
+        panic!("one declared argument")
+    };
+    let CheckedTerm::Reference { target: result } = body else {
+        panic!("one exact source body")
+    };
+    let input_node = package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| &node.node_id == input)
+        .unwrap();
+    let input_site = Occurrence::from_checked(&package, input, &input_node.occurrences[0]).unwrap();
+    let types = CheckedTypes(SelectedExactIdentities::default());
+    let bounds = support::bounds();
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1_000_000);
+    let input_type = package
+        .project_exact_type_bounded(input, &types.0, &bounds, &storage)
+        .unwrap();
+    let result_type = package
+        .project_exact_type_bounded(result, &types.0, &bounds, &storage)
+        .unwrap();
+    let generated = Member {
+        original,
+        kind: RuleKind::Function,
+        bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
+        reads: vec![
+            ReadSite::project(
+                input_site,
+                Phase::Entry,
+                0,
+                &input_node.body,
+                input_type.value_type(),
+            ),
+            ReadSite::project(original, Phase::Entry, 0, body, result_type.value_type()),
+        ],
+    };
+    let checked = prepare_member(
+        &generated,
+        MemberOrigin::Function(original),
+        &types,
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    assert!(checked.program().requirement().is_none());
+    let goal = checked.program().goals().next().unwrap();
+    assert_eq!(goal.kind(), GoalKind::Definedness);
+    assert!(std::ptr::eq(goal.origin().original(), function));
+    assert!(matches!(
+        goal.reify(goal.evidence(), Eval::Val(Value::Integer(filament_exact::Integer::from(4_u64)), ())),
+        Ok(Eval::Val(GoalValue::Defined(Value::Integer(value)), ())) if value.to_u64() == Some(4)
+    ));
 }

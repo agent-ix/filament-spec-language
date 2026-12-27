@@ -17,6 +17,7 @@ filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 
 [dev-dependencies]
+fsl-package = { path = "../../../fsl-package" }
 fsl-proof-ir = { path = "../../../fsl-proof-ir" }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 

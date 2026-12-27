@@ -8,16 +8,17 @@ use filament_contract_model::{
 use filament_exact::{
     Cancel, NodeKey, PopulationId, StorageBudget, StorageClass, Value, ValueLimits, ValueType,
 };
-use fsl_proof_ir::goal::EvidenceIdentity;
+use fsl_proof_ir::goal::{EvidenceIdentity, GoalValue};
 use fsl_proof_ir::inventory::ProofTool;
 use fsl_proof_ir::rule::RuleKind;
 use fsl_proof_ir::shape::{
     Declarations, DeclaredField, FieldInput, Nominal, Presence, ProductDeclaration,
-    ReferenceDomain, Shape,
+    ReferenceDomain, Shape, Size,
 };
 use fsl_proof_ir::term::{
-    prepare_member, BoundId, Bounds, Encoding, Eval, Invocation, MemberSource, Occurrence, Op,
-    Phase, PhysicalPlan, Program, ProgramId, ReadSite, Receipt, Representation, Resolved,
+    prepare_member, BoundId, Bounds, CheckedOperation, Encoding, Eval, Invocation, MemberOrigin,
+    MemberSource, Occurrence, Op, Phase, PhysicalPlan, Program, ProgramId, ReadSite, Receipt,
+    Representation, RepresentationValidity, Resolved,
 };
 use fsl_proof_ir::visit::{walk, Edge, Event};
 use fsl_replay::{acquire_checked_closure, CompileUnit, ReplayLimits, SourceIdentity, StageLimits};
@@ -61,7 +62,7 @@ type Abi = fn(&contract_subject::Item, contract_subject::Payload) -> bool;
 struct OriginalMember<'a> {
     occurrence: Occurrence<'a>,
     bounds: Bounds,
-    reads: [ReadSite<'a>; 2],
+    reads: Vec<ReadSite<'a>>,
     invocation: Invocation<'a, &'a str, Abi>,
 }
 
@@ -113,24 +114,31 @@ struct BackendPlan<'a> {
     goal: EvidenceIdentity,
     tool: ProofTool,
     shape_path: Vec<&'static str>,
+    reads: [Representation; 1],
+    bound: [BoundId; 1],
+    resolved: Option<&'a Abi>,
 }
 
 impl PhysicalPlan for BackendPlan<'_> {
     type Agreement = ();
+    type Invocation = Abi;
     fn program(&self) -> ProgramId {
         self.program.id()
     }
     fn backend(&self) -> ProofTool {
         self.tool
     }
+    fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)> {
+        self.program.operation().zip(self.resolved)
+    }
     fn encodings(&self) -> &[Encoding<'_, Self::Agreement>] {
         &[]
     }
     fn layout(&self) -> &[Representation] {
-        &[]
+        &self.reads
     }
     fn unwind(&self) -> &[BoundId] {
-        &[]
+        &self.bound
     }
     fn lemmas(&self) -> &[Receipt] {
         &[]
@@ -219,44 +227,12 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         .expect("input node");
     let input = Occurrence::from_checked(&package, input, &input_node.occurrences[0])
         .expect("original parameter occurrence");
-    let identities = SelectedExactIdentities::from_stage_rows_bounded(
-        &package,
-        emitted
-            .emission()
-            .selected_exact_declaration_rows()
-            .iter()
-            .cloned(),
-        emitted
-            .emission()
-            .selected_exact_field_rows()
-            .iter()
-            .cloned(),
-        &bounds,
-        &storage,
-    )
-    .unwrap()
-    .with_source_record_rows_bounded(
-        &package,
-        emitted
-            .emission()
-            .selected_source_record_rows()
-            .iter()
-            .cloned(),
-        &bounds,
-        &storage,
-    )
-    .unwrap()
-    .with_source_collection_rows_bounded(
-        &package,
-        emitted
-            .emission()
-            .selected_source_collection_rows()
-            .iter()
-            .cloned(),
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    use fsl_package::{EvaluationWitnessSupplier, SourceWitnessSupplier};
+    let identities = SourceWitnessSupplier::new(emitted.shared_emission())
+        .supply(&package, &bounds, &storage)
+        .expect("join the original native type witnesses")
+        .identities
+        .expect("the checked closure produces its identity witnesses");
     let projected = package
         .project_exact_type_bounded(input.node(), &identities, &bounds, &storage)
         .expect("input's checked positional domain");
@@ -292,10 +268,15 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     let item = ["contract_subject".to_owned(), "label".to_owned()];
     let abi: Abi = contract_subject::label;
     let cloned_binding = frame.clone();
+    let ValueType::Map(flags) = fields[0].ty else {
+        panic!("original flags map")
+    };
+    let cardinality = flags.bound().expect("original bounded map");
     let member = |binding| OriginalMember {
         occurrence,
-        bounds: Bounds::admit(Box::new([]), Box::new([]), 3, None).unwrap(),
-        reads: [
+        bounds: Bounds::admit(Box::new([]), Box::new([Size::Finite(cardinality)]), 3, None)
+            .unwrap(),
+        reads: vec![
             ReadSite::project(
                 input,
                 Phase::Entry,
@@ -311,7 +292,8 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         ),
     };
     let selected = member(frame);
-    let prepared = prepare_member(&selected, requirement, &types, &bounds, &storage)
+    let source = MemberOrigin::Requirement(requirement);
+    let prepared = prepare_member(&selected, source, &types, &bounds, &storage)
         .expect("checked call and result read");
     let program = prepared.program();
     assert_eq!(prepared.operation().unwrap().operation(), "label");
@@ -349,16 +331,30 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         },
     )
     .unwrap();
+    let (bound, original_size) = program.bound(0).expect("checked positional bound");
+    assert_eq!(original_size, Size::Finite(cardinality));
     for tool in ProofTool::ALL {
+        let representation = program
+            .representation(
+                goal.site(),
+                Box::new([goal.condition()]),
+                RepresentationValidity::ExactDomain,
+            )
+            .unwrap();
         let material = program
             .material(BackendPlan {
                 program,
                 goal: goal.evidence(),
                 tool,
                 shape_path: shape_path.clone(),
+                reads: [representation],
+                bound: [bound],
+                resolved: (tool != ProofTool::Lean).then_some(&abi),
             })
             .unwrap();
         assert_eq!(material.plan().backend(), tool);
+        assert_eq!(material.plan().layout()[0].site(), goal.site());
+        assert_eq!(material.plan().unwind(), [bound]);
         assert_eq!(material.plan().shape_path, ["record", "map", "sequence"]);
         assert_eq!(
             material.program().goals().next().unwrap().evidence(),
@@ -378,9 +374,15 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
             },
         );
         assert!(
-            matches!(goal.reify(goal.evidence(), Eval::Val(Value::Boolean(observation), ())), Ok(Eval::Val(value, ())) if value == input)
+            matches!(goal.reify(goal.evidence(), Eval::Val(Value::Boolean(observation), ())), Ok(Eval::Val(GoalValue::Truth(value), ())) if value == input)
         );
     }
     let counterfeit = member(&cloned_binding);
-    assert!(prepare_member(&counterfeit, requirement, &types, &bounds, &storage).is_err());
+    assert!(prepare_member(&counterfeit, source, &types, &bounds, &storage).is_err());
+    let mut missing_input = member(frame);
+    missing_input.reads.remove(0);
+    assert!(prepare_member(&missing_input, source, &types, &bounds, &storage).is_err());
+    let mut missing_call = member(frame);
+    missing_call.invocation = Invocation::InputsOnly;
+    assert!(prepare_member(&missing_call, source, &types, &bounds, &storage).is_err());
 }

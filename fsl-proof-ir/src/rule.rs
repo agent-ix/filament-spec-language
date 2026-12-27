@@ -70,6 +70,13 @@ impl RuleKind {
     pub const fn ordinal(self) -> u8 {
         self as u8 + 1
     }
+
+    pub(crate) const fn completion_goal(self) -> bool {
+        matches!(
+            self,
+            Self::Definedness | Self::Precondition | Self::Function
+        )
+    }
 }
 
 /// How a checked claim form reaches its precise rule.

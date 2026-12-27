@@ -90,6 +90,7 @@ struct TestPlan(ProgramId);
 
 impl PhysicalPlan for TestPlan {
     type Agreement = ();
+    type Invocation = ();
 
     fn program(&self) -> ProgramId {
         self.0
@@ -97,6 +98,10 @@ impl PhysicalPlan for TestPlan {
 
     fn backend(&self) -> ProofTool {
         ProofTool::Lean
+    }
+
+    fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)> {
+        None
     }
 
     fn encodings(&self) -> &[Encoding<'_, Self::Agreement>] {

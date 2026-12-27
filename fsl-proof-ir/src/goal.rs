@@ -18,6 +18,24 @@ pub(crate) struct GoalRecord<'a> {
     pub(crate) origin: Occurrence<'a>,
 }
 
+/// What the original rule requires of the site's evaluation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GoalKind {
+    /// The checked term must complete, regardless of its result's truth.
+    Definedness,
+    /// The checked Boolean term must be true.
+    Truth,
+}
+
+/// The value of a completed goal evaluation.
+#[derive(Debug)]
+pub enum GoalValue {
+    /// The completed original value under a definedness goal.
+    Defined(Value),
+    /// The original Boolean, including a completed false result.
+    Truth(bool),
+}
+
 /// The local evidence subject for one assertion of one sealed program.
 /// The backend still authenticates any persisted proof artifact separately.
 ///
@@ -70,6 +88,15 @@ impl<'program, 'source> Goal<'program, 'source> {
         self.program.kind()
     }
 
+    /// The rule's original expectation of a completed evaluation.
+    pub const fn kind(self) -> GoalKind {
+        if self.rule().completion_goal() {
+            GoalKind::Definedness
+        } else {
+            GoalKind::Truth
+        }
+    }
+
     /// The original selected assertion occurrence.
     pub const fn origin(self) -> Occurrence<'source> {
         self.record.origin
@@ -85,7 +112,7 @@ impl<'program, 'source> Goal<'program, 'source> {
         self.record.site
     }
 
-    /// The Boolean value consumed by the assertion.
+    /// The value or condition consumed by the original goal.
     pub const fn condition(self) -> Slot {
         self.record.condition
     }
@@ -105,7 +132,7 @@ impl<'program, 'source> Goal<'program, 'source> {
         self,
         evidence: EvidenceIdentity,
         evaluation: Eval<Value, Observations>,
-    ) -> Result<Eval<bool, Observations>, Diagnostic<'source>> {
+    ) -> Result<Eval<GoalValue, Observations>, Diagnostic<'source>> {
         let refusal = |code| Diagnostic::at(code, self.program.original());
         if self.evidence() != evidence {
             return Err(refusal(DiagnosticCode::ForeignOwner));
@@ -118,8 +145,14 @@ impl<'program, 'source> Goal<'program, 'source> {
                 .ok_or_else(|| refusal(DiagnosticCode::ForeignOwner))
         };
         Ok(match evaluation {
-            Eval::Val(Value::Boolean(value), observations) => Eval::Val(value, observations),
-            Eval::Val(_, _) => return Err(refusal(DiagnosticCode::InvalidProgram)),
+            Eval::Val(value, observations) => {
+                let value = match (self.kind(), value) {
+                    (GoalKind::Definedness, value) => GoalValue::Defined(value),
+                    (GoalKind::Truth, Value::Boolean(value)) => GoalValue::Truth(value),
+                    (GoalKind::Truth, _) => return Err(refusal(DiagnosticCode::InvalidProgram)),
+                };
+                Eval::Val(value, observations)
+            }
             Eval::Undefined(site, cause) => {
                 own(site)?;
                 Eval::Undefined(site, cause)

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Admit the children of each Exact type in the existing program arena.
 
-use filament_contract_model::SelectedExactIdentities;
+use filament_contract_model::{
+    ExactTypeProjectionBoundedError, SelectedExactIdentities, SelectedExactIdentity,
+};
 use filament_exact::{
     Bounds, CardinalityBound, Needed, NodeKey, PhysicalStop, PopulationId, Stop, StorageBudget,
     StorageLease, ValueType,
@@ -262,12 +264,13 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         let invalid = || Diagnostic::new(DiagnosticCode::InvalidProgram);
         let nominal = self.declarations.nominal(key).ok_or_else(missing)?;
         let identities = self.declarations.exact_identities();
-        if let Nominal::Product(ProductDeclaration::Record(declaration), fields) = nominal {
-            for row in identities.source_record_rows() {
-                self.bounds.poll()?;
-                if &row.record_key != key {
-                    continue;
-                }
+        for row in identities.source_record_rows() {
+            self.bounds.poll()?;
+            if &row.record_key == key {
+                let Nominal::Product(ProductDeclaration::Record(declaration), fields) = nominal
+                else {
+                    return Err(invalid().into());
+                };
                 if declaration.package().structural_key(declaration.node())
                     != Some(&row.structural_node)
                     || fields.len() != row.members.len()
@@ -297,10 +300,127 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                         return Err(invalid().into());
                     }
                 }
-                break;
+                return Ok(nominal);
             }
         }
-        Ok(nominal)
+        for row in identities.source_tuple_rows() {
+            self.bounds.poll()?;
+            if &row.type_handle == key {
+                let Nominal::Product(ProductDeclaration::Tuple(declaration), fields) = nominal
+                else {
+                    return Err(invalid().into());
+                };
+                if declaration.package().structural_key(declaration.node())
+                    != Some(&row.structural_node)
+                    || fields.len() != row.positions.len()
+                {
+                    return Err(invalid().into());
+                }
+                for (field, original) in fields.iter().zip(&row.positions) {
+                    self.bounds.poll()?;
+                    if field.presence != Presence::Required
+                        || !matches!(field.identity, FieldInput::Position { declaration: owner, position }
+                            if owner.same(declaration) && u64::from(position) == original.ordinal)
+                        || !original.value_type.as_deref().map_or_else(
+                            || {
+                                original.collections.is_empty()
+                                    && matches!(field.ty, ValueType::ClockReference)
+                            },
+                            |original| original == field.ty,
+                        )
+                    {
+                        return Err(invalid().into());
+                    }
+                }
+                return Ok(nominal);
+            }
+        }
+        for row in identities.source_union_rows() {
+            self.bounds.poll()?;
+            if &row.type_handle == key {
+                let Nominal::Sum(SumDeclaration::Union(declaration), arms) = nominal else {
+                    return Err(invalid().into());
+                };
+                if declaration.package().structural_key(declaration.node())
+                    != Some(&row.structural_node)
+                    || arms.len() != row.members.len()
+                {
+                    return Err(invalid().into());
+                }
+                for (arm, original) in arms.iter().zip(&row.members) {
+                    self.bounds.poll()?;
+                    if !original.clock_payload.is_empty()
+                        || arm.fields.len() != original.payload.len()
+                    {
+                        return Err(missing().into());
+                    }
+                    for (position, (field, ty)) in
+                        arm.fields.iter().zip(original.payload.iter()).enumerate()
+                    {
+                        self.bounds.poll()?;
+                        if field.presence != Presence::Required
+                            || field.ty != ty
+                            || !matches!(field.identity, FieldInput::Position { declaration: owner, position: ordinal }
+                                if owner.same(declaration) && ordinal as usize == position)
+                        {
+                            return Err(invalid().into());
+                        }
+                    }
+                }
+                return Ok(nominal);
+            }
+        }
+        for row in identities.declaration_rows() {
+            self.bounds.poll()?;
+            if !matches!(&row.exact_identity, SelectedExactIdentity::Record(original) if original == key)
+            {
+                continue;
+            }
+            let Nominal::Product(ProductDeclaration::Record(declaration), fields) = nominal else {
+                return Err(invalid().into());
+            };
+            if declaration.package().structural_key(declaration.node())
+                != Some(&row.structural_node)
+            {
+                return Err(invalid().into());
+            }
+            let projected = declaration
+                .package()
+                .project_exact_type_bounded(
+                    declaration.node(),
+                    identities,
+                    self.bounds,
+                    self.storage,
+                )
+                .map_err(|error| match error {
+                    ExactTypeProjectionBoundedError::Stopped(stop) => {
+                        ShapeProjectionRefusal::Stopped(stop)
+                    }
+                    ExactTypeProjectionBoundedError::Refused(_) => {
+                        ShapeProjectionRefusal::Admission(invalid())
+                    }
+                })?;
+            let original = projected.record_view().ok_or_else(missing)?;
+            if original.fields().len() != fields.len() {
+                return Err(invalid().into());
+            }
+            for (position, (field, original)) in fields.iter().zip(original.fields()).enumerate() {
+                self.bounds.poll()?;
+                let presence = match original.presence() {
+                    filament_exact::Presence::Required => Presence::Required,
+                    filament_exact::Presence::Optional => Presence::OptionalNullable,
+                };
+                if field.ty != original.value_type()
+                    || field.presence != presence
+                    || !matches!(field.identity, FieldInput::Named { declaration: owner, name, position: ordinal }
+                        if owner.same(declaration) && name == original.name() && ordinal as usize == position)
+                {
+                    return Err(invalid().into());
+                }
+            }
+            return Ok(nominal);
+        }
+        Err(missing().into())
     }
 
     fn sequence(&mut self, scalar: ScalarLaw<'a>, size: Size) -> Result<'a, Shape<'a>> {
