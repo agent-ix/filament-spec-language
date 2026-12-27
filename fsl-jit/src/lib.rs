@@ -27,6 +27,8 @@ mod shim;
 
 pub use fsl_plan::coverage;
 pub use prepared::{CallableEntry, Jit, PreparedJit};
+#[cfg(feature = "test-support")]
+pub use prepared::CallCheckpoint;
 
 #[cfg(feature = "test-support")]
 pub use kernel::take_integer_arithmetic_calls_for_test;

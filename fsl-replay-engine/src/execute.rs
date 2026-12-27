@@ -1064,6 +1064,7 @@ fn replay_from_checked_package(
         enums,
         &model,
         &bare,
+        caller.live_occurrences,
         ctx,
         |references, ctx| {
             object_environment::admit_from_projection(
@@ -1541,6 +1542,7 @@ fn replay_function(
         argument::enum_declarations(package),
         &model,
         package,
+        caller.live_occurrences,
         ctx,
         |references, ctx| {
             object_environment::admit(
@@ -1568,7 +1570,7 @@ fn replay_function(
 /// settlement have one definition across both admissions.
 #[allow(clippy::too_many_arguments)]
 #[deny(clippy::wildcard_enum_match_arm)]
-#[implements("FR-063-AC-7")]
+#[implements("FR-063-AC-7", "FR-255-AC-81")]
 fn replay_selected_function<P, E, R>(
     request: &ReplayRequest,
     call: &Selected,
@@ -1577,6 +1579,7 @@ fn replay_selected_function<P, E, R>(
     enums: Vec<argument::EnumDeclaration>,
     model: &argument::ReferenceModel<'_>,
     package: &P,
+    live_occurrences: u64,
     ctx: &mut EvalContext<'_>,
     admit_environment: E,
     regions: R,
@@ -1628,13 +1631,15 @@ where
     } else {
         ObjectEnvironment::default().with_unresolved_references()
     };
-    let evaluation =
-        match package.call_supplied(&call.name, converted.values, &environment, ctx, &mut run) {
-            Ok(evaluation) => evaluation,
-            // A supplied-phase stop is the run's full record, whatever arm the
-            // checked call gave it; anything else is the call's own failure.
-            Err(failure) => return after_call_failure(request, &run, failure, ctx),
-        };
+    let evaluation = ctx.under_live_occurrences(live_occurrences, |ctx| {
+        package.call_supplied(&call.name, converted.values, &environment, ctx, &mut run)
+    });
+    let evaluation = match evaluation {
+        Ok(evaluation) => evaluation,
+        // A supplied-phase stop is the run's full record, whatever arm the
+        // checked call gave it; anything else is the call's own failure.
+        Err(failure) => return after_call_failure(request, &run, failure, ctx),
+    };
     ctx.poll().map_err(ReplayRefusal::Stopped)?;
     let mut stopped = None;
     // FR-098 "Application claim: the observation": the call stopped

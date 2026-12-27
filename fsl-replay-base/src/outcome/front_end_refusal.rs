@@ -640,7 +640,8 @@ impl CompileRefusal {
                 | Setting::ExtractionLines
                 // Output admission is a request-level refusal, never a compile one.
                 | Setting::OutputProjectedNodes
-                // Kernel value refusals use the typed execution stop record.
+                // Evaluator refusals use the typed execution stop record.
+                | Setting::EvaluationLiveOccurrences
                 | Setting::ValueIntegerBits
                 | Setting::ValueDecimalDigits
                 | Setting::ValueScaleExpansion
@@ -692,7 +693,6 @@ impl CompileRefusal {
                 | Setting::I2Edges
                 | Setting::I2Occurrences
                 | Setting::I2Diagnostics
-                | Setting::I2Steps
                 | Setting::I2NativeJoinStorage
                 | Setting::I2ReadStorageBytes => SpineStage::Intake,
                 // Limits of operations outside the front-end compile: no

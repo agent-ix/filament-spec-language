@@ -64,7 +64,7 @@ fn refusal(path: &std::path::Path, overrides: &RequestOverrides<'_>) -> Value {
 /// run with the caller's `s3.nodes` at 4, returns `stage_limit_exceeded` with
 /// bound 4, count 5 and setting `s3.nodes`.
 #[test]
-#[trace("FR-255-AC-32")]
+#[trace("FR-255-AC-32", "FR-255-AC-81")]
 fn a_monitor_run_applies_the_callers_stage_limit() {
     let (_directory, path) = monitor_request(json!({}));
     let control = run(&path, &RequestOverrides::default()).expect("the control run completes");

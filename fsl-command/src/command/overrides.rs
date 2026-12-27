@@ -130,6 +130,8 @@ enum Family {
     Observation,
     /// Population binding admission for a call's snapshot arguments.
     Admission,
+    /// The evaluator's live-occurrence ceiling.
+    Evaluation,
     /// `expansion.max_candidates`.
     Expansion,
     /// The original model key input allowance.
@@ -149,6 +151,7 @@ fn family(setting: Setting) -> Option<Family> {
         | Setting::EmitUseLocationStorage => return Some(Family::Emit),
         Setting::ExpansionMaxCandidates => return Some(Family::Expansion),
         Setting::IdentityInputBytes => return Some(Family::Identity),
+        Setting::EvaluationLiveOccurrences => return Some(Family::Evaluation),
         _ => {}
     }
     if ObservationLimits::default().set_bound(setting, 0) {
@@ -288,7 +291,7 @@ impl RunRoute {
             Self::RefinementTransfer | Self::TlLowering | Self::ValueInvariants => {
                 clocked(compiling!(Observation))
             }
-            Self::Call => clocked(compiling!(Observation, Admission, Prepare)),
+            Self::Call => clocked(compiling!(Observation, Admission, Prepare, Evaluation)),
             Self::Clause | Self::Items => clocked(compiling!(Observation, Progress)),
             Self::VerificationPlan => clocked(compiling!(Observation, Expansion)),
             Self::PackageCall => evaluates(StageSettings::Families(&[
@@ -296,6 +299,7 @@ impl RunRoute {
                 Family::Imports,
                 Family::Observation,
                 Family::Admission,
+                Family::Evaluation,
             ])),
             Self::PackageClause => evaluates(StageSettings::Families(&[
                 Family::Model,
@@ -453,6 +457,16 @@ pub(super) fn item_limits(overrides: &RequestOverrides<'_>) -> AnalyzeLimits {
     )
 }
 
+impl RequestOverrides<'_> {
+    /// Apply the caller's session setting to a request's bound.
+    pub(super) fn live_occurrences_over(&self, base: u64) -> u64 {
+        self.limits
+            .and_then(|limits| limits.get(&Setting::EvaluationLiveOccurrences))
+            .copied()
+            .unwrap_or(base)
+    }
+}
+
 /// Apply the caller's named value settings to the request's value limits.
 pub(super) fn effective_value_limits(
     base: filament_exact::ValueLimits,
@@ -477,6 +491,8 @@ pub(super) fn analyze_limits(
     overrides: &RequestOverrides<'_>,
 ) -> AnalyzeLimits {
     base.value = effective_value_limits(base.value, overrides);
+    base.evaluation.live_occurrences =
+        overrides.live_occurrences_over(base.evaluation.live_occurrences);
     for (setting, bound) in overrides.limits.into_iter().flatten() {
         base.read.set_bound(*setting, *bound);
         base.subject.observation.set_bound(*setting, *bound);

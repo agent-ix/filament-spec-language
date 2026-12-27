@@ -76,6 +76,7 @@ pub(super) fn prepare(
         &admitted.package.lock().profile_selections,
     );
     Ok(PreparedPackageRun {
+        deadline: None,
         package: admitted.package,
         package_bytes: admitted.package_bytes,
         dependencies: admitted.dependencies,

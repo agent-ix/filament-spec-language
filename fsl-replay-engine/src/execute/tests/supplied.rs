@@ -23,7 +23,8 @@ const SOURCE: &str = "function seq using v(xs: Sequence<Boolean>[0, 64]): Boolea
      function big using v(xs: Sequence<Boolean>[0, 100000]): Boolean pure { false }\n\
      function digit using v(x: Int[0, 9]): Boolean pure { false }\n\
      function ratio using v(x: Rational[-3, 7; 1, 12]): Boolean pure { false }\n\
-     function money using v(d: Decimal[0, 100; 0, 2; exact]): Boolean pure { false }\n";
+     function money using v(d: Decimal[0, 100; 0, 2; exact]): Boolean pure { false }\n\
+     function nullary using v(): Boolean pure { false }\n";
 
 struct Unit {
     source: String,
@@ -238,6 +239,7 @@ fn a_wire_supplied_object_is_closed_complete_and_u64() {
 /// FR-098-AC-9 (TC-906), FR-277: the semantic occurrence limit is reported
 /// as a phase-marked pre-call record.
 #[trace("TC-906", "FR-098-AC-9")]
+#[trace("FR-486-AC-7")]
 #[test]
 fn the_occurrence_limit_is_a_conversion_phase_pre_call_record() {
     let unit = unit();
@@ -249,7 +251,9 @@ fn the_occurrence_limit_is_a_conversion_phase_pre_call_record() {
     wire.value_limits.value_occurrences = occurrences - 1;
     let result = run(wire);
     let stop = pre_call(&result);
+    assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
     assert_eq!(stop.context.event, Some(SuppliedEvent::ValueOccurrence));
+    assert!(result.as_ref().unwrap().stop().is_none(), "no evaluator stop");
     let limit = stop.limit().expect("a limit");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::ValueOccurrences);
     assert_eq!(limit.limit, occurrences - 1);
@@ -259,6 +263,38 @@ fn the_occurrence_limit_is_a_conversion_phase_pre_call_record() {
     assert_reproduced(&run(at_bound));
 }
 
+#[test]
+#[trace("FR-255-AC-81")]
+fn a_replayed_call_resolves_and_round_trips_its_live_occurrence_stop() {
+    use fsl_foundation::stop_record::{StopCause, StopNeeded, StopUnit};
+
+    let unit = unit();
+    for bound in [0, 1] {
+        let mut wire = unit.request("nullary", vec![]);
+        wire.stage_limits.insert("evaluation.live_occurrences".to_owned(), bound);
+        let outcome = run(wire).expect("the live-occurrence override admits");
+        if bound == 0 {
+            assert_eq!(outcome.category(), Category::Incomplete);
+            assert!(outcome.pre_call_limit().is_none());
+            let record = outcome.stop().expect("an evaluation stop");
+            let json = serde_json::to_value(record.wire::<(), _>(|_| ())).unwrap();
+            let decoded = fsl_replay_spine::spine::native_result::read_result_entry_stop(&json)
+                .unwrap_or_else(|error| {
+                    panic!("strict read at {}: {}", error.member.as_str(), error.source)
+                });
+            assert_eq!(decoded.cause, StopCause::LiveFrames);
+            assert_eq!(decoded.setting, Some("evaluation.live_occurrences"));
+            assert_eq!(decoded.bound, Some(0));
+            assert_eq!(decoded.needed, Some(StopNeeded {
+                amount: filament_exact::Needed::Exact(1),
+                unit: StopUnit::Frames,
+            }));
+        } else {
+            assert_reproduced(&Ok(outcome));
+        }
+    }
+}
+
 fn supplied_stop(result: Result<ReplayResult, ReplayRefusal>) -> SuppliedStop {
     match result {
         Err(ReplayRefusal::Supplied(stop)) => *stop,
@@ -266,29 +302,6 @@ fn supplied_stop(result: Result<ReplayResult, ReplayRefusal>) -> SuppliedStop {
     }
 }
 
-/// FR-277-AC-5 (TC-906, TC-830): the original handle reaches the first
-/// conversion helper: a handle that cancels at that helper's poll stops it
-/// with its original cause, as a cancellation and not as a limit, in each
-/// cause.
-#[trace("TC-906", "FR-098-AC-12", "FR-277-AC-5", "FR-486-AC-7")]
-#[test]
-#[ignore = "QSL-4939: bounded Cancel has no poll callback for injecting cancellation at a conversion event"]
-fn a_handle_cancelled_at_the_first_conversion_poll_stops_it_with_its_original_cause() {}
-
-/// FR-277-AC-5: cancellation during a later argument stays a cancellation
-/// with its original cause and the cumulative spend: the handle that stops
-/// argument 1 is the one that served argument 0, in each cause.
-#[trace("TC-906", "FR-098-AC-12", "FR-277-AC-5")]
-#[test]
-#[ignore = "QSL-4939: bounded Cancel has no poll callback for injecting cancellation at a later argument"]
-fn a_cancellation_during_a_later_argument_keeps_its_cause_and_the_spend() {}
-
-/// FR-486-AC-6: cancellation that arrives after conversion but on the first
-/// membership event belongs to admission and stops before evaluator charges.
-#[trace("TC-906", "FR-098-AC-12", "FR-486-AC-6")]
-#[test]
-#[ignore = "QSL-4939: bounded Cancel has no poll callback for injecting cancellation at admission"]
-fn cancellation_on_the_first_membership_event_is_owned_by_admission() {}
 
 /// FR-098-AC-8 (TC-906), FR-277-AC-4: an invalid argument keeps its
 /// original `WrongValueKind` refusal and parameter, with the conversion
@@ -371,9 +384,6 @@ fn decimal_nonmembership_keeps_its_conversion_context() {
     );
 }
 
-#[test]
-#[ignore = "QSL-4939: bounded Cancel has no poll callback for injecting cancellation at decimal admission"]
-fn cancellation_during_decimal_membership_keeps_its_admission_context() {}
 
 /// TC-830 step 4's unit: QSL-503's `Tree { Leaf(Integer), Branch(Integer,
 /// Option<Tree>) }`, declared in source and supplied to a function.

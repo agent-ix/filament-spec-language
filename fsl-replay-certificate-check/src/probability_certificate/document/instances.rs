@@ -6244,13 +6244,6 @@ mod tests {
         }
     }
 
-    #[trace("FR-196-AC-18")]
-    #[test]
-    #[ignore = "QSL-4939: indexed_walk now requires a real ModelSystem; this storage-only fixture has no admitted package or model subject"]
-    fn root_indexed_walk_charges_cumulative_key_storage() {
-        // QSL-4939: these two storage assertions need an admitted ModelSystem
-        // fixture. The key-only fixture has no package or observation subject.
-    }
 
     fn active_state(choices: Vec<Vec<(Key, Rational)>>, terminal: Option<bool>) -> WalkState {
         WalkState {

@@ -155,9 +155,6 @@ pub enum ModelCheckLimit {
     /// FR-255: the I2 reader's diagnostic ceiling reached by a read-back of the checked package; setting
     /// `i2.diagnostics`.
     I2Diagnostics,
-    /// FR-255: the I2 reader's work ceiling reached by a read-back of the checked package; setting
-    /// `i2.steps`.
-    I2Steps,
 }
 
 /// Why a dense idle tail's completions are not decided (FSpec FR-420

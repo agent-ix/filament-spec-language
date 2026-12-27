@@ -91,10 +91,7 @@ pub(super) fn fixture() -> Fixture {
         max_reading_gap: 3600,
         max_activations: 8,
     };
-    let mut limits = SpineLimits::default();
-    // Root emission strictly rereads the generated monitor implementation
-    // under the same value and storage context used to admit its inputs.
-    limits.imports.work = 100_000_000;
+    let limits = SpineLimits::default();
     let parsed = spine::parse(
         &ParseRequest {
             source: &source,

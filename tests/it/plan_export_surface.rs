@@ -1796,34 +1796,59 @@ fn run_with_providers(
 }
 
 #[test]
-#[trace("FR-1037-AC-4")]
+#[trace("FR-1037-AC-4", "FSpec-TC-2038", "FSpec-FR-823-AC-4")]
 fn native_plan_grammar_refusals_retain_completed_package_stage() {
     let state_plan = plan_unit("Int[0, 1]", "", "Reach.length >= 0");
     let hybrid = tank_unit("Reach.final.mode = Tank::Mode::Drain");
-    for (unit, with_model, member, cause, path, hint) in [
+    let pick = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        type Digit = Int[0, 9];\n\
+        synthesis Pick using v grammar Digit domain Digit satisfies { Pick = 7 };";
+    for (unit, with_model, member, cause, path, hint, reason) in [
         (
-            &state_plan,
+            state_plan.as_str(),
             true,
             json!({"declaration": "Reach"}),
             "missing-member",
             "/request/synthesis/initial",
             "Add the required member to the request document.",
+            None,
         ),
         (
-            &hybrid,
+            hybrid.as_str(),
             false,
             tank_member(None),
             "missing-member",
             "/request/synthesis/dwell_grid",
             "Add the required member to the request document.",
+            None,
         ),
         (
-            &hybrid,
+            hybrid.as_str(),
             false,
             json!({"declaration": "Reach", "initial": "must-not-be-read.json", "dwell_grid": rational("1", "1")}),
             "unknown-member",
             "/request/synthesis/initial",
             "Remove the member that this request format does not define.",
+            None,
+        ),
+        (
+            pick,
+            false,
+            json!({"declaration": "Pick", "i2": {"steps": 1}}),
+            "unknown-member",
+            "/request/synthesis/i2",
+            "Remove the member that this request format does not define.",
+            Some("the member is not admitted here"),
+        ),
+        (
+            pick,
+            false,
+            json!({"declaration": "Pick", "i2": {"work_units": 1}}),
+            "unknown-member",
+            "/request/synthesis/i2",
+            "Remove the member that this request format does not define.",
+            Some("the member is not admitted here"),
         ),
     ] {
         let directory = tempfile::tempdir().expect("request directory");
@@ -1852,6 +1877,10 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
         let bytes = fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
             .expect("public native refusal");
         let document: Value = serde_json::from_slice(&bytes).expect("native JSON");
+        let reason = reason.map_or_else(
+            || format!("invalid_runtime_input/{cause}: {path}"),
+            str::to_owned,
+        );
         assert_eq!(
             document,
             json!({
@@ -1860,7 +1889,7 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
                 "diagnostics": [{
                     "code": "invalid_runtime_input", "cause": cause, "details": {"path": path},
                     "hint": hint, "locus": null,
-                    "message": format!("invalid synthesis request member {path}: {cause}: invalid_runtime_input/{cause}: {path}")
+                    "message": format!("invalid synthesis request member {path}: {cause}: {reason}")
                 }]
             }),
             "{document}"
@@ -6955,19 +6984,47 @@ fn autoscaling_reads_step_arguments_at_their_own_type() {
     );
 }
 
-/// FSpec FR-805-AC-13: a malformed `i2` member refuses at its pointer under
-/// the host `synthesis` member, exit 20.
+/// Both native-run provision routes refuse retired I2 members at intake.
 #[test]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
-fn a_malformed_i2_member_refuses_under_the_host_synthesis_member() {
-    let (exit, value) = fixture(
-        "o3-production-schedule",
-        &|unit| unit,
-        json!({"i2": {"nodes": 1}}),
-    );
-    assert_eq!(exit, 20, "{value}");
-    names(&value, "/request/synthesis/i2/nodes");
-    names(&value, "unknown-member");
+#[trace("TC-721", "FR-255-AC-80")]
+fn plan_i2_members_refuse_by_pointer_and_empty_preserves_defaults() {
+    let (_directory, path) = fixture_request("counter", &|unit| unit, json!({"i2": null}));
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let (exit, without_i2) = run_plan_path(&path);
+    assert_eq!(exit, 0, "{without_i2}");
+    request["request"]["synthesis"]["i2"] = json!({});
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    assert_eq!(run_plan_path(&path), (exit, without_i2));
+
+    let ordinary = request["request"]["synthesis"].clone();
+    let hybrid = tank_member(Some(rational("1", "1")));
+    request["request"]["program"]["source"]["file"] = json!("missing-source.native");
+    for (package_route, member) in [
+        (false, &ordinary),
+        (false, &hybrid),
+        (true, &ordinary),
+        (true, &hybrid),
+    ] {
+        if package_route {
+            let host = request["request"].as_object_mut().unwrap();
+            host.remove("program");
+            host.insert("package".to_owned(), json!({"file": "missing-package.json"}));
+        }
+        request["request"]["synthesis"] = member.clone();
+        for name in ["steps", "work_units", "nodes"] {
+            request["request"]["synthesis"]["i2"] = json!({(name): 1});
+            std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+            let (exit, value) = run_plan_path(&path);
+            assert_eq!(exit, 20, "{value}");
+            assert_eq!(value["stage"], "request", "{value}");
+            assert_eq!(value["code"], "invalid_runtime_input", "{value}");
+            assert_eq!(value["cause"], "unknown-member", "{value}");
+            let pointer = format!("/request/synthesis/i2/{name}");
+            assert_eq!(value["details"]["path"], pointer, "{value}");
+            assert!(value.get("synthesis").is_none(), "{value}");
+        }
+    }
 }
 
 /// FSpec FR-810-AC-2 and FR-120-AC-43 (FR-120 "Directly solved assignments"): an operation

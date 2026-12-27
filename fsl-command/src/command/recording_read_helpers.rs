@@ -199,6 +199,60 @@ fn write_stop_amount(
     }
 }
 
+pub(super) fn kernel_record(
+    stop: &filament_exact::Stop,
+) -> std::result::Result<fsl_foundation::stop_record::StopRecord, fsl_foundation::stop_record::NotAStop> {
+    use filament_exact::{PhysicalStop, Stop, StorageClass};
+    use fsl_foundation::stop_record::{storage_setting, StopRecord};
+    let class = match stop {
+        Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => *class,
+        _ => StorageClass::Workspace,
+    };
+    StopRecord::from_kernel(stop.clone(), storage_setting(class))
+}
+
+pub(super) fn kernel_stop_details(
+    stop: &filament_exact::Stop,
+) -> serde_json::Map<String, serde_json::Value> {
+    use filament_exact::{Needed, PhysicalStop, Stop};
+    use serde_json::{json, Map};
+
+    let needed = |needed| match needed {
+        Needed::Exact(amount) => json!({"kind": "exact", "amount": amount.to_string()}),
+        Needed::AtLeast(amount) => json!({"kind": "at-least", "amount": amount.to_string()}),
+        Needed::Unrepresentable => json!({"kind": "unrepresentable"}),
+    };
+    match stop {
+        Stop::Cancelled { cause } => {
+            Map::from_iter([("source".to_owned(), json!(cancel_cause_name(*cause)))])
+        }
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
+            Map::from_iter([("requested".to_owned(), json!(requested_bytes))])
+        }
+        Stop::Physical(PhysicalStop::Capacity { requested }) => {
+            Map::from_iter([("needed".to_owned(), needed(*requested))])
+        }
+        Stop::Semantic(_) => Map::new(),
+        _ => match configured_kernel_stop(stop) {
+            Some((setting, bound, size)) => Map::from_iter([
+                ("setting".to_owned(), json!(setting)),
+                ("bound".to_owned(), json!(bound.to_string())),
+                ("needed".to_owned(), needed(size)),
+            ]),
+            None => Map::new(),
+        },
+    }
+}
+
+// Recording headers keep their existing fields while naming the same
+// configured owner and quantity as the portable stop.
+fn configured_kernel_stop(
+    stop: &filament_exact::Stop,
+) -> Option<(&'static str, u64, filament_exact::Needed)> {
+    let record = kernel_record(stop).ok()?;
+    Some((record.setting?, record.bound?, record.needed?.amount))
+}
+
 fn write_kernel_stop(
     header: &mut fsl_replay::outcome::RecordingHeaderStorage,
     stop: &filament_exact::Stop,
@@ -206,28 +260,6 @@ fn write_kernel_stop(
     use filament_exact::{PhysicalStop, Stop};
     match stop {
         Stop::Cancelled { cause } => header.set_static("source", cancel_cause_name(*cause)),
-        Stop::ValueLimit {
-            limit,
-            bound,
-            needed,
-        } => {
-            header.set_static(
-                "setting",
-                fsl_foundation::stop_record::limit_setting(*limit),
-            ) & header.set_u128("bound", u128::from(*bound))
-                & write_stop_amount(header, "actual", *needed)
-        }
-        Stop::Physical(PhysicalStop::WorkspaceLimit {
-            class,
-            bound,
-            requested,
-        }) => {
-            header.set_static(
-                "setting",
-                fsl_eval::simulation::ExpansionLimit::Storage(*class).limit_name(),
-            ) & header.set_u128("bound", u128::from(*bound))
-                & write_stop_amount(header, "actual", *requested)
-        }
         Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
             header.set_numeric("requested", *requested_bytes as u128)
         }
@@ -235,6 +267,11 @@ fn write_kernel_stop(
             write_stop_amount(header, "requested", *requested)
         }
         Stop::Semantic(_) => true,
+        _ => configured_kernel_stop(stop).is_some_and(|(setting, bound, needed)| {
+            header.set_static("setting", setting)
+                & header.set_u128("bound", u128::from(bound))
+                & write_stop_amount(header, "actual", needed)
+        }),
     }
 }
 

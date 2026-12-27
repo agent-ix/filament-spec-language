@@ -918,7 +918,6 @@ fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
             ),
             limit,
             pointer,
-            plan_request: false,
         };
     }
     let cause = refusal.reader_cause();

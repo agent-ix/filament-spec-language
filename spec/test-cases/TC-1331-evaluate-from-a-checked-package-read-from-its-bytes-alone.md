@@ -50,11 +50,11 @@ rows or bytes to the consumer. Row 62 runs instead as a crate-internal
 | 17 | 18 | rows with a `carried_quantity` fact value type over each carrier, a `bounded_quantity` with and without bounds, a `map` with and without a bound, and the example of "Value encodings"; a bound in another unit; an unknown carrier tag; two maps differing only by key; a map whose key is an `option` | write then read returns equal rows, byte-identical rewrite, the example value-type subtree as JSON, members in order; the two key-differing maps write different subtrees; `Malformed` for the other-unit bound, the unknown carrier tag and the `option` key |
 | 18 | 19 | a genuine final source-record emission, including renamed members and nested opaque types | required `/2` rows round-trip unchanged; native IR record join and `source_record_view` equal the producer row |
 | 19 | 20 | old format; missing required arrays; repeated/unknown members; malformed or over-depth opaque key, including an isolated deep-key writer/reader control; stale/foreign/missing/conflicting record rows | typed parser/native row refusal; an empty supplied record set refuses at the actual native request and maps to public `MissingTypeRepresentation`, with no structural-key success fallback |
-| 20 | 21 | a fixture's `with_supply` on a budget measured at (W, S), then (W - 1, S) and (W, S - 1) | the package; `ExhaustedWork`; `ExhaustedStorage`; consumed counters as IR reports; never `UnknownIdentityWitness`, a fault or an empty set |
+| 20 | 21 | a fixture's `with_supply` at storage S and S - 1; repeat with caller cancellation | the package at S; at S - 1 the original storage stop and locus, naming `i2.native_join_storage`; original cancellation cause; no package after either stop |
 | 21 | 22 | foreign rows, unknown rows and no supply through an admitting budget; unknown rows through a budget one unit short | the three witness refusals at the slot call; the budget denial from `with_supply` |
-| 22 | 23 | two `with_supply` on one budget; selection, world and projection calls on the first package | cumulative counters; the second refused at the first crossing charge; no further native charge from the calls |
-| 23 | 24 | for `with_supply`, `from_read` and `from_emission`, also reuse one budget for two joins at (2W, 2S), (2W - 1, 2S) and (2W, 2S - 1); independently measure each entry's native work W and storage S: evaluation view, `from_read`, `from_emission`, handoff writer; run each at (W, S), (W - 1, S), (W, S - 1) | exact bounds succeed; work and storage one short respectively refuse with the correct setting and `ViewFailure::Exhausted`, `PackageMismatch::Exhausted` or `Error::NativeJoinExhausted`; a refused writer leaves no directory; opaque-budget denials preserve the original configured bound, native locus and setting, and actual is cumulative consumed plus first unpaid charge |
-| 24 | 25 | signature inspection of the six entries; a search for `NativeJoinBudget::new` in library sources | mutable-reference parameters; none below an entry; no `Copy` or `Clone` on `BarePackage` |
+| 22 | 23 | two `with_supply` calls on one storage budget; selection and projection on the first package | cumulative storage; second join refused at first crossing charge; retained identities are borrowed |
+| 23 | 24 | for `with_supply`, `from_read` and `from_emission`, reuse one budget for two joins at 2S and 2S - 1; independently measure the storage S of evaluation view, `from_read`, `from_emission` and handoff writer; run each at S and S - 1 | exact bounds succeed; one-short stops retain the setting, typed refusal, configured bound and locus; a refused writer leaves no directory |
+| 24 | 25 | inspect the six entries' signatures and storage ownership | caller bounds and storage by reference; no unbounded replacement allowance below an entry; no `Copy` or `Clone` on `BarePackage` |
 | 25 | 45, 46 | the admitted model union `Mode` with cases authored `Idle`, `Circle(Integer)`, `Armed(Clock)`; a final monitor-plan emission whose typed input reaches it; `Emission::selected_model_union_rows` | one row; the selected document, the cases in UTF-8 order `Armed`, `Circle`, `Idle` with ranks 0, 1, 2 and authored positions 2, 1, 0, and `Clock`, `Data`, `None` payloads; those rows as `SelectedMonitorClosureRows::model_unions` are admitted by the native closure and the union node projects; the same closure with no rows refuses `Exact(UnavailableIdentityWitness)` |
 | 26 | 47 | the payload classifier over normalized records: `Clock`, an alias of `Clock`, a sequence over `Clock`, a map over `Clock`, no payload, one data position, a data position with no payload type, two data positions | `Clock`, `Clock`, no form, no form, `None`, `Data`, no form, no form; public intake refuses alias, sequence and map payloads, so this step claims no end-to-end admission |
 | 27 | 48 | two documents of one variant type with the cases authored in opposite order | positions follow authored order; keys, exports and canonical order are equal |
@@ -109,7 +109,7 @@ from the wire. The sequence's converted key remains `None`.
 
 For adverse controls, remove the actual map key, replace it with another
 retained node, and put the map's original key on the non-map sequence row.
-Require the native owner's typed refusal at the collection, charged work and
+Require the native owner's typed collection refusal and
 no partial joined or projected result. Keep the untouched original rows and
 unrelated selection control unchanged. Repeat key-copy allocation admission
 and denial at exact, one-short and zero-storage boundaries; denied clones and
@@ -152,7 +152,7 @@ retain its result and perform assertions after observation ends. Require
 observed allocations on a successful owned copy. Denial before the first
 allocation observes none; a later denial may retain allocations admitted before
 its first stop but allocates no denied payload or owned diagnostic. Exercise
-second-row work and storage denials, asserting the actual row locus and original
+second-row storage denials, asserting the actual row locus and original
 bound remain unchanged after an attempted different charge or adapter call.
 Native budget construction and a fresh observer are not replacements for those
 shared-budget controls.
