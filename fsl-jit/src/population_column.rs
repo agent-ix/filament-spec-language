@@ -5,11 +5,7 @@ use std::cell::Cell;
 use std::sync::LazyLock;
 
 use filament_eval::CallFailure;
-use filament_exact::{
-    Bounds, Cancel, CollectionValue, EffectiveId, Integer, ObjectReference, Stop, StorageBudget,
-    Value, ValueLimits, ValueType,
-};
-use filament_semantic_value::declaration::TypeEnvironment;
+use filament_exact::{Bounds, Cancel, CollectionValue, Integer, ValueLimits, ValueType};
 use fsl_eval::value::{ClauseEvaluation, IntegerColumn, IntegerSubtotal, NamedSumObserver};
 use ix_trace_rs::implements;
 use rayon::{ThreadPool, ThreadPoolBuilder};
@@ -145,7 +141,7 @@ fn reduce_range<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::StorageClass;
+    use filament_exact::{Stop, StorageBudget, StorageClass, Value};
     use fsl_foundation::setting::default_value_limits;
     use ix_trace_rs::trace;
 

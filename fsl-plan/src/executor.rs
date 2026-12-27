@@ -57,7 +57,7 @@ use fsl_semantics::model::key::PopulationKey;
 ///
 /// This serial selection is shared by the JIT and portable executor paths so
 /// polling and conformance failures retain the same order.
-#[ix_trace_rs::implements("FR-1077-AC-1", "FR-1077-AC-3")]
+#[implements("FR-1077-AC-1", "FR-1077-AC-3")]
 pub fn select_named_population_members(
     members: &[ObjectReference],
     target: &filament_exact::EffectiveId,
@@ -1412,7 +1412,7 @@ impl Executor<'_, '_> {
         let selected = select_named_population_members(
             listed,
             data.target,
-            &self.types,
+            self.types,
             self.exec.bounds(),
             self.exec.builder(),
         )?;
