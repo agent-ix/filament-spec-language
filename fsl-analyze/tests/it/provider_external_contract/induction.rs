@@ -48,6 +48,9 @@ fn induction_fixture_from_source(declaration: &str) -> Fixture {
 struct ExactInductionCandidate {
     holding: bool,
     unrelated_coverage_stop: bool,
+    original_bytes: Vec<u8>,
+    identities: fsl_package::ReadIdentityRows,
+    equality: fsl_package::ReadEqualityRows,
 }
 
 #[cfg(feature = "test-support")]
@@ -148,6 +151,7 @@ impl ExternalProvider for ExactInductionCandidate {
                 let evidence =
                     fsl_package::checked_package_evidence(&Default::default(), &Default::default())
                         .expect("model-free package evidence");
+                assert_eq!(request.package().bytes(), self.original_bytes.as_slice());
                 let checked = fsl_package::admit_checked_package_with_catalog(
                     request.package().bytes(),
                     &evidence,
@@ -157,6 +161,17 @@ impl ExternalProvider for ExactInductionCandidate {
                     exec.builder(),
                 )
                 .expect("the authored package was independently admitted");
+                let missing = fsl_package::BarePackage::new(&checked);
+                let matching = fsl_package::BarePackage::new(&checked)
+                    .with_supply(
+                        fsl_package::BareSupply {
+                            identities: &self.identities,
+                            equality: Some(&self.equality),
+                        },
+                        exec.bounds(),
+                        exec.builder(),
+                    )
+                    .expect("the checker joins the original emitted identity and equality rows");
                 let proof_part = |part| fsl_replay::RefutedQuery {
                     query: candidate.bytes(part).to_vec(),
                     proof: Vec::new(),
@@ -167,8 +182,32 @@ impl ExternalProvider for ExactInductionCandidate {
                 };
                 let limits = fsl_replay::CertificateCheckLimits::default();
                 let occurrence = selection.target().claim();
+                assert!(matches!(
+                    fsl_replay::check_exact_authored_induction_candidate_proof(
+                        &missing, occurrence, &certificate, &limits, &mut exec,
+                    ),
+                    Ok(fsl_replay::SmtProofCheck::Unencodable { .. }),
+                ));
+                let replaced = fsl_package::ReadEqualityRows::of_rows(
+                    &checked, Vec::new(), Vec::new(), Vec::new(),
+                );
+                if let Ok(package) = fsl_package::BarePackage::new(&checked).with_supply(
+                    fsl_package::BareSupply {
+                        identities: &self.identities,
+                        equality: Some(&replaced),
+                    },
+                    exec.bounds(),
+                    exec.builder(),
+                ) {
+                    assert!(matches!(
+                        fsl_replay::check_exact_authored_induction_candidate_proof(
+                            &package, occurrence, &certificate, &limits, &mut exec,
+                        ),
+                        Ok(fsl_replay::SmtProofCheck::Unencodable { .. }),
+                    ));
+                }
                 match fsl_replay::check_exact_authored_induction_candidate_proof(
-                    &checked,
+                    &matching,
                     occurrence,
                     &certificate,
                     &limits,
@@ -189,7 +228,7 @@ impl ExternalProvider for ExactInductionCandidate {
                                 .expect("the corresponding native oracle held").to_vec();
                         }
                         let checked_proof = fsl_replay::check_exact_authored_induction_candidate_proof(
-                            &checked, occurrence, &certificate, &limits, &mut exec,
+                            &matching, occurrence, &certificate, &limits, &mut exec,
                         );
                         assert!(
                             matches!(checked_proof, Ok(fsl_replay::SmtProofCheck::Verified)),
@@ -209,7 +248,7 @@ impl ExternalProvider for ExactInductionCandidate {
                 }
                 certificate.step.query.push(b' ');
                 let mismatch = fsl_replay::check_exact_authored_induction_candidate_proof(
-                    &checked,
+                    &matching,
                     occurrence,
                     &certificate,
                     &limits,
@@ -286,20 +325,6 @@ fn exact_induction_fixture_controls(holding: bool, unrelated_coverage_stop: bool
     )
     .unwrap()
     .with_induction();
-    let mut engines = Engines::fsl().unwrap();
-    engines
-        .with(
-            Engine::external(
-                descriptor,
-                fsl_analyze::analyze::BackendTool::new("exact-induction-test", "1").unwrap(),
-                Box::new(ExactInductionCandidate {
-                    holding,
-                    unrelated_coverage_stop,
-                }),
-            )
-            .unwrap(),
-        )
-        .unwrap();
     for (domain, zero, offset, maximum) in [
         (
             "Rational[0, 1; 1, 2]",
@@ -339,6 +364,51 @@ fn exact_induction_fixture_controls(holding: bool, unrelated_coverage_stop: bool
              function O using v(x: {domain}): Integer pure {{ {rank} }}
              induction I of P {{ base B; step S; order O; }}"
         ));
+        let emission = fsl_package::emit(
+            &fixture.package,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        )
+        .expect("source owner emits the exact authored induction");
+        let original_bytes = emission.package().bytes().to_vec();
+        let evidence =
+            fsl_package::checked_package_evidence(&Default::default(), &Default::default())
+                .expect("original model-free evidence");
+        let original = fsl_package::admit_checked_package_with_catalog(
+            &original_bytes,
+            &evidence,
+            &Default::default(),
+            fsl_package::V2ReadLimits::fixture(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("admit the original source-owned package before producing its sidecars");
+        let identities =
+            fsl_package::identity_rows(&emission, &original, fixture_bounds(), fixture_storage())
+                .expect("the source owner writes the original identities");
+        let equality = fsl_package::equality_witness(
+            &emission,
+            &original,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the source owner writes the original equality witness");
+        let mut engines = Engines::fsl().unwrap();
+        engines
+            .with(
+                Engine::external(
+                    descriptor.clone(),
+                    fsl_analyze::analyze::BackendTool::new("exact-induction-test", "1").unwrap(),
+                    Box::new(ExactInductionCandidate {
+                        holding,
+                        unrelated_coverage_stop,
+                        original_bytes,
+                        identities,
+                        equality,
+                    }),
+                )
+                .unwrap(),
+            )
+            .unwrap();
         let extent = ExtentClassification::Bounded;
         let (outcome, _) = both_entries_with_items(
             &fixture,

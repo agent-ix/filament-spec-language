@@ -195,6 +195,11 @@ disagree with that oracle and withhold qualification. The independently
 reconstructed Base and Step bytes SHALL match the candidate's original
 queried bytes, and each Alethe refutation SHALL pass the checked FR-314
 rules before the exact route can settle a certified proof.
+The independent exact checker SHALL read the roles using the original
+authenticated identity and equality rows joined to the emitted package.
+It SHALL refuse absent or replaced rows needed by a role's projection.
+The ordinary persisted path remains gated until it can retain and recover
+those original rows with the authored obligation.
 
 Decimal qualification with the canonical representatives establishes
 parity for those inputs. Authored coefficients with extra zero padding can

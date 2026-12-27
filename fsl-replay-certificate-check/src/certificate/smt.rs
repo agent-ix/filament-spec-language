@@ -156,7 +156,7 @@ pub fn check_authored_induction_smt_proof(
 /// Rejects any mismatched selection, canonical query, or checked proof part.
 #[cfg(feature = "test-support")]
 pub fn check_exact_authored_induction_candidate_proof(
-    package: &CheckedPackageV2,
+    package: &fsl_package_read::BarePackage<'_>,
     occurrence: &OccurrenceKey,
     certificate: &AuthoredInductionSmtCertificate,
     limits: &CertificateCheckLimits,

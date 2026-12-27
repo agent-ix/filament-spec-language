@@ -126,17 +126,21 @@ pub(super) struct ExactSelection {
 #[cfg(feature = "test-support")]
 impl ExactSelection {
     pub(super) fn of(
-        package: &CheckedPackageV2,
+        bare: &BarePackage<'_>,
         occurrence: &OccurrenceKey,
         meter: &mut Meter<'_>,
     ) -> Result<Self> {
         use filament_exact::ValueType;
         use AuthoredQueryFailure::Unencodable as Refusal;
 
-        with_roles(package, occurrence, meter, |nodes, roles, meter| {
-            let bare = BarePackage::new(package);
+        if bare.identities().is_none() || bare.supply().and_then(|supply| supply.equality).is_none()
+        {
+            eprintln!("exact authored-induction checker requires joined original identity and equality evidence");
+            return Err(Refusal);
+        }
+        with_roles(bare.package(), occurrence, meter, |nodes, roles, meter| {
             let mut read = Vec::with_capacity(4);
-            for role in roles {
+            for (role, role_name) in roles.into_iter().zip(["property", "base", "step", "rank"]) {
                 meter.visit()?;
                 let (name, occurrence) = exact_role_source(&nodes, role)?;
                 let name_bytes = name.iter().fold(0u64, |total, part| {
@@ -152,7 +156,22 @@ impl ExactSelection {
                     .project_value_function(&function, meter.route.bounds(), meter.route.storage())
                     .map_err(|failure| match failure.into_stop() {
                         Ok(stop) => AuthoredQueryFailure::Stopped(stop),
-                        Err(_) => Refusal,
+                        Err(error) => {
+                            use fsl_package_read::BareSelectionFailure as ReadFailure;
+                            let kind = match error {
+                                ReadFailure::Identity(_) => "identity witness",
+                                ReadFailure::Equality(_) => "equality witness",
+                                ReadFailure::FunctionParameterType { .. } => {
+                                    "checked parameter type"
+                                }
+                                ReadFailure::FunctionResultType { .. } => "checked result type",
+                                _ => "checked body",
+                            };
+                            eprintln!(
+                                "exact authored-induction checker refused {role_name} {kind}"
+                            );
+                            Refusal
+                        }
                     })?
                     .ok_or(Refusal)?;
                 let expected = bare

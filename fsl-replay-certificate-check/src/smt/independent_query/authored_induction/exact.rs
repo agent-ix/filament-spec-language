@@ -9,7 +9,6 @@ use crate::certificate::smt::independent_query::script::{
     Comparison, Script, Sort, Term, MAX_SCRIPT_BYTES,
 };
 use filament_checked::node::{Arithmetic, CheckedLiteral, Connective, NodeKind, OrderedKind};
-use filament_contract_model::CheckedPackageV2;
 use filament_exact::{length_amount, ArithmeticOperator, Integer, OrderingOperator, Value};
 use filament_semantic_value::{declaration::EqualityOperator, provenance::OccurrenceKey};
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
@@ -67,7 +66,7 @@ impl Expression {
 }
 
 pub(crate) fn encode(
-    package: &CheckedPackageV2,
+    package: &fsl_package_read::BarePackage<'_>,
     occurrence: &OccurrenceKey,
     route: &dyn Route,
 ) -> Result<AuthoredQueries> {
@@ -76,19 +75,31 @@ pub(crate) fn encode(
         remaining: super::MAX_EXPRESSION_WORK,
         held: route.storage().reserve(0)?,
     };
-    let selected = ExactSelection::of(package, occurrence, &mut meter)?;
+    let selected = stage(
+        ExactSelection::of(package, occurrence, &mut meter),
+        "authenticated retained role projection",
+    )?;
     let domain = Domain::parameter(&selected.domain)?;
     let [property, base, step, rank] = &selected.roles;
     let mut grid = Grid::new(domain);
-    grid.include_domain(domain, &mut meter)?;
+    stage(
+        grid.include_domain(domain, &mut meter),
+        "finite parameter grid",
+    )?;
     for role in &selected.roles {
-        read_grid(&mut grid, role, &mut meter)?;
+        stage(read_grid(&mut grid, role, &mut meter), "finite role grid")?;
     }
 
     let x = Term::constant("p0");
     let y = Term::constant("p1");
-    let edge = project(&grid, step, &[&x, &y], &mut meter)?.require(Kind::Boolean)?;
-    let difference = super::predecessor_offset(&edge.value, &x, &y, route)?;
+    let edge = stage(
+        project(&grid, step, &[&x, &y], &mut meter).and_then(|term| term.require(Kind::Boolean)),
+        "checked step role",
+    )?;
+    let difference = stage(
+        super::predecessor_offset(&edge.value, &x, &y, route),
+        "step affine predecessor",
+    )?;
     let previous = meter.copy(&x)?.minus(Term::Int(difference));
 
     let original_base = project(&grid, base, &[&x], &mut meter)?.require(Kind::Boolean)?;
@@ -164,6 +175,13 @@ pub(crate) fn encode(
         Term::any([preservation, descent]),
     ]);
     print([base_predicate, step_predicate], meter)
+}
+
+fn stage<T>(result: Result<T>, stage: &'static str) -> Result<T> {
+    if matches!(&result, Err(Failure::Unencodable | Failure::Selection)) {
+        eprintln!("exact authored-induction checker refused {stage}");
+    }
+    result
 }
 
 fn print(predicates: [Term; 2], mut meter: Meter<'_>) -> Result<AuthoredQueries> {
