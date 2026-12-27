@@ -101,7 +101,10 @@ pub struct ExactModelPrefix {
 #[derive(Debug)]
 pub enum ExactModelFailure {
     /// An active symbol, live flag or native row disagreed with the query.
-    Model { position: u64 },
+    Model {
+        /// The first mismatching solver copy.
+        position: u64,
+    },
     /// The ordinary model's preparation or expansion ended.
     Expansion(ExpansionFailure),
     /// Native storage, work or interruption stopped recovery.
@@ -109,11 +112,26 @@ pub enum ExactModelFailure {
     /// Native observation preparation stopped or refused.
     Letters(LettersPreparationError),
     /// A checked atom refused, stopped or was unobservable.
-    Atom { position: u64, cause: AtomStop },
+    Atom {
+        /// Position of the original checked read.
+        position: u64,
+        /// Typed native failure or stop from that read.
+        cause: AtomStop,
+    },
     /// A native contract refused, preserving its source outcome.
     Contract {
+        /// Position of the contract observation.
         position: u64,
+        /// The native non-undefined outcome.
         cause: std::sync::Arc<ClauseOutcome>,
+    },
+    /// An earlier rejection needs a native terminal, but the endpoint's
+    /// successor set is undecided.
+    TerminalContract {
+        /// The endpoint whose expansion did not establish terminality.
+        position: u64,
+        /// The original undecided contract finding.
+        finding: Box<ModelFinding>,
     },
     /// Native state identity could not be constructed.
     StateKey(StateKeyError),
@@ -177,10 +195,12 @@ impl ExactModelQuery<'_> {
             .system
             .clause_letters_with_context(self.node, ctx)
             .map_err(ExactModelFailure::Letters)?;
-        let mut violated = matches!(self.shape, BoundedKind::Eventually);
+        let mut formula_rejected = false;
+        let mut eventual_hit = false;
         for position in 0..=last {
             ctx.bounds().poll()?;
-            if position <= self.cover {
+            let mut rejected_here = false;
+            if !formula_rejected && position <= self.cover {
                 let read_failure = |cause| ExactModelFailure::Atom { position, cause };
                 let observed = self.system.atom_state(&state);
                 letters
@@ -206,20 +226,24 @@ impl ExactModelQuery<'_> {
                         )));
                     }
                     AtomReading::False if matches!(self.shape, BoundedKind::Always) => {
-                        violated = true
+                        rejected_here = true;
                     }
                     AtomReading::True if matches!(self.shape, BoundedKind::Eventually) => {
-                        violated = false
+                        eventual_hit = true;
                     }
                     AtomReading::False | AtomReading::True => {}
                 }
+            }
+            if formula_rejected && position == self.cover {
+                return Ok(Some(self.prefix(initial_state, steps, None, held)));
             }
             ctx.begin_dispatch()?;
             let expanded = self
                 .system
                 .successors(&state, ctx)
                 .map_err(ExactModelFailure::Expansion)?;
-            if let Some(finding) = first_contract_failure(&expanded.findings) {
+            let finding = first_contract_failure(&expanded.findings);
+            if let Some(finding) = finding.filter(|_| !formula_rejected) {
                 if let Some(contract) = finding.undefined_contract() {
                     let state = self.native_key(&state, ctx)?;
                     let undefined = ExactModelUndefined::Contract {
@@ -238,17 +262,36 @@ impl ExactModelQuery<'_> {
                     return Err(ExactModelFailure::Contract { position, cause });
                 }
             }
+            formula_rejected |= rejected_here
+                || (position == self.cover
+                    && self.shape == BoundedKind::Eventually
+                    && !eventual_hit);
+            if formula_rejected && position == self.cover {
+                return Ok(Some(self.prefix(initial_state, steps, None, held)));
+            }
             if position == last {
                 let terminal = expanded.successors.is_empty();
+                if terminal && last < self.cover {
+                    if let Some(finding) = finding {
+                        return Err(ExactModelFailure::TerminalContract {
+                            position,
+                            finding: Box::new(finding.clone()),
+                        });
+                    }
+                }
                 if last < self.depth && !terminal {
                     return Err(ExactModelFailure::Model {
                         position: position + 1,
                     });
                 }
-                if !violated || (last < self.cover && !terminal) {
+                // The first end letter is false. It can refute `always`
+                // within its cover, and it closes an unmet `eventually`.
+                if terminal && last < self.depth && last < self.cover {
+                    formula_rejected |= self.shape == BoundedKind::Always || !eventual_hit;
+                }
+                if !formula_rejected || (last < self.cover && !terminal) {
                     return Ok(None);
                 }
-                steps.truncate(usize::try_from(self.cover).unwrap_or(usize::MAX));
                 return Ok(Some(self.prefix(initial_state, steps, None, held)));
             }
             let next = position + 1;

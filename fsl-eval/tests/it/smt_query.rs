@@ -578,7 +578,9 @@ fn counter(profile: &str, formulas: &[&str]) -> SmtQuery {
 #[test]
 fn exact_model_preserves_decimal_payloads_through_a_native_step() {
     use filament_exact::{Integer, Rational};
-    use fsl_eval::smt::{encode_exact_model_candidate, ExactModelFailure, ExactModelValue};
+    use fsl_eval::smt::{
+        encode_exact_model_candidate, ExactModelFailure, ExactModelUndefined, ExactModelValue,
+    };
     use fsl_semantics::model::observation::document_reference;
 
     let mut rate = field(
@@ -601,6 +603,9 @@ fn exact_model_preserves_decimal_payloads_through_a_native_step() {
         &[
             "always[0,1] holds(c.rate = c.rate and c.value = 0)",
             "always[0,2] holds(c.rate = c.rate and c.value = 0)",
+            "always[0,1] holds(if c.value = 0 then false else (let q: Rational[-2, 2; 1, 2] = 1 / (c.value - 1) in q = rational(1, 1)))",
+            "always[0,1] holds(if c.value = 0 then true else (let q: Rational[-2, 2; 1, 2] = 1 / (c.value - 1) in q = rational(1, 1)))",
+            "always[0,4] holds(c.rate = c.rate and c.value <= 3)",
         ],
         &[(
             "c",
@@ -617,7 +622,7 @@ fn exact_model_preserves_decimal_payloads_through_a_native_step() {
     world.world.snapshots.insert(second_ref.clone(), second);
     let mut subject = world.subject(&["c"]);
     subject.simulation.initial.push(second_ref);
-    let encode = |clause, limits| {
+    let encode = |clause: usize, limits: &SmtEncodingLimits| {
         encode_exact_model_candidate(
             &subject,
             &world.clauses[clause],
@@ -633,7 +638,7 @@ fn exact_model_preserves_decimal_payloads_through_a_native_step() {
     assert!(script.contains("(declare-const s0.c.rate Real)\n"));
     assert!(script.contains("(= s0.c.rate.repr 0)") && script.contains("(= s0.c.rate.repr 1)"));
     assert!(script.contains("(= s1.c.rate.repr s0.c.rate.repr)"));
-    let bytes = length_of_query(query.bytes());
+    let bytes = u64::try_from(query.bytes().len()).expect("fixture SMT-LIB length fits u64");
     let exact_fit = SmtEncodingLimits {
         max_constants: 8,
         max_script_bytes: bytes,
@@ -694,15 +699,56 @@ fn exact_model_preserves_decimal_payloads_through_a_native_step() {
         .recover(|name| model.get(name), &mut crate::ctx())
         .expect("short native trace")
         .is_none());
+    for (clause, undefined) in [(2, false), (3, true)] {
+        let exact =
+            encode(clause, &SmtEncodingLimits::default()).expect("precedence fixture encodes");
+        assert!(std::str::from_utf8(exact.bytes())
+            .unwrap()
+            .contains("(to_real (- s1.c.value 1))"));
+        let recovered = exact
+            .recover(|name| model.get(name), &mut crate::ctx())
+            .expect("precedence model matches real native states")
+            .expect("rejection or undefinedness");
+        assert_eq!(recovered.steps.len(), 1);
+        assert_eq!(
+            matches!(
+                recovered.undefined,
+                Some(ExactModelUndefined::Atom { position: 1, .. })
+            ),
+            undefined,
+        );
+    }
     model.insert("s1.c.rate.repr", integer(1_i64));
     assert!(matches!(
         query.recover(|name| model.get(name), &mut crate::ctx()),
         Err(ExactModelFailure::Model { position: 1 })
     ));
-}
 
-fn length_of_query(bytes: &[u8]) -> u64 {
-    u64::try_from(bytes.len()).expect("fixture SMT-LIB length fits u64")
+    let terminal = encode_exact_model_candidate(
+        &subject,
+        &world.clauses[4],
+        4,
+        &SmtEncodingLimits::default(),
+        &mut crate::ctx(),
+    )
+    .expect("terminal false-extension fixture encodes");
+    let mut model: BTreeMap<_, _> = (0_i64..=3)
+        .flat_map(|position| {
+            [
+                (format!("h{position}"), ExactModelValue::Bool(false)),
+                (format!("s{position}.c.value"), integer(position)),
+                (format!("s{position}.c.rate"), ExactModelValue::Real(real())),
+                (format!("s{position}.c.rate.repr"), integer(0_i64)),
+            ]
+        })
+        .collect();
+    model.insert("h4".to_owned(), ExactModelValue::Bool(true));
+    let recovered = terminal
+        .recover(|name| model.get(name), &mut crate::ctx())
+        .expect("the end flag agrees with native terminality")
+        .expect("the false end letter refutes always");
+    assert_eq!(recovered.steps.len(), 3);
+    assert!(recovered.undefined.is_none());
 }
 
 /// Over `Counter` with the universe `[c]`, an initial state holding no
