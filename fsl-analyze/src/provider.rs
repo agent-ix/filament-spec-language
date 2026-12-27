@@ -4595,7 +4595,7 @@ mod late_alternate_accounting_tests {
         };
         assert!(matches!(
             *original,
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Stopped { stop }))
+            EngineReport::Refused(Refusal::Incomplete(fsl_replay::IncompleteCause::Stopped { stop }))
                 if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         ));
         let accounting = accounting.unwrap();
