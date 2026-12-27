@@ -696,23 +696,6 @@ impl PopulationBinding {
         self.population_id.clone()
     }
 
-    /// Borrow the same admitted population ID without cloning a handle.
-    pub fn population_id_ref(&self) -> &PopulationId {
-        &self.population_id
-    }
-
-    /// Whether the declaration covers this type, including when no live
-    /// member of the type is present in the observation.
-    pub fn covers_declared_type(&self, object: &DeclarationKey) -> Result<bool, ModelRefusal> {
-        for declared in &self.declared_member_types {
-            if self.index.conforms(object, declared, self.ancestor_steps,
-                fsl_foundation::Setting::AdmissionAncestorSteps)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     /// Every declared object type of the admitted effective view,
     /// `DeclarationKey` to its FR-150-derived [`EffectiveId`]; see the field's
     /// own doc comment.
@@ -2261,10 +2244,22 @@ pub fn all_instances(
         });
     }
 
-    let covered = match binding.covers_declared_type(t) {
-        Ok(covered) => covered,
-        Err(refusal) => return AllInstancesOutcome::Refused(refusal),
-    };
+    let mut covered = false;
+    for declared_member_type in &binding.declared_member_types {
+        match binding.index.conforms(
+            t,
+            declared_member_type,
+            binding.ancestor_steps,
+            fsl_foundation::Setting::AdmissionAncestorSteps,
+        ) {
+            Ok(true) => {
+                covered = true;
+                break;
+            }
+            Ok(false) => {}
+            Err(refusal) => return AllInstancesOutcome::Refused(refusal),
+        }
+    }
     if !covered {
         return AllInstancesOutcome::IncompleteSubtypeClosure(SubtypeClosureIncomplete {
             queried_type: t.clone(),

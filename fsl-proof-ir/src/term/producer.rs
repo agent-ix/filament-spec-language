@@ -192,6 +192,15 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
     builder.define_block(entry, Box::new([]), body.into_boxed_slice(), exit)?;
     bounds.poll()?;
     let prepared = builder.seal(entry)?;
+    let scoped = prepared.program().bounds();
+    if scoped.steps().is_some()
+        || !scoped.widths().iter().copied().eq(prepared
+            .program()
+            .declared_widths()
+            .take(scoped.widths().len()))
+    {
+        return Err(invalid().into());
+    }
     for position in 0..prepared.program().bounds().sizes().len() {
         bounds.poll()?;
         let position = u32::try_from(position)

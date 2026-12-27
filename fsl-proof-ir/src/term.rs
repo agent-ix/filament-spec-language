@@ -18,7 +18,7 @@ use crate::inventory::ProofTool;
 use crate::law::Law;
 use crate::product::{Lane, Product, ProductDraft, ProductSubject};
 use crate::rule::RuleKind;
-use crate::shape::{Field, FieldInput, Shape, Size};
+use crate::shape::{Field, FieldInput, ScalarLaw, Shape, Size};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Arena(u64);
@@ -872,7 +872,8 @@ impl<'a> Program<'a> {
     pub const fn entry(&self) -> BlockId {
         self.entry
     }
-    /// The original semantic bounds.
+    /// The member's requested scope. The checked cardinalities used by
+    /// physical planning are available through [Self::bound].
     pub const fn bounds(&self) -> &Bounds {
         self.bounds
     }
@@ -901,6 +902,23 @@ impl<'a> Program<'a> {
     /// Every interned shape in arena order.
     pub fn shapes(&self) -> &[Shape<'a>] {
         &self.shapes
+    }
+
+    /// Whether physical planning needs the concrete original observation.
+    pub fn requires_observation(&self) -> bool {
+        self.shapes
+            .iter()
+            .any(|shape| matches!(shape, Shape::Ref(_) | Shape::Population { .. }))
+    }
+
+    pub(crate) fn declared_widths(&self) -> impl Iterator<Item = u32> + '_ {
+        self.shapes.iter().filter_map(|shape| match shape {
+            Shape::Scalar(ScalarLaw::Ieee(float)) => Some(match float.width() {
+                filament_exact::IeeeWidth::Binary32 => 32,
+                filament_exact::IeeeWidth::Binary64 => 64,
+            }),
+            _ => None,
+        })
     }
     /// Every typed site in arena order.
     pub fn sites(&self) -> &[Site<'a>] {
@@ -1041,6 +1059,9 @@ impl<'a> Program<'a> {
             (false, _, None) => {}
             _ => return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original)),
         }
+        if self.requires_observation() && plan.observation().is_none() {
+            return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
+        }
         if plan
             .layout()
             .iter()
@@ -1138,6 +1159,8 @@ pub trait PhysicalPlan {
     type Agreement;
     /// The concrete planner's immutable admitted invocation loan.
     type Invocation;
+    /// The concrete planner's original prepared observation loan.
+    type Observation;
     /// Which original program the backend admitted.
     fn program(&self) -> ProgramId;
     /// The selected tool.
@@ -1145,6 +1168,9 @@ pub trait PhysicalPlan {
     /// The checked semantic operation and concrete resolver-owned execution
     /// loan. Lean's model plan has no Rust invocation loan.
     fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)>;
+    /// The observation authenticated by this concrete planner when the
+    /// logical program requires one.
+    fn observation(&self) -> Option<&Self::Observation>;
     /// The plan's encoding selections, in law order.
     fn encodings(&self) -> &[Encoding<'_, Self::Agreement>];
     /// Physical representations of original semantic sites.

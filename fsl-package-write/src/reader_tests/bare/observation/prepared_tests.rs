@@ -178,11 +178,13 @@ fn proof_observation_retains_exact_admission_and_population_binding() {
         ).unwrap();
         assert!(bare.proof_observation(&foreign_preparation, original).is_none());
         let key = PopulationKey::decode(POPULATION.to_owned());
-        let binding = original.environment().population_binding(&key).expect("original population");
+        let environment = original.environment();
+        let node = environment.population_node(&key).unwrap();
+        let binding = environment.population_provenance(node).expect("original population");
         assert!(std::ptr::eq(borrowed.population(&key).unwrap(), binding));
         let object = &original.environment().population_members(&key).unwrap()[0];
-        let domain = borrowed.reference(&key, object.object_type()).unwrap().expect("typed original reference domain");
-        assert!(std::ptr::eq(domain.population(), binding.population_id_ref()));
+        let domain = borrowed.reference(&key, object.object_type(), &bounds, &storage).unwrap().expect("typed original reference domain");
+        assert!(std::ptr::eq(domain.population(), binding.population_id()));
     });
 }
 

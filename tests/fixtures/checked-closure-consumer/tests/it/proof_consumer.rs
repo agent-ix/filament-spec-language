@@ -124,7 +124,6 @@ impl<'a> Declarations<'a> for OriginalTypes<'a> {
     fn reference(
         &self,
         _: fsl_proof_ir::shape::DomainSite<'_, 'a>,
-        _: &'a ValueType,
     ) -> Result<Option<ReferenceDomain<'a>>, fsl_proof_ir::term::ProofRefusal<'a>> {
         Ok(None)
     }
@@ -132,7 +131,6 @@ impl<'a> Declarations<'a> for OriginalTypes<'a> {
     fn population(
         &self,
         _: fsl_proof_ir::shape::DomainSite<'_, 'a>,
-        _: &'a ValueType,
     ) -> Result<Option<(&'a ValueType, &'a PopulationId)>, fsl_proof_ir::term::ProofRefusal<'a>>
     {
         Ok(None)
@@ -152,6 +150,7 @@ struct BackendPlan<'a> {
 impl<'a> PhysicalPlan for BackendPlan<'a> {
     type Agreement = ();
     type Invocation = FixtureResolution<'a>;
+    type Observation = ();
     fn program(&self) -> ProgramId {
         self.program.id()
     }
@@ -161,6 +160,10 @@ impl<'a> PhysicalPlan for BackendPlan<'a> {
     fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)> {
         self.resolved.map(|resolved| (resolved.operation, resolved))
     }
+    fn observation(&self) -> Option<&Self::Observation> {
+        None
+    }
+
     fn encodings(&self) -> &[Encoding<'_, Self::Agreement>] {
         &[]
     }

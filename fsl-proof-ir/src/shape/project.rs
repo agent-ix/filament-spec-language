@@ -73,6 +73,7 @@ struct DomainPosition<'a> {
 #[derive(Clone, Copy)]
 pub struct DomainSite<'path, 'a> {
     read: ReadSite<'a>,
+    domain: &'a ValueType,
     positions: &'path [DomainPosition<'a>],
     position: Option<usize>,
 }
@@ -81,6 +82,11 @@ impl<'path, 'a> DomainSite<'path, 'a> {
     /// The exact checked occurrence, phase, lane and access path.
     pub const fn read(self) -> ReadSite<'a> {
         self.read
+    }
+
+    /// The original Exact domain at this precise nested position.
+    pub const fn domain(self) -> &'a ValueType {
+        self.domain
     }
 
     /// The nested path from this position back to the checked read.
@@ -99,16 +105,11 @@ pub trait Declarations<'a> {
     /// The original declaration of a named type, if it is available.
     fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>>;
     /// The original population of this positional reference type.
-    fn reference(
-        &self,
-        site: DomainSite<'_, 'a>,
-        ty: &'a ValueType,
-    ) -> Result<'a, Option<ReferenceDomain<'a>>>;
+    fn reference(&self, site: DomainSite<'_, 'a>) -> Result<'a, Option<ReferenceDomain<'a>>>;
     /// The object type and identity owned by this positional population.
     fn population(
         &self,
         site: DomainSite<'_, 'a>,
-        ty: &'a ValueType,
     ) -> Result<'a, Option<(&'a ValueType, &'a PopulationId)>>;
 }
 
@@ -229,9 +230,10 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         self.enqueue(ty, Some(position))
     }
 
-    fn site(&self) -> DomainSite<'_, 'a> {
+    fn site(&self, domain: &'a ValueType) -> DomainSite<'_, 'a> {
         DomainSite {
             read: self.read,
+            domain,
             positions: &self.positions,
             position: self.position,
         }
@@ -291,12 +293,12 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     retain::<super::Arm>(&mut self.retained, members.len())?;
                     let mut arms = Vec::new();
                     for (position, arm) in members.iter().enumerate() {
-                        let position = u32::try_from(position)
+                        let ordinal = u32::try_from(position)
                             .map_err(|_| Diagnostic::new(DiagnosticCode::Capacity))?;
                         let position =
-                            self.position(DomainStep::Alternative(position), self.position)?;
+                            self.position(DomainStep::Alternative(ordinal), self.position)?;
                         let fields = self.fields(arm.fields, Some(position))?;
-                        let arm = self.builder.arm(position, fields)?;
+                        let arm = self.builder.arm(ordinal, fields)?;
                         push(&mut arms, arm, &mut self.scratch, self.storage)?;
                     }
                     Shape::Sum {
@@ -329,7 +331,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             ShapeInput::Ref(target) => {
                 let domain = self
                     .declarations
-                    .reference(self.site(), ty)?
+                    .reference(self.site(ty))?
                     .filter(|domain| domain.target() == target)
                     .ok_or_else(missing)?;
                 Shape::Ref(domain)
@@ -337,7 +339,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             ShapeInput::Population(cap) => {
                 let (object, key) = self
                     .declarations
-                    .population(self.site(), ty)?
+                    .population(self.site(ty))?
                     .ok_or_else(missing)?;
                 Shape::Population {
                     object: self.child(object, DomainStep::PopulationObject)?,

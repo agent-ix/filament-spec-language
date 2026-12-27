@@ -36,6 +36,7 @@ use fsl_proof_ir::term::{
     MemberSource, Occurrence, PreparedMember, ProofRefusal, ReadSite,
 };
 use fsl_semantics::model::key::PopulationKey;
+use fsl_semantics::model::object_environment::PopulationProvenance;
 
 /// A loan from the original snapshot admission for a prepared proof member.
 #[derive(Clone, Copy, Debug)]
@@ -77,11 +78,9 @@ impl<'a> ProofObservation<'a> {
     }
 
     /// Borrow the original binding of a checked population projection.
-    pub fn population(
-        self,
-        key: &PopulationKey,
-    ) -> Option<&'a fsl_semantics::model::population::PopulationBinding> {
-        self.observation.environment().population_binding(key)
+    pub fn population(self, key: &PopulationKey) -> Option<&'a PopulationProvenance> {
+        let environment = self.observation.environment();
+        environment.population_provenance(environment.population_node(key)?)
     }
 
     /// Borrow a typed reference domain independently of current liveness.
@@ -90,16 +89,28 @@ impl<'a> ProofObservation<'a> {
         self,
         key: &PopulationKey,
         target: &'a EffectiveId,
-    ) -> Result<Option<ReferenceDomain<'a>>, fsl_semantics::model::normalize::ModelRefusal> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<ReferenceDomain<'a>>, Stop> {
         let Some(binding) = self.population(key) else {
             return Ok(None);
         };
-        let Some(object) = binding.type_key_of(target) else {
-            return Ok(None);
-        };
-        Ok(binding
-            .covers_declared_type(object)?
-            .then(|| ReferenceDomain::project(target, binding.population_id_ref())))
+        for (member, _) in binding.member_types() {
+            bounds.poll()?;
+            if target == member
+                || self
+                    .prepared
+                    .model()
+                    .types
+                    .conforms(target, member, bounds, storage)?
+            {
+                return Ok(Some(ReferenceDomain::project(
+                    target,
+                    binding.population_id(),
+                )));
+            }
+        }
+        Ok(None)
     }
 
     fn scoped_population(
@@ -109,8 +120,8 @@ impl<'a> ProofObservation<'a> {
         identities: &SelectedExactIdentities,
         target: Option<&EffectiveId>,
         bounds: &Bounds,
-    ) -> Result<Option<&'a fsl_semantics::model::population::PopulationBinding>, ProofRefusal<'a>>
-    {
+        storage: &StorageBudget,
+    ) -> Result<Option<&'a PopulationProvenance>, ProofRefusal<'a>> {
         let read = site.read().occurrence();
         let invalid = || Diagnostic::at(DiagnosticCode::ForeignOwner, read);
         if !std::ptr::eq(read.package(), self.package) {
@@ -121,20 +132,26 @@ impl<'a> ProofObservation<'a> {
         };
         let model = self.prepared.model();
         let mut selected = None;
-        for binding in self.observation.environment().population_bindings() {
+        for binding in self
+            .observation
+            .environment()
+            .retained_population_provenance()
+        {
             bounds.poll()?;
-            let Some(domain) = model.population_domain_for_declaration(binding.population_key())
+            let Some(domain) = model.population_domain_for_declaration(binding.declaration())
             else {
                 continue;
             };
             if let Some(target) = target {
-                let Some(original) = binding.type_key_of(target) else {
-                    continue;
-                };
-                if !binding
-                    .covers_declared_type(original)
-                    .map_err(|_| invalid())?
-                {
+                let mut covered = false;
+                for (member, _) in binding.member_types() {
+                    bounds.poll()?;
+                    if target == member || model.types.conforms(target, member, bounds, storage)? {
+                        covered = true;
+                        break;
+                    }
+                }
+                if !covered {
                     continue;
                 }
             }
@@ -216,6 +233,7 @@ struct ObservedDeclarations<'a, 'd, D> {
     requirement: &'a RequirementItemRow,
     declarations: &'d D,
     bounds: &'a Bounds,
+    storage: &'a StorageBudget,
 }
 
 impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, '_, D> {
@@ -230,9 +248,8 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, '_, 
     fn reference(
         &self,
         site: DomainSite<'_, 'a>,
-        ty: &'a ValueType,
     ) -> Result<Option<ReferenceDomain<'a>>, ProofRefusal<'a>> {
-        let ValueType::Reference(target) = ty else {
+        let ValueType::Reference(target) = site.domain() else {
             return Ok(None);
         };
         self.original
@@ -242,18 +259,21 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, '_, 
                 self.exact_identities(),
                 Some(target),
                 self.bounds,
+                self.storage,
             )
             .map(|binding| {
-                binding.map(|binding| ReferenceDomain::project(target, binding.population_id_ref()))
+                binding.map(|binding| ReferenceDomain::project(target, binding.population_id()))
             })
     }
 
     fn population(
         &self,
         site: DomainSite<'_, 'a>,
-        ty: &'a ValueType,
     ) -> Result<Option<(&'a ValueType, &'a filament_exact::PopulationId)>, ProofRefusal<'a>> {
-        let Some((object, id)) = self.declarations.population(site, ty)? else {
+        let Some((object, id)) = self.declarations.population(site)? else {
+            return Ok(None);
+        };
+        let ValueType::Reference(target) = object else {
             return Ok(None);
         };
         self.original
@@ -261,13 +281,21 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, '_, 
                 site,
                 self.requirement,
                 self.exact_identities(),
-                None,
+                Some(target),
                 self.bounds,
+                self.storage,
             )
             .map(|binding| {
                 binding
-                    .filter(|binding| binding.population_id_ref() == id)
-                    .map(|binding| (object, binding.population_id_ref()))
+                    .filter(|binding| binding.population_id() == id)
+                    .filter(|binding| {
+                        self.original
+                            .prepared
+                            .model()
+                            .population_domain_for_declaration(binding.declaration())
+                            .is_some_and(|domain| domain.object() == *target)
+                    })
+                    .map(|binding| (object, binding.population_id()))
             })
     }
 }
@@ -405,6 +433,7 @@ impl<'package> BarePackage<'package> {
                 requirement,
                 declarations,
                 bounds,
+                storage,
             },
             bounds,
             storage,

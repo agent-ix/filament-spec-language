@@ -91,6 +91,7 @@ struct TestPlan(ProgramId);
 impl PhysicalPlan for TestPlan {
     type Agreement = ();
     type Invocation = ();
+    type Observation = ();
 
     fn program(&self) -> ProgramId {
         self.0
@@ -101,6 +102,10 @@ impl PhysicalPlan for TestPlan {
     }
 
     fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)> {
+        None
+    }
+
+    fn observation(&self) -> Option<&Self::Observation> {
         None
     }
 

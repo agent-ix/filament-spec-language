@@ -80,7 +80,6 @@ impl<'a> Declarations<'a> for CheckedTypes {
     fn reference(
         &self,
         _: fsl_proof_ir::shape::DomainSite<'_, 'a>,
-        _ty: &'a ValueType,
     ) -> Result<Option<ReferenceDomain<'a>>, fsl_proof_ir::term::ProofRefusal<'a>> {
         Ok(None)
     }
@@ -88,7 +87,6 @@ impl<'a> Declarations<'a> for CheckedTypes {
     fn population(
         &self,
         _: fsl_proof_ir::shape::DomainSite<'_, 'a>,
-        _ty: &'a ValueType,
     ) -> Result<Option<(&'a ValueType, &'a PopulationId)>, fsl_proof_ir::term::ProofRefusal<'a>>
     {
         Ok(None)
@@ -103,6 +101,7 @@ struct Plan<'a> {
 impl PhysicalPlan for Plan<'_> {
     type Agreement = ();
     type Invocation = ();
+    type Observation = ();
     fn program(&self) -> ProgramId {
         self.program.id()
     }
@@ -112,6 +111,10 @@ impl PhysicalPlan for Plan<'_> {
     fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)> {
         None
     }
+    fn observation(&self) -> Option<&Self::Observation> {
+        None
+    }
+
     fn encodings(&self) -> &[Encoding<'_, Self::Agreement>] {
         &[]
     }
@@ -231,6 +234,11 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
     member.reads.swap(0, 1);
     assert!(prepare_member(&member, source, &types, &bounds, &storage).is_err());
     member.reads.pop();
+    assert!(prepare_member(&member, source, &types, &bounds, &storage).is_err());
+    member.reads = vec![entry, read];
+    member.bounds = Bounds::admit(Box::new([]), Box::new([]), 0, Some(1)).unwrap();
+    assert!(prepare_member(&member, source, &types, &bounds, &storage).is_err());
+    member.bounds = Bounds::admit(Box::new([8]), Box::new([]), 0, None).unwrap();
     assert!(prepare_member(&member, source, &types, &bounds, &storage).is_err());
 }
 
