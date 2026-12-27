@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 
 use filament_checked::model::capability::Capability;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Integer, Value as ExactValue};
 use fsl_analyze::analyze::{
     analyze, AnalyzeLimits, AnalyzeRequest, BackendTool, ClaimItem, Counterexample, DeadlineSupply,
     Engine, Engines, ItemForm, ItemOptions, NegotiatedItem, SourceProvision, SubjectBinding,
@@ -551,6 +551,22 @@ fn independent_decimal_witnesses(
             let mut ctx = root.exec();
             let native = ModelSystem::new(subject().simulation, &mut ctx)
                 .expect("the original Decimal model admits natively");
+            let states = native
+                .initial_states(&ctx)
+                .expect("native Decimal initial states");
+            assert_eq!(states.len(), 2);
+            for (state, (coefficient, scale)) in states.iter().zip([(15_i64, 1), (150, 2)]) {
+                let rate = &state.state().populations[&crate::counter::key("counters")]["c"].fields
+                    [&crate::counter::key("Counter/rate")];
+                let ExactValue::Decimal(rate) = &**rate else {
+                    panic!("the native Counter rate must be Decimal");
+                };
+                assert_eq!(
+                    rate.representation().coefficient(),
+                    &Integer::from(coefficient)
+                );
+                assert_eq!(rate.representation().scale(), scale);
+            }
             let letters = native
                 .clause_letters_with_context(node, &mut ctx)
                 .expect("the original checked atoms");

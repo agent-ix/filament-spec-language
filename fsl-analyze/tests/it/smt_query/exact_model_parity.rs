@@ -9,10 +9,10 @@ use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest
 use fsl_analyze::provider::{ExactTemporalModelFailure, ExactTemporalModelInvocation};
 use fsl_eval::model_subject::AtomStop;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem};
-use fsl_eval::smt::{encode_exact_model_candidate, ExactModelFailure};
+use fsl_eval::smt::{encode_exact_model_candidate, ExactModelFailure, ExactModelFamily};
 use fsl_replay::{
-    ClauseRootRefusal, CounterexampleKind, ItemRefusal, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceObservation, ModelTraceSubject, ModelTraceValue,
+    CounterexampleKind, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
+    ModelTraceSubject, ModelTraceValue,
 };
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
@@ -44,7 +44,7 @@ const CASES: [(&str, &str); 6] = [
     ("rational-repeated-denominator", RATIONAL_THRESHOLD),
 ];
 
-#[trace("FR-315-AC-68", "FSpec-FR-837-AC-2")]
+#[trace("FR-315-AC-68", "FSpec-FR-322-AC-385", "FSpec-FR-837-AC-2")]
 #[test]
 fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
     let executable = std::env::var_os("FILAMENT_CVC5_BIN");
@@ -124,7 +124,10 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             fsl_replay::SmtQueryKind::Unrolling { depth: 2 },
         );
         if rational_state {
-            assert_rational_i2_projection_refusal(case, &native);
+            assert_eq!(
+                query.first_exact_field(ExactModelFamily::Rational),
+                Some(("c", "rate"))
+            );
             assert!(
                 matches!(legacy, Err(fsl_eval::smt::SmtEncodingRefusal::Refused(
                 fsl_eval::smt::Refusal::FieldSort { field, sort: "a Rational", .. }
@@ -133,7 +136,6 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             let script = std::str::from_utf8(query.bytes()).expect("canonical SMT-LIB");
             assert!(script.contains("(declare-const s0.c.rate Real)"));
             assert!(script.contains("(= s1.c.rate s0.c.rate)"));
-            continue;
         } else {
             assert!(
                 matches!(
@@ -203,6 +205,14 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
         let candidate = candidate
             .expect("solver model agrees with native expansion")
             .expect("a replayable candidate");
+        if rational_state {
+            assert_eq!(candidate.initial_state, 1, "{case}: only 3/2 refutes");
+            assert_eq!(
+                candidate.prefix.len(),
+                2,
+                "{case}: the prefix covers the horizon"
+            );
+        }
         assert_eq!(
             Some(&candidate.kind),
             native_kind,
@@ -252,36 +262,16 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
     }
 }
 
-fn assert_rational_i2_projection_refusal(
-    case: &str,
-    native: &Result<ModelCheckOutcome, ModelCheckRefusal>,
-) {
-    // I2 derives a selected Rational member key without the Rational scalar
-    // operand at the end of the emitted range key.
-    assert!(
-        matches!(native,
-            Err(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Package(detail))))
-            if detail.contains("code: IllTyped")
-                && detail.contains("Some(OperatorIneligible)")
-                && detail.contains("/body/result_type")
-                && detail.contains("filament.op.record.project")
-                && detail.contains("Name(\"rate\")")
-        ),
-        "{case}: the original Rational field projection is refused by I2: {native:?}"
-    );
-}
-
 fn check_native<'a>(
     case: &str,
     native: &'a Result<ModelCheckOutcome, ModelCheckRefusal>,
 ) -> Option<&'a CounterexampleKind> {
     match (native, case) {
-        (Ok(ModelCheckOutcome::Holds { .. }), "holds") => None,
-        (Ok(ModelCheckOutcome::Violated { counterexample, .. }), "false")
-            if counterexample.kind == CounterexampleKind::Formula =>
-        {
-            Some(&counterexample.kind)
-        }
+        (Ok(ModelCheckOutcome::Holds { .. }), "holds" | "rational-holds") => None,
+        (
+            Ok(ModelCheckOutcome::Violated { counterexample, .. }),
+            "false" | "rational-false" | "rational-repeated-denominator",
+        ) if counterexample.kind == CounterexampleKind::Formula => Some(&counterexample.kind),
         (
             Err(ModelCheckRefusal::AtomRefused(ClauseOutcome::KernelRefused(
                 Refusal::InexactDecimal { .. },
