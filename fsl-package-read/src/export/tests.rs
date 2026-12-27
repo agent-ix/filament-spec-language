@@ -480,7 +480,7 @@ fn bounded_operation_document() -> serde_json::Value {
 
 const VERSIONED_SCOPE: &str =
     "invariant Versioned using v on M::ConfigVersion at current { true }\n";
-const UPDATE_SCOPE_BINDING: &str = "type M::ConfigVersion to \"store::Version\" { version to \"number\"; };\n\
+const UPDATE_SCOPE_BINDING: &str = "type M::ConfigVersion to \"store::Version\" { version to \"number\" means Integer; };\n\
     operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"self\" (n to \"count\" means M::Digit, m to \"limit\" means Integer);\n";
 
 fn emitted_operation_scope(
@@ -640,7 +640,7 @@ fn admitted_clause_parameters_require_the_same_operation_and_unique_declarations
     document["types"][1]["operations"][0]["params"] = other_parameters;
     let same_precondition = "pre Allowed using v on M::ConfigVersion::attemptUpdate { true }";
     let other_precondition = "pre Allowed using v on M::Base::op { true }";
-    let other_binding = "type M::Base to \"store::Base\" { f to \"number\"; };\n\
+    let other_binding = "type M::Base to \"store::Base\" { f to \"number\" means Integer; };\n\
         operation M::Base::op to \"store::Base::op\" receiver \"self\" (n to \"count\" means M::Digit, m to \"limit\" means Integer);";
 
     for (precondition, other_binding, admitted) in [
