@@ -96,6 +96,16 @@ Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-2
 
 Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-255-AC-51")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 14 is tagged `#[trace("TC-721", "FR-255-AC-49")]`. Step 9 is tagged `#[trace("TC-721", "FR-255-AC-80")]`.
 
+17. Use the source and checked-package interfaces to call the same function
+    with a live-occurrence bound one below its measured need and at the
+    measured need. Read the omitted default from the settings operation and
+    compare the effective source and package limits. For replay, monitor,
+    settlement and publication, compare a tiny override on an existing bound
+    each route applies to its admitted control. Read the reported stop back
+    with the common codec and compare its owner fields. Exercise the original
+    requested cancellation and deadline through caller-controlled boundaries.
+    Tag this step `#[trace("TC-721", "FR-255-AC-81")]`.
+
 ## Expected Results
 
 - Step 1: every rerun passes the limit it reached at the default.
@@ -148,3 +158,9 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   the typed stop retains the read-back owner's storage class, configured bound
   and needed amount. Both the original and read-back contexts preserve
   `Requested` for requested cancellation and `Deadline` for a deadline.
+- Step 17: the exact live-occurrence bound admits both calls; one below
+  returns a common `live-frames` stop with the configured bound and needed
+  count. The same registered default and name reach both call routes.
+  Each supported route applies its tiny override at the owning phase and
+  preserves the stop through write and read. Each interruption preserves
+  its cause. An unavailable override is refused before the route starts.

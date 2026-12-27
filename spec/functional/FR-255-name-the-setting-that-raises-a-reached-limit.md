@@ -205,7 +205,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `explore.states` | exploration | node count | exploration `Limits` max_states | 10000000 states |
 | `explore.transitions` | exploration | edge count | exploration `Limits` max_transitions | 100000000 transitions |
 | `evaluation.live_occurrences` | S6a evaluation | occurrence count | the evaluator's live-occurrence bound (NFR-130): call frames in progress and their bound argument values | 1048576 occurrences |
-| `evaluation.deadline_ms` | lifecycle evaluation | elapsed time | finite operation deadline supplied through `DeadlineSupply` | `TBD(QSL-4938)` milliseconds |
+| `evaluation.deadline_ms` | lifecycle evaluation | elapsed time | finite operation deadline supplied through `DeadlineSupply` | 600000 milliseconds (provisional pending QSL-4938) |
 | `prepare.compile_work_units` | execution-backend prepare | discrete compile visits | `PrepareLimits` compile_work_units | 16777216 visits |
 | `prepare.code_bytes` | execution-backend prepare | input bytes | `PrepareLimits` code_bytes | 67108864 bytes |
 
@@ -429,6 +429,23 @@ its row (FR-315 "Size limits").
 | `plan_search.max_states` | `max_states` | plan search | `PlanSearchLimits` max_states | 10000000 search nodes | FR-1011 |
 | `plan_search.max_certificate_entries` | `max_certificate_entries` | plan search | `PlanSearchLimits` max_certificate_entries | 16777216 entries | FR-1011 |
 | `plan_search.max_state_key_bytes` | `max_state_key_bytes` | plan search | `PlanSearchLimits` max_state_key_bytes | 1048576 bytes | FR-1011 |
+
+## Resolving a lifecycle limit
+
+A configurable limit has one registered setting, a default or explicit
+required value, and a bound owner. Source, checked-package, replay, monitor
+and settlement callers resolve the limits for the operations they actually
+perform. A downstream evaluation, checker or publisher uses the owner's
+effective bound and cancellation handle. An owner that reports a stop passes
+its setting, configured bound and measured needed amount to the common
+FR-286 codec. Request adapters retain the original stage and cause. They
+preserve the owner's distinction between requested cancellation and a
+deadline and include numeric evidence only when the owner supplies it.
+
+The evaluator's live-occurrence limit uses `evaluation.live_occurrences`.
+Existing request members for live occurrences select the same session
+bound. A route that consumes that bound uses its resolved value in the
+prepared call, including a call made through a borrowed JIT entry.
 
 ## Lifecycle caller-limit coverage
 
@@ -985,6 +1002,7 @@ add aliases to `StopRecord.cause`.
 | FR-255-AC-78 | With an evaluator cache on and with it off, a deep pending list that exceeds `storage.session_bytes`, and large leaves or high-duplicate-rate input that exceed `storage.builder_bytes`, each end with a `storage-limit` stop naming that owner's setting, its bound and the needed bytes, and not with an allocation failure or an abort; the cache's bound does not change the stop. | Test (TC-3312) |
 | FR-255-AC-79 | A certified claim over a program whose compiled package is above 1048576 bytes and below 16777216 bytes settles `proved` with every setting at its default. With `replay.input_bytes` at 1048576 the same request does not settle `proved`. | Test |
 | FR-255-AC-80 | Settings discovery omits `i2.steps` and `i2.work_units`. The settings operation and CLI `--limit` refuse either name and identify the operand. A `native-replay/1` request refuses `invalid_runtime_input`/`unknown-member` naming the exact entry in `stage_limits` before replay work. Source and checked-package plan synthesis refuse `unknown-member` at `/request/synthesis/i2/steps` or `/request/synthesis/i2/work_units`, respectively, before package intake and without a plan document. An omitted or empty `i2` member leaves plan synthesis unchanged. | Test (TC-721) |
+| FR-255-AC-81 | Source and checked-package calls given the same tiny live-occurrence bound return `live-frames` with setting `evaluation.live_occurrences`, the configured bound and the owner's needed count. Omitting the bound uses the same published default on both routes. Replay, monitor, settlement and publication each retain the effective bound for the resource checked by their route and the original cancellation cause. A configured stop retains the same setting, bound and needed amount after common FR-286 write and strict read. An unavailable override refuses before its route starts. | Test (TC-721) |
 
 ## Status
 
