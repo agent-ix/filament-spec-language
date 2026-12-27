@@ -120,10 +120,9 @@ impl GuidedPlan {
         );
         let first = cases.absolute.start;
         let count = usize::try_from(cases.absolute.end - first).expect("admitted case count");
-        let mut paths = Vec::new();
-        if paths.try_reserve_exact(count).is_err() {
+        let Some(mut paths) = reserve_exact(count) else {
             return Ok(None);
-        }
+        };
         let mut provider = WindowBackend {
             backend,
             original,
@@ -253,6 +252,9 @@ impl<B: SampledWalkBackend + ?Sized> SampledWalkBackend for WindowBackend<'_, B>
         }
         let output = self.backend.execute(chunk, cancel);
         mirror_cancel(self.original, cancel);
+        if matches!(&output, Ok(Some(words)) if words.len() == chunk.input().len() && words.capacity() > words.len()) {
+            return Ok(None);
+        }
         self.completed |= matches!(&output, Ok(Some(_)));
         output
     }

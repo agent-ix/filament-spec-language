@@ -102,6 +102,8 @@ pub use product_packed::test_support::{
 };
 pub use product_packed::{PackedProductDirectory, PreparedProductDirectory};
 mod model_based_test;
+#[cfg(feature = "test-support")]
+pub use model_based_test::run_model_based_test_with_observed_proposals;
 pub use model_based_test::{
     model_based_test_types_need_value_bits, read_clause, read_prepared_plan_clause,
     read_prepared_tick_plan_clause, run_model_based_state_invariant,

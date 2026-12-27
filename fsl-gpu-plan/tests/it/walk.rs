@@ -206,7 +206,7 @@ fn guided_backend_parity<B: SampledWalkBackend>(backend: B, horizon: usize) {
 }
 
 #[test]
-#[trace("FR-1074-AC-1", "FR-1074-AC-2")]
+#[trace("FR-1074-AC-2")]
 fn guided_backend_parallel_matches_native_tiled_windows() {
     for width in [1, 2, 4] {
         let pool = rayon::ThreadPoolBuilder::new()
@@ -221,10 +221,55 @@ fn guided_backend_parallel_matches_native_tiled_windows() {
 
 #[test]
 #[ignore = "requires a qualified CUDA device"]
-#[trace("FR-1074-AC-1", "FR-1074-AC-2")]
+#[trace("FR-1074-AC-2")]
 fn guided_backend_cuda_matches_native_tiled_windows() {
     for horizon in [16, 17] {
         guided_backend_parity(CudaWalk::new(3 * 2 * size_of::<u32>()), horizon);
+    }
+}
+
+#[test]
+#[trace("FR-1074-AC-2", "FR-1074-AC-3")]
+fn guided_regression_three_lane_tile_fits_its_exact_host_budget() {
+    let world = guided_world(2);
+    let sampler = sampler();
+    let bounds = route::bounds(AMPLE);
+    let mut ctx = route::root(&bounds);
+    let model = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    let request = || guided_request(&sampler, 2, 3);
+    let native = run_guided_model_suite(&model, request(), &mut ctx).unwrap();
+    // Three lanes of eight packed words for retained window paths and tile
+    // paths, plus three 128-bit choice tapes and two three-word transfers.
+    let exact = 3 * (2 * 8 * size_of::<u32>() + size_of::<u128>() + 2 * size_of::<u32>());
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    for bytes in [exact, exact - 1] {
+        let mut backend = GuidedBackend {
+            inner: ParallelWalk::new(&pool),
+            attempted: 0,
+            completed: Vec::new(),
+        };
+        let result = run_guided_model_suite_with_walk_backend(
+            &model,
+            request(),
+            &mut ctx,
+            GuidedWalkProbeLimits {
+                window_bytes: bytes,
+                ..guided_probe_limits()
+            },
+            &Cancel::new(),
+            &mut backend,
+        )
+        .unwrap();
+        let admitted = usize::from(bytes == exact);
+        assert_eq!(backend.attempted, admitted);
+        assert_eq!(result.compared_windows, admitted);
+        assert!(result.failure.is_none());
+        assert!(result.suite.stopped.is_none());
+        assert_eq!(result.suite.selected, native.selected);
+        assert_eq!(result.suite.coverage, native.coverage);
     }
 }
 

@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use filament_eval::StorageLimits;
 use filament_exact::{
-    Bounds, Cancel, CancelCause, NodeKey, StorageBudget, StorageClass, ValueLimits, ValueType,
+    Bounds, Cancel, NodeKey, StorageBudget, StorageClass, ValueLimits, ValueType,
 };
 use filament_semantic_value::{model_transition::ModelTransition, selection::DefinitionRef};
 use ix_trace_rs::implements;
@@ -76,6 +76,8 @@ pub struct SeededProposalStats {
 pub(in crate::simulation::model) struct ProposalRun {
     limits: SeededProposalLimits,
     stats: Mutex<SeededProposalStats>,
+    #[cfg(feature = "test-support")]
+    observer: Option<std::sync::Arc<dyn Fn(u64) + Send + Sync>>,
 }
 
 impl ProposalRun {
@@ -83,7 +85,18 @@ impl ProposalRun {
         Self {
             limits,
             stats: Mutex::new(SeededProposalStats::default()),
+            #[cfg(feature = "test-support")]
+            observer: None,
         }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(super) fn with_observer(
+        mut self,
+        observer: std::sync::Arc<dyn Fn(u64) + Send + Sync>,
+    ) -> Self {
+        self.observer = Some(observer);
+        self
     }
 
     pub(super) fn stats(&self) -> SeededProposalStats {
@@ -100,6 +113,22 @@ impl ProposalRun {
                 .lock()
                 .expect("the tester alone records proposal diagnostics"),
         );
+    }
+
+    fn draw(
+        &self,
+        request: ModelSimulationRequest<'_>,
+        draw: Draw<'_>,
+        ordinal: u64,
+        scratch: Scratch,
+        cancel: &Cancel,
+    ) -> Option<Proposal> {
+        let proposal = draw_proposal(request, draw, ordinal, scratch, cancel)?;
+        #[cfg(feature = "test-support")]
+        if let Some(observer) = &self.observer {
+            observer(ordinal);
+        }
+        Some(proposal)
     }
 }
 
@@ -253,6 +282,7 @@ fn draw_proposal(
 }
 
 fn generate_window(
+    run: &ProposalRun,
     request: &ModelSimulationRequest<'_>,
     draw: Draw<'_>,
     expected: std::ops::Range<u64>,
@@ -262,7 +292,7 @@ fn generate_window(
 ) -> Option<Vec<Proposal>> {
     if workers == NonZeroUsize::MIN {
         return expected
-            .map(|ordinal| draw_proposal(request.clone(), draw, ordinal, scratch, cancel))
+            .map(|ordinal| run.draw(request.clone(), draw, ordinal, scratch, cancel))
             .collect();
     }
     let mut cases = expected;
@@ -275,7 +305,7 @@ fn generate_window(
                 handles.push(
                     std::thread::Builder::new()
                         .spawn_scoped(scope, move || {
-                            draw_proposal(worker_request, draw, ordinal, scratch, cancel)
+                            run.draw(worker_request, draw, ordinal, scratch, cancel)
                         })
                         .ok()?,
                 );
@@ -341,10 +371,6 @@ impl<'s, 'a> ProposalCursor<'s, 'a> {
         }
     }
 
-    pub(super) fn cancelled(&self, ctx: &EvalContext<'_>) -> Option<CancelCause> {
-        self.run.and_then(|_| ctx.bounds().cancel().cause())
-    }
-
     pub(super) fn next(
         &mut self,
         case: u64,
@@ -352,14 +378,20 @@ impl<'s, 'a> ProposalCursor<'s, 'a> {
         ctx: &EvalContext<'_>,
     ) -> Option<Proposal> {
         let run = self.run?;
+        let original = ctx.bounds().cancel();
         if case < self.next_window {
+            if original.cause().is_some() {
+                self.buffered.clear();
+            }
             return self.buffered.pop_front();
         }
         let window_cases = u64::try_from(run.limits.window_cases.get()).ok()?;
         let end = case.saturating_add(window_cases).min(max_cases);
         self.next_window = end;
         let expected = case..end;
-        let result = self.window(expected, run.limits, ctx);
+        let result = self
+            .window(expected, run, ctx)
+            .filter(|_| original.cause().is_none());
         match result {
             Some(rows) => {
                 self.buffered = rows;
@@ -376,9 +408,10 @@ impl<'s, 'a> ProposalCursor<'s, 'a> {
     fn window(
         &self,
         expected: std::ops::Range<u64>,
-        limits: SeededProposalLimits,
+        run: &ProposalRun,
         ctx: &EvalContext<'_>,
     ) -> Option<VecDeque<Proposal>> {
+        let limits = run.limits;
         let windows = u64::try_from(limits.window_cases.get()).ok()?;
         let visits = u64::try_from(self.draw.max_steps)
             .ok()?
@@ -398,6 +431,7 @@ impl<'s, 'a> ProposalCursor<'s, 'a> {
             .workers
             .min(std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN));
         let rows = generate_window(
+            run,
             &self.system.worker_request,
             self.draw,
             expected.clone(),

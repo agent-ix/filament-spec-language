@@ -3,13 +3,14 @@
 
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
-use filament_exact::{Bounds, Cancel, CancelCause};
+use filament_exact::{Bounds, Cancel, CancelCause, NodeKey};
 use fsl_eval::simulation::model::{
-    run_model_based_test, run_model_based_test_with_cpu_proposals, ModelBasedTestInput,
-    ModelBasedTestResult, ModelCheckInput, SeededProposalLimits, SeededProposalStats,
+    run_model_based_test, run_model_based_test_with_cpu_proposals,
+    run_model_based_test_with_observed_proposals, ModelBasedTestInput, ModelBasedTestResult,
+    ModelCheckInput, ModelPartitionStatus, SeededProposalLimits, SeededProposalStats,
 };
 
 use super::*;
@@ -17,7 +18,9 @@ use super::*;
 pub(super) struct Fixture {
     world: World,
     initial: DocumentRef,
+    clause: NodeKey,
     max_steps: u64,
+    max_candidates: u64,
 }
 
 impl Fixture {
@@ -30,12 +33,21 @@ impl Fixture {
     }
 
     fn new(formula: &str, max_steps: u64) -> Self {
-        let mut world = counter_temporal_world(formula);
+        let world = counter_temporal_world(formula);
+        let clause = world.package.checked().temporal_clauses()[0]
+            .identity()
+            .clone();
+        Self::with_clause(world, clause, max_steps)
+    }
+
+    fn with_clause(mut world: World, clause: NodeKey, max_steps: u64) -> Self {
         let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
         Self {
             world,
             initial,
+            clause,
             max_steps,
+            max_candidates: 1_000_000,
         }
     }
 
@@ -45,13 +57,19 @@ impl Fixture {
         proposals: Option<SeededProposalLimits>,
         bounds: &Bounds,
     ) -> Result<(ModelBasedTestResult, SeededProposalStats), ModelBasedTestError> {
+        self.run_observed(max_cases, proposals, bounds, None)
+    }
+
+    fn run_observed(
+        &self,
+        max_cases: u64,
+        proposals: Option<SeededProposalLimits>,
+        bounds: &Bounds,
+        observer: Option<Arc<dyn Fn(u64) + Send + Sync>>,
+    ) -> Result<(ModelBasedTestResult, SeededProposalStats), ModelBasedTestError> {
         let world = &self.world;
         let request = ModelBasedTestRequest {
-            clause: Some(
-                world.package.checked().temporal_clauses()[0]
-                    .identity()
-                    .clone(),
-            ),
+            clause: Some(self.clause.clone()),
             profile: sampler(),
             seed: 7,
             max_cases,
@@ -65,7 +83,7 @@ impl Fixture {
                 universes: universe(&["c1"]),
             }),
             expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
+                max_candidates: self.max_candidates,
             },
             normalization: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
@@ -77,15 +95,23 @@ impl Fixture {
         };
         let input = ModelBasedTestInput::Source(Box::new(ModelCheckInput::source(&world.package)));
         let ctx = &mut route::root(bounds);
-        match proposals {
-            Some(limits) => run_model_based_test_with_cpu_proposals(
+        match (proposals, observer) {
+            (Some(limits), Some(observer)) => run_model_based_test_with_observed_proposals(
+                input,
+                &request,
+                &NativeAdmission,
+                limits,
+                observer,
+                ctx,
+            ),
+            (Some(limits), None) => run_model_based_test_with_cpu_proposals(
                 input,
                 &request,
                 &NativeAdmission,
                 limits,
                 ctx,
             ),
-            None => run_model_based_test(input, &request, &NativeAdmission, ctx)
+            (None, _) => run_model_based_test(input, &request, &NativeAdmission, ctx)
                 .map(|record| (record, SeededProposalStats::default())),
         }
     }
@@ -111,7 +137,7 @@ fn assert_same_record(actual: &ModelBasedTestResult, expected: &ModelBasedTestRe
     assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
 }
 
-#[trace("FR-1074-AC-1", "FR-1074-AC-3")]
+#[trace("FR-1074-AC-3")]
 #[test]
 fn native_cut_record_survives_complete_and_discarded_windows_at_each_width() {
     let fixture = Fixture::cut(2);
@@ -149,7 +175,40 @@ fn native_cut_record_survives_complete_and_discarded_windows_at_each_width() {
     }
 }
 
-#[trace("FR-1074-AC-1", "FR-1074-AC-3")]
+#[trace("FR-1074-AC-3", "FR-752-AC-18")]
+#[test]
+fn native_expansion_stop_keeps_its_typed_cutoff_and_has_no_witness() {
+    for formula in [
+        "always[0,5] holds(c.value <= 5)",
+        "eventually[0,5] holds(c.value >= 4)",
+    ] {
+        let fixture = Fixture {
+            max_candidates: 1,
+            ..Fixture::new(formula, 8)
+        };
+        let (native, _) = fixture.run(WINDOW, None, &route::bounds()).unwrap();
+        assert_eq!(native.evidence, ModelBasedTestEvidence::Incomplete);
+        assert_eq!(
+            native.cause,
+            Some(ModelBasedTestCause::LimitReached {
+                limit: fsl_eval::simulation::ExpansionLimit::MaxCandidates,
+                value: 1,
+                setting: "expansion.max_candidates".to_owned(),
+            })
+        );
+        assert!(native.counterexample.is_none());
+        for width in WIDTHS {
+            let (sampled, stats) = fixture
+                .run(WINDOW, Some(proposal_limits(width)), &route::bounds())
+                .unwrap();
+            assert_same_record(&sampled, &native);
+            assert_eq!(stats.validated_windows, 1);
+            assert_eq!(stats.matching_cases, native.counts.generated);
+        }
+    }
+}
+
+#[trace("FR-1074-AC-3")]
 #[test]
 fn native_refutation_leaves_later_speculative_cases_unpublished_at_each_width() {
     let fixture = Fixture::refuted();
@@ -173,6 +232,94 @@ fn native_refutation_leaves_later_speculative_cases_unpublished_at_each_width() 
         assert_eq!(stats.matching_cases, 1);
         assert_eq!(stats.mismatched_cases, 0);
     }
+}
+
+#[trace("FR-1074-AC-1")]
+#[test]
+fn reversed_worker_completion_keeps_boundary_prefix_and_first_shrunk_failure() {
+    let clauses = format!(
+        "{INC}\n\
+        pre CanProbe using v on M::Counter::probe {{ self.value = 2 }}\n\
+        post Probe using v on M::Counter::probe {{ self.value = 3 }}"
+    );
+    let world = world_with_level_bound(
+        vec![
+            operation("inc", &[], None, frame(&["value"], false, false)),
+            operation("probe", &[], None, frame(&[], false, false)),
+        ],
+        &clauses,
+        5,
+    );
+    let clause = world
+        .package
+        .checked()
+        .state_clause("Probe")
+        .unwrap()
+        .identity()
+        .clone();
+    let fixture = Fixture::with_clause(world, clause, 8);
+    let cases = 4 * WINDOW;
+    let (native, _) = fixture.run(cases, None, &route::bounds()).unwrap();
+    assert_eq!(native.evidence, ModelBasedTestEvidence::Refuted);
+    let first_sampled = native
+        .provenance
+        .cases
+        .iter()
+        .position(|case| case.sample.is_some())
+        .unwrap();
+    assert!(first_sampled > 0);
+    assert!(native
+        .partitions
+        .iter()
+        .any(|partition| matches!(partition.status, Some(ModelPartitionStatus::Refused { .. }))));
+    let evidence = native
+        .trace_evidence
+        .as_ref()
+        .unwrap()
+        .contract
+        .as_ref()
+        .unwrap();
+    assert_eq!(evidence.operation.1, "probe");
+    let Some(ModelBasedCounterexample::Trace(trace)) = &native.counterexample else {
+        panic!("the native replay retains the shrunk contract trace");
+    };
+    assert_eq!(trace.trace.steps.len(), 3);
+    assert!(native.retained.is_some());
+
+    let first = first_sampled as u64;
+    let completed = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
+    let observe = Arc::clone(&completed);
+    let observer = Arc::new(move |ordinal| {
+        let (sequence, changed) = &*observe;
+        let mut sequence = sequence.lock().unwrap();
+        if ordinal == first {
+            let (ready, timeout) = changed
+                .wait_timeout_while(sequence, Duration::from_secs(10), |sequence| {
+                    !sequence.contains(&(first + 1))
+                })
+                .unwrap();
+            assert!(
+                !timeout.timed_out(),
+                "the later scratch case must finish first"
+            );
+            sequence = ready;
+        }
+        sequence.push(ordinal);
+        changed.notify_all();
+    });
+    let (sampled, stats) = fixture
+        .run_observed(
+            cases,
+            Some(proposal_limits(2)),
+            &route::bounds(),
+            Some(observer),
+        )
+        .unwrap();
+    let sequence = completed.0.lock().unwrap();
+    assert_eq!(&sequence[..2], &[first + 1, first]);
+    assert!(stats.matching_cases > 0);
+    assert_eq!(stats.mismatched_cases, 0);
+    assert_same_record(&sampled, &native);
 }
 
 fn observed_run(
@@ -207,7 +354,7 @@ fn observed_run(
     (outcome, polls.load(Ordering::Relaxed), cancel.tripped())
 }
 
-#[trace("FR-1074-AC-1", "FR-1074-AC-3")]
+#[trace("FR-1074-AC-3")]
 #[test]
 fn scratch_workers_preserve_native_cancellation_poll_order_and_cause() {
     let fixture = Fixture::cut(2);
@@ -242,6 +389,53 @@ fn scratch_workers_preserve_native_cancellation_poll_order_and_cause() {
             assert_eq!(tripped, Some(cause));
             assert_eq!(polls, stopped_polls, "interrupt shifted at width {width}");
         }
+    }
+}
+
+#[trace("FR-1074-AC-3")]
+#[test]
+fn cancellation_during_scratch_completion_settles_at_the_first_native_poll() {
+    let fixture = Fixture::cut(2);
+    let cases = 2 * WINDOW;
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let polls = Arc::new(AtomicUsize::new(0));
+        let at = Arc::new(AtomicUsize::new(0));
+        let cancel = Cancel::observing({
+            let polls = Arc::clone(&polls);
+            move || {
+                polls.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        let observer = Arc::new({
+            let polls = Arc::clone(&polls);
+            let at = Arc::clone(&at);
+            let cancel = cancel.clone();
+            move |ordinal| {
+                if ordinal == 0 {
+                    assert_eq!(cancel.tripped(), None);
+                    at.store(polls.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
+                    cancel.cancel(cause);
+                }
+            }
+        });
+        let stopped = fixture
+            .run_observed(
+                cases,
+                Some(proposal_limits(2)),
+                &Bounds::new(route::LIMITS, cancel.clone()),
+                Some(observer),
+            )
+            .unwrap_err();
+        assert!(matches!(stopped, ModelBasedTestError::Sample(_)));
+        let first_denial = at.load(Ordering::Relaxed);
+        assert!(first_denial > 0);
+        let (native, native_polls, tripped) =
+            observed_run(&fixture, cases, None, Some((first_denial, cause)));
+        assert_eq!(format!("{stopped:?}"), format!("{:?}", native.unwrap_err()));
+        assert_eq!(polls.load(Ordering::Relaxed), native_polls);
+        assert_eq!(native_polls, first_denial);
+        assert_eq!(tripped, Some(cause));
+        assert_eq!(cancel.tripped(), Some(cause));
     }
 }
 

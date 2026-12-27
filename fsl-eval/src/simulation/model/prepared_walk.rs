@@ -333,20 +333,65 @@ mod range_tests {
         assert_eq!(tile.path(18), Some(&[11; WORDS_PER_PATH]));
         assert_eq!(tile.path(19), None);
     }
+
+    #[test]
+    #[trace("FR-1074-AC-3")]
+    fn three_lane_choice_tapes_retain_only_the_admitted_capacity() {
+        let bounds = filament_exact::Bounds::new(
+            filament_exact::ValueLimits {
+                integer_bits: 64,
+                decimal_digits: 64,
+                scale_expansion: 64,
+                text_input_bytes: 64,
+                text_scalars: 64,
+                normalized_scalars: 64,
+                unit_edges: 64,
+                value_occurrences: 64,
+            },
+            filament_exact::Cancel::new(),
+        );
+        let ctx = EvalContext::route_root(
+            &bounds,
+            StorageLimits {
+                builder_bytes: 4096,
+                pending_bytes: 4096,
+            },
+            ROUTE_STORAGE_SETTINGS,
+        );
+        let tapes = choice_tapes(
+            SampledRuns {
+                seed: 719,
+                samples: 6,
+                max_steps: 2,
+            },
+            3..6,
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(tapes.len(), 3);
+        assert_eq!(tapes.capacity(), 3);
+    }
 }
 
 fn choice_tapes(runs: SampledRuns, traces: Range<u64>, ctx: &EvalContext<'_>) -> Option<Vec<u128>> {
-    traces
-        .map(|trace| {
-            let mut sampler = PinnedSampler::new(runs.seed, trace);
-            let mut tape = 0;
-            for step in 0..runs.max_steps {
-                let choice = sampler.next_index(2, ctx).ok()?;
-                tape |= (choice as u128) << step;
-            }
-            Some(tape)
-        })
-        .collect()
+    let lanes = usize::try_from(traces.end.checked_sub(traces.start)?).ok()?;
+    let mut tapes = reserve_exact(lanes)?;
+    for trace in traces {
+        let mut sampler = PinnedSampler::new(runs.seed, trace);
+        let mut tape = 0;
+        for step in 0..runs.max_steps {
+            let choice = sampler.next_index(2, ctx).ok()?;
+            tape |= (choice as u128) << step;
+        }
+        tapes.push(tape);
+    }
+    Some(tapes)
+}
+
+fn reserve_exact<T>(count: usize) -> Option<Vec<T>> {
+    let mut buffer = Vec::new();
+    buffer.try_reserve_exact(count).ok()?;
+    (buffer.capacity() == count).then_some(buffer)
 }
 
 struct WalkPlan {
@@ -371,13 +416,11 @@ impl WalkLayout {
         let Some(tapes) = choice_tapes(runs, traces.clone(), ctx) else {
             return Ok(None);
         };
-        let mut paths = Vec::new();
-        let mut input = Vec::new();
-        if paths.try_reserve_exact(tapes.len()).is_err()
-            || input.try_reserve_exact(tapes.len()).is_err()
-        {
+        let (Some(mut paths), Some(mut input)) =
+            (reserve_exact(tapes.len()), reserve_exact(tapes.len()))
+        else {
             return Ok(None);
-        }
+        };
         paths.resize(tapes.len(), [0; WORDS_PER_PATH]);
         input.resize(tapes.len(), 0);
         for (chunk, start) in (0..runs.max_steps).step_by(WALK_WORD_STEPS).enumerate() {

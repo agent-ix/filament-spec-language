@@ -810,7 +810,39 @@ pub fn run_model_based_test_with_cpu_proposals(
     limits: SeededProposalLimits,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(ModelBasedTestRecord, SeededProposalStats), ModelBasedTestError> {
-    let proposals = std::sync::Arc::new(ProposalRun::new(limits));
+    run_model_based_test_with_proposals(package, request, admission, ProposalRun::new(limits), ctx)
+}
+
+/// Test the native proposer while observing successful scratch draws before release.
+///
+/// # Errors
+/// Returns the native tester's typed failure, as the ordinary proposal entry does.
+#[cfg(feature = "test-support")]
+pub fn run_model_based_test_with_observed_proposals(
+    package: ModelBasedTestInput<'_>,
+    request: &ModelBasedTestRequest<'_>,
+    admission: &dyn RootAdmission,
+    limits: SeededProposalLimits,
+    observer: std::sync::Arc<dyn Fn(u64) + Send + Sync>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(ModelBasedTestRecord, SeededProposalStats), ModelBasedTestError> {
+    run_model_based_test_with_proposals(
+        package,
+        request,
+        admission,
+        ProposalRun::new(limits).with_observer(observer),
+        ctx,
+    )
+}
+
+fn run_model_based_test_with_proposals(
+    package: ModelBasedTestInput<'_>,
+    request: &ModelBasedTestRequest<'_>,
+    admission: &dyn RootAdmission,
+    proposals: ProposalRun,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(ModelBasedTestRecord, SeededProposalStats), ModelBasedTestError> {
+    let proposals = std::sync::Arc::new(proposals);
     let record =
         run_model_based_test_with_model(package, request, None, admission, Some(&proposals), ctx)?;
     Ok((record, proposals.stats()))
@@ -3258,9 +3290,6 @@ where
         while case_index < max_cases && counterexample.is_none() {
             let current_case = case_index;
             let proposal = proposals.next(current_case, max_cases, ctx);
-            if let Some(cause) = proposals.cancelled(ctx) {
-                return Err(request_error(cancelled(cause)));
-            }
             case_index = case_index.saturating_add(1);
             counts.generated = counts.generated.saturating_add(1);
             let mut trace = sample_model_with_omitted_clause(
