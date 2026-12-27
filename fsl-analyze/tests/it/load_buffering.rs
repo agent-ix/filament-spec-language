@@ -1066,12 +1066,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     }
 }
 
-#[trace(
-    "FR-226-AC-13",
-    "FSpec-FR-331-AC-78",
-    "FSpec-FR-331-AC-79",
-    "FSpec-FR-331-AC-83"
-)]
+#[trace("FR-226-AC-13", "FSpec-FR-331-AC-81", "FSpec-FR-331-AC-83")]
 #[test]
 fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
     use filament_exact::{Cancel, ValueLimits};
@@ -1096,13 +1091,7 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
             max_candidates: cap,
         };
         let document = serde_json::to_value(grant).unwrap();
-        let delivered =
-            crate::provider_schema_support::with_max_frontier_visits(document.clone(), cap);
-        crate::provider_schema_support::assert_valid(
-            &schema,
-            &delivered,
-            "native diagnostic grant",
-        );
+        crate::provider_schema_support::assert_valid(&schema, &document, "native diagnostic grant");
         assert_eq!(document["retained_bytes"], cap.to_string());
         assert_eq!(
             document["expansion_limits"]["max_candidates"],
@@ -1117,9 +1106,7 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
         );
         let mut malformed = document;
         malformed["scalar_limits"]["integer_bits"] = serde_json::json!(cap);
-        let malformed_delivered =
-            crate::provider_schema_support::with_max_frontier_visits(malformed.clone(), cap);
-        assert!(!schema.is_valid(&malformed_delivered));
+        assert!(!schema.is_valid(&malformed));
         assert!(serde_json::from_value::<DiagnosticGrant>(malformed).is_err());
 
         let owner = grant.budget(&Cancel::new());
@@ -1882,12 +1869,7 @@ fn native_stream_test_grant(retained_bytes: u64) -> fsl_foundation::budget::Diag
     }
 }
 
-#[trace(
-    "FR-226-AC-13",
-    "FR-226-AC-16",
-    "FSpec-FR-331-AC-79",
-    "FSpec-FR-331-AC-80"
-)]
+#[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
 #[test]
 fn scoped_native_storage_refusal_keeps_actual_prefix_and_unused_token_for_one_consuming_retry() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
