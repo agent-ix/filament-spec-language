@@ -47,7 +47,7 @@ pub fn prepare_protocol_replay(
     let caller = CommandLimits::analyze();
     let family = super::super::request_shape::Family::Analyze;
     let row = Cancel::new();
-    with_parent_cancel(parent, &row, || {
+    deadline::with_parent_cancel(parent, &row, || {
         with_route_deadline(
             &row,
             Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
