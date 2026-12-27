@@ -788,6 +788,63 @@ fn assert_counter_field_reads(log: &ReadLog, expected: usize) {
     assert_eq!(count, expected);
 }
 
+#[trace("FR-1077-AC-2", "FR-1077-AC-3")]
+#[test]
+fn named_object_sum_withholds_cpu_verification_after_private_cancellation() {
+    let assessment = Assessment::new();
+    let clause = name(CLAUSE);
+    let site = named_sum_site(&assessment, &[0]);
+    let mut observations = assessment.admit(CLAUSE, 4096, None, true).unwrap();
+    let baseline_log = reset_read_log(&mut observations);
+    let baseline = with_ctx(&crate::common::bounds(ROOMY), None, |ctx| {
+        assessment
+            .package
+            .evaluate_clause(&clause, &observations, ctx)
+    })
+    .unwrap();
+    assert_eq!(baseline.completed_boolean(), Some(true));
+
+    let log = reset_read_log(&mut observations);
+    let probe = Cancel::new();
+    let reads = log.clone();
+    let private = probe.clone();
+    let native = Cancel::observing(move || {
+        // The projection is pure. The first field observation is produced
+        // by the native fold after the projected candidate was recorded.
+        if private.cause().is_none()
+            && reads
+                .reads()
+                .iter()
+                .any(|read| matches!(read, ObservedRead::Field { .. }))
+        {
+            private.cancel(CancelCause::Deadline);
+        }
+    });
+    let bounds = Bounds::new(ROOMY, native);
+    let actual = with_ctx(&bounds, None, |ctx| {
+        evaluate_clause_with_population_columns(
+            &assessment.package,
+            &clause,
+            &observations,
+            ctx,
+            site,
+            &probe,
+        )
+    });
+    let parallel = std::thread::available_parallelism().is_ok_and(|lanes| lanes.get() > 1);
+    assert_eq!(actual.projected, parallel.then_some(4096));
+    assert_eq!(actual.verified, None);
+    assert_eq!(probe.cause(), Some(CancelCause::Deadline));
+    assert_eq!(bounds.cancel().cause(), None);
+
+    let actual = actual.native.unwrap();
+    assert_eq!(actual.completed_boolean(), baseline.completed_boolean());
+    assert_eq!(actual.evaluation.stop, baseline.evaluation.stop);
+    assert_eq!(actual.evaluation.location, baseline.evaluation.location);
+    assert_eq!(ordered_reads(&actual), ordered_reads(&baseline));
+    assert_eq!(log.reads(), baseline_log.reads());
+}
+
 #[trace("FR-1077-AC-1", "FR-1077-AC-2")]
 #[test]
 fn named_object_sum_preserves_admission_and_row_bounds() {

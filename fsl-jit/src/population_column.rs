@@ -123,7 +123,11 @@ impl<'a> CpuSumObserver<'a> {
         PopulationColumnAssessment {
             native,
             projected: self.total.get(),
-            verified: if completed { self.verified.get() } else { None },
+            verified: if completed && self.cancel.cause().is_none() {
+                self.verified.get()
+            } else {
+                None
+            },
         }
     }
 }

@@ -437,7 +437,7 @@ pub(crate) struct KernelState<'a, 'e> {
     live_occurrence_limit: u64,
     /// The most value occurrences live at once.
     pub(crate) peak_live_occurrences: u64,
-    iterations: Vec<Option<ActiveIteration>>,
+    iterations: Vec<Option<Iteration>>,
     /// The loss records produced by completed kernel operations.
     losses: Vec<LocatedLoss>,
 }

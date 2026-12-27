@@ -42,7 +42,7 @@ pub struct PopulationColumnAssessment {
     /// Projected total, when the parallel proof was available.
     pub projected: Option<i64>,
     /// Whether the projection and the same native occurrence agreed.
-    /// Set only when the entire clause completed.
+    /// Set only when the entire clause completed and the probe is still live.
     pub verified: Option<bool>,
 }
 
