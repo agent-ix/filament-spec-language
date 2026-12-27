@@ -1659,7 +1659,7 @@ fn with_package_settlement<R>(
             &targets,
             &item_routes,
             &simulated,
-            engines,
+            super::registry_entries(engines),
             operation,
             &limits,
             input.as_ref().map(|input| {

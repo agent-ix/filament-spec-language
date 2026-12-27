@@ -151,3 +151,81 @@ fn member_claim(item: &ResolvedItem) -> Option<&super::ClaimItem> {
     };
     Some(&claim.item)
 }
+
+#[cfg(test)]
+mod tests {
+    use filament_exact::{StopCause, StopRecord};
+    use fsl_replay::{IncompleteCause, Operation, TerminalValue};
+    use ix_trace_rs::trace;
+
+    use crate::analyze::document::{
+        settle_open_items_with_stop, unknown_claim, OpenItem, RegistryEntry, Unprocessed,
+    };
+    use crate::analyze::{AnalyzeLimits, BackendTool, DeadlineSupply};
+
+    use super::*;
+
+    #[test]
+    #[trace("FR-276-AC-1", "FSpec-FR-833-AC-20")]
+    fn typed_open_stop_keeps_only_origin_aligned_pre_engine_records() {
+        let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let stop = StopRecord::search_limit("model_check.max_transitions", 12, 13);
+        assert_eq!(stop.cause, StopCause::SearchLimit);
+
+        for aligns in [true, false] {
+            let ledger = SettledLedger::default();
+            let first = RequestIndex::new(0);
+            let second = RequestIndex::new(1);
+            unknown_claim(first, "OriginalMissing").keep(&ledger);
+            let items = vec![
+                OpenItem {
+                    request_index: first,
+                    claim_name: Some(if aligns { "OriginalMissing" } else { "Other" }.to_owned()),
+                    scoped: false,
+                },
+                OpenItem {
+                    request_index: second,
+                    claim_name: Some("Open".to_owned()),
+                    scoped: false,
+                },
+            ];
+            let selections = if aligns {
+                *ledger.open.borrow_mut() = Some(items);
+                Vec::new()
+            } else {
+                items
+            };
+            let registry = ["z", "a"].into_iter().map(|backend| RegistryEntry {
+                backend: fsl_foundation::BackendId::new(backend),
+                tool: BackendTool::new(backend, "fixture").unwrap(),
+            });
+            let run = settle_open_items_with_stop(
+                selections,
+                stop.clone(),
+                registry,
+                &limits,
+                Operation::Prove,
+                &ledger,
+                &exec,
+            )
+            .expect("the live ledger and supplied writer owner settle open items");
+            let bytes = fsl_foundation::canonical_json::encode(&run.document).unwrap();
+            let read = run.read_outcome(&bytes).expect("strict native outcome");
+            assert_eq!(read.items().len(), 2);
+            assert_eq!(read.items()[0]["request_index"], 0);
+            assert_eq!(read.items()[1]["request_index"], 1);
+            assert_eq!(run.document["registry"][0]["backend"], "a");
+            assert_eq!(run.document["registry"][1]["backend"], "z");
+            assert_eq!(run.records[0].settled_by_disposition(), aligns);
+            for record in &run.records[usize::from(aligns)..] {
+                assert!(matches!(
+                    record.value().native_value(),
+                    TerminalValue::Incomplete(IncompleteCause::Stopped { stop: actual })
+                        if actual.as_ref() == &stop
+                ));
+            }
+        }
+    }
+}

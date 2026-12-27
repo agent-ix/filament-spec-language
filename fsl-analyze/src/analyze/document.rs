@@ -5484,6 +5484,33 @@ pub fn settle_open_items(
     // run's value limits, not by the handle that already tripped.
     let bounds = filament_exact::Bounds::new(limits.value, filament_exact::Cancel::new());
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    settle_open_items_with_stop(
+        items,
+        super::interrupted_record(cause),
+        registry_entries(engines),
+        limits,
+        operation,
+        ledger,
+        &exec,
+    )
+}
+
+/// Settle open rows from a live ledger under the supplied writer owner.
+/// Admission facts alone cannot restore a ledger lost with another process.
+fn settle_open_items_with_stop(
+    items: Vec<OpenItem>,
+    stop: fsl_foundation::stop_record::StopRecord,
+    registry: impl Iterator<Item = RegistryEntry>,
+    limits: &AnalyzeLimits,
+    operation: fsl_replay::Operation,
+    ledger: &SettledLedger,
+    exec: &EvalContext<'_>,
+) -> Result<SettledRun, AnalyzeDocumentError> {
+    // This writer has no graph for a stop's source location or stack.
+    // Keep the original record whole or refuse the projection.
+    if stop.location.is_some() || !stop.call_stack.is_empty() {
+        return Err(AnalyzeDocumentError::Fault);
+    }
     let open = ledger.open.take();
     // The ledger's own items number the records as they were settled. The
     // selections may not, so a record then has to name the same claim.
@@ -5500,10 +5527,7 @@ pub fn settle_open_items(
                 Some(kept) => (item.scoped || kept.scoped, kept.record),
                 None => (
                     item.scoped,
-                    TerminalRecord::open_item_stopped(
-                        item.request_index,
-                        super::interrupted_record(cause),
-                    ),
+                    TerminalRecord::open_item_stopped(item.request_index, stop.clone()),
                 ),
             };
             (
@@ -5540,12 +5564,12 @@ pub fn settle_open_items(
         &BTreeMap::new(),
         &BTreeMap::new(),
         &[],
-        engines,
+        registry,
         operation,
         limits,
         None,
         None,
-        Some(&exec),
+        Some(exec),
     )
 }
 
@@ -5863,6 +5887,13 @@ pub struct RegistryEntry {
     pub backend: BackendId,
     /// Its tool record.
     pub tool: super::BackendTool,
+}
+
+fn registry_entries(engines: &Engines) -> impl Iterator<Item = RegistryEntry> + '_ {
+    engines.tools().map(|(descriptor, tool)| RegistryEntry {
+        backend: descriptor.id().clone(),
+        tool: tool.clone(),
+    })
 }
 
 impl RegistryEntry {
@@ -6848,7 +6879,7 @@ fn with_settlement<'a, R>(
                     &targets,
                     &routes,
                     &simulated,
-                    engines,
+                    registry_entries(engines),
                     operation,
                     &limits,
                     Some((fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
@@ -7635,7 +7666,7 @@ fn write_run(
     targets: &BTreeMap<RequestIndex, BackendId>,
     routes: &BTreeMap<RequestIndex, super::ItemRoute>,
     simulated: &[(Value, Category)],
-    engines: &Engines,
+    registry: impl Iterator<Item = RegistryEntry>,
     operation: fsl_replay::Operation,
     limits: &AnalyzeLimits,
     composition_subject: Option<(
@@ -8021,13 +8052,7 @@ fn write_run(
     });
     // FR-635 "Outputs": `{backend, tool}` of every registered backend,
     // sorted by backend.
-    let mut registry: Vec<RegistryEntry> = engines
-        .tools()
-        .map(|(descriptor, tool)| RegistryEntry {
-            backend: descriptor.id().clone(),
-            tool: tool.clone(),
-        })
-        .collect();
+    let mut registry: Vec<_> = registry.collect();
     registry.sort_unstable_by(|left, right| {
         (left.backend.as_str(), &left.tool).cmp(&(right.backend.as_str(), &right.tool))
     });
