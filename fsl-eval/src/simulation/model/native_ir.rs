@@ -205,6 +205,286 @@ pub struct NativeStateLayout {
     pub bit_len: usize,
 }
 
+/// Byte order for the stable packed-state interchange contract.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativePackedByteOrder {
+    /// Byte 0 carries packed bits 0 through 7.
+    LittleEndian,
+}
+
+/// Bit order within each packed byte.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativePackedBitOrder {
+    /// The least-significant bit of byte 0 is packed bit 0.
+    LeastSignificantBitFirst,
+}
+
+/// Order of fixed-width words over the canonical packed byte stream.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativePackedWordOrder {
+    /// Word 0 contains bits 0 through 63; later words contain increasing ranges.
+    LeastSignificantChunkFirst,
+}
+
+/// Stable order used when emitting a checked finite model's successors.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeSuccessorIdentityOrder {
+    /// Operations are ordered by declaring type identity, then name bytes.
+    pub operations: NativeOperationIdentityOrder,
+    /// Receiver rows follow ascending `(population declaration, object key)`.
+    pub receivers: NativeReceiverIdentityOrder,
+    /// Arguments follow parameter declaration order; the final parameter
+    /// dimension varies fastest.
+    pub parameters: NativeParameterIdentityOrder,
+    /// Frame and finite field-choice dimensions follow checked frame order;
+    /// the final dimension varies fastest.
+    pub frame_candidates: NativeFrameCandidateIdentityOrder,
+    /// Equal transition identities emitted by distinct frame candidates are
+    /// preserved in the expansion stream.
+    pub duplicates: NativeSuccessorDuplicatePolicy,
+}
+
+/// Operation declaration ordering in a native successor stream.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeOperationIdentityOrder {
+    /// Declaring type identity first, operation name bytes second.
+    DeclaringTypeThenNameBytes,
+}
+
+/// Receiver identity ordering in a native successor stream.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeReceiverIdentityOrder {
+    /// Ascending canonical object row identity: population declaration, key.
+    PopulationThenObjectKey,
+}
+
+/// Parameter ordering in a native successor stream.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeParameterIdentityOrder {
+    /// Declared parameter order, with the last finite dimension varying fastest.
+    DeclarationOrderLastFastest,
+}
+
+/// Frame candidate ordering in a native successor stream.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeFrameCandidateIdentityOrder {
+    /// Membership selections in frame order, then final-state fields in row
+    /// order; the final dimension varies fastest.
+    FrameMembershipThenFinalStateFieldsLastFastest,
+}
+
+/// Duplicate successor policy in a native expansion.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeSuccessorDuplicatePolicy {
+    /// Preserve every emitted candidate, even when transition identities match.
+    PreserveOccurrences,
+}
+
+/// Stable checked packed-state view shared by native consumers.
+///
+/// This is a descriptor over the one `NativeStateLayout` owned by
+/// `fsl-eval::simulation`. CPU and GPU providers consume the same identity,
+/// offset, finite-code, and ordering contract; this view does not define a
+/// second packer. Providers emit successors under this contract; request
+/// admission, worker scheduling, accounting, retention, settlement and
+/// counterexample replay remain owned by EN-1.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativePackedLayoutView {
+    /// Version of this stable packed-layout view.
+    pub format_version: u16,
+    /// Exact state bit count, excluding no padding at the end.
+    pub bit_len: usize,
+    /// Packed byte order.
+    pub byte_order: NativePackedByteOrder,
+    /// Bit order within each packed byte.
+    pub bit_order: NativePackedBitOrder,
+    /// Logical word width used by consumers for chunked execution.
+    pub word_width_bits: u8,
+    /// Word order over the canonical byte stream.
+    pub word_order: NativePackedWordOrder,
+    /// Number of logical words needed to cover `bit_len`.
+    pub word_count: usize,
+    /// Zero padding bits in the final logical word.
+    pub trailing_word_padding_bits: u8,
+    /// Object records, not whole-state words, in canonical `(population, key)` order.
+    pub objects: Vec<NativePackedObjectRow>,
+    /// Admitted reference codes in canonical identity order.
+    pub references: Vec<NativeReferenceIdentity>,
+    /// Successor identity and enumeration order shared by backends.
+    pub successor_order: NativeSuccessorIdentityOrder,
+}
+
+/// One immutable object row in the stable packed-layout view.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativePackedObjectRow {
+    /// Canonical fixed identity. Runtime presence and variant do not change it.
+    pub identity: NativeObjectIdentity,
+    /// Bit offset of the runtime membership bit.
+    pub presence_bit_offset: usize,
+    /// Bit offset of the runtime variant tag.
+    pub variant_tag_bit_offset: usize,
+    /// Width of the runtime variant tag in bits.
+    pub variant_tag_bit_width: u8,
+    /// Admitted variants and their field codes in declaration order.
+    pub variants: Vec<NativePackedVariantRow>,
+}
+
+/// One variant row and its ordered fields.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativePackedVariantRow {
+    /// Checked variant declaration identity.
+    pub declaration: DeclarationKey,
+    /// Fields in checked effective-attribute order.
+    pub fields: Vec<NativePackedFieldCode>,
+}
+
+/// One field's exact packed region and injective finite code.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativePackedFieldCode {
+    /// Stable field slot shared across variants.
+    pub index: u32,
+    /// Checked field declaration identity.
+    pub declaration: DeclarationKey,
+    /// Start of the field region, including the optional-presence bit when set.
+    pub bit_offset: usize,
+    /// Total field width, including the optional-presence bit when set.
+    pub bit_width: u8,
+    /// Payload start after the optional-presence bit, when present.
+    pub value_bit_offset: usize,
+    /// Payload width excluding the optional-presence bit.
+    pub value_bit_width: u8,
+    /// Whether the first bit is an optional-presence bit.
+    pub optional: bool,
+    /// Injective finite encoding of the field value payload.
+    pub finite_code: NativeFiniteCode,
+}
+
+/// Exact finite code mapping for one checked scalar domain.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NativeFiniteCode {
+    /// `false = 0`, `true = 1`.
+    BooleanZeroOne,
+    /// The exact 64-bit IEEE-754 payload is retained unchanged.
+    Binary64BitPattern,
+    /// Integer ordinal is the mathematical value minus `lower`.
+    IntegerOffsetFromLower {
+        /// Inclusive lower value and ordinal origin.
+        lower: String,
+        /// Inclusive upper value.
+        upper: String,
+    },
+    /// Enum ordinal follows checked declaration order.
+    EnumerationOrdinal {
+        /// Enum declaration identity.
+        declaration: NodeKey,
+        /// Members in their checked declaration order.
+        variants: Vec<VariantId>,
+    },
+    /// Reference ordinal follows the canonical reference identity list.
+    ReferenceOrdinal {
+        /// Declared reference target.
+        target: filament_exact::EffectiveId,
+        /// Valid identities in canonical order.
+        identities: Vec<NativeReferenceIdentity>,
+    },
+    /// `None = 0`; `Some(value) = 1 + inner_code(value)`.
+    OptionalNoneThenPayloadPlusOne {
+        /// Injective payload code.
+        inner: Box<NativeFiniteCode>,
+    },
+}
+
+impl NativeStateLayout {
+    /// Project the evaluator-owned checked layout into the stable shared
+    /// backend view. No packing or state bytes are generated here.
+    #[must_use]
+    pub fn packed_view(&self) -> NativePackedLayoutView {
+        let objects = self
+            .objects
+            .iter()
+            .map(|object| NativePackedObjectRow {
+                identity: object.identity.clone(),
+                presence_bit_offset: object.presence_bit,
+                variant_tag_bit_offset: object.variant_bit,
+                variant_tag_bit_width: object.variant_width,
+                variants: object
+                    .variants
+                    .iter()
+                    .map(|variant| NativePackedVariantRow {
+                        declaration: variant.declaration.clone(),
+                        fields: variant
+                            .fields
+                            .iter()
+                            .map(|field| NativePackedFieldCode {
+                                index: field.index,
+                                declaration: field.declaration.clone(),
+                                bit_offset: field.bit_offset,
+                                bit_width: field.bit_width,
+                                value_bit_offset: field.bit_offset + usize::from(field.optional),
+                                value_bit_width: field.bit_width - u8::from(field.optional),
+                                optional: field.optional,
+                                finite_code: finite_code(&field.domain),
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        objects.sort_by(|left: &NativePackedObjectRow, right| left.identity.cmp(&right.identity));
+        NativePackedLayoutView {
+            format_version: 1,
+            bit_len: self.bit_len,
+            byte_order: NativePackedByteOrder::LittleEndian,
+            bit_order: NativePackedBitOrder::LeastSignificantBitFirst,
+            word_width_bits: 64,
+            word_order: NativePackedWordOrder::LeastSignificantChunkFirst,
+            word_count: self.bit_len / 64 + usize::from(self.bit_len % 64 != 0),
+            trailing_word_padding_bits: u8::try_from((64 - self.bit_len % 64) % 64)
+                .expect("word padding is below 64 bits"),
+            objects,
+            references: self.references.clone(),
+            successor_order: NativeSuccessorIdentityOrder {
+                operations: NativeOperationIdentityOrder::DeclaringTypeThenNameBytes,
+                receivers: NativeReceiverIdentityOrder::PopulationThenObjectKey,
+                parameters: NativeParameterIdentityOrder::DeclarationOrderLastFastest,
+                frame_candidates:
+                    NativeFrameCandidateIdentityOrder::FrameMembershipThenFinalStateFieldsLastFastest,
+                duplicates: NativeSuccessorDuplicatePolicy::PreserveOccurrences,
+            },
+        }
+    }
+}
+
+fn finite_code(domain: &NativeValueDomain) -> NativeFiniteCode {
+    match domain {
+        NativeValueDomain::Boolean => NativeFiniteCode::BooleanZeroOne,
+        NativeValueDomain::Binary64 => NativeFiniteCode::Binary64BitPattern,
+        NativeValueDomain::Integer { lower, upper, .. } => {
+            NativeFiniteCode::IntegerOffsetFromLower {
+                lower: lower.clone(),
+                upper: upper.clone(),
+            }
+        }
+        NativeValueDomain::Enumeration {
+            declaration,
+            variants,
+            ..
+        } => NativeFiniteCode::EnumerationOrdinal {
+            declaration: declaration.clone(),
+            variants: variants.clone(),
+        },
+        NativeValueDomain::Reference { target, identities } => NativeFiniteCode::ReferenceOrdinal {
+            target: target.clone(),
+            identities: identities.clone(),
+        },
+        NativeValueDomain::Optional { inner, .. } => {
+            NativeFiniteCode::OptionalNoneThenPayloadPlusOne {
+                inner: Box::new(finite_code(inner)),
+            }
+        }
+    }
+}
+
 /// A stable checked source locus carried by copied IR nodes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeSourceLocus {
@@ -1094,4 +1374,99 @@ pub struct NativeCandidateResult {
     pub invariants: Vec<NativeInvariantOutcome>,
     /// Number of candidate/result charges already applied by the kernel.
     pub charged_candidates: u64,
+}
+
+#[cfg(test)]
+mod packed_view_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn declaration(node: &str) -> DeclarationKey {
+        DeclarationKey {
+            package: "test/native-packed-view".to_owned(),
+            node: format!("ix://test/native-packed-view/{node}"),
+        }
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1", "FR-1070-AC-5")]
+    fn packed_view_exposes_row_codes_offsets_word_order_and_successor_order() {
+        let population = declaration("counters");
+        let object_type = declaration("Counter");
+        let field_declaration = declaration("Counter/flag");
+        let layout = NativeStateLayout {
+            objects: vec![NativeObjectLayout {
+                identity: NativeObjectIdentity {
+                    population: population.clone(),
+                    key: b"alpha".to_vec(),
+                    universe: None,
+                },
+                variants: vec![NativeVariantLayout {
+                    declaration: object_type.clone(),
+                    effective: None,
+                    conforms_to: vec![object_type.clone()],
+                    fields: vec![NativeFieldLayout {
+                        index: 0,
+                        owner: None,
+                        declaration: field_declaration.clone(),
+                        name: "flag".to_owned(),
+                        domain: NativeValueDomain::Optional {
+                            inner: Box::new(NativeValueDomain::Boolean),
+                            depth: 1,
+                        },
+                        optional: true,
+                        bit_offset: 3,
+                        bit_width: 3,
+                    }],
+                }],
+                presence_bit: 0,
+                variant_bit: 1,
+                variant_width: 1,
+            }],
+            references: Vec::new(),
+            bit_len: 6,
+        };
+        let view = layout.packed_view();
+        assert_eq!(view.format_version, 1);
+        assert_eq!(view.byte_order, NativePackedByteOrder::LittleEndian);
+        assert_eq!(
+            view.bit_order,
+            NativePackedBitOrder::LeastSignificantBitFirst
+        );
+        assert_eq!(view.word_width_bits, 64);
+        assert_eq!(
+            view.word_order,
+            NativePackedWordOrder::LeastSignificantChunkFirst
+        );
+        assert_eq!(view.word_count, 1);
+        assert_eq!(view.trailing_word_padding_bits, 58);
+        assert_eq!(view.objects.len(), 1);
+        assert_eq!(view.objects[0].identity.population, population);
+        assert_eq!(view.objects[0].identity.key, b"alpha");
+        let view_field = &view.objects[0].variants[0].fields[0];
+        assert_eq!(view_field.declaration, field_declaration);
+        assert_eq!((view_field.bit_offset, view_field.bit_width), (3, 3));
+        assert_eq!(
+            (view_field.value_bit_offset, view_field.value_bit_width),
+            (4, 2)
+        );
+        assert!(view_field.optional);
+        assert_eq!(
+            view_field.finite_code,
+            NativeFiniteCode::OptionalNoneThenPayloadPlusOne {
+                inner: Box::new(NativeFiniteCode::BooleanZeroOne),
+            }
+        );
+        assert_eq!(
+            view.successor_order,
+            NativeSuccessorIdentityOrder {
+                operations: NativeOperationIdentityOrder::DeclaringTypeThenNameBytes,
+                receivers: NativeReceiverIdentityOrder::PopulationThenObjectKey,
+                parameters: NativeParameterIdentityOrder::DeclarationOrderLastFastest,
+                frame_candidates:
+                    NativeFrameCandidateIdentityOrder::FrameMembershipThenFinalStateFieldsLastFastest,
+                duplicates: NativeSuccessorDuplicatePolicy::PreserveOccurrences,
+            }
+        );
+    }
 }

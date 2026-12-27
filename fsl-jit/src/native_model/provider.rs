@@ -75,7 +75,7 @@ impl NativeSuccessorKernel for NativeKernel {
             // order before advancing its argument odometer. The packed object
             // slots are a separate layout order, so recover this sequence from
             // the layout's canonical reference universe.
-            let receiver_indices = receiver_order(&self.ir, operation)?;
+            let receiver_indices = receiver_order(&self.ir, operation);
             let parameter_radices = operation
                 .parameters
                 .iter()
@@ -217,31 +217,29 @@ impl Iterator for ReceiverParameterOrder<'_> {
     }
 }
 
-/// Return fixed object slots in the same order as their canonical admitted
-/// receiver references. The packed state layout order is not the transition
-/// enumeration order.
-fn receiver_order(
-    ir: &NativeModelIr,
-    operation: &NativeOperation,
-) -> Result<Vec<usize>, ExpansionFailure> {
-    let mut ordered = Vec::new();
-    for reference in &ir.layout.references {
-        let Some((object_index, _)) = ir.layout.objects.iter().enumerate().find(|(_, object)| {
-            object.identity.universe.as_ref() == Some(reference.reference.universe())
-                && object.identity.key.as_slice()
-                    == reference.reference.object().as_str().as_bytes()
-                && object.variants.iter().any(|variant| {
-                    variant.declaration == operation.receiver_variant
-                        && variant.effective.as_ref() == Some(reference.reference.object_type())
-                })
-        }) else {
-            continue;
-        };
-        if !ordered.contains(&object_index) {
-            ordered.push(object_index);
-        }
-    }
-    Ok(ordered)
+/// Return fixed object slots in FR-120's canonical `(population, key)` row
+/// order. The packed state layout's physical bit order is not an enumeration
+/// order contract, so sort by the immutable identity tuple explicitly.
+fn receiver_order(ir: &NativeModelIr, operation: &NativeOperation) -> Vec<usize> {
+    let mut ordered = ir
+        .layout
+        .objects
+        .iter()
+        .enumerate()
+        .filter(|(_, object)| {
+            object
+                .variants
+                .iter()
+                .any(|variant| variant.declaration == operation.receiver_variant)
+        })
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    ordered.sort_by(|left, right| {
+        ir.layout.objects[*left]
+            .identity
+            .cmp(&ir.layout.objects[*right].identity)
+    });
+    ordered
 }
 
 impl NativeKernel {
@@ -497,16 +495,77 @@ fn broken() -> ExpansionFailure {
 
 #[cfg(test)]
 mod tests {
-    use super::ReceiverParameterOrder;
+    use super::{receiver_order, ReceiverParameterOrder};
+    use fsl_eval::simulation::native_ir::{
+        NativeInitialStates, NativeIrNodeIdentity, NativeModelIr, NativeObjectIdentity,
+        NativeObjectLayout, NativeOperation, NativeSourceLocus, NativeStateLayout,
+        NativeVariantLayout,
+    };
+
+    fn declaration(node: &str) -> filament_checked::key::DeclarationKey {
+        filament_checked::key::DeclarationKey {
+            package: "test/native-order".to_owned(),
+            node: format!("ix://test/native-order/{node}"),
+        }
+    }
 
     #[test]
-    fn two_receivers_then_two_parameter_dimensions_match_reference_order() {
-        // The canonical reference walk yields object slots [3, 1] for this
-        // fixture; the reference invocation loop exhausts every parameter
-        // tuple for one receiver before advancing to the next receiver.
-        let actual = ReceiverParameterOrder::new(&[3, 1], vec![2, 2]).collect::<Vec<_>>();
+    fn actual_receiver_order_and_parameter_odometer_match_reference_for_two_by_two() {
+        let receiver_variant = declaration("Counter");
+        let operation_key = declaration("Counter/change");
+        let identity = |key: &str| NativeObjectIdentity {
+            population: declaration("counters"),
+            key: key.as_bytes().to_vec(),
+            universe: None,
+        };
+        let object = |key: &str| NativeObjectLayout {
+            identity: identity(key),
+            variants: vec![NativeVariantLayout {
+                declaration: receiver_variant.clone(),
+                effective: None,
+                conforms_to: vec![receiver_variant.clone()],
+                fields: Vec::new(),
+            }],
+            presence_bit: 0,
+            variant_bit: 0,
+            variant_width: 0,
+        };
+        let ir = NativeModelIr {
+            layout: NativeStateLayout {
+                // Deliberately reverse physical rows: receiver_order must
+                // recover canonical object-row order from identity tuples.
+                objects: vec![object("z"), object("a")],
+                references: Vec::new(),
+                bit_len: 0,
+            },
+            initial: NativeInitialStates::ReferenceGenerator,
+            operations: vec![NativeOperation {
+                declaration: operation_key.clone(),
+                operation_text: "Counter::change".to_owned(),
+                receiver_variant: receiver_variant.clone(),
+                parameters: Vec::new(),
+                preconditions: Vec::new(),
+                postconditions: Vec::new(),
+                frame: Vec::new(),
+                candidate_order: Vec::new(),
+                locus: NativeSourceLocus {
+                    declaration: operation_key.clone(),
+                    node: NativeIrNodeIdentity::Declaration(operation_key),
+                    artifact_id: None,
+                    coordinates: None,
+                },
+            }],
+            invariants: Vec::new(),
+        };
+        let receivers = receiver_order(&ir, &ir.operations[0]);
+        assert_eq!(receivers, [1, 0], "canonical identity sorts key a before z");
+        let actual = ReceiverParameterOrder::new(&receivers, vec![2, 2]).collect::<Vec<_>>();
+
+        // Independent FR-120 reference loop: canonical receiver rows outermost,
+        // then argument values in declaration order with the final argument
+        // varying fastest.
         let mut reference = Vec::new();
-        for receiver in [3, 1] {
+        for receiver in [1, 0] {
             for first in 0..2 {
                 for second in 0..2 {
                     reference.push((receiver, vec![first, second]));

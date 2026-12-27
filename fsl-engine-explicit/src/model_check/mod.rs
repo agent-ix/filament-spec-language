@@ -59,8 +59,8 @@ pub use check::check_protocol_finalizing;
 #[doc(hidden)]
 pub use check::ProtocolFinalizer;
 pub use check::{
-    check_model, check_protocol, check_protocol_constrained, ModelCheckRequest,
-    ModelCheckRequestIdentity, ProtocolCheckRequest,
+    check_model, check_protocol, check_protocol_constrained, prepare_native_successors,
+    ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
 };
 #[doc(hidden)]
 pub use check::{
@@ -97,8 +97,8 @@ pub use hyper::{read_closed_undefined, ClosedRead};
 pub use initial::keyed_initial_states;
 pub use native_prepare::{
     NativePreparationBudget, NativePreparationFailure, NativePreparationLimit,
-    NativePreparationLimits, NativePreparationNeeded, NativePreparationRefusal, NativeRefusalCode,
-    NativeRefusalLocus, NativeUnsupportedConstruct,
+    NativePreparationLimits, NativePreparationNeeded, NativePreparationRefusal,
+    NativePreparationRoute, NativeRefusalCode, NativeRefusalLocus, NativeUnsupportedConstruct,
 };
 #[cfg(feature = "engine-probe")]
 pub use probe::{ModelCheckProbe, ModelCheckProbeSnapshot};

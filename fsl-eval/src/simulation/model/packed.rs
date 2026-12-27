@@ -230,20 +230,27 @@ impl PackedLayout {
                     let Some(first) = variants.first() else {
                         return Ok(None);
                     };
+                    let mut copied_variants = Vec::new();
+                    for variant in variants {
+                        meter().map_err(NativeIrExportError::Meter)?;
+                        copied_variants.push(variant.clone());
+                    }
                     NativeValueDomain::Enumeration {
                         declaration: first.owner().clone(),
-                        variants: variants.clone(),
+                        variants: copied_variants,
                         ordered: *ordered,
                     }
                 }
                 PackedValueType::Reference {
                     target, references, ..
                 } => {
-                    let identities = references
-                        .iter()
-                        .cloned()
-                        .map(|reference| NativeReferenceIdentity { reference })
-                        .collect();
+                    let mut identities = Vec::new();
+                    for reference in references {
+                        meter().map_err(NativeIrExportError::Meter)?;
+                        identities.push(NativeReferenceIdentity {
+                            reference: reference.clone(),
+                        });
+                    }
                     NativeValueDomain::Reference {
                         target: target.clone(),
                         identities,
@@ -284,11 +291,11 @@ impl PackedLayout {
                 else {
                     return Err(NativeIrExportError::UnrepresentableLayout);
                 };
-                let mut variants = Vec::with_capacity(object.variants.len());
+                let mut variants = Vec::new();
                 for variant in &object.variants {
                     meter().map_err(NativeIrExportError::Meter)?;
                     let mut field_offset = payload_start;
-                    let mut fields = Vec::with_capacity(variant.fields.len());
+                    let mut fields = Vec::new();
                     for field in &variant.fields {
                         meter().map_err(NativeIrExportError::Meter)?;
                         let Some(width) = field.bit_len() else {
@@ -369,29 +376,59 @@ impl PackedLayout {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<Self>, Stop> {
-        let mut packed_populations = Vec::with_capacity(populations.len());
+        match Self::new_metered(
+            populations,
+            universes,
+            fields,
+            references,
+            binary64,
+            bounds,
+            storage,
+            &mut || Ok::<(), std::convert::Infallible>(()),
+        ) {
+            Ok(layout) => Ok(layout),
+            Err(PackedLayoutBuildError::Model(stop)) => Err(stop),
+            Err(PackedLayoutBuildError::Meter(never)) => match never {},
+        }
+    }
+
+    pub(crate) fn new_metered<E>(
+        populations: &[StatePopulation],
+        universes: &BTreeMap<DeclarationKey, Vec<String>>,
+        fields: &BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
+        references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
+        binary64: bool,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<Self>, PackedLayoutBuildError<E>> {
+        let mut packed_populations = Vec::new();
         let mut bit_len = 0usize;
         for population in populations {
+            meter().map_err(PackedLayoutBuildError::Meter)?;
             let Some(object_keys) = universes.get(&population.key) else {
                 return Ok(None);
             };
-            let mut objects = Vec::with_capacity(object_keys.len());
+            let mut objects = Vec::new();
             for object_key in object_keys {
-                let mut variants = Vec::with_capacity(population.member_types.len());
+                meter().map_err(PackedLayoutBuildError::Meter)?;
+                let mut variants = Vec::new();
                 for type_identity in &population.member_types {
+                    meter().map_err(PackedLayoutBuildError::Meter)?;
                     let Some(declared) = fields.get(type_identity) else {
                         return Ok(None);
                     };
-                    let mut packed_fields = Vec::with_capacity(declared.len());
+                    let mut packed_fields = Vec::new();
                     let mut variant_bits = 0usize;
                     for field in declared.iter() {
-                        let Some(value) = PackedValueType::new(
+                        let Some(value) = PackedValueType::new_metered(
                             &field.value_type,
                             references,
                             binary64,
                             0,
                             bounds,
                             storage,
+                            meter,
                         )?
                         else {
                             return Ok(None);
@@ -443,13 +480,16 @@ impl PackedLayout {
                 objects,
             });
         }
-        let references = references
-            .values()
-            .flat_map(|values| values.iter().cloned())
-            .collect();
+        let mut packed_references = Vec::new();
+        for values in references.values() {
+            for reference in values {
+                meter().map_err(PackedLayoutBuildError::Meter)?;
+                packed_references.push(reference.clone());
+            }
+        }
         Ok(Some(Self {
             populations: packed_populations,
-            references,
+            references: packed_references,
             bit_len,
         }))
     }
@@ -630,6 +670,11 @@ impl PackedLayout {
     }
 }
 
+pub(super) enum PackedLayoutBuildError<E> {
+    Meter(E),
+    Model(Stop),
+}
+
 /// The result of one kernel operation, with its stop as the error.
 fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
     match outcome {
@@ -647,6 +692,31 @@ impl PackedValueType {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<Self>, Stop> {
+        match Self::new_metered(
+            value_type,
+            references,
+            binary64,
+            depth,
+            bounds,
+            storage,
+            &mut || Ok::<(), std::convert::Infallible>(()),
+        ) {
+            Ok(value) => Ok(value),
+            Err(PackedLayoutBuildError::Model(stop)) => Err(stop),
+            Err(PackedLayoutBuildError::Meter(never)) => match never {},
+        }
+    }
+
+    fn new_metered<E>(
+        value_type: &ValueType,
+        references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
+        binary64: bool,
+        depth: usize,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<Self>, PackedLayoutBuildError<E>> {
+        meter().map_err(PackedLayoutBuildError::Meter)?;
         if depth > 16 {
             return Ok(None);
         }
@@ -661,7 +731,8 @@ impl PackedValueType {
                     None,
                     bounds,
                     storage,
-                ))?;
+                ))
+                .map_err(PackedLayoutBuildError::Model)?;
                 let Some(bits) = distance
                     .to_u64()
                     .and_then(|distance| distance.checked_add(1))
@@ -671,15 +742,23 @@ impl PackedValueType {
                 };
                 Some(Self::Integer {
                     lower: StorageBox::admitted(
-                        interval.lower().checked_copy(bounds, storage)?,
+                        interval
+                            .lower()
+                            .checked_copy(bounds, storage)
+                            .map_err(PackedLayoutBuildError::Model)?,
                         bounds,
                         storage,
-                    )?,
+                    )
+                    .map_err(PackedLayoutBuildError::Model)?,
                     upper: StorageBox::admitted(
-                        interval.upper().checked_copy(bounds, storage)?,
+                        interval
+                            .upper()
+                            .checked_copy(bounds, storage)
+                            .map_err(PackedLayoutBuildError::Model)?,
                         bounds,
                         storage,
-                    )?,
+                    )
+                    .map_err(PackedLayoutBuildError::Model)?,
                     bits,
                 })
             }
@@ -699,18 +778,28 @@ impl PackedValueType {
                 })
             }),
             ValueType::Option(payload) => {
-                let Some(inner) =
-                    Self::new(payload, references, binary64, depth + 1, bounds, storage)?
+                let Some(inner) = Self::new_metered(
+                    payload,
+                    references,
+                    binary64,
+                    depth + 1,
+                    bounds,
+                    storage,
+                    meter,
+                )?
                 else {
                     return Ok(None);
                 };
                 Some(Self::Option {
                     payload: Box::new(inner),
                     payload_type: StorageBox::admitted(
-                        payload.checked_copy(bounds, storage)?,
+                        payload
+                            .checked_copy(bounds, storage)
+                            .map_err(PackedLayoutBuildError::Model)?,
                         bounds,
                         storage,
-                    )?,
+                    )
+                    .map_err(PackedLayoutBuildError::Model)?,
                 })
             }
             _ => None,

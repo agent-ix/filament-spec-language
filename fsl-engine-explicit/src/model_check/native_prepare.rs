@@ -218,6 +218,18 @@ pub struct NativePreparationRefusal {
     pub locus: NativeRefusalLocus,
 }
 
+/// Result of complete native-profile selection and preparation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NativePreparationRoute {
+    /// The request is outside native routing or has no finite packed layout.
+    Reference,
+    /// A checked construct is outside the native profile; retain its typed
+    /// stable refusal and exact checked source locus for the API caller.
+    ReferenceRefused(NativePreparationRefusal),
+    /// The kernel was fully prepared and installed on the system.
+    Native,
+}
+
 impl NativePreparationRefusal {
     /// Preserve the checked exporter’s typed refusal family and exact source
     /// locus at the public native preparation boundary.
@@ -256,6 +268,16 @@ impl NativePreparationRefusal {
             code,
             construct,
             locus: NativeRefusalLocus::Checked(locus),
+        }
+    }
+
+    /// Create a stable request-member refusal with no source-authored node.
+    #[must_use]
+    pub fn request_member(construct: NativeUnsupportedConstruct, path: impl Into<String>) -> Self {
+        Self {
+            code: NativeRefusalCode::Unsupported,
+            construct,
+            locus: NativeRefusalLocus::RequestMember { path: path.into() },
         }
     }
 }
@@ -612,6 +634,34 @@ mod tests {
                 refusal.locus,
                 NativeRefusalLocus::Checked(source_locus.clone()),
                 "{kind:?} preserves its source-authenticated locus"
+            );
+        }
+        for (construct, path) in [
+            (
+                NativeUnsupportedConstruct::TemporalRequest,
+                "request.temporal_clock_selections",
+            ),
+            (
+                NativeUnsupportedConstruct::ReductionRequest,
+                "request.reductions",
+            ),
+            (
+                NativeUnsupportedConstruct::FingerprintRequest,
+                "request.fingerprint",
+            ),
+            (
+                NativeUnsupportedConstruct::SpillRequest,
+                "request.spill_memory_ceiling_bytes",
+            ),
+        ] {
+            let refusal = NativePreparationRefusal::request_member(construct, path);
+            assert_eq!(refusal.code, NativeRefusalCode::Unsupported);
+            assert_eq!(refusal.construct, construct);
+            assert_eq!(
+                refusal.locus,
+                NativeRefusalLocus::RequestMember {
+                    path: path.to_owned()
+                }
             );
         }
     }

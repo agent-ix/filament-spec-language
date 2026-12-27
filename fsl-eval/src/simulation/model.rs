@@ -3765,10 +3765,7 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
         meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<Option<NativeStateLayout>, NativeIrExportError<E>> {
-        let Some(layout) = self
-            .packed_layout(ctx)
-            .map_err(NativeIrExportError::Model)?
-        else {
+        let Some(layout) = self.packed_layout_for_metered(true, ctx, meter)? else {
             return Ok(None);
         };
         let Some(mut native) = layout.native_ir_layout(meter, ctx)? else {
@@ -3776,6 +3773,7 @@ impl<'a> ModelSystem<'a> {
         };
         let mut field_indices = Vec::<(EffectiveId, String, u32)>::new();
         for object in &mut native.objects {
+            meter().map_err(NativeIrExportError::Meter)?;
             let object_key = std::str::from_utf8(&object.identity.key)
                 .map_err(|_| NativeIrExportError::UnrepresentableLayout)?;
             let Some(first_variant) = object.variants.first() else {
@@ -3792,6 +3790,7 @@ impl<'a> ModelSystem<'a> {
                 .map_err(|failure| NativeIrExportError::Admission(failure))?;
             object.identity.universe = Some(universe_reference.universe().clone());
             for variant in &mut object.variants {
+                meter().map_err(NativeIrExportError::Meter)?;
                 let Some(effective) = self.model.type_identity(&variant.declaration) else {
                     return Err(NativeIrExportError::Unsupported {
                         kind: NativeIrUnsupported::ValueShape,
@@ -3849,14 +3848,17 @@ impl<'a> ModelSystem<'a> {
                 }
             }
         }
-        let variant_declarations = native
-            .objects
-            .iter()
-            .flat_map(|object| object.variants.iter())
-            .map(|variant| variant.declaration.clone())
-            .collect::<BTreeSet<_>>();
+        let mut variant_declarations = BTreeSet::new();
+        for object in &native.objects {
+            for variant in &object.variants {
+                meter().map_err(NativeIrExportError::Meter)?;
+                variant_declarations.insert(variant.declaration.clone());
+            }
+        }
         for object in &mut native.objects {
+            meter().map_err(NativeIrExportError::Meter)?;
             for variant in &mut object.variants {
+                meter().map_err(NativeIrExportError::Meter)?;
                 let Some(effective) = self.model.type_identity(&variant.declaration) else {
                     return Err(NativeIrExportError::UnrepresentableLayout);
                 };
@@ -4286,12 +4288,13 @@ impl<'a> ModelSystem<'a> {
             return Ok(None);
         };
 
-        let mut invariant_entries = self
-            .input
-            .state_clauses
-            .iter()
-            .filter(|entry| entry.invariant)
-            .collect::<Vec<_>>();
+        let mut invariant_entries = Vec::new();
+        for entry in &self.input.state_clauses {
+            meter().map_err(NativeIrExportError::Meter)?;
+            if entry.invariant {
+                invariant_entries.push(entry);
+            }
+        }
         invariant_entries.sort_by(|left, right| left.name.as_bytes().cmp(right.name.as_bytes()));
         let mut invariants = Vec::new();
         for entry in invariant_entries {
@@ -4299,7 +4302,11 @@ impl<'a> ModelSystem<'a> {
             invariants.push(self.native_state_clause(entry, &layout, ctx, meter)?);
         }
 
-        let mut operations = self.applications.values().flatten().collect::<Vec<_>>();
+        let mut operations = Vec::new();
+        for application in self.applications.values().flatten() {
+            meter().map_err(NativeIrExportError::Meter)?;
+            operations.push(application);
+        }
         operations.sort_by(|left, right| {
             (left.declaring.clone(), left.name.as_bytes())
                 .cmp(&(right.declaring.clone(), right.name.as_bytes()))
@@ -4655,6 +4662,79 @@ impl<'a> ModelSystem<'a> {
             ctx.builder(),
         )
         .map_err(ExpansionFailure::from_stop)?
+        .map(std::sync::Arc::new);
+        Ok(cache.get_or_init(|| layout).clone())
+    }
+
+    fn packed_layout_for_metered<E>(
+        &self,
+        binary64: bool,
+        ctx: &EvalContext<'_>,
+        meter: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<std::sync::Arc<PackedLayout>>, NativeIrExportError<E>> {
+        let cache = if binary64 {
+            &self.packed_layout
+        } else {
+            &self.reconstruction_layout
+        };
+        if let Some(layout) = cache.get() {
+            return Ok(layout.clone());
+        }
+        let mut references = BTreeMap::<EffectiveId, Vec<ObjectReference>>::new();
+        for population in &self.populations {
+            meter().map_err(NativeIrExportError::Meter)?;
+            let Some(objects) = self.universes.get(&population.key) else {
+                continue;
+            };
+            for type_key in &population.member_types {
+                meter().map_err(NativeIrExportError::Meter)?;
+                let Some(target) = self.model.type_identity(type_key) else {
+                    continue;
+                };
+                let values = references.entry(target).or_default();
+                for object in objects {
+                    meter().map_err(NativeIrExportError::Meter)?;
+                    let reference = match self.model.object_reference(
+                        type_key,
+                        object,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    ) {
+                        Ok(reference) => reference,
+                        Err(AdmissionFailure::Stopped(stop)) => {
+                            return Err(NativeIrExportError::Model(ExpansionFailure::from_stop(
+                                stop,
+                            )));
+                        }
+                        Err(AdmissionFailure::Recorded(record)) => {
+                            return Err(NativeIrExportError::Model(ExpansionFailure::Stopped(
+                                record,
+                            )));
+                        }
+                        Err(failure) => return Err(NativeIrExportError::Admission(failure)),
+                    };
+                    if !values.contains(&reference) {
+                        values.push(reference);
+                    }
+                }
+            }
+        }
+        let layout = PackedLayout::new_metered(
+            &self.populations,
+            &self.universes,
+            &self.fields,
+            &references,
+            binary64,
+            ctx.bounds(),
+            ctx.builder(),
+            meter,
+        )
+        .map_err(|error| match error {
+            packed::PackedLayoutBuildError::Meter(error) => NativeIrExportError::Meter(error),
+            packed::PackedLayoutBuildError::Model(stop) => {
+                NativeIrExportError::Model(ExpansionFailure::from_stop(stop))
+            }
+        })?
         .map(std::sync::Arc::new);
         Ok(cache.get_or_init(|| layout).clone())
     }

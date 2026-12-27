@@ -4,7 +4,9 @@ mod worker_determinism_tests {
     use super::*;
     use crate::counter;
     use crate::counter::CounterStarts as _;
-    use crate::model_check::NativePreparationLimits;
+    use crate::model_check::{
+        NativePreparationLimits, NativePreparationRoute, NativeRefusalCode, NativeRefusalLocus,
+    };
     use crate::units::{config_object, unit, Atoms, Domain, World};
     use filament_semantic_value::checking::CheckMode;
     use fsl_eval::simulation::test_route::with_ctx;
@@ -199,6 +201,17 @@ mod worker_determinism_tests {
             smt_run: Default::default(),
             native_prepare_limits: NativePreparationLimits::default(),
         };
+        let refusal = with_ctx(|ctx| {
+            let system = ModelSystem::new(request.subject.simulation.clone(), ctx)
+                .expect("the profile request admits its reference model");
+            super::prepare_native_successors(&request, &system, ctx)
+        })
+        .expect("unsupported profile selects the reference route");
+        let NativePreparationRoute::ReferenceRefused(refusal) = refusal else {
+            panic!("the direct prep API must preserve a typed refusal: {refusal:?}");
+        };
+        assert_eq!(refusal.code, NativeRefusalCode::Unsupported);
+        assert!(matches!(refusal.locus, NativeRefusalLocus::Checked(_)));
         let outcome = with_ctx(|ctx| check_model(request, ctx));
         assert!(
             outcome.is_ok(),

@@ -99,7 +99,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::InitialStream;
 use fsl_foundation::stop_record::StopRecord;
 
-use super::{NativePreparationBudget, NativePreparationRefusal};
+use super::{NativePreparationBudget, NativePreparationRefusal, NativePreparationRoute};
 use crate::model_check::exec;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
@@ -346,27 +346,56 @@ fn read_system<'a>(
 }
 
 /// Classify and, only for a complete admitted profile, prepare/install the
-/// native EN-1 successor provider. The first projection is route-only and is
-/// discarded; the second starts the caller-metered preparation phase.
-fn maybe_install_native<'a>(
+/// native EN-1 successor provider. This direct preparation API returns a
+/// typed refusal with the checked locus when the reference route is selected
+/// for an unsupported model. Once a complete IR is admitted, compiler stops
+/// and failures are returned directly and never trigger reference fallback.
+pub fn prepare_native_successors<'a>(
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'a>,
     ctx: &mut EvalContext<'_>,
-) -> Result<(), ModelCheckRefusal> {
+) -> Result<NativePreparationRoute, ModelCheckRefusal> {
     let Some(compiler) = system.input().native_kernel_compiler() else {
-        return Ok(());
+        return Ok(NativePreparationRoute::Reference);
     };
-    if request.fingerprint.is_some()
-        || request.spill_memory_ceiling_bytes.is_some()
-        || !request.reductions.is_empty()
-        || !request.temporal_clock_selections.is_empty()
-        || !matches!(
-            &request.item,
-            ModelCheckItem::Clause { clause, .. }
-                if matches!(clause.property_form(), Some(PropertyForm::Safety | PropertyForm::ReachableInvariant))
-        )
-    {
-        return Ok(());
+    if request.fingerprint.is_some() {
+        return Ok(NativePreparationRoute::ReferenceRefused(
+            NativePreparationRefusal::request_member(
+                super::NativeUnsupportedConstruct::FingerprintRequest,
+                "request.fingerprint",
+            ),
+        ));
+    }
+    if request.spill_memory_ceiling_bytes.is_some() {
+        return Ok(NativePreparationRoute::ReferenceRefused(
+            NativePreparationRefusal::request_member(
+                super::NativeUnsupportedConstruct::SpillRequest,
+                "request.spill_memory_ceiling_bytes",
+            ),
+        ));
+    }
+    if !request.reductions.is_empty() {
+        return Ok(NativePreparationRoute::ReferenceRefused(
+            NativePreparationRefusal::request_member(
+                super::NativeUnsupportedConstruct::ReductionRequest,
+                "request.reductions",
+            ),
+        ));
+    }
+    if !request.temporal_clock_selections.is_empty() {
+        return Ok(NativePreparationRoute::ReferenceRefused(
+            NativePreparationRefusal::request_member(
+                super::NativeUnsupportedConstruct::TemporalRequest,
+                "request.temporal_clock_selections",
+            ),
+        ));
+    }
+    if !matches!(
+        &request.item,
+        ModelCheckItem::Clause { clause, .. }
+            if matches!(clause.property_form(), Some(PropertyForm::Safety | PropertyForm::ReachableInvariant))
+    ) {
+        return Ok(NativePreparationRoute::Reference);
     }
 
     let mut budget =
@@ -376,14 +405,11 @@ fn maybe_install_native<'a>(
         // The complete checked export is the sole profile classifier. An
         // unsupported occurrence is returned with its typed source locus and
         // no compiler has run, so the exact reference provider remains valid.
-        Ok(None) => return Ok(()),
+        Ok(None) => return Ok(NativePreparationRoute::Reference),
         Err(fsl_eval::simulation::NativeIrExportError::Unsupported { kind, locus }) => {
-            // Keep the typed refusal available at the preparation boundary
-            // before selecting the exact reference route. No compiler was
-            // invoked, so this is a profile admission decision, not fallback
-            // after native preparation.
-            let _refusal = NativePreparationRefusal::from_export(kind, locus);
-            return Ok(());
+            return Ok(NativePreparationRoute::ReferenceRefused(
+                NativePreparationRefusal::from_export(kind, locus),
+            ));
         }
         Err(NativeIrExportError::Meter(failure)) => {
             return Err(ModelCheckRefusal::StateUnobservable(
@@ -409,7 +435,8 @@ fn maybe_install_native<'a>(
     };
     system
         .install_native_successors(kernel)
-        .map_err(|_| native_route_fault())
+        .map_err(|_| native_route_fault())?;
+    Ok(NativePreparationRoute::Native)
 }
 
 fn native_route_fault() -> ModelCheckRefusal {
@@ -1453,7 +1480,7 @@ fn check_safety<'a>(
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
     let system = read_system(request, ctx)?;
-    maybe_install_native(request, &system, ctx)?;
+    let _native_route = prepare_native_successors(request, &system, ctx)?;
     let outcome = (|| {
         check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
         // A loop-proof item is decided over a protocol subject only; a stated

@@ -33,11 +33,15 @@ pub mod model;
 pub use model::native_ir::{
     NativeCandidateResult, NativeCandidateStep, NativeCandidateWrite, NativeClause,
     NativeClausePhase, NativeCreateVariant, NativeExpression, NativeExpressionNode,
-    NativeFieldLayout, NativeFrameAction, NativeFrameObject, NativeInitialStates,
-    NativeInvariantOutcome, NativeIrExportError, NativeIrNodeIdentity, NativeIrUnsupported,
-    NativeLiteral, NativeModelIr, NativeObjectIdentity, NativeObjectLayout, NativeObservation,
-    NativeOperation, NativeParameter, NativeReferenceIdentity, NativeSourceLocus,
-    NativeStateLayout, NativeValueDomain, NativeVariantLayout,
+    NativeFieldLayout, NativeFiniteCode, NativeFrameAction, NativeFrameCandidateIdentityOrder,
+    NativeFrameObject, NativeInitialStates, NativeInvariantOutcome, NativeIrExportError,
+    NativeIrNodeIdentity, NativeIrUnsupported, NativeLiteral, NativeModelIr, NativeObjectIdentity,
+    NativeObjectLayout, NativeObservation, NativeOperation, NativeOperationIdentityOrder,
+    NativePackedBitOrder, NativePackedByteOrder, NativePackedFieldCode, NativePackedLayoutView,
+    NativePackedObjectRow, NativePackedVariantRow, NativePackedWordOrder, NativeParameter,
+    NativeParameterIdentityOrder, NativeReceiverIdentityOrder, NativeReferenceIdentity,
+    NativeSourceLocus, NativeStateLayout, NativeSuccessorDuplicatePolicy,
+    NativeSuccessorIdentityOrder, NativeValueDomain, NativeVariantLayout,
 };
 pub use model::NativeCandidateMeter;
 pub use model::{
