@@ -403,23 +403,19 @@ fn audit_relocation_records(
             "jit-call-site-has-direct-relocation",
         ));
     }
-    // Cranelift emits blocks and instructions in layout order. The finalized
-    // buffer keeps relocations and call-site records in that same code order,
-    // so pairing the ordered triples proves which direct call consumes each
-    // relocation. `FuncAddr` and every indirect call are rejected before this
-    // check; an Abs4/Abs8 can therefore only name the direct shim call paired
-    // with its call-site record.
-    let mut ordered_relocations = relocations.iter().collect::<Vec<_>>();
-    ordered_relocations.sort_by_key(|relocation| relocation.offset);
-    for ((relocation, call), call_site) in ordered_relocations
-        .into_iter()
-        .zip(direct_calls)
-        .zip(call_sites)
-    {
+    // Cranelift can schedule cold blocks differently from CLIF layout order,
+    // so relocation offsets cannot be paired positionally with IR calls. The
+    // audit instead rejects every IR function address and indirect call,
+    // requires one machine call-site and one relocation per direct IR call,
+    // and compares the target-ID multisets. Thus every machine call is
+    // accounted for by a direct IR call, and absolute relocations are limited
+    // to exact imported shim IDs.
+    let mut relocation_targets = std::collections::BTreeMap::<u32, usize>::new();
+    for relocation in relocations {
         let RelocTarget::ExternalName(ExternalName::User(name)) = &relocation.target else {
             return Err(AuditFailure::new(
                 function,
-                Some(call.block),
+                direct_calls.first().map(|call| call.block),
                 Some(format!("non-user-external:{:?}", relocation.target)),
                 "jit-relocation-target-is-prepared-function-or-import",
             ));
@@ -427,33 +423,17 @@ fn audit_relocation_records(
         let Some(target) = user_functions.get(*name) else {
             return Err(AuditFailure::new(
                 function,
-                Some(call.block),
+                direct_calls.first().map(|call| call.block),
                 Some(format!("user-name-{}", name.as_u32())),
                 "jit-relocation-user-function-is-declared",
             ));
         };
         let target_label = format!("function-id-{}", target.index);
-        if relocation.offset >= *call_site {
-            return Err(AuditFailure::new(
-                function,
-                Some(call.block),
-                Some(target_label),
-                "jit-relocation-precedes-consuming-call-site",
-            ));
-        }
-        if target.index != call.target {
-            return Err(AuditFailure::new(
-                function,
-                Some(call.block),
-                Some(target_label),
-                "jit-relocation-matches-direct-call-target",
-            ));
-        }
         if matches!(relocation.kind, Reloc::Abs4 | Reloc::Abs8) {
             if !allowed_imports.contains(&target.index) {
                 return Err(AuditFailure::new(
                     function,
-                    Some(call.block),
+                    direct_calls.first().map(|call| call.block),
                     Some(target_label),
                     "jit-relocation-absolute-target-is-shim-import",
                 ));
@@ -471,7 +451,7 @@ fn audit_relocation_records(
             if !allowed.contains(&target.index) {
                 return Err(AuditFailure::new(
                     function,
-                    Some(call.block),
+                    direct_calls.first().map(|call| call.block),
                     Some(target_label),
                     "jit-relocation-target-is-prepared-function-or-import",
                 ));
@@ -479,11 +459,35 @@ fn audit_relocation_records(
         } else {
             return Err(AuditFailure::new(
                 function,
-                Some(call.block),
+                direct_calls.first().map(|call| call.block),
                 Some(target_label),
                 "jit-relocation-is-direct-call-only",
             ));
         }
+        *relocation_targets.entry(target.index).or_default() += 1;
+    }
+
+    let mut direct_targets = std::collections::BTreeMap::<u32, usize>::new();
+    for call in direct_calls {
+        *direct_targets.entry(call.target).or_default() += 1;
+    }
+    if relocation_targets != direct_targets {
+        let unmatched_call = direct_calls.iter().find(|call| {
+            relocation_targets.get(&call.target).copied().unwrap_or(0)
+                < direct_targets.get(&call.target).copied().unwrap_or(0)
+        });
+        let unmatched_relocation = relocation_targets
+            .iter()
+            .find(|(target, count)| **count > direct_targets.get(target).copied().unwrap_or(0))
+            .map(|(target, _)| *target);
+        return Err(AuditFailure::new(
+            function,
+            unmatched_call.map(|call| call.block),
+            unmatched_relocation
+                .or_else(|| unmatched_call.map(|call| call.target))
+                .map(|target| format!("function-id-{target}")),
+            "jit-relocation-target-multiset-matches-direct-calls",
+        ));
     }
     Ok(())
 }
@@ -523,9 +527,45 @@ mod relocation_tests {
         )
         .is_ok());
 
+        let imported_second = context
+            .func
+            .params
+            .ensure_user_func_name(cranelift_codegen::ir::UserExternalName::new(0, 8));
+        let two_imports_reversed = [
+            MachReloc {
+                offset: 0,
+                target: RelocTarget::ExternalName(ExternalName::user(imported_second)),
+                ..call.clone()
+            },
+            MachReloc {
+                offset: 16,
+                ..call.clone()
+            },
+        ];
+        let two_import_ids = [7, 8].into_iter().collect();
+        assert!(audit_relocation_records(
+            "cold-block-reordered-calls",
+            &two_imports_reversed,
+            context.func.params.user_named_funcs(),
+            &two_import_ids,
+            &two_import_ids,
+            &[
+                DirectCallTarget {
+                    block: 2,
+                    target: 7,
+                },
+                DirectCallTarget {
+                    block: 5,
+                    target: 8,
+                },
+            ],
+            &[4, 20],
+        )
+        .is_ok());
+
         // Non-PIC x86 imports use an absolute symbol relocation for the call
-        // target. It is accepted only when that exact target is the paired IR
-        // direct call and its machine call-site record follows the relocation.
+        // target. It is accepted only when that exact target is an allowed
+        // imported shim.
         let imported_far_call = MachReloc {
             kind: Reloc::Abs8,
             ..call.clone()
@@ -556,7 +596,7 @@ mod relocation_tests {
             }],
             &[12],
         )
-        .expect_err("an Abs8 relocation must match the paired direct-call target");
+        .expect_err("an Abs8 relocation must match a direct-call target");
         let diagnostic = mismatch.to_string();
         assert!(diagnostic.contains("relocation-target-mismatch"));
         assert!(diagnostic.contains("block 9"));
