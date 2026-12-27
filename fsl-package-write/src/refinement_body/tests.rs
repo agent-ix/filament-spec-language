@@ -21,11 +21,11 @@ fn dependency_reference_term_preserves_declared_identity() {
     }, &bounds, &storage)
     .expect("an admitted dependency node has a checked wire term");
 
-    let CheckedTerm::DependencyReference { package, node } = term else {
+    let CheckedTerm::DependencyReference { package, node } = &term else {
         panic!("dependency references must retain their wire variant");
     };
     assert_eq!(package.as_ref(), key.package());
-    assert_eq!(node, declared_id(&key).expect("declared key"));
+    assert_eq!(node, &declared_id(&key).expect("declared key"));
 }
 
 /// A `dependency_reference` names a declared node, so a key with a node
