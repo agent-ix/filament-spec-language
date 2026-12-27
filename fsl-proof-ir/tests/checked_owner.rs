@@ -77,11 +77,21 @@ impl<'a> Declarations<'a> for CheckedTypes {
     fn nominal(&self, _key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
         None
     }
-    fn reference(&self, _ty: &'a ValueType) -> Option<ReferenceDomain<'a>> {
-        None
+    fn reference(
+        &self,
+        _: fsl_proof_ir::shape::DomainSite<'_, 'a>,
+        _ty: &'a ValueType,
+    ) -> Result<Option<ReferenceDomain<'a>>, fsl_proof_ir::term::ProofRefusal<'a>> {
+        Ok(None)
     }
-    fn population(&self, _ty: &'a ValueType) -> Option<(&'a ValueType, &'a PopulationId)> {
-        None
+
+    fn population(
+        &self,
+        _: fsl_proof_ir::shape::DomainSite<'_, 'a>,
+        _ty: &'a ValueType,
+    ) -> Result<Option<(&'a ValueType, &'a PopulationId)>, fsl_proof_ir::term::ProofRefusal<'a>>
+    {
+        Ok(None)
     }
 }
 

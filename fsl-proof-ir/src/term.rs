@@ -16,7 +16,7 @@ use ix_trace_rs::implements;
 use crate::goal::{Goal, GoalRecord};
 use crate::inventory::ProofTool;
 use crate::law::Law;
-use crate::product::{Lane, Product, ProductDraft};
+use crate::product::{Lane, Product, ProductDraft, ProductSubject};
 use crate::rule::RuleKind;
 use crate::shape::{Field, FieldInput, Shape, Size};
 
@@ -146,6 +146,7 @@ impl<'a> Occurrence<'a> {
 mod invariant_members;
 mod producer;
 pub use invariant_members::{invariant_members, InvariantProofMember, InvariantProofMembers};
+pub(crate) use producer::{admit_requirement, checked_rule};
 #[cfg(test)]
 mod tests;
 pub use producer::{
@@ -633,7 +634,8 @@ impl<'a> Diagnostic<'a> {
             inner: None,
         }
     }
-    pub(crate) const fn at(code: DiagnosticCode, original: Occurrence<'a>) -> Self {
+    /// Report the checked occurrence that owns this refusal.
+    pub const fn at(code: DiagnosticCode, original: Occurrence<'a>) -> Self {
         Self {
             code,
             original: Some(original),
@@ -828,7 +830,7 @@ pub struct Program<'a> {
     calls: Box<[Occurrence<'a>]>,
     dependencies: Box<[Receipt]>,
     goals: Box<[GoalRecord<'a>]>,
-    products: Box<[Product]>,
+    products: Box<[Product<'a>]>,
     constants: Box<[&'a Value]>,
     bounds: &'a Bounds,
     slots: Box<[ShapeId]>,
@@ -878,21 +880,23 @@ impl<'a> Program<'a> {
     /// Borrow an original checked size in the program's bound arena.
     pub fn bound(&self, position: u32) -> Option<(BoundId, Size)> {
         let size = *self.bounds.sizes.get(position as usize)?;
-        self.shapes
+        let declared = self
+            .shapes
             .iter()
-            .any(|shape| match shape {
+            .filter_map(|shape| match shape {
                 Shape::Seq { size: declared, .. }
                 | Shape::Map { size: declared, .. }
-                | Shape::Population { cap: declared, .. } => *declared == size,
-                _ => false,
+                | Shape::Population { cap: declared, .. } => Some(*declared),
+                _ => None,
             })
-            .then_some((
-                BoundId {
-                    arena: self.id.arena,
-                    index: position,
-                },
-                size,
-            ))
+            .nth(position as usize)?;
+        (declared == size).then_some((
+            BoundId {
+                arena: self.id.arena,
+                index: position,
+            },
+            size,
+        ))
     }
     /// Every interned shape in arena order.
     pub fn shapes(&self) -> &[Shape<'a>] {
@@ -942,7 +946,7 @@ impl<'a> Program<'a> {
             .then(|| self.slots[slot.index as usize])
     }
     /// The analyzed products in arena order.
-    pub fn products(&self) -> &[Product] {
+    pub fn products(&self) -> &[Product<'a>] {
         &self.products
     }
     /// Every exact constant in arena order.
@@ -1238,7 +1242,7 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     blocks: Vec<Option<Block<'a>>>,
     calls: Vec<Occurrence<'a>>,
     dependencies: Vec<Receipt>,
-    products: Vec<Product>,
+    products: Vec<Product<'a>>,
     constants: Vec<&'a Value>,
     slots: Vec<ShapeId>,
     fields: Vec<FieldInput<'a>>,
@@ -1510,7 +1514,14 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     }
 
     /// Admit just the typed product driven by the original check.
-    pub fn product(&mut self, input: ProductDraft) -> Result<ProductId, Diagnostic<'a>> {
+    pub fn product(
+        &mut self,
+        subject: ProductSubject<'a>,
+        input: ProductDraft,
+    ) -> Result<ProductId, Diagnostic<'a>> {
+        if !self.original.same(subject.original()) || self.kind != subject.rule() {
+            return Err(self.diagnostic(DiagnosticCode::ForeignOwner));
+        }
         for block in [input.initial, input.monitor, input.closure]
             .iter()
             .chain(input.choices.iter())
@@ -1543,6 +1554,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         )?;
         let index = self.next(self.products.len())?;
         self.products.push(Product {
+            subject,
             lanes: input.lanes,
             initial: input.initial,
             choices: input.choices,

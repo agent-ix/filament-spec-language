@@ -77,6 +77,20 @@ impl RuleKind {
             Self::Definedness | Self::Precondition | Self::Function
         )
     }
+
+    pub(crate) const fn requires_product(self) -> bool {
+        matches!(
+            self,
+            Self::Temporal
+                | Self::Fairness
+                | Self::Graph
+                | Self::TwoRun
+                | Self::StepRelation
+                | Self::Timing
+                | Self::Protocol
+                | Self::Refinement
+        )
+    }
 }
 
 /// How a checked claim form reaches its precise rule.

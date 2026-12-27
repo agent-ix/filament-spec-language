@@ -3092,7 +3092,9 @@ mod model_union;
 mod observation;
 pub(crate) use observation::observation_stop;
 mod refinement;
-pub use observation::{ModelDocuments, PreparedProtocolModel, ProofObservation, SnapshotProvision};
+pub use observation::{
+    ModelDocuments, ObservedProofMember, PreparedProtocolModel, ProofObservation, SnapshotProvision,
+};
 mod state_model;
 pub use state_model::{
     state_model_with_population_domains, state_model_with_population_domains_and_type_owner,

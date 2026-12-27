@@ -1,7 +1,65 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A typed transition product shared by the syntax emitters.
 
-use crate::term::{BlockId, BoundId, CallId, Slot};
+use filament_contract_model::{CheckedTerm, RequirementItemRow};
+use filament_exact::Bounds;
+use ix_trace_rs::implements;
+
+use crate::rule::RuleKind;
+use crate::term::{
+    BlockId, BoundId, CallId, Diagnostic, DiagnosticCode, Occurrence, ProofRefusal, Slot,
+};
+
+/// The original checked term and scope a transition product must lower.
+#[derive(Clone, Copy, Debug)]
+pub struct ProductSubject<'a> {
+    original: Occurrence<'a>,
+    requirement: &'a RequirementItemRow,
+    rule: RuleKind,
+}
+
+impl<'a> ProductSubject<'a> {
+    /// Read the original admitted product requirement and retain its exact
+    /// occurrence, ordered term and scope for the product lowerer.
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+    pub fn from_checked(
+        original: Occurrence<'a>,
+        requirement: &'a RequirementItemRow,
+        rule: RuleKind,
+        bounds: &Bounds,
+    ) -> Result<Self, ProofRefusal<'a>> {
+        let requirement = crate::term::admit_requirement(requirement, original, bounds)?;
+        if !rule.requires_product() || !crate::term::checked_rule(rule, original, Some(requirement))
+        {
+            return Err(Diagnostic::at(DiagnosticCode::InvalidProgram, original).into());
+        }
+        Ok(Self {
+            original,
+            requirement,
+            rule,
+        })
+    }
+
+    /// The original occurrence of this product.
+    pub const fn original(self) -> Occurrence<'a> {
+        self.original
+    }
+
+    /// The original requirement, including its scope.
+    pub const fn requirement(self) -> &'a RequirementItemRow {
+        self.requirement
+    }
+
+    /// The checked rule this product owes.
+    pub const fn rule(self) -> RuleKind {
+        self.rule
+    }
+
+    /// The original typed product, retaining the original term order.
+    pub const fn term(self) -> &'a CheckedTerm {
+        &self.original.original().body
+    }
+}
 
 /// One named execution lane and its original operation order.
 #[derive(Debug)]
@@ -63,7 +121,8 @@ pub struct ProductDraft {
 
 /// A transition product admitted into a single checked program.
 #[derive(Debug)]
-pub struct Product {
+pub struct Product<'a> {
+    pub(crate) subject: ProductSubject<'a>,
     pub(crate) lanes: Box<[Lane]>,
     pub(crate) initial: BlockId,
     pub(crate) choices: Box<[BlockId]>,
@@ -74,7 +133,11 @@ pub struct Product {
     pub(crate) bound: BoundId,
 }
 
-impl Product {
+impl<'a> Product<'a> {
+    /// The exact checked subject from which this product was lowered.
+    pub const fn subject(&self) -> ProductSubject<'a> {
+        self.subject
+    }
     /// Ordered independent execution lanes.
     pub fn lanes(&self) -> &[Lane] {
         &self.lanes

@@ -52,11 +52,19 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
     let missing = || Diagnostic::at(DiagnosticCode::MissingMember, occurrence);
     let package = occurrence.package();
     let requirement = admit_source(source, builder.kind, occurrence, bounds)?;
+    if builder.kind.requires_product() {
+        return Err(missing().into());
+    }
     if !checked_rule(builder.kind, occurrence, requirement) {
         return Err(invalid().into());
     }
     builder.requirement = requirement;
     if let MemberOrigin::Invariant(member) = source {
+        if member.operation().is_some() {
+            // A preserved invariant needs the selected transition and its
+            // applicable premises. The invariant term alone cannot prove it.
+            return Err(missing().into());
+        }
         builder.invariant_member = Some(member);
     }
     let original_term = &occurrence.original().body;
@@ -122,7 +130,7 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         if original_type.value_type() != read.domain() {
             return Err(invalid().into());
         }
-        let shape = builder.project_shape(read.domain(), declarations, bounds, storage)?;
+        let shape = builder.project_shape(*read, declarations, bounds, storage)?;
         let site = builder.site(*read, shape)?;
         let value = builder.slot(shape)?;
         builder.record_read(site)?;
@@ -277,7 +285,7 @@ fn admit_source<'a>(
     }
 }
 
-pub(super) fn admit_requirement<'a>(
+pub(crate) fn admit_requirement<'a>(
     selected: &'a RequirementItemRow,
     original: Occurrence<'a>,
     bounds: &ExecutionBounds,
@@ -537,7 +545,7 @@ fn admit_invocation<'a, Snapshot, Abi>(
     }
 }
 
-fn checked_rule(
+pub(crate) fn checked_rule(
     kind: RuleKind,
     occurrence: super::Occurrence<'_>,
     requirement: Option<&RequirementItemRow>,

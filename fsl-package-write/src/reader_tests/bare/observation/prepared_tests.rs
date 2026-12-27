@@ -168,10 +168,15 @@ fn proof_observation_retains_exact_admission_and_population_binding() {
         let second = admit();
         let original = first.authority().expect("the original prepared observation");
         let substitute = second.authority().expect("an independently admitted identical snapshot");
-        let borrowed = bare.proof_observation(original).unwrap();
+        let borrowed = bare.proof_observation(&prepared, original).unwrap();
         assert!(borrowed.same(original));
         assert!(!borrowed.same(substitute));
-        assert!(BarePackage::new(bare.package()).proof_observation(original).is_none());
+        assert!(BarePackage::new(bare.package()).proof_observation(&prepared, original).is_none());
+        let foreign_preparation = bare.prepare_protocol_model(
+            &world, ModelSelections::new(&selections, &[]), &packages,
+            ModelNormalizationLimits::default(), &bounds, &storage,
+        ).unwrap();
+        assert!(bare.proof_observation(&foreign_preparation, original).is_none());
         let key = PopulationKey::decode(POPULATION.to_owned());
         let binding = original.environment().population_binding(&key).expect("original population");
         assert!(std::ptr::eq(borrowed.population(&key).unwrap(), binding));

@@ -12,7 +12,7 @@ use crate::inventory::ShapeFamily;
 use crate::term::{Declaration, FieldId, ShapeId};
 
 mod project;
-pub use project::{Declarations, DeclaredArm, DeclaredField, Nominal};
+pub use project::{Declarations, DeclaredArm, DeclaredField, DomainSite, DomainStep, Nominal};
 
 /// The mathematical integer carrier before physical realization.
 #[derive(Clone, Copy, Debug)]

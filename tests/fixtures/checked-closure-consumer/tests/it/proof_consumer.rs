@@ -27,7 +27,7 @@ use ix_trace_rs::trace;
 const SOURCE: &str = r#"
 language "ix:native" edition "1-draft";
 profile P = "filament.model.complete/v1";
-record Payload { flags: Map<Boolean, Sequence<Boolean>[0, 2]>[0, 2]; }
+record Payload { flags: Map<Boolean, Sequence<Boolean>[0, 1]>[0, 2]; }
 object Item identity (id) {
   id: Int[0, 9];
   population items;
@@ -121,11 +121,21 @@ impl<'a> Declarations<'a> for OriginalTypes<'a> {
             self.fields,
         ))
     }
-    fn reference(&self, _: &'a ValueType) -> Option<ReferenceDomain<'a>> {
-        None
+    fn reference(
+        &self,
+        _: fsl_proof_ir::shape::DomainSite<'_, 'a>,
+        _: &'a ValueType,
+    ) -> Result<Option<ReferenceDomain<'a>>, fsl_proof_ir::term::ProofRefusal<'a>> {
+        Ok(None)
     }
-    fn population(&self, _: &'a ValueType) -> Option<(&'a ValueType, &'a PopulationId)> {
-        None
+
+    fn population(
+        &self,
+        _: fsl_proof_ir::shape::DomainSite<'_, 'a>,
+        _: &'a ValueType,
+    ) -> Result<Option<(&'a ValueType, &'a PopulationId)>, fsl_proof_ir::term::ProofRefusal<'a>>
+    {
+        Ok(None)
     }
 }
 
@@ -135,7 +145,7 @@ struct BackendPlan<'a> {
     tool: ProofTool,
     shape_path: Vec<&'static str>,
     reads: [Representation; 1],
-    bound: [BoundId; 1],
+    bound: [BoundId; 2],
     resolved: Option<&'a FixtureResolution<'a>>,
 }
 
@@ -293,10 +303,19 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         panic!("original flags map")
     };
     let cardinality = flags.bound().expect("original bounded map");
+    let ValueType::Collection(sequence) = flags.values() else {
+        panic!("original sequence value")
+    };
+    let sequence_length = sequence.bound().expect("original bounded sequence");
     let member = |binding| OriginalMember {
         occurrence,
-        bounds: Bounds::admit(Box::new([]), Box::new([Size::Finite(cardinality)]), 3, None)
-            .unwrap(),
+        bounds: Bounds::admit(
+            Box::new([]),
+            Box::new([Size::Finite(cardinality), Size::Finite(sequence_length)]),
+            3,
+            None,
+        )
+        .unwrap(),
         reads: vec![
             ReadSite::project(
                 input,
@@ -354,6 +373,8 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     .unwrap();
     let (bound, original_size) = program.bound(0).expect("checked positional bound");
     assert_eq!(original_size, Size::Finite(cardinality));
+    let (sequence_bound, original_length) = program.bound(1).expect("checked sequence length");
+    assert_eq!(original_length, Size::Finite(sequence_length));
     let operation = program.operation().expect("semantic call");
     let resolution = FixtureResolution::admit(operation, snapshot, abi)
         .expect("fixture's registered executable");
@@ -371,7 +392,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
             tool,
             shape_path: shape_path.clone(),
             reads: [representation],
-            bound: [bound],
+            bound: [bound, sequence_bound],
             resolved,
         }
     };
@@ -380,7 +401,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         let material = program.material(plan(tool, resolved)).unwrap();
         assert_eq!(material.plan().backend(), tool);
         assert_eq!(material.plan().layout()[0].site(), goal.site());
-        assert_eq!(material.plan().unwind(), [bound]);
+        assert_eq!(material.plan().unwind(), [bound, sequence_bound]);
         assert_eq!(material.plan().shape_path, ["record", "map", "sequence"]);
         assert_eq!(
             material.program().goals().next().unwrap().evidence(),
@@ -413,21 +434,20 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     missing_call.invocation = Invocation::InputsOnly;
     assert!(prepare_member(&missing_call, source, &types, &bounds, &storage).is_err());
     let mut wrong_phase = member(frame);
-    wrong_phase.reads[1] = ReadSite::project(
-        occurrence,
-        Phase::Current,
-        0,
-        condition,
-        &ValueType::Boolean,
-    );
+    wrong_phase.reads[1] =
+        ReadSite::project(occurrence, Phase::Current, 0, condition, &result_domain);
     assert!(prepare_member(&wrong_phase, source, &types, &bounds, &storage).is_err());
     let mut wrong_lane = member(frame);
     wrong_lane.reads[1] =
-        ReadSite::project(occurrence, Phase::Result, 1, condition, &ValueType::Boolean);
+        ReadSite::project(occurrence, Phase::Result, 1, condition, &result_domain);
     assert!(prepare_member(&wrong_lane, source, &types, &bounds, &storage).is_err());
     let mut wrong_bound = member(frame);
-    let changed = filament_exact::CardinalityBound::new(0, 3).unwrap();
-    wrong_bound.bounds =
-        Bounds::admit(Box::new([]), Box::new([Size::Finite(changed)]), 3, None).unwrap();
+    wrong_bound.bounds = Bounds::admit(
+        Box::new([]),
+        Box::new([Size::Finite(sequence_length), Size::Finite(cardinality)]),
+        3,
+        None,
+    )
+    .unwrap();
     assert!(prepare_member(&wrong_bound, source, &types, &bounds, &storage).is_err());
 }

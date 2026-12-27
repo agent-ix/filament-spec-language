@@ -15,7 +15,7 @@ use super::{
     Field, FieldInput, Order, Presence, ProductDeclaration, ReferenceDomain, ScalarLaw, Shape,
     ShapeInput, Size, SumDeclaration, UnicodeProfile,
 };
-use crate::term::{Diagnostic, DiagnosticCode, ProgramBuilder, ProofRefusal, ShapeId};
+use crate::term::{Diagnostic, DiagnosticCode, ProgramBuilder, ProofRefusal, ReadSite, ShapeId};
 
 /// One original declared field, including its Exact positional type.
 #[derive(Clone, Copy, Debug)]
@@ -44,6 +44,52 @@ pub enum Nominal<'a> {
     Sum(SumDeclaration<'a>, &'a [DeclaredArm<'a>]),
 }
 
+/// One position inside the checked read's domain.
+#[derive(Clone, Copy, Debug)]
+pub enum DomainStep<'a> {
+    /// A declared field or tuple position.
+    Field(FieldInput<'a>),
+    /// A declared union alternative.
+    Alternative(u32),
+    /// The present value of an option.
+    Present,
+    /// A collection element.
+    Element,
+    /// A map key.
+    Key,
+    /// A map value.
+    Value,
+    /// A population member.
+    PopulationObject,
+}
+
+#[derive(Clone, Copy)]
+struct DomainPosition<'a> {
+    step: DomainStep<'a>,
+    parent: Option<usize>,
+}
+
+/// An original checked read and its particular nested domain.
+#[derive(Clone, Copy)]
+pub struct DomainSite<'path, 'a> {
+    read: ReadSite<'a>,
+    positions: &'path [DomainPosition<'a>],
+    position: Option<usize>,
+}
+
+impl<'path, 'a> DomainSite<'path, 'a> {
+    /// The exact checked occurrence, phase, lane and access path.
+    pub const fn read(self) -> ReadSite<'a> {
+        self.read
+    }
+
+    /// The nested path from this position back to the checked read.
+    pub fn steps(self) -> impl Iterator<Item = DomainStep<'a>> + use<'path, 'a> {
+        std::iter::successors(self.position, move |index| self.positions[*index].parent)
+            .map(move |index| self.positions[index].step)
+    }
+}
+
 /// Borrow the original declaration and observation loans for a shape draft.
 /// This view supplies source facts to a draft. Sealing the member still
 /// requires the checked producer to admit those facts for its original job.
@@ -53,9 +99,17 @@ pub trait Declarations<'a> {
     /// The original declaration of a named type, if it is available.
     fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>>;
     /// The original population of this positional reference type.
-    fn reference(&self, ty: &'a ValueType) -> Option<ReferenceDomain<'a>>;
+    fn reference(
+        &self,
+        site: DomainSite<'_, 'a>,
+        ty: &'a ValueType,
+    ) -> Result<'a, Option<ReferenceDomain<'a>>>;
     /// The object type and identity owned by this positional population.
-    fn population(&self, ty: &'a ValueType) -> Option<(&'a ValueType, &'a PopulationId)>;
+    fn population(
+        &self,
+        site: DomainSite<'_, 'a>,
+        ty: &'a ValueType,
+    ) -> Result<'a, Option<(&'a ValueType, &'a PopulationId)>>;
 }
 
 type Result<'a, T> = std::result::Result<T, ProofRefusal<'a>>;
@@ -66,7 +120,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
     pub fn project_shape(
         &mut self,
-        ty: &'a ValueType,
+        read: ReadSite<'a>,
         declarations: &impl Declarations<'a>,
         bounds: &Bounds,
         storage: &StorageBudget,
@@ -76,14 +130,18 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             declarations,
             bounds,
             storage,
+            read,
             pending: Vec::new(),
             nominal: Vec::new(),
+            positions: Vec::new(),
+            position: None,
             scratch: storage.reserve(0)?,
             retained: storage.reserve(0)?,
         };
-        let root = work.enqueue(ty)?;
-        while let Some((id, ty)) = work.pending.pop() {
+        let root = work.enqueue(read.domain(), None)?;
+        while let Some((id, ty, position)) = work.pending.pop() {
             work.bounds.poll()?;
+            work.position = position;
             let shape = work.shape(ty)?;
             work.builder.define_shape(id, shape)?;
         }
@@ -103,32 +161,40 @@ struct Projection<'work, 'a, J, S, A, D> {
     declarations: &'work D,
     bounds: &'work Bounds,
     storage: &'work StorageBudget,
-    pending: Vec<(ShapeId, &'a ValueType)>,
-    nominal: Vec<(&'a NodeKey, ShapeId)>,
+    read: ReadSite<'a>,
+    pending: Vec<(ShapeId, &'a ValueType, Option<usize>)>,
+    nominal: Vec<(&'a NodeKey, ShapeId, Option<usize>)>,
+    positions: Vec<DomainPosition<'a>>,
+    position: Option<usize>,
     scratch: StorageLease,
     retained: StorageLease,
 }
 
 impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
-    fn enqueue(&mut self, ty: &'a ValueType) -> Result<'a, ShapeId> {
+    fn enqueue(&mut self, ty: &'a ValueType, position: Option<usize>) -> Result<'a, ShapeId> {
         let nominal = match ShapeInput::from_exact(ty) {
             ShapeInput::Composite(key) => Some(key),
             _ => None,
         };
         if let Some(key) = nominal {
-            for (seen, id) in &self.nominal {
+            for (seen, id, enclosing) in &self.nominal {
                 self.bounds.poll()?;
-                if *seen == key {
+                if *seen == key && self.encloses(*enclosing, position)? {
                     return Ok(*id);
                 }
             }
         }
         let id = self.reserve_shape()?;
-        push(&mut self.pending, (id, ty), &mut self.scratch, self.storage)?;
+        push(
+            &mut self.pending,
+            (id, ty, position),
+            &mut self.scratch,
+            self.storage,
+        )?;
         if let Some(key) = nominal {
             push(
                 &mut self.nominal,
-                (key, id),
+                (key, id, position),
                 &mut self.scratch,
                 self.storage,
             )?;
@@ -136,13 +202,53 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         Ok(id)
     }
 
-    fn fields(&mut self, fields: &[DeclaredField<'a>]) -> Result<'a, Box<[Field]>> {
+    fn encloses(&self, ancestor: Option<usize>, mut position: Option<usize>) -> Result<'a, bool> {
+        while let Some(current) = position {
+            self.bounds.poll()?;
+            if ancestor == position {
+                return Ok(true);
+            }
+            position = self.positions[current].parent;
+        }
+        Ok(ancestor.is_none())
+    }
+
+    fn position(&mut self, step: DomainStep<'a>, parent: Option<usize>) -> Result<'a, usize> {
+        let id = self.positions.len();
+        push(
+            &mut self.positions,
+            DomainPosition { step, parent },
+            &mut self.scratch,
+            self.storage,
+        )?;
+        Ok(id)
+    }
+
+    fn child(&mut self, ty: &'a ValueType, step: DomainStep<'a>) -> Result<'a, ShapeId> {
+        let position = self.position(step, self.position)?;
+        self.enqueue(ty, Some(position))
+    }
+
+    fn site(&self) -> DomainSite<'_, 'a> {
+        DomainSite {
+            read: self.read,
+            positions: &self.positions,
+            position: self.position,
+        }
+    }
+
+    fn fields(
+        &mut self,
+        fields: &[DeclaredField<'a>],
+        parent: Option<usize>,
+    ) -> Result<'a, Box<[Field]>> {
         retain::<Field>(&mut self.retained, fields.len())?;
         retain::<FieldInput<'_>>(&mut self.retained, fields.len())?;
         let mut projected = Vec::new();
         for field in fields {
             self.bounds.poll()?;
-            let shape = self.enqueue(field.ty)?;
+            let position = self.position(DomainStep::Field(field.identity), parent)?;
+            let shape = self.enqueue(field.ty, Some(position))?;
             let projected_field = self.builder.field(field.identity, shape, field.presence)?;
             push(
                 &mut projected,
@@ -161,7 +267,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             ShapeInput::Scalar(scalar) => Shape::Scalar(scalar),
             ShapeInput::Tag(declaration) => Shape::Tag(declaration),
             ShapeInput::Option(payload) => {
-                let child = self.enqueue(payload)?;
+                let child = self.child(payload, DomainStep::Present)?;
                 retain::<super::Arm>(&mut self.retained, 2)?;
                 retain::<FieldInput<'_>>(&mut self.retained, 1)?;
                 retain::<Field>(&mut self.retained, 1)?;
@@ -179,7 +285,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             ShapeInput::Composite(key) => match self.nominal(key)? {
                 Nominal::Product(declaration, fields) => Shape::Product {
                     declaration,
-                    fields: self.fields(fields)?,
+                    fields: self.fields(fields, self.position)?,
                 },
                 Nominal::Sum(declaration, members) => {
                     retain::<super::Arm>(&mut self.retained, members.len())?;
@@ -187,7 +293,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     for (position, arm) in members.iter().enumerate() {
                         let position = u32::try_from(position)
                             .map_err(|_| Diagnostic::new(DiagnosticCode::Capacity))?;
-                        let fields = self.fields(arm.fields)?;
+                        let position =
+                            self.position(DomainStep::Alternative(position), self.position)?;
+                        let fields = self.fields(arm.fields, Some(position))?;
                         let arm = self.builder.arm(position, fields)?;
                         push(&mut arms, arm, &mut self.scratch, self.storage)?;
                     }
@@ -198,13 +306,13 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 }
             },
             ShapeInput::Collection(domain) => Shape::Seq {
-                elem: self.enqueue(domain.element())?,
+                elem: self.child(domain.element(), DomainStep::Element)?,
                 size: size(domain.bound()),
                 order: domain.kind().into(),
             },
             ShapeInput::Map(domain) => Shape::Map {
-                key: self.enqueue(domain.key())?,
-                val: self.enqueue(domain.values())?,
+                key: self.child(domain.key(), DomainStep::Key)?,
+                val: self.child(domain.values(), DomainStep::Value)?,
                 size: size(domain.bound()),
             },
             ShapeInput::Text(profile) => self.sequence(
@@ -221,15 +329,18 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             ShapeInput::Ref(target) => {
                 let domain = self
                     .declarations
-                    .reference(ty)
+                    .reference(self.site(), ty)?
                     .filter(|domain| domain.target() == target)
                     .ok_or_else(missing)?;
                 Shape::Ref(domain)
             }
             ShapeInput::Population(cap) => {
-                let (object, key) = self.declarations.population(ty).ok_or_else(missing)?;
+                let (object, key) = self
+                    .declarations
+                    .population(self.site(), ty)?
+                    .ok_or_else(missing)?;
                 Shape::Population {
-                    object: self.enqueue(object)?,
+                    object: self.child(object, DomainStep::PopulationObject)?,
                     cap: size(cap.map(|max| {
                         CardinalityBound::new(0, max).expect("valid population capacity")
                     })),
