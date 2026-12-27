@@ -129,7 +129,7 @@ impl Windows {
         if let Some(cause) = native.bounds.cancel().cause() {
             return Err(CampaignStop::Cancelled(cause));
         }
-        self.work.work.native_calls += 1;
+        self.work.native_call()?;
         let observed = native.row(domain, first + offset).map_err(cell_stop)?;
         if let Some(cause) = native.bounds.cancel().cause() {
             return Err(CampaignStop::Cancelled(cause));

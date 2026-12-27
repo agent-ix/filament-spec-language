@@ -226,4 +226,17 @@ impl WorkBudget {
         self.work.native_calls += 2;
         Ok(())
     }
+
+    pub(super) fn native_call(&mut self) -> Result<(), CampaignStop> {
+        if self
+            .limits
+            .native_calls
+            .saturating_sub(self.work.native_calls)
+            == 0
+        {
+            return Err(CampaignStop::NativeCalls);
+        }
+        self.work.native_calls += 1;
+        Ok(())
+    }
 }
