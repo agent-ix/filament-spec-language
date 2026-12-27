@@ -5,6 +5,7 @@ use std::{
     num::{NonZeroU64, NonZeroUsize},
     path::Path,
     process::Command,
+    sync::Arc,
     time::Duration,
 };
 
@@ -25,8 +26,8 @@ use super::{
     matches_source,
 };
 use crate::settling::{
-    LinkedMemberLaunch, LinkedMemberObservation, LinkedMemberReport, LinkedProperty, LinkedPropertyRole,
-    LinkedPropertyStatus,
+    LinkedMemberLaunch, LinkedMemberObservation, LinkedMemberReport, LinkedProperty,
+    LinkedPropertyRole, LinkedPropertyStatus, ObservationKind,
 };
 
 #[cfg(test)]
@@ -47,11 +48,39 @@ pub struct KaniLaunchSelection<'a, 'site> {
     /// The unique report path used by this one process.
     pub report_path: &'a Path,
     /// Single-use original members in the launch's selection order.
-    pub members: Vec<LinkedMemberLaunch<'site>>,
+    pub members: KaniLaunchMembers<'site>,
+}
+
+/// The original proof members or the failed proof members owing playback.
+pub enum KaniLaunchMembers<'a> {
+    /// The invocation's checked proof selectors.
+    Proof(Vec<LinkedMemberLaunch<'a>>),
+    /// The single-use continuations from authenticated proof reports.
+    Witness(Vec<KaniWitnessMember<'a>>),
+}
+
+/// A failed proof member authorized for its one concrete-playback launch.
+pub struct KaniWitnessMember<'a> {
+    member: LinkedMemberLaunch<'a>,
+    source: Arc<KaniWitnessSource>,
+}
+
+struct KaniWitnessSource {
+    directory: std::path::PathBuf,
+    library: String,
+    manifest: source::BoundManifest,
+    _storage: filament_exact::StorageLease,
+}
+
+impl KaniWitnessMember<'_> {
+    /// The member position authenticated by the original proof launch.
+    pub const fn position(&self) -> usize {
+        self.member.position()
+    }
 }
 
 /// What the existing proof launch yielded under its assigned permit.
-pub struct KaniLaunchResult {
+pub struct KaniLaunchResult<'a> {
     /// Actual monitored launcher result including stops and diagnostics.
     pub launch: BoundedLaunch,
     /// Confirmed effective child memory, or the request if startup could not confirm it.
@@ -60,6 +89,8 @@ pub struct KaniLaunchResult {
     pub report: Result<Option<KaniCapturedReport>, KaniReportRefusal>,
     /// Observed members of this exact launch, including falsified and unproved members.
     pub observations: Vec<LinkedMemberObservation>,
+    /// Playback continuations issued only for members with an authentic failed proof report.
+    pub witnesses: Vec<KaniWitnessMember<'a>>,
     /// Successful members only when the whole selected group's evidence joins.
     pub proofs: Vec<LinkedMemberReport>,
 }
@@ -79,14 +110,14 @@ impl KaniCapturedReport {
 
 /// Run the selected group and seal its positive evidence from its own actual Kani report.
 #[implements("FSpec-FR-196-AC-12", "FSpec-FR-331-AC-91", "FSpec-FR-833-AC-27")]
-pub fn run_kani_members(
+pub fn run_kani_members<'a>(
     command: Command,
     phase_limit: Duration,
     memory_ceiling: NonZeroU64,
     tool: super::RegisteredProofTool<'_>,
     owners: &LaunchOwners,
-    selection: KaniLaunchSelection<'_, '_>,
-) -> io::Result<KaniLaunchResult> {
+    selection: KaniLaunchSelection<'_, 'a>,
+) -> io::Result<KaniLaunchResult<'a>> {
     let invalid = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -97,20 +128,34 @@ pub fn run_kani_members(
     if !tool.permits_kani(Path::new(command.get_program())) {
         return Err(invalid());
     }
-    let count = NonZeroUsize::new(selection.members.len()).ok_or_else(invalid)?;
     let directory = command.get_current_dir().ok_or_else(invalid)?;
+    let (witness, members): (bool, Vec<_>) = match selection.members {
+        KaniLaunchMembers::Proof(members) => (false, members),
+        KaniLaunchMembers::Witness(members) => {
+            let members = members
+                .into_iter()
+                .map(|continuation| {
+                    (continuation.source.directory == directory
+                        && continuation.source.library == selection.library
+                        && continuation.source.manifest.matches(budget))
+                    .then_some(continuation.member)
+                })
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(invalid)?;
+            (true, members)
+        }
+    };
+    let count = NonZeroUsize::new(members.len()).ok_or_else(invalid)?;
     let library_path = directory.join(source::LIBRARY);
-    let joint = selection
-        .members
+    let joint = members
         .iter()
         .any(|member| !member.contract_proofs.is_empty());
-    if (joint && !whole_invocation(&selection.members))
+    if (joint && !witness && !whole_invocation(&members))
         || !matches_source(&library_path, selection.library.as_bytes(), budget)
     {
         return Err(invalid());
     }
-    let members: Vec<_> = selection
-        .members
+    let members: Vec<_> = members
         .into_iter()
         .map(|member| {
             budget.poll().ok()?;
@@ -120,7 +165,7 @@ pub fn run_kani_members(
         .collect::<Option<_>>()
         .ok_or_else(invalid)?;
     let selected: Vec<_> = members.iter().map(|entry| entry.selector.clone()).collect();
-    if !source::command_matches(&command, &selected, selection.report_path)
+    if !source::command_matches(&command, &selected, selection.report_path, witness)
         || !targets::match_all(selection.library, &members)
     {
         return Err(invalid());
@@ -178,34 +223,83 @@ pub fn run_kani_members(
     } else {
         None
     };
+    let kind = if witness {
+        ObservationKind::KaniWitness
+    } else {
+        ObservationKind::KaniProof
+    };
     let observations = observed
-        .map(|_| members.iter().map(|entry| entry.member.observed()).collect())
+        .map(|reports| {
+            members
+                .iter()
+                .zip(reports)
+                .filter_map(|(entry, report)| {
+                    (!witness || failed_member(report)).then(|| entry.member.observed(kind))
+                })
+                .collect()
+        })
         .unwrap_or_default();
-    let proofs = if matches!(
-        launch.outcome,
-        LaunchOutcome::Completed {
-            exited_successfully: true,
-            ..
-        }
-    ) {
+    let proofs = if !witness
+        && matches!(
+            launch.outcome,
+            LaunchOutcome::Completed {
+                exited_successfully: true,
+                ..
+            }
+        ) {
         observed
-            .and_then(|members_report| certify_members(members, members_report, budget))
+            .and_then(|members_report| certify_members(&members, members_report, budget))
             .unwrap_or_default()
     } else {
         Vec::new()
     };
-    let (proofs, observations) = if budget.poll().is_ok() {
-        (proofs, observations)
+    let witnesses = match observed {
+        Some(reports) if !witness && reports.iter().any(failed_member) => {
+            let storage = budget
+                .retain(selection.library.len() as u64)
+                .map_err(|_| io::Error::from(io::ErrorKind::Interrupted))?;
+            let source = Arc::new(KaniWitnessSource {
+                directory: directory.to_path_buf(),
+                library: selection.library.to_owned(),
+                manifest,
+                _storage: storage,
+            });
+            members
+                .into_iter()
+                .zip(reports)
+                .filter_map(|(entry, report)| {
+                    failed_member(report).then(|| KaniWitnessMember {
+                        member: entry.member,
+                        source: source.clone(),
+                    })
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    let (proofs, observations, witnesses) = if budget.poll().is_ok() {
+        (proofs, observations, witnesses)
     } else {
-        (Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), Vec::new())
     };
     Ok(KaniLaunchResult {
         launch,
         memory_bytes,
         report,
         observations,
+        witnesses,
         proofs,
     })
+}
+
+fn failed_member(member: &KaniMemberReport) -> bool {
+    !member.timed_out
+        && member.report.status == KaniHarnessStatus::Failure
+        && member
+            .report
+            .checks
+            .iter()
+            .any(|check| check.status == KaniCheckStatus::Failure)
 }
 
 fn whole_invocation(members: &[LinkedMemberLaunch<'_>]) -> bool {
@@ -265,11 +359,11 @@ fn certify_report(
 ) -> Option<Vec<LinkedMemberReport>> {
     let members = KaniHarnessReport::parse_batch(report).ok()?;
     let ordered = members_in_request_order(selected, &members).ok()?;
-    certify_members(expected, &ordered, budget)
+    certify_members(&expected, &ordered, budget)
 }
 
 fn certify_members(
-    expected: Vec<KaniLaunchMember<'_>>,
+    expected: &[KaniLaunchMember<'_>],
     ordered: &[KaniMemberReport],
     budget: &ProofBudget,
 ) -> Option<Vec<LinkedMemberReport>> {
@@ -277,7 +371,7 @@ fn certify_members(
         return None;
     }
     expected
-        .into_iter()
+        .iter()
         .zip(ordered)
         .map(|(entry, observed)| {
             budget.poll().ok()?;

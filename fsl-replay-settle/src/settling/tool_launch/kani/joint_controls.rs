@@ -440,80 +440,94 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
             )
             .unwrap();
             fs::write(directory.join("src/lib.rs"), source).unwrap();
-            let report = directory.join("report.json");
-            let mut tool = RegisteredProofTool::kani(&launcher, budget).unwrap();
-            let mut versions = None;
-            for _ in 0..2 {
-                let observed = tool.observe_kani(timeout, ceiling, &owners).unwrap();
-                assert!(
-                    observed.started,
-                    "the registered version observation must start: {:?}",
-                    observed.outcome
-                );
-                let LaunchOutcome::Completed {
-                    exited_successfully: true,
-                    streams,
-                    ..
-                } = &observed.outcome
-                else {
-                    panic!(
-                        "the registered version observation failed: {:?}",
+            let report_path = directory.join("report.json");
+            let register = || {
+                let mut tool = RegisteredProofTool::kani(&launcher, budget).unwrap();
+                let mut versions = None;
+                for _ in 0..2 {
+                    let observed = tool.observe_kani(timeout, ceiling, &owners).unwrap();
+                    assert!(
+                        observed.started,
+                        "the registered version observation must start: {:?}",
                         observed.outcome
                     );
-                };
+                    let LaunchOutcome::Completed {
+                        exited_successfully: true,
+                        streams,
+                        ..
+                    } = &observed.outcome
+                    else {
+                        panic!(
+                            "the registered version observation failed: {:?}",
+                            observed.outcome
+                        );
+                    };
+                    assert!(
+                        observed.memory.enforcement_error.is_none(),
+                        "version observation cleanup: {:?}",
+                        observed.memory.enforcement_error
+                    );
+                    versions = super::super::versions::parse_kani_versions(&streams.merged_text());
+                    assert!(
+                        versions.is_some(),
+                        "unrecognized versions: {:?}",
+                        streams.merged_text()
+                    );
+                }
                 assert!(
-                    observed.memory.enforcement_error.is_none(),
-                    "version observation cleanup: {:?}",
-                    observed.memory.enforcement_error
+                    tool.permits_kani(&launcher),
+                    "both observations must qualify the same launcher"
                 );
-                versions = super::super::versions::parse_kani_versions(&streams.merged_text());
-                assert!(
-                    versions.is_some(),
-                    "unrecognized versions: {:?}",
-                    streams.merged_text()
-                );
-            }
-            assert!(
-                tool.permits_kani(&launcher),
-                "both observations must qualify the same launcher"
-            );
-            let mut command = Command::new(&launcher);
-            command
-                .current_dir(directory)
-                .env("CARGO_TARGET_DIR", directory.join("target"))
-                .args(["kani", "--lib"]);
+                (tool, versions)
+            };
+            let command = |selectors: &[&str], witness| {
+                let mut command = Command::new(&launcher);
+                command
+                    .current_dir(directory)
+                    .env("CARGO_TARGET_DIR", directory.join("target"))
+                    .args(["kani", "--lib"]);
+                for selector in selectors {
+                    command.args(["--harness", *selector, "--exact"]);
+                }
+                command
+                    .args([
+                        "-Z",
+                        "function-contracts",
+                        "-Z",
+                        "stubbing",
+                        "-Z",
+                        "unstable-options",
+                        "--solver",
+                        solver,
+                        "--unwind",
+                        unwind,
+                        "--export-json",
+                    ])
+                    .arg(&report_path);
+                if witness {
+                    command.args(["-Z", "concrete-playback", "--concrete-playback", "print"]);
+                }
+                command
+            };
             if matches!(case, Case::Split) {
                 entries.truncate(1);
             }
-            for member in &entries {
-                command.args(["--harness", member.kani_selector().unwrap(), "--exact"]);
-            }
-            command
-                .args([
-                    "-Z",
-                    "function-contracts",
-                    "-Z",
-                    "stubbing",
-                    "-Z",
-                    "unstable-options",
-                    "--solver",
-                    solver,
-                    "--unwind",
-                    unwind,
-                    "--export-json",
-                ])
-                .arg(&report);
+            let selectors: Vec<_> = entries
+                .iter()
+                .map(|member| member.kani_selector().unwrap())
+                .collect();
+            let (tool, versions) = register();
             let started_at = Instant::now();
             let launched = run_kani_members(
-                command,
+                command(&selectors, false),
                 timeout,
                 ceiling,
                 tool,
                 &owners,
                 KaniLaunchSelection {
                     library: source,
-                    report_path: &report,
-                    members: entries,
+                    report_path: &report_path,
+                    members: KaniLaunchMembers::Proof(entries),
                 },
             );
             let elapsed = started_at.elapsed();
@@ -521,7 +535,7 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
                 assert!(
                     matches!(launched, Err(error) if error.kind() == io::ErrorKind::InvalidInput)
                 );
-                assert!(!report.exists());
+                assert!(!report_path.exists());
                 return;
             }
             let launched = launched.unwrap();
@@ -529,8 +543,11 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
             assert_eq!(launched.observations.len(), SELECTORS.len());
             for (position, observation) in launched.observations.iter().enumerate() {
                 assert!(invocation.observed_member(position, observation));
+                assert!(!invocation.candidate_member(position, observation));
                 assert!(!invocation.observed_member(1 - position, observation));
             }
+            let expected_witnesses = if intended_failure.is_some() { 1 } else { 0 };
+            assert_eq!(launched.witnesses.len(), expected_witnesses);
             with_members(case, |other, _, _, _| {
                 for (position, observation) in launched.observations.iter().enumerate() {
                     assert!(!other.observed_member(position, observation));
@@ -570,6 +587,35 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
                 assert_eq!(caller.status, KaniHarnessStatus::Success);
             }
             assert_eq!(report[1].report.status, KaniHarnessStatus::Success);
+            if let Some(line) = intended_failure {
+                let (tool, _) = register();
+                let witnessed = run_kani_members(
+                    command(&SELECTORS[..1], true),
+                    timeout,
+                    ceiling,
+                    tool,
+                    &owners,
+                    KaniLaunchSelection {
+                        library: source,
+                        report_path: &report_path,
+                        members: KaniLaunchMembers::Witness(launched.witnesses),
+                    },
+                )
+                .unwrap();
+                assert!(witnessed.proofs.is_empty());
+                assert!(witnessed.witnesses.is_empty());
+                let [observation] = witnessed.observations.as_slice() else {
+                    panic!("the original failing member has one completed playback report");
+                };
+                assert!(invocation.candidate_member(0, observation));
+                assert!(!invocation.candidate_member(1, observation));
+                let (_, observed) = witnessed.report.unwrap().unwrap().into_parts();
+                let observed = observed.unwrap();
+                assert_eq!(observed[0].report.status, KaniHarnessStatus::Failure);
+                assert!(observed[0].report.checks.iter().any(|check| {
+                    check.status == KaniCheckStatus::Failure && check.location.line == Some(line)
+                }));
+            }
             let settled = settle_linked_proof(invocation, launched.proofs).is_ok();
             assert_eq!(
                 settled,

@@ -10,11 +10,14 @@ use fsl_replay_base::proof_result::VerusProofTool;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
-use super::{LinkedMemberLaunch, LinkedMemberObservation, LinkedMemberReport};
+use super::{LinkedMemberLaunch, LinkedMemberObservation, LinkedMemberReport, ObservationKind};
 
 mod kani;
 pub mod kani_report;
-pub use kani::{run_kani_members, KaniCapturedReport, KaniLaunchResult, KaniLaunchSelection};
+pub use kani::{
+    run_kani_members, KaniCapturedReport, KaniLaunchMembers, KaniLaunchResult, KaniLaunchSelection,
+    KaniWitnessMember,
+};
 mod registration;
 pub mod versions;
 pub use registration::{RegisteredProofTool, CBMC_RELEASE, KANI_RELEASE, VERUS_TOOLCHAIN};
@@ -77,17 +80,29 @@ pub fn run_verus_member(
         .map_err(VerusLaunchRefusal::Process)?;
     let observed = run.started
         && run.memory_enforcement_error.is_none()
-        && matches!(run.outcome, ProcessOutcome::Completed { exit_code: Some(_), .. })
+        && matches!(
+            run.outcome,
+            ProcessOutcome::Completed {
+                exit_code: Some(_),
+                ..
+            }
+        )
         && budget.poll().is_ok()
         && run.arguments.first().is_some_and(|source| {
             matches_source(Path::new(source), member.source.as_bytes(), budget)
         });
-    let observation = observed.then(|| member.observed());
+    let observation = observed.then(|| member.observed(ObservationKind::Verus));
     let mut proof = None;
-    if observed && matches!(
-        run.outcome,
-        ProcessOutcome::Completed { success: true, exit_code: Some(0), .. }
-    ) {
+    if observed
+        && matches!(
+            run.outcome,
+            ProcessOutcome::Completed {
+                success: true,
+                exit_code: Some(0),
+                ..
+            }
+        )
+    {
         let function: Vec<String> = function.iter().map(|part| part.to_string()).collect();
         let target = function.join("::");
         if let Some(summary) = run
@@ -122,7 +137,11 @@ pub fn run_verus_member(
     } else {
         (None, None)
     };
-    Ok(VerusLaunchResult { run, proof, observation })
+    Ok(VerusLaunchResult {
+        run,
+        proof,
+        observation,
+    })
 }
 
 fn verus_options_match(options: &[std::ffi::OsString], module: &str, method: &str) -> bool {

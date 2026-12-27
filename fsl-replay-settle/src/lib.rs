@@ -201,7 +201,7 @@ pub type ProofResultEnvelope<'a> =
     fsl_replay_base::proof_result::ProofResultEnvelope<'a, settling::Authority>;
 pub use settling::{
     settle_linked_proof, LinkedInvocation, LinkedMemberLaunch, LinkedMemberObservation,
-    LinkedMemberReport,
+    LinkedMemberReport, LinkedRecheck,
 };
 pub mod statistical;
 

@@ -114,7 +114,12 @@ fn kani_redirects_target(section: &Value) -> bool {
         })
 }
 
-pub(super) fn command_matches(command: &Command, selectors: &[String], report: &Path) -> bool {
+pub(super) fn command_matches(
+    command: &Command,
+    selectors: &[String],
+    report: &Path,
+    witness: bool,
+) -> bool {
     let mut arguments = command.get_args();
     if arguments.next() != Some(OsStr::new("kani")) {
         return false;
@@ -122,6 +127,8 @@ pub(super) fn command_matches(command: &Command, selectors: &[String], report: &
     let mut selected = selectors.iter();
     let mut library = false;
     let mut exported = false;
+    let mut playback = false;
+    let mut unstable_playback = false;
     while let Some(flag) = arguments.next() {
         match flag.to_str() {
             Some("--lib") if !library => library = true,
@@ -140,15 +147,22 @@ pub(super) fn command_matches(command: &Command, selectors: &[String], report: &
                     .is_some_and(|value| value.parse::<u32>().is_ok()) => {}
             Some("--solver") if arguments.next() == Some(OsStr::new("cadical")) => {}
             Some("--output-format") if arguments.next() == Some(OsStr::new("regular")) => {}
-            Some("-Z")
-                if matches!(
-                    arguments.next().and_then(OsStr::to_str),
-                    Some("function-contracts" | "stubbing" | "unstable-options")
-                ) => {}
+            Some("--concrete-playback")
+                if witness && !playback && arguments.next() == Some(OsStr::new("print")) =>
+            {
+                playback = true
+            }
+            Some("-Z") => match arguments.next().and_then(OsStr::to_str) {
+                Some("function-contracts" | "stubbing" | "unstable-options") => {}
+                Some("concrete-playback") if witness && !unstable_playback => {
+                    unstable_playback = true
+                }
+                _ => return false,
+            },
             _ => return false,
         }
     }
-    library && exported && selected.next().is_none()
+    library && exported && selected.next().is_none() && (!witness || playback && unstable_playback)
 }
 
 #[cfg(test)]
@@ -236,7 +250,11 @@ mod tests {
             command.args(extra);
             command
         };
-        assert!(command_matches(&command(&[]), &selectors, report));
+        assert!(command_matches(&command(&[]), &selectors, report, false));
+        let playback = command(&["-Z", "concrete-playback", "--concrete-playback", "print"]);
+        assert!(command_matches(&playback, &selectors, report, true));
+        assert!(!command_matches(&playback, &selectors, report, false));
+        assert!(!command_matches(&command(&[]), &selectors, report, true));
         for redirect in [
             &["--manifest-path", "other/Cargo.toml"][..],
             &["--manifest-path=other/Cargo.toml"],
@@ -245,7 +263,7 @@ mod tests {
             &["--workspace"],
         ] {
             assert!(
-                !command_matches(&command(redirect), &selectors, report),
+                !command_matches(&command(redirect), &selectors, report, false),
                 "{redirect:?}"
             );
         }

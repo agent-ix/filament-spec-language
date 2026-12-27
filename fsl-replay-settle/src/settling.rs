@@ -91,6 +91,48 @@ impl<'a> LinkedInvocation<'a> {
             && position == observation.position
             && std::sync::Arc::ptr_eq(&self.identity, &observation.identity)
     }
+
+    /// Check that this exact member has a completed replay-eligible observation.
+    pub fn candidate_member(&self, position: usize, observation: &LinkedMemberObservation) -> bool {
+        self.observed_member(position, observation)
+            && matches!(
+                observation.kind,
+                ObservationKind::KaniWitness | ObservationKind::Verus
+            )
+    }
+
+    /// Consume this invocation and its report seal before rechecking one member.
+    pub fn begin_recheck(
+        self,
+        position: usize,
+        observation: LinkedMemberObservation,
+    ) -> Result<LinkedRecheck<'a>, fsl_replay_base::proof_result::TerminalRecordRefusal> {
+        if !self.candidate_member(position, &observation) {
+            return Err(fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis);
+        }
+        Ok(LinkedRecheck {
+            invocation: self,
+            position,
+        })
+    }
+}
+
+/// Single-use authority for the concrete recheck of an original observed member.
+pub struct LinkedRecheck<'a> {
+    invocation: LinkedInvocation<'a>,
+    position: usize,
+}
+
+impl<'a> LinkedRecheck<'a> {
+    /// Borrow the original claim, backend, and admitted proof restrictions.
+    pub const fn scope(&self) -> &fsl_package::AdmittedProofScope<'a> {
+        self.invocation.scope()
+    }
+
+    /// The original member authorized for the recheck.
+    pub const fn position(&self) -> usize {
+        self.position
+    }
 }
 
 /// The single-use member selector captured with the actual tool run.
@@ -137,10 +179,11 @@ struct LinkedProperty<'a> {
 }
 
 impl<'a> LinkedMemberLaunch<'a> {
-    fn observed(&self) -> LinkedMemberObservation {
+    fn observed(&self, kind: ObservationKind) -> LinkedMemberObservation {
         LinkedMemberObservation {
             identity: self.identity.clone(),
             position: self.position,
+            kind,
         }
     }
 
@@ -225,7 +268,7 @@ impl<'a> LinkedMemberLaunch<'a> {
 
     /// Consume the launch selector with the attributed properties of its Kani report.
     fn complete_kani(
-        self,
+        &self,
         properties: &[LinkedProperty<'_>],
     ) -> Result<LinkedMemberReport, fsl_replay_base::proof_result::TerminalRecordRefusal> {
         let mut goals = 0u32;
@@ -280,9 +323,9 @@ impl<'a> LinkedMemberLaunch<'a> {
         Ok(self.record(LinkedMemberSuccess::Verus { function, tool }))
     }
 
-    fn record(self, success: LinkedMemberSuccess) -> LinkedMemberReport {
+    fn record(&self, success: LinkedMemberSuccess) -> LinkedMemberReport {
         LinkedMemberReport {
-            identity: self.identity,
+            identity: self.identity.clone(),
             position: self.position,
             success,
         }
@@ -303,6 +346,21 @@ pub struct LinkedMemberReport {
 pub struct LinkedMemberObservation {
     identity: std::sync::Arc<()>,
     position: usize,
+    kind: ObservationKind,
+}
+
+impl LinkedMemberObservation {
+    /// The position issued with this report, before any caller-side classification.
+    pub const fn position(&self) -> usize {
+        self.position
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ObservationKind {
+    KaniProof,
+    KaniWitness,
+    Verus,
 }
 
 /// Consume all successful reports from the linked execution and settle once.
