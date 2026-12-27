@@ -41,9 +41,7 @@ const FUNCTIONS: &str = "function three_seconds_in_ms using v(): Quantity<ms> pu
      function three_seconds_is_3000_ms using v(): Boolean pure { three_seconds_in_ms() = 3000 ms }\n";
 
 fn read_limits() -> V2ReadLimits {
-    let mut limits = V2ReadLimits::bounded(1 << 40);
-    limits.work = 1 << 40;
-    limits
+    V2ReadLimits::bounded(1 << 40)
 }
 
 /// One content of the package `name`, whose unit `ms` is `1/divisor` of a

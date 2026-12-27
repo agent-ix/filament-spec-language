@@ -1165,7 +1165,6 @@ fn deep_projection(
                 edges: u64::MAX,
                 occurrences: u64::MAX,
                 diagnostics: u64::MAX,
-                work: u64::MAX,
                 storage: 1 << 30,
                 read_storage_bytes: u64::MAX,
             };

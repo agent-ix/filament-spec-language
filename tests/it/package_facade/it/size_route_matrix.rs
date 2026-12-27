@@ -560,7 +560,6 @@ fn i2_reads_one_hundred_thousand_ordered_values_at_exact_byte_and_node_bounds() 
     limits.edges = edge_count as u64;
     limits.occurrences = 1 << 40;
     limits.diagnostics = 1 << 20;
-    limits.work = 1 << 40;
     limits.storage = 1 << 40;
     limits.read_storage_bytes = 1 << 40;
     let read =

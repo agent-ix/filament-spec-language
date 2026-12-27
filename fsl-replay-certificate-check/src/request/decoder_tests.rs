@@ -378,6 +378,22 @@ fn a_replay_request_smt_encoding_entry_refuses_at_decode() {
     );
 }
 
+#[test]
+#[trace("TC-721", "FR-255-AC-80", "FSpec-TC-426", "FSpec-FR-323-AC-8")]
+fn replay_refuses_each_retired_i2_work_setting_by_exact_name() {
+    for name in ["i2.steps", "i2.work_units"] {
+        let mut request = wire(999);
+        request.stage_limits.insert(name.to_owned(), 1);
+        assert_eq!(
+            super::decode(request, ReplayLimits::default())
+                .expect_err("a retired setting refuses before replay work"),
+            ReplayRequestRefusal::StageLimitEntry {
+                name: name.to_owned(),
+            },
+        );
+    }
+}
+
 #[trace("TC-721", "FR-255-AC-4", "FR-255-AC-24")]
 #[test]
 fn stage_limits_admit_only_settings_the_replay_wire_carries() {

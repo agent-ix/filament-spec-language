@@ -40,10 +40,9 @@ pub use fsl_foundation::default_value_limits;
 
 /// Step counters the settings operation does not take: an operand naming one is
 /// refused as unavailable rather than accepted without effect on a check.
-const REMOVED_COUNTERS: [Setting; 4] = [
+const REMOVED_COUNTERS: [Setting; 3] = [
     Setting::S3Steps,
     Setting::EnvironmentSteps,
-    Setting::I2Steps,
     Setting::EmitUseLocationSteps,
 ];
 
@@ -772,11 +771,10 @@ mod tests {
     use super::spine_limits::StageLimits;
     use super::*;
 
-    const OUTSIDE_CALLER_LIMITS: [Setting; 15] = [
+    const OUTSIDE_CALLER_LIMITS: [Setting; 14] = [
         Setting::EvaluationDeadlineMs,
         Setting::S3Steps,
         Setting::EnvironmentSteps,
-        Setting::I2Steps,
         Setting::ExtractionSourceBytes,
         Setting::ExtractionLines,
         Setting::GenerateOutputBytes,

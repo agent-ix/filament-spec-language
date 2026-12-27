@@ -1620,10 +1620,6 @@ pub enum RunCause {
         pointer: Option<String>,
         /// The refusal, including the package selection path.
         message: String,
-        /// The read was a plan request's, whose reader limit refuses at stage
-        /// `package_read` (FSpec FR-805-AC-13); every other route reports the
-        /// catalog's own category for `stage_limit_exceeded`.
-        plan_request: bool,
     },
     /// A funded native table read reached one of its named resource limits.
     #[error("{message}")]
@@ -8849,27 +8845,6 @@ mod tests {
         assert!(replay
             .source()
             .is_some_and(|source| source.is::<fsl_replay::CauseCodecError>()));
-    }
-
-    /// FSpec FR-805-AC-13 refuses a plan request's reader limit (exit 20);
-    /// package-run, export and package synthesis keep the catalog's
-    /// `stage_limit_exceeded` category (exit 22).
-    #[trace("FSpec-FR-805-AC-13")]
-    #[test]
-    fn a_reader_limit_refuses_only_for_a_plan_request() {
-        let cause = |setting, plan_request| RunCause::PackageReadLimit {
-            limit: Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-                setting, 0, 64,
-            )),
-            pointer: None,
-            message: String::new(),
-            plan_request,
-        };
-        let work = fsl_foundation::Setting::I2Steps;
-        let storage = fsl_foundation::Setting::I2ReadStorageBytes;
-        assert_eq!(cause(work, true).category().exit_code(), 20);
-        assert_eq!(cause(work, false).category().exit_code(), 22);
-        assert_eq!(cause(storage, true).category().exit_code(), 22);
     }
 
     #[trace("NFR-141-AC-5", "NFR-141-AC-30")]

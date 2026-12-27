@@ -378,7 +378,6 @@ impl RunCause {
     /// internal failure, as is a broken S6a invariant (FR-100 "Internal
     /// failure at S6a"). Typed codec refusals retain their catalog category;
     /// every other cause takes its code's category.
-    #[implements("FSpec-FR-805-AC-13")]
     #[implements("FR-286-AC-21")]
     #[implements("FR-862-AC-3")]
     #[implements("FR-255-AC-68")]
@@ -407,15 +406,6 @@ impl RunCause {
             }
             Self::SpineRun(refusal) => refusal.category(),
             Self::CancelledCallRequirements(retained) => retained.category,
-            // FSpec FR-805-AC-13: a plan request's reader work limit (`i2.steps`) refuses;
-            // every other reader bound keeps its code's category.
-            Self::PackageReadLimit {
-                limit,
-                plan_request: true,
-                ..
-            } if limit.setting() == fsl_foundation::Setting::I2Steps => {
-                filament_semantic_value::catalog::Category::Refusal
-            }
             Self::AnalyzeRefused(refusal) => refusal.document().category(),
             Self::MonitorRefused(refusal) => refusal.document().category(),
             Self::AnalyzeFault => filament_semantic_value::catalog::Category::InternalFailure,
