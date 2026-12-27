@@ -108,7 +108,7 @@ impl Windows {
                 &mut self.proposals[..count],
                 &mut self.work,
             )
-        });
+        })?;
         if let Some(cause) = native.bounds.cancel().cause() {
             return Err(CampaignStop::Cancelled(cause));
         }

@@ -140,6 +140,8 @@ pub enum CampaignStop {
     Disagreement,
     /// The prepared window provider failed to supply valid evidence.
     Window(WindowFault),
+    /// The bounded cancellation relay could not start its worker thread.
+    Workers,
 }
 
 /// A stop and its first uncommitted input, if the failure reached the domain.

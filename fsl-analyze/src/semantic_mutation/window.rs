@@ -10,7 +10,7 @@ use fsl_engine_mutation::{Calls, Cell, ValueObservation, WorkerTeam};
 use fsl_eval::execution::{ExecutionBackend, PrepareFailure, PrepareLimits, PreparedEntries};
 use ix_trace_rs::implements;
 
-use super::budget::WorkBudget;
+use super::budget::{WorkBudget, CANCEL_RELAY_STACK_BYTES};
 use super::{
     BoundedCampaign, CallBudget, CampaignRefusal, CampaignReport, CampaignResources, CampaignStop,
     Domain, Predicate,
@@ -190,7 +190,7 @@ where
         let candidate_bounds = Bounds::new(bounds.limits().clone(), candidate_cancel.clone());
         let prepared = with_parent_cancel(bounds.cancel(), &candidate_cancel, || {
             entry.predicate.prepare(self.0, &ceiling, &candidate_bounds)
-        });
+        })?;
         if let Some(cause) = bounds.cancel().cause() {
             return Err(CampaignStop::Cancelled(cause));
         }
@@ -267,7 +267,7 @@ where
                 &ceiling,
                 &candidate_cancel,
             )
-        });
+        })?;
         if let Some(cause) = bounds.cancel().cause() {
             return Err(CampaignStop::Cancelled(cause));
         }
@@ -329,29 +329,34 @@ pub(super) fn with_parent_cancel<T>(
     parent: &Cancel,
     candidate: &Cancel,
     work: impl FnOnce() -> T,
-) -> T {
+) -> Result<T, CampaignStop> {
     if let Some(cause) = parent.cause() {
         candidate.cancel(cause);
-        return work();
+        return Ok(work());
     }
     std::thread::scope(|scope| {
         let (done, pending) = std::sync::mpsc::channel::<()>();
-        scope.spawn(move || loop {
-            if let Some(cause) = parent.cause() {
-                candidate.cancel(cause);
-                break;
-            }
-            match pending.recv_timeout(Duration::from_millis(1)) {
-                Err(RecvTimeoutError::Timeout) => {}
-                _ => break,
-            }
-        });
+        let relay = std::thread::Builder::new()
+            .name("qsl-cancel-relay".to_owned())
+            .stack_size(CANCEL_RELAY_STACK_BYTES)
+            .spawn_scoped(scope, move || loop {
+                if let Some(cause) = parent.cause() {
+                    candidate.cancel(cause);
+                    break;
+                }
+                match pending.recv_timeout(Duration::from_millis(1)) {
+                    Err(RecvTimeoutError::Timeout) => {}
+                    _ => break,
+                }
+            })
+            .map_err(|_| CampaignStop::Workers)?;
         let result = work();
         drop(done);
         if let Some(cause) = parent.cause() {
             candidate.cancel(cause);
         }
-        result
+        relay.join().map_err(|_| CampaignStop::Workers)?;
+        Ok(result)
     })
 }
 
