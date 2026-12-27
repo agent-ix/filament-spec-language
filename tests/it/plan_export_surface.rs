@@ -5250,17 +5250,24 @@ fn an_inadmissible_snapshot_or_supplied_premise_is_refused_at_admit() {
 /// proposition keeps this case about the evidence path, not the mapper's
 /// arithmetic proof obligations.
 #[test]
-#[trace("TC-2872", "FR-1022-AC-1")]
+#[trace("TC-2872", "FR-1022-AC-1", "FR-1022-AC-20")]
 #[trace("FSpec-TC-1974", "FSpec-FR-815-AC-1")]
-#[ignore = "QSL-4360: requires configured real Lean, matching lean4checker and a working namespace sandbox (FSL_TOOL_LEAN, FSL_TOOL_LEAN4CHECKER, FSL_TOOL_BWRAP)"]
+#[ignore = "requires a Lean installation, the same-build fsl worker, and a working namespace sandbox (FSL_TOOL_LEAN, FSL_TOOL_LEAN_INSPECTOR, FSL_TOOL_BWRAP)"]
 fn a_lean_proof_enters_as_trusted_evidence() {
-    for variable in ["FSL_TOOL_LEAN", "FSL_TOOL_LEAN4CHECKER", "FSL_TOOL_BWRAP"] {
+    for variable in ["FSL_TOOL_LEAN", "FSL_TOOL_LEAN_INSPECTOR", "FSL_TOOL_BWRAP"] {
         assert!(
             std::env::var_os(variable).is_some(),
             "this real-proof case requires {variable}"
         );
     }
     let directory = tempfile::tempdir().unwrap();
+    let outside = std::process::Command::new(std::env::var_os("FSL_TOOL_LEAN_INSPECTOR").unwrap())
+        .args(["--fsl-internal-lean-inspection", "--version"])
+        .current_dir(directory.path())
+        .output()
+        .unwrap();
+    assert!(!outside.status.success());
+    assert!(outside.stdout.is_empty());
     spine::write(directory.path(), Case::Healthy).unwrap();
     let unit = format!(
         "{MODEL_HEADER}invariant Low using v on Config::ConfigVersion at current {{ true }}\n"
@@ -5282,7 +5289,7 @@ fn a_lean_proof_enters_as_trusted_evidence() {
         .expect("the Lean export names its module");
     let proof = format!(
         concat!(
-            "import Init\n",
+            "prelude\nimport Init\n",
             "import {module}\n\n",
             "namespace FslArtifact\n\n",
             "theorem Pf_Low : {module}.Ob_Low := by\n",
@@ -5307,6 +5314,17 @@ fn a_lean_proof_enters_as_trusted_evidence() {
     assert_eq!(result["certification"], "trusted", "{value}");
     assert_eq!(result["basis"], "decisive-witness", "{value}");
     assert_eq!(result["extent"], json!({"kind": "unbounded"}), "{value}");
+    let trust = &result["trust_base"];
+    assert!(trust["tools"]["lean"].is_string(), "{value}");
+    assert_eq!(
+        trust["tools"]["leanchecker"], trust["tools"]["lean"],
+        "{value}"
+    );
+    assert_eq!(
+        trust["proof_olean_sha256"].as_str().map(str::len),
+        Some(64),
+        "{value}"
+    );
 }
 
 /// FSpec FR-815-AC-3: evidence for an unrepresented record is refused at its

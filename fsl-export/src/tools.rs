@@ -13,7 +13,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod lean;
 mod observer;
+mod proof;
+pub(crate) use lean::{bundled_lean, first_party_inspector};
 pub(crate) use observer::{observe_tlc, probe_tlc, tlc_distinct_states};
 
 /// One optional observer executable family.
@@ -23,8 +26,6 @@ pub enum Tool {
     Tlc,
     /// Lean compiler selected by the host.
     Lean,
-    /// The declaration checker selected by the host.
-    Lean4Checker,
     /// Bubblewrap-compatible namespace launcher selected by the host.
     Bubblewrap,
 }
@@ -34,7 +35,6 @@ impl Tool {
         match self {
             Self::Tlc => "tlc",
             Self::Lean => "lean",
-            Self::Lean4Checker => "lean4checker",
             Self::Bubblewrap => "sandbox",
         }
     }
@@ -46,7 +46,8 @@ pub struct HostTools {
     java: Option<PathBuf>,
     tla2tools: Option<PathBuf>,
     lean: Option<PathBuf>,
-    lean4checker: Option<PathBuf>,
+    leanchecker: Option<PathBuf>,
+    lean_inspector: Option<PathBuf>,
     bubblewrap: Option<PathBuf>,
     lean_path: Vec<PathBuf>,
     lean_sysroot: Option<PathBuf>,
@@ -60,7 +61,8 @@ impl HostTools {
             java: env_path("FSL_TOOL_JAVA"),
             tla2tools: env_path("FSL_TOOL_TLA2TOOLS"),
             lean: env_path("FSL_TOOL_LEAN"),
-            lean4checker: env_path("FSL_TOOL_LEAN4CHECKER"),
+            leanchecker: env_path("FSL_TOOL_LEANCHECKER"),
+            lean_inspector: env_path("FSL_TOOL_LEAN_INSPECTOR").or_else(lean::driver_executable),
             bubblewrap: env_path("FSL_TOOL_BWRAP"),
             lean_path: env_paths("FSL_TOOL_LEAN_PATH"),
             lean_sysroot: env_path("FSL_TOOL_LEAN_SYSROOT"),
@@ -69,10 +71,10 @@ impl HostTools {
 
     #[cfg(any(test, feature = "test-support"))]
     /// Construct host paths for focused observer tests.
-    pub fn for_test(lean: &Path, lean4checker: &Path, bubblewrap: &Path) -> Self {
+    pub fn for_test(lean: &Path, leanchecker: &Path, bubblewrap: &Path) -> Self {
         Self {
             lean: Some(lean.to_path_buf()),
-            lean4checker: Some(lean4checker.to_path_buf()),
+            leanchecker: Some(leanchecker.to_path_buf()),
             bubblewrap: Some(bubblewrap.to_path_buf()),
             ..Self::default()
         }
@@ -85,10 +87,13 @@ impl HostTools {
 
     /// Build the sanitized environment entries for a Lean child process.
     pub fn lean_environment(&self, search: &[PathBuf]) -> Vec<(OsString, OsString)> {
-        let mut environment = vec![(
-            OsString::from("LEAN_PATH"),
-            std::env::join_paths(search).unwrap_or_default(),
-        )];
+        let mut environment = Vec::new();
+        if !search.is_empty() {
+            environment.push((
+                OsString::from("LEAN_PATH"),
+                std::env::join_paths(search).unwrap_or_default(),
+            ));
+        }
         if let Some(sysroot) = &self.lean_sysroot {
             environment.push((
                 OsString::from("LEAN_SYSROOT"),
@@ -109,7 +114,7 @@ fn env_paths(name: &str) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// A selected tool whose executable identity has been probed.
+/// A selected tool whose executable identity has been admitted.
 #[derive(Clone, Debug)]
 pub struct Probed {
     executable: PathBuf,
@@ -122,6 +127,14 @@ impl Probed {
     /// Exact version output returned by the selected tool.
     pub fn version(&self) -> &str {
         &self.version
+    }
+
+    pub(crate) fn take_version(&mut self) -> String {
+        std::mem::take(&mut self.version)
+    }
+
+    pub(crate) fn still_present(&self) -> bool {
+        self.executable.is_file()
     }
 }
 
@@ -176,6 +189,16 @@ impl ToolUnavailable {
             ..Self::failed(tool, "route cancelled")
         }
     }
+
+    fn probe_stop(tool: Tool, end: RunEnd) -> Self {
+        match end {
+            RunEnd::WallExceeded => Self::limit(tool, "export_evidence.max_wall_time"),
+            RunEnd::MemoryExceeded => Self::limit(tool, "export_evidence.max_memory"),
+            RunEnd::OutputExceeded => Self::limit(tool, "export_evidence.max_output"),
+            RunEnd::Cancelled(cause) => Self::cancelled(tool, cause),
+            RunEnd::Exited { stderr, .. } => Self::failed(tool, String::from_utf8_lossy(&stderr)),
+        }
+    }
 }
 
 /// Probe only the configured absolute host path; never search ambient `PATH`.
@@ -221,13 +244,6 @@ pub fn probe_with_budget(
         }
         Tool::Lean => (
             host.lean
-                .clone()
-                .ok_or_else(|| ToolUnavailable::missing(tool))?,
-            Vec::new(),
-            None,
-        ),
-        Tool::Lean4Checker => (
-            host.lean4checker
                 .clone()
                 .ok_or_else(|| ToolUnavailable::missing(tool))?,
             Vec::new(),
@@ -290,21 +306,35 @@ pub fn probe_with_budget(
     let mut version_args = candidate.prefix.clone();
     version_args.push(OsString::from(match tool {
         Tool::Tlc => "-version",
-        Tool::Lean | Tool::Lean4Checker | Tool::Bubblewrap => "--version",
+        Tool::Lean | Tool::Bubblewrap => "--version",
     }));
-    match budget.run(&candidate, &version_args[candidate.prefix.len()..], sandbox) {
+    let end = match budget.run_with_cwd(
+        &candidate,
+        &version_args[candidate.prefix.len()..],
+        sandbox.path(),
+    ) {
+        SandboxRun::Run(end) => end,
+        SandboxRun::Unavailable(reason) => {
+            return Err(ToolUnavailable::failed(Tool::Bubblewrap, reason))
+        }
+    };
+    match end {
         RunEnd::Exited {
             code: Some(0),
             stdout,
             stderr,
         } => {
-            candidate.version = format!(
-                "{}{}",
-                String::from_utf8_lossy(&stdout),
-                String::from_utf8_lossy(&stderr)
-            )
-            .trim()
-            .to_owned();
+            candidate.version = if let EvidenceProcessBudget::Proof(proof) = &mut budget.process {
+                retain_lean_version(proof, tool, &stdout, &stderr)?
+            } else {
+                format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&stdout),
+                    String::from_utf8_lossy(&stderr)
+                )
+                .trim()
+                .to_owned()
+            };
             if candidate.version.is_empty() {
                 Err(ToolUnavailable::failed(
                     tool,
@@ -318,23 +348,69 @@ pub fn probe_with_budget(
             code,
             stdout,
             stderr,
-        } => Err(ToolUnavailable::failed(
-            tool,
-            format!(
-                "version probe exited {:?}: {}{}",
-                code,
-                String::from_utf8_lossy(&stdout),
-                String::from_utf8_lossy(&stderr)
-            ),
-        )),
-        RunEnd::WallExceeded => Err(ToolUnavailable::limit(
-            tool,
-            "export_evidence.max_wall_time",
-        )),
-        RunEnd::MemoryExceeded => Err(ToolUnavailable::limit(tool, "export_evidence.max_memory")),
-        RunEnd::OutputExceeded => Err(ToolUnavailable::limit(tool, "export_evidence.max_output")),
-        RunEnd::Cancelled(cause) => Err(ToolUnavailable::cancelled(tool, cause)),
+        } => {
+            let reason = if budget.proof().is_some() {
+                format!("version probe exited {code:?}")
+            } else {
+                format!(
+                    "version probe exited {code:?}: {}{}",
+                    String::from_utf8_lossy(&stdout),
+                    String::from_utf8_lossy(&stderr)
+                )
+            };
+            Err(ToolUnavailable::failed(tool, reason))
+        }
+        stop => Err(ToolUnavailable::probe_stop(tool, stop)),
     }
+}
+
+fn probe_text<'a>(stdout: &'a [u8], stderr: &'a [u8]) -> impl Iterator<Item = &'a str> {
+    stdout
+        .utf8_chunks()
+        .chain(stderr.utf8_chunks())
+        .flat_map(|chunk| {
+            let replacement = if chunk.invalid().is_empty() {
+                ""
+            } else {
+                "\u{fffd}"
+            };
+            [chunk.valid(), replacement]
+        })
+}
+
+fn retain_lean_version(
+    proof: &mut proof::ProofEvidenceBudget,
+    tool: Tool,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> Result<String, ToolUnavailable> {
+    let size =
+        probe_text(stdout, stderr).fold(0usize, |size, text| size.saturating_add(text.len()));
+    proof
+        .retain_version(size)
+        .map_err(|stop| ToolUnavailable::probe_stop(tool, stop))?;
+    let mut version = String::new();
+    version.try_reserve_exact(size).map_err(|error| {
+        ToolUnavailable::failed(tool, format!("cannot retain tool version: {error}"))
+    })?;
+    for text in probe_text(stdout, stderr) {
+        version.push_str(text);
+    }
+    let leading = version.len() - version.trim_start().len();
+    version.truncate(leading + version.trim().len());
+    drop(version.drain(..leading));
+    Ok(version)
+}
+
+/// Compare trimmed, lossily decoded probe streams without allocating a merge.
+pub(crate) fn probe_output_matches(stdout: &[u8], stderr: &[u8], expected: &str) -> bool {
+    let mut actual = probe_text(stdout, stderr)
+        .flat_map(str::chars)
+        .skip_while(|character| character.is_whitespace());
+    expected
+        .chars()
+        .all(|character| actual.next() == Some(character))
+        && actual.all(char::is_whitespace)
 }
 
 /// Confirm that the configured TLC runtime can emit the JSON trace format
@@ -421,58 +497,122 @@ pub(crate) struct RunBounds {
 }
 
 /// One absolute deadline and aggregate output ceiling shared by every phase
-/// of a single evidence route. RSS is enforced independently for each active
-/// process group.
+/// of a single evidence route. Lean uses a hard proof memory scope for each
+/// child tree and charges its captured output to the same proof budget. TLC
+/// observes RSS for the active process group.
 pub struct EvidenceBudget {
-    deadline: Instant,
-    rss_bytes: u64,
+    process: EvidenceProcessBudget,
     output_remaining: usize,
-    cancel: filament_exact::Cancel,
+}
+
+enum EvidenceProcessBudget {
+    Observer {
+        deadline: Instant,
+        rss_bytes: u64,
+        cancel: filament_exact::Cancel,
+    },
+    Proof(proof::ProofEvidenceBudget),
 }
 
 impl EvidenceBudget {
-    /// Start a shared wall-clock, memory and output budget for evidence runs.
+    /// Start the observer's wall-clock, memory and output budget.
     pub fn new(wall_seconds: u64, rss_bytes: u64, output_bytes: u64) -> Self {
         Self {
-            deadline: Instant::now() + Duration::from_secs(wall_seconds),
-            rss_bytes,
+            process: EvidenceProcessBudget::Observer {
+                deadline: Instant::now() + Duration::from_secs(wall_seconds),
+                rss_bytes,
+                cancel: filament_exact::Cancel::new(),
+            },
             output_remaining: usize::try_from(output_bytes).unwrap_or(usize::MAX),
-            cancel: filament_exact::Cancel::new(),
         }
     }
 
-    /// Inherit the command's cancellation handle, including its route deadline.
+    /// Start Lean's proof budget before its first tool probe.
+    pub(crate) fn for_lean(
+        wall_seconds: u64,
+        memory_bytes: u64,
+        output_bytes: u64,
+        cancel: &filament_exact::Cancel,
+    ) -> Self {
+        Self {
+            process: EvidenceProcessBudget::Proof(proof::ProofEvidenceBudget::new(
+                wall_seconds,
+                memory_bytes,
+                cancel,
+            )),
+            output_remaining: usize::try_from(output_bytes).unwrap_or(usize::MAX),
+        }
+    }
+
+    /// Bind the observer to the command's cancellation handle and route deadline.
     pub fn with_cancel(mut self, cancel: &filament_exact::Cancel) -> Self {
-        self.cancel = cancel.clone();
+        if let EvidenceProcessBudget::Observer { cancel: parent, .. } = &mut self.process {
+            *parent = cancel.clone();
+        }
         self
+    }
+
+    pub(crate) fn proof(&self) -> Option<&filament_process_runner::proof::ProofBudget> {
+        match &self.process {
+            EvidenceProcessBudget::Observer { .. } => None,
+            EvidenceProcessBudget::Proof(proof) => Some(proof.owner()),
+        }
+    }
+
+    pub(crate) fn retain_reported_version(&mut self, version: &str) -> Result<String, RunEnd> {
+        if let EvidenceProcessBudget::Proof(proof) = &mut self.process {
+            proof.retain_version(version.len())?;
+        }
+        Ok(version.to_owned())
     }
 
     /// Run one probed tool against the remaining shared evidence budget.
     pub(crate) fn run(&mut self, tool: &Probed, args: &[OsString], sandbox: &Sandbox) -> RunEnd {
-        self.run_with_cwd(tool, args, sandbox.path())
+        match self.run_with_cwd(tool, args, sandbox.path()) {
+            SandboxRun::Run(end) => end,
+            SandboxRun::Unavailable(reason) => RunEnd::Exited {
+                code: None,
+                stdout: Vec::new(),
+                stderr: reason.into_bytes(),
+            },
+        }
     }
 
     #[implements("FR-1022-AC-19")]
-    fn run_with_cwd(&mut self, tool: &Probed, args: &[OsString], cwd: &Path) -> RunEnd {
-        if let Some(cause) = self.cancel.cause() {
-            return RunEnd::Cancelled(cause);
-        }
-        let wall = self.deadline.saturating_duration_since(Instant::now());
-        if wall.is_zero() {
-            return RunEnd::WallExceeded;
-        }
-        let result = run_at(
-            tool,
-            args,
-            cwd,
-            RunBounds {
-                wall,
-                rss_bytes: self.rss_bytes,
-                output_bytes: self.output_remaining,
-            },
-            &self.cancel,
-        );
-        match &result {
+    fn run_with_cwd(&mut self, tool: &Probed, args: &[OsString], cwd: &Path) -> SandboxRun {
+        let result = match &mut self.process {
+            EvidenceProcessBudget::Proof(proof) => {
+                proof.run(tool, args, cwd, self.output_remaining)
+            }
+            EvidenceProcessBudget::Observer {
+                deadline,
+                rss_bytes,
+                cancel,
+            } => {
+                if let Some(cause) = cancel.cause() {
+                    return SandboxRun::Run(RunEnd::Cancelled(cause));
+                }
+                let wall = deadline.saturating_duration_since(Instant::now());
+                if wall.is_zero() {
+                    return SandboxRun::Run(RunEnd::WallExceeded);
+                }
+                SandboxRun::Run(run_at(
+                    tool,
+                    args,
+                    cwd,
+                    RunBounds {
+                        wall,
+                        rss_bytes: *rss_bytes,
+                        output_bytes: self.output_remaining,
+                    },
+                    cancel,
+                ))
+            }
+        };
+        let SandboxRun::Run(end) = &result else {
+            return result;
+        };
+        match end {
             RunEnd::Exited { stdout, stderr, .. } => {
                 self.output_remaining = self
                     .output_remaining
@@ -559,6 +699,57 @@ impl<'a> SandboxInvocation<'a> {
 /// the caller-selected phase directory is writable inside `/work`.
 #[implements("FR-1022-AC-19", "FR-1022-AC-20")]
 pub fn run_sandboxed(invocation: SandboxInvocation<'_>, budget: &mut EvidenceBudget) -> SandboxRun {
+    if let Some(proof) = budget.proof() {
+        if let Err(stop) = proof.poll() {
+            return SandboxRun::Run(proof::stopped(proof, stop));
+        }
+    }
+    let result = run_in_sandbox(invocation, budget);
+    if let Some(proof) = budget.proof() {
+        if let Err(stop) = proof.poll() {
+            return SandboxRun::Run(proof::stopped(proof, stop));
+        }
+    }
+    result
+}
+
+#[cfg(target_os = "linux")]
+fn sandbox_runtime_arguments(
+    roots: &[PathBuf],
+    aliases: &[(PathBuf, PathBuf)],
+) -> Result<Vec<OsString>, String> {
+    let mut arguments = ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+        .map(OsString::from)
+        .to_vec();
+    for root in roots {
+        if root == Path::new("/")
+            || root == Path::new("/tmp")
+            || ["/proc", "/dev", "/work"]
+                .iter()
+                .any(|path| root.starts_with(path))
+        {
+            return Err(format!(
+                "read-only root {} overlaps the sandbox layout",
+                root.display()
+            ));
+        }
+        arguments.extend([
+            OsString::from("--ro-bind"),
+            root.as_os_str().to_owned(),
+            root.as_os_str().to_owned(),
+        ]);
+    }
+    for (source, destination) in aliases {
+        arguments.extend([
+            OsString::from("--symlink"),
+            source.as_os_str().to_owned(),
+            destination.as_os_str().to_owned(),
+        ]);
+    }
+    Ok(arguments)
+}
+
+fn run_in_sandbox(invocation: SandboxInvocation<'_>, budget: &mut EvidenceBudget) -> SandboxRun {
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (invocation, budget);
@@ -609,13 +800,20 @@ pub fn run_sandboxed(invocation: SandboxInvocation<'_>, budget: &mut EvidenceBud
             }
         };
 
-        let mut roots = Vec::new();
+        let mut roots = Vec::<PathBuf>::new();
+        let mut runtime_aliases = Vec::new();
         for path in ["/usr", "/bin", "/lib", "/lib64", "/etc"] {
             let path = Path::new(path);
             if path.exists() {
                 match canonical(path) {
-                    Ok(path) if !roots.contains(&path) => roots.push(path),
-                    Ok(_) => {}
+                    Ok(resolved) => {
+                        if resolved.as_path() != path {
+                            runtime_aliases.push((resolved.clone(), path.to_path_buf()));
+                        }
+                        if !roots.iter().any(|root| resolved.starts_with(root)) {
+                            roots.push(resolved);
+                        }
+                    }
                     Err(error) => return SandboxRun::Unavailable(error.to_string()),
                 }
             }
@@ -670,20 +868,11 @@ pub fn run_sandboxed(invocation: SandboxInvocation<'_>, budget: &mut EvidenceBud
             OsString::from("--unshare-ipc"),
             OsString::from("--unshare-uts"),
         ];
-        for root in roots {
-            command_args.extend([
-                OsString::from("--ro-bind"),
-                root.as_os_str().to_owned(),
-                root.as_os_str().to_owned(),
-            ]);
+        match sandbox_runtime_arguments(&roots, &runtime_aliases) {
+            Ok(arguments) => command_args.extend(arguments),
+            Err(reason) => return SandboxRun::Unavailable(reason),
         }
         command_args.extend([
-            OsString::from("--proc"),
-            OsString::from("/proc"),
-            OsString::from("--dev"),
-            OsString::from("/dev"),
-            OsString::from("--tmpfs"),
-            OsString::from("/tmp"),
             OsString::from("--ro-bind"),
             workspace.as_os_str().to_owned(),
             OsString::from("/work"),
@@ -741,39 +930,16 @@ pub fn run_sandboxed(invocation: SandboxInvocation<'_>, budget: &mut EvidenceBud
             argument.clone()
         }));
 
-        let sandbox_tool = Probed {
-            executable: bubblewrap.executable.clone(),
-            prefix: bubblewrap.prefix.clone(),
-            version: bubblewrap.version.clone(),
-        };
-        match budget.run_with_cwd(&sandbox_tool, &command_args, &workspace) {
-            end @ (RunEnd::WallExceeded
-            | RunEnd::MemoryExceeded
-            | RunEnd::OutputExceeded
-            | RunEnd::Cancelled(_)) => SandboxRun::Run(end),
-            end @ RunEnd::Exited { code: Some(_), .. } => SandboxRun::Run(end),
-            RunEnd::Exited {
-                code: None,
-                stdout,
-                stderr,
-            } => {
-                let reason = format!(
-                    "namespace sandbox failed to start: {}{}",
-                    String::from_utf8_lossy(&stdout),
-                    String::from_utf8_lossy(&stderr)
-                );
-                SandboxRun::Unavailable(reason)
-            }
-        }
+        budget.run_with_cwd(bubblewrap, &command_args, &workspace)
     }
 }
 
 /// Terminal state of a bounded tool run.
 #[derive(Debug, Eq, PartialEq)]
 pub enum RunEnd {
-    /// The process exited, or `code: None` records a spawn/wait failure.
+    /// The process completed, or an observer could not obtain its exit status.
     Exited {
-        /// Process exit code; absent when the process could not be started or queried.
+        /// Process exit code; absent after a signal or a missing observer status.
         code: Option<i32>,
         /// Captured stdout, truncated to the combined output limit.
         stdout: Vec<u8>,
@@ -1159,6 +1325,53 @@ mod tests {
         );
     }
 
+    #[test]
+    #[trace("FR-1022-AC-19", "FSpec-FR-833-AC-28")]
+    fn lean_keeps_the_original_stop_across_evidence_phases() {
+        use filament_exact::{Cancel, CancelCause};
+
+        let sandbox = Sandbox::new().unwrap();
+        let caller = Cancel::new();
+        let mut evidence = EvidenceBudget::for_lean(0, 1024, 128, &caller);
+        assert_eq!(evidence.run(&shell(), &[], &sandbox), RunEnd::WallExceeded);
+
+        caller.cancel(CancelCause::Requested);
+        assert_eq!(evidence.run(&shell(), &[], &sandbox), RunEnd::WallExceeded);
+
+        let expired_caller = Cancel::new().with_deadline(|| true);
+        let mut evidence = EvidenceBudget::for_lean(30, 1024, 128, &expired_caller);
+        assert_eq!(
+            evidence.run(&shell(), &[], &sandbox),
+            RunEnd::Cancelled(CancelCause::Deadline)
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[trace("FR-1022-AC-19", "FSpec-FR-833-AC-27")]
+    fn lean_reserves_capture_before_allocating_child_memory() {
+        let sandbox = Sandbox::new().unwrap();
+        let caller = filament_exact::Cancel::new();
+        let mut evidence = EvidenceBudget::for_lean(30, 128, 128, &caller);
+        assert_eq!(
+            evidence.run(&shell(), &[], &sandbox),
+            RunEnd::MemoryExceeded
+        );
+    }
+
+    #[test]
+    #[trace("FR-1022-AC-19", "FR-1022-AC-20", "FSpec-FR-833-AC-27")]
+    fn lean_probe_version_reserves_lossy_expansion_before_the_next_child() {
+        let mut proof = proof::ProofEvidenceBudget::new(30, 16, &filament_exact::Cancel::new());
+        let stdout = b" \xffx";
+        let stderr = b" \n";
+        let version = retain_lean_version(&mut proof, Tool::Lean, stdout, stderr).unwrap();
+        assert_eq!(version, "\u{fffd}x");
+        assert_eq!(proof.owner().child(None).unwrap().memory_bytes().get(), 9);
+        assert!(probe_output_matches(stdout, stderr, &version));
+        assert!(!probe_output_matches(stdout, stderr, "\u{fffd}"));
+    }
+
     /// The row is the earlier bound: the run ends on `export_evidence.max_wall_time`
     /// and the route's deadline, set long after, never trips.
     #[test]
@@ -1302,5 +1515,38 @@ mod tests {
             b"TLC help without a trace option\n",
             b""
         ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[trace("FR-1022-AC-19", "FR-1022-AC-20")]
+    fn sandbox_mounts_authorized_tmp_tools_and_loader_alias_after_scaffolding() {
+        let roots = [PathBuf::from("/usr"), PathBuf::from("/tmp/qualification")];
+        let aliases = [(PathBuf::from("/usr/lib64"), PathBuf::from("/lib64"))];
+        let arguments = sandbox_runtime_arguments(&roots, &aliases).unwrap();
+        assert_eq!(
+            arguments,
+            [
+                "--proc",
+                "/proc",
+                "--dev",
+                "/dev",
+                "--tmpfs",
+                "/tmp",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--ro-bind",
+                "/tmp/qualification",
+                "/tmp/qualification",
+                "--symlink",
+                "/usr/lib64",
+                "/lib64",
+            ]
+            .map(OsString::from),
+        );
+        for reserved in ["/", "/tmp", "/work", "/work/checker", "/proc", "/dev"] {
+            assert!(sandbox_runtime_arguments(&[PathBuf::from(reserved)], &[]).is_err());
+        }
     }
 }

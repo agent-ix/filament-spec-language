@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-1022: build typed `export_evidence` result documents from evidence settlement.
 
+use super::artifact::ARTIFACT_LIMIT;
+use super::settle::SettlementError;
 use super::Assembled;
+use filament_exact::{CancelCause, StopCause, StopRecord};
+use filament_process_runner::proof::ProofBudget;
 use ix_trace_rs::implements;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 /// An evidence outcome document and its process exit code.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +30,17 @@ impl EvidenceOutcome {
     /// The complete result document, for the command wire adapter to wrap.
     pub fn into_document(self) -> Value {
         self.document
+    }
+
+    /// Transfer the host's recorded versions into the terminal wire value.
+    pub(super) fn with_tool_versions(mut self, versions: Map<String, Value>) -> Self {
+        let tools = self
+            .document
+            .get_mut("trust_base")
+            .and_then(|trust| trust.get_mut("tools"))
+            .expect("evidence outcomes always have a tool trust base");
+        *tools = Value::Object(versions);
+        self
     }
 }
 
@@ -281,6 +296,48 @@ pub(crate) fn incomplete(
     }
 }
 
+/// Settle an observed stop from Lean's existing proof budget before returning
+/// a later preparation, inspection, or launch result.
+#[implements("FR-1022-AC-19")]
+pub(crate) fn proof_stop(
+    member: &Value,
+    assembled: &Assembled,
+    proof: &ProofBudget,
+    stop: &StopRecord,
+    limits: fsl_replay::spine::EvidenceLimits,
+    versions: &Value,
+    mapper_version: &str,
+) -> Result<EvidenceOutcome, SettlementError> {
+    let (setting, ceiling) = match stop.cause {
+        StopCause::Cancelled => return Err(SettlementError::Cancelled(CancelCause::Requested)),
+        StopCause::Deadline if !proof.timed_out() => {
+            return Err(SettlementError::Cancelled(CancelCause::Deadline));
+        }
+        StopCause::Deadline => ("export_evidence.max_wall_time", limits.max_wall_time),
+        StopCause::StorageLimit if stop.setting == Some("proof.output_bytes") => {
+            ("export_evidence.max_output", limits.max_output)
+        }
+        StopCause::StorageLimit => ("export_evidence.max_memory", limits.max_memory),
+        StopCause::InputLimit if stop.setting == Some(ARTIFACT_LIMIT) => {
+            (ARTIFACT_LIMIT, limits.max_artifact)
+        }
+        cause => {
+            return Err(SettlementError::ExportMapper {
+                construct: "export_evidence".to_owned(),
+                reason: format!("unexpected stop while preparing Lean evidence: {cause:?}"),
+            })
+        }
+    };
+    Ok(incomplete(
+        member,
+        assembled,
+        setting,
+        ceiling,
+        versions,
+        mapper_version,
+    ))
+}
+
 fn result(
     context: ResultContext<'_>,
     exit_code: u8,
@@ -367,5 +424,37 @@ fn settled(
     EvidenceOutcome {
         exit_code,
         document,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1022-AC-14", "FR-1022-AC-19", "FR-1022-AC-22")]
+    fn lean_terminal_tool_versions_keep_their_original_storage() {
+        let version = "Lean version reported by the tool".to_owned();
+        let allocation = version.as_ptr();
+        let versions = Map::from_iter([("lean".to_owned(), Value::String(version))]);
+        let outcome = EvidenceOutcome {
+            exit_code: 0,
+            document: json!({
+                "trust_base": {
+                    "mapper": {"name": "fsl-command", "version": "test"},
+                    "tools": null,
+                    "olean_loader": "untrusted-input"
+                }
+            }),
+        };
+
+        let outcome = outcome.with_tool_versions(versions);
+        let trust = &outcome.document()["trust_base"];
+        let version = trust["tools"]["lean"].as_str().unwrap();
+        assert_eq!(version, "Lean version reported by the tool");
+        assert!(std::ptr::eq(version.as_ptr(), allocation));
+        assert_eq!(trust["mapper"]["version"], "test");
+        assert_eq!(trust["olean_loader"], "untrusted-input");
     }
 }

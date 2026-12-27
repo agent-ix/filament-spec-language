@@ -13,6 +13,8 @@ pub mod checked_handoff;
 pub mod command;
 pub mod evidence_attachment;
 pub mod formal_source;
+#[doc(hidden)]
+pub use fsl_export::evidence::dispatch_lean_inspection;
 mod linked;
 pub use linked::linked_registry;
 pub mod outcome_format;

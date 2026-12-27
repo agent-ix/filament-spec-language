@@ -8307,7 +8307,6 @@ baseline	fsl-export	variant	tools::SandboxRun::Run
 baseline	fsl-export	variant	tools::SandboxRun::Unavailable
 baseline	fsl-export	variant	tools::Tool::Bubblewrap
 baseline	fsl-export	variant	tools::Tool::Lean
-baseline	fsl-export	variant	tools::Tool::Lean4Checker
 baseline	fsl-export	variant	tools::Tool::Tlc
 baseline	fsl-forms	enum	dispatch::LeadingTokenKind
 baseline	fsl-forms	field	abstraction_declaration::AbstractionDeclarationForm::bindings

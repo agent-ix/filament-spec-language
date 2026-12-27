@@ -14,4 +14,5 @@ mod tlc;
 pub use binding::validate_binding;
 pub use derivation::{Assembled, InitialSnapshot, ReplayDerivation};
 pub use host::run_with_host;
-pub(crate) use lean::{check as check_lean_artifact, StructuralFault};
+#[doc(hidden)]
+pub use lean::dispatch_lean_inspection;

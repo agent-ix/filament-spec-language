@@ -1783,6 +1783,7 @@ dependencies = [
  "filament-contract-model",
  "filament-eval",
  "filament-exact",
+ "filament-process-runner",
  "filament-semantic-value",
  "filament-walk",
  "fsl-analyze",

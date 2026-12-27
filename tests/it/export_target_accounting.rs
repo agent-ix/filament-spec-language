@@ -123,11 +123,14 @@ fn export_member(target: Target, obligations: &[&str]) -> Value {
 }
 
 /// The host tool variables FSL reads (FR-1022 "Host tools").
-const TOOL_VARIABLES: [&str; 5] = [
+const TOOL_VARIABLES: [&str; 8] = [
     "FSL_TOOL_JAVA",
     "FSL_TOOL_TLA2TOOLS",
     "FSL_TOOL_LEAN",
-    "FSL_TOOL_LEAN4CHECKER",
+    "FSL_TOOL_LEANCHECKER",
+    "FSL_TOOL_LEAN_INSPECTOR",
+    "FSL_TOOL_LEAN_PATH",
+    "FSL_TOOL_LEAN_SYSROOT",
     "FSL_TOOL_BWRAP",
 ];
 

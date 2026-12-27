@@ -2,12 +2,13 @@
 //! Post-admission TLC and Lean evidence settlement for FR-1022.
 
 use super::outcome::EvidenceOutcome;
-use super::{artifact, outcome, replay, tlc, Assembled};
+use super::{artifact, lean, outcome, replay, tlc, Assembled};
 use crate::tools::{EvidenceBudget, HostTools, Probed, Sandbox};
+use filament_process_runner::proof::ProofBudget;
 use ix_trace_rs::implements;
 use serde_json::Value;
 use sha2::Digest;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, io::Write, path::Path};
 
 /// Input already admitted by the edge for one evidence settlement.
 pub struct SettleContext<'a> {
@@ -29,8 +30,10 @@ pub struct SettleContext<'a> {
     limits: fsl_replay::spine::EvidenceLimits,
     /// The command mapper version written to the stable result document.
     mapper_version: &'a str,
-    /// Probed Lean proof checker, when settling Lean evidence.
+    /// The checker bundled with the admitted Lean compiler.
     checker_tool: Option<&'a Probed>,
+    /// The first-party olean inspection worker, when settling Lean evidence.
+    inspector_tool: Option<&'a Probed>,
     /// Probed namespace sandbox, when settling Lean evidence.
     sandbox_tool: Option<&'a Probed>,
     /// Host tool discovery and environment configuration.
@@ -51,6 +54,7 @@ impl<'a> SettleContext<'a> {
         limits: fsl_replay::spine::EvidenceLimits,
         mapper_version: &'a str,
         checker_tool: Option<&'a Probed>,
+        inspector_tool: Option<&'a Probed>,
         sandbox_tool: Option<&'a Probed>,
         host: &'a HostTools,
     ) -> Self {
@@ -65,6 +69,7 @@ impl<'a> SettleContext<'a> {
             limits,
             mapper_version,
             checker_tool,
+            inspector_tool,
             sandbox_tool,
             host,
         }
@@ -259,6 +264,7 @@ pub fn settle_tlc(
         mapper_version,
         host: _,
         checker_tool: _,
+        inspector_tool: _,
         sandbox_tool: _,
     } = context;
     let artifact = input.get("artifact").cloned().ok_or_else(|| {
@@ -454,13 +460,31 @@ pub fn settle_lean(
         limits,
         mapper_version,
         checker_tool,
+        inspector_tool,
         sandbox_tool,
         host,
     } = context;
-    let Some(checker_tool) = checker_tool else {
+    macro_rules! poll_proof {
+        () => {
+            let proof = lean_budget(budget)?;
+            if let Err(stop) = proof.poll() {
+                return outcome::proof_stop(
+                    member,
+                    assembled,
+                    proof,
+                    stop,
+                    limits,
+                    versions,
+                    mapper_version,
+                );
+            }
+        };
+    }
+    poll_proof!();
+    let (Some(checker_tool), Some(inspector_tool)) = (checker_tool, inspector_tool) else {
         return Err(SettlementError::ExportMapper {
             construct: "export_evidence".to_owned(),
-            reason: "the admitted Lean route has no probed lean4checker".to_owned(),
+            reason: "the admitted Lean route has no checker or inspection worker".to_owned(),
         });
     };
     let Some(sandbox_tool) = sandbox_tool else {
@@ -472,32 +496,42 @@ pub fn settle_lean(
             versions,
         ));
     };
-    let (proof, module) = lean_proof_context(assembled, input)?;
+    let proof_context = lean_proof_context(assembled, input);
+    poll_proof!();
+    let (proof_source, module) = proof_context?;
     let proof_name = crate::mangle("Pf_", member["obligation"].as_str().unwrap_or_default());
     let target_name = crate::mangle("Ob_", member["obligation"].as_str().unwrap_or_default());
     let base = sandbox.path();
     let phase0 = base.join("phase0");
     let compile = base.join("compile");
     let checker = base.join("checker");
-    for directory in [&phase0, &compile, &checker] {
-        std::fs::create_dir_all(directory).map_err(|error| SettlementError::ExportMapper {
+    let inspect = base.join("inspect");
+    let replay = base.join("replay");
+    for directory in [&phase0, &compile, &checker, &inspect, &replay] {
+        poll_proof!();
+        let created = std::fs::create_dir_all(directory);
+        poll_proof!();
+        created.map_err(|error| SettlementError::ExportMapper {
             construct: "export_evidence".to_owned(),
             reason: format!("cannot create private Lean phase directory: {error}"),
         })?;
     }
     let target_source = phase0.join(format!("{module}.lean"));
-    std::fs::write(
+    let staged = write_lean_bytes(
         &target_source,
-        assembled.export["target_text"].as_str().unwrap_or_default(),
-    )
-    .map_err(|error| SettlementError::ExportMapper {
+        assembled.export["target_text"]
+            .as_str()
+            .unwrap_or_default()
+            .as_bytes(),
+        lean_budget(budget)?,
+    );
+    poll_proof!();
+    staged.map_err(|error| SettlementError::ExportMapper {
         construct: "export_evidence".to_owned(),
         reason: format!("cannot stage the re-derived Lean module: {error}"),
     })?;
-    let mut lean_path = vec![phase0.clone(), checker.clone()];
+    let mut lean_path = vec![checker.clone(), phase0.clone()];
     lean_path.extend(host.lean_search_path());
-    lean_path.sort();
-    lean_path.dedup();
     let env = host.lean_environment(&lean_path);
     let target_olean = phase0.join(format!("{module}.olean"));
     let compile_args = [
@@ -505,6 +539,7 @@ pub fn settle_lean(
         target_olean.as_os_str().to_owned(),
         target_source.as_os_str().to_owned(),
     ];
+    poll_proof!();
     match crate::tools::run_sandboxed(
         crate::tools::SandboxInvocation::new(
             sandbox_tool,
@@ -564,7 +599,9 @@ pub fn settle_lean(
         }
     }
     let compile_source = compile.join("FslArtifact.lean");
-    std::fs::write(&compile_source, proof).map_err(|error| {
+    let staged = write_lean_bytes(&compile_source, proof_source, lean_budget(budget)?);
+    poll_proof!();
+    staged.map_err(|error| {
         refuse(
             "/artifact",
             "invalid-value",
@@ -577,6 +614,7 @@ pub fn settle_lean(
         proof_olean.as_os_str().to_owned(),
         compile_source.as_os_str().to_owned(),
     ];
+    poll_proof!();
     match crate::tools::run_sandboxed(
         crate::tools::SandboxInvocation::new(sandbox_tool, tool, &args, base, &compile, host, &env),
         budget,
@@ -625,44 +663,120 @@ pub fn settle_lean(
             ));
         }
     }
-    let admitted = artifact::read_with_cancel(
+    poll_proof!();
+    let admitted = artifact::read_with_proof(
         base,
         "compile/FslArtifact.olean",
         limits.max_artifact,
-        &assembled.replay().cancel,
-    )
-    .map_err(|error| match error.cancelled() {
-        Some(cause) => SettlementError::Cancelled(cause),
-        None => refuse("/artifact", "invalid-value", error.to_string()),
-    })?;
+        lean_budget(budget)?,
+        artifact::LeanArtifact::Compiled,
+    );
+    poll_proof!();
+    let (admitted, _olean_storage) =
+        admitted.map_err(|error| refuse("/artifact", "invalid-value", error.to_string()))?;
     let owned_olean = checker.join("FslArtifact.olean");
-    std::fs::write(&owned_olean, &admitted).map_err(|error| SettlementError::ExportMapper {
+    let staged = write_lean_bytes(&owned_olean, &admitted, lean_budget(budget)?);
+    poll_proof!();
+    staged.map_err(|error| SettlementError::ExportMapper {
         construct: "export_evidence".to_owned(),
         reason: format!("cannot retain admitted proof olean: {error}"),
     })?;
-    match crate::evidence::check_lean_artifact(
-        &lean_path,
-        &owned_olean,
-        &module,
-        &target_name,
-        &proof_name,
-    ) {
-        Ok(()) => {}
-        Err(crate::evidence::StructuralFault::Artifact(reason)) => {
-            return Err(refuse("/artifact", "invalid-value", reason));
+    let generated = std::fs::symlink_metadata(&target_olean);
+    poll_proof!();
+    let generated = generated
+        .ok()
+        .filter(|metadata| metadata.is_file())
+        .ok_or_else(|| SettlementError::ExportMapper {
+            construct: "export_evidence".to_owned(),
+            reason: "Lean did not produce a regular phase-0 olean".to_owned(),
+        })?;
+    let generated_storage = artifact::retain_generated_olean(
+        generated.len(),
+        limits.max_artifact,
+        lean_budget(budget)?,
+    );
+    poll_proof!();
+    let _phase0_storage = generated_storage.expect("the shared stop was settled");
+    if !inspector_tool.still_present() {
+        return Ok(failed!(mapper_version;
+            member, assembled, "fsl-inspector", "the admitted inspection worker disappeared", versions,
+        ));
+    }
+    let inspect_args =
+        [lean::INSPECTOR_FLAG, &module, &target_name, &proof_name].map(std::ffi::OsString::from);
+    let inspected = crate::tools::run_sandboxed(
+        crate::tools::SandboxInvocation::new(
+            sandbox_tool,
+            inspector_tool,
+            &inspect_args,
+            base,
+            &inspect,
+            host,
+            &env,
+        ),
+        budget,
+    );
+    poll_proof!();
+    match inspected {
+        crate::tools::SandboxRun::Unavailable(reason) => {
+            return Ok(
+                unavailable!(mapper_version; member, assembled, "sandbox", &reason, versions),
+            );
         }
-        Err(crate::evidence::StructuralFault::Mapper(reason)) => {
-            return Ok(failed!(mapper_version; member, assembled, "lean", &reason, versions));
+        crate::tools::SandboxRun::Run(crate::tools::RunEnd::Cancelled(cause)) => {
+            return Err(SettlementError::Cancelled(cause));
         }
+        crate::tools::SandboxRun::Run(crate::tools::RunEnd::WallExceeded) => {
+            return Ok(incomplete!(mapper_version;
+                member, assembled, "export_evidence.max_wall_time", limits.max_wall_time, versions,
+            ));
+        }
+        crate::tools::SandboxRun::Run(crate::tools::RunEnd::MemoryExceeded) => {
+            return Ok(incomplete!(mapper_version;
+                member, assembled, "export_evidence.max_memory", limits.max_memory, versions,
+            ));
+        }
+        crate::tools::SandboxRun::Run(crate::tools::RunEnd::OutputExceeded) => {
+            return Ok(incomplete!(mapper_version;
+                member, assembled, "export_evidence.max_output", limits.max_output, versions,
+            ));
+        }
+        crate::tools::SandboxRun::Run(crate::tools::RunEnd::Exited {
+            code,
+            stdout,
+            stderr,
+        }) => match lean::inspection_result(code, &stdout, &stderr) {
+            Ok(()) => {}
+            Err(lean::InspectionFault::Artifact(reason)) => {
+                return Err(refuse("/artifact", "invalid-value", reason));
+            }
+            Err(lean::InspectionFault::Mapper(reason)) => {
+                return Ok(failed!(mapper_version; member, assembled, "lean", reason, versions));
+            }
+            Err(lean::InspectionFault::Worker) => {
+                return Err(refuse(
+                    "/artifact",
+                    "invalid-value",
+                    "the inspection worker returned no recognized result",
+                ));
+            }
+        },
+    }
+    poll_proof!();
+    if !checker_tool.still_present() {
+        return Ok(failed!(mapper_version;
+            member, assembled, "leanchecker", "the admitted bundled checker disappeared", versions,
+        ));
     }
     let replay_args = [std::ffi::OsString::from("FslArtifact")];
+    poll_proof!();
     match crate::tools::run_sandboxed(
         crate::tools::SandboxInvocation::new(
             sandbox_tool,
             checker_tool,
             &replay_args,
             base,
-            &checker,
+            &replay,
             host,
             &env,
         ),
@@ -702,28 +816,54 @@ pub fn settle_lean(
             ))
         }
         crate::tools::SandboxRun::Run(crate::tools::RunEnd::Exited { code: Some(0), .. }) => {
-            let digest = sha2::Sha256::digest(&admitted);
+            let mut hasher = sha2::Sha256::new();
+            for chunk in admitted.chunks(64 * 1024) {
+                poll_proof!();
+                hasher.update(chunk);
+            }
+            let digest = hasher.finalize();
             let digest = digest
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();
-            Ok(proved_with_olean!(mapper_version; member, assembled, versions, &digest,))
+            poll_proof!();
+            let result = proved_with_olean!(mapper_version; member, assembled, versions, &digest,);
+            poll_proof!();
+            Ok(result)
         }
         crate::tools::SandboxRun::Run(crate::tools::RunEnd::Exited { code: None, .. }) => {
             Ok(failed!(mapper_version;
                 member,
                 assembled,
-                "lean4checker",
-                "checker vanished after its passing probe",
+                "leanchecker",
+                "the admitted bundled checker did not complete",
                 versions,
             ))
         }
         crate::tools::SandboxRun::Run(crate::tools::RunEnd::Exited { .. }) => Err(refuse(
             "/artifact",
             "invalid-value",
-            "lean4checker rejected the admitted proof olean",
+            "leanchecker rejected the admitted proof olean",
         )),
     }
+}
+
+fn lean_budget(budget: &EvidenceBudget) -> Result<&ProofBudget, SettlementError> {
+    budget.proof().ok_or_else(|| SettlementError::ExportMapper {
+        construct: "export_evidence".to_owned(),
+        reason: "the admitted Lean route has no proof budget".to_owned(),
+    })
+}
+
+fn write_lean_bytes(path: &Path, bytes: &[u8], proof: &ProofBudget) -> std::io::Result<()> {
+    let poll = || proof.poll().map_err(|_| std::io::ErrorKind::Interrupted);
+    poll()?;
+    let mut file = std::fs::File::create(path)?;
+    for chunk in bytes.chunks(64 * 1024) {
+        poll()?;
+        file.write_all(chunk)?;
+    }
+    Ok(())
 }
 
 #[implements("FR-1022-AC-16", "FR-1022-AC-17", "FR-1022-AC-19")]
