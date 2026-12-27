@@ -391,7 +391,7 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
     compare_clause("true");
 }
 
-#[trace("FR-294-AC-3")]
+#[trace("FR-294-AC-8")]
 #[test]
 fn jit_refuses_a_full_clause_report_before_dispatch() {
     let (package, _) = reach_package();

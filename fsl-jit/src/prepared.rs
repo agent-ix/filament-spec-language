@@ -662,6 +662,20 @@ impl PreparedEntries for PreparedJit<'_> {
                 "jit-clause-report-root-has-key",
             ))
         })?;
+        let ExpressionOwner::StateClause { clause: owner, .. } = &root.location().origin else {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-560",
+                "jit-clause-report-root-has-clause-owner",
+            )));
+        };
+        let _location_storage = exec
+            .bounds()
+            .poll()
+            .and_then(|()| exec.builder().reserve(filament_exact::length_amount(owner.len())))
+            .map_err(|stop| match stop {
+                Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
+                stop => CallFailure::Storage { parameter: 0, stop },
+            })?;
         // The generated body produces the scalar outcome without the native clause trail.
         Err(CallFailure::Unsupported(UnsupportedEntry {
             backend: ExecutionBackendChoice::Jit,
