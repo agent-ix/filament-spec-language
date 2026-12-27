@@ -17,9 +17,10 @@ use fsl_proof_ir::shape::{
     ReferenceDomain, Shape, Size,
 };
 use fsl_proof_ir::term::{
-    checked_function_parts, prepare_member, BoundId, Bounds, CheckedOperation, Encoding, Eval,
-    Invocation, MemberOrigin, MemberSource, Occurrence, Op, Phase, PhysicalPlan, Program,
-    ProgramId, ReadSite, Receipt, Representation, RepresentationValidity, Resolved,
+    checked_function_parts, prepare_member, BoundId, Bounds, CheckedOperation, DiagnosticCode,
+    Encoding, Eval, Invocation, MemberOrigin, MemberSource, Occurrence, Op, Phase, PhysicalPlan,
+    Program, ProgramId, ProofRefusal, ReadSite, Receipt, Representation, RepresentationValidity,
+    Resolved,
 };
 use fsl_proof_ir::visit::{walk, Edge, Event};
 use fsl_replay::{acquire_checked_closure, CompileUnit, ReplayLimits, SourceIdentity, StageLimits};
@@ -217,10 +218,14 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     )
     .expect("compile the original linked postcondition");
     let emitted = compilation.package();
+    let mut evidence = emitted.evidence().clone();
+    evidence
+        .insert_domain_package_document("example/config-version", DOMAIN)
+        .expect("supply the original selected model to the strict reader");
     let package = match read_checked_package(
         emitted.package().bytes(),
         CheckedPackageReadLimits::bounded(),
-        emitted.evidence(),
+        &evidence,
     ) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("strict package read: {other:?}"),
@@ -501,14 +506,21 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     assert!(prepare_member(&wrong_lane, &bounds, &storage).is_err());
     drop(nested_material);
     drop(nested);
-    nested_member.bounds = Bounds::admit(
+    let swapped_bounds = Bounds::admit(
         Box::new([]),
         Box::new([Size::Finite(sequence_length), Size::Finite(cardinality)]),
         3,
         None,
     )
     .unwrap();
+    let original_bounds = std::mem::replace(&mut nested_member.bounds, swapped_bounds);
     assert!(prepare_member(&nested_member, &bounds, &storage).is_err());
+
+    nested_member.bounds = original_bounds;
     nested_member.reads.remove(0);
-    assert!(prepare_member(&nested_member, &bounds, &storage).is_err());
+    assert!(matches!(
+        prepare_member(&nested_member, &bounds, &storage),
+        Err(ProofRefusal::Admission(diagnostic))
+            if diagnostic.code() == DiagnosticCode::MissingMember
+    ));
 }
