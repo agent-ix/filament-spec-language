@@ -897,7 +897,7 @@ pub(super) fn evaluate_integer(term: &Term, route: &dyn Route) -> Result<Option<
     run(&mut Evaluate { route }, term)
 }
 
-/// Evaluate Boolean literals, their negation and closed non-strict integer comparisons.
+/// Evaluate the checked Boolean literal expressions and closed integer relations.
 #[implements("FR-314-AC-21")]
 pub(super) fn evaluate_boolean(term: &Term, route: &dyn Route) -> Result<Option<bool>, Stop> {
     let literal = |term: &Term| match term {
@@ -909,18 +909,33 @@ pub(super) fn evaluate_boolean(term: &Term, route: &dyn Route) -> Result<Option<
     };
     match (op(operator), arguments.as_slice()) {
         (Some(Op::Not), [operand]) => Ok(literal(operand).map(|value| !value)),
-        (Some(operator @ (Op::Le | Op::Ge)), [left, right]) => {
+        (Some(operator @ (Op::Eq | Op::Le | Op::Ge)), [left, right]) => {
             let Some(left) = evaluate_integer(left, route)? else {
                 return Ok(None);
             };
             let Some(right) = evaluate_integer(right, route)? else {
                 return Ok(None);
             };
-            Ok(Some(if operator == Op::Le {
-                left <= right
-            } else {
-                left >= right
+            Ok(Some(match operator {
+                Op::Eq => left == right,
+                Op::Le => left <= right,
+                _ => left >= right,
             }))
+        }
+        (Some(operator @ (Op::And | Op::Or)), [_, _, ..]) => {
+            let conjunction = operator == Op::And;
+            let mut result = conjunction;
+            for argument in arguments {
+                let Some(value) = literal(argument) else {
+                    return Ok(None);
+                };
+                result = if conjunction {
+                    result && value
+                } else {
+                    result || value
+                };
+            }
+            Ok(Some(result))
         }
         _ => Ok(None),
     }

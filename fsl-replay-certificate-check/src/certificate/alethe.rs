@@ -84,7 +84,7 @@ mod deep_tests;
 
 use self::walks::{
     aci_normal, alpha_equal, evaluate_boolean, evaluate_integer, free_symbols, linear, polynomial,
-    render, search, sort_of, substitute,
+    render, search, sort_of, substitute, term_nodes,
 };
 
 /// An S-expression as the SMT-LIB and Alethe readers see it.
@@ -1191,6 +1191,21 @@ fn read_commands_of(bytes: &[u8], names: &mut Names<'_>, ctx: &EvalContext<'_>) 
                     }
                     Some(Sexpr::Atom(_)) => return Reading::Malformed,
                 };
+                if matches!(
+                    checked_rule(rule),
+                    Some(
+                        Rule::RareRewrite
+                            | Rule::Evaluate
+                            | Rule::AciSimp
+                            | Rule::AndSimplify
+                            | Rule::ImpliesSimplify
+                    )
+                ) {
+                    edges = literals
+                        .iter()
+                        .chain(&args)
+                        .fold(edges, |edges, term| edges.saturating_add(term_nodes(term)));
+                }
                 if !defined.insert(id.clone()) {
                     return Reading::Malformed;
                 }
@@ -1639,6 +1654,8 @@ impl AtomRelation {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RareRewrite {
     BoolDoubleNotElim,
+    BoolEqFalse,
+    EqSymm,
     ArithElimLt,
     ArithElimLeq,
     ArithLeqNorm,
@@ -1652,6 +1669,8 @@ impl RareRewrite {
     fn from_quoted(text: &str) -> Option<Self> {
         match text.strip_prefix('"')?.strip_suffix('"')? {
             "bool-double-not-elim" => Some(Self::BoolDoubleNotElim),
+            "bool-eq-false" => Some(Self::BoolEqFalse),
+            "eq-symm" => Some(Self::EqSymm),
             "arith-elim-lt" => Some(Self::ArithElimLt),
             "arith-elim-leq" => Some(Self::ArithElimLeq),
             "arith-leq-norm" => Some(Self::ArithLeqNorm),
@@ -1991,16 +2010,11 @@ impl Step {
         let Some(name) = RareRewrite::from_quoted(name) else {
             return Ok(Check::Undecided);
         };
-        // The successor law depends on discreteness. A global Int name can
-        // denote a Real under an anchor, so this rule does not use global
-        // sort information in a nonempty context.
-        if name == RareRewrite::ArithLeqNorm && !context.is_empty() {
-            return Ok(Check::Undecided);
-        }
-        if name == RareRewrite::ArithLeqNorm
-            && matches!(arguments, [_, bound]
-                if !matches!(bound.as_ref(), Term::Number { real: false, .. })
-                    && !matches!(bound.as_ref(), Term::Symbol(symbol) if query.integers.contains(symbol)))
+        // These rules rely on global sorts, which anchor arguments can shadow.
+        if matches!(
+            name,
+            RareRewrite::BoolEqFalse | RareRewrite::EqSymm | RareRewrite::ArithLeqNorm
+        ) && !context.is_empty()
         {
             return Ok(Check::Undecided);
         }
@@ -2019,8 +2033,10 @@ impl Step {
         }) {
             return Ok(Check::Undecided);
         }
-        if name == RareRewrite::BoolDoubleNotElim
-            && matches!(arguments, [operand] if sort_of(operand, query, &mut Vec::new()) != Ok(Sort::Bool))
+        if matches!(
+            name,
+            RareRewrite::BoolDoubleNotElim | RareRewrite::BoolEqFalse
+        ) && matches!(arguments, [operand] if sort_of(operand, query, &mut Vec::new()) != Ok(Sort::Bool))
         {
             return Ok(Check::Undecided);
         }
@@ -2028,6 +2044,21 @@ impl Step {
             (RareRewrite::BoolDoubleNotElim, [operand]) => {
                 let double_not = Term::not(&Term::not(operand));
                 self.equality_is(operand, &double_not)
+            }
+            (RareRewrite::BoolEqFalse, [operand]) => {
+                let falsity = Rc::new(Term::Symbol("false".into()));
+                let equality = Term::app("=", vec![operand.clone(), falsity]);
+                self.equality_is(&equality, &Term::not(operand))
+            }
+            (RareRewrite::EqSymm, [left, right]) => {
+                let left_sort = sort_of(left, query, &mut Vec::new());
+                let right_sort = sort_of(right, query, &mut Vec::new());
+                if left_sort.is_err() || left_sort != right_sort {
+                    return Ok(Check::Undecided);
+                }
+                let equality = Term::app("=", vec![left.clone(), right.clone()]);
+                let reversed = Term::app("=", vec![right.clone(), left.clone()]);
+                self.equality_is(&equality, &reversed)
             }
             (RareRewrite::ArithElimLt, [value, bound]) => {
                 let less = Term::app("<", vec![value.clone(), bound.clone()]);
@@ -3590,21 +3621,17 @@ mod tests {
             Ok(ProofOutcome::Unverifiable { step: 0 })
         );
 
-        for unsupported_norm in [
+        for compound_norm in [
             "(step t0 (cl (= (<= x (+ 1 1)) (not (>= x (+ (+ 1 1) 1))))) :rule rare_rewrite :args (\"arith-leq-norm\" x (+ 1 1)))",
             "(step t0 (cl (= (<= x (* 999999999999999999999 999999999999999999999)) (not (>= x (+ (* 999999999999999999999 999999999999999999999) 1))))) :rule rare_rewrite :args (\"arith-leq-norm\" x (* 999999999999999999999 999999999999999999999)))",
         ] {
             let Reading::Read(proof) =
-                read_proof(unsupported_norm.as_bytes(), &query)
+                read_proof(compound_norm.as_bytes(), &query)
             else {
-                panic!("unsupported normalization bound reads");
+                panic!("compound normalization bound reads");
             };
-            assert_eq!(
-                outcome(&proof, &query),
-                Ok(ProofOutcome::Unverifiable { step: 0 })
-            );
-            // The callback's no-charge assertion is tracked by the ignored
-            // QSL-4939 test below; semantic outcome coverage remains live.
+            assert_eq!(invalid_step(&proof, &query), Ok(None));
+            assert_eq!(outcome(&proof, &query), Ok(ProofOutcome::Refutes));
         }
 
         let int_double_not =
@@ -3613,6 +3640,81 @@ mod tests {
             panic!("non-Boolean double-not vector reads");
         };
         assert_eq!(invalid_step(&proof, &query), Ok(Some(0)));
+    }
+
+    #[trace("TC-893", "FR-314-AC-21")]
+    #[test]
+    fn strict_alethe_checks_only_the_admitted_rewrite_and_evaluate_forms() {
+        let query = read_query(
+            b"(set-logic QF_LIA) (declare-const x Int) (declare-const y Int)
+              (declare-const b Bool) (declare-const c Bool)
+              (assert (! b :named @b)) (check-sat)",
+        )
+        .unwrap();
+        let accepted = [
+            r#"(step s (cl (= (not @b) (= false b))) :rule rare_rewrite :args ("bool-eq-false" @b))"#,
+            r#"(step s (cl (= (= y x) (= x y))) :rule rare_rewrite :args ("eq-symm" x y))"#,
+            "(step s (cl (= (= (+ 1 1) 2) true)) :rule evaluate)",
+            "(step s (cl (= (and true false true) false)) :rule evaluate)",
+            "(step s (cl (= (or false true false false) true)) :rule evaluate)",
+        ];
+        for text in accepted {
+            let Reading::Read(proof) = read_proof(text.as_bytes(), &query) else {
+                panic!("{text}");
+            };
+            assert_eq!(invalid_step(&proof, &query), Ok(None), "{text}");
+            assert_eq!(outcome(&proof, &query), Ok(ProofOutcome::Refutes), "{text}");
+        }
+        for text in [
+            r#"(step s (cl (= b (= false b))) :rule rare_rewrite :args ("bool-eq-false" b))"#,
+            r#"(step s (cl (= (= x y) (= x x))) :rule rare_rewrite :args ("eq-symm" x y))"#,
+            r#"(step s (cl (= (<= x (+ y 1)) (not (>= x (+ (+ y 1) 2))))) :rule rare_rewrite :args ("arith-leq-norm" x (+ y 1)))"#,
+            r#"(step s (cl (= (<= x (+ x true)) (not (>= x (+ (+ x true) 1))))) :rule rare_rewrite :args ("arith-leq-norm" x (+ x true)))"#,
+            "(step s (cl (= (= 1 2) true)) :rule evaluate)",
+            "(step s (cl (= (and true 1) false)) :rule evaluate)",
+            "(step s (cl (= (or false true) false)) :rule evaluate)",
+        ] {
+            let Reading::Read(proof) = read_proof(text.as_bytes(), &query) else {
+                panic!("{text}");
+            };
+            assert_eq!(invalid_step(&proof, &query), Ok(Some(0)), "{text}");
+        }
+        for text in [
+            r#"(step s (cl (= (not b) (= false b))) :rule rare_rewrite :args ("bool-eq-false" x))"#,
+            r#"(step s (cl (= (not b) (= false b))) :rule rare_rewrite :args ("bool-eq-false" unknown))"#,
+            r#"(step s (cl (= (= y x) (= x y))) :rule rare_rewrite :args ("eq-symm" b x))"#,
+            r#"(step s (cl (= (= y x) (= x y))) :rule rare_rewrite :args ("eq-symm" x unknown))"#,
+            r#"(step s (cl (= (<= x 1) (not (>= x 2)))) :rule rare_rewrite :args ("arith-leq-norm" x (+ y 1.0)))"#,
+            r#"(step s (cl (= (<= x 1) (not (>= x 2)))) :rule rare_rewrite :args ("arith-leq-norm" x (+ unknown 1)))"#,
+            "(step s (cl (= (= x 2) false)) :rule evaluate)",
+            "(step s (cl (= (or true b) true)) :rule evaluate)",
+            "(step s (cl (= (and false b) false)) :rule evaluate)",
+        ] {
+            let Reading::Read(proof) = read_proof(text.as_bytes(), &query) else {
+                panic!("{text}");
+            };
+            assert_eq!(invalid_step(&proof, &query), Ok(None), "{text}");
+            assert_eq!(
+                outcome(&proof, &query),
+                Ok(ProofOutcome::Unverifiable { step: 0 }),
+                "{text}"
+            );
+        }
+        for rewrite in [accepted[0], accepted[1]] {
+            let text = format!(
+                "(anchor :step close :args ((local Bool))) {rewrite}
+                 (step close (cl (= local local)) :rule refl)"
+            );
+            let Reading::Read(proof) = read_proof(text.as_bytes(), &query) else {
+                panic!("{text}");
+            };
+            assert_eq!(invalid_step(&proof, &query), Ok(None), "{text}");
+            assert_eq!(
+                outcome(&proof, &query),
+                Ok(ProofOutcome::Unverifiable { step: 1 }),
+                "{text}"
+            );
+        }
     }
 
     /// What FR-314's proof rules say of `proof`: `Err("malformed")`,

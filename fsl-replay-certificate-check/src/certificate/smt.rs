@@ -22,8 +22,9 @@
 //!    `Unencodable` at a refused part that precedes it.
 //!
 //! Every byte of a carried query and proof and of an expected query is
-//! counted against `max_certificate_bytes`, and every command and premise or
-//! discharge entry to `max_certificate_edges`, before the work it pays for;
+//! counted against `max_certificate_bytes`, and every command, premise or
+//! discharge entry and metered local-rule term node against
+//! `max_certificate_edges` before the check it pays for;
 //! the route's cancellation is polled at every count.
 
 use std::cell::Cell;
@@ -872,4 +873,94 @@ fn proof_fault(invariant: &'static str) -> Halt {
         "smt-proof-check",
         invariant,
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn check_unrolling(
+        query: Vec<u8>,
+        proof: Vec<u8>,
+        limits: CertificateCheckLimits,
+    ) -> Result<SmtProofCheck, CertificateRejection> {
+        let root = crate::exec_fixture::Root::new();
+        let mut exec = root.ctx();
+        let parsed = read_query(&query, &exec).unwrap().unwrap();
+        let carried = RefutedQuery { query, proof };
+        let budget = Budget {
+            limits,
+            bytes: Cell::new(0),
+            edges: Cell::new(0),
+            exec: LentRoute::new(&mut exec),
+        };
+        let part = Part {
+            part: QueryPart::Unrolling,
+            carried: &carried,
+            query: Some(parsed),
+        };
+        match check_proofs(&[part], &budget) {
+            Ok(check) | Err(Halt::Check(check)) => Ok(check),
+            Err(Halt::Rejected(rejection)) => Err(rejection),
+        }
+    }
+
+    #[trace("TC-893", "FR-314-AC-21")]
+    #[test]
+    fn compound_rewrite_consumes_expanded_edges_before_checking() {
+        let query = b"(set-logic QF_LIA) (declare-const x Int) (declare-const b Bool)
+                     (assert (= (! (+ x 1) :named @k) x))
+                     (assert b) (assert (not b)) (check-sat)";
+        let check = |increment, max_certificate_edges| {
+            let proof = format!(
+                r#"(step s (cl (= (<= x @k) (not (>= x (+ @k {increment})))))
+                            :rule rare_rewrite :args ("arith-leq-norm" x @k))
+                    (assume a b) (assume n (not b))
+                    (step r (cl) :rule resolution :premises (a n))"#,
+            );
+            check_unrolling(
+                query.to_vec(),
+                proof.into_bytes(),
+                CertificateCheckLimits {
+                    max_certificate_edges,
+                    ..CertificateCheckLimits::default()
+                },
+            )
+        };
+        // Four commands and two premise edges. The expanded conclusion
+        // has 14 nodes, and the rewrite's three arguments have five.
+        let exact = 25;
+        assert!(matches!(check(1, exact), Ok(SmtProofCheck::Verified)));
+        for increment in [1, 2] {
+            assert!(matches!(
+                check(increment, exact - 1),
+                Ok(SmtProofCheck::Stopped(IncompleteCause::Stopped { stop }))
+                    if stop.setting == Some(ModelCheckLimit::CertificateMaxEdges.setting())
+                        && stop.bound == Some(exact - 1)
+                        && stop.needed.as_ref().is_some_and(|need| need.amount == filament_exact::Needed::Exact(exact))
+            ));
+        }
+        assert!(matches!(
+            check(2, exact),
+            Err(CertificateRejection {
+                rule: CertificateRule::ProofStepInvalid,
+                at: CertificateLocus::ProofStep {
+                    part: QueryPart::Unrolling,
+                    index: 0
+                }
+            })
+        ));
+    }
+
+    #[trace("TC-893", "FR-314-AC-21")]
+    #[test]
+    #[ignore = "requires the captured bounded.smt2 and bounded.alethe files in FSL_BOUNDED_CAPTURE"]
+    fn captured_bounded_cvc5_refutation_checks_without_rewriting() {
+        let root = std::path::PathBuf::from(std::env::var_os("FSL_BOUNDED_CAPTURE").unwrap());
+        let query = std::fs::read(root.join("bounded.smt2")).unwrap();
+        let proof = std::fs::read(root.join("bounded.alethe")).unwrap();
+        let result = check_unrolling(query, proof, CertificateCheckLimits::default());
+        assert!(matches!(result, Ok(SmtProofCheck::Verified)), "{result:?}");
+    }
 }
