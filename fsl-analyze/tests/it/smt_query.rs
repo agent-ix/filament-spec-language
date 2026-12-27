@@ -19,6 +19,10 @@ mod exact_model_parity;
 #[path = "smt_query/exact_model_linked.rs"]
 mod exact_model_linked;
 
+#[cfg(feature = "test-support")]
+#[path = "smt_query/exact_model_overlay.rs"]
+mod exact_model_overlay;
+
 fn world(
     formula: &'static str,
 ) -> (

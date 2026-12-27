@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use filament_exact::{Cancel, CancelCause, Refusal, Stop};
+use filament_exact::{Cancel, CancelCause, Integer, Refusal, Stop, Value as ExactValue};
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_analyze::provider::{ExactTemporalModelFailure, ExactTemporalModelInvocation};
 use fsl_eval::model_subject::AtomStop;
@@ -24,7 +24,7 @@ use super::{subject, ModelCheckItem, ModelDocuments, SmtEncodingLimits, CONTRACT
 
 const RATIONAL_THRESHOLD: &str = "always[0,2] holds(c.value = 0 or c.rate <= rational(1,2))";
 
-const CASES: [(&str, &str); 6] = [
+const CASES: [(&str, &str); 7] = [
     ("holds", concat!(
         "always[0,2] holds((let d: Decimal[-30, 30; 0, 2; exact] = decimal(5, 1) in ",
         "d + d = decimal(1, 0) and d - d = decimal(0, 0) and d * d = decimal(25, 2) ",
@@ -42,6 +42,10 @@ const CASES: [(&str, &str); 6] = [
     )),
     ("rational-false", RATIONAL_THRESHOLD),
     ("rational-repeated-denominator", RATIONAL_THRESHOLD),
+    ("decimal-field", concat!(
+        "always[0,2] holds(c.value = 0 or ",
+        "(let d: Decimal[-2000,2000;0,2;exact] = c.rate + c.rate in d <= decimal(2,0)))",
+    )),
 ];
 
 #[trace("FR-315-AC-68", "FSpec-FR-322-AC-385", "FSpec-FR-837-AC-2")]
@@ -56,9 +60,12 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
     for (case, formula) in CASES {
         let repeated_denominator = case == "rational-repeated-denominator";
         let rational_state = case.starts_with("rational-");
+        let decimal_state = case == "decimal-field";
         let holds = matches!(case, "holds" | "rational-holds");
         let (documents, starts) = if rational_state {
             rational_state_inputs(if repeated_denominator { 2 } else { 4 })
+        } else if decimal_state {
+            decimal_state_inputs()
         } else {
             let mut documents = ModelDocuments::new(crate::counter::document(false));
             let mut starts = vec![documents.start("s0", &[("c", 0)])];
@@ -79,6 +86,24 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
         let mut ctx = root.exec();
         let system =
             ModelSystem::new(original().simulation, &mut ctx).expect("original native model");
+        if decimal_state {
+            let states = system
+                .initial_states(&ctx)
+                .expect("original Decimal states");
+            assert_eq!(states.len(), 2);
+            for (state, (coefficient, scale)) in states.iter().zip([(5_i64, 1), (150, 2)]) {
+                let rate = &state.state().populations[&crate::counter::key("counters")]["c"].fields
+                    [&crate::counter::key("Counter/rate")];
+                let ExactValue::Decimal(rate) = &**rate else {
+                    panic!("the original Counter rate must be Decimal");
+                };
+                assert_eq!(
+                    rate.representation().coefficient(),
+                    &Integer::from(coefficient)
+                );
+                assert_eq!(rate.representation().scale(), scale);
+            }
+        }
         let letters = system
             .clause_letters_with_context(node, &mut ctx)
             .expect("production source letters");
@@ -136,6 +161,19 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             let script = std::str::from_utf8(query.bytes()).expect("canonical SMT-LIB");
             assert!(script.contains("(declare-const s0.c.rate Real)"));
             assert!(script.contains("(= s1.c.rate s0.c.rate)"));
+        } else if decimal_state {
+            assert_eq!(
+                query.first_exact_field(ExactModelFamily::Decimal),
+                Some(("c", "rate"))
+            );
+            assert!(
+                matches!(legacy, Err(fsl_eval::smt::SmtEncodingRefusal::Refused(
+                    fsl_eval::smt::Refusal::FieldSort { field, .. }
+                )) if field == "rate")
+            );
+            let script = std::str::from_utf8(query.bytes()).expect("canonical SMT-LIB");
+            assert!(script.contains("(+ s1.c.rate s1.c.rate)"));
+            assert!(script.contains("(= s1.c.rate s0.c.rate)"));
         } else {
             assert!(
                 matches!(
@@ -148,6 +186,13 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             );
         }
         let native_kind = check_native(case, &native);
+        if decimal_state {
+            let Ok(ModelCheckOutcome::Violated { counterexample, .. }) = &native else {
+                panic!("the original Decimal field must violate the formula");
+            };
+            assert_eq!(counterexample.initial_state, 1, "only 1.50 doubles above 2");
+            assert!(!counterexample.prefix.is_empty(), "the initial guard holds");
+        }
         if case == "holds" {
             assert!(std::str::from_utf8(query.bytes())
                 .expect("canonical SMT-LIB")
@@ -213,6 +258,16 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
                 "{case}: the prefix covers the horizon"
             );
         }
+        if decimal_state {
+            assert_eq!(
+                candidate.initial_state, 1,
+                "only the original 1.50 snapshot refutes"
+            );
+            assert!(
+                !candidate.prefix.is_empty(),
+                "the initial state satisfies the guard"
+            );
+        }
         assert_eq!(
             Some(&candidate.kind),
             native_kind,
@@ -270,7 +325,7 @@ fn check_native<'a>(
         (Ok(ModelCheckOutcome::Holds { .. }), "holds" | "rational-holds") => None,
         (
             Ok(ModelCheckOutcome::Violated { counterexample, .. }),
-            "false" | "rational-false" | "rational-repeated-denominator",
+            "false" | "rational-false" | "rational-repeated-denominator" | "decimal-field",
         ) if counterexample.kind == CounterexampleKind::Formula => Some(&counterexample.kind),
         (
             Err(ModelCheckRefusal::AtomRefused(ClauseOutcome::KernelRefused(
@@ -282,7 +337,38 @@ fn check_native<'a>(
     }
 }
 
-fn rational_state_inputs(max_denominator: u8) -> (ModelDocuments, Vec<DocumentRef>) {
+fn decimal_state_inputs() -> (ModelDocuments, Vec<DocumentRef>) {
+    let mut document: Value =
+        serde_json::from_slice(&crate::counter::document(false)).expect("Counter document");
+    let mut rate = document["types"][1]["fields"][0].clone();
+    let identity = "ix://test/counter/Counter/rate";
+    rate["identity"] = json!(identity);
+    rate["name"] = json!("rate");
+    rate["typeRef"] = json!("ix://filament/native/Decimal");
+    rate["decimal"] = json!({"precision": 3, "scale": 2});
+    rate["origin"]["generated"]["generatorIdentity"] = json!(identity);
+    rate["origin"]["generated"]["inputIdentities"] = json!([identity]);
+    document["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Counter fields")
+        .push(rate);
+    let mut documents =
+        ModelDocuments::new(serde_json::to_vec(&document).expect("Decimal field document"));
+    let starts = [("one-half", "5", "1"), ("three-halves", "150", "2")]
+        .into_iter()
+        .map(|(name, coefficient, scale)| {
+            documents.write(name, crate::counter::PACKAGE, vec![json!({
+                "population": "ix://test/counter/counters", "complete": true,
+                "objects": [{"key": "c", "type": "ix://test/counter/Counter", "fields": {
+                    "value": {"integer": "0"}, "rate": {"kind": "decimal", "coefficient": coefficient, "scale": scale}
+                }}],
+            })])
+        })
+        .collect();
+    (documents, starts)
+}
+
+pub(super) fn rational_state_inputs(max_denominator: u8) -> (ModelDocuments, Vec<DocumentRef>) {
     let mut document: Value =
         serde_json::from_slice(&crate::counter::document(false)).expect("Counter document");
     let identity = "ix://test/counter/Ratio";

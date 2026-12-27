@@ -211,7 +211,7 @@ fn mutate_later_selector(model: &[u8]) -> Vec<u8> {
     edited.into_bytes()
 }
 
-fn decimal_counter_inputs() -> (ModelDocuments, Vec<DocumentRef>) {
+pub(super) fn decimal_counter_inputs() -> (ModelDocuments, Vec<DocumentRef>) {
     let mut document: Value =
         serde_json::from_slice(&crate::counter::document(false)).expect("Counter document");
     let mut rate = document["types"][1]["fields"][0].clone();

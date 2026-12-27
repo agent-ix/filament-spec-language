@@ -20,7 +20,10 @@ use fsl_route::request::ItemKind;
 
 #[derive(Debug)]
 enum TemporalSmtEvidenceValue {
-    Proof(Box<SmtProofSettlement>),
+    Proof {
+        basis: fsl_replay::SmtProofBasis,
+        settlement: Box<SmtProofSettlement>,
+    },
     NonProof(SolverStatus),
 }
 
@@ -224,8 +227,22 @@ impl TemporalSmtOutcomeEvidence {
 
     pub(crate) fn non_proof_status(&self) -> Option<SolverStatus> {
         match &self.value {
-            TemporalSmtEvidenceValue::Proof(_) => None,
+            TemporalSmtEvidenceValue::Proof { .. } => None,
             TemporalSmtEvidenceValue::NonProof(status) => Some(*status),
+        }
+    }
+
+    pub(crate) fn conclusive_proof_basis(&self) -> Option<fsl_replay::SmtProofBasis> {
+        match &self.value {
+            TemporalSmtEvidenceValue::Proof { basis, settlement }
+                if matches!(
+                    settlement.value().native_value(),
+                    fsl_replay::TerminalValue::Proved { .. }
+                ) =>
+            {
+                Some(*basis)
+            }
+            _ => None,
         }
     }
 
@@ -238,7 +255,7 @@ impl TemporalSmtOutcomeEvidence {
         self,
     ) -> (Option<SmtProofSettlement>, Vec<CrossCheckRun>) {
         let settlement = match self.value {
-            TemporalSmtEvidenceValue::Proof(settlement) => Some(*settlement),
+            TemporalSmtEvidenceValue::Proof { settlement, .. } => Some(*settlement),
             TemporalSmtEvidenceValue::NonProof(_) => None,
         };
         (settlement, self.cross_check_runs)
@@ -279,14 +296,17 @@ pub fn temporal_smt_outcome_evidence(
             {
                 return Err(TemporalSmtEvidenceError::BasisMismatch);
             }
-            TemporalSmtEvidenceValue::Proof(Box::new(fsl_replay::settle_smt_proof_with_evidence(
-                &request.certificate_request,
-                outcome,
-                None,
-                limits,
-                output_owner,
-                exec,
-            )?))
+            TemporalSmtEvidenceValue::Proof {
+                basis: outcome.basis,
+                settlement: Box::new(fsl_replay::settle_smt_proof_with_evidence(
+                    &request.certificate_request,
+                    outcome,
+                    None,
+                    limits,
+                    output_owner,
+                    exec,
+                )?),
+            }
         }
         Err(status) => TemporalSmtEvidenceValue::NonProof(status),
     };

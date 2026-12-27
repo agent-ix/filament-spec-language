@@ -5634,6 +5634,55 @@ fn smt_encoding_failure(
     }
 }
 
+fn bounded_overlay_encoding_failure(
+    exec: &EvalContext<'_>,
+    request_index: RequestIndex,
+    refusal: fsl_replay::SmtEncodingRefusal,
+) -> AnalyzeDocumentError {
+    use fsl_eval::smt::{Measure, Refusal, SmtEncodingRefusal};
+    use fsl_foundation::stop_record::{StopNeeded, StopUnit};
+    match refusal {
+        SmtEncodingRefusal::Stopped(record) => stopped_record(Box::new(record)),
+        SmtEncodingRefusal::Allocation { requested } => stopped(
+            exec,
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: requested,
+            }),
+        ),
+        SmtEncodingRefusal::Fault(_) => AnalyzeDocumentError::Fault,
+        SmtEncodingRefusal::Refused(
+            Refusal::SubjectAdmission(failure) | Refusal::ConflictingIdentity(failure),
+        ) => binding_failure(exec, *failure),
+        SmtEncodingRefusal::Refused(Refusal::TooLarge {
+            measure,
+            value,
+            limit,
+            setting,
+        }) => {
+            let Some(setting) = fsl_replay::ModelCheckLimit::from_setting_name(setting) else {
+                return AnalyzeDocumentError::Fault;
+            };
+            let unit = if measure == Measure::ScriptBytes {
+                StopUnit::Bytes
+            } else {
+                StopUnit::Count
+            };
+            stopped_record(Box::new(setting.stop_record(
+                limit,
+                Some(StopNeeded {
+                    amount: value,
+                    unit,
+                }),
+            )))
+        }
+        refusal => TemporalSmtOutcomeRefusal::LegacyBoundedModel {
+            request_index,
+            refusal: Box::new(refusal),
+        }
+        .into(),
+    }
+}
+
 /// The `role` occurrence `ordinal` of `node`, its role and origin retained
 /// under `exec`'s bounds and storage owner.
 pub(super) fn occurrence_key(
@@ -5723,6 +5772,14 @@ pub enum TemporalSmtOutcomeRefusal {
         /// The request index with inconsistent proof evidence.
         request_index: RequestIndex,
     },
+    /// The original bounded model refused the legacy proof query.
+    #[error("request {request_index:?} has no legacy bounded SMT query: {refusal}")]
+    LegacyBoundedModel {
+        /// The original negotiated item index.
+        request_index: RequestIndex,
+        /// The legacy encoding's original refusal and locus.
+        refusal: Box<fsl_replay::SmtEncodingRefusal>,
+    },
     /// The cross-check table refuses the primary result and run.
     #[error("request {request_index:?} cross-check was refused: {refusal}")]
     CrossCheckRefused {
@@ -5774,6 +5831,8 @@ pub fn analyze_document(
 /// record for non-certificate outcomes; a supplied certificate settlement
 /// adds checker metadata. The writer applies each outcome's Z3 run, or an
 /// explicit absent run when the list is empty, through FR-290-AC-16.
+/// A conclusive bounded proof also requires a legacy FR-315 query of the
+/// admitted item, rendered under its original limits on the caller's owner.
 ///
 /// # Errors
 ///
@@ -5930,6 +5989,8 @@ pub fn settle_prove_run(
 /// [`settle_run`] with cvc5 temporal SMT outcomes supplied by request index.
 /// The request-indexed entries are the exact temporal SMT outcomes the caller
 /// received; ordinary temporal engine results are absent from this slice.
+/// Conclusive bounded evidence requires a successful FR-315 legacy query of
+/// the admitted item. An incomplete or failed primary remains authoritative.
 ///
 /// # Errors
 ///
@@ -6416,7 +6477,24 @@ fn with_settlement<'a, R>(
                     {
                         return Err(AnalyzeDocumentError::Fault);
                     }
-                    let subject = fsl_eval::model_subject::ModelSubject {
+                    let base_position = records.iter()
+                        .position(|record| record.as_ref().is_some_and(|record| record.request_index() == index))
+                        .ok_or(AnalyzeDocumentError::Fault)?;
+                    if records.iter().filter_map(Option::as_ref)
+                        .filter(|record| record.request_index() == index)
+                        .count()
+                        != 1
+                        || outcome
+                            .details
+                            .iter()
+                            .filter(|detail| detail.request_index == index)
+                            .count()
+                            != 1
+                    {
+                        return Err(AnalyzeDocumentError::Fault);
+                    }
+
+                    let mut subject = fsl_eval::model_subject::ModelSubject {
                         simulation: super::request::simulation(&source_input, binding, &limits),
                         proof_bounds: temporal
                             .proof_bounds
@@ -6437,21 +6515,14 @@ fn with_settlement<'a, R>(
                     {
                         return Err(AnalyzeDocumentError::Fault);
                     }
-                    let base_position = records.iter()
-                        .position(|record| record.as_ref().is_some_and(|record| record.request_index() == index))
-                        .ok_or(AnalyzeDocumentError::Fault)?;
-                    if records.iter().filter_map(Option::as_ref)
-                        .filter(|record| record.request_index() == index)
-                        .count()
-                        != 1
-                        || outcome
-                            .details
-                            .iter()
-                            .filter(|detail| detail.request_index == index)
-                            .count()
-                            != 1
+
+                    let proof_basis = evidence.conclusive_proof_basis();
+                    if matches!(proof_basis, Some(fsl_replay::SmtProofBasis::BoundedComplete { .. }))
+                        && records[base_position].as_ref().is_some_and(|base| {
+                            matches!(base.value().category(), Category::Incomplete | Category::InternalFailure)
+                        })
                     {
-                        return Err(AnalyzeDocumentError::Fault);
+                        continue;
                     }
 
                     let base_record = records[base_position].take()
@@ -6466,33 +6537,44 @@ fn with_settlement<'a, R>(
                             }
                             .into());
                         }
-                        if settlement.checker() == Some(fsl_replay::CertificateChecker::SmtProof) {
-                            let clause_node = package
-                                .checked()
-                                .temporal_clauses()
-                                .iter()
-                                .find(|node| {
-                                    node.identity() == matching_item.item.claim.node()
-                                        && node.claim() == matching_item.item.claim.origin()
-                                })
-                                .ok_or(AnalyzeDocumentError::Fault)?;
+                        let certified = settlement.checker() == Some(fsl_replay::CertificateChecker::SmtProof);
+                        let original_clause = || package.checked().temporal_clauses().iter()
+                            .find(|node| node.identity() == matching_item.item.claim.node()
+                                && node.claim() == matching_item.item.claim.origin())
+                            .map(|node| node.clause())
+                            .ok_or(AnalyzeDocumentError::Fault);
+                        let mut bounded_digest = None;
+                        if let Some(fsl_replay::SmtProofBasis::BoundedComplete { depth }) = proof_basis {
+                            if temporal.max_depth.is_some_and(|limit| u64::try_from(limit).is_ok_and(|limit| depth > limit)) {
+                                return Err(TemporalSmtOutcomeRefusal::InvalidProofSettlement { request_index: index }.into());
+                            }
+                            let unavailable = |refusal| TemporalSmtOutcomeRefusal::LegacyBoundedModel {
+                                request_index: index, refusal: Box::new(refusal),
+                            };
+                            let read = source_read.ok_or_else(|| unavailable(fsl_replay::Refusal::ItemForm {
+                                form: "a bounded model without an admitted source package",
+                            }.into()))?;
+                            subject.simulation.input.source_read = Some(fsl_package::SourceRead::new(
+                                read, binding.packages, &clock_selections,
+                            ));
+                            subject.simulation.limits.expansion.max_candidates = temporal.max_candidates;
+                            // Render once under the original item limits. Success establishes
+                            // translation eligibility. FR-127/314 still settle the proof.
+                            let query = fsl_replay::encode_temporal_smt_query(
+                                &subject, original_clause()?, fsl_replay::SmtQueryKind::Unrolling { depth },
+                                &encoding, &mut *execute_exec,
+                            ).map_err(|refusal| bounded_overlay_encoding_failure(&*execute_exec, index, refusal))?;
+                            if certified {
+                                bounded_digest = Some(fsl_replay::smt_query_digest(&query));
+                            }
+                        }
+                        if certified {
                             let expected_digests = match settlement.value() {
                                 TerminalValue::Proved {
-                                    basis: fsl_replay::ProofBasis::BoundedComplete { depth },
+                                    basis: fsl_replay::ProofBasis::BoundedComplete { .. },
                                     certification: fsl_replay::Certification::Certified,
                                 } => {
-                                    vec![fsl_replay::smt_query_digest(
-                                        &fsl_replay::encode_temporal_smt_query(
-                                            &subject,
-                                            clause_node.clause(),
-                                            fsl_replay::SmtQueryKind::Unrolling { depth: *depth },
-                                            &encoding,
-                                            &mut *execute_exec,
-                                        )
-                                        .map_err(|refusal| {
-                                            smt_encoding_failure(&*execute_exec, refusal)
-                                        })?,
-                                    )]
+                                    vec![bounded_digest.ok_or(TemporalSmtOutcomeRefusal::InvalidProofSettlement { request_index: index })?]
                                 }
                                 TerminalValue::Proved {
                                     basis: fsl_replay::ProofBasis::Inductive { depth },
@@ -6501,7 +6583,7 @@ fn with_settlement<'a, R>(
                                     fsl_replay::smt_query_digest(
                                         &fsl_replay::encode_temporal_smt_query(
                                             &subject,
-                                            clause_node.clause(),
+                                            original_clause()?,
                                             fsl_replay::SmtQueryKind::InductionBase {
                                                 depth: *depth,
                                             },
@@ -6515,7 +6597,7 @@ fn with_settlement<'a, R>(
                                     fsl_replay::smt_query_digest(
                                         &fsl_replay::encode_temporal_smt_query(
                                             &subject,
-                                            clause_node.clause(),
+                                            original_clause()?,
                                             fsl_replay::SmtQueryKind::InductionStep {
                                                 depth: *depth,
                                             },
