@@ -64,7 +64,10 @@ use crate::monitor::{
 };
 
 /// The format member of a checkpoint.
-const STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::MonitorState.as_str();
+const STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::MonitorStateV5.as_str();
+const LEGACY_STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::MonitorState.as_str();
+const RETAINED_POSITIONS_SETTING: &str = Setting::MonitorRetainedPositions.name();
+const NODE_COUNT_LIMIT: &str = "node count";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -251,7 +254,7 @@ pub struct MonitorStep {
 }
 
 /// A session's checkpoint, bytes in the closed JSON form
-/// `filament.monitor-state/4`.
+/// `filament.monitor-state/5`, or a compatible `/4` checkpoint read for resume.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MonitorState(Vec<u8>);
 
@@ -378,7 +381,7 @@ pub struct MonitorSession<'a> {
 /// The retained-state limit `state` is over, as its setting and value.
 fn over_limit(limits: &MonitorLimits, state: &ClauseState<'_>) -> Option<(&'static str, u64)> {
     if state.retained() > limits.retained_positions {
-        Some(("monitor.retained_positions", limits.retained_positions))
+        Some((RETAINED_POSITIONS_SETTING, limits.retained_positions))
     } else {
         None
     }
@@ -433,7 +436,7 @@ fn copy_position<'p>(
 
 fn limit_report(setting: &'static str, value: u64) -> ClauseRunReport {
     let verdict = TemporalVerdict::ProgressLimitReached(ProgressLimitReached {
-        limit: "node count",
+        limit: NODE_COUNT_LIMIT,
         value,
         setting,
     });
@@ -443,6 +446,19 @@ fn limit_report(setting: &'static str, value: u64) -> ClauseRunReport {
         disposition: ClauseDisposition::Temporal(verdict),
         ..pending_report()
     }
+}
+
+/// The cap carried by the retained-position limit report in a checkpoint.
+#[implements("FR-643-AC-28")]
+fn retained_limit_value(checkpoint: &Json) -> Option<u64> {
+    let members = checkpoint.as_object()?;
+    if members.len() != 3
+        || checkpoint["limit"].as_str() != Some(NODE_COUNT_LIMIT)
+        || checkpoint["setting"].as_str() != Some(RETAINED_POSITIONS_SETTING)
+    {
+        return None;
+    }
+    checkpoint["value"].as_u64()
 }
 
 /// The `limited` mark of a clause whose call reached a bound or was
@@ -2393,7 +2409,7 @@ impl<'a> MonitorSession<'a> {
     ///
     /// An internal fault when the ledger, the binding or a state cannot be
     /// written; no state is returned that lacks any of them.
-    #[implements("FR-643-AC-4")]
+    #[implements("FR-643-AC-4", "FR-643-AC-28")]
     pub fn checkpoint(
         &self,
         context: &mut fsl_eval::context::EvalContext<'_>,
@@ -2431,6 +2447,12 @@ impl<'a> MonitorSession<'a> {
                     "incomplete": match &slot.record.report().disposition {
                         ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete))
                             if slot.limited == Some(STOP_LIMIT) => stop_json(incomplete),
+                        ClauseDisposition::Temporal(TemporalVerdict::ProgressLimitReached(limit))
+                            if slot.limited == Some(RETAINED_POSITIONS_SETTING) => json!({
+                                "limit": limit.limit,
+                                "setting": limit.setting,
+                                "value": limit.value,
+                            }),
                         _ => Json::Null,
                     },
                     "announced": slot.announced,
@@ -2484,11 +2506,12 @@ impl<'a> MonitorSession<'a> {
     ///
     /// # Errors
     ///
-    /// `monitor-state-mismatch` for a state that is not a closed
-    /// `filament.monitor-state/4`, or whose package, clause selections, kind
-    /// or binding differ from `package` and `request`.
+    /// `monitor-state-mismatch` for an invalid checkpoint, an earlier
+    /// retained-position limit report without its original cap, or a state
+    /// whose package, clause selections, kind or binding differ from
+    /// `package` and `request`.
     #[ix_trace_rs::string_edge]
-    #[implements("FR-643-AC-4", "FR-643-AC-15")]
+    #[implements("FR-643-AC-4", "FR-643-AC-15", "FR-643-AC-28")]
     pub fn resume(
         package: &'a CheckedPackage,
         state: &MonitorState,
@@ -2521,11 +2544,12 @@ impl<'a> MonitorSession<'a> {
         ];
         let timed = session.request.kind == MonitorTraceKind::Timed;
         let carries_progress = session.request.kind.carries_progress();
+        let legacy = object.get("format").and_then(Json::as_str) == Some(LEGACY_STATE_FORMAT);
         if object.len() != MEMBERS.len() + usize::from(timed) + usize::from(carries_progress)
             || MEMBERS.iter().any(|member| !object.contains_key(*member))
             || timed != object.contains_key("timed")
             || carries_progress != object.contains_key("ledger_window")
-            || object["format"] != STATE_FORMAT
+            || (!legacy && object["format"] != STATE_FORMAT)
         {
             return Err(state_mismatch());
         }
@@ -2720,21 +2744,26 @@ impl<'a> MonitorSession<'a> {
                         reading: None,
                     });
                 }
-                Some("limit") => {
-                    let (setting, value) = match saved["limited"].as_str() {
-                        Some("monitor.retained_positions") => (
-                            "monitor.retained_positions",
-                            session.limits.retained_positions,
-                        ),
-                        _ => return Err(state_mismatch()),
-                    };
+                Some("limit")
+                    if !legacy && saved["limited"].as_str() == Some(RETAINED_POSITIONS_SETTING) =>
+                {
+                    let value =
+                        retained_limit_value(&saved["incomplete"]).ok_or_else(state_mismatch)?;
+                    if !saved["state"].is_null()
+                        || !saved["decided_state"].is_null()
+                        || !saved["reading"].is_null()
+                        || slot.counts.breaches != 0
+                        || slot.counts.breaches_complete
+                    {
+                        return Err(state_mismatch());
+                    }
                     slot.record = record_of(
                         package,
                         session.request.sources,
                         &clause.name,
-                        limit_report(setting, value),
+                        limit_report(RETAINED_POSITIONS_SETTING, value),
                     )?;
-                    slot.limited = Some(setting);
+                    slot.limited = Some(RETAINED_POSITIONS_SETTING);
                     slot.state = None;
                     slot.settlement = Some(MonitorSettlement {
                         step: step.ok_or_else(state_mismatch)?,
