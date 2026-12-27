@@ -1729,7 +1729,7 @@ fn pre_cancelled_external_requests_do_not_invoke_the_provider() {
         assert!(matches!(
             record.value(),
             TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-                if stop.cause == fsl_foundation::stop_record::StopCause::Requested
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
     }
     assert!(analyzed.counterexamples.is_empty());
