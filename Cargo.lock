@@ -1832,6 +1832,7 @@ dependencies = [
  "filament-exact",
  "ix-trace-rs",
  "libloading",
+ "rayon",
  "thiserror",
 ]
 
@@ -1850,6 +1851,7 @@ dependencies = [
  "fsl-plan",
  "fsl-semantics",
  "ix-trace-rs",
+ "rayon",
  "thiserror",
 ]
 
