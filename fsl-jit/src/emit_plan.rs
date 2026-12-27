@@ -2355,8 +2355,8 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 self.option_some_shim,
                 crate::shim::OptionSomeData {
                     value_type,
-                    boolean,
-                    integer,
+                    boolean: *boolean,
+                    integer: *integer,
                 },
                 operands,
                 location,
