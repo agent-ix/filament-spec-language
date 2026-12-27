@@ -748,7 +748,7 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
 /// `refuted` value with no counterexample: the settlement keeps one only
 /// when replay reproduced it.
 #[implements("FR-226-AC-6")]
-#[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+#[implements("FR-226-AC-13", "FSpec-FR-331-AC-82")]
 #[implements("FR-1030-AC-13")]
 #[implements("FR-289-AC-3")]
 pub fn model_terminal<T: SubjectTransition>(

@@ -767,6 +767,7 @@ impl CompileRefusal {
                 | Setting::ZoneCheckMaxZoneBytes
                 | Setting::ZoneCheckMaxCheckWork
                 | Setting::AnalysisRetainedBytes
+                | Setting::AnalysisPackingWorkspaceBytes
                 | Setting::StorageCheckerBytes
                 | Setting::StorageCacheBytes
                 | Setting::StorageSessionBytes

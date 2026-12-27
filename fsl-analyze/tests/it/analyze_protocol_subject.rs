@@ -7,8 +7,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, label, litmus_request, native_with_search_controls,
-    native_with_search_controls_cancel, request_over, Workspace,
+    analyze, label, litmus_request, native_with_search_checkpoint, native_with_search_controls,
+    native_with_search_controls_cancel, request_over, Fr290, Workspace,
 };
 use crate::litmus::{sb_run, sb_unit};
 
@@ -256,7 +256,7 @@ fn three_cell_request(ws: &Workspace, body: &str, extra: Value) -> std::path::Pa
 /// bound as reached; without `Zero` they settle `MemoryBoundReached`.
 #[trace("TC-2959", "FR-1033-AC-6")]
 #[trace("TC-670", "FR-225-AC-4")]
-#[trace("FR-621-AC-37")]
+#[trace("FR-620-AC-21", "FR-621-AC-37", "FR-226-AC-13", "FSpec-FR-331-AC-82")]
 #[test]
 fn a_constrained_store_buffer_run_settles_constraint_reached() {
     use crate::litmus::attempt;
@@ -376,23 +376,23 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
             negotiated
         }
     }
+    let ra_workspace = |name| {
+        let (ws, path) = native_workspace(name);
+        let mut request: Value = serde_json::from_slice(
+            &std::fs::read(&path).expect("copied native cancellation request"),
+        )
+        .expect("native cancellation request JSON");
+        request["request"]["memory"][0]["model"] = json!("ra");
+        request["request"]["source_observation"] = json!({"authority": "test", "identity": "s0"});
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&request).expect("RA cancellation request bytes"),
+        )
+        .expect("write the native diagnostic cancellation route");
+        (ws, path)
+    };
     let cancelled = fsl_replay_base::test_support::prelude::FixtureContext::new();
-    let (cancelled_ws, cancelled_path) = native_workspace("protocol-constraint-cancelled");
-    let mut cancelled_request: Value = serde_json::from_slice(
-        &std::fs::read(&cancelled_path).expect("copied native cancellation request"),
-    )
-    .expect("native cancellation request JSON");
-    cancelled_request["request"]["memory"][0]["model"] = json!("ra");
-    cancelled_request["request"]["source_observation"] =
-        json!({"authority": "test", "identity": "s0"});
-    cancelled_request["request"]["diagnostics"] = json!({
-        "load_buffering": crate::analyze_cli_support::zero_diagnostic_grant()
-    });
-    std::fs::write(
-        &cancelled_path,
-        serde_json::to_vec(&cancelled_request).expect("RA cancellation request bytes"),
-    )
-    .expect("write the native diagnostic cancellation route");
+    let (cancelled_ws, cancelled_path) = ra_workspace("protocol-constraint-cancelled");
     let cancelled_document = native_with_search_controls_cancel(
         &cancelled_ws,
         &cancelled_path,
@@ -412,26 +412,69 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
     );
     assert_eq!(cancelled_item["record"]["cause"]["kind"], "cancelled");
     assert_eq!(cancelled_item["record"]["cause"]["source"], "requested");
-    let cancelled_accounting = &cancelled_item["accounting"];
-    assert!(
-        cancelled_accounting.get("constraint").is_some(),
-        "{cancelled_accounting}"
-    );
-    assert_eq!(cancelled_accounting["spill_memory_ceiling_bytes"], 1024);
-    assert_eq!(cancelled_accounting["limits"]["max_states"], 10_000_000);
     assert_eq!(
-        cancelled_accounting["limits"]["max_transitions"],
+        cancelled_item["accounting"],
+        json!({"request_index": 0, "settled_by": "result"})
+    );
+    assert!(cancelled_item.get("load_buffering_diagnostics").is_none());
+
+    let (executed_ws, executed_path) = ra_workspace("protocol-constraint-executed");
+    let checkpoints = std::cell::Cell::new(0);
+    let executed = native_with_search_checkpoint(
+        &executed_ws,
+        &executed_path,
+        None,
+        Some(1024),
+        &filament_exact::Cancel::new(),
+        &mut Fr290,
+        &|index| {
+            assert_eq!(index.get(), 0);
+            let seen = checkpoints.get();
+            checkpoints.set(seen + 1);
+            (seen == 1).then_some(filament_exact::CancelCause::Requested)
+        },
+    );
+    assert_eq!(
+        checkpoints.get(),
+        2,
+        "the RA engine ran before cancellation"
+    );
+    let executed_item = &executed["items"][0];
+    assert_eq!(executed_item["record"]["result"], "incomplete");
+    assert_eq!(executed_item["record"]["cause"]["kind"], "cancelled");
+    assert_eq!(executed_item["record"]["cause"]["source"], "requested");
+    let executed_accounting = &executed_item["accounting"];
+    assert!(
+        executed_accounting.get("constraint").is_some(),
+        "{executed_accounting}"
+    );
+    assert_eq!(executed_accounting["spill_memory_ceiling_bytes"], 1024);
+    assert_eq!(executed_accounting["limits"]["max_states"], 10_000_000);
+    assert_eq!(
+        executed_accounting["limits"]["max_transitions"],
         100_000_000
     );
-    assert_eq!(cancelled_accounting["limits"]["max_candidates"], 1_000_000);
-    assert_eq!(cancelled_accounting["limits"]["max_messages"], 4);
+    assert_eq!(executed_accounting["limits"]["max_candidates"], 1_000_000);
+    assert_eq!(executed_accounting["limits"]["max_messages"], 4);
+
+    // The zero grant refused the stream envelope before the post-search
+    // verdict cancellation. Both owners retain their original stop.
     assert_eq!(
-        cancelled_item["load_buffering_diagnostics"]["cause"]["type"], "cancelled",
-        "diagnostic cancellation retains the verdict cancellation authority: {cancelled_item}"
-    );
-    assert_eq!(
-        cancelled_item["load_buffering_diagnostics"]["warnings"],
-        json!([])
+        executed_item["load_buffering_diagnostics"],
+        json!({
+            "owner": "memory.load-buffering-shape",
+            "status": "incomplete",
+            "cause": {
+                "type": "limit-reached",
+                "limit": "retained_bytes",
+                "setting": "analysis.retained_bytes",
+                "value": "0",
+                "attempted": fsl_replay::DiagnosticStreamReservation::retained_bytes().to_string()
+            },
+            "usage": {"retained_bytes": "0"},
+            "warnings": []
+        }),
+        "{executed_item}"
     );
     let ws = Workspace::new("protocol-memory-bound-reached");
     let run_without = analyze(&three_cell_request(

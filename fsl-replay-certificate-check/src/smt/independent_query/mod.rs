@@ -2,6 +2,7 @@
 //! Checker-owned SMT query reconstruction (FR-1051, FR-315).
 
 mod admission;
+mod authored_induction;
 mod expression;
 mod layout;
 mod monitor;
@@ -11,6 +12,7 @@ mod refinement;
 mod relation;
 mod script;
 
+pub(crate) use authored_induction::{encode_authored_queries, AuthoredQueryFailure};
 pub(crate) use query::encode_smt_query;
 pub(crate) use refinement::encode_refinement_query;
 

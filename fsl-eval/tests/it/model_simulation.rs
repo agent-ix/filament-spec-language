@@ -911,76 +911,324 @@ fn the_state_key_is_the_simulation_state_envelope() {
 }
 
 /// FR-101-AC-21 (TC-1417): the checked bounded scalar layout is a bijection
-/// with canonical model-state bytes over a generated 201-state family.
+/// with canonical model-state bytes over 201 states reached from one root.
 #[trace("TC-1417", "FR-101-AC-21")]
 #[test]
 fn checked_packed_states_round_trip_to_the_same_canonical_keys() {
-    let mut world = world_with_level_bound(Vec::new(), "", 200);
-    let initial: Vec<_> = (0..=200)
-        .map(|value| world.start(&format!("s{value}"), &[Obj("c1", value, 0, None)]))
-        .collect();
-    let system = system(&world, initial, &["c1", "c2"]);
+    const LAST: u64 = 200;
+    let clauses = format!(
+        "pre CanInc using v on M::Counter::increment {{ self.value < {LAST} }}\n\
+         post Inc using v on M::Counter::increment {{ self.value - pre(self.value) = 1 }}"
+    );
+    let mut world = world_with_level_bound(vec![increment()], &clauses, LAST);
+    let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
+    let system = system(&world, vec![initial], &["c1", "c2"]);
     let bounds = route::bounds();
-    let ctx = route::root(&bounds);
+    let mut ctx = route::root(&bounds);
     let layout = system
         .packed_layout(&ctx)
         .expect("the layout is formed within the route bounds")
         .expect("bounded fields and finite object universes have a layout");
-    let states = system
-        .try_initial(&mut route::root(&route::bounds()))
+    let mut initial = system
+        .try_initial(&mut ctx)
         .expect("the fixture native initial domain constructs");
-    let packed: Vec<_> = states
-        .iter()
-        .map(|state| {
-            system
-                .pack_state(state, &ctx)
-                .expect("the state packs within the route bounds")
-                .expect("the state is in the layout")
-        })
-        .collect();
-    let canonical: Vec<_> = states
-        .iter()
-        .map(|state| {
-            system
-                .state_key(state, Default::default(), &route::root(&route::bounds()))
-                .expect("key")
-                .0
-        })
-        .collect();
+    assert_eq!(initial.len(), 1, "only the lower endpoint is seeded");
+    let mut state = initial.pop().expect("the initial state");
+    let mut records = Vec::new();
 
-    for ((state, packed_state), key) in states.iter().zip(&packed).zip(&canonical) {
+    for expected in 0..=LAST {
+        assert_eq!(
+            int_field(state.state(), "c1", "value"),
+            expected.to_string()
+        );
+        let packed = system
+            .pack_state(&state, &ctx)
+            .expect("the state packs within the route bounds")
+            .expect("the reached state is in the layout");
+        let (_, key) = system
+            .state_key(&state, Default::default(), &ctx)
+            .expect("the reached state has a canonical key");
         let unpacked = layout
-            .unpack(packed_state, ctx.bounds(), ctx.builder())
+            .unpack(&packed, ctx.bounds(), ctx.builder())
             .expect("the packed state unpacks within the route bounds")
             .expect("packed state unpacks");
-        let Value::Integer(unpacked_value) =
-            &*unpacked.populations[&counters()]["c1"].fields[&field("value")]
-        else {
-            panic!("unpacked value remains an integer");
-        };
-        let Value::Integer(source_value) =
-            &*state.state().populations[&counters()]["c1"].fields[&field("value")]
-        else {
-            panic!("source value remains an integer");
-        };
-        assert_eq!(unpacked_value, source_value);
+        assert_eq!(int_field(&unpacked, "c1", "value"), expected.to_string());
         assert_eq!(
             system
-                .packed_state_key(packed_state, &ctx)
+                .packed_state_key(&packed, &ctx)
                 .expect("canonical key")
                 .expect("the packed state is in the layout")
                 .as_bytes(),
-            key,
+            key.as_bytes(),
         );
+        records.push((packed, key));
+
+        let mut successors = system
+            .successors(&state, &mut ctx)
+            .expect("the checked counter expands")
+            .successors;
+        if expected == LAST {
+            assert!(successors.is_empty(), "the upper endpoint is terminal");
+        } else {
+            assert_eq!(successors.len(), 1, "one checked step from {expected}");
+            let (_, next) = successors.pop().expect("the next counter state");
+            state = next;
+        }
     }
-    for left in 0..packed.len() {
-        for right in 0..packed.len() {
+    for (left, (left_packed, left_key)) in records.iter().enumerate() {
+        for (right, (right_packed, right_key)) in records.iter().enumerate() {
             assert_eq!(
-                packed[left] == packed[right],
-                canonical[left] == canonical[right]
+                left_packed == right_packed,
+                left_key.as_bytes() == right_key.as_bytes(),
+                "counter values {left} and {right}",
             );
         }
     }
+}
+
+#[trace("TC-1417", "FR-101-AC-22")]
+#[test]
+fn typed_product_directory_restores_original_sharing_for_a_checked_write() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::Arc;
+
+    let mut document: Json =
+        serde_json::from_slice(&counters_document(vec![increment()], false)).expect("fixture JSON");
+    let types = document["types"]
+        .as_array_mut()
+        .expect("the declared types");
+    let counter = types
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Counter"))
+        .expect("Counter declaration");
+    counter["fields"]
+        .as_array_mut()
+        .expect("Counter fields")
+        .retain(|field| field["name"] != "next");
+    let mut world = build_world_document(
+        serde_json::to_vec(&document).expect("fixture serializes"),
+        "post Inc using v on M::Counter::increment { self.value - pre(self.value) = 1 }",
+        false,
+        false,
+    )
+    .expect("the scalar counter checks");
+    let mut initial = object_json(&Obj("c1", 0, 0, None), false, false);
+    initial["fields"]
+        .as_object_mut()
+        .expect("counter fields")
+        .remove("next");
+    let root = store_counter_snapshot(&mut world, "s0", initial);
+    let system = system(&world, vec![root], &["c1"]);
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
+    let mut donor = system
+        .try_initial(&mut ctx)
+        .expect("native initial state")
+        .remove(0);
+    let (_, mut state) = system
+        .successors(&donor, &mut ctx)
+        .expect("the root expands")
+        .successors
+        .remove(0);
+
+    // A checked successor commits its origins as a delta. A subsequent
+    // native cell assignment, even of the same value, also creates a
+    // negative-write mask for that actual holder.
+    let (population, objects) = state
+        .state()
+        .populations
+        .iter()
+        .next()
+        .expect("the state population");
+    let object = objects.get("c1").expect("the counter");
+    let (field, value) = object
+        .fields
+        .iter()
+        .find(|(field, _)| field.node == ident("Counter/value"))
+        .expect("the admitted value field");
+    let cell = fsl_eval::simulation::model::Cell {
+        population: population.clone(),
+        key: "c1".to_owned(),
+        field: field.clone(),
+        name: "value".to_owned(),
+    };
+    let value = value.clone();
+    state.set_product_test_cell(&cell, value);
+
+    // Preserve an existing sharer so the next write must copy the population.
+    let shared = state.clone();
+    let population = Arc::as_ptr(
+        state
+            .state()
+            .populations
+            .values()
+            .next()
+            .expect("state population"),
+    );
+    let donor_population = Arc::as_ptr(
+        donor
+            .state()
+            .populations
+            .values()
+            .next()
+            .expect("donor population"),
+    );
+    let count = Arc::strong_count(
+        shared
+            .state()
+            .populations
+            .values()
+            .next()
+            .expect("shared population"),
+    );
+    let original_object = shared
+        .state()
+        .populations
+        .values()
+        .next()
+        .expect("shared population")
+        .get("c1")
+        .expect("shared object");
+    let object_count = Arc::strong_count(original_object);
+    let (original_indices, original_writes) = shared
+        .product_test_origin_custody()
+        .expect("the checked successor has its original admission");
+    let original_writes = original_writes.expect("the native cell assignment has a write mask");
+    assert!(original_writes.contains(&(cell.population, cell.key, cell.field)));
+    let (_, key) = system
+        .state_key(&state, Default::default(), &ctx)
+        .expect("native key");
+    let provenance = state.provenance().clone();
+    let (_, expected) = system
+        .successors(&state, &mut ctx)
+        .expect("native copy-on-write")
+        .successors
+        .remove(0);
+    let denied = |native: &fsl_eval::simulation::model::ModelSimState| {
+        system
+            .actions_with_budget(
+                native,
+                Default::default(),
+                &mut route::root_with_storage(&bounds, 0),
+            )
+            .expect_err("the native expansion has no builder or pending allowance")
+    };
+    let native_denial = denied(&state);
+    assert!(matches!(
+        &native_denial,
+        fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(stop)
+            if stop.stop_record().is_some_and(|record|
+                record.cause == fsl_foundation::stop_record::StopCause::StorageLimit)
+    ));
+
+    let conversion = system.product_packing_conversion_bytes(&donor);
+    assert!(system
+        .prepare_product_directory(&state, &donor, conversion - 1)
+        .is_none());
+    assert_eq!(
+        Arc::strong_count(shared.state().populations.values().next().unwrap()),
+        count
+    );
+    let mut packed = system
+        .prepare_product_directory(&state, &donor, conversion)
+        .expect("the ordinary native row can be backed after refusal")
+        .retain(&mut state);
+    assert!(state.state().populations.is_empty());
+
+    let interrupted = catch_unwind(AssertUnwindSafe(|| {
+        system.with_restored_product_state(&mut state, &mut donor, &mut packed, |_| {
+            panic!("exercise restoration cleanup")
+        });
+    }));
+    assert!(interrupted.is_err());
+    assert!(state.state().populations.is_empty());
+    assert_eq!(
+        Arc::as_ptr(donor.state().populations.values().next().unwrap()),
+        donor_population
+    );
+    let packed_denial =
+        system.with_restored_product_state(&mut state, &mut donor, &mut packed, denied);
+    let fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(native_denial) =
+        native_denial
+    else {
+        panic!("a native storage refusal")
+    };
+    let fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(packed_denial) =
+        packed_denial
+    else {
+        panic!("a restored storage refusal")
+    };
+    assert_eq!(native_denial, packed_denial);
+
+    let mut actual =
+        system.with_restored_product_state(&mut state, &mut donor, &mut packed, |restored| {
+            let handle = restored
+                .state()
+                .populations
+                .values()
+                .next()
+                .expect("restored population");
+            assert_eq!(Arc::as_ptr(handle), population);
+            assert_eq!(Arc::strong_count(handle), count);
+            let object = handle.get("c1").expect("restored object");
+            assert!(Arc::ptr_eq(object, original_object));
+            assert_eq!(Arc::strong_count(object), object_count);
+            assert_eq!(restored.provenance(), &provenance);
+            let (indices, writes) = restored
+                .product_test_origin_custody()
+                .expect("restored origin");
+            assert!(indices.shares_storage_with(original_indices));
+            assert!(Arc::ptr_eq(
+                writes.expect("restored native writes"),
+                original_writes
+            ));
+            let encodes = system.canonical_encode_count();
+            let (_, restored_key) = system
+                .state_key(restored, Default::default(), &ctx)
+                .expect("the restored key");
+            assert_eq!(restored_key.as_bytes(), key.as_bytes());
+            assert_eq!(
+                system.canonical_encode_count(),
+                encodes,
+                "retention preserves the warm memo"
+            );
+            system
+                .successors(restored, &mut ctx)
+                .expect("restored copy-on-write")
+                .successors
+                .remove(0)
+                .1
+        });
+    assert_eq!(actual.provenance(), expected.provenance());
+    assert_eq!(
+        actual.required_anchor().unwrap(),
+        expected.required_anchor().unwrap()
+    );
+    assert_eq!(int_field(shared.state(), "c1", "value"), "1");
+    assert_eq!(int_field(actual.state(), "c1", "value"), "2");
+    assert_eq!(
+        system
+            .state_key(&actual, Default::default(), &ctx)
+            .unwrap()
+            .0,
+        system
+            .state_key(&expected, Default::default(), &ctx)
+            .unwrap()
+            .0,
+    );
+    assert!(state.state().populations.is_empty());
+    assert_eq!(
+        Arc::as_ptr(donor.state().populations.values().next().unwrap()),
+        donor_population
+    );
+    drop(packed);
+    let mut reused = system
+        .prepare_product_directory(&actual, &donor, conversion)
+        .expect("the next checked state fits the same workspace")
+        .retain(&mut actual);
+    system.with_restored_product_state(&mut actual, &mut donor, &mut reused, |restored| {
+        assert_eq!(int_field(restored.state(), "c1", "value"), "2");
+    });
 }
 
 /// FR-101-AC-21 (TC-1417): unbounded fields use canonical bytes as the retained
@@ -3149,6 +3397,10 @@ fn float_snapshot(world: &mut World, name: &str, overrides: Json) -> DocumentRef
     for (field, value) in overrides.as_object().expect("field overrides") {
         object["fields"][field] = value.clone();
     }
+    store_counter_snapshot(world, name, object)
+}
+
+fn store_counter_snapshot(world: &mut World, name: &str, object: Json) -> DocumentRef {
     let document = json!({
         "format": "filament.state.snapshot/v1",
         "identity": {"authority": "test", "identity": name},
@@ -3223,6 +3475,7 @@ fn a_float_field_model_explores_by_its_ieee_bits() {
 /// a field, including the sign bit on zero.
 #[trace(
     "TC-3005",
+    "TC-1417",
     "FR-056-AC-58",
     "FR-106-AC-57",
     "FR-106-AC-58",
@@ -3230,9 +3483,32 @@ fn a_float_field_model_explores_by_its_ieee_bits() {
 )]
 #[test]
 fn float_model_state_keys_distinguish_signed_zero() {
-    let mut world = float_world();
-    let plus_zero = float_start(&mut world, "plus-zero", "0000000000000000");
-    let minus_zero = float_start(&mut world, "minus-zero", "8000000000000000");
+    let mut document: Json =
+        serde_json::from_slice(&counters_document(Vec::new(), false)).expect("fixture JSON");
+    let counter = document["types"]
+        .as_array_mut()
+        .expect("the declared types")
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Counter"))
+        .expect("Counter declaration");
+    counter["fields"]
+        .as_array_mut()
+        .expect("Counter fields")
+        .push(wire_field("a", "ix://filament/native/Float64", "required"));
+    let mut world = build_world_document(
+        serde_json::to_vec(&document).expect("fixture serializes"),
+        "",
+        false,
+        false,
+    )
+    .expect("the Float64 model checks");
+    let mut zero = |name, bits| {
+        let mut object = object_json(&Obj("c1", 0, 0, None), false, false);
+        object["fields"]["a"] = json!({"kind":"float64", "bits":bits});
+        store_counter_snapshot(&mut world, name, object)
+    };
+    let plus_zero = zero("plus-zero", "0000000000000000");
+    let minus_zero = zero("minus-zero", "8000000000000000");
     let system = system(&world, vec![plus_zero, minus_zero], &["c1"]);
     let initial = system
         .try_initial(&mut route::root(&route::bounds()))
@@ -3246,6 +3522,13 @@ fn float_model_state_keys_distinguish_signed_zero() {
         .iter()
         .find(|state| float_bits(state.state(), "c1") == 0x8000_0000_0000_0000)
         .expect("the -0 state is present");
+    let conversion = system.product_packing_conversion_bytes(minus);
+    assert!(system
+        .prepare_product_directory(plus, minus, conversion)
+        .is_none());
+    assert!(system
+        .prepare_product_directory(minus, plus, conversion)
+        .is_none());
     let (_, plus_key) = system
         .state_key(
             plus,
@@ -3264,12 +3547,39 @@ fn float_model_state_keys_distinguish_signed_zero() {
         plus_key, minus_key,
         "states differing only by signed zero have distinct keys"
     );
-    assert!(
-        system
-            .packed_layout(&route::root(&route::bounds()))
-            .expect("the layout forms within the route bounds")
-            .is_none(),
-        "float fields use the byte fallback"
+    let bounds = route::bounds();
+    let ctx = route::root(&bounds);
+    let layout = system
+        .packed_layout(&ctx)
+        .expect("the layout forms within the route bounds")
+        .expect("the checked Float64 field has a fixed-width layout");
+    let mut records = Vec::new();
+    for (native, key) in [(plus, &plus_key), (minus, &minus_key)] {
+        let record = system
+            .pack_state(native, &ctx)
+            .expect("packing stays within the route bounds")
+            .expect("signed zero is a valid Binary64 value");
+        let restored = layout
+            .unpack(&record, ctx.bounds(), ctx.builder())
+            .expect("unpacking stays within the route bounds")
+            .expect("the record unpacks in its checked layout");
+        assert_eq!(
+            float_bits(&restored, "c1"),
+            float_bits(native.state(), "c1")
+        );
+        assert_eq!(
+            system
+                .packed_state_key(&record, &ctx)
+                .unwrap()
+                .unwrap()
+                .as_bytes(),
+            key.as_bytes(),
+        );
+        records.push(record);
+    }
+    assert_ne!(
+        records[0], records[1],
+        "the sign bit changes the packed record"
     );
     let plus_payload = system
         .packed_state(plus, &route::root(&route::bounds()))
@@ -3281,6 +3591,9 @@ fn float_model_state_keys_distinguish_signed_zero() {
         .expect("the exact canonical key is a retained fallback");
     assert_ne!(plus_payload, minus_payload);
     for (source, payload) in [(plus, plus_payload), (minus, minus_payload)] {
+        assert!(payload
+            .downcast_ref::<fsl_eval::simulation::model::PackedModelSnapshot>()
+            .is_none());
         let restored = system
             .restore_packed_state(&payload, &route::root(&route::bounds()))
             .expect("the model recognizes its fallback")

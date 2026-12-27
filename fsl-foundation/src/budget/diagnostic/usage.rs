@@ -10,7 +10,7 @@ use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 impl Serialize for DiagnosticUsage {
-    #[implements("FSpec-FR-331-AC-79")]
+    #[implements("FSpec-FR-331-AC-81")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut fields = serializer.serialize_struct("DiagnosticUsage", 1)?;
         fields.serialize_field("retained_bytes", &U64String(self.retained_bytes))?;
@@ -19,7 +19,7 @@ impl Serialize for DiagnosticUsage {
 }
 
 impl<'de> Deserialize<'de> for DiagnosticUsage {
-    #[implements("FSpec-FR-331-AC-79")]
+    #[implements("FSpec-FR-331-AC-81")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(field_identifier, rename_all = "snake_case")]
@@ -36,7 +36,7 @@ impl<'de> Deserialize<'de> for DiagnosticUsage {
                 formatter.write_str("the closed diagnostic usage object")
             }
 
-            #[implements("FSpec-FR-331-AC-79")]
+            #[implements("FSpec-FR-331-AC-81")]
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut retained_bytes = None;
                 while let Some(field) = map.next_key()? {
@@ -67,7 +67,7 @@ mod tests {
     use ix_trace_rs::trace;
     use serde_json::json;
 
-    #[trace("FR-226-AC-13", "FSpec-FR-331-AC-79")]
+    #[trace("FR-226-AC-13", "FSpec-FR-331-AC-81")]
     #[test]
     fn diagnostic_usage_preserves_actual_native_zero_and_max_counts() {
         for count in [0, u64::MAX] {
@@ -94,7 +94,7 @@ mod tests {
         }
     }
 
-    #[trace("FSpec-FR-331-AC-79")]
+    #[trace("FSpec-FR-331-AC-81")]
     #[test]
     fn diagnostic_usage_reader_refuses_missing_extra_duplicate_and_noncanonical_members() {
         let valid = json!({"retained_bytes":"18446744073709551615"});

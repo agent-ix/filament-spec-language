@@ -20,7 +20,7 @@ pub struct RequestDiagnostics {
 }
 
 impl<'de> Deserialize<'de> for RequestDiagnostics {
-    #[implements("FSpec-FR-331-AC-78", "FSpec-FR-520-AC-11")]
+    #[implements("FSpec-FR-331-AC-81", "FSpec-FR-520-AC-11")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -53,21 +53,21 @@ impl DiagnosticGrant {
     /// Create this request's owner once, then share its clones across items.
     /// This constructs no model or producer context and charges no verdict.
     #[must_use]
-    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-78")]
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-81")]
     pub fn budget(self, request: &Cancel) -> DiagnosticBudget {
         DiagnosticBudget::new(self.retained_bytes, self.scalar_limits, request)
     }
 }
 
 impl Serialize for DiagnosticGrant {
-    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-78")]
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-81")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         GrantWire::from(*self).serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for DiagnosticGrant {
-    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-78")]
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-81")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         crate::serde_object::from_object::<D, GrantWire>(decoder)
             .map(Self::from)
@@ -171,7 +171,7 @@ fn value_occurrences<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::
 }
 
 impl From<DiagnosticGrant> for GrantWire {
-    #[implements("FSpec-FR-331-AC-78")]
+    #[implements("FSpec-FR-331-AC-81")]
     fn from(grant: DiagnosticGrant) -> Self {
         let limits = grant.scalar_limits;
         Self {
@@ -194,7 +194,7 @@ impl From<DiagnosticGrant> for GrantWire {
 }
 
 impl From<GrantWire> for DiagnosticGrant {
-    #[implements("FSpec-FR-331-AC-78")]
+    #[implements("FSpec-FR-331-AC-81")]
     fn from(grant: GrantWire) -> Self {
         let limits = grant.scalar_limits;
         Self {
@@ -233,7 +233,7 @@ mod tests {
         })
     }
 
-    #[trace("FR-226-AC-13", "FSpec-FR-331-AC-78")]
+    #[trace("FR-226-AC-13", "FSpec-FR-331-AC-81")]
     #[test]
     fn diagnostic_grant_reads_authored_exact_caps_and_builds_one_shared_owner() {
         let document = authored();
@@ -254,7 +254,7 @@ mod tests {
         }
     }
 
-    #[trace("FR-226-AC-13", "FSpec-FR-331-AC-78")]
+    #[trace("FR-226-AC-13", "FSpec-FR-331-AC-81")]
     #[test]
     fn diagnostic_grant_refuses_missing_extra_noncanonical_and_positional_members() {
         let document = authored();
@@ -329,7 +329,7 @@ mod tests {
         assert!(error.to_string().contains("duplicate field"), "{error}");
     }
 
-    #[trace("FSpec-FR-331-AC-78", "FSpec-FR-520-AC-11")]
+    #[trace("FSpec-FR-331-AC-81", "FSpec-FR-520-AC-11")]
     #[test]
     fn diagnostic_request_wrapper_requires_its_one_explicit_grant() {
         let document = json!({"load_buffering": authored()});

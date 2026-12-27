@@ -81,6 +81,57 @@ fn fault(cause: &'static str) -> ReplayRefusal {
     ReplayRefusal::Fault(InternalFault::new("replay", cause))
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    static FAIL_REPLAY_EMISSION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Inject a writer fault into the next source replay emission on this thread.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn with_failing_replay_emitter<T>(run: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            FAIL_REPLAY_EMISSION.set(false);
+        }
+    }
+
+    assert!(!FAIL_REPLAY_EMISSION.replace(true), "nested replay emitter fault");
+    let _reset = Reset;
+    let result = run();
+    assert!(!FAIL_REPLAY_EMISSION.get(), "the source replay never emitted");
+    result
+}
+
+#[implements("FR-940-AC-22")]
+fn provide_replay_package(
+    package: &fsl_package::CheckedPackage,
+    selections: &[fsl_package_base::TemporalClockSelection],
+    limits: fsl_package_base::EmitLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<fsl_package_base::PackageProvision, fsl_package::ImportViewRefusal> {
+    #[cfg(feature = "test-support")]
+    if FAIL_REPLAY_EMISSION.replace(false) {
+        let fired = std::cell::Cell::new(false);
+        let result = fsl_package::test_support::provide_package_with_fault_for_test(
+            package,
+            selections,
+            limits,
+            cancel,
+            &|_| {
+                fired.set(true);
+                Some(fsl_package_base::EmitRefusal::Encoding {
+                    reason: "injected replay node write fault".to_owned(),
+                })
+            },
+        );
+        assert!(fired.get(), "the replay emitter never attempted a node write");
+        return result;
+    }
+    fsl_package::provide_package(package, selections, limits, cancel)
+}
+
 enum PreparedTraceReplay<'a> {
     Wire {
         wire: Box<ReplayRequestWire>,
@@ -243,7 +294,7 @@ impl<'a> TraceReplayData<'a> {
                 if let (Some(claim), SubjectPackage::Source { read: None, .. }) =
                     (retained_clause, selected.package)
                 {
-                    let native = fsl_package::provide_package(
+                    let native = provide_replay_package(
                         package,
                         native_clocks,
                         selected.limits.emit,
@@ -276,7 +327,7 @@ impl<'a> TraceReplayData<'a> {
                         selected, clock_item, &emission_selections, clocks, ctx,
                     )?;
                 }
-                let supplied = fsl_package::provide_package(
+                let supplied = provide_replay_package(
                     package,
                     &emission_selections,
                     selected.limits.emit,

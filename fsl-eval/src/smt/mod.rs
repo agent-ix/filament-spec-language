@@ -18,6 +18,7 @@
 //!   (FR-315 "Refinement queries"), whose assertions `normal` rewrites into
 //!   their normal form.
 
+mod exact_tuple;
 mod expression;
 mod hyper;
 mod kind;
@@ -32,6 +33,7 @@ pub(crate) mod relation;
 mod relation_query;
 pub mod script;
 
+pub use exact_tuple::{encode_exact_relation_tuple, ExactRelationTupleQueries};
 pub use hyper::{encode_hyper_script, HyperScriptRequest};
 pub use kind::SmtQueryKind;
 pub use limits::SmtEncodingLimits;

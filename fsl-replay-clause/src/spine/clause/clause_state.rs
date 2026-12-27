@@ -29,7 +29,7 @@ mod snapshot;
 pub use progress::ClauseProgress;
 pub use refusal::ClauseRefusal;
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -425,6 +425,8 @@ pub struct ClauseState<'a> {
     trace: RefCell<Option<TraceInput>>,
     /// FR-820: the trace FR-504's open-scope runs read, listed the same way.
     open_trace: RefCell<Option<TraceInput>>,
+    /// The clause's emitted binding used by each open-scope reading.
+    open_binding: OnceCell<TraceBinding>,
 }
 
 /// FR-820 "No partial state": what [`ClauseState::restore`] puts back, the
@@ -866,6 +868,7 @@ impl<'a> ClauseState<'a> {
             open_timed: RefCell::new(fsl_eval::temporal::TimedCarry::default()),
             trace: RefCell::new(None),
             open_trace: RefCell::new(None),
+            open_binding: OnceCell::new(),
         })
     }
 
@@ -1992,8 +1995,9 @@ impl<'a> ClauseState<'a> {
             && fsl_eval::temporal::observed_root_atom(self.node.clause()).is_some()
     }
 
-    /// Whether `assertion` covers every position seen, so a run reads them; a
-    /// progress-carrying kind is evaluated only then.
+    /// Whether `assertion` covers every position seen. Explicit complete
+    /// closure may cover newer event positions than the retained watermark.
+    #[implements("FR-643-AC-16")]
     fn evaluable(&self, assertion: Option<ProgressAssertion>) -> bool {
         if self.seen.is_empty() {
             return false;
@@ -2002,7 +2006,15 @@ impl<'a> ClauseState<'a> {
             return true;
         }
         let newest = self.newest_stamp.unwrap_or(0);
-        assertion.is_some_and(|assertion| assertion.watermark >= newest)
+        assertion.is_some_and(|assertion| {
+            assertion.watermark >= newest
+                || (self.open.kind == ClauseTraceKind::Progressed
+                    && self.node.clause().profile() == TemporalProfile::EventPositionFalseExtension
+                    && assertion.scope == ProgressClosure::Closed
+                    && assertion.execution == ProgressClosure::Closed
+                    && matches!(assertion.completeness,
+                        ProgressCompleteness::Complete { through } if through >= newest))
+        })
     }
 
     /// FR-330's run over the first `seen` positions, as `trace` names them.
@@ -3298,13 +3310,28 @@ impl<'a> ClauseState<'a> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<ClauseRunReport>, ClauseRefusal> {
         let clause = self.node.clause();
-        let binding = match self.open.authentication.as_deref() {
-            Some(authentication) => {
-                clause_trace_binding(self.package, clause.name(), authentication.temporal(), ctx)
-                    .map_err(|stop| refusal::stopped(ctx, stop))?
-                    .ok_or_else(|| refusal::fault("closed-trace-clause-has-a-clock-row"))?
+        let binding = match (self.open.authentication.as_deref(), self.open_binding.get()) {
+            (_, Some(binding)) => {
+                ctx.bounds()
+                    .poll()
+                    .map_err(|stop| refusal::stopped(ctx, stop))?;
+                binding.clone()
             }
-            None => TraceBinding {
+            (Some(authentication), None) => {
+                let binding = clause_trace_binding(
+                    self.package,
+                    clause.name(),
+                    authentication.temporal(),
+                    ctx,
+                )
+                .map_err(|stop| refusal::stopped(ctx, stop))?
+                .ok_or_else(|| refusal::fault("closed-trace-clause-has-a-clock-row"))?;
+                if self.monitor_progress.is_some() {
+                    let _ = self.open_binding.set(binding.clone());
+                }
+                binding
+            }
+            (None, None) => TraceBinding {
                 profile: clause.profile().identity().into(),
                 clock_name: clause.clock().into(),
                 parameters: fsl_package::ClockConfiguration::EventPosition {
@@ -3552,6 +3579,7 @@ impl<'a> ClauseState<'a> {
         fsl_replay_engine::observed_counterexample::MonitorPrefix {
             first,
             undefined_document,
+            ..Default::default()
         }
     }
 

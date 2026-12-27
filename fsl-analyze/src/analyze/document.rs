@@ -5986,7 +5986,7 @@ fn settle_run_for_operation<'a>(
         operation,
         checkpoint,
         &ledger,
-        |_, _, _, _, _, _, _, execute| execute(),
+        |_, _, _, _, _, _, _, execute| execute(None),
     )
     .and_then(std::convert::identity);
     match settled {
@@ -6046,7 +6046,7 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
     )
 }
 
-/// Retain the original checked source selection and emission for the command's
+/// Retain the original checked source selection and strict read for the command's
 /// contextual outcome read. Both Analyze and Prove use the same admission.
 #[doc(hidden)]
 #[implements("FR-621-AC-48")]
@@ -6072,11 +6072,11 @@ pub fn with_admitted_source_and_checkpoint<'a, R>(
         operation,
         checkpoint,
         ledger,
-        |selected, requests, claim_names, routes, required, emission, reference_budget, execute| {
+        |selected, requests, claim_names, routes, required, source_read, reference_budget, execute| {
             visit(AdmittedAnalyze::new(
                 AnalyzeSelection {
                     registry,
-                    emission,
+                    source_read,
                     selected,
                     requests,
                     claim_names,
@@ -6118,9 +6118,9 @@ fn with_settlement<'a, R>(
         Vec<String>,
         BTreeMap<RequestIndex, super::ItemRoute>,
         BTreeMap<RequestIndex, bool>,
-        Option<&fsl_package::Emission>,
+        Option<&fsl_package::AdmittedPackageRead<'_>>,
         fsl_eval::simulation::model::ReferenceBudget,
-        Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + '_>,
+        admitted::ExecuteAnalyze<'_, AnalyzeDocumentError>,
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
     let cancel = owner.bounds().cancel().clone();
@@ -6347,10 +6347,10 @@ fn with_settlement<'a, R>(
             source_read: Some(source_read),
             checkpoint,
         },
-        |emission, source_input, analyze| {
+        |source_read, source_input, analyze| {
             let mut execute_exec = &mut *exec;
             let execution_cancel = cancel.clone();
-            let execute = Box::new(move || {
+            let execute: admitted::ExecuteAnalyze<'_, AnalyzeDocumentError> = Box::new(move |mut walk| {
                 let mut outcome = analyze()
                     .map_err(|failure| analysis_failure(&*execute_exec, failure))?
                     .into_value();
@@ -6693,6 +6693,7 @@ fn with_settlement<'a, R>(
                         item,
                         &execution_cancel,
                         &mut output_admission,
+                        &mut walk,
                     ) {
                         Ok(written) => simulated.push(written),
                         Err(super::simulation_item::SimulationFault::NativeConstruction(
@@ -6778,7 +6779,7 @@ fn with_settlement<'a, R>(
                 facts.claim_names,
                 admitted_routes,
                 facts.required,
-                emission,
+                source_read,
                 reference_budget,
                 execute,
             )

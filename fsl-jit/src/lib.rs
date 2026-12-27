@@ -17,18 +17,61 @@
 //! Generated code reaches the kernel only through the shims of `exec`.
 //! The crate denies unsafe code outside the isolated executable-memory module.
 
+mod emit_plan;
 #[allow(unsafe_code)]
 mod exec;
-mod emit_plan;
 mod invariant;
 mod kernel;
+mod operand_pool;
+mod population_column;
 mod prepared;
 mod shim;
 
+use ix_trace_rs::implements;
+
 pub use fsl_plan::coverage;
-pub use prepared::{CallableEntry, Jit, PreparedJit};
+pub use population_column::verify_scalar_population_sum;
 #[cfg(feature = "test-support")]
 pub use prepared::CallCheckpoint;
+pub use prepared::{CallableEntry, Jit, PreparedJit};
 
+/// Native execution and an independent proof of the selected integer sum.
+pub struct PopulationColumnAssessment {
+    /// Original clause result, including any stop and its evidence.
+    pub native: Result<fsl_eval::value::ClauseEvaluation, filament_eval::CallFailure>,
+    /// Projected total, when the parallel proof was available.
+    pub projected: Option<i64>,
+    /// Whether the projection and the same native occurrence agreed.
+    /// Set only when the entire clause completed and the probe is still live.
+    pub verified: Option<bool>,
+}
+
+/// Observe the selected checked clause sum with a private CPU column proof.
+/// The native evaluator executes every field read and fold operation.
+///
+/// The probe cancellation handle is read without polling or changing it.
+#[implements("FR-1077-AC-1", "FR-1077-AC-2")]
+pub fn evaluate_clause_with_population_columns(
+    package: &fsl_package::CheckedPackage,
+    clause: &fsl_foundation::QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
+    site: fsl_eval::value::NamedSumSite<'_>,
+    probe_cancel: &filament_exact::Cancel,
+) -> PopulationColumnAssessment {
+    let probe = population_column::CpuSumObserver::new(probe_cancel);
+    let native = fsl_eval::value::evaluate_clause_observing_named_sum(
+        package,
+        clause,
+        observations,
+        ctx,
+        site,
+        &probe,
+    );
+    probe.finish(native)
+}
+
+#[cfg(all(feature = "test-support", target_arch = "x86_64"))]
+pub use emit_plan::take_call_audit_counts_for_test;
 #[cfg(feature = "test-support")]
 pub use kernel::take_integer_arithmetic_calls_for_test;

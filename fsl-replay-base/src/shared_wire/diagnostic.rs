@@ -560,7 +560,7 @@ impl DiagnosticStreamReservation {
     }
 
     /// Move an original completed or stopped stream into the admitted envelope.
-    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79")]
+    #[implements("FR-226-AC-13")]
     pub fn finish(self, stream: NativeStream) -> RecordedDiagnosticStream {
         RecordedDiagnosticStream {
             storage: Storage::Shared(Arc::new(stream)),
@@ -653,7 +653,7 @@ impl RecordedDiagnosticStream {
     }
 
     /// The cumulative request-owner usage at this stream's settlement.
-    #[implements("FSpec-FR-331-AC-79")]
+    #[implements("FSpec-FR-331-AC-81")]
     pub fn usage(&self) -> DiagnosticUsage {
         match self.native() {
             DiagnosticWarningStream::Complete { usage, .. }
@@ -713,7 +713,7 @@ impl RecordedDiagnosticStream {
 }
 
 impl Serialize for RecordedDiagnosticStream {
-    #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    #[implements("FSpec-FR-331-AC-81", "FSpec-FR-331-AC-82")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.validate_catalog().map_err(serde::ser::Error::custom)?;
         self.native()
@@ -722,7 +722,7 @@ impl Serialize for RecordedDiagnosticStream {
 }
 
 impl<'de> Deserialize<'de> for RecordedDiagnosticStream {
-    #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-80")]
+    #[implements("FSpec-FR-331-AC-81", "FSpec-FR-331-AC-80")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         let stream: DiagnosticWarningStream<TransitionIdentity<'static>, RecordedDiagnosticCause> =
             DiagnosticWarningStream::deserialize(decoder)?;

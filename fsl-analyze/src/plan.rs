@@ -1451,6 +1451,7 @@ fn simulate(
         &item,
         cancel,
         output_owner,
+        &mut None,
     ) {
         Ok(done) => done,
         // The subject did not admit: that step is declined, and its

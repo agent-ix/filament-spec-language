@@ -1183,16 +1183,10 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
     }
 }
 
-/// FR-940-AC-22 (QSL-2698): a failed emission of an admitted package at the
-/// replay settles the replaying item `failed`, the internal fault
-/// `analyze`/`package-emission`, never a replay refusal. The run's
-/// `emit.output_bytes` is the test-only emitter: the checker admitted the
-/// package, and the replay's own emission is held below its length. The
-/// record shows an internal fault as `runtime_invariant`; the cause name
-/// `package-emission` stays on the `ReplayRefusal::Fault` and is not on the record.
-#[trace("TC-2958", "FR-940-AC-22")]
+/// The replay package's E4 output denial preserves the caller's limit details.
+#[trace("TC-3154", "FR-621-AC-17", "FR-621-AC-30")]
 #[test]
-fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
+fn a_replay_emission_output_bound_settles_resource_exhausted() {
     let world = world();
     let node = &world.package.checked().temporal_clauses()[0];
     let key = occurrence(node);
@@ -1227,16 +1221,23 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
     };
     let terminal = records[0].terminal().expect("a terminal record");
     assert!(
-        matches!(terminal.value(), TerminalValue::Failed),
+        matches!(
+            terminal.value(),
+            TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
+        ),
         "{terminal:?}"
     );
     assert_eq!(
         terminal
             .diagnostic()
             .map(|code| (code.code(), code.cause())),
-        Some(("runtime_invariant", "established-invariant-broken")),
+        Some(("stage_limit_exceeded", "input-bytes-exceeded")),
         "{terminal:?}"
     );
+    let detail = terminal.disposition_detail().expect("typed E4 denial");
+    assert_eq!(detail["setting"], "emit.output_bytes");
+    assert_eq!(detail["bound"], "1");
+    assert_eq!(detail["actual"], "2");
 }
 
 /// A missing emission changes only an item whose ids need its graph.

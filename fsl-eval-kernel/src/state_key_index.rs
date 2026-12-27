@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A compact lookup index for canonical model keys retained by a graph.
+//! The collision-test lookup index for canonical state keys.
 //!
 //! The graph owns each full key once because reports and certificates expose
 //! those bytes. The seen index stores only a 64-bit hash and node handles;
@@ -20,15 +20,7 @@ enum Bucket {
 }
 
 impl StateKeyIndex {
-    pub(super) fn new() -> Self {
-        Self {
-            buckets: HashMap::new(),
-            hash: hash_key,
-        }
-    }
-
-    #[cfg(test)]
-    fn with_hash(hash: fn(&[u8]) -> u64) -> Self {
+    pub(super) fn with_hash(hash: fn(&[u8]) -> u64) -> Self {
         Self {
             buckets: HashMap::new(),
             hash,
@@ -78,12 +70,6 @@ impl StateKeyIndex {
             }
         }
     }
-}
-
-fn hash_key(key: &[u8]) -> u64 {
-    key.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
 }
 
 #[cfg(test)]

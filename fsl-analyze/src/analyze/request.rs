@@ -780,7 +780,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     components: &BTreeMap<RequestIndex, Arc<fsl_package::CheckedPackage>>,
     execution: AnalyzeExecution<'_>,
     visit: impl FnOnce(
-        Option<&fsl_package_base::Emission>,
+        Option<&fsl_package::AdmittedPackageRead<'_>>,
         fsl_eval::simulation::model::ModelCheckInput<'a>,
         Box<
             dyn FnOnce() -> Result<
@@ -1112,11 +1112,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             output_admission: std::cell::RefCell::new(output_admission),
         }))
     });
-    Ok(visit(
-        read.as_ref().map(|read| read.emission()),
-        source_input,
-        execute,
-    ))
+    Ok(visit(read.as_ref(), source_input, execute))
 }
 
 #[implements("FR-620-AC-21", "FR-620-AC-19", "FR-620-AC-22")]

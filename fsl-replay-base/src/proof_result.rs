@@ -2273,7 +2273,6 @@ impl<A, D> TerminalStorage<A, D> {
     }
 
     /// Borrow this holder's original diagnostic field without projecting it.
-    #[implements("FSpec-FR-331-AC-79")]
     #[implements("FR-226-AC-6")]
     pub fn load_buffering_diagnostics(&self) -> Option<&D> {
         self.load_buffering_diagnostics.as_ref()
@@ -3449,7 +3448,7 @@ impl<A> TerminalStorage<A> {
     #[cfg(any(test, feature = "test-support"))]
     test_support_public!(pub(crate),
     /// Move the admitted stream into this native settlement without cloning pairs.
-    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-82")]
     fn with_load_buffering_diagnostics(
         mut self,
         stream: RecordedDiagnosticStream,
@@ -3871,7 +3870,7 @@ test_support_public!(pub(crate),
 /// replay, cross-check, warning and nested cause bytes. No caller-declared number can
 /// understate an oversized item list past the bound (B3).
 #[implements("FR-069-AC-4", "FR-226-AC-6")]
-#[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-80")]
+#[implements("FSpec-FR-331-AC-80")]
 fn measured_encoded_bytes<A>(
     source: &BackendProviderSource<A>,
     limits: ReplayLimits,

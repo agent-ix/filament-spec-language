@@ -9,6 +9,8 @@ mod calls;
 mod coverage;
 mod lower;
 mod operation;
+mod projected_sum;
+mod sum;
 
 pub use blocks::{
     Block, BlockId, Edge, Function, FunctionId, Instr, Machine, OpId, Rep, SlotId, Terminator,
@@ -18,6 +20,7 @@ pub use calls::{CallGraph, CallKind};
 pub use coverage::coverage;
 pub use lower::{lower, lower_with_signed_order_literals, Lowered, Root};
 pub use operation::{KernelOp, NativeArithmetic, Operation, Repr};
+pub use projected_sum::lower_named_integer_sum;
 
 /// A closed set of lowered functions with one operation table for all of them.
 pub struct Plan<'g> {
