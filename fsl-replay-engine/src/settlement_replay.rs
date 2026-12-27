@@ -104,7 +104,7 @@ pub fn with_failing_replay_emitter<T>(run: impl FnOnce() -> T) -> T {
     result
 }
 
-#[implements("FR-1051-AC-4", "FR-940-AC-22")]
+#[implements("FR-940-AC-22")]
 fn provide_replay_package(
     package: &fsl_package::CheckedPackage,
     selections: &[fsl_package_base::TemporalClockSelection],
