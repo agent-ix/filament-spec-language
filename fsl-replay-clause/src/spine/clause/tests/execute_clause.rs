@@ -188,6 +188,34 @@ fn the_interpreter_evaluates_a_prepared_clause() {
         );
         let expected = reference(&compiled, "ParentOrder", &input);
         assert_eq!(format!("{evaluated:?}"), format!("{expected:?}"));
+
+        let fixture = FixtureContext::new();
+        let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+        let report = prepared
+            .evaluate_clause(
+                &name("ParentOrder"),
+                &input,
+                &CallLimits {
+                    session: filament_eval::SessionLimits::default(),
+                },
+                &mut context,
+                &Cancel::new(),
+            )
+            .expect("the prepared interpreter retains the clause report");
+        let fixture = FixtureContext::new();
+        let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+        let direct = compiled
+            .package
+            .evaluate_clause(&name("ParentOrder"), &input, &mut context)
+            .expect("the checked interpreter evaluates the clause");
+        assert_eq!(report.completed_boolean(), direct.completed_boolean());
+        assert_eq!(report.receiver_path(), direct.receiver_path());
+        assert!(!direct.reads().is_empty());
+        assert_eq!(report.reads().len(), direct.reads().len());
+        for (prepared_read, direct_read) in report.reads().iter().zip(direct.reads()) {
+            assert_eq!(prepared_read.location, direct_read.location);
+            assert_eq!(prepared_read.path, direct_read.path);
+        }
     }
     let other = admitted(&compiled, "NoCycle", 1, 2);
     let expected = reference(&compiled, "ParentOrder", &other);

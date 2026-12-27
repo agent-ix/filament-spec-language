@@ -118,7 +118,7 @@ use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
-use crate::value::CheckedPackageEvaluation;
+use crate::value::{CheckedPackageEvaluation, ClauseEvaluation};
 use fsl_foundation::QualifiedName;
 
 pub mod coverage;
@@ -699,22 +699,8 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        if let Some(cause) = cancel.cause() {
-            return Err(CallFailure::Cancelled(cause));
-        }
-        let evaluated = crate::value::evaluate_source_clause_with_observation(
-            self.package,
-            clause,
-            input,
-            None,
-            limits.session,
-            ctx,
-            None,
-        );
-        if let Some(cause) = cancel.tripped() {
-            return Err(CallFailure::Cancelled(cause));
-        }
-        evaluated.map(|clause| clause.evaluation)
+        self.evaluate_clause(clause, input, limits, ctx, cancel)
+            .map(|clause| clause.evaluation)
     }
 
     #[implements("FR-279-AC-6", "FR-403-AC-13")]
@@ -739,6 +725,37 @@ impl PreparedEntries for InterpreterPrepared<'_> {
                 limits.session,
                 ctx,
             );
+        if let Some(cause) = cancel.tripped() {
+            return Err(CallFailure::Cancelled(cause));
+        }
+        evaluation
+    }
+}
+
+impl InterpreterPrepared<'_> {
+    /// Evaluate the named checked clause and retain its complete native report.
+    ///
+    /// # Errors
+    /// Returns the clause evaluation's original failure or cancellation.
+    #[implements("FR-294-AC-1")]
+    pub fn evaluate_clause(
+        &self,
+        clause: &QualifiedName,
+        input: &AdmittedObservations,
+        limits: &CallLimits,
+        ctx: &mut EvalContext<'_>,
+        cancel: &Cancel,
+    ) -> Result<ClauseEvaluation, CallFailure> {
+        if let Some(cause) = cancel.cause() {
+            return Err(CallFailure::Cancelled(cause));
+        }
+        let evaluation = crate::value::evaluate_clause_with_session_limits(
+            self.package,
+            clause,
+            input,
+            limits.session,
+            ctx,
+        );
         if let Some(cause) = cancel.tripped() {
             return Err(CallFailure::Cancelled(cause));
         }
