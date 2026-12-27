@@ -12,10 +12,12 @@ relationships:
 
 Verify that the typed proof-result envelope's reader maps each of the seven
 ADR-013 O-16 outcome categories the proof column produces from its FR-331
-terminal record, with no collapsing; that a vacuous `Proved` (a Kani run
-with zero SUCCESS checks) and a value-validity `Inconclusive` whose premises
-admit no assignment both map to `inconclusive`/`kani_vacuous_proof` without
-being encoded as the same terminal value; and that a `tested` backend result maps to category
+terminal record, with no collapsing; that a positive-check Kani `Proved`
+with `bounded-proof` basis and `Uncertified` certification maps to success;
+that zero-check, cover-unsatisfied and vacuous Kani outcomes map to
+`Inconclusive(KaniVacuousProof)` without proof basis or certification; that a
+value-validity `Inconclusive` whose premises admit no assignment carries the
+same cause; and that a `tested` backend result maps to category
 `success` (the same category as `proved`) while remaining a distinct,
 recorded value that is never promoted to `proved`. `undefined` is not
 exercised here: ADR-013's O-16 category table marks it "not produced" for
@@ -27,16 +29,16 @@ the current `measured` wire value, with its `accepted`, `rejected` and
 `success`, `violation` and `inconclusive` without treating it as proof
 evidence. A wrong implementation this test would catch:
 mapping `declined` and `unsupported` to the same category (collapsing
-refusal into unsupported), reading a vacuous `Proved` run as ordinary
-success because the reader only inspects the outer `Proved` tag and never
-the SUCCESS-check count, or mapping `tested` into the `proved` value instead
+  refusal into unsupported), mapping a `kani_vacuous_proof` terminal record
+  to success, or mapping `tested` into the `proved` value instead
 of keeping it distinct within the `success` category. Scope: FR-069-AC-1.
 
 ## Test Procedure
 
 1. Construct minimal FR-331 terminal records for each of the nine wire
    values FR-331's `results` vocabulary admits: `proved` (with at least one
-   SUCCESS check), `proved` with zero SUCCESS checks (vacuous), `tested`,
+   SUCCESS check), `inconclusive` with cause `kani_vacuous_proof` (representing
+   zero-check, cover-unsatisfied or vacuous Kani), `tested`,
    `refuted`, `declined` (with a typed refusal cause and an FSL catalog code),
    `declined` (with a typed refusal cause and a STD-001 registry code, one
    unregistered), `unsupported` (with a
@@ -57,10 +59,10 @@ of keeping it distinct within the `success` category. Scope: FR-069-AC-1.
 3. Compare the resulting category against the ADR-013 O-16 category table
    row for that FR-331 value, and separately record the resulting value
    (`proved`, `tested`, `refuted`, and so on) alongside its category.
-4. Compare the zero-check `proved` record from step 1 against the ordinary
-   `proved` record's category from step 3, to confirm the reader's category assignment
-   changes with the SUCCESS-check count and not merely with the outer
-   `proved`/`refuted`/... disposition tag.
+4. Compare the Kani `inconclusive` record with cause `kani_vacuous_proof`
+   against the positive-check Kani `proved` record from step 1, confirming
+   the inconclusive record has no proof basis or certification and the
+   positive proof remains `bounded-proof`/`uncertified`.
 
 ## Expected Results
 
@@ -70,21 +72,21 @@ of keeping it distinct within the `success` category. Scope: FR-069-AC-1.
 - `measured` with `accepted`, `rejected` or `undecided` maps to `success`,
   `violation` or `inconclusive` respectively, and is never promoted to proof
   evidence.
-- `proved` and `tested` both map to category `success`, but the recorded
-  value distinguishes them: `tested` is never rewritten to `proved`.
-- The vacuous `proved` record (zero SUCCESS checks) maps to `inconclusive`
-  with cause `kani_vacuous_proof`, never to `success`, while the ordinary
-  `proved` record (at least one SUCCESS check) maps to `success` — step 4
-  shows these two same-tagged records take different categories.
+- The positive-check Kani `proved` record maps to category `success`, with
+  `bounded-proof` basis and `uncertified` certification; it remains distinct
+  from `tested`, which is never rewritten to `proved`.
+- Zero-check, cover-unsatisfied and vacuous Kani results map to
+  `Inconclusive(KaniVacuousProof)` with no proof basis or certification, and
+  category `inconclusive`. The value-validity no-assignment record carries
+  the same cause and category.
 - A timeout and a cancellation both map to `incomplete` but keep their
   distinct causes, never collapsing into one undifferentiated `incomplete`
   value.
 - An `Inconclusive` record maps to `inconclusive` and its envelope carries
-  that record's own cause, `replay_parity` with its `DisagreementCause` or
-  `replay_refused` with its code, or `kani_vacuous_proof` for ValueValidity
-  vacuity. A vacuous Kani `proved` keeps
-  `Proved { basis: Checks { success_checks: 0 }, certification: Certified }`,
-  distinct from ValueValidity's `Inconclusive` record.
+  that record's own cause: `replay_parity` with its `DisagreementCause`,
+  `replay_refused` with its code, or `kani_vacuous_proof` for Kani or
+  ValueValidity vacuity. Neither Kani vacuity nor ValueValidity vacuity has
+  a proof basis or certification.
 - A `declined` record with an FSL catalog code and one with a STD-001 registry
   code (including an unregistered one) both map to `refusal`, keep their own
   code, and compare unequal: no code is remapped across registries.

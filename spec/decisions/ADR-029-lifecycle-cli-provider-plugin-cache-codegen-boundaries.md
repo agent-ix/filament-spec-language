@@ -433,8 +433,11 @@ SMT engines are IR's backend and run through the driver's `prove` (RU-3).
 - **One certification per proof.** Every `proved` carries exactly one
   certification (ADR-018 PC-1). A native-engine proof is `certified` once
   its core checker accepts, or `uncertified` when no core checker exists
-  (RU-6). A plugin proof is `trusted` (RU-4). A Kani `proved` is
-  `certified`: the Kani prove path is part of the qualified core (CB-2).
+  (RU-6). A plugin proof is `trusted` (RU-4). A positive-check Kani `proved`
+  is `uncertified` with wire basis `bounded-proof`: although its prove path is
+  part of the qualified core (CB-2), no independent checker verifies its
+  proof. Zero-check, cover-unsatisfied and vacuous Kani outcomes settle as
+  `Inconclusive(KaniVacuousProof)` with no proof basis or certification.
 - **Inside `prove`.** FSL publishes a provider manifest for each engine. When
   negotiation routes an item to one, the driver calls `analyze` in process as
   that provider, so the two paths produce the same record.
