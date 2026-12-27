@@ -4,6 +4,9 @@
 use std::cell::Cell;
 use std::num::{NonZeroU64, NonZeroUsize};
 
+#[path = "walk/guided_timing.rs"]
+mod guided_timing;
+
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::selection::DefinitionRef;
