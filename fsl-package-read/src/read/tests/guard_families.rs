@@ -446,11 +446,41 @@ fn foreign_ambiguous_bare_state_clause_name_is_not_omitted() {
         filament_semantic_value::declaration::TypeEnvironment::default(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     );
-    let result = crate::BarePackage::new(&admitted).state_clause_declarations_in_model(
-        &state,
-        &graph,
-        &mut preparation,
-    );
+    let identities = crate::ReadIdentityRows::read(
+        &serde_json::to_vec(&json!({
+            "format": crate::IDENTITIES_FORMAT,
+            "model_aliases": [],
+            "declarations": [],
+            "fields": [],
+            "source_records": [],
+            "source_tuples": [],
+            "source_unions": [],
+            "source_enums": [],
+            "source_objects": [],
+            "source_operations": [],
+            "model_enum_declarations": [],
+            "model_enum_members": [],
+            "model_enum_shapes": [],
+            "model_tuples": [],
+            "model_unions": []
+        }))
+        .expect("the fixture identity supply serializes"),
+        &admitted,
+        &bounds,
+        &storage,
+    )
+    .expect("the fixture admits an empty selected identity set");
+    let bare = crate::BarePackage::new(&admitted)
+        .with_supply(
+            crate::BareSupply {
+                identities: &identities,
+                equality: None,
+            },
+            &bounds,
+            &storage,
+        )
+        .expect("the fixture's identity supply joins");
+    let result = bare.state_clause_declarations_in_model(&state, &graph, &mut preparation);
     assert!(
         matches!(
             result,
@@ -474,11 +504,7 @@ fn foreign_ambiguous_bare_state_clause_name_is_not_omitted() {
         },
     );
     assert!(matches!(
-        crate::BarePackage::new(&admitted).state_clause_declarations_in_model(
-            &state,
-            &graph,
-            &mut cancelled_preparation,
-        ),
+        bare.state_clause_declarations_in_model(&state, &graph, &mut cancelled_preparation,),
         Err(crate::bare_term::ImportedClauseFailure::Preparation(
             crate::input_preparation::InputPreparationFailure::Stop(
                 filament_exact::Stop::Cancelled {
