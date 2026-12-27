@@ -145,17 +145,30 @@ fn smoke_kernel(device: &GpuDevice, cancel: &Cancel) -> PreparedU32Kernel {
 #[test]
 #[trace("FR-1084-AC-1", "FR-1084-AC-2", "FR-1084-AC-3")]
 fn gpu_smoke_matches_cpu_with_padded_lanes_and_smaller_ceiling() {
-    let Some(device) = device() else {
-        return;
-    };
     let cancel = Cancel::new();
-    let mut kernel = smoke_kernel(&device, &cancel);
+    let selected = GpuDevice::probe().and_then(|device| smoke_on_device(&device, &cancel));
+    if let Err(GpuError::Unavailable(reason)) = &selected {
+        assert!(
+            std::env::var_os("FSL_GPU_REQUIRE_CUDA").is_none(),
+            "expected qualified CUDA hardware: {reason}"
+        );
+        eprintln!("selected CPU after CUDA probe: {reason}");
+    }
+    let actual = with_cpu_fallback(selected, || Ok(cpu_transform(259))).unwrap();
+    assert_eq!(actual, cpu_transform(259));
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn cpu_transform(items: u32) -> Vec<u32> {
+    (0..items).map(|word| word.wrapping_add(10)).collect()
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn smoke_on_device(device: &GpuDevice, cancel: &Cancel) -> Result<Vec<u32>, GpuError> {
+    let mut kernel = smoke_kernel(device, cancel);
+    let mut other_kernel = smoke_kernel(device, cancel);
     let dispatch = |kernel: &mut PreparedU32Kernel, items, cancel: &Cancel| {
         let input = (0..items).collect::<Vec<u32>>();
-        let expected = input
-            .iter()
-            .map(|word| word.wrapping_add(10))
-            .collect::<Vec<_>>();
         let launch = U32Launch {
             items,
             output_words: input.len(),
@@ -163,15 +176,17 @@ fn gpu_smoke_matches_cpu_with_padded_lanes_and_smaller_ceiling() {
         };
         let ceiling = 2 * size_of_val(input.as_slice());
         let actual = kernel.dispatch(&input, launch, ceiling, cancel)?;
-        assert_eq!(actual, expected);
+        assert_eq!(actual, cpu_transform(items));
         assert_eq!(kernel.inner.retained_bytes(), ceiling);
-        Ok::<(), GpuError>(())
+        Ok::<Vec<u32>, GpuError>(actual)
     };
-    dispatch(&mut kernel, 259, &cancel).unwrap();
-    dispatch(&mut kernel, 31, &cancel).unwrap();
-    cancel.cancel(CancelCause::Requested);
+    let padded = dispatch(&mut kernel, 259, cancel)?;
+    dispatch(&mut other_kernel, 31, cancel)?;
+    assert_eq!(kernel.inner.retained_bytes(), 31 * 2 * size_of::<u32>());
+    let pre_cancelled = Cancel::new();
+    pre_cancelled.cancel(CancelCause::Requested);
     assert!(matches!(
-        dispatch(&mut kernel, 259, &cancel),
+        dispatch(&mut kernel, 259, &pre_cancelled),
         Err(GpuError::Cancelled(CancelCause::Requested))
     ));
     assert_eq!(kernel.inner.retained_bytes(), 31 * 2 * size_of::<u32>());
@@ -179,12 +194,58 @@ fn gpu_smoke_matches_cpu_with_padded_lanes_and_smaller_ceiling() {
         "qualified CUDA capability {:?}, GPU and CPU matched on 259 and 31 words",
         device.capability()
     );
+    Ok(padded)
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+#[trace("FR-1084-AC-3")]
+fn sdk_stub_and_missing_device_are_pre_admission_outcomes() {
+    assert!(matches!(
+        cuda::initialization(34),
+        Err(GpuError::Unavailable(DeviceUnavailable::DriverStub))
+    ));
+    assert!(matches!(
+        cuda::initialization(100),
+        Err(GpuError::Unavailable(DeviceUnavailable::NoDevice))
+    ));
+    assert!(matches!(
+        cuda::initialization(1),
+        Err(GpuError::Driver {
+            operation: DriverOperation::Initialize,
+            status: 1
+        })
+    ));
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 #[trace("FR-1084-AC-3")]
 fn gpu_kernel_fault_discards_output_and_retires_the_context() {
+    // A CUDA launch fault can invalidate device work in its process.
+    // Exercise the fault in a separate process from the successful batch.
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "tests::gpu_kernel_fault_child",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "CUDA fault child failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+#[ignore = "run in a child process so a CUDA launch fault cannot affect other tests"]
+#[trace("FR-1084-AC-3")]
+fn gpu_kernel_fault_child() {
     let Some(device) = device() else {
         return;
     };

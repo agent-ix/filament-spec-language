@@ -48,6 +48,9 @@ pub enum DeviceUnavailable {
     /// The installed driver does not expose a required API symbol.
     #[error("the CUDA driver does not expose {0}")]
     DriverSymbol(&'static str),
+    /// The loaded library is the CUDA SDK stub instead of a real driver.
+    #[error("the CUDA driver library is a stub")]
+    DriverStub,
     /// The CUDA driver reports no visible devices.
     #[error("no CUDA device is visible")]
     NoDevice,
@@ -147,6 +150,9 @@ pub enum GpuError {
     /// This context is unusable after a driver fault.
     #[error("the CUDA context was retired after a driver fault")]
     RetiredDevice,
+    /// A dispatch tried to re-enter its context's active workspace.
+    #[error("the CUDA dispatch workspace already has an active caller")]
+    BusyDevice,
 }
 
 /// Use the exact CPU result when device availability or admission prevented work.
@@ -229,7 +235,7 @@ impl GpuDevice {
     }
 }
 
-/// A prepared function with reusable device storage confined to its context.
+/// A prepared function that uses its context's shared device workspace.
 pub struct PreparedU32Kernel {
     inner: platform::Kernel,
 }
@@ -237,8 +243,9 @@ pub struct PreparedU32Kernel {
 impl PreparedU32Kernel {
     /// Run a bounded chunk and publish its output only after synchronization.
     ///
-    /// The ceiling bounds the combined input/output storage. Any retained
-    /// allocation exceeding a new admitted ceiling is released before reuse.
+    /// The ceiling bounds the combined input/output storage across all kernels
+    /// prepared on this context. Any retained allocation exceeding a new
+    /// admitted ceiling is released before reuse.
     #[implements("FR-1084-AC-2", "FR-1084-AC-3")]
     pub fn dispatch(
         &mut self,

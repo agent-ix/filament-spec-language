@@ -2,7 +2,7 @@
 
 mod api;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::CStr;
 use std::ptr::null_mut;
 use std::rc::Rc;
@@ -10,8 +10,8 @@ use std::rc::Rc;
 use filament_exact::Cancel;
 
 use self::api::{
-    check, Api, DeviceId, DevicePtr, Handle, CAPABILITY_MAJOR, CAPABILITY_MINOR, MAX_GRID_X,
-    NO_DEVICE,
+    check, Api, DeviceId, DevicePtr, Handle, Status, CAPABILITY_MAJOR, CAPABILITY_MINOR,
+    MAX_GRID_X, NO_DEVICE, STUB_LIBRARY,
 };
 use crate::{
     poll, ComputeCapability, DeviceUnavailable, DriverOperation, GpuError, InvalidLaunch,
@@ -31,11 +31,7 @@ impl Device {
     pub(crate) fn probe() -> Result<Self, GpuError> {
         let api = Api::load()?;
         // SAFETY: cuInit accepts reserved flags set to zero.
-        let status = unsafe { (api.init)(0) };
-        if status == NO_DEVICE {
-            return Err(DeviceUnavailable::NoDevice.into());
-        }
-        check(status, DriverOperation::Initialize)?;
+        initialization(unsafe { (api.init)(0) })?;
         let mut count = 0;
         // SAFETY: count is valid output storage and the driver is initialized.
         check(
@@ -100,10 +96,17 @@ impl Device {
             Ok(Kernel {
                 module,
                 function,
-                allocation: None,
                 max_grid_x: self.max_grid_x,
             })
         })
+    }
+}
+
+pub(super) fn initialization(status: Status) -> Result<(), GpuError> {
+    match status {
+        STUB_LIBRARY => Err(DeviceUnavailable::DriverStub.into()),
+        NO_DEVICE => Err(DeviceUnavailable::NoDevice.into()),
+        status => check(status, DriverOperation::Initialize),
     }
 }
 
@@ -121,6 +124,7 @@ fn attribute(api: &Api, device: DeviceId, attribute: i32) -> Result<i32, GpuErro
 struct Context {
     api: Api,
     handle: Cell<Option<Handle>>,
+    workspace: RefCell<Option<Allocation>>,
 }
 
 impl Context {
@@ -135,10 +139,11 @@ impl Context {
         let context = Self {
             api,
             handle: Cell::new(Some(handle)),
+            workspace: RefCell::new(None),
         };
         // cuCtxCreate_v2 makes the new context current. Keep no context on
         // the thread between backend calls.
-        Current::new(&context.api).close()?;
+        Current::new(&context).close()?;
         Ok(context)
     }
 
@@ -153,7 +158,7 @@ impl Context {
             unsafe { (self.api.push_context)(handle) },
             DriverOperation::PushContext,
         )?;
-        let current = Current::new(&self.api);
+        let current = Current::new(self);
         let result = operation();
         let restored = current.close();
         if restored.is_err() {
@@ -179,13 +184,16 @@ impl Drop for Context {
 }
 
 struct Current<'a> {
-    api: &'a Api,
+    context: &'a Context,
     active: bool,
 }
 
 impl<'a> Current<'a> {
-    fn new(api: &'a Api) -> Self {
-        Self { api, active: true }
+    fn new(context: &'a Context) -> Self {
+        Self {
+            context,
+            active: true,
+        }
     }
 
     fn close(mut self) -> Result<(), GpuError> {
@@ -197,11 +205,14 @@ impl<'a> Current<'a> {
             return Ok(());
         }
         self.active = false;
+        if self.context.handle.get().is_none() {
+            return Err(GpuError::RetiredDevice);
+        }
         let mut handle = null_mut();
         // SAFETY: the paired CUDA create/push made a context current on
         // this thread and handle is live storage for the popped context.
         check(
-            unsafe { (self.api.pop_context)(&mut handle) },
+            unsafe { (self.context.api.pop_context)(&mut handle) },
             DriverOperation::PopContext,
         )
     }
@@ -239,10 +250,45 @@ struct Allocation {
     bytes: usize,
 }
 
+impl Allocation {
+    fn reserve(
+        workspace: &mut Option<Self>,
+        api: &Api,
+        shape: LaunchShape,
+    ) -> Result<DevicePtr, GpuError> {
+        if let Some(allocation) = workspace
+            .as_ref()
+            .filter(|allocation| (shape.total_bytes..=shape.ceiling).contains(&allocation.bytes))
+        {
+            return Ok(allocation.address);
+        }
+        if let Some(allocation) = workspace.take() {
+            // SAFETY: the allocation belongs to the current context. This
+            // dispatch exclusively owns the workspace and previous work is
+            // synchronized.
+            check(
+                unsafe { (api.free)(allocation.address) },
+                DriverOperation::Free,
+            )?;
+        }
+        let mut address = 0;
+        // SAFETY: this kernel's context is current. Shape checked the byte
+        // count and address has room for a CUDA device pointer.
+        check(
+            unsafe { (api.allocate)(&mut address, shape.total_bytes) },
+            DriverOperation::Allocate,
+        )?;
+        *workspace = Some(Self {
+            address,
+            bytes: shape.total_bytes,
+        });
+        Ok(address)
+    }
+}
+
 pub(crate) struct Kernel {
     module: Module,
     function: Handle,
-    allocation: Option<Allocation>,
     max_grid_x: u32,
 }
 
@@ -253,7 +299,10 @@ impl Kernel {
 
     #[cfg(test)]
     pub(crate) fn retained_bytes(&self) -> usize {
-        self.allocation
+        self.module
+            .context
+            .workspace
+            .borrow()
             .as_ref()
             .map_or(0, |allocation| allocation.bytes)
     }
@@ -265,79 +314,52 @@ impl Kernel {
         shape: LaunchShape,
         cancel: &Cancel,
     ) -> Result<(), GpuError> {
-        let context = Rc::clone(&self.module.context);
+        let context = &self.module.context;
+        let mut workspace = context
+            .workspace
+            .try_borrow_mut()
+            .map_err(|_| GpuError::BusyDevice)?;
         let result = context.with_current(|| {
-            poll(cancel)?;
-            let address = self.reserve(&context.api, shape)?;
-            poll(cancel)?;
+            dispatch_poll(context, cancel)?;
+            let address = Allocation::reserve(&mut workspace, &context.api, shape)?;
+            dispatch_poll(context, cancel)?;
             let output_address = address
                 .checked_add(
                     u64::try_from(shape.input_bytes).map_err(|_| InvalidLaunch::SizeOverflow)?,
                 )
                 .ok_or(InvalidLaunch::SizeOverflow)?;
             upload(&context.api, address, input, shape.input_bytes)?;
-            if let Err(cancelled) = poll(cancel) {
+            if let Err(stopped) = dispatch_poll(context, cancel) {
                 // Synchronize a submitted transfer before this buffer can
-                // be reused, even when the kernel was not submitted.
-                synchronize(&context.api)?;
-                return Err(cancelled);
+                // be reused, even when the kernel was not submitted. A
+                // retired context has no workspace left to synchronize.
+                if context.handle.get().is_some() {
+                    synchronize(&context.api)?;
+                }
+                return Err(stopped);
             }
             launch(&context.api, self.function, address, output_address, shape)?;
             synchronize(&context.api)?;
-            poll(cancel)?;
+            dispatch_poll(context, cancel)?;
             download(&context.api, output_address, output, shape.output_bytes)
         });
         if matches!(result, Err(GpuError::Driver { .. })) {
             context.retire();
         }
+        if context.handle.get().is_none() {
+            workspace.take();
+        }
         result
-    }
-
-    fn reserve(&mut self, api: &Api, shape: LaunchShape) -> Result<DevicePtr, GpuError> {
-        if let Some(allocation) = &self.allocation {
-            if (shape.total_bytes..=shape.ceiling).contains(&allocation.bytes) {
-                return Ok(allocation.address);
-            }
-        }
-        self.release(api)?;
-        let mut address = 0;
-        // SAFETY: this kernel's context is current. shape checked the byte
-        // count and address has room for a CUDA device pointer.
-        check(
-            unsafe { (api.allocate)(&mut address, shape.total_bytes) },
-            DriverOperation::Allocate,
-        )?;
-        self.allocation = Some(Allocation {
-            address,
-            bytes: shape.total_bytes,
-        });
-        Ok(address)
-    }
-
-    fn release(&mut self, api: &Api) -> Result<(), GpuError> {
-        if let Some(allocation) = self.allocation.take() {
-            // SAFETY: the allocation was created in the current context, is
-            // taken from its sole owner, and no successful dispatch is still
-            // using it.
-            check(
-                unsafe { (api.free)(allocation.address) },
-                DriverOperation::Free,
-            )?;
-        }
-        Ok(())
     }
 }
 
-impl Drop for Kernel {
-    fn drop(&mut self) {
-        if self.allocation.is_some() {
-            let context = Rc::clone(&self.module.context);
-            let result = context.with_current(|| self.release(&context.api));
-            if matches!(result, Err(GpuError::Driver { .. })) {
-                context.retire();
-            }
-        }
-    }
+fn dispatch_poll(context: &Context, cancel: &Cancel) -> Result<(), GpuError> {
+    poll(cancel)?;
+    context
+        .handle
+        .get()
+        .map(|_| ())
+        .ok_or(GpuError::RetiredDevice)
 }
 
 fn upload(api: &Api, address: DevicePtr, input: &[u32], bytes: usize) -> Result<(), GpuError> {

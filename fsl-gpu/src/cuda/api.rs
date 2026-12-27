@@ -13,6 +13,7 @@ pub(super) type DevicePtr = u64;
 pub(super) type Status = i32;
 
 pub(super) const SUCCESS: Status = 0;
+pub(super) const STUB_LIBRARY: Status = 34;
 pub(super) const NO_DEVICE: Status = 100;
 
 // Device attributes from the CUDA Driver API's CUdevice_attribute.
