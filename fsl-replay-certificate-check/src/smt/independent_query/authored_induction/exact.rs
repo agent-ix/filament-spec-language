@@ -5,7 +5,9 @@ use super::exact_domain::{Domain, Grid};
 use super::read::ExactSelection;
 use super::{integer_term, AuthoredQueries, AuthoredQueryFailure as Failure, Meter, Result};
 use crate::certificate::exact_ops::Route;
-use crate::smt::independent_query::script::{Comparison, Script, Sort, Term, MAX_SCRIPT_BYTES};
+use crate::certificate::smt::independent_query::script::{
+    Comparison, Script, Sort, Term, MAX_SCRIPT_BYTES,
+};
 use filament_checked::node::{Arithmetic, CheckedLiteral, Connective, NodeKind, OrderedKind};
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::{length_amount, ArithmeticOperator, Integer, OrderingOperator, Value};
