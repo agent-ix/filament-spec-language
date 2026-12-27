@@ -6,15 +6,21 @@ use filament_eval::{
     CallFailure, EnvironmentRefusal, ExecutionBackendChoice, FamilyOutcome, UnsupportedCause,
     UntranslatableConstruct,
 };
-use filament_exact::{Integer, Outcome, Value, ValueType};
+use filament_exact::{Cancel, Integer, Outcome, Value, ValueType};
+use fsl_eval::execution::coverage::{first_outside, CoverageLocation};
 use fsl_eval::execution::PreparedEntries;
-use fsl_eval::execution::{CoverageOperation, CoverageOperator, CoverageValueType};
+use fsl_eval::execution::{CoverageOperation, CoverageOperator, CoverageValueType, Interpreter};
+use fsl_jit::Jit;
+use fsl_qualification::{
+    run_parity_with_reference, ParityFunctionCase, ParityInputs, ParityLimits, SourceFile,
+};
 use ix_trace_rs::trace;
 
 use crate::common::{
     int, interpreted, jitted, jitted_call, package_of, prepare, unsupported_names,
 };
 use crate::public_execution::compared_call;
+use std::sync::Arc;
 
 #[trace("TC-1380", "FR-560-AC-1")]
 #[test]
@@ -33,6 +39,9 @@ fn the_published_coverage_lists_the_value_floor() {
         "forall",
         "exists",
         "reaches",
+        "union",
+        "case",
+        "seq",
     ] {
         assert!(coverage.expression_forms.contains(form), "{form}");
     }
@@ -46,11 +55,11 @@ fn the_published_coverage_lists_the_value_floor() {
         CoverageValueType::Tuple,
         CoverageValueType::Collection,
         CoverageValueType::Reference,
+        CoverageValueType::Union,
     ] {
         assert!(coverage.value_types.contains(&value_type), "{value_type:?}");
     }
     assert!(!coverage.value_types.contains(&CoverageValueType::Timestamp));
-    assert!(!coverage.expression_forms.contains("case"));
     for (operator, value_type, result_type) in [
         (
             CoverageOperator::Add,
@@ -121,6 +130,215 @@ fn the_published_coverage_lists_the_value_floor() {
             result_type: CoverageValueType::Boolean,
         }));
     }
+}
+
+#[trace("TC-1381", "FR-560-AC-8", "FR-563-AC-1")]
+#[test]
+fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
+    let source =
+        "union Choice { Number(Int[0, 9]), Flag(Boolean) }\n\
+         union Mixed { Safe(Integer), Timed(Timestamp) }\n\
+         function add using v(a: Integer, b: Integer): Integer pure { a + b }\n\
+         function echoChoice using v(item: Choice): Choice pure { item }\n\
+         function makeNumber using v(item: Int[0, 9]): Choice pure { Choice::Number(item) }\n\
+         function makeFlag using v(item: Boolean): Choice pure { Choice::Flag(item) }\n\
+         function inspect using v(item: Choice): Integer pure { case item { Choice::Number(n): n; Choice::Flag(flag): if flag then 9 else 0; } }\n\
+         function makeSequence using v(): Sequence<Integer>[3, 3] pure { sequence[1, 2, 3] }\n\
+         function mixedIdentity using v(item: Mixed): Mixed pure { item }\n\
+         function mixedCase using v(item: Mixed): Integer pure { case item { Mixed::Safe(n): n; Mixed::Timed(t): 0; } }\n";
+    let package = package_of(source);
+    let prepared = prepare(
+        &package,
+        &[
+            "add",
+            "echoChoice",
+            "makeNumber",
+            "makeFlag",
+            "inspect",
+            "makeSequence",
+            "mixedIdentity",
+            "mixedCase",
+        ],
+    );
+    assert_eq!(
+        unsupported_names(&prepared),
+        vec!["mixedIdentity".to_owned(), "mixedCase".to_owned()]
+    );
+    let (_, unsupported) = &prepared.unsupported()[0];
+    let UnsupportedCause::Untranslatable { construct, .. } = &unsupported.cause else {
+        panic!(
+            "expected a type coverage refusal, got {:?}",
+            unsupported.cause
+        );
+    };
+    assert_eq!(
+        *construct,
+        UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp))
+    );
+    let location_bounds = crate::common::bounds(crate::common::ROOMY);
+    let location_storage = crate::common::fixture_storage();
+    let outside = first_outside(
+        &package,
+        "mixedIdentity",
+        fsl_jit::coverage(),
+        &location_bounds,
+        &location_storage,
+    )
+    .expect("coverage walk succeeds")
+    .expect("the union parameter is outside coverage");
+    assert!(matches!(
+        outside.location,
+        CoverageLocation::FunctionParameter { function, slot: 0, .. }
+            if function == "mixedIdentity"
+    ));
+    let mixed_case = prepared
+        .unsupported()
+        .iter()
+        .find(|(selection, _)| {
+            selection
+                .name()
+                .is_some_and(|name| name.render_double_colon() == "mixedCase")
+        })
+        .expect("the union parameter remains first with case");
+    let UnsupportedCause::Untranslatable { construct, .. } = &mixed_case.1.cause else {
+        panic!("expected the unlisted union member type");
+    };
+    assert_eq!(
+        *construct,
+        UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp))
+    );
+    let outside = first_outside(
+        &package,
+        "mixedCase",
+        fsl_jit::coverage(),
+        &location_bounds,
+        &location_storage,
+    )
+    .expect("coverage walk succeeds")
+    .expect("the case parameter is outside coverage");
+    assert!(matches!(
+        outside.location,
+        CoverageLocation::FunctionParameter { function, slot: 0, .. }
+            if function == "mixedCase"
+    ));
+
+    let number = compared_call(&package, &prepared, "makeNumber", &[int(7)]);
+    let FamilyOutcome::Evaluated(Outcome::Completed(number)) = number.outcome else {
+        panic!("the number union member is constructed");
+    };
+
+    let parity_corpus = tempfile::tempdir().expect("a parity corpus directory");
+    std::fs::write(
+        parity_corpus.path().join("complete-v1.json"),
+        br#"{"vectors":[]}"#,
+    )
+    .expect("the empty parity corpus writes");
+    let parity_number = compared_call(&package, &prepared, "makeNumber", &[int(7)]);
+    let FamilyOutcome::Evaluated(Outcome::Completed(parity_number)) = parity_number.outcome else {
+        panic!("the parity number union member is constructed");
+    };
+    let parity_number: Arc<[Value]> = vec![parity_number].into();
+    let parity_source = source.as_bytes().to_vec();
+    let source_files = vec![SourceFile {
+        path: "union.native".to_owned(),
+        bytes: parity_source.clone(),
+    }];
+    let parity_package = Arc::new(package_of(source));
+    let mut parity_inputs = ParityInputs::new(parity_corpus.path());
+    parity_inputs.count = 1;
+    parity_inputs.functions.extend([
+        ParityFunctionCase {
+            id: "union-parameter-without-case".to_owned(),
+            source: parity_source.clone(),
+            source_files: source_files.clone(),
+            package: Arc::clone(&parity_package),
+            function: "echoChoice".to_owned(),
+            arguments: vec![Arc::clone(&parity_number)],
+        },
+        ParityFunctionCase {
+            id: "union-parameter-with-case".to_owned(),
+            source: parity_source.clone(),
+            source_files: source_files.clone(),
+            package: Arc::clone(&parity_package),
+            function: "inspect".to_owned(),
+            arguments: vec![Arc::clone(&parity_number)],
+        },
+        ParityFunctionCase {
+            id: "seq-without-arguments".to_owned(),
+            source: parity_source,
+            source_files,
+            package: parity_package,
+            function: "makeSequence".to_owned(),
+            arguments: vec![Vec::<Value>::new().into()],
+        },
+    ]);
+    let jit = Jit;
+    let backends = [(
+        ExecutionBackendChoice::Jit,
+        &jit as &dyn fsl_eval::execution::SuppliedBackend,
+        Some(fsl_jit::coverage()),
+    )];
+    let parity_report = run_parity_with_reference(
+        &Interpreter,
+        &backends,
+        &parity_inputs,
+        &ParityLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("union and seq function parity cases run");
+    assert_eq!(
+        parity_report.exit_code(),
+        0,
+        "{:#?}",
+        parity_report.backends[0].findings
+    );
+    assert!(parity_report.backends[0].compared > 3);
+    assert!(parity_report.backends[0].unsupported.is_empty());
+    assert!(parity_report.backends[0].findings.is_empty());
+
+    assert!(matches!(
+        compared_call(
+            &package,
+            &prepared,
+            "echoChoice",
+            std::slice::from_ref(&number)
+        )
+        .outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Union(_)))
+    ));
+    assert!(matches!(
+        compared_call(&package, &prepared, "inspect", &[number]).outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
+            if value == Integer::from(7_i64)
+    ));
+
+    let flag = compared_call(&package, &prepared, "makeFlag", &[Value::Boolean(true)]);
+    let FamilyOutcome::Evaluated(Outcome::Completed(flag)) = flag.outcome else {
+        panic!("the flag union member is constructed");
+    };
+    assert!(matches!(
+        compared_call(&package, &prepared, "inspect", &[flag]).outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
+            if value == Integer::from(9_i64)
+    ));
+    assert!(matches!(
+        compared_call(&package, &prepared, "add", &[int(2), int(3)]).outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
+            if value == Integer::from(5_i64)
+    ));
+    let sequence = compared_call(&package, &prepared, "makeSequence", &[]);
+    let FamilyOutcome::Evaluated(Outcome::Completed(Value::Collection(sequence))) =
+        sequence.outcome
+    else {
+        panic!("seq produces a collection");
+    };
+    assert!(matches!(
+        sequence.elements(),
+        [Value::Integer(one), Value::Integer(two), Value::Integer(three)]
+            if one == &Integer::from(1_i64)
+                && two == &Integer::from(2_i64)
+                && three == &Integer::from(3_i64)
+    ));
 }
 
 #[trace("TC-1380", "FR-295-AC-1", "FR-560-AC-2")]

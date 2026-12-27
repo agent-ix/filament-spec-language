@@ -43,6 +43,10 @@ use ix_trace_rs::implements;
 /// integer.
 pub const DEFAULT_PARITY_SEED: u64 = 0x5153_4C2D_4A49_5431;
 
+/// The model used by generated Seq invariant parity units.
+const GENERATED_SEQ_MODEL: &[u8] =
+    include_bytes!("../../fsl-conformance/cases/counter-package.json");
+
 /// The generator input and the corpus read in place by [`run_parity`].
 #[derive(Debug)]
 pub struct ParityInputs {
@@ -55,6 +59,9 @@ pub struct ParityInputs {
     /// Test-only admitted state-clause parity cases.
     #[cfg(feature = "test-support")]
     pub clauses: Vec<ParityClauseCase>,
+    /// Test-only checked function parity cases.
+    #[cfg(feature = "test-support")]
+    pub functions: Vec<ParityFunctionCase>,
 }
 
 impl ParityInputs {
@@ -67,6 +74,8 @@ impl ParityInputs {
             count: 10_000,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         }
     }
 }
@@ -87,6 +96,24 @@ pub struct ParityClauseCase {
     pub clause: String,
     /// Admitted observations for the selected clause.
     pub observations: Arc<AdmittedObservations>,
+}
+
+/// One test-only, already checked function parity case.
+#[cfg(feature = "test-support")]
+#[derive(Debug)]
+pub struct ParityFunctionCase {
+    /// Reproducibility identifier.
+    pub id: String,
+    /// Exact source bytes used to create the checked package.
+    pub source: Vec<u8>,
+    /// Every source file forming the package.
+    pub source_files: Vec<SourceFile>,
+    /// The linked package whose function was checked.
+    pub package: Arc<CheckedPackage>,
+    /// The selected function name.
+    pub function: String,
+    /// Argument tuples compared for the selected function.
+    pub arguments: Vec<Arc<[Value]>>,
 }
 
 /// The value limits parity calls run under by default, and under which
@@ -471,7 +498,29 @@ pub(crate) fn run_selected_with_reference(
 
 struct ParityFunction {
     name: String,
-    arguments: Vec<Vec<Value>>,
+    arguments: Vec<ParityArgumentTuple>,
+}
+
+#[derive(Debug)]
+enum ParityArgumentTuple {
+    Owned(Vec<Value>),
+    Shared(Arc<[Value]>),
+}
+
+impl ParityArgumentTuple {
+    fn as_slice(&self) -> &[Value] {
+        match self {
+            Self::Owned(values) => values,
+            Self::Shared(values) => values,
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> Option<&mut [Value]> {
+        match self {
+            Self::Owned(values) => Some(values),
+            Self::Shared(_) => None,
+        }
+    }
 }
 
 struct ParityClause {
@@ -559,6 +608,24 @@ fn run_with_reference(
             name: clause.clause.clone(),
             observations: Arc::clone(&clause.observations),
         }],
+    }));
+    #[cfg(feature = "test-support")]
+    units.extend(inputs.functions.iter().map(|function| ParityUnit {
+        id: function.id.clone(),
+        source: function.source.clone(),
+        source_files: function.source_files.clone(),
+        package: UnitPackage::Direct(Arc::clone(&function.package)),
+        environment: ObjectEnvironment::default(),
+        functions: vec![ParityFunction {
+            name: function.function.clone(),
+            arguments: function
+                .arguments
+                .iter()
+                .cloned()
+                .map(ParityArgumentTuple::Shared)
+                .collect(),
+        }],
+        clauses: Vec::new(),
     }));
     let mut reports = backends
         .iter()
@@ -673,14 +740,30 @@ fn run_with_reference(
             generated_ctx.builder(),
         )
         .map_err(ParityRefusal::Stopped)?;
+        let clause_name = generated_seq_clause_name(index);
+        let sequence_observations = generated_sequence_observations(
+            checked.package(),
+            &clause_name,
+            generated_ctx.bounds(),
+            generated_ctx.builder(),
+        );
         let unit = ParityUnit {
             id: index.to_string(),
-            source_files: vec![generated_source_file(index, &source)],
+            source_files: vec![
+                generated_source_file(index, &source),
+                SourceFile {
+                    path: "models/counter-package.json".to_owned(),
+                    bytes: GENERATED_SEQ_MODEL.to_vec(),
+                },
+            ],
             source,
             package: UnitPackage::Checked(Box::new(checked)),
             environment: ObjectEnvironment::default(),
             functions,
-            clauses: Vec::new(),
+            clauses: vec![ParityClause {
+                name: clause_name,
+                observations: Arc::new(sequence_observations),
+            }],
         };
         unit_count = unit_count.saturating_add(1);
         compare_unit(
@@ -808,7 +891,10 @@ fn record_unprepared_unit(
     storage: &StorageBudget,
 ) -> Result<(), ParityRefusal> {
     for function in &unit.functions {
-        let source_arguments = function.arguments.first().map_or(&[][..], Vec::as_slice);
+        let source_arguments = function
+            .arguments
+            .first()
+            .map_or(&[][..], ParityArgumentTuple::as_slice);
         for report in reports.iter_mut() {
             record_finding(
                 report,
@@ -943,7 +1029,7 @@ fn compare_unit(
             let expected = call(
                 reference_prepared.as_ref(),
                 &name,
-                arguments,
+                arguments.as_slice(),
                 environment,
                 &call_limits,
                 limits.value_limits,
@@ -1003,10 +1089,12 @@ fn compare_unit(
                 let first = unit.functions.first();
                 let first_clause = unit.clauses.first();
                 let arguments = match first.and_then(|function| function.arguments.first()) {
-                    Some(arguments) => {
-                        copy_values(arguments, coverage_ctx.bounds(), coverage_ctx.builder())
-                            .map_err(ParityRefusal::Stopped)?
-                    }
+                    Some(arguments) => copy_values(
+                        arguments.as_slice(),
+                        coverage_ctx.bounds(),
+                        coverage_ctx.builder(),
+                    )
+                    .map_err(ParityRefusal::Stopped)?,
                     None => match first_clause {
                         Some(clause) => clause_arguments(
                             &clause.observations,
@@ -1313,7 +1401,7 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
             let fault_arguments = function
                 .arguments
                 .get(*fault_argument_index)
-                .map_or(&[][..], Vec::as_slice);
+                .map_or(&[][..], ParityArgumentTuple::as_slice);
             record_finding(
                 report,
                 limits.max_reported,
@@ -1334,6 +1422,7 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
             continue;
         }
         for arguments in &function.arguments {
+            let arguments = arguments.as_slice();
             check_cancel(cancel)?;
             if unsupported {
                 continue;
@@ -1802,7 +1891,7 @@ fn corpus_units(
                 source: inputs.source(),
                 functions: vec![ParityFunction {
                     name: inputs.entry.clone(),
-                    arguments: vec![case.arguments],
+                    arguments: vec![ParityArgumentTuple::Owned(case.arguments)],
                 }],
                 source_files: inputs.source_files(),
                 package: UnitPackage::Checked(case.checked),
@@ -2108,6 +2197,9 @@ fn materialize_composite_arguments(
             continue;
         };
         for (tuple_index, tuple) in function.arguments.iter_mut().enumerate() {
+            let Some(tuple) = tuple.as_mut_slice() else {
+                continue;
+            };
             for (position, argument) in tuple.iter_mut().enumerate() {
                 let Some((_, value_type)) = signature.parameters().get(position) else {
                     continue;
@@ -2115,16 +2207,58 @@ fn materialize_composite_arguments(
                 let element = Value::Integer(Integer::from((tuple_index % 2) as i64));
                 *argument = match value_type {
                     filament_exact::ValueType::Composite(declaration) => {
-                        fsl_eval::value::stop::into_stop(filament_exact::from_admitted_slots(
-                            fsl_foundation::node_wire::node_key_from_view(
-                                declaration.view(),
-                                bounds,
-                                storage,
+                        let Some(checked_declaration) = package
+                            .checker_record()
+                            .scope()
+                            .types()
+                            .composite(declaration, bounds, storage)?
+                        else {
+                            continue;
+                        };
+                        match checked_declaration.shape() {
+                            filament_semantic_value::declaration::CompositeShape::Union(
+                                members,
+                            ) => {
+                                let member_name = if tuple_index % 2 == 0 {
+                                    "Number"
+                                } else {
+                                    "Flag"
+                                };
+                                let Some(member) = members
+                                    .iter()
+                                    .find(|member| member.identifier() == member_name)
+                                    .and_then(|member| member.member())
+                                    .cloned()
+                                else {
+                                    continue;
+                                };
+                                let payload = match member_name {
+                                    "Number" => vec![element],
+                                    _ => vec![Value::Boolean(tuple_index % 4 == 1)],
+                                };
+                                fsl_eval::value::stop::into_stop(
+                                    filament_exact::UnionValue::construct_admitted(
+                                        member,
+                                        payload,
+                                        bounds,
+                                        storage,
+                                    ),
+                                )?
+                            }
+                            _ => fsl_eval::value::stop::into_stop(
+                                filament_exact::from_admitted_slots(
+                                    fsl_foundation::node_wire::node_key_from_view(
+                                        declaration.view(),
+                                        bounds,
+                                        storage,
+                                    )?,
+                                    vec![filament_exact::FieldValue::Present(element)]
+                                        .into_boxed_slice(),
+                                    bounds,
+                                    storage,
+                                ),
                             )?,
-                            vec![filament_exact::FieldValue::Present(element)].into_boxed_slice(),
-                            bounds,
-                            storage,
-                        ))?
+                        }
                     }
                     filament_exact::ValueType::Collection(collection) => {
                         let owner = fsl_foundation::exec::StorageOwner::new(
@@ -2177,8 +2311,122 @@ impl CompileStop {
 }
 
 fn compile_unit(source: &[u8], path: &str, cancel: &Cancel) -> Result<CheckedUnit, CompileStop> {
-    compile_sources_with_models(&[(path.to_owned(), source.to_vec())], &[], cancel)
-        .map(|compiled| compiled.checked)
+    compile_sources_with_models(
+        &[(path.to_owned(), source.to_vec())],
+        &[GENERATED_SEQ_MODEL.to_vec()],
+        cancel,
+    )
+    .map(|compiled| compiled.checked)
+}
+
+fn generated_seq_clause_name(index: u64) -> String {
+    format!("parity_{index}_seq")
+}
+
+fn generated_sequence_observations(
+    package: &CheckedPackage,
+    clause_name: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> AdmittedObservations {
+    use filament_exact::{FieldValue, NodeKey, ObjectId, ObjectReference, PathSegment, UniverseId};
+    use filament_semantic_value::object_closure::ObjectClosure;
+    use fsl_semantics::model::observation::{DocumentRef, Observation, SelfKind};
+
+    let clause = package
+        .checked()
+        .state_clause(clause_name)
+        .expect("generated Seq invariant is checked");
+    let root = NodeKey::construct(
+        "generated-parity".to_owned(),
+        vec![PathSegment::Text("counter".to_owned())],
+        1,
+        bounds,
+        storage,
+    )
+    .expect("generated universe key is admitted");
+    let universe =
+        UniverseId::construct(root, bounds, storage).expect("generated universe is admitted");
+    let object = ObjectId::construct("counter".to_owned(), bounds, storage)
+        .expect("generated object identity is admitted");
+    let reference = ObjectReference::construct(
+        universe,
+        clause
+            .context()
+            .checked_copy(bounds, storage)
+            .expect("generated clause object type is admitted"),
+        object,
+        bounds,
+        storage,
+    )
+    .expect("generated object reference is admitted");
+    let closure_reference = ObjectReference::construct(
+        UniverseId::construct(
+            fsl_foundation::node_wire::node_key_from_view(
+                reference.universe().root_type().view(),
+                bounds,
+                storage,
+            )
+            .expect("generated closure universe key is admitted"),
+            bounds,
+            storage,
+        )
+        .expect("generated closure universe is admitted"),
+        reference
+            .object_type()
+            .checked_copy(bounds, storage)
+            .expect("generated closure object type is admitted"),
+        ObjectId::construct(reference.object().as_str().to_owned(), bounds, storage)
+            .expect("generated closure identity is admitted"),
+        bounds,
+        storage,
+    )
+    .expect("generated closure reference is admitted");
+    let objects = ObjectClosure::new(
+        package.checker_record().scope().types(),
+        [(
+            closure_reference,
+            vec![(
+                "value",
+                FieldValue::Present(Value::Integer(Integer::from(1_i64))),
+            )],
+        )],
+        &[],
+        bounds,
+        storage,
+    )
+    .expect("generated counter observation admits");
+    AdmittedObservations {
+        usage: Default::default(),
+        clause: fsl_foundation::node_wire::node_key_from_view(
+            clause.identity().view(),
+            bounds,
+            storage,
+        )
+        .expect("generated clause identity is admitted"),
+        current: Some(Observation {
+            identity: DocumentRef {
+                authority: "generated-parity".into(),
+                identity: "current".into(),
+            },
+            environment: ObjectEnvironment::new(objects),
+            populations: Default::default(),
+            out_of_range: vec![],
+        }),
+        pre: None,
+        post: None,
+        self_object: reference,
+        self_population: None,
+        invocation: None,
+        self_kind: SelfKind::Object,
+        receiver_pre: None,
+        receiver_post: None,
+        parameters: vec![],
+        value_origins: Default::default(),
+        result: None,
+        created: vec![],
+        deleted: vec![],
+    }
 }
 
 fn compile_sources_with_models(
@@ -2626,8 +2874,12 @@ impl ProgramGenerator {
     ) -> Result<(Vec<u8>, Vec<ParityFunction>), Stop> {
         let function_count = self.next() % 7;
         let mut source = String::from(
-            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nrecord Pair { x: Int[-9, 9]; }\n",
+            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel M = \"test/counter\";\nrecord Pair { x: Int[-9, 9]; }\nunion Choice { Number(Int[-9, 9]), Flag(Boolean) }\n",
         );
+        let seq_clause = generated_seq_clause_name(index);
+        source.push_str(&format!(
+            "invariant {seq_clause} using v on M::Counter at current {{ size(seq(i in 0 .. 2: i)) = 3 }}\n"
+        ));
         let helper = format!("parity_{index}_base");
         source.push_str(&format!(
             "function {helper} using v(): Int[-9, 9] pure {{ 1 }}\n"
@@ -2706,13 +2958,38 @@ impl ProgramGenerator {
         let mut functions = vec![
             ParityFunction {
                 name: helper.clone(),
-                arguments: (0..4).map(|_| Vec::new()).collect(),
+                arguments: (0..4)
+                    .map(|_| ParityArgumentTuple::Owned(Vec::new()))
+                    .collect(),
             },
             ParityFunction {
                 name: typed_name,
-                arguments: typed_arguments,
+                arguments: typed_arguments
+                    .into_iter()
+                    .map(ParityArgumentTuple::Owned)
+                    .collect(),
             },
         ];
+        let union_echo = format!("parity_{index}_union_echo");
+        let union_case = format!("parity_{index}_union_case");
+        source.push_str(&format!(
+            "function {union_echo} using v(item: Choice): Choice pure {{ item }}\n\
+             function {union_case} using v(item: Choice): Int[-9, 9] pure {{ case item {{ Choice::Number(n): n; Choice::Flag(flag): if flag then 1 else 0; }} }}\n"
+        ));
+        let union_arguments = (0..4)
+            .map(|_| ParityArgumentTuple::Owned(vec![Value::Integer(Integer::from(0_i64))]))
+            .collect();
+        functions.push(ParityFunction {
+            name: union_echo,
+            arguments: union_arguments,
+        });
+        let union_arguments = (0..4)
+            .map(|_| ParityArgumentTuple::Owned(vec![Value::Integer(Integer::from(0_i64))]))
+            .collect();
+        functions.push(ParityFunction {
+            name: union_case,
+            arguments: union_arguments,
+        });
         for function_index in 0..function_count {
             let name = format!("parity_{index}_{}", function_index + 1);
             let arity = (self.next() % 5) as usize;
@@ -2733,7 +3010,7 @@ impl ProgramGenerator {
                 "function {name} using v({}): Int[-30, 30] pure {{ {expression} }}\n",
                 parameters.join(", ")
             ));
-            let arguments = (0..4)
+            let arguments: Vec<Vec<Value>> = (0..4)
                 .map(|tuple| {
                     (0..arity)
                         .map(|parameter| {
@@ -2749,7 +3026,13 @@ impl ProgramGenerator {
                         .collect()
                 })
                 .collect();
-            functions.push(ParityFunction { name, arguments });
+            functions.push(ParityFunction {
+                name,
+                arguments: arguments
+                    .into_iter()
+                    .map(ParityArgumentTuple::Owned)
+                    .collect(),
+            });
         }
         Ok((source.into_bytes(), functions))
     }
@@ -2924,7 +3207,7 @@ mod generator_tests {
             environment: ObjectEnvironment::default(),
             functions: vec![ParityFunction {
                 name: "missing".to_owned(),
-                arguments: vec![arguments],
+                arguments: vec![ParityArgumentTuple::Owned(arguments)],
             }],
             clauses: Vec::new(),
         };
@@ -3051,9 +3334,12 @@ mod generator_tests {
                     "four tuples for {}",
                     function.name
                 );
-                let arity = function.arguments[0].len();
+                let arity = function.arguments[0].as_slice().len();
                 assert!(arity <= 4, "at most four parameters for {}", function.name);
-                assert!(function.arguments.iter().all(|tuple| tuple.len() == arity));
+                assert!(function
+                    .arguments
+                    .iter()
+                    .all(|tuple| tuple.as_slice().len() == arity));
             }
             assert!(source.matches("function ").count() <= 8);
             for (index, function) in functions.iter().enumerate() {
@@ -3121,14 +3407,18 @@ mod generator_tests {
                 types[6] += 1;
             }
             for function in &functions {
-                for (position, first) in
-                    function.arguments.first().into_iter().flatten().enumerate()
+                for (position, first) in function
+                    .arguments
+                    .first()
+                    .into_iter()
+                    .flat_map(|tuple| tuple.as_slice().iter())
+                    .enumerate()
                 {
                     if let Value::Integer(first) = first {
                         let Some(Value::Integer(last)) = function
                             .arguments
                             .get(1)
-                            .and_then(|tuple| tuple.get(position))
+                            .and_then(|tuple| tuple.as_slice().get(position))
                         else {
                             continue;
                         };
