@@ -130,6 +130,22 @@ impl OrderFunding for Option<MapFunding<'_>> {
 pub(crate) struct IdOrder(Positions);
 
 impl IdOrder {
+    /// Order rows by ranks already produced by the native identity table.
+    /// Ties retain input row order, matching [`Self::new`].
+    #[implements("NFR-011-AC-5", "FR-752-AC-26")]
+    pub(crate) fn new_by_rank<F: OrderFunding + ?Sized>(
+        len: usize,
+        rank_at: impl Fn(usize) -> usize,
+        funding: &mut F,
+    ) -> Result<Self, F::Error> {
+        let mut ordered = funding.positions(len)?;
+        ordered.rows.extend(0..len);
+        ordered
+            .rows
+            .sort_unstable_by_key(|&row| (rank_at(row), row));
+        Ok(Self(ordered))
+    }
+
     /// Order `len` rows by the id `id_at` gives each. Rows already in order
     /// cost one comparison each.
     #[implements("NFR-011-AC-5")]
@@ -187,6 +203,42 @@ impl IdOrder {
         let start = self.bound(0, id, &id_at, funding, Ordering::is_lt)?;
         let end = self.bound(start, id, &id_at, funding, Ordering::is_le)?;
         Ok(start..end)
+    }
+
+    /// The positions whose precomputed scalar identity rank equals `rank`.
+    /// Every binary-search comparison is still polled by the original caller.
+    #[implements("NFR-011-AC-5", "FR-752-AC-26")]
+    pub(crate) fn group_rank<E>(
+        &self,
+        rank: usize,
+        rank_at: impl Fn(usize) -> usize,
+        mut work: impl FnMut() -> Result<(), E>,
+    ) -> Result<Range<usize>, E> {
+        let start = self.bound_rank(0, rank, &rank_at, &mut work, Ordering::is_lt)?;
+        let end = self.bound_rank(start, rank, &rank_at, &mut work, Ordering::is_le)?;
+        Ok(start..end)
+    }
+
+    #[implements("NFR-011-AC-5", "FR-752-AC-26")]
+    fn bound_rank<E>(
+        &self,
+        from: usize,
+        rank: usize,
+        rank_at: &impl Fn(usize) -> usize,
+        work: &mut impl FnMut() -> Result<(), E>,
+        before: fn(Ordering) -> bool,
+    ) -> Result<usize, E> {
+        let (mut low, mut high) = (from, self.0.rows.len());
+        while low < high {
+            work()?;
+            let middle = low + (high - low) / 2;
+            if before(rank_at(self.0.rows[middle]).cmp(&rank)) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        Ok(low)
     }
 
     /// The first place at or after `from` whose id does not compare to `id`

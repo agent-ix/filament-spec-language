@@ -10,6 +10,7 @@ use super::super::native_index::NativeLookup;
 use super::super::BuildError;
 use super::caller::{AdmissionStopped, ReaderProvision};
 use super::list_room::list_room;
+use crate::wire_id::{NativeIdRanks, NativeWireGraphError, WireGraphPreparationError};
 
 pub(in crate::reader_protocol_projection) trait TypeInspectionFunding:
     Copy
@@ -170,6 +171,37 @@ pub(in crate::reader_protocol_projection) enum MapFunding<'a> {
 }
 
 impl<'a> MapFunding<'a> {
+    /// Rank one complete identity batch through the original native order
+    /// table, retaining its dense result under the caller's storage owner.
+    #[implements("FR-752-AC-26")]
+    pub(in crate::reader_protocol_projection) fn rank_ids(
+        self,
+        ids: &[&CheckedNodeId],
+    ) -> Result<NativeIdRanks, BuildError> {
+        self.work(1)?;
+        let mut budget = filament_contract_model::CheckedNativeTraversalBudget::new(
+            self.bounds(),
+            self.storage_budget(),
+        );
+        crate::wire_id::rank_node_ids_native(ids, &mut budget).map_err(|original| match original {
+            NativeWireGraphError::Funding(stop) => {
+                self.codec_failure(WireGraphPreparationError::from(stop))
+            }
+            NativeWireGraphError::NativeAllocation { requested, source } => self
+                .codec_failure(WireGraphPreparationError::NativeAllocation { requested, source }),
+            NativeWireGraphError::SizeOverflow => {
+                self.codec_failure(WireGraphPreparationError::SizeOverflow)
+            }
+            NativeWireGraphError::Allocation(original) => {
+                self.codec_failure(WireGraphPreparationError::Allocation(original))
+            }
+            NativeWireGraphError::Wire(original) => {
+                self.codec_failure(WireGraphPreparationError::Wire(original))
+            }
+            NativeWireGraphError::Preparation(original) => self.codec_failure(original),
+        })
+    }
+
     #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn integer_u64(
         self,
