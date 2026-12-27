@@ -445,11 +445,13 @@ fn replay_corpus_temporal_shared_ledger_preserves_distinct_keys_and_exact_snapsh
         &unit,
         source
             + "\ntemporal Other using w over (r: Reading) clock \"plant-ms\" on origin \
-               { eventually[0,5] holds(r.level = 2) }\n",
+               { eventually[0,4] holds(r.level = 1) }\n",
     )
     .unwrap();
     let mut other_request = request(1);
-    other_request["request"]["clause"]["selection"]["temporal"]["name"] = json!("Other");
+    let other_selection = &mut other_request["request"]["clause"]["selection"]["temporal"];
+    other_selection["name"] = json!("Other");
+    other_selection["trace"]["timestamped"]["observations"][1]["stamp"] = json!(3);
 
     let (_, seen) = printed(dir, "seen-first.json", &request(0));
     write(
@@ -462,12 +464,23 @@ fn replay_corpus_temporal_shared_ledger_preserves_distinct_keys_and_exact_snapsh
         "other-first.json",
         &with_ledger(&other_request, "seen-ledger.json"),
     );
+    let seen_entry = &seen["items"][0]["evidence_ledger"]["results"][0];
+    let both_entries = both["items"][0]["evidence_ledger"]["results"]
+        .as_array()
+        .unwrap();
+    assert_eq!(both_entries.len(), 2);
+    assert!(both_entries.contains(seen_entry));
+    let other_entry = both_entries
+        .iter()
+        .find(|entry| entry["key"] != seen_entry["key"])
+        .expect("Other establishes a distinct obligation key");
+    assert_ne!(
+        other_entry["result_identity"],
+        seen_entry["result_identity"]
+    );
     assert_eq!(
-        both["items"][0]["evidence_ledger"]["results"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
+        other_entry["result_identity"],
+        both["items"][0]["result_identity"]
     );
     write(
         dir,
@@ -481,6 +494,23 @@ fn replay_corpus_temporal_shared_ledger_preserves_distinct_keys_and_exact_snapsh
         &with_ledger(&repair, "shared-ledger.json"),
     );
     let wrong_key = correction(&both, 2);
+    write(
+        dir,
+        "corrected-ledger.json",
+        &corrected["items"][0]["evidence_ledger"],
+    );
+    let path = write(
+        dir,
+        "wrong-key.json",
+        &with_ledger(&wrong_key, "corrected-ledger.json"),
+    );
+    let native_wrong_key =
+        command::run(&mut RunRequest::new(&path, &mut crate::negotiation::Fr290))
+            .expect_err("a predecessor held for Other cannot authorize a Seen correction");
+    let native_diagnostic = native_wrong_key.value().expect("native diagnostic");
+    assert_eq!(native_diagnostic["details"]["cause"], "predecessor-unknown");
+    let native_diagnostic =
+        fsl_foundation::canonical_json::encode_value(&native_diagnostic).unwrap();
 
     for workers in [1, 2, 4] {
         let slot = LedgerAuthority::new(None);
@@ -515,6 +545,10 @@ fn replay_corpus_temporal_shared_ledger_preserves_distinct_keys_and_exact_snapsh
             );
         }
         assert_native_refusal(&actual[3], "predecessor-unknown");
+        assert_eq!(
+            output(&actual[3]).diagnostic.as_ref(),
+            Some(&native_diagnostic)
+        );
         assert_native_refusal(&actual[4], "no-ledger");
     }
 }
