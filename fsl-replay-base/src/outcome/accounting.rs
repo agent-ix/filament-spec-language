@@ -1258,7 +1258,8 @@ mod tests {
             .set_cross_check_tool(BackendTool::new("z3", "4.16.0").unwrap())
             .unwrap();
         let wire = serde_json::to_value(&record).unwrap();
-        assert_eq!(Record::read_native(wire.clone()).unwrap(), record);
+        let read = Record::read_native(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap(), wire);
         assert!(Record::read_provider(wire.clone()).is_err());
         let published: serde_json::Value = serde_json::from_slice(
             filament_specification::published_file("proposals/backend-provider-v1/schema.json")
