@@ -90,7 +90,7 @@ pub(super) fn admit(
             let function = package.term(declaration).ok_or(Refusal::Form)?;
             let (parameters, _) =
                 crate::reader_protocol_projection::function_parts(function).ok_or(Refusal::Form)?;
-            scope.parameters(parameters)?;
+            scope.parameters(parameters, None)?;
         }
         Target::Definedness(clause) => {
             let (parameters, anchor) = clause_entry(clause)?;
@@ -101,11 +101,13 @@ pub(super) fn admit(
             let node = package.node(context).ok_or(Refusal::Form)?;
             if matches!(node.owner.as_ref(), Some(CheckedNodeOwner::Model { .. })) {
                 scope.model_receiver_fields(context)?;
+                scope.parameters(parameters, None)?;
             } else {
                 let binding = super::operation_binding(package, anchor, bounds, storage)?;
+                scope.check_parameters(&binding, parameters)?;
                 scope.fields(&binding)?;
+                scope.parameters(parameters, Some(&binding))?;
             }
-            scope.parameters(parameters)?;
         }
         Target::Post { clause, call } => {
             let (parameters, anchor) = clause_entry(clause)?;
@@ -116,7 +118,7 @@ pub(super) fn admit(
             let parameters = parameters.get(first_parameter..).ok_or(Refusal::Form)?;
             scope.check_parameters(call, parameters)?;
             scope.fields(call)?;
-            scope.parameters(parameters)?;
+            scope.parameters(parameters, Some(call))?;
             scope.authored_preconditions(call.anchor())?;
             anchor = Some(call.anchor());
         }
@@ -275,7 +277,7 @@ impl Scope<'_, '_> {
             }
         }
         match signature {
-            Some(parameters) => self.parameters(parameters)?,
+            Some(parameters) => self.parameters(parameters, Some(call))?,
             None if call.frame().parameters.is_empty() => {}
             None => return Err(Refusal::Form),
         }
@@ -310,14 +312,34 @@ impl Scope<'_, '_> {
         Ok(())
     }
 
-    fn parameters(&mut self, parameters: &[CheckedTerm]) -> Result<(), Refusal> {
+    fn parameters(
+        &mut self,
+        parameters: &[CheckedTerm],
+        binding: Option<&OperationBinding<'_>>,
+    ) -> Result<(), Refusal> {
         for formal in parameters {
             self.poll()?;
             let CheckedTerm::Reference { target } = formal else {
                 return Err(Refusal::Form);
             };
             let node = self.package.node(target).ok_or(Refusal::Form)?;
-            self.range(target, &node.semantic_type, &[])?;
+            if let Some(binding) = binding {
+                let formal = self
+                    .package
+                    .parameter_declaration(target)
+                    .map_err(|_| Refusal::Binding)?;
+                let mapping = binding
+                    .frame()
+                    .parameters
+                    .iter()
+                    .find(|mapping| {
+                        mapping.name == formal.name && mapping.view.type_id == node.semantic_type
+                    })
+                    .ok_or(Refusal::Binding)?;
+                self.field(target, &mapping.view, &mut Vec::new())?;
+            } else {
+                self.range(target, &node.semantic_type, &[])?;
+            }
         }
         Ok(())
     }
@@ -364,14 +386,14 @@ impl Scope<'_, '_> {
         for field in fields.fields() {
             self.poll()?;
             match field.member_type() {
-                Some(CheckedMemberType::Boolean) => {}
                 Some(CheckedMemberType::IntRange { lower, upper }) => self.record_range(
                     field.declaring_node_id(),
                     &[field.name()],
                     &Integer::from(*lower),
                     &Integer::from(*upper),
                 )?,
-                _ => return Err(Refusal::Form),
+                Some(_) => {}
+                None => return Err(Refusal::Form),
             }
         }
         Ok(())
@@ -402,9 +424,8 @@ impl Scope<'_, '_> {
         members: &[&str],
     ) -> Result<(), Refusal> {
         let range = match scalar_domain(self.package, type_id, self.bounds, self.storage)? {
-            Some(ValueType::Boolean) => return Ok(()),
             Some(ValueType::Int(range)) => range,
-            _ => return Err(Refusal::Form),
+            Some(_) | None => return Ok(()),
         };
         self.record_range(declaration, members, range.lower(), range.upper())
     }
