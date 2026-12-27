@@ -406,11 +406,52 @@ impl ProjectionProgress<'_> {
     }
 }
 
+/// The dependency and type edges read for this projection, in traversal order.
+#[derive(Default)]
+struct DependencyClosures(BTreeMap<usize, Vec<usize>>);
+
+impl DependencyClosures {
+    #[implements("FR-1015-AC-12", "FSpec-FR-817-AC-12")]
+    fn admit(
+        &mut self,
+        root: usize,
+        progress: &mut ProjectionProgress<'_>,
+        mut read: impl FnMut(usize) -> Vec<usize>,
+    ) -> std::result::Result<BTreeSet<usize>, (&'static str, u64)> {
+        self.walk(root, |position| {
+            progress.admit_node()?;
+            Ok(read(position))
+        })
+    }
+
+    fn walk<E>(
+        &mut self,
+        root: usize,
+        mut read: impl FnMut(usize) -> std::result::Result<Vec<usize>, E>,
+    ) -> std::result::Result<BTreeSet<usize>, E> {
+        use std::collections::btree_map::Entry;
+
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![root];
+        while let Some(position) = pending.pop() {
+            if seen.insert(position) {
+                let edges = match self.0.entry(position) {
+                    Entry::Occupied(entry) => entry.into_mut(),
+                    Entry::Vacant(entry) => entry.insert(read(position)?),
+                };
+                pending.extend(edges.iter().copied());
+            }
+        }
+        Ok(seen)
+    }
+}
+
 /// The package as the classification reads it.
 pub(super) struct Graph<'a> {
     pub package: &'a CheckedPackageV2,
     by_key: BTreeMap<NodeKey, usize>,
     by_id: BTreeMap<String, usize>,
+    closures: std::cell::RefCell<DependencyClosures>,
 }
 
 impl<'a> Graph<'a> {
@@ -438,6 +479,7 @@ impl<'a> Graph<'a> {
             package,
             by_key,
             by_id,
+            closures: Default::default(),
         })
     }
 
@@ -459,59 +501,86 @@ impl<'a> Graph<'a> {
             .and_then(|id| self.by_id.get(&id).copied())
     }
 
-    /// The nodes reachable from `root` through dependencies, root included.
+    /// The nodes reachable from a supporting declaration used during lowering.
     pub(super) fn closure(&self, root: usize) -> BTreeSet<usize> {
-        let mut seen = BTreeSet::new();
-        let mut pending = vec![root];
-        while let Some(position) = pending.pop() {
-            if seen.insert(position) {
-                let node = self.node(position);
-                pending.extend(
-                    node.dependencies
-                        .iter()
-                        .chain(std::iter::once(&node.semantic_type))
-                        .filter_map(|id| self.position(id)),
-                );
-            }
-        }
-        seen
+        self.closures
+            .borrow_mut()
+            .walk(root, |position| {
+                Ok::<_, std::convert::Infallible>(self.dependencies(position))
+            })
+            .unwrap_or_else(|never| match never {})
+    }
+
+    fn dependencies(&self, position: usize) -> Vec<usize> {
+        let node = self.node(position);
+        node.dependencies
+            .iter()
+            .chain(std::iter::once(&node.semantic_type))
+            .filter_map(|id| self.position(id))
+            .collect()
+    }
+
+    /// Charge before the first read of each node in the selected closures.
+    fn admit_closure(
+        &self,
+        root: usize,
+        progress: &mut ProjectionProgress<'_>,
+    ) -> std::result::Result<BTreeSet<usize>, (&'static str, u64)> {
+        self.closures
+            .borrow_mut()
+            .admit(root, progress, |position| self.dependencies(position))
     }
 
     /// The flow-equation nodes (each mode's `rates`) of the hybrid modes in
     /// `closure`, once each, in node order.
-    #[ix_trace_rs::string_edge]
-    fn flows(&self, closure: &BTreeSet<usize>) -> Result<BTreeSet<usize>> {
+    fn flows(
+        &self,
+        closure: &BTreeSet<usize>,
+        cached: &mut BTreeMap<usize, Vec<usize>>,
+    ) -> Result<BTreeSet<usize>> {
+        use std::collections::btree_map::Entry;
+
         let mut flows = BTreeSet::new();
         for &position in closure {
-            let node = self.node(position);
-            if self.package.node_kind(&node.node_id)
-                != Some(filament_contract_model::CheckedNodeKind::Hybrid(
-                    filament_contract_model::HybridForm::Mode,
-                ))
-            {
-                continue;
-            }
-            let body = serde_json::to_value(&node.body)
-                .map_err(|_| internal("a hybrid mode does not serialize"))?;
-            let rates = body["members"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|member| member["name"] == "rates")
-                .and_then(|member| member["value"]["members"].as_array())
-                .ok_or_else(|| internal("a hybrid mode has no rates"))?;
-            for rate in rates {
-                let id = serde_json::to_string(&rate["target"])
-                    .map_err(|_| internal("a rate does not serialize"))?;
-                flows.insert(
-                    *self
-                        .by_id
-                        .get(&id)
-                        .ok_or_else(|| internal("a rate names no package node"))?,
-                );
-            }
+            let positions = match cached.entry(position) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(self.flow_positions(position)?),
+            };
+            flows.extend(positions.iter().copied());
         }
         Ok(flows)
+    }
+
+    #[ix_trace_rs::string_edge]
+    fn flow_positions(&self, position: usize) -> Result<Vec<usize>> {
+        let node = self.node(position);
+        if self.package.node_kind(&node.node_id)
+            != Some(filament_contract_model::CheckedNodeKind::Hybrid(
+                filament_contract_model::HybridForm::Mode,
+            ))
+        {
+            return Ok(Vec::new());
+        }
+        let body = serde_json::to_value(&node.body)
+            .map_err(|_| internal("a hybrid mode does not serialize"))?;
+        let rates = body["members"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|member| member["name"] == "rates")
+            .and_then(|member| member["value"]["members"].as_array())
+            .ok_or_else(|| internal("a hybrid mode has no rates"))?;
+        rates
+            .iter()
+            .map(|rate| {
+                let id = serde_json::to_string(&rate["target"])
+                    .map_err(|_| internal("a rate does not serialize"))?;
+                self.by_id
+                    .get(&id)
+                    .copied()
+                    .ok_or_else(|| internal("a rate names no package node"))
+            })
+            .collect()
     }
 
     /// The node id and the FR-203 region of the node at `position`.
@@ -600,7 +669,7 @@ pub fn map_package(
         nodes: 0,
         remaining_steps: effective.steps,
     };
-    let mut charged = BTreeSet::new();
+    let mut cached_flows = BTreeMap::new();
     // One slot per requested name, in request order. The slot of an
     // obligation the target can state stays empty until lowering gives it
     // its disposition and regions; no record is assumed `preserved`.
@@ -627,29 +696,23 @@ pub fn map_package(
             .by_key
             .get(key)
             .ok_or_else(|| internal("an obligation's clause is not a node of the package"))?;
-        let closure = graph.closure(root);
-        for &position in &closure {
-            if charged.insert(position) {
-                if let Err((setting, bound)) = progress.admit_node() {
-                    return Ok(Mapped::Incomplete { setting, bound });
-                }
-            }
-        }
+        let closure = match graph.admit_closure(root, &mut progress) {
+            Ok(closure) => closure,
+            Err((setting, bound)) => return Ok(Mapped::Incomplete { setting, bound }),
+        };
         let index = slots.len();
         slots.push(None);
         if clause.construct == HYPERPROPERTY {
-            if unlowered.is_none() {
-                unlowered = Some(graph.unlowered(
-                    name,
-                    root,
-                    None,
-                    "this build does not lower hyperproperties",
-                    false,
-                )?);
-            }
-            continue;
+            unlowered = Some(graph.unlowered(
+                name,
+                root,
+                None,
+                "this build does not lower hyperproperties",
+                false,
+            )?);
+            break;
         }
-        let flows = graph.flows(&closure)?;
+        let flows = graph.flows(&closure, &mut cached_flows)?;
         if !flows.is_empty() {
             if let Some(slot) = slots.last_mut() {
                 *slot = Some(Record {
@@ -670,19 +733,17 @@ pub fn map_package(
             clause.construct,
             "state/state_clause" | "temporal/temporal_clause"
         ) {
-            if unlowered.is_none() {
-                unlowered = Some(graph.unlowered(name, root, Some(clause.construct), "", false)?);
-            }
+            unlowered = Some(graph.unlowered(name, root, Some(clause.construct), "", false)?);
+            break;
         } else if clause.bounded && clause.population_bounds.is_empty() {
-            if unlowered.is_none() {
-                unlowered = Some(graph.unlowered(
-                    name,
-                    root,
-                    Some("model/bound"),
-                    "a `bound` declaration bounds the population, and this build does not lower population bounds",
-                    false,
-                )?);
-            }
+            unlowered = Some(graph.unlowered(
+                name,
+                root,
+                Some("model/bound"),
+                "a `bound` declaration bounds the population, and this build does not lower population bounds",
+                false,
+            )?);
+            break;
         } else {
             lowerable.push((name.clone(), root, index));
         }
@@ -841,14 +902,9 @@ pub fn map_package(
     let (text, regions_written) = if records.iter().any(|record| record.fails(selection.floor)) {
         (String::new(), 0)
     } else {
-        match layout.write(|| progress.admit_step()) {
+        match layout.write(effective.output_bytes, || progress.admit_step()) {
             Ok(written) => written,
-            Err(bound) => {
-                return Ok(Mapped::Incomplete {
-                    setting: "export.steps",
-                    bound,
-                });
-            }
+            Err((setting, bound)) => return Ok(Mapped::Incomplete { setting, bound }),
         }
     };
     Ok(Mapped::Assembled {
@@ -1241,6 +1297,72 @@ mod tests {
     use super::*;
     use fsl_eval::context::EvalContext;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1015-AC-11", "FR-1015-AC-12", "FSpec-FR-817-AC-12")]
+    fn classification_reads_only_admitted_unique_nodes() {
+        for (nodes, steps, expected, observed) in [
+            (3, 0, "export.steps", &[][..]),
+            (3, 1, "export.steps", &[0][..]),
+            (1, 1, "export.nodes", &[0][..]),
+        ] {
+            let limits = EffectiveLimits {
+                output_bytes: 0,
+                nodes,
+                steps,
+            };
+            let mut progress = ProjectionProgress {
+                limits: &limits,
+                nodes: 0,
+                remaining_steps: steps,
+            };
+            let mut read = Vec::new();
+            assert_eq!(
+                DependencyClosures::default().admit(0, &mut progress, |position| {
+                    read.push(position);
+                    vec![1]
+                }),
+                Err((expected, steps))
+            );
+            assert_eq!(read, observed);
+        }
+
+        let limits = EffectiveLimits {
+            output_bytes: 0,
+            nodes: 3,
+            steps: 3,
+        };
+        let mut progress = ProjectionProgress {
+            limits: &limits,
+            nodes: 0,
+            remaining_steps: 3,
+        };
+        let mut closures = DependencyClosures::default();
+        let mut read = Vec::new();
+        let mut dependencies = |position| {
+            read.push(position);
+            match position {
+                0 | 2 => vec![1],
+                1 => Vec::new(),
+                _ => panic!("a denied node must not be read"),
+            }
+        };
+        assert_eq!(
+            closures.admit(0, &mut progress, &mut dependencies),
+            Ok(BTreeSet::from([0, 1]))
+        );
+        assert_eq!(
+            closures.admit(2, &mut progress, &mut dependencies),
+            Ok(BTreeSet::from([1, 2]))
+        );
+        assert_eq!(
+            closures.admit(3, &mut progress, &mut dependencies),
+            Err(("export.nodes", 3))
+        );
+        assert_eq!(read, [0, 1, 2]);
+        assert_eq!(progress.nodes, 3);
+        assert_eq!(progress.remaining_steps, 0);
+    }
 
     fn guard_family_refusal(target: Target) {
         let bounds = fsl_replay_spine::route::test_bounds();

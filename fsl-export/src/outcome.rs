@@ -157,9 +157,9 @@ pub fn admit_observer_with_cancel(
 /// Compose the producer-owned portion of the export outcome.
 ///
 /// Output paths, writes, and lifecycle wrappers remain owned by the caller.
-/// `observer` was admitted by [`admit_observer`] before mapping; a mapping
-/// it cannot observe (one that stops, is incomplete or leaves an obligation
-/// unrepresented) refuses the export, never a package without its observer.
+/// `observer` was admitted by [`admit_observer`] before mapping. An incomplete
+/// mapping retains its limit and runs no observer. An assembled mapping that
+/// the admitted observer cannot observe refuses the export.
 #[implements(
     "FR-1015-AC-7",
     "FR-1015-AC-8",
@@ -174,14 +174,35 @@ pub fn compose(
     observer: Option<&AdmittedObserver>,
     obligations: &[String],
 ) -> Result<ComposedOutcome, ExportError> {
-    if let Some(observer) = observer {
-        let can_observe = matches!(
-            mapped,
-            Mapped::Assembled { unlowered: None, records, .. }
-                if records.iter().all(|record| record.disposition != Disposition::Unrepresented)
-        );
+    compose_with_observer(
+        mapped,
+        metadata,
+        observer.map(|observer| {
+            (observer.name.as_str(), move |text: &str| {
+                crate::tools::observe_tlc(&observer.probed, text, obligations, &observer.cancel)
+            })
+        }),
+    )
+}
+
+#[ix_trace_rs::string_edge]
+fn compose_with_observer(
+    mapped: &Mapped,
+    metadata: &OutcomeMetadata<'_>,
+    observer: Option<(&str, impl FnOnce(&str) -> Value)>,
+) -> Result<ComposedOutcome, ExportError> {
+    if let (
+        Some((name, _)),
+        Mapped::Assembled {
+            unlowered, records, ..
+        },
+    ) = (&observer, mapped)
+    {
+        let can_observe = unlowered.is_none()
+            && records
+                .iter()
+                .all(|record| record.disposition != Disposition::Unrepresented);
         if !can_observe {
-            let name = &observer.name;
             return Ok(observer_refusal(
                 metadata.target,
                 name,
@@ -228,9 +249,8 @@ pub fn compose(
         _ => 0,
     };
     if category == Category::Success {
-        if let (Some(observer), Mapped::Assembled { text, .. }) = (observer, mapped) {
-            export["observer"] =
-                crate::tools::observe_tlc(&observer.probed, text, obligations, &observer.cancel);
+        if let (Some((_, observe)), Mapped::Assembled { text, .. }) = (observer, mapped) {
+            export["observer"] = observe(text);
         }
     }
     let diagnostic = if export["refusal"]["code"] == "unimplemented_capability" {
@@ -414,5 +434,56 @@ fn observer_refusal(
             message: reason,
             details: Some(json!({"path": path})),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1015-AC-11", "FSpec-FR-817-AC-11")]
+    fn a_denied_charge_does_not_run_an_admitted_observer() {
+        let limits = crate::ExportRequestLimits {
+            steps: Some(1),
+            ..Default::default()
+        }
+        .effective();
+        let metadata = OutcomeMetadata::new(
+            Target::Tla,
+            Floor::Conditional,
+            limits,
+            "counter",
+            "1",
+            "test",
+            "1",
+        );
+        let mapped = Mapped::Incomplete {
+            setting: "export.steps",
+            bound: 1,
+        };
+        let (export, category, bytes, unsupported_observer, diagnostic) = compose_with_observer(
+            &mapped,
+            &metadata,
+            Some(("tlc", |_: &str| {
+                panic!("an incomplete mapping must not run TLC")
+            })),
+        )
+        .unwrap()
+        .into_parts();
+        assert_eq!(category, Category::Incomplete);
+        assert_eq!(bytes, 0);
+        assert!(!unsupported_observer);
+        assert!(diagnostic.is_none());
+        assert_eq!(export["records"], json!([]));
+        assert_eq!(
+            export["cause"],
+            json!({"type": "limit-reached", "limit": "steps",
+            "setting": "export.steps", "value": 1})
+        );
+        for member in ["observer", "package", "target_text"] {
+            assert!(export.get(member).is_none(), "{export}");
+        }
     }
 }

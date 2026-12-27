@@ -568,6 +568,70 @@ fn lean_hyperproperty_obligation_is_a_typed_refusal_not_a_record() {
     hyper_obligation(Target::Lean);
 }
 
+#[test]
+#[trace("FSpec-TC-150", "FSpec-FR-121-AC-2", "FSpec-FR-817-AC-11")]
+fn an_unimplemented_construct_stops_before_a_later_obligations_node_charge() {
+    let directory = tempfile::tempdir().unwrap();
+    let unit = counter_unit_with(HYPER_EQUAL);
+    let run_with = |obligations: &[&str], bound: u64| {
+        let mut member = export_member(Target::Tla, obligations);
+        member["minimum_fidelity"] = json!("any");
+        member["output"] = json!({"file": "m.out"});
+        member["limits"] = json!({"export.nodes": bound});
+        let path = counter_case(directory.path(), Some(&unit), member, true);
+        let result = run(&path);
+        assert!(!directory.path().join("m.out").exists());
+        result
+    };
+    let check_stop = |value: &Value, bound: u64| {
+        assert_eq!(value["export"]["status"], "incomplete", "{value}");
+        assert_eq!(value["export"]["records"], json!([]), "{value}");
+        assert_eq!(
+            value["export"]["cause"],
+            json!({"type": "limit-reached", "limit": "nodes",
+            "setting": "export.nodes", "value": bound}),
+            "{value}"
+        );
+    };
+    let mut first = 1;
+    let mut last = fsl_foundation::Setting::ExportNodes
+        .default_bound()
+        .unwrap();
+    while first < last {
+        let bound = first + (last - first) / 2;
+        let (exit, value) = run_with(&["Equal"], bound);
+        match exit {
+            21 => {
+                assert_eq!(
+                    value["export"]["refusal"]["cause"], "unimplemented-meaning",
+                    "{value}"
+                );
+                last = bound;
+            }
+            22 => {
+                check_stop(&value, bound);
+                first = bound + 1;
+            }
+            _ => panic!("{value}"),
+        }
+    }
+    let (exit, single) = run_with(&["Equal"], first);
+    assert_eq!(exit, 21, "{single}");
+    assert_eq!(
+        single["export"]["refusal"]["cause"], "unimplemented-meaning",
+        "{single}"
+    );
+    let (exit, value) = run_with(&["Equal", "Bounded"], first);
+    assert_eq!(exit, 21, "{value}");
+    assert_eq!(
+        value["export"]["refusal"], single["export"]["refusal"],
+        "{value}"
+    );
+    let (exit, value) = run_with(&["Bounded", "Equal"], first);
+    assert_eq!(exit, 22, "{value}");
+    check_stop(&value, first);
+}
+
 // ---- unrepresented obligation ----------------------------------------------
 
 /// FSpec FR-811-AC-6/AC-7: `SlowEnough` over `Braking` under `any` is

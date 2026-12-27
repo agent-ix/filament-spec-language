@@ -57,24 +57,34 @@ impl Layout {
     }
 
     /// Write each semantic definition only after its step is admitted.
-    #[implements("FR-1015-AC-14", "FSpec-FR-817-AC-11")]
+    #[implements("FR-1015-AC-2", "FR-1015-AC-14", "FSpec-FR-817-AC-11")]
     pub(super) fn write(
         self,
+        output_bound: u64,
         mut admit: impl FnMut() -> Result<(), u64>,
-    ) -> Result<(String, u64), u64> {
-        let mut text = self.header;
+    ) -> Result<(String, u64), (&'static str, u64)> {
+        let mut text = String::new();
         let mut definitions = 0;
+        let mut remaining_bytes = output_bound;
+        let mut append = |fragment: &str| {
+            let refused = ("export.output_bytes", output_bound);
+            let bytes = u64::try_from(fragment.len()).map_err(|_| refused)?;
+            remaining_bytes = remaining_bytes.checked_sub(bytes).ok_or(refused)?;
+            text.push_str(fragment);
+            Ok(())
+        };
+        append(&self.header)?;
         for part in self.parts {
             match part {
-                Part::Syntax(syntax) => text.push_str(&syntax),
+                Part::Syntax(syntax) => append(&syntax)?,
                 Part::Definition(definition) => {
-                    admit()?;
-                    text.push_str(&definition);
+                    admit().map_err(|bound| ("export.steps", bound))?;
+                    append(&definition)?;
                     definitions += 1;
                 }
             }
         }
-        text.push_str(&self.footer);
+        append(&self.footer)?;
         Ok((text, definitions))
     }
 }

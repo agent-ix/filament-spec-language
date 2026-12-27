@@ -1040,6 +1040,55 @@ fn export_steps_cover_classification_and_each_written_definition() {
 }
 
 #[test]
+#[trace("TC-3020", "FR-1015-AC-2", "FR-1015-AC-14", "FSpec-FR-817-AC-11")]
+fn target_writing_reports_the_first_denied_byte_or_definition_charge() {
+    let member = tla(json!(["Bounded"]));
+    let (exit, baseline) = counter_export(member.clone());
+    assert_eq!(exit, 0, "{baseline}");
+    let text = baseline["export"]["target_text"].as_str().unwrap();
+    let before_variables = text.find("\nVARIABLES ").expect("the first definition") + 1;
+    let classification = least_export_nodes(|bound| {
+        let mut trial = member.clone();
+        trial["limits"] = json!({"export.nodes": bound});
+        counter_export(trial)
+    });
+    for (bytes, steps, limit, bound) in [
+        (0, classification, "output_bytes", 0),
+        (before_variables, classification, "steps", classification),
+        (
+            before_variables,
+            classification + 1,
+            "output_bytes",
+            before_variables as u64,
+        ),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut member = member.clone();
+        member["output"] = json!({"file": "counter.tla"});
+        member["limits"] = json!({"export.steps": steps, "export.output_bytes": bytes});
+        let path = counter_request(directory.path(), member);
+        let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
+            &path,
+            &mut crate::negotiation::Fr290,
+        ))
+        .expect("a typed export outcome");
+        let value = &serde_json::to_value(result.value).unwrap()["export"];
+        assert_eq!(result.exit_code, 22, "{value}");
+        assert_eq!(value["status"], "incomplete", "{value}");
+        assert_eq!(value["records"], json!([]), "{value}");
+        assert_eq!(
+            value["cause"],
+            json!({"type": "limit-reached", "limit": limit,
+            "setting": format!("export.{limit}"), "value": bound}),
+            "{value}"
+        );
+        assert!(value.get("package").is_none(), "{value}");
+        assert!(value.get("target_text").is_none(), "{value}");
+        assert!(!directory.path().join("counter.tla").exists());
+    }
+}
+
+#[test]
 #[trace("TC-3020", "FR-1015-AC-12")]
 #[trace("FSpec-TC-2040", "FSpec-FR-817-AC-12")]
 fn a_shared_closure_node_is_charged_once() {
