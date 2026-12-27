@@ -199,6 +199,15 @@ fn evaluator_holds(subject: &Subject, word: &[Letter], trace: TemporalTrace) -> 
     }
 }
 
+fn assert_violated_at(outcome: TemporalOutcome, expected: u64, case: &str) {
+    match outcome {
+        TemporalOutcome::Violated { at } => {
+            assert_eq!(at, TemporalPosition::new(expected), "{case}");
+        }
+        other => panic!("{case}: expected a violation, got {other:?}"),
+    }
+}
+
 /// The first finite bad prefix, if the supplied word already violates the
 /// automaton. Terminal false extension is checked separately because it can
 /// settle a closed trace without changing the activation's failure position.
@@ -244,12 +253,10 @@ fn published_profile_boundary_vectors_match_temporal_trace() {
             letter(&subject, true, false),
             letter(&subject, false, false),
         ];
-        assert_eq!(
+        assert_violated_at(
             evaluator_outcome(&subject, &word, TemporalTrace::Finite { len: 2 }),
-            TemporalOutcome::Violated {
-                at: TemporalPosition::new(1),
-            },
-            "{profile}: closed trace first failure"
+            1,
+            &format!("{profile}: closed trace first failure"),
         );
         assert_eq!(
             monitor_first_bad_prefix(subject.property, &word),
@@ -263,7 +270,7 @@ fn published_profile_boundary_vectors_match_temporal_trace() {
         letter(&subject, true, false),
         letter(&subject, false, false),
     ];
-    assert_eq!(
+    assert_violated_at(
         evaluator_outcome(
             &subject,
             &word,
@@ -272,21 +279,17 @@ fn published_profile_boundary_vectors_match_temporal_trace() {
                 loop_len: 1,
             },
         ),
-        TemporalOutcome::Violated {
-            at: TemporalPosition::new(1),
-        },
-        "infinite lasso first failure"
+        1,
+        "infinite lasso first failure",
     );
     assert!(accepts(&subject.gba, &word, 1));
 
     let subject = bounded("eventually[0,2] holds(p)");
     let word = [letter(&subject, false, false); 2];
-    assert_eq!(
+    assert_violated_at(
         evaluator_outcome(&subject, &word, TemporalTrace::Finite { len: 2 }),
-        TemporalOutcome::Violated {
-            at: TemporalPosition::new(0),
-        },
-        "closed window fails at its activation"
+        0,
+        "closed window fails at its activation",
     );
     let mut monitor = Monitor::bad_prefix(&subject.gba, LIMIT).expect("a safety automaton");
     let mut state = monitor.initial().expect("the initial state fits");
