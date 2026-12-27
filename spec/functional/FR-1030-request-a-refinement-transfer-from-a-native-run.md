@@ -53,7 +53,7 @@ closed-envelope rules (unknown and duplicate members refuse):
   "clauses": ["PrevSafe", "SoonTwo"],
   "observations": {"spec-0": "spec-0.json", "third-0": "third-0.json"},
   "premises": {"refinement": {}, "claims": {"PrevSafe": {}}},
-  "limits": {"max_work": 100000},
+  "limits": {"max_steps": 100000},
   "observation_limits": {}
 }
 ```
@@ -79,8 +79,8 @@ closed-envelope rules (unknown and duplicate members refuse):
   set, over its stutter closure when the clause is a liveness clause
   (FR-529's `stutter_closure`). In-process premises keep their own
   certification (FSpec FR-492).
-- `limits` — optional: `max_work`, FSpec FR-492's planner budget, setting
-  `planner.max_work`. Premise items settled in the run use their engines'
+- `limits` — optional: `max_steps`, FSpec FR-492's planner budget, setting
+  `planner.max_steps`. Premise items settled in the run use their engines'
   published default limits.
 - `observation_limits` — optional: FR-106's `ObservationLimits` overrides.
 

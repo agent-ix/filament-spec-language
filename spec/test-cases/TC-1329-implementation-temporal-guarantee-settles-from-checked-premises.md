@@ -31,7 +31,7 @@ through FSL's result readers; the environment slot holds its record. Then:
    result; `F_P = fair strong each inc` with a weak scheduling premise
    (FR-529-AC-2, FR-529-AC-3).
 4. Remove `inc`'s frame binding; settle the frame slot `unsupported` (no
-   Verus backend); stop the planner at `max_work` (FR-529-AC-4).
+   Verus backend); stop the planner at `max_steps` (FR-529-AC-4).
 5. Run FSpec TC-986's admission cases 2 to 5, and fill a slot with a bare
    label and with a reference to another result (FR-529-AC-6,
    FR-529-AC-7).
@@ -63,7 +63,7 @@ run, `#[trace("FSpec-TC-982")]`, `#[trace("FSpec-TC-984")]` or
    slot, whose own outcome is `transfer-not-preserving{reason: fairness}`;
    each mutation defeats only its own slot.
 4. `missing_declaration`/`missing-name` for the guarantee item only;
-   `unsupported` naming the capability; `incomplete` naming `max_work`.
+   `unsupported` naming the capability; `incomplete` naming `max_steps`.
 5. FSpec TC-986's refusals; both slots refused at admission.
 6. Not `proved`; no result is `refuted`.
 7. Both refused `unknown-cause` at `/cause/type`; the planner's spellings are

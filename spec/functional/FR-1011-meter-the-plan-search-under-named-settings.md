@@ -28,7 +28,7 @@ The request member that raises a limit is the plan request's `limits` (FSpec FR-
 - If a `limits` member has a zero, negative or non-integer value or a value above `u64::MAX`, then FSL SHALL refuse `invalid_runtime_input`/`invalid-value`, and for a value of another JSON kind `wrong-value-kind`, at its pointer before any search.
 - Every limit pointer SHALL be FSpec FR-805's plan-request pointer under the `synthesis` member: `/request/synthesis/limits/<member>`.
 - Reaching a `plan_search.*` bound SHALL stop the search `incomplete` with `limit-reached{limit, value, setting}` naming that bound.
-- `plan_search.*` SHALL be distinct from `planner.max_work` (FSpec FR-807).
+- The `plan_search.*` settings SHALL be independent of the settlement bound `planner.max_steps` (FSpec FR-492).
 
 Canonical source-policy state construction and admission SHALL enforce the
 model-only `plan_search.max_state_key_bytes` and the existing automaton

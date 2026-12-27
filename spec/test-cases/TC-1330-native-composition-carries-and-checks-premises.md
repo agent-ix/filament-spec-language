@@ -77,7 +77,7 @@ build the settlement request from those results. Then:
     a later SCC settle as `tested`, `refuted`, `inconclusive`, `absent`,
     `unsupported` and `incomplete`/cancelled. Verify typed outcomes, the
     `inconclusive` mapping for other non-proved values, stopping before later
-    groups, malformed evidence refusal and `planner.max_work` exhaustion
+    groups, malformed evidence refusal and `planner.max_steps` exhaustion
     (FR-530-AC-13).
 
 Compile an unrelated supported clause in the composing package and settle it
@@ -106,8 +106,8 @@ the tests `#[trace("TC-1330", "<AC id>")]` and `#[trace("FSpec-TC-983")]` or
    `assumptions_used`; the `refuted` and `inconclusive` results never make the
    slot `proved` and stay its outcome.
 8. `refuted`, `decisive-counterexample`, `mismatch` naming the peer, the clause,
-   the slot and `absent`/`weaker`, with the complete slot list when the work
-   limit suffices and `incomplete` naming `max_work` when it does not; the slot 4
+   the slot and `absent`/`weaker`, with the complete slot list when the step
+   limit suffices and `incomplete` naming `max_steps` when it does not; the slot 4
    `absent` for the mixed case and the lower slot for two `absent`; each
    not-weaker case `inconclusive`, `premise-unproved`, never `refuted`.
 9. The selected exact DefinitionRef in the body and one matching locked
@@ -129,7 +129,7 @@ the tests `#[trace("TC-1330", "<AC id>")]` and `#[trace("FSpec-TC-983")]` or
     result by slot supplies the outcome. An acyclic singleton proceeds only
     when proved; typed unsupported/incomplete and cancellation are preserved,
     and other non-proved labels settle inconclusive at that slot. Terminal
-    outcomes stop later groups. Malformed evidence and `planner.max_work`
+    outcomes stop later groups. Malformed evidence and `planner.max_steps`
     exhaustion retain their specified precedence.
 
 The unrelated clause settles unchanged in every run.
