@@ -213,7 +213,7 @@ fn world_with_activation(
         document,
         contracts,
         profile,
-        (activation, |_| {}),
+        (activation, |_| {}, CheckMode::Linked),
         formulas,
         start,
     )
@@ -226,7 +226,7 @@ fn world_with_edited_graph(
     document: &[u8],
     contracts: &str,
     profile: &str,
-    (activation, edit): (&str, fn(&mut SourceCheckedGraph)),
+    (activation, edit, mode): (&str, fn(&mut SourceCheckedGraph), CheckMode),
     formulas: &[&str],
     start: &[(&str, Json)],
 ) -> SmtQuery {
@@ -257,7 +257,7 @@ fn world_with_edited_graph(
             path: "smt.native",
         },
         &packages,
-        CheckMode::Linked,
+        mode,
         false,
     )
     .unwrap_or_else(|refusals| panic!("{unit}: the unit checks: {refusals:?}"));
@@ -595,11 +595,14 @@ fn exact_model_preserves_decimal_payloads_through_a_native_step() {
         vec![field("Counter", "value", &ident("Level"), "required"), rate],
         vec![operation("Counter", "inc", &["value"])],
     );
-    let mut world = world(
+    // The precedence controls deliberately reach zero. Kernel checking
+    // retains the authored division for native evaluation at that state.
+    let mut world = world_with_edited_graph(
         ("Counter", "c"),
         &document,
         COUNTER_CONTRACT,
         BOUNDED,
+        ("on origin", |_| {}, CheckMode::Kernel),
         &[
             "always[0,1] holds(c.rate = c.rate and c.value = 0)",
             "always[0,2] holds(c.rate = c.rate and c.value = 0)",
@@ -1017,6 +1020,7 @@ fn a_hand_built_guards_only_failure_is_one_instances_at_position_two() {
             "on each (q: M::Counter) \
              when (present(c.held) and (c.value < 2 or value(c.held) = 0))",
             |graph| graph.drop_temporal_guard_left_conjunct_after_s3(0),
+            CheckMode::Linked,
         ),
         &["eventually[0,3] holds(c.value = 3)"],
         &[

@@ -5,6 +5,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use filament_exact::{Cancel, CancelCause, Refusal, Stop, Undefined};
+use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_analyze::provider::{ExactTemporalModelFailure, ExactTemporalModelInvocation};
 use fsl_eval::model_subject::AtomStop;
@@ -46,7 +47,11 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             "filament.temporal.infinite-trace/v1",
             "filament.temporal.event-position.false-extension/v1",
         ) + &crate::counter::clause_text("ExactCase", "", formula);
-        let package = crate::counter::package_from_text(&documents.document, &unit);
+        let mode = match case {
+            "undefined" | "refused" => CheckMode::Kernel,
+            _ => CheckMode::Linked,
+        };
+        let package = crate::counter::package_from_text_with_mode(&documents.document, &unit, mode);
         let node = &package.checked().temporal_clauses()[0];
         let original = || subject(&package, &documents, starts.clone(), &["c"]);
         let root = crate::route::TestRoot::new();
