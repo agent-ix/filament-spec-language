@@ -270,37 +270,31 @@ fn assert_probes(queries: &ExactRelationTupleQueries, expected: NativeResult) {
 fn exact_tuple_numeric_operations_and_native_stop_boundaries() {
     use NativeResult::*;
     let cases = [
-        (
-            "let a: Rational[-4, 4; 1, 4] = 1 / (1 + y.i) in \
-             let b: Rational[-4, 4; 1, 4] = a + a in \
-             let c: Rational[-4, 4; 1, 4] = b - a in \
-             let d: Rational[-4, 4; 1, 4] = a * c in \
-             let e: Rational[-4, 4; 1, 4] = d / a in \
-             let f: Rational[-4, 4; 1, 4] = -e in \
-             a = rational(1, 2) and b = rational(1, 1) and c = a and d < e and f < d",
-            Holds,
-        ),
-        (
-            "let a: Decimal[-30, 30; 0, 2; exact] = decimal(5, 1) in \
-             let b: Decimal[-30, 30; 0, 2; exact] = decimal(50, 2) in \
-             let c = a + b in let d = c - a in let e = a * b in \
-             let f = e / d in let g = -f in \
-             a = b and c = decimal(1, 0) and d = b and e < f and g < e",
-            Holds,
-        ),
-        ("let a: Rational[1, 1; 1, 3] = rational(1, 2) in a = rational(1, 3)", False),
-        ("if x.i = 0 then true else (let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1))", Holds),
-        ("x.i = 0 or (let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1))", Holds),
-        ("x.i != 0 and (let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1))", False),
-        ("x.i != 0 implies (let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1))", Holds),
-        ("let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1)", DivisionByZero),
-        ("let q: Rational[1, 2; 2, 2] = (1 + x.i) / (1 + x.i) in q = rational(1, 2)", RationalOutOfDomain),
-        ("let one: Decimal[0, 20; 0, 2; exact] = decimal(1, 0) in let three: Decimal[0, 20; 0, 2; exact] = decimal(3, 0) in one / three = one", InexactDecimal),
-        ("let d: Decimal[0, 20; 1, 2; exact] = decimal(15, 1) in d + d = d", DecimalOutOfDomain),
+        ("integer promotion", "let q: Rational[-4, 4; 1, 4] = 1 / (1 + y.i) in q = rational(1, 2)", Holds),
+        ("Rational addition", "let q: Rational[-4, 4; 1, 4] = rational(1, 2) in q + q = rational(1, 1)", Holds),
+        ("Rational subtraction", "let q: Rational[-4, 4; 1, 4] = rational(1, 2) in q - q = rational(0, 1)", Holds),
+        ("Rational multiplication", "let q: Rational[-4, 4; 1, 4] = rational(1, 2) in q * q = rational(1, 4)", Holds),
+        ("Rational division", "let q: Rational[-4, 4; 1, 4] = rational(1, 2) in q / q = rational(1, 1)", Holds),
+        ("Rational negation and order", "let q: Rational[-4, 4; 1, 4] = rational(1, 2) in -q < q", Holds),
+        ("Decimal addition", "let d: Decimal[-30, 30; 0, 2; exact] = decimal(50, 2) in d + d = decimal(1, 0)", Holds),
+        ("Decimal subtraction", "let d: Decimal[-30, 30; 0, 2; exact] = decimal(50, 2) in d - d = decimal(0, 2)", Holds),
+        ("Decimal multiplication", "let d: Decimal[-30, 30; 0, 2; exact] = decimal(5, 1) in d * d = decimal(25, 2)", Holds),
+        ("Decimal division", "let d: Decimal[-30, 30; 0, 2; exact] = decimal(5, 1) in d / d = decimal(1, 0)", Holds),
+        ("Decimal negation and order", "let d: Decimal[-30, 30; 0, 2; exact] = decimal(5, 1) in -d < d", Holds),
+        ("typed false", "let a: Rational[1, 1; 1, 3] = rational(1, 2) in a = rational(1, 3)", False),
+        ("guarded if", "if x.i = 0 then true else (let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1))", Holds),
+        ("guarded or", "x.i = 0 or (let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1))", Holds),
+        ("guarded and", "x.i != 0 and (let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1))", False),
+        ("guarded implies", "x.i != 0 implies (let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1))", Holds),
+        ("reached division by zero", "let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1)", DivisionByZero),
+        ("canonical Rational out of domain", "let q: Rational[1, 2; 2, 2] = (1 + x.i) / (1 + x.i) in q = rational(1, 2)", RationalOutOfDomain),
+        ("inexact Decimal", "let one: Decimal[0, 20; 0, 2; exact] = decimal(1, 0) in one / decimal(3, 0) = one", InexactDecimal),
+        ("Decimal out of domain", "let d: Decimal[0, 20; 1, 2; exact] = decimal(15, 1) in d + d = d", DecimalOutOfDomain),
     ];
     let cancel = filament_exact::Cancel::new();
     let root = crate::route::TestRoot::with_limits(UNLIMITED, &cancel);
-    for (body, expected) in cases {
+    for (case, body, expected) in cases {
+        eprintln!("exact numeric parity case {case}: {body}");
         let (package, (relation, _), _) =
             relation_claims::package_and_relation(Vault::Secure, &declaration(body));
         let mut ctx = root.exec();
@@ -311,7 +305,7 @@ fn exact_tuple_numeric_operations_and_native_stop_boundaries() {
             &SmtEncodingLimits::default(),
             &ctx,
         )
-        .unwrap_or_else(|error| panic!("{body}: {error:?}"));
+        .unwrap_or_else(|error| panic!("{case}: {error:?}"));
         assert_native(
             &package,
             &relation,
@@ -618,7 +612,7 @@ fn exact_tuple_ignores_unread_rational_fields_preserving_production_refusal() {
 
     let document = rational_model_document();
     let vault = || Vault::Custom("post Step using v on V::Vault::step { self.l = 0 }\n");
-    let body = "let sum: Rational[-2, 2; 1, 2] = x.i + y.i in sum = rational(1, 1)";
+    let body = "let total: Rational[-2, 2; 1, 2] = x.i + y.i in total = rational(1, 1)";
     let (package, (relation, _), document) = relation_claims::package_and_relation_with_document(
         document.clone(),
         vault(),
