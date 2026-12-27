@@ -317,20 +317,44 @@ impl ModelSystem<'_> {
         &self,
         ctx: &EvalContext<'_>,
     ) -> Result<Arc<Vec<ObjectReference>>, ClockDomainRefusal> {
-        let candidates = self.clock_place_references(ctx)?;
+        let candidates = self.clock_reference_candidates(None, ctx)?;
         Ok(Arc::new(objects_of(&candidates, ctx)?))
     }
 
-    /// Share the original model's exact clock-place candidates under its declared bounds.
-    /// Includes admitted identities of clock places that are absent in a given state.
+    /// Share the original model's admitted clock-place candidates under its declared bounds.
+    /// An unprepared domain returns `None` without constructing or funding candidates.
     ///
     /// # Errors
-    /// The original clock-domain admission failure or construction stop under `ctx`.
-    pub fn clock_place_references(
+    /// An existing admission refusal or the caller's original stop.
+    pub fn retained_clock_place_references(
         &self,
-        ctx: &EvalContext<'_>,
-    ) -> Result<Arc<Vec<ClockPlaceReference>>, ClockDomainRefusal> {
-        self.clock_reference_candidates(None, ctx)
+        bounds: &Bounds,
+    ) -> Result<Option<Arc<Vec<ClockPlaceReference>>>, ClockDomainRefusal> {
+        self.retained_clock_reference_candidates(None, bounds)
+    }
+
+    pub(super) fn retained_clock_reference_candidates(
+        &self,
+        selectors: Option<&ClockSelectorMaxima>,
+        bounds: &Bounds,
+    ) -> Result<Option<Arc<Vec<ClockPlaceReference>>>, ClockDomainRefusal> {
+        let poll = || {
+            bounds
+                .poll()
+                .map_err(|stop| ClockDomainRefusal::Stopped(ExpansionFailure::from_stop(stop)))
+        };
+        poll()?;
+        let cache = self
+            .clock_candidates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (selection, candidates) in cache.iter() {
+            poll()?;
+            if selection.as_ref() == selectors {
+                return candidates.clone().map(Some);
+            }
+        }
+        Ok(None)
     }
 
     /// [`Self::clock_reference_identities`] under the exploration-derived
@@ -1046,14 +1070,22 @@ mod tests {
             .population_slots(&foreign, &bounds)
             .unwrap()
             .is_none());
-        crate::simulation::test_route::with_ctx(|ctx| {
-            let retry = system
-                .clock_place_references(ctx)
-                .expect("the live retry returns the complete original domain");
-            let repeated = system.clock_place_references(ctx).unwrap();
-            assert!(std::sync::Arc::ptr_eq(&retry, &repeated));
-            assert_eq!(retry.as_ref(), &expected);
+        assert!(system
+            .retained_clock_place_references(&bounds)
+            .unwrap()
+            .is_none());
+        assert!(system.clock_candidates.lock().expect("cache").is_empty());
+        let retry = crate::simulation::test_route::with_ctx(|ctx| {
+            system
+                .clock_reference_candidates(None, ctx)
+                .expect("the live retry returns the complete original domain")
         });
+        let retained = system
+            .retained_clock_place_references(&bounds)
+            .unwrap()
+            .unwrap();
+        assert!(std::sync::Arc::ptr_eq(&retry, &retained));
+        assert_eq!(retry.as_ref(), &expected);
     }
 
     /// Repeated seed references are still charged during traversal, so a

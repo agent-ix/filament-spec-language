@@ -107,19 +107,20 @@ impl Layout {
 }
 
 impl TimedSystem<'_, '_> {
-    /// Share the original timed subject's exact clock references under its admitted selector bounds.
+    /// Share the original timed subject's prepared clock references for its admitted selectors.
+    /// An unprepared domain returns `None`.
     ///
     /// # Errors
-    /// The original clock-domain admission failure or construction stop under `ctx`.
-    pub fn clock_place_references(
+    /// An existing admission refusal or the caller's original stop.
+    pub fn retained_clock_place_references(
         &self,
-        ctx: &EvalContext<'_>,
+        bounds: &filament_exact::Bounds,
     ) -> Result<
-        std::sync::Arc<Vec<filament_exact::ClockPlaceReference>>,
+        Option<std::sync::Arc<Vec<filament_exact::ClockPlaceReference>>>,
         super::super::ClockDomainRefusal,
     > {
         self.system
-            .clock_reference_candidates(Some(&self.clock_selectors), ctx)
+            .retained_clock_reference_candidates(Some(&self.clock_selectors), bounds)
     }
 
     /// Original operation key and checked signature for each effective

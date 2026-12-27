@@ -16,6 +16,15 @@ use ix_trace_rs::implements;
 use super::{ModelSimState, ModelStateProvenance, ModelSystem};
 
 impl ModelSystem<'_> {
+    /// Borrow the prepared packed layout, when the original system admitted one.
+    ///
+    /// # Errors
+    /// The original caller's stop when borrowing the layout.
+    pub fn retained_packed_layout(&self, bounds: &Bounds) -> Result<Option<&PackedLayout>, Stop> {
+        bounds.poll()?;
+        Ok(self.packed_layout.get().and_then(Option::as_deref))
+    }
+
     /// Borrow the selected population's complete finite key universe in its retained order.
     /// A key remains available as an identity when no object occupies it in a particular state.
     ///
