@@ -71,6 +71,7 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::FairnessKind;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::bound::DomainKind;
+pub use fsl_foundation::ObligationForm;
 use fsl_foundation::{BackendId, ReductionKind};
 #[cfg(test)]
 use fsl_foundation::{Code, EmptyBackendIdentity};
@@ -303,6 +304,7 @@ pub struct BackendDescriptor {
     fairness_kinds: BTreeSet<FairnessKind>,
     memory_models: BTreeSet<MemoryModelName>,
     reductions: BTreeSet<ReductionKind>,
+    obligation_forms: BTreeSet<ObligationForm>,
     state_graph_forms: BTreeSet<StateGraphFormKind>,
     evidence_kinds: BTreeSet<EvidenceKind>,
     dynamics: Option<BTreeSet<DynamicsKind>>,
@@ -440,6 +442,7 @@ pub fn descriptor_from_manifest<'a>(
         max_cases: None,
         memory_models,
         reductions,
+        obligation_forms: BTreeSet::new(),
         state_graph_forms: BTreeSet::new(),
         timed: false,
         task_product: false,
@@ -708,6 +711,7 @@ impl BackendDescriptor {
             fairness_kinds: BTreeSet::new(),
             memory_models: BTreeSet::new(),
             reductions: BTreeSet::new(),
+            obligation_forms: BTreeSet::new(),
             state_graph_forms: BTreeSet::new(),
             evidence_kinds,
             dynamics: None,
@@ -773,10 +777,27 @@ impl BackendDescriptor {
         self
     }
 
+    /// Declare the exact FSpec FR-349 obligation forms this backend decides.
+    /// An empty set omits `obligation_forms` from the FR-331 manifest.
+    #[must_use]
+    #[implements("FR-075-AC-25", "FSpec-FR-349-AC-2")]
+    pub fn with_obligation_forms(
+        mut self,
+        forms: impl IntoIterator<Item = ObligationForm>,
+    ) -> Self {
+        self.obligation_forms = forms.into_iter().collect();
+        self
+    }
+
+    /// The backend's published FR-349 obligation forms.
+    pub fn obligation_forms(&self) -> &BTreeSet<ObligationForm> {
+        &self.obligation_forms
+    }
+
     /// Whether this backend accepts the complete induction obligation.
     #[implements("FSpec-FR-347-AC-2")]
     pub fn supports_induction(&self) -> bool {
-        self.induction
+        (self.induction || self.obligation_forms.contains(&ObligationForm::Induction))
             && self
                 .advertises
                 .contains(&(Capability::ValueValidity, Mode::Unbounded))

@@ -174,6 +174,7 @@ pub(super) fn source(
                 Ok(TargetParameter {
                     node,
                     domain: parameter_domain(ty, graph.scope().types(), bounds, storage)?,
+                    integer_set: None,
                 })
             })
             .collect::<Result<_, Stop>>()
@@ -279,6 +280,7 @@ pub(super) fn admitted(
                         bounds,
                         storage,
                     )?,
+                    integer_set: None,
                 })
             })
             .collect::<Result<_, Stop>>()

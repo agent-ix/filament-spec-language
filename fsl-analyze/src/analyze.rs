@@ -90,6 +90,7 @@ use fsl_foundation::budget::{Budget, DiagnosticGrant};
 use fsl_foundation::diagnostic::exit_category_of;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::CheckedPackage;
+use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::planner::InterfaceMismatchWire;
 use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::statistical::StatisticalRecord;
@@ -443,6 +444,12 @@ impl Engine {
     /// engine, the negotiated manifest entry its requests name.
     pub(crate) fn descriptor(&self) -> &BackendDescriptor {
         &self.descriptor
+    }
+
+    /// The FR-331 manifest member of this registered engine, including its
+    /// existing tool and advertised capability pairs.
+    pub fn manifest_wire(&self) -> serde_json::Value {
+        hybrid_process::descriptor_wire(&self.descriptor, &self.tool)
     }
 
     /// A probe engine `id` that advertises every capability kind in bounded
@@ -968,8 +975,8 @@ const MODEL_CHECK_COUNTS: [Setting; 11] = [
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 51] = {
-    let mut settings = [Setting::IdentityInputBytes; 51];
+pub const ENGINE_SETTINGS: [Setting; 53] = {
+    let mut settings = [Setting::IdentityInputBytes; 53];
     settings[1] = Setting::ExpansionMaxCandidates;
     let (_, engines) = settings.split_at_mut(2);
     let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
@@ -977,6 +984,8 @@ pub const ENGINE_SETTINGS: [Setting; 51] = {
     other.copy_from_slice(&[
         Setting::HybridMaxSolverSteps,
         Setting::HybridMaxSolverTime,
+        Setting::SmtMaxSolverSteps,
+        Setting::SmtMaxSolverTime,
         Setting::CertificateCheckMaxCertificateEdges,
         Setting::CertificateCheckMaxCertificateBytes,
         Setting::CertificateCheckMaxWorkingBytes,
@@ -1043,6 +1052,20 @@ impl EngineBounds {
     #[must_use]
     pub fn get(&self, setting: Setting) -> Option<u64> {
         Self::index(setting).and_then(|index| self.values[index])
+    }
+
+    /// The caller's admitted solver bounds over the existing FR-315 defaults.
+    #[implements("FR-315-AC-42")]
+    pub(crate) fn smt_run_limits(&self) -> fsl_replay::SmtRunLimits {
+        let defaults = fsl_replay::SmtRunLimits::default();
+        fsl_replay::SmtRunLimits {
+            max_solver_steps: self
+                .get(Setting::SmtMaxSolverSteps)
+                .unwrap_or(defaults.max_solver_steps),
+            max_solver_time: self
+                .get(Setting::SmtMaxSolverTime)
+                .unwrap_or(defaults.max_solver_time),
+        }
     }
 
     /// Record the caller's `bound` for `setting`; `false` when `setting` is
@@ -1226,6 +1249,7 @@ impl EngineBounds {
     #[implements("FR-255-AC-49")]
     pub fn admit_bounds(&self) -> Result<(), AnalyzeRefusal> {
         self.hybrid_budget(fsl_replay::SolverBudget::default())?;
+        self.admit_smt_bounds()?;
         // FR-255's model-check engine rows are FR-331 counts. Preserve
         // zero witness samples and leave unrelated u64 allowances alone.
         for setting in MODEL_CHECK_COUNTS {
@@ -1235,6 +1259,21 @@ impl EngineBounds {
             if (value == 0 && setting.is_positive_count())
                 || fsl_replay::outcome::accounting::AccountingCount::new(value).is_err()
             {
+                return Err(AnalyzeRefusal::CallerBound {
+                    setting,
+                    refusal: fsl_replay::BudgetRefusal::OutOfDomain(setting.name()),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    #[implements("FR-315-AC-42")]
+    pub(crate) fn admit_smt_bounds(&self) -> Result<(), AnalyzeRefusal> {
+        for setting in [Setting::SmtMaxSolverSteps, Setting::SmtMaxSolverTime] {
+            if self.get(setting).is_some_and(|value| {
+                value == 0 || fsl_replay::outcome::accounting::AccountingCount::new(value).is_err()
+            }) {
                 return Err(AnalyzeRefusal::CallerBound {
                     setting,
                     refusal: fsl_replay::BudgetRefusal::OutOfDomain(setting.name()),
@@ -1346,6 +1385,14 @@ impl EngineBounds {
     fn stated(&self, item: &document::ItemSelection) -> Vec<Setting> {
         use Setting as S;
         let mut stated = Vec::new();
+        if let Some(limits) = item.temporal.as_ref().and_then(|temporal| temporal.limits) {
+            if limits.max_solver_steps.is_some() {
+                stated.push(S::SmtMaxSolverSteps);
+            }
+            if limits.max_solver_time.is_some() {
+                stated.push(S::SmtMaxSolverTime);
+            }
+        }
         if let Some(encoding) = item
             .temporal
             .as_ref()
@@ -1946,10 +1993,8 @@ pub struct AnalyzeOutcome {
         std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
     /// The per-item outcomes.
     pub records: Vec<TerminalRecord>,
-    /// Native protocol items admitted before H, keyed by their request index.
-    /// The document writer consumes these instead of charging them a second time.
-    pub(crate) precomputed_outcomes:
-        std::collections::BTreeMap<RequestIndex, Result<OutcomeItem, OutcomeItemError>>,
+    /// Original native output owners retained by request index for the document writer.
+    pub(crate) precomputed_outcomes: PrecomputedOutcomes,
     /// Actual dispatch and settlement facts before terminal record projection.
     pub(crate) diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
     /// Exactly the counterexamples whose native replay reproduced a refutation.
@@ -1975,6 +2020,19 @@ pub struct AnalyzeOutcome {
     pub graphs: DocumentGraphs,
     /// One request-owned budget shared across every document projection.
     pub(crate) output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
+}
+
+pub(crate) type PrecomputedOutcomes = std::collections::BTreeMap<RequestIndex, PrecomputedOutcome>;
+
+#[derive(Debug)]
+pub(crate) enum PrecomputedOutcome {
+    /// A native item already admitted before H and consumed once by the writer.
+    Item(Option<Result<OutcomeItem, OutcomeItemError>>),
+    /// The original admitted accounting after first-party linked SMT settlement.
+    LinkedSmtAccounting {
+        backend: BackendId,
+        accounting: ItemAccounting,
+    },
 }
 
 /// The node graphs of the packages a run analyzed, which index the node ids of
@@ -2271,6 +2329,7 @@ impl ItemDetail {
                 .or(record.stopped_exploration),
             checker: model
                 .and_then(|model| model.checker())
+                .or(record.provider_checker)
                 .or_else(|| refinement.and_then(|record| record.checker()))
                 .or_else(|| {
                     record
@@ -3529,13 +3588,10 @@ fn analyze_document_routed_with_conformance<'a, A>(
     )
 }
 
-#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
+#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11", "FR-621-AC-50")]
 fn analyze_document_routed_with_precomputed<'a, A>(
     views: RoutedRecordViews<'_, '_, '_, A>,
-    precomputed_outcomes: &mut std::collections::BTreeMap<
-        RequestIndex,
-        Result<OutcomeItem, OutcomeItemError>,
-    >,
+    precomputed_outcomes: &mut PrecomputedOutcomes,
     mut conformance: std::collections::BTreeMap<
         RequestIndex,
         fsl_replay::outcome::ProtocolConformanceOutput,
@@ -3560,9 +3616,24 @@ fn analyze_document_routed_with_precomputed<'a, A>(
     let mut stage = OutcomeStage::S4;
     for record in records.iter_mut() {
         let index = record.request_index();
-        let item = match precomputed_outcomes.remove(&index) {
-            Some(item) => item?,
-            None => analyze_item(record, counterexamples, exec, output_admission)?,
+        let retained = precomputed_outcomes.get_mut(&index);
+        let item = match retained {
+            Some(PrecomputedOutcome::Item(item)) => match item.take() {
+                Some(item) => item?,
+                None => analyze_item(record, counterexamples, exec, output_admission)?,
+            },
+            Some(PrecomputedOutcome::LinkedSmtAccounting {
+                backend,
+                accounting,
+            }) if record.backend() == Some(&*backend) && !record.settled_by_disposition() => {
+                analyze_item(record, counterexamples, exec, output_admission)?
+                    .with_recording_accounting(
+                        accounting
+                            .validate_identity(index, AccountingSettlement::Result)
+                            .map(|()| accounting.clone()),
+                    )
+            }
+            _ => analyze_item(record, counterexamples, exec, output_admission)?,
         };
         let item = match (
             shared_recording_outputs.get(&index),
@@ -3819,7 +3890,7 @@ impl Engines {
         snapshot.sort_by_key(|(id, _)| *id);
         snapshot
             .into_iter()
-            .map(|(_, engine)| hybrid_process::descriptor_wire(&engine.descriptor, &engine.tool))
+            .map(|(_, engine)| engine.manifest_wire())
             .collect()
     }
 
@@ -4161,6 +4232,11 @@ pub(crate) enum EngineReport {
         original: Box<EngineReport>,
         identity: fsl_replay::ConformanceRecordingIdentity,
     },
+    /// A same-query secondary solver result beside the original native report.
+    SmtCrossChecked {
+        original: Box<EngineReport>,
+        run: fsl_replay::CrossCheckRun,
+    },
     /// One original native report with an exact consuming-use refusal.
     /// Only consuming_use constructs this, at most once per report.
     ConsumingUse {
@@ -4262,6 +4338,13 @@ pub(crate) struct FiniteHyperReport {
 }
 
 impl EngineReport {
+    pub(crate) fn with_smt_cross_check(self, run: fsl_replay::CrossCheckRun) -> Self {
+        Self::SmtCrossChecked {
+            original: Box::new(self),
+            run,
+        }
+    }
+
     /// Transform the retained report without dropping its original accounting.
     #[implements("FR-621-AC-37")]
     pub(crate) fn map_report(self, map: impl FnOnce(Self) -> Self) -> Self {
@@ -5134,6 +5217,7 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     pub item_diagnostics: Vec<OutcomeDiagnostic>,
     /// Item-associated provider diagnostic retained for the outcome document.
     pub provider_diagnostic: Option<Box<fsl_replay::OutcomeDiagnostic>>,
+    pub(crate) provider_checker: Option<fsl_replay::CertificateChecker>,
     pub(crate) authored_induction: Option<Box<crate::provider::RetainedAuthoredInduction>>,
     /// What the engine had explored when a stop left the item no native record
     /// to hold its counts (FR-621 `exploration`).
@@ -5232,6 +5316,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            provider_checker,
             authored_induction,
             stopped_exploration,
         } = self;
@@ -5289,6 +5374,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            provider_checker,
             authored_induction,
             stopped_exploration,
         }
@@ -5359,6 +5445,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            provider_checker,
             authored_induction,
             stopped_exploration,
         } = self;
@@ -5416,6 +5503,7 @@ impl<Record> AnalyzeRecord<Record> {
                             item_admission_diagnostic,
                             item_diagnostics,
                             provider_diagnostic,
+                            provider_checker,
                             authored_induction,
                             stopped_exploration,
                         },
@@ -5473,6 +5561,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            provider_checker,
             authored_induction,
             stopped_exploration,
         })
@@ -5547,6 +5636,7 @@ impl AnalyzeRecord {
             item_diagnostics: Vec::new(),
             provider_diagnostic: None,
             authored_induction: None,
+            provider_checker: None,
             stopped_exploration: None,
         }
     }
@@ -6421,7 +6511,7 @@ type RetainedRecordSplitWithPrecomputed = (
     Vec<TerminalRecord>,
     Vec<ItemCounterexample>,
     Vec<RecordingSettlement>,
-    std::collections::BTreeMap<RequestIndex, Result<OutcomeItem, OutcomeItemError>>,
+    PrecomputedOutcomes,
 );
 
 #[implements("FR-621-AC-42")]
@@ -6438,10 +6528,14 @@ pub(crate) fn split_records_over_retaining_with_precomputed(
     let mut precomputed_outcomes = std::collections::BTreeMap::new();
     for mut record in records {
         if let Some(outcome) = record.precomputed_outcome.take() {
-            precomputed_outcomes.insert(record.request_index, outcome);
+            precomputed_outcomes.insert(
+                record.request_index,
+                PrecomputedOutcome::Item(Some(outcome)),
+            );
         }
         if let Some(graph) = record.state_graph.take() {
-            let (terminal, retained) = into_terminal_with_recording(record);
+            let (terminal, retained) =
+                into_terminal_with_recording(record, &mut precomputed_outcomes);
             recording_settlements.extend(retained);
             if let Some(backend) = terminal.backend().cloned() {
                 counterexamples.push(ItemCounterexample {
@@ -6469,7 +6563,8 @@ pub(crate) fn split_records_over_retaining_with_precomputed(
             None => (record.spell(package, exec), None),
         };
         let counterexample = record.take_counterexample();
-        let (mut terminal, retained) = into_terminal_with_recording(record);
+        let (mut terminal, retained) =
+            into_terminal_with_recording(record, &mut precomputed_outcomes);
         recording_settlements.extend(retained);
         if matches!(terminal.value(), TerminalValue::Refuted) {
             if let (Some(Err(_)), Some(backend)) = (&wire, terminal.backend()) {
@@ -6500,8 +6595,10 @@ fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
 }
 
 #[implements("FR-621-AC-42")]
+#[implements("FR-621-AC-50")]
 fn into_terminal_with_recording(
     record: AnalyzeRecord,
+    precomputed_outcomes: &mut PrecomputedOutcomes,
 ) -> (TerminalRecord, Option<RecordingSettlement>) {
     let AnalyzeRecord {
         request_index,
@@ -6511,7 +6608,20 @@ fn into_terminal_with_recording(
         ..
     } = record;
     let terminal = terminal_from_settlement(request_index, settlement);
-    let retained = recording_owner.map(|owner| RecordingSettlement {
+    let Some(owner) = recording_owner else {
+        if let (Some(backend), Ok(accounting)) = (terminal.backend(), *accounting) {
+            if accounting.cross_check_tool().is_some() && !terminal.settled_by_disposition() {
+                precomputed_outcomes.entry(request_index).or_insert(
+                    PrecomputedOutcome::LinkedSmtAccounting {
+                        backend: backend.clone(),
+                        accounting,
+                    },
+                );
+            }
+        }
+        return (terminal, None);
+    };
+    let retained = RecordingSettlement {
         native_prefixes: owner.native_prefixes,
         counterexample_owner: owner.counterexample_owner,
         preparation_refusal: owner.preparation_refusal,
@@ -6520,8 +6630,8 @@ fn into_terminal_with_recording(
         accounting: owner.accounting.record(*accounting),
         assessment: owner.assessment,
         publication: owner.publication,
-    });
-    (terminal, retained)
+    };
+    (terminal, Some(retained))
 }
 
 #[implements("FR-621-AC-10")]
@@ -6590,14 +6700,17 @@ mod terminal_from_settlement_tests {
         assert_eq!(refusal.backend(), Some(&backend));
         assert!(refusal.settled_by_disposition());
 
-        let (admission, retained) = into_terminal_with_recording(AnalyzeRecord::of(
-            RequestIndex::new(1),
-            AnalysisSettlement::Disposed(Disposed {
-                kind: DispositionKind::InvalidRequest,
-                backend: None,
-                diagnostic: diagnostic(),
-            }),
-        ));
+        let (admission, retained) = into_terminal_with_recording(
+            AnalyzeRecord::of(
+                RequestIndex::new(1),
+                AnalysisSettlement::Disposed(Disposed {
+                    kind: DispositionKind::InvalidRequest,
+                    backend: None,
+                    diagnostic: diagnostic(),
+                }),
+            ),
+            &mut PrecomputedOutcomes::new(),
+        );
         assert_eq!(admission.backend(), None);
         assert!(admission.settled_by_disposition());
         assert!(retained.is_none());
@@ -6721,11 +6834,17 @@ fn run(
     // and settle this and later supported items as incomplete without asking
     // result materialization to run under the newly cancelled context.
     if let Some(source) = checkpoint(index).or_else(|| cancel.cause()) {
-        return record(terminal(TerminalRecord::incomplete(
+        let mut interrupted = record(terminal(TerminalRecord::incomplete(
             index,
             backend,
             interrupted_cause(source),
-        )));
+        )))?;
+        if let Some(Ok(answer)) = settled.remove(&index) {
+            if let Some(accounting) = answer.into_cross_check_accounting() {
+                *interrupted.accounting = Ok(accounting);
+            }
+        }
+        return Ok(interrupted);
     }
     let report = match work {
         ItemWork::Engine(work) => work(
@@ -6818,6 +6937,7 @@ fn must_settle_original_refusal(report: &EngineReport) -> bool {
         EngineReport::Provider(report) => provider_has_native_contract_stop(report),
         EngineReport::Accounted { original, .. }
         | EngineReport::RecordingIdentity { original, .. }
+        | EngineReport::SmtCrossChecked { original, .. }
         | EngineReport::ConsumingUse { original, .. } => must_settle_original_refusal(original),
         _ => false,
     }
@@ -6916,6 +7036,7 @@ fn verdict_cancellation(
     let mut report = report;
     while let EngineReport::Accounted { original, .. }
     | EngineReport::RecordingIdentity { original, .. }
+    | EngineReport::SmtCrossChecked { original, .. }
     | EngineReport::ConsumingUse { original, .. } = report
     {
         report = original;
@@ -6955,6 +7076,7 @@ fn explored_counts(report: &EngineReport) -> Option<fsl_replay::RunStats> {
                 original
             }
             EngineReport::RecordingIdentity { original, .. }
+            | EngineReport::SmtCrossChecked { original, .. }
             | EngineReport::ConsumingUse { original, .. } => original,
             _ => break,
         };
@@ -6981,6 +7103,7 @@ fn retained_accounting(
     match report {
         EngineReport::Accounted { accounting, .. } => Some(accounting),
         EngineReport::RecordingIdentity { original, .. }
+        | EngineReport::SmtCrossChecked { original, .. }
         | EngineReport::ConsumingUse { original, .. } => retained_accounting(original),
         _ => None,
     }
@@ -6999,6 +7122,7 @@ fn cancelled_terminal(
     match report {
         EngineReport::Accounted { original, .. }
         | EngineReport::RecordingIdentity { original, .. }
+        | EngineReport::SmtCrossChecked { original, .. }
         | EngineReport::ConsumingUse { original, .. } => {
             cancelled_terminal(*original, index, backend, source)
         }
@@ -7284,6 +7408,7 @@ enum Overlay {
         Option<fsl_replay::RunStats>,
     ),
     RecordingIdentity(fsl_replay::ConformanceRecordingIdentity),
+    SmtCrossCheck(fsl_replay::CrossCheckRun),
     Clause(
         Option<ObjectReference>,
         Option<fsl_replay::NonZeno>,
@@ -7339,6 +7464,10 @@ fn settle(
                 overlays.push(Overlay::RecordingIdentity(identity));
                 pending_report = *original;
             }
+            EngineReport::SmtCrossChecked { original, run } => {
+                overlays.push(Overlay::SmtCrossCheck(run));
+                pending_report = *original;
+            }
             EngineReport::ConsumingUse {
                 original,
                 failure,
@@ -7376,6 +7505,7 @@ fn settle(
         }
         EngineReport::Accounted { .. }
         | EngineReport::RecordingIdentity { .. }
+        | EngineReport::SmtCrossChecked { .. }
         | EngineReport::Clause(..) => {
             unreachable!("report decorators are unwrapped before settlement")
         }
@@ -7430,6 +7560,7 @@ fn settle(
             let mut settled = record(terminal(provider.record), None);
             settled.provider_diagnostic = provider.diagnostic.map(Box::new);
             settled.authored_induction = provider.authored_induction;
+            settled.provider_checker = provider.checker;
             if let Some(accounting) = provider.accounting {
                 *settled.accounting = Ok(accounting);
             }
@@ -8170,6 +8301,25 @@ fn settle(
                 settled.over_reference = over;
                 settled.non_zeno = non_zeno;
                 settled.backend_counterexample = wire;
+            }
+            Overlay::SmtCrossCheck(run) => {
+                let mut disagreement = false;
+                *settled = (*settled).map_terminal(|record| {
+                    let record = crate::provider::apply_cross_check(*record, run);
+                    disagreement = matches!(
+                        record.value(),
+                        fsl_replay::TerminalValue::Inconclusive(
+                            fsl_replay::InconclusiveCause::CrossCheckDisagreement { .. }
+                        )
+                    );
+                    Box::new(record)
+                });
+                if disagreement {
+                    settled.model_check = None;
+                    settled.hyper_check = None;
+                    settled.over_reference = None;
+                    settled.backend_counterexample = None;
+                }
             }
         }
     }

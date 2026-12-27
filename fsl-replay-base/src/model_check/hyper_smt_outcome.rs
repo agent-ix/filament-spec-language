@@ -30,6 +30,7 @@ use fsl_foundation::stop_record::StopRecord;
 /// The request has these five members and no other: the clause and the
 /// subjects carry the checked nodes the encoder reads, so it needs no
 /// evaluator seam.
+#[derive(Clone, Copy)]
 pub struct HyperQueryRequest<'a> {
     /// The checked hyper clause (FR-172).
     pub clause: &'a CheckedHyperClause,
