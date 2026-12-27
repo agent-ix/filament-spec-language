@@ -2942,8 +2942,8 @@ impl TryFrom<Setting> for CheckingLimitKind {
 
     /// The reverse of [`CheckingLimitKind::setting`], for `check::mod`'s
     /// `StageFailure::Limit` arm. Matched exhaustively rather than with a
-    /// `_` catch-all, so a new setting forces a decision here. Every other
-    /// setting names a limit of a stage other than checking, and refuses.
+    /// `_` catch-all, so a new setting forces a decision here. The remaining
+    /// settings return the original setting as an error.
     #[implements("FR-255-AC-50", "FR-255-AC-51")]
     fn try_from(setting: Setting) -> Result<Self, Setting> {
         match setting {
@@ -3078,6 +3078,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::ZoneCheckMaxZoneBytes
             | Setting::ZoneCheckMaxCheckWork
             | Setting::AnalysisRetainedBytes
+            | Setting::AnalysisPackingWorkspaceBytes
             | Setting::StorageCheckerBytes
             | Setting::StorageCacheBytes
             | Setting::StorageSessionBytes

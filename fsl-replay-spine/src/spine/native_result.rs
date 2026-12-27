@@ -860,12 +860,8 @@ fn validate_compile_limit(refusal: &RefusalRecord) -> Result<(), NativeRunReadEr
     }
     let text = |name: &str| fields.get(name).and_then(FieldValue::text);
     let setting = text("setting")
-        .and_then(|name| {
-            fsl_foundation::Setting::ALL
-                .iter()
-                .copied()
-                .find(|setting| setting.name() == name)
-        })
+        .and_then(fsl_foundation::Setting::from_name)
+        .filter(|setting| *setting != fsl_foundation::Setting::AnalysisPackingWorkspaceBytes)
         .ok_or_else(invalid)?;
     let bound = text("bound")
         .and_then(|value| value.parse::<u64>().ok())
