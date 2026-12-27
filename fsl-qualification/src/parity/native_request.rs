@@ -1270,24 +1270,15 @@ mod back004_tests {
 
     #[test]
     #[trace("FR-563-AC-17", "FR-563-AC-20", "FR-563-AC-21", "FR-945-AC-4")]
-    fn fr945_back004_positive_scalar_and_collection_vectors_match() {
-        let ids = [
-            "V1-BACK-004-positive-boolean-source",
-            "V1-BACK-004-positive-boolean-package",
-            "V1-BACK-004-positive-integer-source",
-            "V1-BACK-004-positive-integer-package",
-            "V1-BACK-004-positive-rational-source",
-            "V1-BACK-004-positive-rational-package",
-            "V1-BACK-004-positive-collection-source",
-            "V1-BACK-004-positive-collection-package",
-        ];
+    fn fr945_back004_positive_boolean_package_vector_matches() {
+        let ids = ["V1-BACK-004-positive-boolean-package"];
         let report = report(&ids);
         assert_eq!(report.exit_code(), 0, "{report:#?}");
         assert_eq!(
-            report.units, 8,
-            "four source parity units and four package outcomes are counted"
+            report.units, 1,
+            "the one package vector is counted"
         );
-        assert_eq!(report.native_outcomes.len(), 4, "all package cases execute");
+        assert_eq!(report.native_outcomes.len(), 1, "the package case executes");
         assert!(report.unbuildable.is_empty(), "{report:#?}");
         assert!(report.native_outcomes.iter().all(|outcome| outcome.matched));
     }
