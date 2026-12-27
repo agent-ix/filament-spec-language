@@ -3594,11 +3594,14 @@ fn version_four_checkpoint_restores_pending_decided_and_stop_reports() {
     let mut checkpoint: Value = serde_json::from_slice(saved.as_bytes()).unwrap();
     checkpoint["format"] = json!("filament.monitor-state/4");
     // The established /4 representation for a terminal evaluator stop.
+    let setting = fsl_foundation::Setting::StorageSessionBytes.name();
+    let cause = filament_exact::StopCause::StorageLimit.as_str();
+    let unit = filament_exact::StopUnit::Bytes.as_str();
     checkpoint["clauses"][2] = json!({
         "state":null, "decided_state":null, "progress_state":null,
         "settled_step":2, "trigger":"limit", "reading":null, "limited":"stop",
-        "incomplete":{"cause":"storage-limit", "setting":"storage.pending_bytes", "bound":64,
-                      "needed":{"kind":"exact", "amount":65, "unit":"bytes"}},
+        "incomplete":{"cause":cause, "setting":setting, "bound":64,
+                      "needed":{"kind":"exact", "amount":65, "unit":unit}},
         "announced":true, "counts":{"breaches":0, "breaches_complete":false},
     });
     let legacy = MonitorState::from_bytes(serde_json::to_vec(&checkpoint).unwrap());
