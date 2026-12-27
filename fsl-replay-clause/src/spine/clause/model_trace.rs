@@ -891,7 +891,8 @@ mod tests {
             7,
             8,
             StopUnit::Count,
-        );
+        )
+        .expect("a configured candidate limit");
         let disposition = expansion_stop(ExpansionFailure::Stopped(stop.clone()));
         let ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(reached)) =
             &disposition

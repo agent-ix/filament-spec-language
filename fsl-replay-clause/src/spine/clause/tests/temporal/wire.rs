@@ -170,7 +170,8 @@ fn a_candidate_bound_stop_names_its_bound_and_setting() {
         1,
         2,
         StopUnit::Count,
-    );
+    )
+    .expect("a configured candidate limit");
     expected.location = Some(location("condition", 3));
     expected.call_stack.push(CallFrame {
         callee: "advance".to_owned(),

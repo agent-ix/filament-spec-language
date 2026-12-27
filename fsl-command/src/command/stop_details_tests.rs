@@ -13,7 +13,8 @@ fn a_package_read_stop_retains_only_the_common_stop_and_its_pointer() {
         10,
         11,
         StopUnit::Bytes,
-    );
+    )
+    .expect("a configured package read limit");
     stop.call_stack.push(CallFrame {
         callee: "read".to_owned(),
         location: None,

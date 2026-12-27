@@ -3318,6 +3318,7 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
         limit,
         value,
         setting,
+        stop: None,
         provider_type: None,
         store: None,
         spill_operation: None,
