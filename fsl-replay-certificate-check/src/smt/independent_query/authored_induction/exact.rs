@@ -93,7 +93,7 @@ pub(crate) fn encode(
     let x = Term::constant("p0");
     let y = Term::constant("p1");
     let edge = stage(
-        project(&grid, step, &[&x, &y], &mut meter).and_then(|term| term.require(Kind::Boolean)),
+        project(&grid, step, &[&x, &y], Kind::Boolean, &mut meter),
         "checked step role",
     )?;
     let difference = stage(
@@ -102,10 +102,9 @@ pub(crate) fn encode(
     )?;
     let previous = meter.copy(&x)?.minus(Term::Int(difference));
 
-    let original_base = project(&grid, base, &[&x], &mut meter)?.require(Kind::Boolean)?;
-    let property_next = project(&grid, property, &[&x], &mut meter)?.require(Kind::Boolean)?;
-    let coverage_edge =
-        project(&grid, step, &[&previous, &x], &mut meter)?.require(Kind::Boolean)?;
+    let original_base = project(&grid, base, &[&x], Kind::Boolean, &mut meter)?;
+    let property_next = project(&grid, property, &[&x], Kind::Boolean, &mut meter)?;
+    let coverage_edge = project(&grid, step, &[&previous, &x], Kind::Boolean, &mut meter)?;
     let rank_next = rank_expression(&grid, rank, &[&x], &mut meter)?;
     let original = grid.membership(&x, domain, &mut meter)?;
     let previous = grid.membership(&previous, domain, &mut meter)?;
@@ -130,8 +129,8 @@ pub(crate) fn encode(
     ]);
     let base_predicate = Term::all([original, Term::any([base_property, coverage, floor])]);
 
-    let earlier_property = project(&grid, property, &[&x], &mut meter)?.require(Kind::Boolean)?;
-    let later_property = project(&grid, property, &[&y], &mut meter)?.require(Kind::Boolean)?;
+    let earlier_property = project(&grid, property, &[&x], Kind::Boolean, &mut meter)?;
+    let later_property = project(&grid, property, &[&y], Kind::Boolean, &mut meter)?;
     let earlier_rank = rank_expression(&grid, rank, &[&x], &mut meter)?;
     let later_rank = rank_expression(&grid, rank, &[&y], &mut meter)?;
     let left_domain = grid.membership(&x, domain, &mut meter)?;
@@ -178,7 +177,7 @@ fn rank_expression(
     locals: &[&Term],
     meter: &mut Meter<'_>,
 ) -> Result<Expression> {
-    let rank = project(grid, role, locals, meter)?.require(Kind::Integer)?;
+    let rank = project(grid, role, locals, Kind::Integer, meter)?;
     let mut branches = vec![&rank.value];
     while let Some(branch) = branches.pop() {
         meter.visit()?;
@@ -254,6 +253,7 @@ fn project(
     grid: &Grid,
     role: &ReaderProtocolProjection,
     locals: &[&Term],
+    result_kind: Kind,
     meter: &mut Meter<'_>,
 ) -> Result<Expression> {
     let root = role.selected_function().ok_or(Failure::Unencodable)?.body;
@@ -263,7 +263,7 @@ fn project(
         meter.visit()?;
         let node = role.kind(index).ok_or(Failure::Unencodable)?;
         if done {
-            let term = combine(grid, node, &mut results, meter)?;
+            let term = combine(grid, node, &mut results, result_kind, meter)?;
             results.push(term);
             continue;
         }
@@ -300,7 +300,7 @@ fn project(
         }
     }
     match results.pop() {
-        Some(value) if results.is_empty() => Ok(value),
+        Some(value) if results.is_empty() => value.require(result_kind),
         _ => Err(Failure::Unencodable),
     }
 }
@@ -309,6 +309,7 @@ fn combine<C>(
     grid: &Grid,
     node: &NodeKind<C, CheckedLiteral>,
     values: &mut Vec<Expression>,
+    result_kind: Kind,
     meter: &mut Meter<'_>,
 ) -> Result<Expression> {
     use Kind::{Boolean, Exact, Integer};
@@ -319,13 +320,18 @@ fn combine<C>(
             let yes = pop()?.require(other.kind)?;
             let condition = pop()?.require(Boolean)?;
             let selector = meter.copy(&condition.value)?;
+            let branch_defined = if result_kind == Integer
+                && yes.defined.is_truth(true)
+                && other.defined.is_truth(true)
+            {
+                Term::truth(true)
+            } else {
+                condition.value.select(yes.defined, other.defined)
+            };
             Expression {
                 kind: other.kind,
                 value: selector.select(yes.value, other.value),
-                defined: Term::all([
-                    condition.defined,
-                    condition.value.select(yes.defined, other.defined),
-                ]),
+                defined: Term::all([condition.defined, branch_defined]),
             }
         }
         NodeKind::Not(_) => {

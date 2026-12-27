@@ -404,7 +404,15 @@ impl<'p, 'a, 'e> Projection<'p, 'a, 'e> {
                     .value
                     .clone()
                     .select(then.value, otherwise.role.value);
-                let defined = condition.value.select(then.defined, otherwise.role.defined);
+                // The guard remains demanded even when both branches are total.
+                let defined = if role == "order"
+                    && then.defined.is_truth(true)
+                    && otherwise.role.defined.is_truth(true)
+                {
+                    Term::truth(true)
+                } else {
+                    condition.value.select(then.defined, otherwise.role.defined)
+                };
                 (kind, value, Term::all([condition.defined, defined]))
             }
             _ => return Err(fail()),

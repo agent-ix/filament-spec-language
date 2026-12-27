@@ -45,9 +45,10 @@ fn induction_fixture_from_source(declaration: &str) -> Fixture {
 
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug)]
-enum NestedRankConditional {
+enum RankConditionalControl {
     Arithmetic,
     Guard,
+    PartialGuard,
 }
 
 #[cfg(feature = "test-support")]
@@ -55,7 +56,7 @@ enum NestedRankConditional {
 struct ExactInductionCandidate {
     holding: bool,
     unrelated_coverage_stop: bool,
-    nested_rank: Option<NestedRankConditional>,
+    rank_control: Option<RankConditionalControl>,
     original_bytes: Vec<u8>,
     identities: fsl_package::ReadIdentityRows,
     equality: fsl_package::ReadEqualityRows,
@@ -116,7 +117,10 @@ impl ExternalProvider for ExactInductionCandidate {
                     .expect("the checker joins the original emitted identity and equality rows");
                 let limits = fsl_replay::CertificateCheckLimits::default();
                 let occurrence = selection.target().claim();
-                if self.nested_rank.is_some() {
+                if matches!(
+                    self.rank_control,
+                    Some(RankConditionalControl::Arithmetic | RankConditionalControl::Guard)
+                ) {
                     assert!(matches!(candidate, Err(InductionEncodingRefusal::Expression("order"))));
                     let empty = || fsl_replay::RefutedQuery {
                         query: Vec::new(),
@@ -140,6 +144,14 @@ impl ExternalProvider for ExactInductionCandidate {
                 assert!(!step.contains("(<= (ite") && !step.contains("(>= (ite"));
                 let base_query = std::str::from_utf8(candidate.bytes(InductionQueryPart::Base)).unwrap();
                 assert!(!base_query.contains("(< (ite") && !base_query.contains("(<= (ite"));
+                let partial_guard = matches!(self.rank_control, Some(RankConditionalControl::PartialGuard));
+                if self.holding || partial_guard {
+                    assert!(!base_query.contains("(ite ") && !step.contains("(ite "));
+                }
+                if partial_guard {
+                    assert!(base_query.contains("(+ p0 p0)"));
+                    assert!(step.contains("(+ p1 p1)"));
+                }
                 let offset_spelling = step
                     .split_once("(= p1 (+ p0 ")
                     .expect("affine edge")
@@ -194,6 +206,16 @@ impl ExternalProvider for ExactInductionCandidate {
                         finding.check == NativeInductionCheck::StepProperty
                             && finding.predecessor.is_some() && finding.stop.is_some()
                     }));
+                } else if partial_guard {
+                    assert_eq!(native.failures.len(), 2, "{:?}", native.failures);
+                    assert!(native.failures.iter().any(|finding| {
+                        finding.check == NativeInductionCheck::RankFloor
+                            && finding.predecessor.is_none() && finding.stop.is_some()
+                    }));
+                    assert!(native.failures.iter().any(|finding| {
+                        finding.check == NativeInductionCheck::RankDescent
+                            && finding.predecessor.is_some() && finding.stop.is_some()
+                    }));
                 } else if self.holding {
                     assert!(native.failures.is_empty(), "{:?}", native.failures);
                 } else {
@@ -234,22 +256,22 @@ impl ExternalProvider for ExactInductionCandidate {
                     ),
                     Ok(fsl_replay::SmtProofCheck::Unencodable { .. }),
                 ));
-                match fsl_replay::check_exact_authored_induction_candidate_proof(
+                let empty_proof = fsl_replay::check_exact_authored_induction_candidate_proof(
                     &matching,
                     occurrence,
                     &certificate,
                     &limits,
                     &mut exec,
-                ) {
-                    Err(rejection) => {
-                        assert_ne!(rejection.rule, fsl_replay::CertificateRule::QueryMismatch)
-                    }
-                    Ok(other) => panic!(
-                        "the empty proof must be rejected after matching both queries: {other:?}"
-                    ),
-                }
+                ).expect_err("the empty proof must be rejected after matching both queries");
+                assert_eq!(empty_proof.rule, fsl_replay::CertificateRule::NotRefutation);
                 if let Some(solver) = std::env::var_os("FILAMENT_CVC5_BIN") {
-                    if self.holding {
+                    if partial_guard {
+                        for query in [base_query, step] {
+                            assert!(run_exact_candidate_solver(&solver, query.as_bytes(), false).starts_with(b"sat\n"));
+                        }
+                        let witness = candidate.bytes(InductionQueryPart::StepWitness);
+                        assert!(run_exact_candidate_solver(&solver, witness, false).starts_with(b"unsat\n"));
+                    } else if self.holding {
                         for part in [&mut certificate.base, &mut certificate.step] {
                             let response = run_exact_candidate_solver(&solver, &part.query, true);
                             part.proof = response
@@ -390,8 +412,9 @@ fn exact_induction_candidate_keeps_production_gate_closed_and_decodes_original_t
     }
     exact_induction_fixture_controls(false, true, None);
     for nesting in [
-        NestedRankConditional::Arithmetic,
-        NestedRankConditional::Guard,
+        RankConditionalControl::Arithmetic,
+        RankConditionalControl::Guard,
+        RankConditionalControl::PartialGuard,
     ] {
         exact_induction_fixture_controls(false, false, Some(nesting));
     }
@@ -401,7 +424,7 @@ fn exact_induction_candidate_keeps_production_gate_closed_and_decodes_original_t
 fn exact_induction_fixture_controls(
     holding: bool,
     unrelated_coverage_stop: bool,
-    nested_rank: Option<NestedRankConditional>,
+    rank_control: Option<RankConditionalControl>,
 ) {
     let descriptor = fsl_route::BackendDescriptor::new(
         Candidate::new(BackendId::new(EXTERNAL)),
@@ -430,14 +453,22 @@ fn exact_induction_fixture_controls(
             "decimal(2, 1)",
         ),
     ] {
-        if unrelated_coverage_stop && !domain.starts_with("Decimal") {
+        let partial_guard = matches!(rank_control, Some(RankConditionalControl::PartialGuard));
+        if (unrelated_coverage_stop || partial_guard) && !domain.starts_with("Decimal") {
             continue;
         }
-        let (base, guard, rank) = if let Some(nesting) = nested_rank {
+        let (base, guard, rank) = if partial_guard {
+            (
+                format!("x = {zero}"),
+                format!("x < {maximum}"),
+                format!("if x + x = x then 0 else if x = {offset} then 1 else 2"),
+            )
+        } else if let Some(nesting) = rank_control {
             let conditional = format!("1 + (if x = {zero} then 0 else 1)");
             let rank = match nesting {
-                NestedRankConditional::Arithmetic => conditional,
-                NestedRankConditional::Guard => format!("if {conditional} >= 1 then 0 else 1"),
+                RankConditionalControl::Arithmetic => conditional,
+                RankConditionalControl::Guard => format!("if {conditional} >= 1 then 0 else 1"),
+                RankConditionalControl::PartialGuard => unreachable!("handled the partial guard"),
             };
             ("true".to_owned(), format!("x = {zero}"), rank)
         } else if unrelated_coverage_stop {
@@ -499,7 +530,7 @@ fn exact_induction_fixture_controls(
                     Box::new(ExactInductionCandidate {
                         holding,
                         unrelated_coverage_stop,
-                        nested_rank,
+                        rank_control,
                         original_bytes,
                         identities,
                         equality,
