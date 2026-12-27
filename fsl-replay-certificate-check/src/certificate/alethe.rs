@@ -1178,7 +1178,18 @@ fn read_commands_of(bytes: &[u8], names: &mut Names<'_>, ctx: &EvalContext<'_>) 
                     return Reading::Malformed;
                 };
                 let rule_kind = checked_rule(rule);
-                if matches!(rule_kind, Some(Rule::OrSimplify | Rule::EquivSimplify))
+                let requires_lists = match rule_kind {
+                    Some(Rule::OrSimplify | Rule::EquivSimplify) => true,
+                    Some(Rule::RareRewrite) => {
+                        // A bare argument list cannot carry the rewrite name.
+                        attrs.has_bare(":args")
+                            || matches!(attrs.get(":args"), Some(Sexpr::List(args))
+                                if matches!(args.first(), Some(Sexpr::Atom(name))
+                                    if RareRewrite::from_quoted(name) == Some(RareRewrite::IteThenTrue)))
+                    }
+                    _ => false,
+                };
+                if requires_lists
                     && [":args", ":premises", ":discharge"]
                         .into_iter()
                         .any(|key| attrs.has_bare(key))
@@ -1669,6 +1680,7 @@ enum RareRewrite {
     BoolEqFalse,
     BoolEqTrue,
     BoolImplFalse,
+    IteThenTrue,
     EqSymm,
     ArithElimLt,
     ArithElimLeq,
@@ -1686,6 +1698,7 @@ impl RareRewrite {
             "bool-eq-false" => Some(Self::BoolEqFalse),
             "bool-eq-true" => Some(Self::BoolEqTrue),
             "bool-impl-false1" => Some(Self::BoolImplFalse),
+            "ite-then-true" => Some(Self::IteThenTrue),
             "eq-symm" => Some(Self::EqSymm),
             "arith-elim-lt" => Some(Self::ArithElimLt),
             "arith-elim-leq" => Some(Self::ArithElimLeq),
@@ -2033,7 +2046,7 @@ impl Step {
         })
     }
 
-    #[implements("FR-314-AC-21")]
+    #[implements("FR-314-AC-21", "FR-314-AC-27")]
     fn rare_rewrite(
         &self,
         context: &[Entry],
@@ -2058,6 +2071,7 @@ impl Step {
             RareRewrite::BoolEqFalse
                 | RareRewrite::BoolEqTrue
                 | RareRewrite::BoolImplFalse
+                | RareRewrite::IteThenTrue
                 | RareRewrite::EqSymm
                 | RareRewrite::ArithLeqNorm
         ) && !context.is_empty()
@@ -2108,6 +2122,27 @@ impl Step {
                 let falsity = Rc::new(Term::Symbol("false".into()));
                 let implication = Term::app("=>", vec![operand.clone(), falsity]);
                 self.equality_is(&implication, &Term::not(operand))
+            }
+            (RareRewrite::IteThenTrue, [guard, otherwise]) => {
+                let Some((left, right)) = self.equality() else {
+                    return Ok(Check::Fails);
+                };
+                if ![left, right]
+                    .into_iter()
+                    .any(|term| ite(term).is_some_and(|[_, then, _]| then.is_symbol("true")))
+                {
+                    return Ok(Check::Undecided);
+                }
+                if [guard, otherwise]
+                    .into_iter()
+                    .any(|term| sort_of(term, query, &mut Vec::new()) != Ok(Sort::Bool))
+                {
+                    return Ok(Check::Undecided);
+                }
+                let truth = Rc::new(Term::Symbol("true".into()));
+                let conditional = Term::app("ite", vec![guard.clone(), truth, otherwise.clone()]);
+                let disjunction = Term::app("or", vec![guard.clone(), otherwise.clone()]);
+                self.equality_is(&conditional, &disjunction)
             }
             (RareRewrite::EqSymm, [left, right]) => {
                 let left_sort = sort_of(left, query, &mut Vec::new());

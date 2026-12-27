@@ -1002,12 +1002,19 @@ mod tests {
     fn captured_boolean_rules_stop_before_judgment_when_one_edge_short() {
         let query = b"(set-logic QF_LIA)
                       (declare-const x Int) (declare-const y Int) (declare-const z Int)
-                      (declare-const b Bool)
+                      (declare-const b Bool) (declare-const q Bool)
                       (assert (! (= x y) :named @guard))
                       (assert b) (assert (not b)) (check-sat)";
         // Four commands and two premise edges in each case. After expanding
-        // @guard, the OR and Boolean equality conclusions have seven and ten nodes.
+        // @guard, the ITE conclusion has 12 nodes and its arguments have five.
+        // The OR and Boolean equality conclusions have seven and ten nodes.
         for (rule, valid, wrong, exact) in [
+            (
+                r#"rare_rewrite :args ("ite-then-true" @guard q)"#,
+                "(= (ite @guard true q) (or @guard q))",
+                "(= (ite @guard true q) (or q @guard))",
+                23,
+            ),
             (
                 "or_simplify",
                 "(= (or @guard true) true)",

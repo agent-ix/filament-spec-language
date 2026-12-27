@@ -1049,12 +1049,14 @@ fn captured_boolean_simplifications_check_and_charge_expanded_terms() {
     let query = boolean_rule_query();
     let text = "(step t45 (cl (= (or (! (= x y) :named c) true) true)) :rule or_simplify)
                 (step t46 (cl (= true (or true c))) :rule or_simplify)
+                (step ite (cl (= (or c q) (ite c true q)))
+                          :rule rare_rewrite :args (\"ite-then-true\" c q))
                 (anchor :step close)
                 (step close.t0 (cl (= (= c false) (not c))) :rule equiv_simplify)
                 (step close.t1 (cl (= c (= true c))) :rule equiv_simplify)
                 (step close (cl (= c c)) :rule refl)";
     let checked = read_rule_proof(text, &query);
-    for index in [0, 1, 3, 4] {
+    for index in [0, 1, 2, 4, 5] {
         assert_eq!(
             checked.commands[index].judge(&query, &ctx).unwrap(),
             Check::Holds
@@ -1062,10 +1064,11 @@ fn captured_boolean_simplifications_check_and_charge_expanded_terms() {
     }
     let unchecked = text
         .replace(":rule or_simplify", ":rule unsupported")
-        .replace(":rule equiv_simplify", ":rule unsupported");
+        .replace(":rule equiv_simplify", ":rule unsupported")
+        .replace("ite-then-true", "unsupported");
     let unchecked = read_rule_proof(&unchecked, &query);
     assert!(checked.edges() > unchecked.edges());
-    for index in [0, 1, 3, 4] {
+    for index in [0, 1, 2, 4, 5] {
         assert_eq!(
             unchecked.commands[index].judge(&query, &ctx).unwrap(),
             Check::Undecided
@@ -1090,6 +1093,26 @@ fn captured_boolean_simplifications_reject_supported_mutations() {
         ("(= (= p false) (not q)) :rule equiv_simplify", ""),
         ("(= (= p false) (not p)) :rule equiv_simplify", ":args (p)"),
         ("(= (= x true) p) :rule equiv_simplify", ""),
+        (
+            "(= (ite p true q) (or p r)) :rule rare_rewrite",
+            ":args (\"ite-then-true\" p q)",
+        ),
+        (
+            "(= (ite p true q) (or p q)) :rule rare_rewrite",
+            ":args (\"ite-then-true\" r q)",
+        ),
+        (
+            "(= (ite p true q) (or p q)) :rule rare_rewrite",
+            ":args (\"ite-then-true\" p)",
+        ),
+        (
+            "(= (ite p true q) (or p q)) :rule rare_rewrite",
+            ":args (\"ite-then-true\" p q r)",
+        ),
+        (
+            "(= (ite x true q) (or x q)) :rule rare_rewrite",
+            ":args (\"ite-then-true\" x q)",
+        ),
     ] {
         let (clause, rule) = conclusion_and_rule.split_once(" :rule ").unwrap();
         let text = format!("(assume a0 p)(step t0 (cl {clause}) :rule {rule} {extra})");
@@ -1138,6 +1161,29 @@ fn captured_boolean_simplifications_require_list_attributes_when_present() {
             }
         }
     }
+    let clause = "(cl (= (ite p true q) (or p q)))";
+    let rule = ":rule rare_rewrite";
+    let args = r#":args ("ite-then-true" p q)"#;
+    let named = read_rule_proof(&format!("(step t0 {clause} {rule} {args})"), &query);
+    let empty = read_rule_proof(
+        &format!("(step t0 {clause} {rule} {args} :premises () :discharge ())"),
+        &query,
+    );
+    assert_eq!(empty.commands[0].judge(&query, &ctx).unwrap(), Check::Holds);
+    assert_eq!(named.edges(), empty.edges());
+    for text in [
+        format!("(step t0 {clause} {rule} :args)"),
+        format!("(step t0 {clause} :args {rule})"),
+        format!("(step t0 {clause} {rule} {args} :premises)"),
+        format!("(step t0 {clause} {rule} :premises {args})"),
+        format!("(step t0 {clause} {rule} {args} :discharge)"),
+        format!("(step t0 {clause} {rule} :discharge {args})"),
+    ] {
+        assert!(
+            matches!(read_proof(text.as_bytes(), &query), Reading::Malformed),
+            "{text}"
+        );
+    }
 }
 
 #[trace("TC-893", "FR-314-AC-27")]
@@ -1147,8 +1193,9 @@ fn other_simplifications_and_substitution_contexts_stay_unchecked() {
     let ctx = root.ctx();
     let query = boolean_rule_query();
     for step in [
-        "(cl (= (ite p true q) (or p q))) :rule rare_rewrite :args (\"ite-then-true\" p q)",
         "(cl (= (ite true p q) p)) :rule rare_rewrite :args (\"ite-then-true\" p q)",
+        "(cl (= (ite p false q) (and (not p) q))) :rule rare_rewrite :args (\"ite-then-true\" p q)",
+        "(cl (= (ite p true q) (or p q))) :rule rare_rewrite :args (\"ite-then-true\" x q)",
         "(cl (= (or p false) p)) :rule or_simplify",
         "(cl (= (or p q true) true)) :rule or_simplify",
         "(cl (= (= p q) (= q p))) :rule equiv_simplify",
@@ -1164,6 +1211,7 @@ fn other_simplifications_and_substitution_contexts_stay_unchecked() {
         );
     }
     for step in [
+        "(cl (= (ite p true q) (or p q))) :rule rare_rewrite :args (\"ite-then-true\" p q)",
         "(cl (= (or p true) true)) :rule or_simplify",
         "(cl (= (= p false) (not p))) :rule equiv_simplify",
     ] {
