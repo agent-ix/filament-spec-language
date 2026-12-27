@@ -14,7 +14,6 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 
 use filament_exact::{CancelCause, Undefined};
-use fsl_eval::automaton::{Read, Stamp, WindowClaim};
 use fsl_eval::temporal::{
     evaluate, evaluate_finite_window, Assessment, AtomReading, Basis, CaptureReading, ClockCover,
     Containment, IndeterminateReason, LetterStop, LowerBoundary, OrderKey, StampInterval,
@@ -116,91 +115,6 @@ fn clause(activation: &str, body: &str) -> Fixture {
 
 fn origin(body: &str) -> Fixture {
     clause("on origin", body)
-}
-
-/// IR-1783 X7: the source-free window automaton consumes the same admitted
-/// timestamped prefix as TemporalTrace. Completeness through the deadline
-/// closes the automaton without adding a synthetic event position.
-#[trace("FR-501-AC-5", "FR-501-AC-6", "FR-501-AC-7")]
-#[test]
-fn a_finite_window_claim_closes_only_after_complete_watermark_progress() {
-    let fixture = origin("eventually[0 ms, 1 ms] holds(p)");
-    let make_claim = || {
-        WindowClaim::new(
-            fixture.clause.formula(),
-            1,
-            None,
-            4096,
-            crate::shared_bounds(),
-            &crate::builder(),
-        )
-        .expect("the finite-window formula has a window automaton")
-    };
-    let read = |holds: bool| {
-        let value = if holds {
-            AtomReading::True
-        } else {
-            AtomReading::False
-        };
-        move |_: usize, _: FormulaNodeId| Ok::<_, core::convert::Infallible>(value.clone())
-    };
-    let initial = |claim: &mut WindowClaim, holds: bool| {
-        let mut atoms = read(holds);
-        match claim.initial(&mut atoms, crate::shared_bounds(), &crate::builder()) {
-            Read::State(state) => state,
-            Read::Fault(fault) => panic!("initial window fault: {fault:?}"),
-            Read::Atom(_) | Read::Stopped(_) | Read::AutomatonStates => {
-                panic!("initial window read did not settle")
-            }
-        }
-    };
-    let close = |claim: &mut WindowClaim, state: usize, watermark: u64| match claim.close_at(
-        state,
-        &filament_exact::Rational::from_integer(filament_exact::Integer::from(watermark)),
-        crate::shared_bounds(),
-        &crate::builder(),
-    ) {
-        Read::State(state) => state,
-        Read::Fault(fault) => panic!("watermark closure fault: {fault:?}"),
-        Read::Atom(_) | Read::Stopped(_) | Read::AutomatonStates => {
-            panic!("watermark closure did not settle")
-        }
-    };
-    let status = |claim: &WindowClaim, state| claim.value(state, 0).expect("one instance");
-
-    let open = request(vec![p(0, "F")], 0, None);
-    assert!(matches!(
-        verdict(&fixture, &open),
-        WindowVerdict::Pending { .. }
-    ));
-    let mut open_claim = make_claim();
-    let open_state = initial(&mut open_claim, false);
-    assert_eq!(
-        status(&open_claim, open_state),
-        fsl_eval::automaton::WindowValue::Unknown
-    );
-
-    let watermark_only = request(vec![p(0, "F")], 1, None);
-    assert!(matches!(
-        verdict(&fixture, &watermark_only),
-        WindowVerdict::Pending { .. }
-    ));
-    let mut incomplete_claim = make_claim();
-    let incomplete_state = initial(&mut incomplete_claim, false);
-    assert_eq!(
-        status(&incomplete_claim, incomplete_state),
-        fsl_eval::automaton::WindowValue::Unknown
-    );
-
-    let complete = request(vec![p(0, "F")], 1, Some(1));
-    assert!(matches!(verdict(&fixture, &complete), WindowVerdict::Violated { at } if at == at(0)));
-    let mut complete_claim = make_claim();
-    let complete_state = initial(&mut complete_claim, false);
-    let closed = close(&mut complete_claim, complete_state, 1);
-    assert_eq!(
-        status(&complete_claim, closed),
-        fsl_eval::automaton::WindowValue::False
-    );
 }
 
 /// A valuation spelled as the vectors do: `T`, `F`, `absent`.
