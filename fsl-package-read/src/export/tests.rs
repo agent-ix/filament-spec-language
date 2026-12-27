@@ -568,14 +568,23 @@ fn source_operation_arguments<'a>(
 fn assert_original_argument_range(
     checked: &filament_contract_model::CheckedPackageV2,
     row: &serde_json::Value,
+    source: &[(filament_exact::NodeKey, filament_exact::Origin)],
 ) {
+    let [(key, site), _] = source else {
+        panic!("the checked operation retains both original argument occurrences");
+    };
     assert_eq!(row["kind"], "effective-range");
     assert_eq!(row["lower"], "0");
     assert_eq!(row["upper"], "9");
     let locus = &row["locus"];
     assert!(locus.get("members").is_none());
     assert_eq!(locus["occurrence"]["role"], "expression");
+    assert_eq!(
+        locus["occurrence"]["ordinal"].as_u64(),
+        Some(site.ordinal())
+    );
     let parameter = serde_json::from_value(locus["node"].clone()).unwrap();
+    assert_eq!(parameter, fsl_package_base::wire_id::structural_id(key));
     let binder = checked.parameter_declaration(&parameter).unwrap();
     assert_eq!(binder.name.as_ref(), "n");
     assert_eq!(binder.level.as_ref(), "1");
@@ -646,7 +655,11 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
     let [range] = rows else {
         panic!("only the bounded argument contributes a range: {rows:?}");
     };
-    assert_original_argument_range(&checked, range);
+    assert_original_argument_range(
+        &checked,
+        range,
+        source_operation_arguments(&checked, &emission, member, &bounds, &storage),
+    );
     let initial = job.member_scope(0, &bounds, &storage).unwrap();
     assert!(initial.as_slice().is_empty());
     let emitted = [
@@ -747,7 +760,6 @@ fn admitted_clause_parameters_require_the_same_operation_and_unique_declarations
         };
         let source_scope = source.job().member_scope(1, &bounds, &storage).unwrap();
         let mut range = source_scope.as_slice()[0].clone();
-        assert_original_argument_range(&source_checked, &range);
         let arguments = source_operation_arguments(
             &source_checked,
             &emission,
@@ -755,6 +767,7 @@ fn admitted_clause_parameters_require_the_same_operation_and_unique_declarations
             &bounds,
             &storage,
         );
+        assert_original_argument_range(&source_checked, &range, arguments);
         let legacy_bytes = without_abstraction_arguments(&emission, arguments);
         let checked = read_operation_scope(&legacy_bytes, &emission, &document);
         range["locus"]["occurrence"]["ordinal"] = json!(0);
@@ -887,7 +900,11 @@ fn explicit_point_member_retains_the_original_argument_without_a_point_free_anch
     let [range] = rows else {
         panic!("only the bounded argument contributes a range: {rows:?}");
     };
-    assert_original_argument_range(&checked, range);
+    assert_original_argument_range(
+        &checked,
+        range,
+        source_operation_arguments(&checked, &emission, member, &bounds, &storage),
+    );
     let scope = job
         .admit_emitted_scope(
             RequestIndex::new(0),

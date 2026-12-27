@@ -548,7 +548,7 @@ impl<'a> ProofJob<'a> {
 
     /// Project the checked restrictions and original loci of an invocation member.
     /// The renderer can carry these loci into its emitted scope in member order.
-    #[implements("FSpec-FR-331-AC-95")]
+    #[ix_trace_rs::implements("FSpec-FR-331-AC-95")]
     pub fn member_scope(
         &self,
         position: usize,
