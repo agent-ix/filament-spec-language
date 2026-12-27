@@ -126,6 +126,52 @@ impl ExternalProvider for ExactInductionCandidate {
                         && finding.predecessor.is_some()
                         && finding.stop.is_none()
                 }));
+                let evidence =
+                    fsl_package::checked_package_evidence(&Default::default(), &Default::default())
+                        .expect("model-free package evidence");
+                let checked = fsl_package::admit_checked_package_with_catalog(
+                    request.package().bytes(),
+                    &evidence,
+                    &Default::default(),
+                    fsl_package::V2ReadLimits::fixture(),
+                    exec.bounds(),
+                    exec.builder(),
+                )
+                .expect("the authored package was independently admitted");
+                let proof_part = |part| fsl_replay::RefutedQuery {
+                    query: candidate.bytes(part).to_vec(),
+                    proof: Vec::new(),
+                };
+                let mut certificate = fsl_replay::AuthoredInductionSmtCertificate {
+                    base: proof_part(InductionQueryPart::Base),
+                    step: proof_part(InductionQueryPart::Step),
+                };
+                let limits = fsl_replay::CertificateCheckLimits::default();
+                let occurrence = selection.target().claim();
+                match fsl_replay::check_exact_authored_induction_candidate_proof(
+                    &checked,
+                    occurrence,
+                    &certificate,
+                    &limits,
+                    &mut exec,
+                ) {
+                    Err(rejection) => {
+                        assert_ne!(rejection.rule, fsl_replay::CertificateRule::QueryMismatch)
+                    }
+                    Ok(other) => panic!(
+                        "the empty proof must be rejected after matching both queries: {other:?}"
+                    ),
+                }
+                certificate.step.query.push(b' ');
+                let mismatch = fsl_replay::check_exact_authored_induction_candidate_proof(
+                    &checked,
+                    occurrence,
+                    &certificate,
+                    &limits,
+                    &mut exec,
+                )
+                .expect_err("the independent checker rejects stale exact Step bytes");
+                assert_eq!(mismatch.rule, fsl_replay::CertificateRule::QueryMismatch);
                 Ok(selection
                     .inconclusive_answer()
                     .expect("the candidate test proposes no verdict"))

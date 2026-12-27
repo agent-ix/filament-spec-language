@@ -1074,6 +1074,8 @@ pub use certificate::smt::{
     AuthoredInductionSmtCertificate, ProofFormat, RefinementSmtCertificate, RefinementSmtRequest,
     RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck, SmtProofOutcome,
 };
+#[cfg(feature = "test-support")]
+pub use certificate::smt::check_exact_authored_induction_candidate_proof;
 pub use certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
 pub use certificate::subject::{
     checked_subject, subject_binding, CheckedProductSubject, CheckedSubject, ModelTraceSubject,

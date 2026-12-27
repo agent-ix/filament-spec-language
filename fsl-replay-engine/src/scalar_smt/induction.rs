@@ -355,9 +355,22 @@ pub fn encode_exact_induction_candidate(
         next_rank: projection.role(&rank, &[y], "order")?,
     };
     let terms = exact::formulae(unary, binary, &mut encoder)?;
+    let mut bytes = filament_exact::length_amount(coordinates.capacity())
+        .saturating_mul(std::mem::size_of::<(Term, Value)>() as u64);
+    for (term, value) in &coordinates {
+        ctx.bounds().poll()?;
+        let Term::Int(literal) = term else {
+            return Err(Refusal::Domain);
+        };
+        bytes = bytes
+            .saturating_add(filament_exact::length_amount(literal.as_str().len()))
+            .saturating_add(filament_exact::length_amount(
+                value.checked_retained_bytes(ctx.bounds(), ctx.builder())?,
+            ));
+    }
     let exact_members = Some(Arc::new(ExactMembers {
         coordinates,
-        _lease: encoder.lease,
+        _lease: ctx.builder().reserve(bytes)?,
     }));
     finish_queries(target, limits, owner, ctx, terms, exact_members)
 }

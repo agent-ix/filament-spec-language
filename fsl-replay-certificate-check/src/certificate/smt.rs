@@ -32,7 +32,8 @@ use std::cell::Cell;
 #[path = "../smt/independent_query/mod.rs"]
 mod independent_query;
 use independent_query::{
-    encode_authored_queries, encode_refinement_query, encode_smt_query, AuthoredQueryFailure,
+    encode_authored_queries, encode_refinement_query, encode_smt_query, AuthoredQueries,
+    AuthoredQueryFailure,
 };
 
 use filament_checked::model::temporal::Activation;
@@ -144,6 +145,34 @@ pub fn check_authored_induction_smt_proof(
     limits: &CertificateCheckLimits,
     exec: &mut EvalContext<'_>,
 ) -> Result<SmtProofCheck, CertificateRejection> {
+    check_authored_induction_proof_with(certificate, limits, exec, |route| {
+        encode_authored_queries(package, occurrence, route)
+    })
+}
+
+/// Independently check the exact authored-induction qualification candidate.
+///
+/// # Errors
+/// Rejects any mismatched selection, canonical query, or checked proof part.
+#[cfg(feature = "test-support")]
+pub fn check_exact_authored_induction_candidate_proof(
+    package: &CheckedPackageV2,
+    occurrence: &OccurrenceKey,
+    certificate: &AuthoredInductionSmtCertificate,
+    limits: &CertificateCheckLimits,
+    exec: &mut EvalContext<'_>,
+) -> Result<SmtProofCheck, CertificateRejection> {
+    check_authored_induction_proof_with(certificate, limits, exec, |route| {
+        independent_query::encode_exact_authored_queries(package, occurrence, route)
+    })
+}
+
+fn check_authored_induction_proof_with(
+    certificate: &AuthoredInductionSmtCertificate,
+    limits: &CertificateCheckLimits,
+    exec: &mut EvalContext<'_>,
+    reconstruct: impl FnOnce(&dyn exact_ops::Route) -> Result<AuthoredQueries, AuthoredQueryFailure>,
+) -> Result<SmtProofCheck, CertificateRejection> {
     let budget = Budget {
         limits: *limits,
         bytes: Cell::new(0),
@@ -152,19 +181,16 @@ pub fn check_authored_induction_smt_proof(
     };
     let check = || {
         let base = QueryPart::Base;
-        let expected =
-            encode_authored_queries(package, occurrence, &budget.exec).map_err(|failure| {
-                match failure {
-                    AuthoredQueryFailure::Selection => reject(
-                        CertificateRule::ShapeMismatch,
-                        CertificateLocus::Query { part: base },
-                    ),
-                    AuthoredQueryFailure::Unencodable => {
-                        Halt::Check(SmtProofCheck::Unencodable { part: base })
-                    }
-                    AuthoredQueryFailure::Stopped(stop) => budget.kernel(stop),
-                }
-            })?;
+        let expected = reconstruct(&budget.exec).map_err(|failure| match failure {
+            AuthoredQueryFailure::Selection => reject(
+                CertificateRule::ShapeMismatch,
+                CertificateLocus::Query { part: base },
+            ),
+            AuthoredQueryFailure::Unencodable => {
+                Halt::Check(SmtProofCheck::Unencodable { part: base })
+            }
+            AuthoredQueryFailure::Stopped(stop) => budget.kernel(stop),
+        })?;
         let mut parts = Vec::with_capacity(2);
         for (part, expected, carried) in [
             (base, expected.parts[0].as_slice(), &certificate.base),
@@ -982,7 +1008,11 @@ mod tests {
             let mut definitions = String::from("(define-fun t0 () Int 1)\n");
             for index in 1..=depth {
                 let child = index - 1;
-                writeln!(definitions, "(define-fun t{index} () Int (+ t{child} t{child}))").unwrap();
+                writeln!(
+                    definitions,
+                    "(define-fun t{index} () Int (+ t{child} t{child}))"
+                )
+                .unwrap();
             }
             let proof = format!(
                 r#"{definitions}

@@ -387,7 +387,7 @@ impl ValueTarget<'_> {
                         || function
                             .parameters()
                             .iter()
-                            .any(|(_, ty)| ty != &ValueType::Integer)
+                            .any(|(_, ty)| ty != induction.domain())
                     {
                         return Ok(None);
                     }
@@ -421,7 +421,7 @@ impl ValueTarget<'_> {
                         || selected.parameters.iter().zip(&role.parameters).any(
                             |(selected, parameter)| {
                                 selected.node != parameter.node
-                                    || selected.value_type != ValueType::Integer
+                                    || &selected.value_type != induction.domain()
                             },
                         )
                     {

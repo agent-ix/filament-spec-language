@@ -30,64 +30,157 @@ impl<'p> Selection<'p> {
         occurrence: &OccurrenceKey,
         meter: &mut Meter<'_>,
     ) -> Result<Self> {
-        use AuthoredQueryFailure::Selection as Missing;
-        if !matches!(occurrence.origin().role().as_str(), "claim" | "declaration") {
+        with_roles(
+            package,
+            occurrence,
+            meter,
+            |nodes, [property, base, step, rank], _| {
+                let property = Function::read(package, &nodes, property, 1)?;
+                let base = Function::read(package, &nodes, base, 1)?;
+                let step = Function::read(package, &nodes, step, 2)?;
+                let rank = Function::read(package, &nodes, rank, 1)?;
+                Ok(Self {
+                    nodes,
+                    property,
+                    base,
+                    step,
+                    rank,
+                })
+            },
+        )
+    }
+}
+
+pub(super) fn with_roles<'p, T>(
+    package: &'p CheckedPackageV2,
+    occurrence: &OccurrenceKey,
+    meter: &mut Meter<'_>,
+    read: impl FnOnce(NodeMap<'p>, [&CheckedNodeId; 4], &mut Meter<'_>) -> Result<T>,
+) -> Result<T> {
+    use AuthoredQueryFailure::Selection as Missing;
+    if !matches!(occurrence.origin().role().as_str(), "claim" | "declaration") {
+        return Err(Missing);
+    }
+    let graph = &package.resolved_graph().nodes;
+    meter.reserve(length_amount(graph.len()).saturating_mul(64))?;
+    let mut nodes = BTreeMap::new();
+    let mut inductions = Vec::new();
+    for node in graph {
+        meter.route.bounds().poll()?;
+        nodes.insert(&node.node_id, node);
+        if node.semantic_form.as_ref() == "induction" {
+            inductions.push(&node.node_id);
+        }
+    }
+    let bare = BarePackage::new(package);
+    let mut matches = None;
+    for id in inductions {
+        meter.route.bounds().poll()?;
+        let induction = package.induction_body(id).ok_or(Missing)?;
+        let property_node = nodes.get(induction.property()).ok_or(Missing)?;
+        let name = property_node
+            .declaration
+            .as_ref()
+            .and_then(|declaration| declaration.qualified_name.last())
+            .ok_or(Missing)?;
+        let mut declarations = property_node
+            .occurrences
+            .iter()
+            .filter(|role| role.role == CheckedOccurrenceRole::Declaration);
+        let declaration = declarations.next().ok_or(Missing)?;
+        if declarations.next().is_some() {
             return Err(Missing);
         }
-        let graph = &package.resolved_graph().nodes;
-        meter.reserve(length_amount(graph.len()).saturating_mul(64))?;
-        let mut nodes = BTreeMap::new();
-        let mut inductions = Vec::new();
-        for node in graph {
-            meter.route.bounds().poll()?;
-            nodes.insert(&node.node_id, node);
-            if node.semantic_form.as_ref() == "induction" {
-                inductions.push(&node.node_id);
-            }
+        let function = ValueFunction {
+            node: induction.property().clone(),
+            name: name.to_string(),
+            declaration: declaration.clone(),
+        };
+        if bare
+            .value_function_clause(&function, meter.route.bounds(), meter.route.storage())?
+            .is_some_and(|body| body.occurrences.contains(occurrence))
+            && matches.replace(induction).is_some()
+        {
+            return Err(Missing);
         }
-        let bare = BarePackage::new(package);
-        let mut matches = None;
-        for id in inductions {
-            meter.route.bounds().poll()?;
-            let induction = package.induction_body(id).ok_or(Missing)?;
-            let property_node = nodes.get(induction.property()).ok_or(Missing)?;
-            let name = property_node
-                .declaration
-                .as_ref()
-                .and_then(|declaration| declaration.qualified_name.last())
-                .ok_or(Missing)?;
-            let mut declarations = property_node
-                .occurrences
-                .iter()
-                .filter(|role| role.role == CheckedOccurrenceRole::Declaration);
-            let declaration = declarations.next().ok_or(Missing)?;
-            if declarations.next().is_some() {
-                return Err(Missing);
+    }
+    let induction = matches.ok_or(Missing)?;
+    read(
+        nodes,
+        [
+            induction.property(),
+            induction.base(),
+            induction.step(),
+            induction.order(),
+        ],
+        meter,
+    )
+}
+
+#[cfg(feature = "test-support")]
+pub(super) struct ExactSelection {
+    pub(super) domain: filament_exact::ValueType,
+    pub(super) roles: [fsl_package_read::reader_protocol_projection::ReaderProtocolProjection; 4],
+}
+
+#[cfg(feature = "test-support")]
+impl ExactSelection {
+    pub(super) fn of(
+        package: &CheckedPackageV2,
+        occurrence: &OccurrenceKey,
+        meter: &mut Meter<'_>,
+    ) -> Result<Self> {
+        use filament_exact::ValueType;
+        use AuthoredQueryFailure::Unencodable as Refusal;
+
+        with_roles(package, occurrence, meter, |nodes, roles, meter| {
+            let bare = BarePackage::new(package);
+            let mut read = Vec::with_capacity(4);
+            for role in roles {
+                meter.visit()?;
+                let node = nodes.get(role).ok_or(Refusal)?;
+                let name = node
+                    .declaration
+                    .as_ref()
+                    .and_then(|row| row.qualified_name.last())
+                    .ok_or(Refusal)?;
+                let function = bare
+                    .value_function(name)
+                    .filter(|function| &function.node == role)
+                    .ok_or(Refusal)?;
+                let projection = bare
+                    .project_value_function(&function, meter.route.bounds(), meter.route.storage())
+                    .map_err(|failure| match failure.into_stop() {
+                        Ok(stop) => AuthoredQueryFailure::Stopped(stop),
+                        Err(_) => Refusal,
+                    })?
+                    .ok_or(Refusal)?;
+                read.push(projection);
             }
-            let function = ValueFunction {
-                node: induction.property().clone(),
-                name: name.to_string(),
-                declaration: declaration.clone(),
-            };
-            if bare
-                .value_function_clause(&function, meter.route.bounds(), meter.route.storage())?
-                .is_some_and(|body| body.occurrences.contains(occurrence))
-                && matches.replace(induction).is_some()
-            {
-                return Err(Missing);
+            let roles: [_; 4] = read.try_into().map_err(|_| Refusal)?;
+            let property = roles[0].selected_function().ok_or(Refusal)?;
+            let domain = &property.parameters.first().ok_or(Refusal)?.value_type;
+            if !matches!(domain, ValueType::Rational(_) | ValueType::Decimal(_)) {
+                return Err(Refusal);
             }
-        }
-        let induction = matches.ok_or(Missing)?;
-        let property = Function::read(package, &nodes, induction.property(), 1)?;
-        let base = Function::read(package, &nodes, induction.base(), 1)?;
-        let step = Function::read(package, &nodes, induction.step(), 2)?;
-        let rank = Function::read(package, &nodes, induction.order(), 1)?;
-        Ok(Self {
-            nodes,
-            property,
-            base,
-            step,
-            rank,
+            for (position, (projection, arity)) in roles.iter().zip([1, 1, 2, 1]).enumerate() {
+                let role = projection.selected_function().ok_or(Refusal)?;
+                if role.parameters.len() != arity
+                    || !role
+                        .parameters
+                        .iter()
+                        .all(|parameter| &parameter.value_type == domain)
+                    || if position == 3 {
+                        !matches!(role.result_type, ValueType::Integer | ValueType::Int(_))
+                    } else {
+                        !matches!(role.result_type, ValueType::Boolean)
+                    }
+                {
+                    return Err(Refusal);
+                }
+            }
+            let domain = domain.checked_copy(meter.route.bounds(), meter.route.storage())?;
+            Ok(Self { domain, roles })
         })
     }
 }

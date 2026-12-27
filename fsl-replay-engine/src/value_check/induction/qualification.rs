@@ -227,6 +227,7 @@ impl Oracle<'_, '_, '_> {
             self.note(RankFloor, None, next, None)?;
         }
         let mut any_predecessor = false;
+        let mut first_edge_stop = None;
         for predecessor in members {
             let bounds = self.ctx.bounds();
             let storage = self.ctx.builder();
@@ -234,6 +235,7 @@ impl Oracle<'_, '_, '_> {
                 predecessor.checked_copy(bounds, storage)?,
                 next.checked_copy(bounds, storage)?,
             ];
+            let position = self.failures.len();
             if self.boolean(
                 &obligation.step,
                 &pair,
@@ -242,13 +244,33 @@ impl Oracle<'_, '_, '_> {
                 next,
             )? != Some(true)
             {
+                if self
+                    .failures
+                    .get(position)
+                    .is_some_and(|failure| failure.stop.is_some())
+                {
+                    first_edge_stop.get_or_insert(position);
+                }
                 continue;
             }
             any_predecessor = true;
             self.inspect_edge(obligation, predecessor, next)?;
         }
         if base == Some(false) && !any_predecessor {
-            self.note(BaseCoverage, None, next, None)?;
+            match first_edge_stop {
+                Some(position) => {
+                    let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
+                    let edge = &self.failures[position];
+                    let predecessor = edge
+                        .predecessor
+                        .as_ref()
+                        .map(|value| value.checked_copy(bounds, storage))
+                        .transpose()?;
+                    let stop = edge.stop.clone();
+                    self.note(BaseCoverage, predecessor.as_ref(), next, stop)?;
+                }
+                None => self.note(BaseCoverage, None, next, None)?,
+            }
         }
         Ok(())
     }
