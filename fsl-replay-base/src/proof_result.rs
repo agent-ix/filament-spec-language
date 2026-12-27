@@ -3188,12 +3188,14 @@ impl<A> TerminalStorage<A> {
         lost_after_probes: bool,
     ) -> Self {
         let code = CatalogCode::new("unsupported_projection", "tool-unavailable");
-        let record = if lost_after_probes {
+        let mut record = if lost_after_probes {
             Self::failed_with(request_index, backend, code)
         } else {
             Self::unsupported(request_index, backend, UnavailabilityCause::Disposition)
                 .with_diagnostic(Some(code))
         };
+        record.disposed = false;
+        record.disposition_detail = None;
         record.with_diagnostic_detail(detail)
     }
 

@@ -55,6 +55,7 @@ impl fsl_analyze::provider::ExternalProvider for LinkedTemporal {
         let limits = request.smt_run_limits(item.index()).unwrap();
         assert_eq!(limits.max_solver_steps, 1);
         assert_eq!(limits.max_solver_time, 5);
+        assert_eq!(selected.certificate_limits().max_certificate_bytes, 4096);
         let wire = serde_json::to_value(request).unwrap();
         crate::provider_schema_support::assert_valid(
             &crate::provider_schema_support::provider_definition("RequestItem"),
@@ -114,7 +115,7 @@ impl fsl_analyze::provider::ExternalProvider for LinkedTemporal {
             &bound,
             Err(status),
             Vec::new(),
-            &CertificateCheckLimits::default(),
+            selected.certificate_limits(),
             owner,
             &mut exec,
         )
@@ -221,7 +222,11 @@ fn linked_temporal_result(
         certification: Default::default(),
         invocation: None,
     };
-    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    assert!(limits.engines.set(
+        fsl_foundation::Setting::CertificateCheckMaxCertificateBytes,
+        4096
+    ));
     let result = analyze(
         &package,
         &request,
@@ -256,23 +261,37 @@ fn linked_temporal_model_refutation_requires_native_replay() {
         fsl_analyze::analyze::Counterexample::Temporal { counterexample, .. }
             if counterexample.initial_state == 0 && counterexample.prefix.is_empty()
     ));
-    for (property, solver_model) in [
-        (
-            "always[0,3] holds(c.value < 0)",
-            b"sat\n((define-fun s0.c.value () Int 2))\n".as_slice(),
-        ),
-        (
-            "always[0,3] holds(c.value <= 3)",
-            b"sat\n((define-fun s0.c.value () Int 0))\n".as_slice(),
-        ),
-    ] {
-        let changed = linked_temporal_result(property, LinkedTemporal::Model(solver_model));
-        assert!(matches!(
-            changed.records[0].value(),
+    let foreign_state = linked_temporal_result(
+        "always[0,3] holds(c.value < 0)",
+        LinkedTemporal::Model(b"sat\n((define-fun s0.c.value () Int 2))\n"),
+    );
+    assert!(
+        matches!(
+            foreign_state.records[0].value(),
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayParity(_))
-        ));
-        assert!(changed.counterexamples.is_empty());
-    }
+        ),
+        "{:?}",
+        foreign_state.records[0].value()
+    );
+    assert!(foreign_state.counterexamples.is_empty());
+
+    // The genuine initial state gives a prefix too short to refute the
+    // holding bounded property. The native replay owner refuses that prefix.
+    let short_prefix = linked_temporal_result(
+        "always[0,3] holds(c.value <= 3)",
+        LinkedTemporal::Model(b"sat\n((define-fun s0.c.value () Int 0))\n"),
+    );
+    assert!(
+        matches!(
+            short_prefix.records[0].value(),
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayRefused(
+                fsl_foundation::Code::InvalidRuntimeInput
+            ))
+        ),
+        "{:?}",
+        short_prefix.records[0].value()
+    );
+    assert!(short_prefix.counterexamples.is_empty());
 }
 
 #[test]

@@ -24,8 +24,8 @@ use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::outcome::accounting::AccountingError;
 use fsl_replay::settle::TerminalRecordCrossCheck;
 use fsl_replay::{
-    CertificateRequest, CheckItem, CrossCheckRun, SmtEncodingRefusal, SmtMethod, SmtProofBasis,
-    SmtQueryKind, SmtRunLimits, SolverStatus, TemporalCounterexample,
+    CertificateCheckLimits, CertificateRequest, CheckItem, CrossCheckRun, SmtEncodingRefusal,
+    SmtMethod, SmtProofBasis, SmtQueryKind, SmtRunLimits, SolverStatus, TemporalCounterexample,
 };
 use fsl_route::request::ItemKind;
 use ix_trace_rs::implements;
@@ -37,6 +37,7 @@ pub struct TemporalSmtSelection<'a> {
     selected: TemporalProviderItem<'a>,
     subject: ClauseSubject<'a>,
     basis: SmtProofBasis,
+    certificate_limits: CertificateCheckLimits,
 }
 
 /// The native envelope projection shared by linked temporal-family targets.
@@ -57,6 +58,11 @@ impl TemporalSmtSelection<'_> {
     /// The proof basis of the admitted formula and caller horizon.
     pub fn proof_basis(&self) -> SmtProofBasis {
         self.basis
+    }
+
+    /// The caller's existing FR-314 certificate-check limits for this item.
+    pub fn certificate_limits(&self) -> &CertificateCheckLimits {
+        &self.certificate_limits
     }
 
     /// Bind the established FR-314 request to this checked selection.
@@ -506,6 +512,7 @@ pub(crate) fn item<'a>(
         selected,
         subject,
         basis,
+        certificate_limits: super::induction_check_limits(&limits.engines),
     };
     work(
         (package, item, backend),
