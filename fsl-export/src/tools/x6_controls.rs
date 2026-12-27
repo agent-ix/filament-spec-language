@@ -69,15 +69,16 @@ fn hard_scope(maximum: u64) -> (PathBuf, u64) {
         .expect("run X6 in an ix-build memory scope with swap disabled")
 }
 
-fn scope_oom_kills(scope: &Path) -> u64 {
-    fs::read_to_string(scope.join("memory.events"))
+fn local_memory_events(scope: &Path) -> BTreeMap<String, u64> {
+    fs::read_to_string(scope.join("memory.events.local"))
         .unwrap()
         .lines()
-        .find_map(|line| {
-            line.strip_prefix("oom_kill ")
-                .map(|count| count.parse().unwrap())
+        .filter_map(|line| {
+            let (name, count) = line.split_once(' ')?;
+            matches!(name, "max" | "oom" | "oom_kill")
+                .then(|| (name.to_owned(), count.parse().unwrap()))
         })
-        .expect("cgroup v2 exposes its OOM kill count")
+        .collect()
 }
 
 fn proof(body: &str) -> String {
@@ -643,6 +644,8 @@ fn ir1782_x6_pinned_standalone_lean_controls() {
 #[test]
 #[ignore = "requires pinned Lean v4.36.0, Bubblewrap, and its own 512 MiB ix-build lease"]
 fn ir1782_x6_pinned_lean_hard_memory() {
+    use std::os::unix::fs::MetadataExt as _;
+
     let mode =
         env::var("IR1782_MEMORY_MODE").expect("set IR1782_MEMORY_MODE (calibration or pressure)");
     assert!(matches!(mode.as_str(), "calibration" | "pressure"));
@@ -663,14 +666,19 @@ fn ir1782_x6_pinned_lean_hard_memory() {
     fs::write(&program, MEMORY).unwrap();
     trial.bind("memory-source", MEMORY.as_bytes());
     trial.bind("mode", mode.as_bytes());
-    let before = scope_oom_kills(&scope);
+    let before = local_memory_events(&scope);
+    assert!(["max", "oom", "oom_kill"]
+        .iter()
+        .all(|name| before.contains_key(*name)));
+    let identity = fs::metadata(&scope).unwrap();
     let mut record = json!({
         "disposition": "launching", "mode": mode, "cgroup": scope,
-        "effective_hard_memory_bytes": cap, "swap_max_bytes": 0, "wall_seconds": 20,
-        "oom_kills_before": before, "lean": TOOLCHAIN, "lean_sha256": LEAN_SHA256,
+        "cgroup_device": identity.dev(), "cgroup_inode": identity.ino(),
+        "effective_hard_memory_bytes": cap, "swap_max_bytes": setting(&scope, "memory.swap.max").unwrap(), "wall_seconds": 20,
+        "memory_events_local_before": before, "lean": TOOLCHAIN, "lean_sha256": LEAN_SHA256,
     });
     // The scope may kill the test along with Lean, so retain phase-start
-    // evidence before running the child. In that case the job receipt settles it.
+    // evidence before running the child for comparison with the job receipt.
     let mut start = File::create(out.join("start.json")).unwrap();
     serde_json::to_writer_pretty(
         &mut start,
@@ -689,8 +697,8 @@ fn ir1782_x6_pinned_lean_hard_memory() {
         &writable,
         &[],
     );
-    let after = scope_oom_kills(&scope);
-    record["oom_kills_after"] = json!(after);
+    let after = local_memory_events(&scope);
+    record["memory_events_local_after"] = json!(after);
     let terminal = match &attempt {
         SandboxRun::Run(result) => describe(result),
         SandboxRun::Unavailable(reason) => format!("sandbox unavailable: {reason}"),
@@ -703,7 +711,8 @@ fn ir1782_x6_pinned_lean_hard_memory() {
         };
         let stdout = success(result);
         assert!(String::from_utf8_lossy(&stdout).contains("materialized 1024 values, sample 1"));
-        assert_eq!(after, before);
+        assert_eq!(after["oom"], before["oom"]);
+        assert_eq!(after["oom_kill"], before["oom_kill"]);
         record["disposition"] = json!("calibration-completed");
     } else {
         assert!(
@@ -713,7 +722,10 @@ fn ir1782_x6_pinned_lean_hard_memory() {
             ),
             "pressure completed under the hard cap"
         );
-        assert!(after > before, "no cgroup OOM kill observed: {terminal}");
+        assert!(
+            after["oom"] > before["oom"] && after["oom_kill"] > before["oom_kill"],
+            "no OOM originating in the trial cgroup: {terminal}; before {before:?}; after {after:?}"
+        );
         record["disposition"] = json!("hard-memory-resource-stop");
     }
     trial.record(record);
