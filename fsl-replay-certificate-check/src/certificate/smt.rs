@@ -302,24 +302,24 @@ impl Budget<'_, '_> {
         counter: &Cell<u64>,
         limit: ModelCheckLimit,
         value: u64,
-        count: u64,
+        count: u128,
     ) -> Result<(), Halt> {
         self.poll()?;
-        let total = counter.get().saturating_add(count);
-        if total > value {
+        let total = u128::from(counter.get()).saturating_add(count);
+        if total > u128::from(value) {
             return Err(Halt::Check(SmtProofCheck::Stopped(
                 IncompleteCause::Stopped {
                     stop: Box::new(limit.stop_record(
                         value,
                         Some(fsl_foundation::stop_record::StopNeeded {
-                            amount: filament_exact::Needed::Exact(total),
+                            amount: filament_exact::Needed::from_size(total),
                             unit: fsl_foundation::stop_record::StopUnit::Count,
                         }),
                     )),
                 },
             )));
         }
-        counter.set(total);
+        counter.set(total as u64);
         Ok(())
     }
 
@@ -328,11 +328,11 @@ impl Budget<'_, '_> {
             &self.bytes,
             ModelCheckLimit::CertificateMaxBytes,
             self.limits.max_certificate_bytes,
-            u64::try_from(count).unwrap_or(u64::MAX),
+            count as u128,
         )
     }
 
-    fn edges(&self, count: u64) -> Result<(), Halt> {
+    fn edges(&self, count: u128) -> Result<(), Halt> {
         self.admit(
             &self.edges,
             ModelCheckLimit::CertificateMaxEdges,
@@ -949,6 +949,59 @@ mod tests {
                     part: QueryPart::Unrolling,
                     index: 0
                 }
+            })
+        ));
+    }
+
+    #[trace("TC-893", "FR-314-AC-21")]
+    #[test]
+    fn shared_aliases_charge_expanded_edges_without_expanding_the_walk() {
+        use std::fmt::Write;
+
+        let query = b"(set-logic QF_LIA) (declare-const x Int) (declare-const b Bool)
+                     (assert b) (assert (not b)) (check-sat)";
+        let check = |rule, depth, max_certificate_edges| {
+            let mut definitions = String::from("(define-fun t0 () Int 1)\n");
+            for index in 1..=depth {
+                let child = index - 1;
+                writeln!(definitions, "(define-fun t{index} () Int (+ t{child} t{child}))").unwrap();
+            }
+            let proof = format!(
+                r#"{definitions}
+                   (step s (cl (= b false)) :rule rare_rewrite :args ("{rule}" x t{depth}))
+                   (assume a b) (assume n (not b))
+                   (step r (cl) :rule resolution :premises (a n))"#,
+            );
+            check_unrolling(
+                query.to_vec(),
+                proof.into_bytes(),
+                CertificateCheckLimits {
+                    max_certificate_edges,
+                    ..CertificateCheckLimits::default()
+                },
+            )
+        };
+        // The shared term has only 46 allocations but 2^46 - 1 expanded nodes.
+        let needed = (1_u64 << 46) + 56;
+        assert!(matches!(
+            check("arith-leq-norm", 45, 64),
+            Ok(SmtProofCheck::Stopped(IncompleteCause::Stopped { stop }))
+                if stop.setting == Some(ModelCheckLimit::CertificateMaxEdges.setting())
+                    && stop.bound == Some(64)
+                    && stop.needed.as_ref().is_some_and(|need| need.amount == filament_exact::Needed::Exact(needed))
+        ));
+        assert!(matches!(
+            check("arith-leq-norm", 64, u64::MAX),
+            Ok(SmtProofCheck::Stopped(IncompleteCause::Stopped { stop }))
+                if stop.setting == Some(ModelCheckLimit::CertificateMaxEdges.setting())
+                    && stop.bound == Some(u64::MAX)
+                    && stop.needed.as_ref().is_some_and(|need| need.amount == filament_exact::Needed::Unrepresentable)
+        ));
+        assert!(matches!(
+            check("unknown-rewrite", 45, 64),
+            Ok(SmtProofCheck::Unverifiable {
+                part: QueryPart::Unrolling,
+                step: 46,
             })
         ));
     }

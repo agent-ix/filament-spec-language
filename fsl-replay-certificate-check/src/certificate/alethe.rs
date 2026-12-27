@@ -84,7 +84,7 @@ mod deep_tests;
 
 use self::walks::{
     aci_normal, alpha_equal, evaluate_boolean, evaluate_integer, free_symbols, linear, polynomial,
-    render, search, sort_of, substitute, term_nodes,
+    render, search, sort_of, substitute, ExpandedNodes,
 };
 
 /// An S-expression as the SMT-LIB and Alethe readers see it.
@@ -952,7 +952,7 @@ struct Subproof {
 #[derive(Debug)]
 pub(crate) struct Proof {
     commands: Vec<Command>,
-    edges: u64,
+    edges: u128,
 }
 
 /// What a proof that no rule rejects shows.
@@ -1032,10 +1032,9 @@ fn anchor_arguments(value: Option<&Sexpr>, names: &mut Names<'_>) -> Option<Vec<
 }
 
 /// Read `bytes` as an Alethe proof of `query`, numbering its commands.
-/// `meter` is charged the edge count of each command (one, plus one per
-/// `:premises` and `:discharge` entry) before the command is read, and the
-/// read ends when it refuses; each literal is admitted against its route,
-/// whose stop ends the read.
+/// The read counts command, premise and discharge edges and the expanded
+/// terms of recognized rewrite and evaluation rules. It stops if its route
+/// refuses a read.
 /// `#[string_edge]`: reads the Alethe proof's command keywords and attributes.
 #[ix_trace_rs::string_edge]
 pub(crate) fn read_proof(bytes: &[u8], query: &Query, ctx: &EvalContext<'_>) -> Reading {
@@ -1060,7 +1059,8 @@ fn read_commands_of(bytes: &[u8], names: &mut Names<'_>, ctx: &EvalContext<'_>) 
     let mut visible: HashMap<Rc<str>, (Clause, Oriented)> = HashMap::new();
     let mut frames: Vec<Frame> = Vec::new();
     let mut commands = Vec::new();
-    let mut edges = 0_u64;
+    let mut edges = 0_u128;
+    let mut expanded_nodes = ExpandedNodes::new(ctx);
     if let Err(stop) = exact_ops::growth(&mut commands, sexprs.len(), ctx) {
         return Reading::Interrupted(Interrupt::Stopped(stop));
     }
@@ -1082,7 +1082,7 @@ fn read_commands_of(bytes: &[u8], names: &mut Names<'_>, ctx: &EvalContext<'_>) 
             },
             _ => 1,
         };
-        edges = edges.saturating_add(cost);
+        edges = edges.saturating_add(u128::from(cost));
         if let Err(interrupt) = poll(ctx) {
             return Reading::Interrupted(interrupt);
         }
@@ -1191,20 +1191,13 @@ fn read_commands_of(bytes: &[u8], names: &mut Names<'_>, ctx: &EvalContext<'_>) 
                     }
                     Some(Sexpr::Atom(_)) => return Reading::Malformed,
                 };
-                if matches!(
-                    checked_rule(rule),
-                    Some(
-                        Rule::RareRewrite
-                            | Rule::Evaluate
-                            | Rule::AciSimp
-                            | Rule::AndSimplify
-                            | Rule::ImpliesSimplify
-                    )
-                ) {
-                    edges = literals
-                        .iter()
-                        .chain(&args)
-                        .fold(edges, |edges, term| edges.saturating_add(term_nodes(term)));
+                if counts_expanded_edges(rule, &args) {
+                    for term in literals.iter().chain(&args) {
+                        match expanded_nodes.count(term) {
+                            Ok(count) => edges = edges.saturating_add(count),
+                            Err(stop) => return Reading::Interrupted(stop),
+                        }
+                    }
                 }
                 if !defined.insert(id.clone()) {
                     return Reading::Malformed;
@@ -1436,8 +1429,8 @@ fn ordered_poly_relations(term: &Term) -> Option<PolyRelations> {
 }
 
 impl Proof {
-    /// The command, premise and discharge edges this proof carried.
-    pub(crate) fn edges(&self) -> u64 {
+    /// The command, premise, discharge and expanded term edges in this proof.
+    pub(crate) fn edges(&self) -> u128 {
         self.edges
     }
 
@@ -1678,6 +1671,17 @@ impl RareRewrite {
             "eq-refl" => Some(Self::EqRefl),
             _ => None,
         }
+    }
+}
+
+fn counts_expanded_edges(rule: &str, args: &[Rc<Term>]) -> bool {
+    match checked_rule(rule) {
+        Some(Rule::RareRewrite) => matches!(
+            args.first().map(Rc::as_ref),
+            Some(Term::Symbol(name)) if RareRewrite::from_quoted(name).is_some()
+        ),
+        Some(Rule::Evaluate | Rule::AciSimp | Rule::AndSimplify | Rule::ImpliesSimplify) => true,
+        _ => false,
     }
 }
 
