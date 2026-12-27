@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Bounded, caller-backed worker output for the FR-101 parallel explorer.
 
+use ix_trace_rs::implements;
 
 use super::subject::{CheckedParallelSubject, ParallelAction, ParallelRule};
 
@@ -74,6 +75,7 @@ pub(super) fn recorded_rules<'a>(
 
 /// Stage the already-admitted breadth-first prefix, keeping the first slot
 /// for the calling thread. A failed optional thread simply ends the prefix.
+#[implements("FR-101-AC-16", "FR-101-AC-17", "FR-101-AC-25")]
 pub(super) fn stage_batch(
     subject: &CheckedParallelSubject,
     states: impl Iterator<Item = u32>,
@@ -135,6 +137,7 @@ mod tests {
 
     use filament_exact::{NodeKey, ValueType};
     use filament_semantic_value::declaration::TypeEnvironment;
+    use ix_trace_rs::trace;
 
     use super::*;
     use crate::simulation::parallel::{explore_request_parallel, ParallelDescription};
@@ -179,6 +182,7 @@ mod tests {
     }
 
     #[test]
+    #[trace("TC-1417", "FR-101-AC-16", "FR-101-AC-17", "FR-101-AC-25")]
     fn bounded_public_route_settles_in_order_when_the_later_slot_finishes_first() {
         let observer = Arc::new(Observer::default());
         let mut rules: Vec<_> = (1..=4)
@@ -264,6 +268,7 @@ mod tests {
     }
 
     #[test]
+    #[trace("TC-1417", "FR-101-AC-24")]
     fn checked_slot_sizing_refuses_unrepresentable_rule_counts() {
         assert_eq!(slot_bytes(usize::MAX), None);
         assert_eq!(slot_bytes(0), Some(HEADER_BYTES));

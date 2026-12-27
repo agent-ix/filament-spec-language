@@ -4,6 +4,7 @@
 use std::ops::RangeInclusive;
 
 use filament_semantic_value::catalog::CatalogCode;
+use ix_trace_rs::implements;
 
 use super::stage::slot_bytes;
 
@@ -216,6 +217,7 @@ impl CheckedParallelSubject {
     ///
     /// # Errors
     /// The first invalid initial or rule, or an unrepresentable staging size.
+    #[implements("FR-101-AC-24", "FR-101-AC-25")]
     pub fn admit(data: ParallelDescription) -> Result<Self, ParallelSubjectRefusal> {
         use ParallelSubjectRefusal::*;
 

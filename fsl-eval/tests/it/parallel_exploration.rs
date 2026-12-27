@@ -18,6 +18,7 @@ use fsl_eval::simulation::{
     ParallelStorage, ParallelSubjectRefusal, ParallelWorkspace, Plain, StateKey, TransitionSystem,
 };
 use fsl_foundation::stop_record::{RoutePosition, StopCause, StopNeeded, StopRecord, StopUnit};
+use ix_trace_rs::trace;
 
 use crate::support::route;
 
@@ -287,6 +288,7 @@ fn key(text: &str) -> StateKey {
 }
 
 #[test]
+#[trace("TC-1417", "FR-101-AC-16")]
 fn parallel_rules_match_the_eager_route_over_201_reachable_states() {
     let data = chain();
     let subject = CheckedParallelSubject::admit(data.clone()).expect("checked rule data");
@@ -311,6 +313,7 @@ fn parallel_rules_match_the_eager_route_over_201_reachable_states() {
 }
 
 #[test]
+#[trace("TC-1417", "FR-101-AC-17", "FR-101-AC-18")]
 fn parallel_zero_worker_refusal_and_stopped_frontiers() {
     let data = wide();
     let subject = CheckedParallelSubject::admit(data.clone()).expect("checked rule data");
@@ -363,6 +366,7 @@ fn parallel_zero_worker_refusal_and_stopped_frontiers() {
 }
 
 #[test]
+#[trace("TC-1417", "FR-101-AC-18")]
 fn parallel_first_denial_has_eager_diagnostic_and_releases_caller_storage() {
     let bounds = route::bounds();
     let limits = ExplorationLimits::default();
@@ -421,6 +425,7 @@ fn parallel_first_denial_has_eager_diagnostic_and_releases_caller_storage() {
 }
 
 #[test]
+#[trace("TC-1417", "FR-101-AC-18")]
 fn parallel_first_declared_stop_wins_over_the_later_rule() {
     let mut data = wide();
     data.rules[4].action = ParallelAction::Stop(ParallelDeclaredStop::IncompletePopulation);
@@ -447,6 +452,7 @@ fn parallel_first_declared_stop_wins_over_the_later_rule() {
 }
 
 #[test]
+#[trace("TC-1417", "FR-101-AC-19")]
 fn poll_is_coordinator_only_and_preserves_the_original_cancellation_handle() {
     let data = wide();
     let subject = CheckedParallelSubject::admit(data.clone()).expect("checked rule data");
@@ -493,6 +499,7 @@ fn poll_is_coordinator_only_and_preserves_the_original_cancellation_handle() {
 }
 
 #[test]
+#[trace("TC-1417", "FR-101-AC-19")]
 fn named_dispatch_interrupts_the_canonical_head_before_its_resize() {
     let data = stopped(ParallelStorage::Builder);
     let subject = CheckedParallelSubject::admit(data.clone()).expect("checked rule data");
@@ -526,6 +533,7 @@ fn named_dispatch_interrupts_the_canonical_head_before_its_resize() {
 }
 
 #[test]
+#[trace("TC-1417", "FR-101-AC-24")]
 fn valid_data_is_admitted_and_typed_subject_refusals_name_the_bad_input() {
     assert!(CheckedParallelSubject::admit(wide()).is_ok());
     let mut data = wide();
@@ -597,6 +605,7 @@ impl TransitionSystem for ReadsCallerBudget {
 }
 
 #[test]
+#[trace("TC-1417", "FR-101-AC-24")]
 fn the_serial_entry_still_exposes_the_actual_caller_budget() {
     let bounds = route::bounds();
     let mut ctx = route::root(&bounds);
@@ -619,6 +628,7 @@ fn the_serial_entry_still_exposes_the_actual_caller_budget() {
 }
 
 #[test]
+#[trace("TC-1417", "FR-101-AC-25")]
 fn one_admitted_slot_covers_a_wider_later_head_and_short_space_refuses() {
     let mut data = wide();
     data.rules.extend((10..16).map(|id| assign(id, 1, id - 10)));
@@ -665,6 +675,7 @@ fn one_admitted_slot_covers_a_wider_later_head_and_short_space_refuses() {
 }
 
 #[test]
+#[trace("TC-1417", "FR-101-AC-25")]
 fn empty_and_horizon_runs_do_not_need_staging() {
     let bounds = route::bounds();
     let limits = ExplorationLimits::default();

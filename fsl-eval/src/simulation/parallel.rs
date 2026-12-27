@@ -13,6 +13,7 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::stop_record::{RoutePosition, StopRecord};
 use fsl_foundation::NonEmptyVec;
+use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
 
@@ -58,6 +59,7 @@ const CANCELLED: CatalogCode = CatalogCode::new("cancelled", "caller-cancelled")
 /// # Errors
 /// Invalid worker count, refused extent or key construction, or insufficient
 /// staging for one complete expansion. Additional slots are optional.
+#[implements("FR-101-AC-16", "FR-101-AC-17", "FR-101-AC-19", "FR-101-AC-25")]
 #[allow(clippy::too_many_arguments, reason = "FR-101 request fields")]
 pub fn explore_request_parallel<R: Root>(
     subject: &CheckedParallelSubject,
@@ -257,6 +259,7 @@ impl Search {
         None
     }
 
+    #[implements("FR-101-AC-17", "FR-101-AC-18")]
     fn merge(
         &mut self,
         subject: &CheckedParallelSubject,
@@ -381,6 +384,7 @@ struct EffectDenial {
     record: Option<Box<StopRecord>>,
 }
 
+#[implements("FR-101-AC-18", "FR-101-AC-19")]
 fn apply_effects(
     effects: &[ParallelEffect],
     ctx: &mut EvalContext<'_>,

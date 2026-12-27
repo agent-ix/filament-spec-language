@@ -12,6 +12,7 @@ use fsl_semantics::family::{classify_extent_at, ClaimExtent, ClassifyFailure, Un
 use crate::simulation::protocol::UnboundCapacity;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::stop_record::{StopCause, StopRecord};
+use ix_trace_rs::implements;
 
 /// The type positions the requires-bound pre-check visits at most, for every
 /// caller that classifies a subject's roots: the model check, the closure
@@ -213,6 +214,7 @@ impl NotSimulated {
     /// `stage_limit_exceeded`/`<kind>-exceeded`, or `InternalFault`'s own
     /// `runtime_invariant`/`established-invariant-broken` -- rather than
     /// inventing a third code for `Extent` itself.
+    #[implements("FR-101-AC-17", "FR-101-AC-25")]
     pub fn catalog_code(&self) -> Option<CatalogCode> {
         match self {
             Self::RequiresBound(_) | Self::UnboundCapacity(_) => None,
@@ -267,6 +269,7 @@ impl NotSimulated {
     /// FR-096's key table has no row for `invalid-value` (the same shape
     /// `BoundRefusal::catalog_fields` uses at `fsl-route/src/
     /// request.rs:179`).
+    #[implements("FR-101-AC-25")]
     pub fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
         match self {
             Self::ParallelWorkspace { available, needed } => {
