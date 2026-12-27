@@ -100,7 +100,9 @@ use fsl_replay::spine::{
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::domain_package::DOMAIN_PACKAGE_PROFILE;
 use ix_trace_rs::implements;
-use recording_read_helpers::{finish_recording_acquisition_headers, recording_read_details};
+use recording_read_helpers::{
+    finish_recording_acquisition_headers, kernel_record, kernel_stop_details, recording_read_details,
+};
 use settle::Settle;
 use std::{
     fs::File,
@@ -2194,7 +2196,7 @@ fn recording_native_prefix_details(
         Prefix::NumberHintMismatch { pointer } => {
             Map::from_iter([("pointer".to_owned(), json!(pointer))])
         }
-        Prefix::Stopped { stop, .. } => recording_read_helpers::kernel_stop_details(stop),
+        Prefix::Stopped { stop, .. } => kernel_stop_details(stop),
         Prefix::Key(Key::Stopped(record))
         | Prefix::Expansion(Expansion::Key(Key::Stopped(record))) => stop_record_details(record),
         Prefix::Key(Key::Encoding(EncodingRefusal::Allocation { requested }))
@@ -2226,7 +2228,7 @@ fn stop_record_details(
 ) -> serde_json::Map<String, serde_json::Value> {
     if fsl_foundation::stop_record::is_interruption(record) {
         if let Some(stop) = fsl_eval::simulation::kernel_stop(record) {
-            return recording_read_helpers::kernel_stop_details(&stop);
+            return kernel_stop_details(&stop);
         }
     }
     package_read_stop_details(record, None)
@@ -2238,8 +2240,8 @@ fn stop_record_details(
 fn kernel_stop_record_details(
     stop: &filament_exact::Stop,
 ) -> serde_json::Map<String, serde_json::Value> {
-    recording_read_helpers::kernel_record(stop).map_or_else(
-        |_| recording_read_helpers::kernel_stop_details(stop),
+    kernel_record(stop).map_or_else(
+        |_| kernel_stop_details(stop),
         |record| package_read_stop_details(&record, None),
     )
 }
@@ -2799,12 +2801,12 @@ impl RunError {
                     ) => {
                         let details = match request.as_ref() {
                             fsl_replay::planner::RequestRefusal::Cancelled(cause) => {
-                                Some(recording_read_helpers::kernel_stop_details(
+                                Some(kernel_stop_details(
                                     &filament_exact::Stop::Cancelled { cause: *cause },
                                 ))
                             }
                             fsl_replay::planner::RequestRefusal::Stopped { stop, .. } => {
-                                Some(recording_read_helpers::kernel_stop_details(stop))
+                                Some(kernel_stop_details(stop))
                             }
                             _ => None,
                         };
@@ -4790,7 +4792,7 @@ fn inspect_handoff_result(
                         locus,
                         error.to_string(),
                     )
-                    .with_details(Some(recording_read_helpers::kernel_stop_details(stop)))]);
+                    .with_details(Some(kernel_stop_details(stop)))]);
             }
             let category = if matches!(error, crate::checked_handoff::Error::Cancelled(_)) {
                 Category::Incomplete
