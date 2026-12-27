@@ -307,6 +307,17 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         candidates =
             CandidateOutcome::Candidates(fsl_route::CandidateSet::none(kind, named.as_ref()));
     }
+    let linked_smt = kind == Capability::TemporalSatisfaction
+        && named
+            .as_ref()
+            .and_then(|backend| registry.descriptor(backend))
+            .is_some_and(|descriptor| {
+                descriptor.origin() == fsl_route::ProviderOrigin::Linked
+                    && descriptor
+                        .advertises()
+                        .any(|(advertised, _)| advertised == kind)
+                    && !descriptor.obligation_forms().is_empty()
+            });
     let resolved = FinishState {
         package,
         subject,
@@ -318,6 +329,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         claim,
         kind,
         named,
+        linked_smt,
         protocol_analysis_kind,
         protocol_global_kind,
         protocol_deadlock,
@@ -637,6 +649,7 @@ struct FinishState<'a, 'b> {
     claim: OccurrenceKey,
     kind: Capability,
     named: Option<BackendId>,
+    linked_smt: bool,
     protocol_analysis_kind: bool,
     protocol_global_kind: bool,
     protocol_deadlock: bool,
@@ -671,6 +684,7 @@ impl FinishState<'_, '_> {
             claim,
             kind,
             named,
+            linked_smt,
             protocol_analysis_kind,
             protocol_global_kind,
             protocol_deadlock,
@@ -906,17 +920,6 @@ impl FinishState<'_, '_> {
             None
         };
         let mut routing_selection = selection.clone();
-        let linked_smt = kind == Capability::TemporalSatisfaction
-            && named
-                .as_ref()
-                .and_then(|backend| registry.descriptor(backend))
-                .is_some_and(|descriptor| {
-                    descriptor.origin() == fsl_route::ProviderOrigin::Linked
-                        && descriptor
-                            .advertises()
-                            .any(|(advertised, _)| advertised == kind)
-                        && !descriptor.obligation_forms().is_empty()
-                });
         if linked_smt {
             if let Some(limits) = routing_selection
                 .temporal

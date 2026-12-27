@@ -1784,6 +1784,8 @@ impl ProviderTarget<'_> {
             Self::Contract(target) => target.claim(),
             Self::Composition(target) => target.claim(),
             Self::Temporal(target) => target.claim(),
+            Self::Refinement(target) => &target.projection().item.claim,
+            Self::Hyper(target) => &target.projection().item.claim,
         }
     }
 }

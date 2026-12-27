@@ -4,10 +4,10 @@
 use super::temporal::{checked_projection, encoding_refusal, unsupported, TemporalProviderItem};
 use super::{
     account_report, admitted_owner_result, replay_parity_record, solver_unavailable_record,
-    AnalyzeItem, BackendId, Capability, Engine, EngineReport, EvalContext, InternalFault,
-    ProviderAnswer, ProviderReport, ProviderRequest, ProviderSelection, ProviderTarget,
-    ProviderVerdict, Refusal, Registry, RequestIndex, Shared, SubjectBinding, TerminalRecord,
-    ToolFailure,
+    AnalyzeItem, BackendId, Capability, CheckedPackage, Engine, EngineReport, EvalContext,
+    InternalFault, ProviderAnswer, ProviderReport, ProviderRequest, ProviderSelection,
+    ProviderTarget, ProviderVerdict, Refusal, Registry, RequestIndex, Shared, SubjectBinding,
+    TerminalRecord, ToolFailure,
 };
 use crate::analyze::{
     items, AnalyzeLimits, AnalyzeRefusal, ClaimItem, Engines, ItemForm, RunInput,
