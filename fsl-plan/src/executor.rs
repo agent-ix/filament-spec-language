@@ -1775,6 +1775,9 @@ impl Executor<'_, '_> {
                     AdmittedAttributeSlotError::Family(FamilyResult::Undefined(cause)) => {
                         Halt::FamilyUndefined(cause)
                     }
+                    AdmittedAttributeSlotError::Family(FamilyResult::Incomplete(_)) => {
+                        Halt::Fault("attribute-slot-admission-incomplete-is-covered")
+                    }
                     AdmittedAttributeSlotError::Fault(fault) => Halt::Fault(fault.invariant()),
                 })?;
         let value = fsl_eval::value::composite::project(
