@@ -497,6 +497,7 @@ checker and tool. The replay crates are classed file by file. `fsl-semantics`,
 | `fsl-plan` | X | producer | Typed blocks, operations and call groups lowered from checked function and clause bodies. |
 | `fsl-jit` | X | producer | Cranelift backend that emits from the lowering plan and runs the exact kernel through the execution seam. |
 | `fsl-gpu` | X | producer | Optional CUDA driver loading and bounded dispatch for qualified kernels. |
+| `fsl-gpu-plan` | X | producer | CUDA emission for admitted functions from the shared FSL lowering plan. |
 | `fsl-inspect` | P | producer | Typed, bounded package and result views as JSON, text or DOT. |
 | `fsl-export` | command | producer | TLA+ and Lean export. |
 | `fsl-command` | command | producer | Request-file intake and command orchestration behind the `fsl` verbs. |

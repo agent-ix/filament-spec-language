@@ -1496,6 +1496,14 @@ dev = []
 build = []
 
 [[packages]]
+name = "fsl-gpu-plan"
+layer = "X"
+core = false
+normal = ["filament-exact", "fsl-eval", "fsl-gpu", "fsl-plan", "fsl-semantics"]
+dev = ["filament-eval", "filament-semantic-value", "fsl-bench", "fsl-cst", "fsl-foundation"]
+build = []
+
+[[packages]]
 name = "fsl-jit"
 layer = "X"
 core = false
