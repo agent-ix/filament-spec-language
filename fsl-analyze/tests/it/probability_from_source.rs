@@ -1873,6 +1873,7 @@ fn statistical_interpreter_audit_fault_keeps_its_coordinates_and_evaluations() {
     use fsl_replay_base::statistical::vocabulary::{
         AuditDifference, AuditFault, AuditSample, StatisticalRefusal,
     };
+    use fsl_replay_base::test_support::FixtureContext;
 
     let evaluation = |value| filament_eval::Evaluation {
         outcome: filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
@@ -1898,7 +1899,7 @@ fn statistical_interpreter_audit_fault_keeps_its_coordinates_and_evaluations() {
     let original = std::ptr::from_ref(fault.as_ref());
     let result = settle_statistical_refusal(
         StatisticalRefusal::AuditFault(fault),
-        &TestRoot::new().exec(),
+        &FixtureContext::new().exec(),
     );
     let Err(UnsettledRefusal::AuditFault(fault)) = result else {
         panic!("an audit fault must retain its original typed evidence without settling a record");
