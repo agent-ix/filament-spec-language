@@ -48,6 +48,7 @@ mod native_literals;
 mod native_scalar_equality;
 mod native_scalars;
 mod option_values;
+mod parallel_exploration;
 mod quantity_class_convert;
 mod quantity_literals;
 mod quantity_negation;

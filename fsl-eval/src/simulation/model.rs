@@ -79,6 +79,9 @@ pub use outcome::{
 };
 mod operation_coverage;
 mod packed;
+mod product_packed;
+#[cfg(feature = "test-support")]
+pub use super::test_probe::Packing;
 pub use operation_coverage::{
     model_operation_coverage, ModelCancelSource, ModelEnabledAt, ModelOperation,
     ModelOperationCase, ModelOperationCoverage, ModelOperationCoverageEntry,
@@ -88,6 +91,14 @@ pub use operation_coverage::{
 };
 use packed::CanonicalModelSnapshot;
 pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
+#[cfg(feature = "test-support")]
+pub use product_packed::test_support::{
+    begin_product_observation, observe_first_backed_product_decline, observe_product_boundaries,
+    observe_product_charges, observe_product_packing, product_packing_events,
+    record_native_product_state, record_product_boundary, record_product_charge,
+    ProductObservation, ProductPackingEvents, ProductRouteBoundary, ProductRouteCharge,
+};
+pub use product_packed::{PackedProductDirectory, PreparedProductDirectory};
 mod model_based_test;
 pub use model_based_test::{
     model_based_test_types_need_value_bits, read_clause, read_prepared_plan_clause,
@@ -1748,6 +1759,9 @@ pub struct ModelSystem<'a> {
     /// The checked finite scalar layout, or `None` when this model requires
     /// canonical-key fallback.
     packed_layout: std::sync::OnceLock<Option<std::sync::Arc<PackedLayout>>>,
+    /// Layout used by the existing reconstruction hook, with its original
+    /// eligibility so an independently retained graph keeps its fallback.
+    reconstruction_layout: std::sync::OnceLock<Option<std::sync::Arc<PackedLayout>>>,
     /// FR-1000: subject-specific resolutions for checked reference literals.
     reference_bindings: ReferenceBindings,
     /// FR-125 "Instancing": the type of the member record the initial states
@@ -3569,6 +3583,7 @@ impl<'a> ModelSystem<'a> {
             precheck_native_facts: std::sync::OnceLock::new(),
             precheck_native_observation: std::sync::OnceLock::new(),
             packed_layout: std::sync::OnceLock::new(),
+            reconstruction_layout: std::sync::OnceLock::new(),
             reference_bindings,
             admitted_types,
             split_identities,
@@ -3646,7 +3661,20 @@ impl<'a> ModelSystem<'a> {
         &self,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<std::sync::Arc<PackedLayout>>, ExpansionFailure> {
-        if let Some(layout) = self.packed_layout.get() {
+        self.packed_layout_for(true, ctx)
+    }
+
+    fn packed_layout_for(
+        &self,
+        binary64: bool,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<std::sync::Arc<PackedLayout>>, ExpansionFailure> {
+        let cache = if binary64 {
+            &self.packed_layout
+        } else {
+            &self.reconstruction_layout
+        };
+        if let Some(layout) = cache.get() {
             return Ok(layout.clone());
         }
         let mut references = BTreeMap::<EffectiveId, Vec<ObjectReference>>::new();
@@ -3686,12 +3714,13 @@ impl<'a> ModelSystem<'a> {
             &self.universes,
             &self.fields,
             &references,
+            binary64,
             ctx.bounds(),
             ctx.builder(),
         )
         .map_err(ExpansionFailure::from_stop)?
         .map(std::sync::Arc::new);
-        Ok(self.packed_layout.get_or_init(|| layout).clone())
+        Ok(cache.get_or_init(|| layout).clone())
     }
 
     /// Pack `state` under the system's checked finite layout.
@@ -6576,7 +6605,7 @@ impl TransitionSystem for ModelSystem<'_> {
         state: &Self::State,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<crate::simulation::PackedPayload>, ExpansionFailure> {
-        if let Some(layout) = self.packed_layout(ctx)? {
+        if let Some(layout) = self.packed_layout_for(false, ctx)? {
             if let Some(snapshot) =
                 PackedModelSnapshot::pack(layout, state, ctx.bounds(), ctx.builder())
                     .map_err(ExpansionFailure::from_stop)?

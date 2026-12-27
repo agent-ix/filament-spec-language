@@ -20,7 +20,8 @@ FR-255-AC-68 and FR-255-AC-72.
 
 ## Test Procedure
 
-1. For each implemented row of FR-255's setting table, build the smallest input that
+1. For each implemented stopping limit in FR-255's “Setting names” and
+   “Engine limit setting names” tables, build the smallest input that
    reaches that limit at a configured bound `B` (for the I2 rows, a v2
    artifact; for the observation rows, a snapshot; for the library rows, a
    catalog), and run the row's stage.
