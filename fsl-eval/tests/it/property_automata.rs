@@ -241,9 +241,10 @@ fn letter(subject: &Subject, holds: bool, activates: bool) -> Letter {
 
 /// IR-1783 X7: the same short prefix is interpreted by the evaluator and
 /// automaton at each untimed profile boundary. Closed event/fixed-sample
-/// traces settle at the first failing position; an infinite lasso reports
-/// the same position and its violation is accepted by the automaton of the
-/// negation. A closed finite window additionally settles by false extension.
+/// traces report the clause's origin as the violation location, while the
+/// monitor identifies the later letter that makes the prefix bad. An
+/// infinite lasso's violation is accepted by the automaton of the negation.
+/// A closed finite window additionally settles by false extension.
 #[trace("TC-837", "FR-327-AC-1", "FR-338-AC-6")]
 #[test]
 fn published_profile_boundary_vectors_match_temporal_trace() {
@@ -255,8 +256,8 @@ fn published_profile_boundary_vectors_match_temporal_trace() {
         ];
         assert_violated_at(
             evaluator_outcome(&subject, &word, TemporalTrace::Finite { len: 2 }),
-            1,
-            &format!("{profile}: closed trace first failure"),
+            0,
+            &format!("{profile}: closed trace violation location"),
         );
         assert_eq!(
             monitor_first_bad_prefix(subject.property, &word),
@@ -279,8 +280,8 @@ fn published_profile_boundary_vectors_match_temporal_trace() {
                 loop_len: 1,
             },
         ),
-        1,
-        "infinite lasso first failure",
+        0,
+        "infinite lasso violation location",
     );
     assert!(accepts(&subject.gba, &word, 1));
 
