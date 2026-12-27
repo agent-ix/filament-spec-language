@@ -8,14 +8,14 @@ use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{BuiltCase, CallSchemas, Cancel, CaseInputs, CompileStop, UnbuildableCause};
+use super::{BuiltCase, Cancel, CaseInputs, CompileStop, UnbuildableCause};
 
 pub(super) enum NativeCase {
     Absent,
     Clause,
     NotSelected,
     Function(Box<BuiltCase>),
-    IncompleteOutcome(Box<NativeOutcome>),
+    Outcome(Box<NativeOutcome>),
 }
 
 // Check intake shape and closure only; the owner retains lowering semantics.
@@ -89,12 +89,12 @@ pub(super) struct NativeOutcome {
 )]
 #[ix_trace_rs::string_edge]
 #[implements("FR-563-AC-22")]
+#[implements("FR-945-AC-5")]
 pub(super) fn build(
     root: &Path,
     files: &[Value],
     id: &str,
     expected: &Value,
-    schemas: Option<&CallSchemas>,
     inputs: &mut CaseInputs,
     cancel: &Cancel,
 ) -> Result<NativeCase, UnbuildableCause> {
@@ -207,8 +207,33 @@ pub(super) fn build(
         return Err(invalid());
     }
     inputs.native_request = true;
-    if request.get("package").is_some() || request.get("sources").is_some() {
+    if request.get("sources").is_some() {
         return Err(invalid());
+    }
+    if let Some(package) = request.get("package") {
+        if request.get("program").is_some() {
+            return Err(invalid());
+        }
+        if request
+            .pointer("/call/accounting/work_units")
+            .and_then(Value::as_u64)
+            == Some(0)
+        {
+            return Err(UnbuildableCause::UnrepresentedAccountingLimit(
+                "s1.work_units".to_owned(),
+            ));
+        }
+        return run_package_outcome(path, request, package, id, expected, &read, cancel);
+    }
+    if expected.pointer("/value/category").and_then(Value::as_str) == Some("incomplete")
+        && request
+            .pointer("/call/accounting/work_units")
+            .and_then(Value::as_u64)
+            == Some(0)
+    {
+        return Err(UnbuildableCause::UnrepresentedAccountingLimit(
+            "s1.work_units".to_owned(),
+        ));
     }
     let source = read(&request["program"]["source"]["file"])?;
     let models = request
@@ -257,7 +282,7 @@ pub(super) fn build(
         return Err(invalid());
     }
     if expected.pointer("/value/category").and_then(Value::as_str) == Some("incomplete") {
-        return run_incomplete_outcome(path, request, id, expected, &read, cancel);
+        return run_source_outcome(path, request, id, expected, &read, cancel);
     }
     // These selections change compilation or call semantics that this parity
     // adapter does not represent. They remain findings, never exemptions.
@@ -355,7 +380,6 @@ pub(super) fn build(
             signature.parameters().len(),
         ));
     }
-    let schemas = schemas.ok_or(UnbuildableCause::Fault)?;
     let mut mapped = Vec::new();
     for (index, (name, _)) in signature
         .parameters()
@@ -373,9 +397,6 @@ pub(super) fn build(
             route_ctx.bounds(),
             route_ctx.builder(),
         )?;
-        if !schemas.admits_argument(&mapped_value) {
-            return Err(UnbuildableCause::UndecodableArgument(index));
-        }
         mapped.push(mapped_value);
     }
     let values = mapped.iter().collect::<Vec<_>>();
@@ -384,7 +405,7 @@ pub(super) fn build(
 }
 
 #[implements("FR-563-AC-17")]
-fn run_incomplete_outcome(
+fn run_source_outcome(
     request_path: &str,
     request: &Value,
     id: &str,
@@ -486,7 +507,126 @@ fn run_incomplete_outcome(
         cancel,
     ))
     .map(|execution| execution.outcome);
-    Ok(NativeCase::IncompleteOutcome(Box::new(NativeOutcome {
+    Ok(NativeCase::Outcome(Box::new(NativeOutcome {
+        id: id.to_owned(),
+        expected: expected.clone(),
+        outcome,
+    })))
+}
+
+fn run_package_outcome(
+    request_path: &str,
+    request: &Value,
+    package_reference: &Value,
+    id: &str,
+    expected: &Value,
+    read: &impl Fn(&Value) -> Result<(String, Vec<u8>), UnbuildableCause>,
+    cancel: &Cancel,
+) -> Result<NativeCase, UnbuildableCause> {
+    use fsl_replay::spine::{Call, DomainPackages, PackageRun, PackageViews, WireArgument};
+
+    let invalid = || UnbuildableCause::InvalidCall(request_path.to_owned());
+    let request = request.as_object().ok_or_else(invalid)?;
+    if request
+        .keys()
+        .any(|name| !matches!(name.as_str(), "models" | "package" | "call"))
+    {
+        return Err(invalid());
+    }
+    let package_reference = package_reference
+        .as_object()
+        .filter(|object| object.len() == 1)
+        .and_then(|object| object.get("file"))
+        .ok_or_else(invalid)?;
+    let (package_path, package_bytes) = read(package_reference)?;
+    request
+        .get("models")
+        .and_then(Value::as_array)
+        .filter(|models| models.is_empty())
+        .ok_or_else(invalid)?;
+    let call_request = request
+        .get("call")
+        .and_then(Value::as_object)
+        .ok_or_else(invalid)?;
+    if call_request
+        .keys()
+        .any(|name| !matches!(name.as_str(), "function" | "arguments" | "accounting"))
+        || call_request
+            .get("accounting")
+            .is_some_and(|accounting| accounting.as_object().is_none())
+    {
+        return Err(invalid());
+    }
+    let function = call_request
+        .get("function")
+        .and_then(Value::as_str)
+        .ok_or_else(invalid)?;
+    let arguments = call_request
+        .get("arguments")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?;
+    let wire_arguments = arguments
+        .iter()
+        .map(|argument| {
+            let argument = argument
+                .as_object()
+                .filter(|argument| argument.len() == 2)
+                .ok_or_else(invalid)?;
+            let parameter = argument
+                .get("parameter")
+                .and_then(Value::as_str)
+                .ok_or_else(invalid)?;
+            let value = argument.get("value").ok_or_else(invalid)?;
+            let value = native_run_value(value).ok_or_else(invalid)?;
+            Ok(WireArgument {
+                parameter: parameter.to_owned(),
+                value: fsl_foundation::unique_json::Deep::new(value),
+                selected_object: None,
+            })
+        })
+        .collect::<Result<Vec<_>, UnbuildableCause>>()?;
+
+    let bounds = fsl_replay_spine::route::route_bounds(super::PARITY_VALUES, cancel);
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let models = fsl_model_intake::package_input(
+        std::iter::empty(),
+        route_ctx.bounds(),
+        route_ctx.builder(),
+    )
+    .map_err(|_| invalid())?;
+    let evidence = fsl_package::checked_package_evidence(&models, &BTreeMap::new())
+        .map_err(|_| UnbuildableCause::InvalidCall(package_path.clone()))?;
+    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let admitted = fsl_package::admit_checked_package_with_catalog(
+        &package_bytes,
+        &evidence,
+        &definition_catalog,
+        fsl_replay::spine::SpineLimits::default().imports,
+        route_ctx.bounds(),
+        route_ctx.builder(),
+    )
+    .map_err(|_| UnbuildableCause::InvalidCall(package_path))?;
+    let bare = fsl_package::BarePackage::new(&admitted).with_canonical_bytes(&package_bytes);
+    let mut call = Call::new(
+        function.to_owned(),
+        Vec::new(),
+        fsl_replay_base::limits::default_value_limits(),
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+    );
+    call.wire_arguments = wire_arguments;
+    let outcome = fsl_replay::spine::run_package(PackageRun::new(
+        &bare,
+        &call,
+        &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+        PackageViews::Domain(DomainPackages {
+            packages: &models,
+            limits: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        }),
+        cancel,
+    ))
+    .outcome;
+    Ok(NativeCase::Outcome(Box::new(NativeOutcome {
         id: id.to_owned(),
         expected: expected.clone(),
         outcome,
@@ -494,10 +634,23 @@ fn run_incomplete_outcome(
 }
 
 #[implements("FR-563-AC-17")]
-fn native_run_value(value: &Value) -> Option<Value> {
+pub(super) fn native_run_value(value: &Value) -> Option<Value> {
     match value.get("type").and_then(Value::as_str) {
         Some("integer") => Some(json!({"integer": value.get("value")?})),
         Some("boolean") => Some(json!({"boolean": value.get("value")?})),
+        Some("rational") if value.as_object()?.len() == 3 => Some(json!({
+            "kind": "rational",
+            "numerator": value.get("numerator")?,
+            "denominator": value.get("denominator")?
+        })),
+        Some("sequence") if value.as_object()?.len() == 2 => Some(json!({
+            "sequence": value
+                .get("elements")?
+                .as_array()?
+                .iter()
+                .map(native_run_value)
+                .collect::<Option<Vec<_>>>()?
+        })),
         Some("reference") => Some(json!({"reference": {
             "universe": value.get("universe")?,
             "type": value.get("object_type")?,
@@ -552,6 +705,27 @@ fn native_argument_value(
             "kind": "boolean",
             "value": value.get("value").and_then(Value::as_bool).ok_or_else(undecodable)?
         })),
+        Some("rational") if object.len() == 3 => Ok(json!({
+            "kind": "rational",
+            "numerator": value
+                .get("numerator")
+                .and_then(Value::as_str)
+                .ok_or_else(undecodable)?,
+            "denominator": value
+                .get("denominator")
+                .and_then(Value::as_str)
+                .ok_or_else(undecodable)?
+        })),
+        Some("sequence") if object.len() == 2 => {
+            let elements = value
+                .get("elements")
+                .and_then(Value::as_array)
+                .ok_or_else(undecodable)?
+                .iter()
+                .map(|element| native_argument_value(element, compiled, index, bounds, storage))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(json!({"kind": "sequence", "elements": elements}))
+        }
         Some("reference") if object.len() == 4 => {
             native_reference_value(value, compiled, index, bounds, storage)
         }
@@ -880,7 +1054,6 @@ mod i11_tests {
                 &files,
                 "fixture",
                 &Value::Null,
-                None,
                 &mut inputs,
                 &Cancel::new()
             ),
@@ -961,7 +1134,6 @@ mod i11_tests {
                 &files,
                 "fixture",
                 &Value::Null,
-                None,
                 &mut inputs,
                 &Cancel::new(),
             ) {
@@ -1009,7 +1181,6 @@ mod i11_tests {
                 &files,
                 "fixture",
                 &Value::Null,
-                None,
                 &mut inputs,
                 &Cancel::new(),
             ) {
@@ -1027,7 +1198,142 @@ mod i11_tests {
         .unwrap();
         let mut inputs = CaseInputs::default();
         assert!(
-            matches!(build(root.path(), &[function], "fixture", &Value::Null, None, &mut inputs, &Cancel::new()), Err(UnbuildableCause::InvalidCall(path)) if path == "function")
+            matches!(build(root.path(), &[function], "fixture", &Value::Null, &mut inputs, &Cancel::new()), Err(UnbuildableCause::InvalidCall(path)) if path == "function")
         );
+    }
+}
+
+#[cfg(test)]
+mod back004_tests {
+    use super::super::{Cancel, ParityInputs, ParityLimits, UnbuildableCause};
+    use filament_eval::ExecutionBackendChoice;
+    use fsl_eval::execution::Interpreter;
+    use ix_trace_rs::trace;
+    use serde_json::Value;
+    use std::collections::BTreeSet;
+
+    fn focused_corpus(ids: &[&str]) -> tempfile::TempDir {
+        let root = tempfile::tempdir().expect("temporary corpus root");
+        let corpus_path = "proposals/conformance-corpus-v1/fixtures/complete-v1.json";
+        let mut corpus: Value = serde_json::from_slice(
+            filament_specification::published_file(corpus_path).expect("pinned complete corpus"),
+        )
+        .expect("complete corpus JSON");
+        let selected = ids.iter().copied().collect::<BTreeSet<_>>();
+        let vectors = corpus["vectors"]
+            .as_array()
+            .expect("corpus vector list")
+            .iter()
+            .filter(|vector| {
+                vector
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| selected.contains(id))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(vectors.len(), ids.len(), "every requested vector is pinned");
+        for vector in &vectors {
+            for file in vector["input"]["files"].as_array().expect("input files") {
+                let path = file["path"].as_str().expect("fixture path");
+                let source = format!("proposals/conformance-corpus-v1/fixtures/{path}");
+                let bytes = filament_specification::published_file(&source)
+                    .unwrap_or_else(|| panic!("pinned fixture is published: {source}"));
+                let destination = root.path().join(path);
+                std::fs::create_dir_all(destination.parent().expect("fixture parent"))
+                    .expect("fixture directories");
+                std::fs::write(destination, bytes).expect("fixture bytes");
+            }
+        }
+        corpus["vectors"] = serde_json::json!(vectors);
+        std::fs::write(
+            root.path().join("complete-v1.json"),
+            serde_json::to_vec(&corpus).expect("focused corpus JSON"),
+        )
+        .expect("focused corpus file");
+        root
+    }
+
+    fn report(ids: &[&str]) -> super::super::ParityReport {
+        let root = focused_corpus(ids);
+        let mut inputs = ParityInputs::new(root.path());
+        inputs.count = 0;
+        let interpreter = Interpreter;
+        let backends = [(
+            ExecutionBackendChoice::Jit,
+            &interpreter as &dyn fsl_eval::execution::SuppliedBackend,
+            None,
+        )];
+        super::super::run_parity(&backends, &inputs, &ParityLimits::default(), &Cancel::new())
+            .expect("focused parity run completes")
+    }
+
+    #[test]
+    #[trace("FR-563-AC-17", "FR-563-AC-20", "FR-563-AC-21", "FR-945-AC-4")]
+    fn fr945_back004_positive_package_vectors_match() {
+        let ids = [
+            "V1-BACK-004-positive-boolean-package",
+            "V1-BACK-004-positive-integer-package",
+            "V1-BACK-004-positive-rational-package",
+            "V1-BACK-004-positive-collection-package",
+        ];
+        let report = report(&ids);
+        assert_eq!(
+            report.units, 4,
+            "each package value family is counted"
+        );
+        assert_eq!(report.native_outcomes.len(), 4, "each package case executes");
+        assert!(report.unbuildable.is_empty(), "{report:#?}");
+        assert!(report.native_outcomes.iter().all(|outcome| outcome.matched));
+    }
+
+    #[test]
+    #[trace("FR-563-AC-17", "FR-945-AC-4")]
+    fn fr945_back004_package_route_preserves_shape_and_safe_path_refusals() {
+        let root = tempfile::tempdir().expect("temporary root");
+        let files = [serde_json::json!({"kind": "input", "path": "request.json"})];
+        for (request, expected) in [
+            (
+                serde_json::json!({
+                    "format": "native-run/1",
+                    "request": {
+                        "models": [],
+                        "package": {"file": "../outside.json"},
+                        "call": {"function": "Flag", "arguments": []}
+                    }
+                }),
+                UnbuildableCause::UnsafePath("../outside.json".to_owned()),
+            ),
+            (
+                serde_json::json!({
+                    "format": "native-run/1",
+                    "request": {
+                        "models": [],
+                        "package": {"file": "values.package.json", "unexpected": true},
+                        "call": {"function": "Flag", "arguments": []}
+                    }
+                }),
+                UnbuildableCause::InvalidCall("request.json".to_owned()),
+            ),
+        ] {
+            std::fs::write(
+                root.path().join("request.json"),
+                serde_json::to_vec(&request).expect("request JSON"),
+            )
+            .expect("write request");
+            let mut inputs = super::super::CaseInputs::default();
+            let actual = match super::build(
+                root.path(),
+                &files,
+                "package-shape",
+                &Value::Null,
+                &mut inputs,
+                &Cancel::new(),
+            ) {
+                Err(cause) => cause,
+                Ok(_) => panic!("invalid package routes stay refused"),
+            };
+            assert_eq!(actual, expected);
+        }
     }
 }

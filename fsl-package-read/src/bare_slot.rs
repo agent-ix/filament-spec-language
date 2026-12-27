@@ -1740,6 +1740,63 @@ impl<'p> BarePackage<'p> {
         self.project_selected_function(FunctionSelector::Name(name), bounds, storage)
     }
 
+    /// Project a file-selected pure function without identity rows, then admit
+    /// only an identity-free signature and local body closure. The empty
+    /// selected-identity value is the reader's explicit scalar-only mode; it
+    /// is not a `ReadIdentityRows` witness.
+    #[implements("FR-945-AC-4")]
+    pub fn project_identity_free_function(
+        &self,
+        name: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
+        // BareWalker currently assumes every dependency view has selected
+        // identities. Refuse this route when dependencies are present rather
+        // than manufacturing or guessing their witnesses.
+        if !self.dependency_views().is_empty() {
+            return Err(BareSelectionFailure::Identity(
+                crate::IdentityWitnessRefusal::Missing,
+            ));
+        }
+        let empty = filament_contract_model::SelectedExactIdentities::default();
+        let walker = BareWalker::new(
+            self.package(),
+            &empty,
+            self.equality_decisions(),
+            self.exact_type_projections(),
+            &[],
+            bounds,
+            storage,
+        )
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?;
+        let projection = walker
+            .project_function(FunctionSelector::Name(name))
+            .map_err(|failure| match failure {
+                WalkFailure::Unsupported(view) => BareSelectionFailure::Unsupported(Box::new(view)),
+                WalkFailure::FunctionParameterType { position, view } => {
+                    BareSelectionFailure::FunctionParameterType { position, view }
+                }
+                WalkFailure::FunctionResultType { function, view } => {
+                    BareSelectionFailure::FunctionResultType { function, view }
+                }
+                WalkFailure::Equality(refusal) => BareSelectionFailure::Equality(refusal),
+                WalkFailure::Fault(failure) => SlotSelectionFailure::Fault(failure).into(),
+                WalkFailure::Stopped(stop) => BareSelectionFailure::stopped("bare-walk")(stop),
+            })?;
+        if projection
+            .as_ref()
+            .is_some_and(|projection| !projection.identity_free_call_closure())
+        {
+            return Err(BareSelectionFailure::Identity(
+                crate::IdentityWitnessRefusal::Missing,
+            ));
+        }
+        Ok(projection)
+    }
+
     /// [`Self::project_function`] for the function `AnalysisView::value_function`
     /// resolved: selected by its node, never by a name.
     ///

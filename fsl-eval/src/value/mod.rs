@@ -26,6 +26,7 @@ use filament_exact::{
 };
 
 pub(crate) use expression::call_prepared_package_function;
+pub use expression::call_prepared_package_function_with_run;
 pub(crate) use expression::evaluate_bare_history_update;
 pub(crate) use expression::evaluate_bare_model_capture;
 pub(crate) use expression::evaluate_bound_frame;

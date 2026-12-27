@@ -51,6 +51,7 @@ use super::{
 use crate::context::{EvalContext, StorageSettings};
 mod prepared_function;
 pub(crate) use prepared_function::call_prepared_package_function;
+pub use prepared_function::call_prepared_package_function_with_run;
 
 /// Evaluate one package capture with the model activation's observation and
 /// original native ledger, using the same model-read policy as holds and guards.

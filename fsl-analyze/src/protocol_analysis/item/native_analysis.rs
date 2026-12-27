@@ -162,7 +162,7 @@ fn projection(
     Ok(report.with_accounting(accounting(index, controls)))
 }
 
-#[implements("FR-276-AC-7", "FR-289-AC-3")]
+#[implements("FR-205-AC-1", "FR-276-AC-7", "FR-289-AC-3")]
 fn realizability<'p>(
     index: RequestIndex,
     engine: &Engine,
@@ -205,6 +205,18 @@ fn realizability<'p>(
             _observations,
             RealizabilityRefusal::Protocol(ProtocolRefusal::Capacity(refusal)),
         )) => invalid(refusal.cause()),
+        Err((
+            _observations,
+            RealizabilityRefusal::Protocol(refusal @ ProtocolRefusal::OverBinding { .. }),
+        )) => EngineReport::Refused(Refusal::DeclinedWithDetail(
+            ProofRefusalCause::InvalidInput,
+            DeclineCode::Fsl(refusal.code()),
+            CatalogCode::new(refusal.code().as_str(), refusal.cause()),
+            Box::new(serde_json::Map::from_iter([(
+                "member".to_owned(),
+                serde_json::json!("temporal.subject.protocol.over"),
+            )])),
+        )),
         Err((_observations, RealizabilityRefusal::Stopped(stop))) => {
             EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(stop))
         }
