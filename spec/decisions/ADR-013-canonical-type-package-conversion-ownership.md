@@ -950,15 +950,14 @@ types to that design, and #188 and #189 consume them.
 | Authored bound values | FSL `model`: `Extent{Closed, Open}`, `ValueType::Population(u64)`, bounded-domain nodes; kernel `BoundedInteger`, `CardinalityBound`, `BoundViolation` | v2 `bounded_domain`, `model_population` (the finite domain travels once) |
 | Proof-bound forms | IR `requires-bound` forms; CG declared per-argument domain | FR-331 `domains` |
 | Evaluation limits | Caller-owned value, search, live-frame and storage bounds with a finite operation deadline | Typed request value/search limits and owner-specific storage settings |
-| Native identity joins | Contract IR `NativeJoinBudget`, with independent discrete join visits and logical-storage bytes | `i2.work_units` and `i2.native_join_storage` (FR-531) |
+| Native identity joins | Exact `StorageBudget`, with the caller's cancellation checkpoints | `i2.native_join_storage` (FR-531) |
 | Backend tool budget | IR `ResourceBounds` (unwind, solver) | IR `ResourceBounds` |
 
 Each evaluator and compiler stage owns its value, search, storage, deadline or
 discrete-visit limits. Model normalization and population admission use their
 own record, fact, candidate, edge, member and phase-visit counts. These limits
-are not converted into one another. `NativeJoinBudget` remains the separate
-contract for native identity joins; its discrete join visits and logical
-storage bytes are not evaluator limits.
+are not converted into one another. The native identity join's separate
+logical-storage allowance and cancellation checkpoints remain in force.
 
 Conversions: authored bound → v2 `bounded_domain`/`model_population` (FSL
 emitter, total); v2 → IR bound forms (IR, total `From`); authored bound →
@@ -1433,7 +1432,7 @@ Primary-owner items:
 | DA-08 | O-10: one checked clause kind in the layer-3 `check` core. |
 | DA-09 | O-16: three outcome families, one FSL category type, total category-preserving maps. |
 | DA-10 | O-17: catalog codes shared, typed causes per stage, one `catalog_code()` each. |
-| DA-12 | O-21: each evaluator and stage owns discrete limits; the NativeJoinBudget for identity joins remains independent; taxonomy to #222. |
+| DA-12 | O-21: each evaluator and stage owns discrete limits; the native storage allowance for identity joins remains independent; taxonomy to #222. |
 | DA-13 | O-07, O-12, T-5: FSL sole minter; FR-322 occurrence key; occurrence-key-keyed source map (O-07), occurrence key → regions; kernel location tag; foundation `Locus`. |
 | DA-14 | O-22, O-23: a contract identifier names a document's contract; package versions live only in `Cargo.toml` and `Cargo.lock`. |
 | DA-15 | O-18: retired; FSL keeps no hash record. |
@@ -1449,7 +1448,7 @@ Primary-owner items:
 | OBS-021 | O-12: the occurrence-key-keyed source map (O-07), occurrence key → regions, is the authority; body↔document map is a source-stage helper. |
 | OBS-022 | O-23: package versions live only in `Cargo.toml` and `Cargo.lock`. No wire carries revision literals, and no reader checks one. |
 | OBS-023 | O-17, O-23: code claims no catalog revision; the native-v1 copy is lane-private. |
-| OBS-025 | O-21: model normalization and population admission use their own discrete record, fact, candidate, edge, member and phase-visit bounds; evaluator value/search limits and NativeJoinBudget remain separately owned. |
+| OBS-025 | O-21: model normalization and population admission use their own discrete record, fact, candidate, edge, member and phase-visit bounds; evaluator value/search limits and native-join storage remain separately owned. |
 | OBS-026 | `native-run-result/2` is FSpec-owned and FSL-produced as the clause-run result document; `run` produces `/2` only (OQ-1 ruling, ADR-031 R-1). The replay result is FR-323's (O-27). |
 | OBS-027 | O-25: FSL `Witness{transcript}` admitted through `parse`, with derived accessors; IR's copy is deleted (OQ-H). |
 | OBS-032 | O-13: single kernel ends the RT/FSL drift. |
