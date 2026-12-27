@@ -573,6 +573,7 @@ pub(super) fn fair_component_vertices_with_work<K: Clone + Ord, E>(
             levels.pop();
             continue;
         };
+        poll()?;
         let members: BTreeSet<_> = component.iter().copied().map(Vertex::new).collect();
         let removed = &level.removed;
         let inside = |test: &dyn Fn(EdgeLabel) -> bool| {
@@ -2152,11 +2153,47 @@ mod tests {
 
     #[test]
     #[trace("FR-130-AC-3")]
-    #[ignore = "QSL-4939: bounded Cancel has no poll callback for late cancellation after a fair component"]
-    fn own_fair_cycle_observes_late_original_cancellation_after_a_fair_component() {}
+    fn own_fair_cycle_observes_late_original_cancellation_after_a_fair_component() {
+        let graph = literal_cycle_graph(
+            &[&[], &[]],
+            &[(0, 0, EdgeLabel::Stutter), (1, 1, EdgeLabel::Stutter)],
+            &[],
+        );
+        let all = [Vertex::new(0), Vertex::new(1)].into_iter().collect();
+        assert_eq!(fair_cycle(&graph, &all, &[]), Ok(true));
 
-    #[test]
-    #[trace("FR-921-AC-23")]
-    #[ignore = "QSL-4939: bounded execution has no callback for cancelling at an exact work charge"]
-    fn own_component_entry_observer_preserves_the_original_work_sequence() {}
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            let root = Root::with_cancel(&cancel);
+            let exec = root.ctx();
+            let first_fair_pass = std::cell::Cell::new(false);
+            let result = fair_component_vertices_with_work(
+                &graph,
+                &all,
+                &[],
+                || {
+                    if first_fair_pass.get() {
+                        cancel.cancel(cause);
+                    }
+                    exec.poll().map_err(|stop| {
+                        assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::from(cause));
+                        FairnessError::Cancelled
+                    })
+                },
+                |work| {
+                    // With no constraints, the final work count of a cyclic
+                    // accepting component is zero, directly before retaining it.
+                    if work == 0 {
+                        first_fair_pass.set(true);
+                    }
+                    Ok(())
+                },
+                |error| error,
+            );
+            assert!(first_fair_pass.get());
+            assert_eq!(result, Err(FairnessError::Cancelled));
+            assert_eq!(cancel.cause(), Some(cause));
+        }
+    }
+
 }

@@ -136,7 +136,7 @@ pub fn run_package(request: PackageRun<'_, '_>) -> PackageCallResult {
     }
 }
 
-#[implements("FR-945-AC-1", "FR-945-AC-3")]
+#[implements("FR-945-AC-1", "FR-945-AC-3", "FR-255-AC-81")]
 fn run_package_resolving(
     request: PackageRun<'_, '_>,
     attribution: &std::cell::RefCell<Option<PackageSourceAttributionFailure>>,
@@ -162,7 +162,8 @@ fn run_package_resolving(
         return Err(Box::new(RunRefusal::Cancelled(cause)));
     }
     let bounds = crate::route::route_bounds(call.accounting, cancel);
-    let mut ctx = crate::route::route_ctx(&bounds, call.storage);
+    let mut ctx = crate::route::route_ctx(&bounds, call.storage)
+        .with_live_occurrences(call.live_occurrences);
     let storage = ctx.builder().clone();
     let route = super::call::route_view(&ctx);
     let stopped = |stop| super::call::stop_refusal(&route, stop);

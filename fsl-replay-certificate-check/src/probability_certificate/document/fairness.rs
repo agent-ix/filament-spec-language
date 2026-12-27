@@ -960,9 +960,19 @@ fn retain_disabled_states(
     enabled: &[bool],
     refinement: &mut Admission<'_, '_>,
 ) -> Result<std::collections::BTreeSet<usize>, ProbabilityDocumentError> {
+    retain_disabled_states_observed(candidate, enabled, refinement, |_| {})
+}
+
+fn retain_disabled_states_observed(
+    candidate: &std::collections::BTreeSet<usize>,
+    enabled: &[bool],
+    refinement: &mut Admission<'_, '_>,
+    mut before_state: impl FnMut(usize),
+) -> Result<std::collections::BTreeSet<usize>, ProbabilityDocumentError> {
     debug_assert_eq!(candidate.len(), enabled.len());
     let mut retained = std::collections::BTreeSet::new();
     for (state, is_enabled) in candidate.iter().copied().zip(enabled.iter().copied()) {
+        before_state(state);
         refinement.work(1)?;
         if !is_enabled {
             retained.insert(state);
@@ -977,6 +987,15 @@ fn maximal_mecs<I>(
     initial: std::collections::BTreeSet<usize>,
     refinement: &mut Admission<'_, '_>,
 ) -> Result<Vec<std::collections::BTreeSet<usize>>, ProbabilityDocumentError> {
+    maximal_mecs_observed(nodes, initial, refinement, |_| {})
+}
+
+fn maximal_mecs_observed<I>(
+    nodes: &[FairGraphState<I>],
+    initial: std::collections::BTreeSet<usize>,
+    refinement: &mut Admission<'_, '_>,
+    mut before_state: impl FnMut(usize),
+) -> Result<Vec<std::collections::BTreeSet<usize>>, ProbabilityDocumentError> {
     use std::collections::{BTreeSet, VecDeque};
     let mut pending = VecDeque::from([initial]);
     let mut result = Vec::new();
@@ -985,6 +1004,7 @@ fn maximal_mecs<I>(
         loop {
             let mut retained = BTreeSet::new();
             for state in candidate.iter().copied() {
+                before_state(state);
                 refinement.work(1)?;
                 let mut closed = false;
                 for action in &nodes[state].actions {
@@ -1316,8 +1336,18 @@ mod tests {
     /// charging its refinement work.
     #[trace("TC-3150", "FR-1041-AC-6")]
     #[test]
-    #[ignore = "QSL-4939: bounded Cancel has no poll callback for injecting cancellation during MEC refinement"]
-    fn fair_checker_mec_refinement_polls_cancellation() {}
+    fn fair_checker_mec_refinement_polls_cancellation() {
+        let nodes: Vec<FairGraphState<()>> = [1, 0].into_iter().map(|successor| FairGraphState {
+            actions: vec![FairGraphAction { identity: None, successors: vec![successor] }],
+            enabled: vec![],
+        }).collect();
+        assert_mid_component_cancel(|admission, stop| {
+            maximal_mecs_observed(&nodes, [0, 1].into_iter().collect(), admission, stop)
+                .map(|components| {
+                    assert_eq!(components, [[0, 1].into_iter().collect::<std::collections::BTreeSet<_>>()]);
+                })
+        });
+    }
 
     /// Trace: FR-1041-AC-6. Strong-fairness splitting charges each candidate
     /// state and stops promptly when its work budget or cancellation is reached.
@@ -1347,8 +1377,42 @@ mod tests {
 
     #[trace("TC-3150", "FR-1041-AC-6")]
     #[test]
-    #[ignore = "QSL-4939: bounded Cancel has no poll callback for injecting cancellation during strong splitting"]
-    fn fair_checker_strong_split_polls_cancellation_at_an_exact_charge() {}
+    fn fair_checker_strong_split_polls_cancellation_at_an_exact_charge() {
+        let candidate = [0, 1].into_iter().collect();
+        assert_mid_component_cancel(|admission, stop| {
+            retain_disabled_states_observed(&candidate, &[false, true], admission, stop)
+                .map(|retained| assert_eq!(retained, [0].into_iter().collect::<std::collections::BTreeSet<_>>()))
+        });
+    }
+
+    fn assert_mid_component_cancel(
+        walk: impl Fn(&mut Admission<'_, '_>, &mut dyn FnMut(usize)) -> Result<(), ProbabilityDocumentError>,
+    ) {
+        use filament_exact::CancelCause;
+
+        for expected in [None, Some(CancelCause::Requested), Some(CancelCause::Deadline)] {
+            let cancel = Cancel::new();
+            let limits = limits();
+            let bounds = ProbabilityBounds::new(&limits, &cancel);
+            let meter = ProbabilityCheck::start(&bounds);
+            let mut storage = 0;
+            let mut admission = Admission { limits, cancel: &cancel, meter: &meter, storage: &mut storage };
+            let mut reached_first = false;
+            let result = walk(&mut admission, &mut |state| {
+                if state == 0 {
+                    reached_first = true;
+                } else if let Some(cause) = expected {
+                    assert!(reached_first, "the first state completed before the second charge");
+                    cancel.cancel(cause);
+                }
+            });
+            assert!(reached_first);
+            match expected {
+                None => result.unwrap(),
+                Some(cause) => assert!(matches!(result, Err(ProbabilityDocumentError::Cancelled(found)) if found == cause)),
+            }
+        }
+    }
 
     #[trace("TC-1406", "FR-201-AC-50")]
     #[test]

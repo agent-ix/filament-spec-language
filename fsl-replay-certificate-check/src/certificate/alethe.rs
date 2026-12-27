@@ -3271,11 +3271,6 @@ mod tests {
         proof.outcome(query, &root.ctx()).map_err(|_| ())
     }
 
-    // QSL-4939: the bounded EvalContext API has no callback for refusing or
-    // observing individual Alethe proof-work charges.
-    #[ignore = "QSL-4939: callback-based proof-work refusal was removed with Meter and has no bounded-context replacement bound."]
-    #[test]
-    fn alethe_callback_work_refusal_and_no_charge_assertions() {}
 
     const A: &str = "(> x 0)";
 
@@ -3517,8 +3512,6 @@ mod tests {
         let Reading::Read(_) = read_proof(t28.as_bytes(), &q) else {
             panic!("captured polynomial step reads");
         };
-        // The removed callback-refusal assertion is tracked by the ignored
-        // QSL-4939 test below; the semantic checks above remain live.
     }
 
     /// Only the named rewrite instances and literal local rules used by the

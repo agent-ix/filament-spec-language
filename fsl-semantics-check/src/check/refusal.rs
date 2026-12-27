@@ -3101,6 +3101,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::PlanSearchMaxCertificateEntries
             | Setting::PlanSearchMaxStateKeyBytes
             | Setting::ProgressCoveredPositions
+            | Setting::EvaluationLiveOccurrences
             | Setting::EvaluationDeadlineMs => Err(setting),
         }
     }

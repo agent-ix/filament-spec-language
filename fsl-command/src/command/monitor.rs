@@ -1147,7 +1147,8 @@ fn drive(
             let mut context = fsl_replay_spine::route::route_ctx(
                 &session_bounds,
                 filament_eval::StorageLimits::default(),
-            );
+            )
+            .with_live_occurrences(caller.resolved().live_occurrences);
             let start =
                 |under: &Cancel, context: &mut fsl_eval::context::EvalContext<'_>| match &inputs
                     .state

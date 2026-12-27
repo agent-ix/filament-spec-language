@@ -94,7 +94,25 @@ Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-2
     requested cancellation and deadline on both the original and read-back
     contexts. Tag this step `#[trace("TC-721", "FR-255-AC-67")]`.
 
-Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-255-AC-51")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 14 is tagged `#[trace("TC-721", "FR-255-AC-49")]`. Step 9 is tagged `#[trace("TC-721", "FR-255-AC-80")]`.
+17. Exercise these controls with the owning route:
+    - Call the same nullary `seven` function from source and from its strict
+      checked-package bytes. Use the measured frame need and one occurrence
+      below it, and compare omitted limits to settings discovery.
+    - Run the `OWN_VALUE` replay with default reader limits and with
+      `replay.input_bytes=1`.
+    - Monitor `StaysLow` from the `Load` source containing `1 + 1 + 1`
+      under default limits and `s3.nodes=4`. Repeat with the monitor's
+      unsupported output override as a request-stage refusal control.
+    - Settle the `CONTRACT` model seeded at 0 with default state limits and
+      with `model_check.max_states=1`.
+    - In the publication owner, hold four projected nodes under
+      `output.projected_nodes=5`, then try to admit two more.
+    - For outputs carrying the common Stop, write and read back through the
+      strict FR-286 codec. Exercise the original cancellation cause in the
+      reached preparation/native/result-copy, source/certificate and second
+      fairness-phase cases in TC-778, TC-1165 and TC-531.
+
+Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-255-AC-51")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 14 is tagged `#[trace("TC-721", "FR-255-AC-49")]`. Step 9 is tagged `#[trace("TC-721", "FR-255-AC-80")]`. Step 17 is tagged `#[trace("TC-721", "FR-255-AC-81")]`.
 
 ## Expected Results
 
@@ -148,3 +166,16 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   the typed stop retains the read-back owner's storage class, configured bound
   and needed amount. Both the original and read-back contexts preserve
   `Requested` for requested cancellation and `Deadline` for a deadline.
+- Step 17: the exact live-occurrence bound admits both calls and one below
+  stops with the same setting, configured bound and needed count. The same
+  registered default reaches both call routes. The default `OWN_VALUE`
+  reader reproduces the result and the one-byte reader refuses at `/package`
+  with required 4140. The monitor completes at default limits. The four-node
+  override refuses on S3 count 5 and the output override refuses at request.
+  Settlement stops on the second distinct state with bound 1, `needed: null`,
+  unavailable truth and no witness. The default state limit retains the
+  ordinary settlement. The publication
+  owner's first admission succeeds; the next reports the output diagnostic
+  at attempted count 6 and bound 5. Common stops retain the exact setting,
+  bound and nullable needed amount on strict read-back. The reached
+  cancellation cases return the original cause.
