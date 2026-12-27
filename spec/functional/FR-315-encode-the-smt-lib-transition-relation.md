@@ -1566,22 +1566,25 @@ limits apply. The depth-two corpus is a verification fixture.
   `1.50 × 7.02` exceeds the coefficient domain and retains
   `DecimalOutOfDomain`. A reached `InexactDecimal` is a semantic refusal.
 
-Titan run 4980 at Codegen `0af79085` authenticated all seven ordered
-same-input members through the existing linked SMT registration under test
-authority and the independent native route. Both families' holds settled
-`Uncertified`, the original refutations reproduced through FR-128, and the
-Decimal coefficient refusal retained its cause. The require-certified and
-script-byte cap controls also passed. The helper route refused before
-solver execution, but its assertion read the wrong diagnostic member.
-Codegen `66ec8ace` corrects that assertion and adds a reached
-`InexactDecimal` registered row. Verification of those controls is pending.
-The FSL same-input Decimal mutant excluding the `1.50` row records solver
-UNSAT against the unchanged native refutation. Registered corpus accounting
-and the link to this encoding-mutant evidence remain separate controls.
+Titan run 4986 passed the complete registered corpus at Codegen
+`66ec8ace799a17a6c9a36ce4cc9354b9ff104987`, with temporary FSL
+`9886c9e229e19923b302aa00b471ccaa3e2b4b3d` and Contract IR `94719a79`.
+It authenticated eight ordered same-input members through the existing
+linked SMT registration under test authority and the independent native
+route. Both families' holds settled `Uncertified`, the original
+refutations reproduced through FR-128, and the reached
+`DecimalOutOfDomain` and `InexactDecimal` refusals retained their causes.
+The require-certified and script-byte cap controls passed, as did both
+typed helper operation refusals and the generic and ordinary
+pre-activation controls.
 
-Production settlement stays closed pending the complete FR-837 disposition,
-including the corrected corpus verification and the typed admission
-boundaries for the enabled slice. A model-only proof may settle
+The registered corpus mismatch control preserves both outcomes when a
+native observation is changed for the test. The separate FSL live SMT
+mutant constrains the original Decimal query to exclude the `1.50` row.
+It yields solver UNSAT against the unchanged native refutation.
+
+Production settlement stays closed pending the FSL typed admission
+boundary run and an explicit activation change. A model-only proof may settle
 `Uncertified` where policy permits; require-certified withholds it.
 Certified exact model proofs require independently checked FR-314 evidence.
 The separate authored induction proof remains unchecked at its recorded
