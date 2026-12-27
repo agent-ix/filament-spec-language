@@ -1783,8 +1783,9 @@ impl<'a> MonitorSession<'a> {
                     .report
                     .finite_window
                     .as_ref()
-                    .is_some_and(|window| window.basis() == fsl_eval::temporal::Basis::ClosedScope)
-            {
+                    .is_some_and(|window| {
+                        window.basis() == fsl_replay::SettlementBasis::ClosedScope
+                    }) {
                 Some(&advanced.report)
             } else {
                 advanced.decided.as_ref()
