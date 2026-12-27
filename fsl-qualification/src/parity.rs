@@ -3418,7 +3418,7 @@ mod generator_tests {
                         let Some(Value::Integer(last)) = function
                             .arguments
                             .get(1)
-                            .and_then(|tuple| tuple.get(position))
+                            .and_then(|tuple| tuple.as_slice().get(position))
                         else {
                             continue;
                         };
