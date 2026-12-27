@@ -2,7 +2,6 @@
 //! Original occurrences, private arena identifiers and the shared program.
 
 use std::collections::HashSet;
-use std::fmt::Debug;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use filament_contract_model::{
@@ -467,7 +466,7 @@ pub enum Invocation<'a, Snapshot, Abi> {
 /// Read-only projection supplied by the adapter for the one original checked
 /// member and its resolved invocation. A production consumer specifies that
 /// adapter's concrete type as its source.
-pub trait MemberSource<'a, Snapshot, Abi>: Debug + Send + Sync {
+pub trait MemberSource<'a, Snapshot, Abi> {
     /// The original selected member occurrence.
     fn original(&self) -> Occurrence<'a>;
     /// The original selected semantic rule.
@@ -479,8 +478,6 @@ pub trait MemberSource<'a, Snapshot, Abi>: Debug + Send + Sync {
     /// The original input-only or resolved code invocation for this member.
     fn invocation(&self) -> &Invocation<'a, Snapshot, Abi>;
 }
-
-type MemberBorrow<'a> = &'a (dyn Debug + Send + Sync);
 
 /// The effect comparison sites in their original order.
 #[derive(Debug)]
@@ -506,35 +503,32 @@ impl EffectSet {
 ///     member.job = job;
 /// }
 /// ```
+///
+/// ```compile_fail,E0308
+/// use fsl_proof_ir::term::PreparedMember;
+/// #[repr(transparent)]
+/// struct OtherSource<J>(J);
+/// fn change_owner<'a, J, S, A>(
+///     member: PreparedMember<'a, OtherSource<J>, S, A>,
+/// ) -> PreparedMember<'a, J, S, A> {
+///     member
+/// }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use fsl_proof_ir::term::{PreparedMember, Program};
+/// fn pair_with_another_job<J>(job: &J, program: &Program<'_>) {
+///     let _ = PreparedMember::<J, (), ()>::project(job, program);
+/// }
+/// ```
 #[derive(Debug)]
 pub struct PreparedMember<'a, Job, Snapshot, Abi> {
     job: &'a Job,
     invocation: &'a Invocation<'a, Snapshot, Abi>,
-    program: &'a Program<'a>,
+    program: Program<'a>,
 }
 
 impl<'a, Job, Snapshot, Abi> PreparedMember<'a, Job, Snapshot, Abi> {
-    /// Join an original reader-owned job to the lowering of its exact occurrence.
-    ///
-    /// The concrete adapter supplies its original occurrence, read census and
-    /// resolved invocation together. The consumer uses that concrete type.
-    #[implements("FSpec-FR-840-AC-6")]
-    pub fn project(job: &'a Job, program: &'a Program<'a>) -> Result<Self, Diagnostic<'a>>
-    where
-        Job: MemberSource<'a, Snapshot, Abi>,
-    {
-        let original = job.original();
-        let member: MemberBorrow<'a> = job;
-        if !std::ptr::addr_eq(program.member, member) || !program.original.same(original) {
-            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original));
-        }
-        Ok(Self {
-            job,
-            invocation: job.invocation(),
-            program,
-        })
-    }
-
     /// The reader-owned checked job.
     pub const fn job(&self) -> &'a Job {
         self.job
@@ -544,12 +538,12 @@ impl<'a, Job, Snapshot, Abi> PreparedMember<'a, Job, Snapshot, Abi> {
         self.invocation
     }
     /// The original checked reads in evaluation order.
-    pub fn reads(&self) -> impl ExactSizeIterator<Item = &'a Site<'a>> + '_ {
+    pub fn reads(&self) -> impl ExactSizeIterator<Item = &Site<'a>> + '_ {
         self.program.reads()
     }
     /// The sealed semantic program used by this member.
-    pub const fn program(&self) -> &'a Program<'a> {
-        self.program
+    pub const fn program(&self) -> &Program<'a> {
+        &self.program
     }
     /// The original effect comparisons.
     pub const fn effects(&self) -> &EffectSet {
@@ -782,7 +776,6 @@ pub struct InstructionInput<'a> {
 #[derive(Debug)]
 pub struct Program<'a> {
     id: ProgramId,
-    member: MemberBorrow<'a>,
     original: Occurrence<'a>,
     shapes: Box<[Shape<'a>]>,
     sites: Box<[Site<'a>]>,
@@ -1114,13 +1107,14 @@ pub trait Emit {
 ///
 /// ```compile_fail,E0624
 /// use fsl_proof_ir::term::{BlockId, ProgramBuilder};
-/// fn seal_outside_lowerer(builder: ProgramBuilder<'_>, entry: BlockId) {
+/// fn seal_outside_lowerer<J, S, A>(builder: ProgramBuilder<'_, J, S, A>, entry: BlockId) {
 ///     let _ = builder.seal(entry);
 /// }
 /// ```
-pub struct ProgramBuilder<'a> {
+pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     arena: Arena,
-    member: MemberBorrow<'a>,
+    member: &'a Job,
+    invocation: &'a Invocation<'a, Snapshot, Abi>,
     original: Occurrence<'a>,
     bounds: &'a Bounds,
     kind: RuleKind,
@@ -1141,15 +1135,16 @@ pub struct ProgramBuilder<'a> {
     effects: Vec<SiteId>,
 }
 
-impl<'a> ProgramBuilder<'a> {
+impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     /// Begin a draft for the checked reader's original item and admitted imports.
-    pub fn new<Job, Snapshot, Abi>(member: &'a Job) -> Result<Self, Diagnostic<'a>>
+    pub fn new(member: &'a Job) -> Result<Self, Diagnostic<'a>>
     where
         Job: MemberSource<'a, Snapshot, Abi>,
     {
         Ok(Self {
             arena: Arena::allocate()?,
             member,
+            invocation: member.invocation(),
             original: member.original(),
             kind: member.kind(),
             bounds: member.bounds(),
@@ -1548,7 +1543,11 @@ impl<'a> ProgramBuilder<'a> {
         dead_code,
         reason = "the checked semantic lowerer owns this transition"
     )]
-    pub(crate) fn seal(self, entry: BlockId) -> Result<Program<'a>, Diagnostic<'a>> {
+    #[implements("FSpec-FR-840-AC-6")]
+    pub(crate) fn seal(
+        self,
+        entry: BlockId,
+    ) -> Result<PreparedMember<'a, Job, Snapshot, Abi>, Diagnostic<'a>> {
         self.require(entry.arena, entry.index, self.blocks.len())?;
         let missing = self.diagnostic(DiagnosticCode::MissingMember);
         let invalid = self.diagnostic(DiagnosticCode::InvalidProgram);
@@ -1642,12 +1641,11 @@ impl<'a> ProgramBuilder<'a> {
                 }
             }
         }
-        Ok(Program {
+        let program = Program {
             id: ProgramId {
                 arena: self.arena,
                 index: 0,
             },
-            member: self.member,
             original: self.original,
             shapes,
             sites: self.sites.into(),
@@ -1667,6 +1665,11 @@ impl<'a> ProgramBuilder<'a> {
             effects: EffectSet {
                 sites: self.effects.into(),
             },
+        };
+        Ok(PreparedMember {
+            job: self.member,
+            invocation: self.invocation,
+            program,
         })
     }
 

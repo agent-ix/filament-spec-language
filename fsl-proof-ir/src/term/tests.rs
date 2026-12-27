@@ -7,6 +7,7 @@ use ix_trace_rs::trace;
 use super::*;
 use crate::shape::{FieldInput, Presence, SumDeclaration};
 use crate::visit::{walk, Edge, Event, VisitRefusal};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 fn selected(package: &CheckedPackageV2) -> Occurrence<'_> {
     let row = &package.requirement_items()[0];
@@ -14,7 +15,7 @@ fn selected(package: &CheckedPackageV2) -> Occurrence<'_> {
 }
 
 struct Draft<'a> {
-    builder: ProgramBuilder<'a>,
+    builder: ProgramBuilder<'a, Member<'a>, String, ()>,
     original: Occurrence<'a>,
     entry: BlockId,
     read: SiteId,
@@ -56,11 +57,11 @@ impl<'a> Draft<'a> {
         })
     }
 
-    fn finish(self) -> Program<'a> {
+    fn finish(self) -> PreparedMember<'a, Member<'a>, String, ()> {
         self.try_finish().unwrap()
     }
 
-    fn try_finish(mut self) -> Result<Program<'a>, Diagnostic<'a>> {
+    fn try_finish(mut self) -> Result<PreparedMember<'a, Member<'a>, String, ()>, Diagnostic<'a>> {
         self.builder.record_read(self.read).unwrap();
         let read = self
             .builder
@@ -136,13 +137,14 @@ fn material_always_carries_the_program_from_the_concrete_plan() {
     let occurrence = selected(&package);
     let domain = ValueType::Boolean;
     let member = Member::inputs(occurrence, &domain);
-    let program = Draft::open(&member).finish();
-    let other_program = Draft::open(&member).finish();
+    let prepared = Draft::open(&member).finish();
+    let other = Draft::open(&member).finish();
+    let program = prepared.program();
     let material = program.material(TestPlan(program.id())).unwrap();
-    assert!(std::ptr::eq(material.program(), &program));
+    assert!(std::ptr::eq(material.program(), program));
     assert_eq!(TestEmitter.emit(&material).unwrap(), program.id());
     assert!(matches!(
-        program.material(TestPlan(other_program.id())),
+        program.material(TestPlan(other.program().id())),
         Err(refusal) if refusal.code() == DiagnosticCode::ForeignOwner
     ));
 }
@@ -153,6 +155,8 @@ struct Member<'a> {
     bounds: Bounds,
     reads: Vec<ReadSite<'a>>,
     invocation: Invocation<'a, String, ()>,
+    alternate: Option<Invocation<'a, String, ()>>,
+    switched: AtomicBool,
 }
 
 impl<'a> Member<'a> {
@@ -168,6 +172,8 @@ impl<'a> Member<'a> {
                 domain,
             )],
             invocation: Invocation::InputsOnly,
+            alternate: None,
+            switched: AtomicBool::new(false),
         }
     }
 }
@@ -190,7 +196,11 @@ impl<'a> MemberSource<'a, String, ()> for Member<'a> {
     }
 
     fn invocation(&self) -> &Invocation<'a, String, ()> {
-        &self.invocation
+        if self.switched.load(Ordering::Relaxed) {
+            self.alternate.as_ref().unwrap()
+        } else {
+            &self.invocation
+        }
     }
 }
 
@@ -201,8 +211,7 @@ fn prepared_member_uses_its_owners_reads_and_invocation() {
     let occurrence = selected(&package);
     let domain = ValueType::Boolean;
     let member = Member::inputs(occurrence, &domain);
-    let program = Draft::open(&member).finish();
-    let prepared = PreparedMember::project(&member, &program).unwrap();
+    let prepared = Draft::open(&member).finish();
     assert!(std::ptr::eq(prepared.job(), &member));
     assert!(std::ptr::eq(
         prepared.reads().next().unwrap().read().path(),
@@ -225,16 +234,24 @@ fn prepared_member_uses_its_owners_reads_and_invocation() {
         Err(refusal) if refusal.code() == DiagnosticCode::InvalidProgram
     ));
     let other_package = crate::test_support::checked_package();
-    let foreign = Member::inputs(selected(&other_package), &domain);
+    let foreign = selected(&other_package);
+    let draft = Draft::open(&member);
     assert!(matches!(
-        PreparedMember::project(&foreign, &program),
+        draft.builder.instruction(InstructionInput {
+            operation: Op::Return,
+            inputs: Box::new([]),
+            outputs: Box::new([]),
+            children: Box::new([]),
+            site: draft.read,
+            origin: foreign,
+        }),
         Err(refusal) if refusal.code() == DiagnosticCode::ForeignOwner
     ));
 }
 
 #[test]
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
-fn same_type_call_cannot_substitute_a_different_snapshot_or_member_scope() {
+fn lowering_retains_the_first_call_when_the_source_switches_its_projection() {
     let package = crate::test_support::checked_package();
     let occurrence = selected(&package);
     let domain = ValueType::Boolean;
@@ -258,24 +275,18 @@ fn same_type_call_cannot_substitute_a_different_snapshot_or_member_scope() {
     };
     let mut original = Member::inputs(occurrence, &domain);
     original.invocation = call(&original_snapshot, [1; 32]);
-    let program = Draft::open(&original).finish();
-    let prepared = PreparedMember::project(&original, &program).unwrap();
+    original.alternate = Some(call(&changed_snapshot, [2; 32]));
+    let draft = Draft::open(&original);
+    original.switched.store(true, Ordering::Relaxed);
+    assert!(matches!(
+        original.invocation(),
+        Invocation::Call(snapshot, _) if std::ptr::eq(*snapshot, &changed_snapshot)
+    ));
+    let prepared = draft.finish();
     assert!(std::ptr::eq(prepared.program().bounds(), &original.bounds));
     assert!(matches!(
         prepared.invocation(),
         Invocation::Call(snapshot, _) if std::ptr::eq(*snapshot, &original_snapshot)
-    ));
-    let mut substituted = Member::inputs(occurrence, &domain);
-    substituted.invocation = call(&changed_snapshot, [2; 32]);
-    assert!(matches!(
-        PreparedMember::project(&substituted, &program),
-        Err(refusal) if refusal.code() == DiagnosticCode::ForeignOwner
-    ));
-    substituted.invocation = call(&original_snapshot, [1; 32]);
-    substituted.bounds = Bounds::admit(Box::new([]), Box::new([]), 10, None).unwrap();
-    assert!(matches!(
-        PreparedMember::project(&substituted, &program),
-        Err(refusal) if refusal.code() == DiagnosticCode::ForeignOwner
     ));
 }
 
@@ -330,7 +341,8 @@ fn recursive_walk_keeps_arm_order_and_original_storage_owner() {
             },
         )
         .unwrap();
-    let program = draft.finish();
+    let prepared = draft.finish();
+    let program = prepared.program();
     assert!(matches!(
         program.field_identity(field),
         Some(FieldInput::BuiltinPayload(0))
@@ -338,7 +350,7 @@ fn recursive_walk_keeps_arm_order_and_original_storage_owner() {
     let bounds = exact_fixture::bounds();
     let storage = exact_fixture::storage();
     let mut observed = Vec::new();
-    walk(&program, root, &bounds, &storage, |event| {
+    walk(program, root, &bounds, &storage, |event| {
         match event {
             Event::Enter(_, _) => observed.push(("enter", 0)),
             Event::Edge(Edge::Arm(tag), None) => observed.push(("arm", tag.position())),
@@ -366,7 +378,7 @@ fn recursive_walk_keeps_arm_order_and_original_storage_owner() {
     assert_eq!(storage.live(), 0);
     let exhausted = StorageBudget::new(StorageClass::Retained, 0);
     assert!(matches!(
-        walk(&program, root, &bounds, &exhausted, |_| {
+        walk(program, root, &bounds, &exhausted, |_| {
             panic!("traversal must stop before reading the root")
         }),
         Err(VisitRefusal::Stopped(Stop::Physical(
