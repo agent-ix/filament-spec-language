@@ -114,6 +114,10 @@ impl ExternalProvider for ExactInductionCandidate {
                     NativeInductionCheck, NativeInductionQualificationRefusal,
                 };
                 assert!(matches!(
+                    selection.target().qualify_native_exact_induction(&mut exec, 4, 9, 1),
+                    Err(NativeInductionQualificationRefusal::Cases),
+                ));
+                assert!(matches!(
                     selection
                         .target()
                         .qualify_native_exact_induction(&mut exec, 4, 8, 100),

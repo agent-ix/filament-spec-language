@@ -138,23 +138,14 @@ impl ExactSelection {
             let mut read = Vec::with_capacity(4);
             for role in roles {
                 meter.visit()?;
-                let node = nodes.get(role).ok_or(Refusal)?;
-                let declaration = node.declaration.as_ref().ok_or(Refusal)?;
-                let mut declarations = node
-                    .occurrences
-                    .iter()
-                    .filter(|row| row.role == CheckedOccurrenceRole::Declaration);
-                let occurrence = declarations.next().ok_or(Refusal)?;
-                if declarations.next().is_some() || declaration.qualified_name.is_empty() {
-                    return Err(Refusal);
-                }
-                let name_bytes = declaration.qualified_name.iter().fold(0u64, |total, part| {
+                let (name, occurrence) = exact_role_source(&nodes, role)?;
+                let name_bytes = name.iter().fold(0u64, |total, part| {
                     total.saturating_add(length_amount(part.len()).saturating_add(1))
                 });
                 meter.reserve(name_bytes.saturating_add(256))?;
                 let function = ValueFunction {
                     node: role.clone(),
-                    name: declaration.qualified_name.join("."),
+                    name: name.join("."),
                     declaration: occurrence.clone(),
                 };
                 let projection = bare
@@ -200,6 +191,84 @@ impl ExactSelection {
             let domain = domain.checked_copy(meter.route.bounds(), meter.route.storage())?;
             Ok(Self { domain, roles })
         })
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn exact_role_source<'a, Body>(
+    nodes: &BTreeMap<&CheckedNodeId, &'a CheckedSemanticNodeV2<Body>>,
+    role: &CheckedNodeId,
+) -> Result<(
+    &'a [Box<str>],
+    &'a filament_contract_model::CheckedOccurrence,
+)> {
+    use AuthoredQueryFailure::Unencodable as Refusal;
+    let node = nodes.get(role).ok_or(Refusal)?;
+    let declaration = node.declaration.as_ref().ok_or(Refusal)?;
+    let mut declarations = node
+        .occurrences
+        .iter()
+        .filter(|row| row.role == CheckedOccurrenceRole::Declaration);
+    let occurrence = declarations.next().ok_or(Refusal)?;
+    if declarations.next().is_some() || declaration.qualified_name.is_empty() {
+        return Err(Refusal);
+    }
+    Ok((&declaration.qualified_name, occurrence))
+}
+
+#[cfg(test)]
+mod exact_role_tests {
+    use super::*;
+    use filament_contract_model::{CheckedDeclaration, CheckedNodePathSegment, CheckedOccurrence};
+    use ix_trace_rs::trace;
+
+    fn row(namespace: &str, ordinal: u64) -> CheckedSemanticNodeV2<()> {
+        let id = CheckedNodeId {
+            package: "test/exact-role-identity".into(),
+            path: vec![
+                CheckedNodePathSegment::Name(namespace.into()),
+                CheckedNodePathSegment::Name("Step".into()),
+            ],
+            ordinal: 0,
+        };
+        CheckedSemanticNodeV2 {
+            node_id: id.clone(),
+            schema_version: "filament.checked-semantic-graph/v2".into(),
+            node_tag: "function".into(),
+            semantic_form: "function".into(),
+            semantic_type: id,
+            dependencies: Vec::new(),
+            occurrences: vec![CheckedOccurrence {
+                role: CheckedOccurrenceRole::Declaration,
+                ordinal,
+            }],
+            recursion_group: None,
+            declaration: Some(CheckedDeclaration {
+                qualified_name: vec![namespace.into(), "Step".into()],
+            }),
+            owner: None,
+            owner_model: None,
+            check_mode: None,
+            body: (),
+        }
+    }
+
+    #[test]
+    #[trace("FR-1064-AC-14")]
+    fn authenticated_role_ignores_an_unrelated_same_leaf_declaration() {
+        let selected = row("Selected", 3);
+        let sibling = row("Unrelated", 9);
+        let graph = BTreeMap::from([(&selected.node_id, &selected), (&sibling.node_id, &sibling)]);
+        let Ok((name, occurrence)) = exact_role_source(&graph, &selected.node_id) else {
+            panic!("the exact role selects its authenticated graph node")
+        };
+        assert_eq!(name.join("."), "Selected.Step");
+        assert_eq!(occurrence.ordinal, 3);
+        let absent = row("Absent", 5);
+        assert!(matches!(
+            exact_role_source(&graph, &absent.node_id),
+            Err(AuthoredQueryFailure::Unencodable)
+        ));
     }
 }
 

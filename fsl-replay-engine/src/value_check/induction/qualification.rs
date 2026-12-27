@@ -65,16 +65,23 @@ impl ValueTarget<'_> {
         max_edges: u64,
         max_function_cases: u64,
     ) -> Result<NativeInductionQualification> {
+        if max_function_cases == 0 {
+            return Err(NativeInductionQualificationRefusal::Cases);
+        }
         let obligation = self
             .induction()
             .ok_or(NativeInductionQualificationRefusal::Role)?;
         let [_, _, step, _] = self
             .induction_bodies(ctx.bounds(), ctx.builder())?
             .ok_or(NativeInductionQualificationRefusal::Role)?;
+        let mut remaining = max_function_cases;
         let offset = match step {
-            InductionBody::Source(root) => {
-                native_offset(root.id(), |id| Some(root.at(id).kind()), ctx)
-            }
+            InductionBody::Source(root) => native_offset(
+                root.id(),
+                |id| Some(root.at(id).kind()),
+                ctx,
+                &mut remaining,
+            ),
             InductionBody::Package {
                 ref projection,
                 root,
@@ -82,6 +89,7 @@ impl ValueTarget<'_> {
                 root,
                 |id| projection.nodes.get(id).map(|node| &node.kind),
                 ctx,
+                &mut remaining,
             ),
         }?;
         let mut lease = ctx.builder().reserve(0)?;
@@ -94,7 +102,7 @@ impl ValueTarget<'_> {
         let mut oracle = Oracle {
             evaluator: self.evaluator,
             ctx,
-            remaining: max_function_cases,
+            remaining,
             lease,
             failures: Vec::new(),
         };
@@ -114,45 +122,67 @@ fn native_offset<'a, C: Copy + 'a>(
     root: C,
     read: impl Fn(C) -> Option<&'a NodeKind<C, CheckedLiteral>>,
     ctx: &EvalContext<'_>,
+    remaining: &mut u64,
 ) -> Result<Rational> {
-    let mut pending = vec![root];
-    while let Some(id) = pending.pop() {
+    let mut held = ctx.builder().reserve(size_of::<C>() as u64)?;
+    let mut pending = Vec::new();
+    pending
+        .try_reserve_exact(1)
+        .map_err(|_| NativeInductionQualificationRefusal::Cases)?;
+    pending.push(root);
+    let mut inspect = |id| {
         ctx.bounds().poll()?;
-        match read(id).ok_or(NativeInductionQualificationRefusal::Role)? {
+        *remaining = remaining
+            .checked_sub(1)
+            .ok_or(NativeInductionQualificationRefusal::Cases)?;
+        read(id).ok_or(NativeInductionQualificationRefusal::Role)
+    };
+    while let Some(id) = pending.pop() {
+        match inspect(id)? {
             NodeKind::Connective(Connective::And, _, left, right) => {
+                let needed = filament_exact::length_amount(pending.len().saturating_add(2))
+                    .saturating_mul(size_of::<C>() as u64);
+                if needed > held.bytes() {
+                    held.resize(needed)?;
+                    pending
+                        .try_reserve_exact(2)
+                        .map_err(|_| NativeInductionQualificationRefusal::Cases)?;
+                }
                 pending.extend([*right, *left]);
             }
             NodeKind::Equality(EqualityOperator::Equal, _, left, right) => {
-                let addition = if matches!(read(*left), Some(NodeKind::Local(1))) {
-                    read(*right)
-                } else if matches!(read(*right), Some(NodeKind::Local(1))) {
-                    read(*left)
+                let (left, right) = (inspect(*left)?, inspect(*right)?);
+                let addition = if matches!(left, NodeKind::Local(1)) {
+                    right
+                } else if matches!(right, NodeKind::Local(1)) {
+                    left
                 } else {
                     continue;
                 };
                 let (left, right) = match addition {
-                    Some(NodeKind::Rational {
+                    NodeKind::Rational {
                         operator: ArithmeticOperator::Add,
                         left,
                         right,
                         ..
-                    })
-                    | Some(NodeKind::Decimal {
+                    }
+                    | NodeKind::Decimal {
                         operator: ArithmeticOperator::Add,
                         left,
                         right,
                         ..
-                    }) => (*left, *right),
+                    } => (*left, *right),
                     _ => continue,
                 };
-                let literal = if matches!(read(left), Some(NodeKind::Local(0))) {
-                    read(right)
-                } else if matches!(read(right), Some(NodeKind::Local(0))) {
-                    read(left)
+                let (left, right) = (inspect(left)?, inspect(right)?);
+                let literal = if matches!(left, NodeKind::Local(0)) {
+                    right
+                } else if matches!(right, NodeKind::Local(0)) {
+                    left
                 } else {
                     continue;
                 };
-                if let Some(NodeKind::Literal(CheckedLiteral(value))) = literal {
+                if let NodeKind::Literal(CheckedLiteral(value)) = literal {
                     return magnitude(value, ctx);
                 }
             }
@@ -211,6 +241,16 @@ fn enumerate(
     values
         .try_reserve_exact(count)
         .map_err(|_| NativeInductionQualificationRefusal::Cases)?;
+    let mut retain = |value: Value| -> Result<()> {
+        let bytes = value.checked_retained_bytes(bounds, storage)?;
+        lease.resize(
+            lease
+                .bytes()
+                .saturating_add(filament_exact::length_amount(bytes)),
+        )?;
+        values.push(value);
+        Ok(())
+    };
     match domain {
         ValueType::Rational(domain) => {
             each_integer(
@@ -227,7 +267,7 @@ fn enumerate(
                                 Rational::from_parts(numerator, denominator, bounds, storage)?;
                             if value.numerator() == numerator && value.denominator() == denominator
                             {
-                                values.push(Value::Rational(value));
+                                retain(Value::Rational(value))?;
                             }
                             Ok(())
                         },
@@ -245,7 +285,7 @@ fn enumerate(
                         storage,
                     )?;
                     if scale == value.normalized().scale().max(domain.min_scale()) {
-                        values.push(Value::Decimal(value));
+                        retain(Value::Decimal(value))?;
                     }
                     Ok(())
                 })?;
