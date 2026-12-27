@@ -72,6 +72,11 @@ settlement.
   out-of-profile shapes to the current exact reference engine; do not guess a
   finite bound. If native preparation is invoked for one, return a stable
   typed refusal naming the construct and source locus.
+- FR-1070's implementation profile is finite fixed-identity populations with
+  Boolean, binary64, bounded-integer, enum, finite-reference and recursively
+  optional fields, plus a bounded scalar Boolean/equality clause grammar.
+  Profiles are versioned: widening the field, operation, frame or expression
+  grammar requires its own parity and replay evidence before routing.
 - Treat `fsl-aot` as an evaluated alternative only. ADR-029 EB-6 specifies an
   AOT contract for checked function/clause evaluation through a driver
   generator and PL-3 framing. It does not define a whole-model search engine

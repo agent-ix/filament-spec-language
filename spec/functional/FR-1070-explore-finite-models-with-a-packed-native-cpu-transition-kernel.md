@@ -28,6 +28,45 @@ packed CPU transition kernel. The EN-1 router selects the existing reference
 engine for requests outside the native profile; the native provider also
 returns a typed refusal if it is invoked for an unsupported model.
 
+## Native admission profile v1
+
+The first provider accepts an exact safety or reachability request over a
+closed checked state model with fixed, finite object identities and no
+relationship extents. Population membership and declared object variants may
+change for those identities; the identity universe itself may not. Every
+field and operation parameter domain is one of:
+
+- Boolean;
+- IEEE binary64, encoded by its complete 64-bit representation;
+- a bounded integer interval whose cardinality is representable as `u64`;
+- a declared finite enumeration;
+- a reference into a fixed finite object-identity universe; or
+- `Option` recursively containing one of those values, to a maximum nesting
+  depth of 16.
+
+Optional field presence, object presence, and the declared variant of each
+object are part of the packed state. The native transition profile admits
+operations without result values whose receiver and parameters are in the
+finite domains above. Their selected preconditions, postconditions and model
+invariants may use Boolean literals, finite scalar literals, direct reads of
+the current/pre/post scalar fields and operation parameters, equality and
+inequality, bounded-integer ordering, and Boolean `not`, `and`, and `or`.
+Operation frames and candidate post-states must stay within the fixed identity
+universe and the declared field domains. All clauses and operations in the
+model must be in profile before the router selects native execution.
+
+The provider refuses before search with a stable `requires-explicit-bound`
+code and the authored field or population locus when an integer or identity
+domain is not proven finite. It refuses with a stable `unsupported` code and
+the authored construct locus for binary32, rational, unbounded integer,
+text, composite/record/union, sequence, set, map, relationship extent, dynamic
+call, operation result, random/probabilistic effect, or an expression or frame
+outside the grammar above. A refusal names the construct and its source locus.
+Liveness, fairness, symmetry, temporal-product, fingerprint, and spill
+requests are routed to the existing exact reference engine before native
+preparation. Once native preparation begins, a refusal or stop is returned as
+specified below and cannot trigger reference-engine fallback.
+
 ## Inputs
 
 FR-1070 extends FR-126's `ModelCheckRequest` for the native EN-1 provider
