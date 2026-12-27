@@ -180,6 +180,50 @@ pub struct U32Launch {
     pub parameter: u32,
 }
 
+impl U32Launch {
+    /// Check the transfer shape and combined input/output ceiling before
+    /// probing a device. Grid admission still happens at dispatch time.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid shape or device-memory limit refusal.
+    #[implements("FR-1084-AC-2")]
+    pub fn check_device_bytes(self, input_words: usize, ceiling: usize) -> Result<(), GpuError> {
+        self.host_buffers(input_words, ceiling).map(|_| ())
+    }
+
+    fn host_buffers(
+        self,
+        input_words: usize,
+        ceiling: usize,
+    ) -> Result<(usize, usize, usize), GpuError> {
+        if self.items == 0 {
+            return Err(InvalidLaunch::Empty.into());
+        }
+        let items = usize::try_from(self.items).map_err(|_| InvalidLaunch::SizeOverflow)?;
+        let bytes = |words: usize| {
+            words
+                .checked_mul(size_of::<u32>())
+                .ok_or(InvalidLaunch::SizeOverflow)
+        };
+        let input_bytes = bytes(input_words)?;
+        let output_bytes = bytes(self.output_words)?;
+        let total_bytes = input_bytes
+            .checked_add(output_bytes)
+            .ok_or(InvalidLaunch::SizeOverflow)?;
+        if input_words != items || self.output_words != items {
+            return Err(InvalidLaunch::WordCount.into());
+        }
+        if total_bytes > ceiling {
+            return Err(GpuError::DeviceMemoryLimit {
+                needed: total_bytes,
+                limit: ceiling,
+            });
+        }
+        Ok((input_bytes, output_bytes, total_bytes))
+    }
+}
+
 /// An isolated CUDA context on a qualified device.
 ///
 /// A prepared kernel shares the context and keeps it alive until dropped.
@@ -296,33 +340,11 @@ impl LaunchShape {
         max_grid_x: u32,
         ceiling: usize,
     ) -> Result<Self, GpuError> {
-        if launch.items == 0 {
-            return Err(InvalidLaunch::Empty.into());
-        }
-        let items = usize::try_from(launch.items).map_err(|_| InvalidLaunch::SizeOverflow)?;
         let blocks = launch.items.div_ceil(U32_BLOCK_THREADS);
         if blocks > max_grid_x {
             return Err(InvalidLaunch::GridLimit.into());
         }
-        let bytes = |words: usize| {
-            words
-                .checked_mul(size_of::<u32>())
-                .ok_or(InvalidLaunch::SizeOverflow)
-        };
-        let input_bytes = bytes(input_words)?;
-        let output_bytes = bytes(launch.output_words)?;
-        let total_bytes = input_bytes
-            .checked_add(output_bytes)
-            .ok_or(InvalidLaunch::SizeOverflow)?;
-        if input_words != items || launch.output_words != items {
-            return Err(InvalidLaunch::WordCount.into());
-        }
-        if total_bytes > ceiling {
-            return Err(GpuError::DeviceMemoryLimit {
-                needed: total_bytes,
-                limit: ceiling,
-            });
-        }
+        let (input_bytes, output_bytes, total_bytes) = launch.host_buffers(input_words, ceiling)?;
         Ok(Self {
             blocks,
             items: launch.items,

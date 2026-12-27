@@ -23,14 +23,23 @@ The standalone prototype returns its result slots in trace-index order. An
 interrupted or malformed batch is identified as failed. It yields no partial
 success or proof verdict. The workload has no graph traversal or visited set.
 
-The prototype's compact endpoint is a synthetic timing output. A future
-FR-634 accelerator needs a separate decision and must stay inside the
-in-process simulator. It uses the canonical sampler, canonical initial-state
-choice and trace ordering. It preserves ordered limits, cancellation, full
-trace and coverage output and findings. Include reconstruction and output
-materialization in qualification. FR-166's witness sampling has per-initial
-indexing, full expansion observation, closure and early-stop requirements
-and remains on the existing route.
+The prototype's compact endpoint is a synthetic timing output. The
+in-process simulator's optional walk backend receives packed candidate
+batches from native preparation. The qualification profile covers a closed
+graph of at most four canonical states and sixteen concrete payloads, with
+at most two ordered successors per state. Equal keys share a device row
+only when their concrete payloads have the same ordered destinations.
+Preparation admits 1 to 8,192 traces and 1 to 128 steps per trace. It uses
+canonical cyclic initial-state selection and
+the pinned sampler's choices at each trace and step. Native settlement
+checks the candidate paths and owns ordered limits, cancellation, full
+traces, coverage and findings. Each dispatch follows the native poll at
+the start of a bounded batch. A native refusal or stopped prefix takes
+precedence over a candidate failure. Ineligible requests and unavailable
+devices use the native simulator. A malformed or disagreeing path fails
+a completed run without publishing a result. Automatic GPU selection requires NFR-148 evidence for the
+requested output. FR-166 witness sampling retains its own initial-state
+indexing, observation, closure and early-stop rules.
 
 Qualify independent finite sampling separately from bounded enumeration.
 Enumeration requires canonical frontier, exact coalescing and its complete
