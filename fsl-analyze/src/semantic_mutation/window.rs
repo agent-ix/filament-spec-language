@@ -119,6 +119,7 @@ where
         &mut Accelerated {
             cpu: Cpu(cpu),
             provider,
+            allowed: false,
         },
         resources,
         true,
@@ -127,6 +128,8 @@ where
 
 pub(super) trait Screening<'p> {
     type Prepared: ScreeningWindow<'p>;
+
+    fn allow_provider(&mut self, _allowed: bool) {}
 
     fn prepare(
         &mut self,
@@ -216,6 +219,7 @@ impl<'p, P: PreparedEntries + Sync> ScreeningWindow<'p> for CpuWindow<P> {
 struct Accelerated<'a, B, W> {
     cpu: Cpu<'a, B>,
     provider: &'a mut W,
+    allowed: bool,
 }
 
 enum Prepared<C, W> {
@@ -231,13 +235,23 @@ where
 {
     type Prepared = Prepared<CpuWindow<B::Prepared<'p>>, W::Prepared>;
 
+    fn allow_provider(&mut self, allowed: bool) {
+        self.allowed = allowed;
+    }
+
     fn prepare(
         &mut self,
         entry: CheckedEntry<'p>,
         work: &mut WorkBudget,
         bounds: &Bounds,
     ) -> Result<Self::Prepared, CampaignStop> {
-        let ceiling = work.prepare(entry.original_resident)?;
+        let Some(ceiling) = self
+            .allowed
+            .then(|| work.provider_prepare(entry.original_resident))
+            .flatten()
+        else {
+            return self.cpu.prepare(entry, work, bounds).map(Prepared::Cpu);
+        };
         let prepared = self.provider.prepare(
             entry.predicate,
             entry.domain,

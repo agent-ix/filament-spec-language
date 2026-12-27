@@ -6,6 +6,7 @@ use fsl_analyze::semantic_mutation::{
     WindowFault, WindowProgress, WindowReply,
 };
 use fsl_command::semantic_mutation::CudaMutationWindows;
+use fsl_eval::execution::PrepareLimits;
 
 use super::*;
 
@@ -118,6 +119,157 @@ fn workspace_refusal_falls_back_before_any_cuda_dispatch() {
     assert_eq!(proposals.work.executed, 22);
     assert_eq!(proposals.work.submitted, 0);
     assert_eq!(proposals.work.accelerated, 0);
+}
+
+struct DecliningProvider<'a> {
+    attempts: usize,
+    limits: Vec<PrepareLimits>,
+    storage: Option<&'a StorageBudget>,
+    reserved_on_attempt: Vec<u64>,
+}
+
+impl MutationWindowProvider for DecliningProvider<'_> {
+    type Prepared = TestPredicate;
+
+    fn prepare(
+        &mut self,
+        _: Predicate<'_>,
+        _: Domain,
+        _: usize,
+        limits: &PrepareLimits,
+        _: &Cancel,
+    ) -> Result<Option<Self::Prepared>, WindowFault> {
+        self.attempts += 1;
+        self.limits.push(*limits);
+        if let Some(storage) = self.storage {
+            self.reserved_on_attempt.push(storage.reserved_bytes());
+        }
+        Ok(None)
+    }
+}
+
+#[test]
+#[trace("FR-1075-AC-1", "FR-1075-AC-2")]
+fn declined_provider_preparation_keeps_cpu_compile_budget_and_evidence() {
+    let scenario = Scenario::new(&["x <= 3"]);
+    let mutants = scenario.variants();
+    let ceilings = limits();
+    let bounded = CampaignLimits {
+        compile_steps: 2 * ceilings.prepare.compile_steps,
+        ..ceilings
+    };
+    let cpu = run(scenario.request(&mutants, &FIXED), &Jit, 4, bounded).unwrap();
+    let mut provider = DecliningProvider {
+        attempts: 0,
+        limits: Vec::new(),
+        storage: None,
+        reserved_on_attempt: Vec::new(),
+    };
+    let proposals = accelerated(scenario.request(&mutants, &FIXED), &mut provider, bounded);
+
+    assert_native_parity(&cpu, &proposals);
+    assert_eq!(proposals.mutants, cpu.mutants);
+    assert_eq!(proposals.original_rows, cpu.original_rows);
+    assert_eq!(proposals.work.preparations, 2);
+    assert_eq!(proposals.work.provider_preparations, 2);
+    assert_eq!(provider.attempts, 2);
+    assert_eq!(provider.limits, vec![ceilings.prepare; 2]);
+    assert_eq!(
+        proposals.mutants[0]
+            .semantic
+            .original_only
+            .as_ref()
+            .unwrap()
+            .input,
+        4
+    );
+    assert_eq!(
+        proposals.mutants[0]
+            .fixed
+            .original_only
+            .as_ref()
+            .unwrap()
+            .input,
+        5
+    );
+    assert_eq!(proposals.mutants[0].suite, SuiteDisposition::Detected);
+}
+
+#[test]
+#[trace("FR-1075-AC-1", "FR-1075-AC-2")]
+fn provider_scratch_denial_keeps_exact_cpu_storage_admission() {
+    let scenario = Scenario::new(&["x <= 3"]);
+    let mutants = scenario.variants();
+    let ceilings = limits();
+    let bounded = CampaignLimits {
+        compile_steps: 2 * ceilings.prepare.compile_steps,
+        ..ceilings
+    };
+    let measurement_storage = StorageBudget::new(StorageClass::Retained, 64 * 1024 * 1024);
+    let mut measurement = DecliningProvider {
+        attempts: 0,
+        limits: Vec::new(),
+        storage: Some(&measurement_storage),
+        reserved_on_attempt: Vec::new(),
+    };
+    let measured = run_bounded_with_windows(
+        scenario.request(&mutants, &FIXED),
+        &Jit,
+        &mut measurement,
+        CampaignResources {
+            bounds: &Bounds::new(default_value_limits(), Cancel::new()),
+            storage: &measurement_storage,
+            limits: bounded,
+            workers: 4,
+        },
+    )
+    .unwrap();
+    assert_eq!(measurement.attempts, 2);
+    assert_eq!(measured.work.provider_preparations, 2);
+    let provider_bytes = 2 * 4 * std::mem::size_of::<u32>() as u64;
+    let exact_cpu_storage = measurement.reserved_on_attempt[0] - provider_bytes;
+    assert_eq!(
+        measurement.reserved_on_attempt,
+        vec![exact_cpu_storage + provider_bytes; 2]
+    );
+
+    let cpu_storage = StorageBudget::new(StorageClass::Retained, exact_cpu_storage);
+    let cpu = run_bounded(
+        scenario.request(&mutants, &FIXED),
+        &Jit,
+        CampaignResources {
+            bounds: &Bounds::new(default_value_limits(), Cancel::new()),
+            storage: &cpu_storage,
+            limits: bounded,
+            workers: 4,
+        },
+    )
+    .unwrap();
+    let provider_storage = StorageBudget::new(StorageClass::Retained, exact_cpu_storage);
+    let mut provider = DecliningProvider {
+        attempts: 0,
+        limits: Vec::new(),
+        storage: Some(&provider_storage),
+        reserved_on_attempt: Vec::new(),
+    };
+    let proposals = run_bounded_with_windows(
+        scenario.request(&mutants, &FIXED),
+        &Jit,
+        &mut provider,
+        CampaignResources {
+            bounds: &Bounds::new(default_value_limits(), Cancel::new()),
+            storage: &provider_storage,
+            limits: bounded,
+            workers: 4,
+        },
+    )
+    .unwrap();
+
+    assert_native_parity(&cpu, &proposals);
+    assert_eq!(proposals.mutants, cpu.mutants);
+    assert_eq!(proposals.work.preparations, 2);
+    assert_eq!(proposals.work.provider_preparations, 0);
+    assert_eq!(provider.attempts, 0);
 }
 
 #[derive(Clone, Copy)]

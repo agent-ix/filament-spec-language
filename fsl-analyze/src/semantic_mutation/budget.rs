@@ -5,6 +5,7 @@ use core::mem::size_of;
 use filament_exact::StorageLease;
 use fsl_engine_mutation::{Cell, WORKER_STACK_BYTES};
 use fsl_eval::execution::PrepareLimits;
+use ix_trace_rs::implements;
 
 use super::{
     BoundedCampaign, CampaignRefusal, CampaignResources, CampaignStop, CampaignWork, MutantReport,
@@ -16,8 +17,10 @@ pub(super) struct Admission {
     pub(super) possible: usize,
     pub(super) report: StorageLease,
     pub(super) scratch: StorageLease,
+    pub(super) provider_scratch: Option<StorageLease>,
 }
 
+#[implements("FR-1075-AC-1", "FR-1075-AC-2")]
 pub(super) fn admit(
     request: &BoundedCampaign<'_>,
     resources: &CampaignResources<'_>,
@@ -76,11 +79,6 @@ pub(super) fn admit(
         native_bytes::<Option<Cell>>(window)?,
         checked_scale(call, window)?,
         checked_scale(call, window)?,
-        if accelerated {
-            checked_scale(native_bytes::<u32>(window)?, 2)?
-        } else {
-            0
-        },
         native_bytes::<u8>(
             WORKER_STACK_BYTES
                 .checked_mul(limits.worker_limit)
@@ -95,12 +93,21 @@ pub(super) fn admit(
         .storage
         .reserve(scratch)
         .map_err(CampaignRefusal::Storage)?;
+    let provider_scratch = if accelerated {
+        native_bytes::<u32>(window)
+            .ok()
+            .and_then(|bytes| bytes.checked_mul(2))
+            .and_then(|bytes| resources.storage.reserve(bytes).ok())
+    } else {
+        None
+    };
     Ok(Admission {
         rows,
         window,
         possible,
         report,
         scratch,
+        provider_scratch,
     })
 }
 
@@ -134,6 +141,7 @@ pub(super) fn buffer<T>(capacity: usize) -> Result<Vec<T>, CampaignRefusal> {
 pub(super) struct WorkBudget {
     limits: super::CampaignLimits,
     compile_left: u64,
+    provider_compile_left: u64,
     pub(super) work: CampaignWork,
 }
 
@@ -142,6 +150,7 @@ impl WorkBudget {
         Self {
             limits,
             compile_left: limits.compile_steps,
+            provider_compile_left: limits.compile_steps,
             work: CampaignWork {
                 possible,
                 ..CampaignWork::default()
@@ -149,6 +158,7 @@ impl WorkBudget {
         }
     }
 
+    #[implements("FR-1075-AC-1", "FR-1075-AC-2")]
     pub(super) fn prepare(
         &mut self,
         original_resident: bool,
@@ -168,6 +178,24 @@ impl WorkBudget {
             .ok_or(CampaignStop::CompileSteps)?;
         self.work.preparations += 1;
         Ok(ceiling)
+    }
+
+    #[implements("FR-1075-AC-1", "FR-1075-AC-2")]
+    pub(super) fn provider_prepare(&mut self, original_resident: bool) -> Option<PrepareLimits> {
+        let ceiling = self.limits.prepare;
+        let resident = if original_resident {
+            ceiling.code_bytes
+        } else {
+            0
+        };
+        if ceiling.code_bytes > self.limits.code_bytes.saturating_sub(resident) {
+            return None;
+        }
+        self.provider_compile_left = self
+            .provider_compile_left
+            .checked_sub(ceiling.compile_steps)?;
+        self.work.provider_preparations += 1;
+        Some(ceiling)
     }
 
     pub(super) fn window(&mut self, requested: usize) -> Result<usize, CampaignStop> {

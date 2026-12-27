@@ -206,6 +206,7 @@ pub(super) fn run<'p, B: Screening<'p>>(
     accelerated: bool,
 ) -> Result<CampaignReport<'p>, CampaignRefusal> {
     let admission = admit(&request, &resources, accelerated)?;
+    backend.allow_provider(admission.provider_scratch.is_some());
     let original = request
         .original
         .admit(request.domain)

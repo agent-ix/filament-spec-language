@@ -267,6 +267,8 @@ pub struct CampaignWork {
     pub native_calls: usize,
     /// Attempted preparations, including failed attempts.
     pub preparations: usize,
+    /// Optional provider preparations admitted independently of CPU work.
+    pub provider_preparations: usize,
 }
 
 /// Native-backed diagnostic report. This is not a terminal record.
