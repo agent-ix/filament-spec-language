@@ -10,6 +10,7 @@ use filament_contract_model::{
     CheckedPackageIncomplete, CheckedPackageRefusal, CheckedPackageV2,
 };
 use filament_exact::{Bounds, StorageBudget};
+use filament_semantic_value::definition::PackageRefusal;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -47,6 +48,30 @@ impl PartialEq for ReplayPackage {
 impl Eq for ReplayPackage {}
 
 impl ReplayPackage {
+    /// Admit a division selection from the original root lock, if it records one.
+    /// The caller supplies the existing cancellation and deadline check.
+    /// A semantic refusal is distinct from that caller's stop.
+    #[doc(hidden)]
+    #[implements("FR-357-AC-21")]
+    pub fn admit_integer_division<E>(
+        &self,
+        mut before: impl FnMut() -> Result<(), E>,
+    ) -> Result<
+        Result<Option<filament_checked::integer_division::AdmittedIntegerDivision>, PackageRefusal>,
+        E,
+    > {
+        let definitions = self.integer_division_definitions(&mut before)?;
+        if definitions[0].is_none() {
+            return Ok(Ok(None));
+        }
+        fsl_semantics::check::admit_integer_division_with(
+            definitions.into_iter().flatten(),
+            None,
+            &mut |_| before(),
+        )
+        .map(|admitted| admitted.map(Some))
+    }
+
     /// Read one complete raw JSON document under the caller's byte ceiling.
     /// This checks JSON syntax only, not the checked-package contract.
     pub fn read(bytes: &[u8], max_input_bytes: u64) -> Result<Self, ReadError> {
