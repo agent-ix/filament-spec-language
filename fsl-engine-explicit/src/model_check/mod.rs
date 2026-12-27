@@ -35,6 +35,7 @@ pub use fsl_engine_kernel::model_check::{
 mod hyper;
 mod initial;
 mod liveness;
+mod native_prepare;
 pub mod manifest;
 #[cfg(feature = "engine-probe")]
 mod probe;
@@ -60,6 +61,11 @@ pub use check::ProtocolFinalizer;
 pub use check::{
     check_model, check_protocol, check_protocol_constrained, ModelCheckRequest,
     ModelCheckRequestIdentity, ProtocolCheckRequest,
+};
+pub use native_prepare::{
+    NativePreparationBudget, NativePreparationFailure, NativePreparationLimit,
+    NativePreparationLimits, NativePreparationNeeded, NativePreparationRefusal,
+    NativeRefusalCode, NativeRefusalLocus, NativeUnsupportedConstruct,
 };
 #[doc(hidden)]
 pub use check::{
