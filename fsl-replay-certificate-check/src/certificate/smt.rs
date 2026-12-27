@@ -997,6 +997,77 @@ mod tests {
         ));
     }
 
+    #[trace("TC-893", "FR-314-AC-27")]
+    #[test]
+    fn captured_boolean_rules_stop_before_judgment_when_one_edge_short() {
+        let query = b"(set-logic QF_LIA)
+                      (declare-const x Int) (declare-const y Int) (declare-const z Int)
+                      (declare-const b Bool)
+                      (assert (! (= x y) :named @guard))
+                      (assert b) (assert (not b)) (check-sat)";
+        // Four commands and two premise edges in each case. After expanding
+        // @guard, the OR and Boolean equality conclusions have seven and ten nodes.
+        for (rule, valid, wrong, exact) in [
+            (
+                "or_simplify",
+                "(= (or @guard true) true)",
+                "(= (or @guard true) false)",
+                13,
+            ),
+            (
+                "equiv_simplify",
+                "(= (= @guard false) (not @guard))",
+                "(= (= @guard false) (not (= x z)))",
+                16,
+            ),
+        ] {
+            let check = |conclusion, max_certificate_edges| {
+                let proof = format!(
+                    "(step s (cl {conclusion}) :rule {rule})
+                     (assume a b) (assume n (not b))
+                     (step r (cl) :rule resolution :premises (a n))",
+                );
+                check_unrolling(
+                    query.to_vec(),
+                    proof.into_bytes(),
+                    CertificateCheckLimits {
+                        max_certificate_edges,
+                        ..CertificateCheckLimits::default()
+                    },
+                )
+            };
+            assert!(
+                matches!(check(valid, exact), Ok(SmtProofCheck::Verified)),
+                "{rule}"
+            );
+            for conclusion in [valid, wrong] {
+                assert!(
+                    matches!(
+                        check(conclusion, exact - 1),
+                        Ok(SmtProofCheck::Stopped(IncompleteCause::Stopped { stop }))
+                            if stop.setting == Some(ModelCheckLimit::CertificateMaxEdges.setting())
+                                && stop.bound == Some(exact - 1)
+                                && stop.needed.as_ref().is_some_and(|need| need.amount == filament_exact::Needed::Exact(exact))
+                    ),
+                    "{rule}: {conclusion}"
+                );
+            }
+            assert!(
+                matches!(
+                    check(wrong, exact),
+                    Err(CertificateRejection {
+                        rule: CertificateRule::ProofStepInvalid,
+                        at: CertificateLocus::ProofStep {
+                            part: QueryPart::Unrolling,
+                            index: 0,
+                        },
+                    })
+                ),
+                "{rule}"
+            );
+        }
+    }
+
     #[trace("TC-893", "FR-314-AC-21")]
     #[test]
     fn shared_aliases_charge_expanded_edges_without_expanding_the_walk() {

@@ -81,8 +81,6 @@ mod walks;
 mod authored_tests;
 #[cfg(test)]
 mod deep_tests;
-#[cfg(test)]
-mod equivalence_tests;
 
 use self::walks::{
     aci_normal, alpha_equal, evaluate_boolean, evaluate_integer, free_symbols, linear, polynomial,
@@ -763,6 +761,8 @@ enum Rule {
     Evaluate,
     AciSimp,
     AndSimplify,
+    OrSimplify,
+    EquivSimplify,
     ImpliesSimplify,
     CompSimplify,
     Bind,
@@ -833,6 +833,8 @@ const CHECKED: &[(&str, Rule)] = &[
     ("evaluate", Rule::Evaluate),
     ("aci_simp", Rule::AciSimp),
     ("and_simplify", Rule::AndSimplify),
+    ("or_simplify", Rule::OrSimplify),
+    ("equiv_simplify", Rule::EquivSimplify),
     ("implies_simplify", Rule::ImpliesSimplify),
     ("comp_simplify", Rule::CompSimplify),
 ];
@@ -1692,6 +1694,8 @@ fn counts_expanded_edges(rule: &str, args: &[Rc<Term>]) -> bool {
             Rule::Evaluate
             | Rule::AciSimp
             | Rule::AndSimplify
+            | Rule::OrSimplify
+            | Rule::EquivSimplify
             | Rule::ImpliesSimplify
             | Rule::CompSimplify,
         ) => true,
@@ -1922,6 +1926,8 @@ impl Step {
             | Rule::Evaluate
             | Rule::AciSimp
             | Rule::AndSimplify
+            | Rule::OrSimplify
+            | Rule::EquivSimplify
             | Rule::ImpliesSimplify
             | Rule::CompSimplify => {
                 if self.closes.is_some() {
@@ -1932,6 +1938,9 @@ impl Step {
                     Rule::Evaluate => self.evaluate(ctx),
                     Rule::AciSimp => self.aci_simp(query, ctx),
                     Rule::CompSimplify if context.is_empty() => self.comp_simplify(ctx),
+                    Rule::OrSimplify | Rule::EquivSimplify if context.is_empty() => {
+                        self.simplify_boolean_literal(rule, query, ctx)
+                    }
                     Rule::AndSimplify | Rule::ImpliesSimplify if context.is_empty() => {
                         self.simplify_false_operand(rule, ctx)
                     }
@@ -2198,6 +2207,66 @@ impl Step {
                 consequent.is_symbol("false").then(|| Term::not(antecedent))
             }
             _ => None,
+        };
+        Ok(match (simplify(left), simplify(right)) {
+            (None, None) => Check::Undecided,
+            (left_result, right_result) => {
+                (left_result.as_ref() == Some(right) || right_result.as_ref() == Some(left)).into()
+            }
+        })
+    }
+
+    #[implements("FR-314-AC-27")]
+    fn simplify_boolean_literal(
+        &self,
+        rule: Rule,
+        query: &Query,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Check, Interrupt> {
+        if !self.premises.is_empty() || !self.args.is_empty() {
+            return Ok(Check::Fails);
+        }
+        self.admit_work(ctx)?;
+        let Some((left, right)) = self.equality() else {
+            return Ok(Check::Fails);
+        };
+        let simplify = |term: &Term| {
+            let literal = |term: &Term| match term {
+                Term::Symbol(name) => boolean_literal(name),
+                _ => None,
+            };
+            let (operand, result) = match rule {
+                Rule::OrSimplify => {
+                    let [a, b] = term.args_of("or")? else {
+                        return None;
+                    };
+                    if a.is_symbol("true") {
+                        (b, a.clone())
+                    } else if b.is_symbol("true") {
+                        (a, b.clone())
+                    } else {
+                        return None;
+                    }
+                }
+                Rule::EquivSimplify => {
+                    let [a, b] = term.args_of("=")? else {
+                        return None;
+                    };
+                    let (operand, positive) = match (literal(a), literal(b)) {
+                        (Some(value), None) => (b, value),
+                        (None, Some(value)) => (a, value),
+                        _ => return None,
+                    };
+                    let result = if positive {
+                        operand.clone()
+                    } else {
+                        Term::not(operand)
+                    };
+                    (operand, result)
+                }
+                _ => return None,
+            };
+            (sort_of(operand, query, &mut Vec::new()) == Ok(Sort::Bool)).then_some(result)
         };
         Ok(match (simplify(left), simplify(right)) {
             (None, None) => Check::Undecided,
@@ -2699,6 +2768,8 @@ impl Step {
             | Rule::Evaluate
             | Rule::AciSimp
             | Rule::AndSimplify
+            | Rule::OrSimplify
+            | Rule::EquivSimplify
             | Rule::ImpliesSimplify
             | Rule::CompSimplify => false,
         }

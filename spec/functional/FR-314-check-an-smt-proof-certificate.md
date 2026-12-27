@@ -469,6 +469,13 @@ The checker locally checks only these additional rule instances:
   Bool-sorted sole argument equals its double negation;
   `eq-refl` verifies that the conclusion equates an operand's reflexive
   equality with `true`.
+- In an empty anchor context, `or_simplify` without arguments verifies
+  that a binary `or` with a `true` operand equals `true`. `equiv_simplify` without
+  arguments verifies that `(= p true)` equals `p` or `(= p false)` equals
+  `(not p)` for a Bool operand `p` other than a Boolean literal. Each
+  command SHALL be a nonclosing unit equality without premises or
+  discharged assumptions. Compare expanded terms modulo equality
+  orientation, preserving other operand positions.
 - In an empty anchor context, `bool-eq-false` verifies that
   `(= p false)` equals `(not p)` for the sole argument `p`, whose
   sort the checker establishes as Bool. In the same context, `eq-symm`
@@ -561,6 +568,7 @@ command must discharge.
 | FR-314-AC-24 | The checker accepts an `la_generic` command only when every coefficient in its `:args` is nonzero; a zero coefficient makes the command invalid. A proof of the four commands `(step t1 (cl (>= (abs 1) 2)) :rule la_generic :args (0))`, `(step t2 (cl (<= (abs 1) 1)) :rule la_generic :args (0))`, `(step t3 (cl (not (>= (abs 1) 2)) (not (<= (abs 1) 1))) :rule la_generic :args (1 1))` and `(step t4 (cl) :rule resolution :premises (t1 t3 t2))`, with no `assume`, is rejected `ProofStepInvalid` at command 0, and the item settles `inconclusive`, `CertificateRejected`. An `la_generic` command with positive coefficients that satisfies the rule is still accepted. | Test (TC-893) |
 | FR-314-AC-25 | For a `subproof` whose last inner clause is empty, the checker accepts the closing clause with or without one trailing literal `false` beside the required discharged complements. A different trailing term, a missing complement or an incomplete discharge is rejected `ProofStepInvalid` at the closing command. | Test (TC-893) |
 | FR-314-AC-26 | Each premise-based equivalence rule accepts its exact ordered pair with either orientation of the premise operands. Wrong polarity, premise shape or visibility, nonempty arguments, numeric terms as Boolean literals, and incorrect literal identity, position or multiplicity are rejected `ProofStepInvalid`. A well-sorted instance in a nonempty anchor context is `Unverifiable`. | Test (TC-893) |
+| FR-314-AC-27 | The captured `or_simplify` and `equiv_simplify` instances check as the stated exact Boolean equalities, with expanded aliases and either equality orientation. Well-formed commands in an admitted context with a wrong supported conclusion, a nonunit or nonequality conclusion, wrong premise or argument counts, or an ill-sorted Boolean formula are rejected `ProofStepInvalid`. Malformed command syntax or attribute framing is rejected `Malformed`. Well-sorted singleton equalities outside the supported rewrite shapes, nonempty substitution contexts and unsupported rewrite names are `Unverifiable`. Each rule charges expanded conclusion and argument edges before judgment. At one edge below the required total, both the valid and wrong supported conclusions stop on `certificate_check.max_certificate_edges`. At the required total, the valid refutation verifies and the wrong supported conclusion is rejected `ProofStepInvalid`. | Test (TC-893) |
 
 ## Dependencies
 
