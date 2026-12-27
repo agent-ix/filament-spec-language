@@ -6046,7 +6046,7 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
     )
 }
 
-/// Retain the original checked source selection and emission for the command's
+/// Retain the original checked source selection and strict read for the command's
 /// contextual outcome read. Both Analyze and Prove use the same admission.
 #[doc(hidden)]
 #[implements("FR-621-AC-48")]
@@ -6072,11 +6072,11 @@ pub fn with_admitted_source_and_checkpoint<'a, R>(
         operation,
         checkpoint,
         ledger,
-        |selected, requests, claim_names, routes, required, emission, reference_budget, execute| {
+        |selected, requests, claim_names, routes, required, source_read, reference_budget, execute| {
             visit(AdmittedAnalyze::new(
                 AnalyzeSelection {
                     registry,
-                    emission,
+                    source_read,
                     selected,
                     requests,
                     claim_names,
@@ -6118,7 +6118,7 @@ fn with_settlement<'a, R>(
         Vec<String>,
         BTreeMap<RequestIndex, super::ItemRoute>,
         BTreeMap<RequestIndex, bool>,
-        Option<&fsl_package::Emission>,
+        Option<&fsl_package::AdmittedPackageRead<'_>>,
         fsl_eval::simulation::model::ReferenceBudget,
         admitted::ExecuteAnalyze<'_, AnalyzeDocumentError>,
     ) -> R,
@@ -6347,7 +6347,7 @@ fn with_settlement<'a, R>(
             source_read: Some(source_read),
             checkpoint,
         },
-        |emission, source_input, analyze| {
+        |source_read, source_input, analyze| {
             let mut execute_exec = &mut *exec;
             let execution_cancel = cancel.clone();
             let execute: admitted::ExecuteAnalyze<'_, AnalyzeDocumentError> = Box::new(move |mut walk| {
@@ -6779,7 +6779,7 @@ fn with_settlement<'a, R>(
                 facts.claim_names,
                 admitted_routes,
                 facts.required,
-                emission,
+                source_read,
                 reference_budget,
                 execute,
             )

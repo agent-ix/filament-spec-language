@@ -478,6 +478,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     ),
     ("fsl_replay_certificate_check::certificate::smt::check_smt_proof", &["R-42"]),
     (
+        "fsl_replay_certificate_check::certificate::smt::check_authored_induction_smt_proof",
+        &["R-65"],
+    ),
+    (
         "fsl_replay_certificate_check::certificate::smt::check_refinement_smt_proof",
         &["R-43"],
     ),

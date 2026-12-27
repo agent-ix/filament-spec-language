@@ -558,13 +558,11 @@ impl<'r> PackageBytes<'r> {
     }
 }
 
-/// A package the package route holds only as its admitted bytes (FR-850,
-/// FR-940), with its dependency closure: all a provider request is built from
-/// when no checked package exists.
+/// The package route's strict read and the transport bytes it admitted.
 #[derive(Debug)]
-pub(crate) struct AdmittedProviderPackage {
-    /// The package name its bytes declare.
-    pub(crate) name: String,
+pub(crate) struct AdmittedProviderPackage<'p> {
+    /// The package authenticated by the original strict reader.
+    pub(crate) checked: &'p filament_contract_model::CheckedPackageV2,
     /// The admitted v2 bytes.
     pub(crate) bytes: Vec<u8>,
     /// The dependency closure by identity, each after its own dependencies.
@@ -577,8 +575,8 @@ enum WorkPackage<'a> {
     /// The checked package of the source route: its bytes are emitted and
     /// admitted back when the request is built.
     Checked(&'a CheckedPackage),
-    /// The admitted bytes of the package route.
-    Admitted(std::sync::Arc<AdmittedProviderPackage>),
+    /// The admitted package of the package route.
+    Admitted(std::sync::Arc<AdmittedProviderPackage<'a>>),
 }
 
 impl WorkPackage<'_> {
@@ -607,6 +605,7 @@ pub struct ProviderRequest<'r> {
     induction: induction::Bindings,
     batch: std::sync::Arc<()>,
     package: PackageBytes<'r>,
+    checked: &'r filament_contract_model::CheckedPackageV2,
     graph: &'r WireGraph,
     items: Vec<RequirementItem>,
     targets: Vec<ProviderTarget<'r>>,
@@ -3420,7 +3419,7 @@ pub(crate) fn provider_item_over<'a>(
 pub(crate) fn package_provider_item<'a>(
     index: RequestIndex,
     backend: &BackendId,
-    admitted: std::sync::Arc<AdmittedProviderPackage>,
+    admitted: std::sync::Arc<AdmittedProviderPackage<'a>>,
     input: PackageProviderInput<'a>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_provider(
@@ -3450,7 +3449,7 @@ pub(crate) fn package_provider_item<'a>(
 pub(crate) fn package_composition_provider_item<'a>(
     index: RequestIndex,
     backend: &BackendId,
-    admitted: std::sync::Arc<AdmittedProviderPackage>,
+    admitted: std::sync::Arc<AdmittedProviderPackage<'a>>,
     input: PackageCompositionProviderInput<'a>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_provider(
@@ -3950,13 +3949,14 @@ pub(crate) fn settle_items(
             continue;
         };
         let owned;
-        let (bytes, dependencies, source_read) = match package {
+        let (bytes, dependencies, checked, source_read) = match package {
             WorkPackage::Admitted(admitted) => (
                 PackageBytes {
                     bytes: &admitted.bytes,
-                    name: &admitted.name,
+                    name: admitted.checked.name(),
                 },
                 Some(admitted.dependencies.clone()),
+                admitted.checked,
                 None,
             ),
             WorkPackage::Checked(package) => {
@@ -4008,6 +4008,7 @@ pub(crate) fn settle_items(
                 (
                     bytes,
                     crate::analyze::dependency_packages(package, first.emit),
+                    read,
                     Some(fsl_package::BarePackage::new(read)),
                 )
             }
@@ -4144,6 +4145,7 @@ pub(crate) fn settle_items(
             batch: std::sync::Arc::new(()),
             dependencies,
             package: bytes,
+            checked,
             graph: &graph,
             items: routed,
             targets,

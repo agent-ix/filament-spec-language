@@ -979,7 +979,6 @@ impl<'a> AnalyzeReadContext<'a> {
     ) -> Result<(), AnalyzeReadError> {
         let bounds = self.bounds();
         let mut ctx = read_ctx(&bounds);
-        let mut output = self.induction_output();
         for (item, record) in settled.items.iter().zip(&settled.records) {
             if item["request"]["kind"] != "value-validity"
                 || !matches!(
@@ -1033,19 +1032,10 @@ impl<'a> AnalyzeReadContext<'a> {
                 index,
                 certificate,
                 &graph,
-                &mut output,
                 &mut ctx,
             )?;
         }
         Ok(())
-    }
-
-    fn induction_output(&self) -> fsl_foundation::budget::OutputAdmission {
-        fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                projected_nodes: self.inputs.limits.subject.emit.projected_nodes,
-            },
-        )
     }
 
     /// The read's route bounds: the run's value limits and its cancel handle.
@@ -1596,7 +1586,6 @@ impl<'a> AnalyzeReadContext<'a> {
         let mut counterexamples = Vec::new();
         let mut remaining = limits.replay_cases;
         let mut gaps = Vec::new();
-        let mut induction_output = self.induction_output();
         for (position, (item, expected)) in document
             .items()
             .iter()
@@ -1702,7 +1691,6 @@ impl<'a> AnalyzeReadContext<'a> {
                     record.request_index(),
                     certificate,
                     &graph,
-                    &mut induction_output,
                     &mut ctx,
                 )?;
             } else if certified {
