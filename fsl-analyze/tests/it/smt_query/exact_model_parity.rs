@@ -24,7 +24,7 @@ use super::{subject, ModelCheckItem, ModelDocuments, SmtEncodingLimits, CONTRACT
 
 const RATIONAL_THRESHOLD: &str = "always[0,2] holds(c.value = 0 or c.rate <= rational(1,2))";
 
-const CASES: [(&str, &str); 7] = [
+const CASES: [(&str, &str); 9] = [
     ("holds", concat!(
         "always[0,2] holds((let d: Decimal[-30, 30; 0, 2; exact] = decimal(5, 1) in ",
         "d + d = decimal(1, 0) and d - d = decimal(0, 0) and d * d = decimal(25, 2) ",
@@ -42,8 +42,27 @@ const CASES: [(&str, &str); 7] = [
     )),
     ("rational-false", RATIONAL_THRESHOLD),
     ("rational-repeated-denominator", RATIONAL_THRESHOLD),
+    ("rational-quotient", concat!(
+        "always[0,2] holds(let q: Rational[-12,12;1,12] = c.rate / rational(3,4) in ",
+        "(c.rate = rational(1,2) implies q = rational(2,3)) and ",
+        "(c.rate = rational(3,2) implies q = rational(2,1)))",
+    )),
     ("decimal-field", "always[0,2] holds(c.value = 0 or c.rate + c.rate <= decimal(200,2))"),
+    ("decimal-coefficient-refused", "always[0,2] holds(c.value = 0 or c.rate * decimal(702,2) >= decimal(0,2))"),
 ];
+
+fn exact_refusal(case: &str, outcome: &ClauseOutcome) -> bool {
+    matches!(
+        (case, outcome),
+        (
+            "refused",
+            ClauseOutcome::KernelRefused(Refusal::InexactDecimal { .. })
+        ) | (
+            "decimal-coefficient-refused",
+            ClauseOutcome::KernelRefused(Refusal::DecimalOutOfDomain { .. })
+        )
+    )
+}
 
 #[trace("FR-315-AC-68", "FSpec-FR-322-AC-385", "FSpec-FR-837-AC-2")]
 #[test]
@@ -57,8 +76,8 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
     for (case, formula) in CASES {
         let repeated_denominator = case == "rational-repeated-denominator";
         let rational_state = case.starts_with("rational-");
-        let decimal_state = case == "decimal-field";
-        let holds = matches!(case, "holds" | "rational-holds");
+        let decimal_state = case.starts_with("decimal-");
+        let holds = matches!(case, "holds" | "rational-holds" | "rational-quotient");
         let (documents, starts) = if rational_state {
             rational_state_inputs(if repeated_denominator { 2 } else { 4 })
         } else if decimal_state {
@@ -158,6 +177,9 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             let script = std::str::from_utf8(query.bytes()).expect("canonical SMT-LIB");
             assert!(script.contains("(declare-const s0.c.rate Real)"));
             assert!(script.contains("(= s1.c.rate s0.c.rate)"));
+            if case == "rational-quotient" {
+                assert!(script.contains("(/ s1.c.rate "));
+            }
         } else if decimal_state {
             assert_eq!(
                 query.first_exact_field(ExactModelFamily::Decimal),
@@ -169,7 +191,11 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
                 )) if field == "rate")
             );
             let script = std::str::from_utf8(query.bytes()).expect("canonical SMT-LIB");
-            assert!(script.contains("(+ s1.c.rate s1.c.rate)"));
+            if case == "decimal-field" {
+                assert!(script.contains("(+ s1.c.rate s1.c.rate)"));
+            } else {
+                assert!(script.contains("(* s1.c.rate "));
+            }
             assert!(script.contains("(= s1.c.rate s0.c.rate)"));
         } else {
             assert!(
@@ -183,7 +209,7 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             );
         }
         let native_kind = check_native(case, &native);
-        if decimal_state {
+        if case == "decimal-field" {
             let Ok(ModelCheckOutcome::Violated { counterexample, .. }) = &native else {
                 panic!("the original Decimal field must violate the formula");
             };
@@ -235,12 +261,12 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
         }
         let candidate =
             ExactTemporalModelInvocation::decode_qualification_model(&query, &output, &mut ctx);
-        if case == "refused" {
+        if matches!(case, "refused" | "decimal-coefficient-refused") {
             let Err(ExactTemporalModelFailure::Recovery(error)) = candidate else {
                 panic!("expected the original semantic refusal: {candidate:?}");
             };
             assert!(
-                matches!(*error, ExactModelFailure::Atom { position: 1, cause: AtomStop::Refused(outcome) } if matches!(*outcome, ClauseOutcome::KernelRefused(Refusal::InexactDecimal { .. })))
+                matches!(*error, ExactModelFailure::Atom { position: 1, cause: AtomStop::Refused(outcome) } if exact_refusal(case, &outcome))
             );
             continue;
         }
@@ -319,17 +345,14 @@ fn check_native<'a>(
     native: &'a Result<ModelCheckOutcome, ModelCheckRefusal>,
 ) -> Option<&'a CounterexampleKind> {
     match (native, case) {
-        (Ok(ModelCheckOutcome::Holds { .. }), "holds" | "rational-holds") => None,
+        (Ok(ModelCheckOutcome::Holds { .. }), "holds" | "rational-holds" | "rational-quotient") => {
+            None
+        }
         (
             Ok(ModelCheckOutcome::Violated { counterexample, .. }),
             "false" | "rational-false" | "rational-repeated-denominator" | "decimal-field",
         ) if counterexample.kind == CounterexampleKind::Formula => Some(&counterexample.kind),
-        (
-            Err(ModelCheckRefusal::AtomRefused(ClauseOutcome::KernelRefused(
-                Refusal::InexactDecimal { .. },
-            ))),
-            "refused",
-        ) => None,
+        (Err(ModelCheckRefusal::AtomRefused(outcome)), _) if exact_refusal(case, outcome) => None,
         _ => panic!("{case}: unexpected independent native result {native:?}"),
     }
 }
