@@ -12,6 +12,9 @@ use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::context::EvalContext;
+use fsl_eval::execution::walk::{
+    sample_model_runs_with_walk_backend, SampledWalkBackend, SampledWalkError, WalkChunk,
+};
 use fsl_eval::simulation::model::{
     enumerate_model, sample_model_runs, ClauseOutcome, ModelFinding, ModelSystem, SampledRuns,
 };
@@ -166,6 +169,31 @@ impl From<fsl_replay::ReferenceCodecError> for SimulationFault {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("sampled-walk backend failed")]
+pub(crate) struct WalkProviderError(#[source] Box<dyn std::error::Error>);
+
+pub(crate) type WalkProvider<'a> = dyn SampledWalkBackend<Error = WalkProviderError> + 'a;
+
+pub(super) struct ErasedWalkBackend<'a, B: ?Sized>(pub(super) &'a mut B);
+
+impl<B: SampledWalkBackend + ?Sized> SampledWalkBackend for ErasedWalkBackend<'_, B>
+where
+    B::Error: 'static,
+{
+    type Error = WalkProviderError;
+
+    fn execute(
+        &mut self,
+        chunk: WalkChunk<'_>,
+        cancel: &Cancel,
+    ) -> Result<Option<Vec<u32>>, WalkProviderError> {
+        self.0
+            .execute(chunk, cancel)
+            .map_err(|error| WalkProviderError(Box::new(error)))
+    }
+}
+
 /// The `{category, cause}` of a run that ended at `end`.
 fn ending(
     end: &EnumerationEnd,
@@ -293,6 +321,7 @@ pub(crate) fn simulate(
     item: &SimulationItem,
     cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    walk: &mut Option<&mut WalkProvider<'_>>,
 ) -> Result<(Value, Category), SimulationFault> {
     let own = item
         .subject
@@ -329,6 +358,7 @@ pub(crate) fn simulate(
             &mut exec,
             Some(scope),
             output_owner,
+            walk,
         )
     }) {
         Ok(Some(result)) => result,
@@ -341,6 +371,7 @@ pub(crate) fn simulate(
             &mut exec,
             None,
             output_owner,
+            walk,
         ),
         Err(cause) => Err(SimulationFault::ReferenceOutput(Box::new(cause))),
     }
@@ -356,6 +387,7 @@ fn write_simulation(
     exec: &mut EvalContext<'_>,
     mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    walk: &mut Option<&mut WalkProvider<'_>>,
 ) -> Result<(Value, Category), SimulationFault> {
     let mut document = Map::new();
     document.insert("request_index".to_owned(), json!(index.get()));
@@ -381,6 +413,7 @@ fn write_simulation(
             &mut document,
             scope.as_deref_mut(),
             output_owner,
+            walk,
         )?,
     };
     document.insert("category".to_owned(), json!(category.as_str()));
@@ -788,6 +821,7 @@ fn sample(
     document: &mut Map<String, Value>,
     mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    walk: &mut Option<&mut WalkProvider<'_>>,
 ) -> Result<Category, SimulationFault> {
     let seed = settings.seed.unwrap_or_default();
     document.insert("seed".to_owned(), json!(seed.to_string()));
@@ -798,14 +832,22 @@ fn sample(
         samples: settings.samples(),
         max_steps: settings.max_steps(),
     };
-    let draw = match sample_model_runs(
-        system,
-        BOUND_POSITIONS,
-        &sampler,
-        runs,
-        || cancel.poll(),
-        &mut *exec,
-    ) {
+    let poll = || cancel.poll();
+    let native_draw = match walk {
+        Some(backend) => match sample_model_runs_with_walk_backend(
+            system, BOUND_POSITIONS, &sampler, runs, poll, exec, &mut **backend,
+        ) {
+            Ok(result) => Ok(result.draw),
+            Err(SampledWalkError::Native(refused)) => Err(refused),
+            Err(
+                SampledWalkError::Backend(_)
+                | SampledWalkError::MalformedPaths
+                | SampledWalkError::Disagreement { .. },
+            ) => return Err(SimulationFault::Fault),
+        },
+        None => sample_model_runs(system, BOUND_POSITIONS, &sampler, runs, poll, exec),
+    };
+    let draw = match native_draw {
         Ok(draw) => draw,
         Err(refused) => {
             if let Some(requested) = refused.allocation_requested() {

@@ -26,9 +26,11 @@ coverage and the unexplored frontier.
 Simulation explores behaviours as model checking does but proves nothing. It
 needs the same subject, documents and budgets. It is therefore an item of
 the analyze request with its own kind `simulation` outside FSpec FR-290's
-claim vocabulary. The in-process simulator owns settlement. A supplied
-walk backend can propose sample paths under FR-1072. Native settlement
-checks those paths and supplies the same item output and accounting.
+claim vocabulary. The in-process simulator owns settlement. An admitted
+analyze operation may execute with an explicitly supplied FR-1072 walk
+backend for sampled paths. Native settlement checks those paths and
+supplies the same item output and accounting. Ordinary execution uses
+the native simulator.
 
 ### Decision: a violated invariant is a reported finding, not a settlement
 

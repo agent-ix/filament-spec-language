@@ -33,9 +33,11 @@ Preparation admits 1 to 8,192 traces and 1 to 128 steps per trace. It uses
 canonical cyclic initial-state selection and
 the pinned sampler's choices at each trace and step. Native settlement
 checks the candidate paths and owns ordered limits, cancellation, full
-traces, coverage and findings. Ineligible requests and unavailable devices
-use the native simulator. A malformed or disagreeing path fails without a
-published result. Automatic GPU selection requires NFR-148 evidence for the
+traces, coverage and findings. Each dispatch follows the native poll at
+the start of a bounded batch. A native refusal or stopped prefix takes
+precedence over a candidate failure. Ineligible requests and unavailable
+devices use the native simulator. A malformed or disagreeing path fails
+a completed run without publishing a result. Automatic GPU selection requires NFR-148 evidence for the
 requested output. FR-166 witness sampling retains its own initial-state
 indexing, observation, closure and early-stop rules.
 

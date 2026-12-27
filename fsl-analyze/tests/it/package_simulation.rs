@@ -412,3 +412,121 @@ fn caller_simulation_max_steps_bounds_the_item_on_both_routes() {
         assert_eq!(refusal.operand, operand);
     }
 }
+
+#[test]
+#[trace("FR-634-AC-1", "FR-1072-AC-3")]
+fn supplied_sample_paths_use_the_ordinary_analyze_writer() {
+    use std::convert::Infallible;
+    use std::num::NonZeroU64;
+
+    use crate::analyze_cli_support::{with_admitted_analyze_for_test, Fr290};
+    use crate::counter::{document, package, universe, CounterStarts as _, CONTRACT};
+    use crate::shared_world::ModelDocuments;
+    use filament_exact::Cancel;
+    use fsl_analyze::analyze::document::{
+        resolve_items, AnalyzeRun, ItemSelection, SubjectSelection,
+    };
+    use fsl_analyze::analyze::{
+        AnalyzeLimits, DeadlineSupply, Engines, SimulationMode, SimulationSelection,
+        SourceProvision, SubjectBinding,
+    };
+    use fsl_eval::execution::walk::{SampledWalkBackend, WalkChunk};
+
+    #[derive(Default)]
+    struct ObservedBackend(usize);
+    impl SampledWalkBackend for ObservedBackend {
+        type Error = Infallible;
+
+        fn execute(
+            &mut self,
+            chunk: WalkChunk<'_>,
+            _: &Cancel,
+        ) -> Result<Option<Vec<u32>>, Infallible> {
+            self.0 += 1;
+            Ok(Some(
+                chunk
+                    .input()
+                    .iter()
+                    .map(|&word| chunk.cpu_word(word))
+                    .collect(),
+            ))
+        }
+    }
+
+    let source = document(false);
+    let package = package(
+        &source,
+        &format!("{CONTRACT}invariant Low using v on M::Counter at current {{ self.value <= 1 }}"),
+    );
+    let mut documents = ModelDocuments::new(source);
+    let initial = vec![documents.start("s0", &[("c", 0)])];
+    let registry = fsl_route::Registry::new();
+    let engines = Engines::fsl().unwrap();
+    let cancel = Cancel::new();
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let selections = [ItemSelection {
+        kind: Some("simulation".to_owned()),
+        simulation: Some(SimulationSelection {
+            mode: SimulationMode::Sample,
+            seed: Some(9),
+            samples: NonZeroU64::new(3),
+            max_steps: NonZeroU64::new(17),
+            max_states: None,
+            max_state_key_bytes: None,
+        }),
+        ..ItemSelection::default()
+    }];
+    let run = || {
+        let binding = SubjectBinding {
+            universe_selectors: Vec::new(),
+            packages: &documents.packages,
+            snapshots: &documents.snapshots,
+            initial: initial.clone(),
+            universes: universe(&["c"]),
+        };
+        let items = resolve_items(
+            &package,
+            &SubjectSelection::default(),
+            Some(&selections),
+            &registry,
+            &[package.checker_record().source().clone()],
+            &binding,
+            &limits,
+            &mut crate::route::TestRoot::new().exec(),
+        );
+        AnalyzeRun {
+            package: &package,
+            binding,
+            provision: SourceProvision::default(),
+            items,
+            engines: &engines,
+            limits,
+            certification: Default::default(),
+            invocation: None,
+            source_observation: None,
+            selections: &selections,
+        }
+    };
+    let execute = |mut backend: Option<&mut ObservedBackend>| {
+        with_admitted_analyze_for_test(run(), &registry, &mut Fr290, &cancel, |admitted| {
+            match backend.as_deref_mut() {
+                Some(backend) => admitted.execute_with_sampled_walk(backend),
+                None => admitted.execute(),
+            }
+            .map(|(_, settled)| settled)
+        })
+        .unwrap()
+        .unwrap()
+    };
+
+    let native = execute(None);
+    let mut backend = ObservedBackend::default();
+    let supplied = execute(Some(&mut backend));
+    assert!(
+        backend.0 > 0,
+        "ordinary simulation reaches the supplied backend"
+    );
+    assert_eq!(native.exit_code, 0);
+    assert_eq!(native.document, supplied.document);
+    assert!(!native.items[0]["findings"].as_array().unwrap().is_empty());
+}

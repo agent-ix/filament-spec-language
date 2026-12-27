@@ -63,6 +63,13 @@ impl CudaWalk {
     }
 
     fn dispatch(&mut self, chunk: WalkChunk<'_>, cancel: &Cancel) -> Result<Vec<u32>, GpuError> {
+        let items = u32::try_from(chunk.input().len()).map_err(|_| InvalidLaunch::SizeOverflow)?;
+        let launch = U32Launch {
+            items,
+            output_words: chunk.input().len(),
+            parameter: chunk.steps(),
+        };
+        launch.check_device_bytes(chunk.input().len(), self.max_device_bytes)?;
         let rows = chunk.packed_rows();
         if self
             .prepared
@@ -72,12 +79,6 @@ impl CudaWalk {
             self.prepared = None;
             self.prepared = Some((rows, prepare(&GpuDevice::probe()?, rows, cancel)?));
         }
-        let items = u32::try_from(chunk.input().len()).map_err(|_| InvalidLaunch::SizeOverflow)?;
-        let launch = U32Launch {
-            items,
-            output_words: chunk.input().len(),
-            parameter: chunk.steps(),
-        };
         let (_, kernel) = self
             .prepared
             .as_mut()

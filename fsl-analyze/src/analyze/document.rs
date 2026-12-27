@@ -5986,7 +5986,7 @@ fn settle_run_for_operation<'a>(
         operation,
         checkpoint,
         &ledger,
-        |_, _, _, _, _, _, _, execute| execute(),
+        |_, _, _, _, _, _, _, execute| execute(None),
     )
     .and_then(std::convert::identity);
     match settled {
@@ -6120,7 +6120,7 @@ fn with_settlement<'a, R>(
         BTreeMap<RequestIndex, bool>,
         Option<&fsl_package::Emission>,
         fsl_eval::simulation::model::ReferenceBudget,
-        Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + '_>,
+        admitted::ExecuteAnalyze<'_, AnalyzeDocumentError>,
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
     let cancel = owner.bounds().cancel().clone();
@@ -6350,7 +6350,7 @@ fn with_settlement<'a, R>(
         |emission, source_input, analyze| {
             let mut execute_exec = &mut *exec;
             let execution_cancel = cancel.clone();
-            let execute = Box::new(move || {
+            let execute: admitted::ExecuteAnalyze<'_, AnalyzeDocumentError> = Box::new(move |mut walk| {
                 let mut outcome = analyze()
                     .map_err(|failure| analysis_failure(&*execute_exec, failure))?
                     .into_value();
@@ -6693,6 +6693,7 @@ fn with_settlement<'a, R>(
                         item,
                         &execution_cancel,
                         &mut output_admission,
+                        &mut walk,
                     ) {
                         Ok(written) => simulated.push(written),
                         Err(super::simulation_item::SimulationFault::NativeConstruction(

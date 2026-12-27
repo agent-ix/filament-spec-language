@@ -7689,8 +7689,18 @@ pub fn sample_model_runs(
     poll: impl FnMut() -> bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<SampledDraw, NotSimulated> {
-    sample_model_runs_observed(system, position_limit, sampler, runs, poll, |_, _| {}, ctx)
+    sample_model_runs_observed(system, position_limit, sampler, runs, poll, (), ctx)
 }
+
+type ModelSampleObservation<'a> =
+    SampleObservation<'a, ModelSimState, ModelTransition, ModelFinding>;
+
+trait SampledRunObserver {
+    fn start_trace(&mut self, _trace: u64, _ctx: &EvalContext<'_>) {}
+    fn visit(&mut self, _trace: u64, _observation: &ModelSampleObservation<'_>) {}
+}
+
+impl SampledRunObserver for () {}
 
 fn sample_model_runs_observed(
     system: &ModelSystem<'_>,
@@ -7698,7 +7708,7 @@ fn sample_model_runs_observed(
     sampler: &DefinitionRef,
     runs: SampledRuns,
     mut poll: impl FnMut() -> bool,
-    mut visit: impl FnMut(u64, &SampleObservation<'_, ModelSimState, ModelTransition, ModelFinding>),
+    mut observer: impl SampledRunObserver,
     ctx: &mut EvalContext<'_>,
 ) -> Result<SampledDraw, NotSimulated> {
     check_model_bounds(system, position_limit, ctx)?;
@@ -7715,6 +7725,7 @@ fn sample_model_runs_observed(
         if poll() {
             break;
         }
+        observer.start_trace(trace, ctx);
         let mut stop_limit = None;
         let drawn = crate::simulation::sample::sample_request_using_observed(
             system,
@@ -7737,7 +7748,7 @@ fn sample_model_runs_observed(
             },
             |state, _, ctx| expand(system, state, identity_limits(), ctx),
             |observation, _| {
-                visit(trace, observation);
+                observer.visit(trace, observation);
                 if let crate::simulation::sample::SampleExpansion::Stopped(stop) =
                     &observation.expansion
                 {
@@ -7760,6 +7771,16 @@ fn sample_model_runs_observed(
         stopped,
         stop_limits,
     })
+}
+
+impl<T: SampledRunObserver> SampledRunObserver for &mut T {
+    fn start_trace(&mut self, trace: u64, ctx: &EvalContext<'_>) {
+        (**self).start_trace(trace, ctx);
+    }
+
+    fn visit(&mut self, trace: u64, observation: &ModelSampleObservation<'_>) {
+        (**self).visit(trace, observation);
+    }
 }
 
 /// The expansions of one run's sampled walks, kept so that a state the walks
