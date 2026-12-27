@@ -99,6 +99,11 @@ pub(crate) fn emit<'g>(
             equality_shim: shim.equality(),
             not_shim: shim.not(),
             connective_shim: shim.connective(),
+            materialize_shim: shim.materialize(),
+            unbox_shim: shim.unbox(),
+            size_shim: shim.size(),
+            population_objects_shim: shim.population_objects(),
+            named_all_instances_shim: shim.named_all_instances(),
             frame_start_shim: shim.frame_start(),
             frame_argument_shim: shim.frame_argument(),
             frame_enter_shim: shim.frame_enter(),
@@ -224,6 +229,11 @@ struct Emit<'b, 'm, 'g> {
     equality_shim: FuncId,
     not_shim: FuncId,
     connective_shim: FuncId,
+    materialize_shim: FuncId,
+    unbox_shim: FuncId,
+    size_shim: FuncId,
+    population_objects_shim: FuncId,
+    named_all_instances_shim: FuncId,
     frame_start_shim: FuncId,
     frame_argument_shim: FuncId,
     frame_enter_shim: FuncId,
@@ -912,6 +922,74 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             return self.typed_call(
                 self.connective_shim,
                 *connective,
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if matches!(
+            self.ops.get(id).map(|op| &op.kind),
+            Some(ShimOp::Kernel(fsl_plan::KernelOp::MaterializeInteger))
+        ) {
+            return self.typed_call(self.materialize_shim, (), operands, location, sites, a, b);
+        }
+        if matches!(
+            self.ops.get(id).map(|op| &op.kind),
+            Some(ShimOp::Kernel(fsl_plan::KernelOp::UnboxInteger))
+        ) {
+            return self.typed_call(self.unbox_shim, (), operands, location, sites, a, b);
+        }
+        if matches!(
+            self.ops.get(id).map(|op| &op.kind),
+            Some(ShimOp::Kernel(fsl_plan::KernelOp::Size))
+        ) {
+            return self.typed_call(self.size_shim, (), operands, location, sites, a, b);
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::PopulationObjects {
+                    population,
+                    value_type,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.population_objects_shim,
+                crate::shim::PopulationObjectsData {
+                    population: *population,
+                    value_type: *value_type,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::NamedAllInstances {
+                    population,
+                    members,
+                    kind,
+                    target,
+                    bound,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.named_all_instances_shim,
+                crate::shim::NamedAllInstancesData {
+                    population: *population,
+                    members: *members,
+                    kind: *kind,
+                    target: *target,
+                    bound: *bound,
+                },
                 operands,
                 location,
                 sites,

@@ -32,7 +32,8 @@ use crate::invariant::JitInvariant;
 use crate::operand_pool::{OperandMeta, OperandRecord};
 use crate::shim::{
     divide, DecimalOperationData, DivideOperationData, EqualityOperationData, FrameArgumentData,
-    Op, OrderOperationData, RationalOperationData, ShimOp,
+    NamedAllInstancesData, Op, OrderOperationData, PopulationObjectsData, RationalOperationData,
+    ShimOp,
 };
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
@@ -1035,6 +1036,118 @@ impl KernelState<'_, '_> {
             decided,
             self.exec.bounds(),
         ))?))
+    }
+
+    pub(crate) fn run_materialize(&mut self, operands: [Repr; 2], a: i64) -> Result<i64, Halt> {
+        let operand = integer_operand(operands, &self.values, a, 0)?;
+        store(&mut self.values, self.exec, operand.get())
+    }
+
+    pub(crate) fn run_unbox(&mut self, handle: i64) -> Result<i64, Halt> {
+        match &*held(&self.values, handle)? {
+            Value::Integer(integer) => analysis()
+                .to_i64(integer)
+                .ok_or(Halt::Fault("jit-bounded-integer-fits-register")),
+            _ => Err(Halt::Fault("jit-unboxed-value-is-integer")),
+        }
+    }
+
+    pub(crate) fn run_size(&mut self, handle: i64) -> Result<i64, Halt> {
+        let operand = held(&self.values, handle)?;
+        let size = match &*operand {
+            Value::Text(text) => Value::Integer(Integer::from(text.text_type().profile().length(
+                text.retained(),
+                self.exec.bounds(),
+                self.exec.builder(),
+            )?)),
+            Value::Collection(collection) => {
+                fsl_eval::value::collections::size(collection, self.exec)?
+            }
+            _ => return Err(Halt::Fault("jit-size-operand-is-covered")),
+        };
+        store(&mut self.values, self.exec, &size)
+    }
+
+    pub(crate) fn run_population_objects(
+        &mut self,
+        data: &PopulationObjectsData<'_>,
+    ) -> Result<i64, Halt> {
+        let environment = self
+            .environment
+            .ok_or(Halt::Fault("jit-population-environment-is-present"))?;
+        let members = environment
+            .population_members(&PopulationKey::from_declaration(&data.population))
+            .ok_or(Halt::Fault("jit-population-members-are-observed"))?;
+        let elements = members.iter().cloned().map(Value::Reference).collect();
+        let ValueType::Collection(result_type) = data.value_type else {
+            return Err(Halt::Fault("jit-population-objects-result-is-collection"));
+        };
+        let formed = completed(form(
+            result_type,
+            elements,
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        store(&mut self.values, self.exec, &formed)
+    }
+
+    pub(crate) fn run_named_all_instances(
+        &mut self,
+        data: &NamedAllInstancesData<'_>,
+    ) -> Result<i64, Halt> {
+        let environment = self
+            .environment
+            .ok_or(Halt::Fault("jit-population-environment-is-present"))?;
+        let mut covered = false;
+        for member in data.members {
+            if self
+                .types
+                .conforms(data.target, member, self.exec.bounds(), self.exec.builder())?
+            {
+                covered = true;
+                break;
+            }
+        }
+        if !covered {
+            return Err(Halt::Fault(
+                "jit-all-instances-target-has-declared-coverage",
+            ));
+        }
+        let key = PopulationKey::from_declaration(&data.population);
+        if !environment.population_complete(&key) {
+            let listed = environment.population_completeness().contains_key(&key);
+            return Err(Halt::FamilyRefused(Box::new(NamedPopulationIncomplete {
+                population: key,
+                listed,
+            })));
+        }
+        let listed = environment
+            .population_members(&key)
+            .ok_or(Halt::Fault("jit-population-members-are-observed"))?;
+        let mut selected = Vec::new();
+        for reference in listed {
+            self.exec.bounds().poll()?;
+            if self.types.conforms(
+                reference.object_type(),
+                data.target,
+                self.exec.bounds(),
+                self.exec.builder(),
+            )? {
+                selected.push(Value::Reference(reference.clone()));
+            }
+        }
+        let result_type = filament_exact::CollectionType::new(
+            data.kind,
+            ValueType::Reference(data.target.clone()),
+            data.bound,
+        );
+        let formed = completed(form(
+            &result_type,
+            selected,
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        store(&mut self.values, self.exec, &formed)
     }
 
     pub(crate) fn run_frame_start(&mut self, callee: &NodeKey) -> Result<i64, Halt> {

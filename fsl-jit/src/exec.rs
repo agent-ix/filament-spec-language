@@ -530,6 +530,36 @@ typed_shim!(
      a,
      b| { state.run_connective(record.data, a, b) }
 );
+typed_shim!(materialize_shim, (), |state: &mut KernelState<'_, '_>,
+                                   record: &OperandRecord<()>,
+                                   a,
+                                   _| {
+    state.run_materialize(record.meta.operands, a)
+});
+typed_shim!(unbox_shim, (), |state: &mut KernelState<'_, '_>,
+                             _,
+                             a,
+                             _| state
+    .run_unbox(a));
+typed_shim!(size_shim, (), |state: &mut KernelState<'_, '_>, _, a, _| {
+    state.run_size(a)
+});
+typed_shim!(
+    population_objects_shim,
+    crate::shim::PopulationObjectsData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::PopulationObjectsData<'static>>,
+     _,
+     _| { state.run_population_objects(&record.data) }
+);
+typed_shim!(
+    named_all_instances_shim,
+    crate::shim::NamedAllInstancesData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::NamedAllInstancesData<'static>>,
+     _,
+     _| { state.run_named_all_instances(&record.data) }
+);
 
 /// The declared kernel shim of a module.
 #[derive(Clone, Copy)]
@@ -549,6 +579,11 @@ pub(crate) struct Shim {
     equality: FuncId,
     not: FuncId,
     connective: FuncId,
+    materialize: FuncId,
+    unbox: FuncId,
+    size: FuncId,
+    population_objects: FuncId,
+    named_all_instances: FuncId,
     frame_start: FuncId,
     frame_argument: FuncId,
     frame_enter: FuncId,
@@ -609,6 +644,21 @@ impl Shim {
     }
     pub(crate) fn connective(&self) -> FuncId {
         self.connective
+    }
+    pub(crate) fn materialize(&self) -> FuncId {
+        self.materialize
+    }
+    pub(crate) fn unbox(&self) -> FuncId {
+        self.unbox
+    }
+    pub(crate) fn size(&self) -> FuncId {
+        self.size
+    }
+    pub(crate) fn population_objects(&self) -> FuncId {
+        self.population_objects
+    }
+    pub(crate) fn named_all_instances(&self) -> FuncId {
+        self.named_all_instances
     }
 
     pub(crate) fn frame_start(&self) -> FuncId {
@@ -698,6 +748,17 @@ impl Machine {
         builder.symbol("fsl_jit_equality", equality_shim as *const u8);
         builder.symbol("fsl_jit_not", not_shim as *const u8);
         builder.symbol("fsl_jit_connective", connective_shim as *const u8);
+        builder.symbol("fsl_jit_materialize", materialize_shim as *const u8);
+        builder.symbol("fsl_jit_unbox", unbox_shim as *const u8);
+        builder.symbol("fsl_jit_size", size_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_population_objects",
+            population_objects_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_named_all_instances",
+            named_all_instances_shim as *const u8,
+        );
         builder.symbol("fsl_jit_frame_start", frame_start_shim as *const u8);
         builder.symbol("fsl_jit_frame_argument", frame_argument_shim as *const u8);
         builder.symbol("fsl_jit_frame_enter", frame_enter_shim as *const u8);
@@ -796,6 +857,29 @@ impl Machine {
         let connective = module
             .declare_function("fsl_jit_connective", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
+        let materialize = module
+            .declare_function("fsl_jit_materialize", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let unbox = module
+            .declare_function("fsl_jit_unbox", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let size = module
+            .declare_function("fsl_jit_size", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let population_objects = module
+            .declare_function(
+                "fsl_jit_population_objects",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let named_all_instances = module
+            .declare_function(
+                "fsl_jit_named_all_instances",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
         let frame_start = module
             .declare_function("fsl_jit_frame_start", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
@@ -863,6 +947,11 @@ impl Machine {
                 equality,
                 not,
                 connective,
+                materialize,
+                unbox,
+                size,
+                population_objects,
+                named_all_instances,
                 frame_start,
                 frame_argument,
                 frame_enter,

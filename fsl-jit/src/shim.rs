@@ -73,6 +73,19 @@ pub(crate) struct EqualityOperationData<'p> {
     pub(crate) right_integer: bool,
 }
 
+pub(crate) struct PopulationObjectsData<'p> {
+    pub(crate) population: filament_checked::key::DeclarationKey,
+    pub(crate) value_type: &'p filament_exact::ValueType,
+}
+
+pub(crate) struct NamedAllInstancesData<'p> {
+    pub(crate) population: filament_checked::key::DeclarationKey,
+    pub(crate) members: &'p [filament_exact::EffectiveId],
+    pub(crate) kind: filament_exact::CollectionKind,
+    pub(crate) target: &'p filament_exact::EffectiveId,
+    pub(crate) bound: Option<filament_exact::CardinalityBound>,
+}
+
 pub(crate) enum ShimOp<'g> {
     Kernel(OpKind<'g>),
     Frame(FrameOp),
