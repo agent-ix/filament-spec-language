@@ -676,6 +676,42 @@ impl<'r> ProviderRequest<'r> {
         self.descriptor.id()
     }
 
+    /// Report an existing FR-272 tool diagnostic for a supported linked SMT item.
+    /// An executable that did not run contributes no execution accounting.
+    #[implements("FSpec-FR-331-AC-102")]
+    pub fn smt_tool_unavailable(
+        &self,
+        index: RequestIndex,
+        cause: SmtToolUnavailable,
+        cross_check: Option<fsl_replay::CrossCheckRun>,
+    ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
+        let Some(item) = self
+            .items
+            .get(index.get())
+            .filter(|_| self.linked_smt_target(index))
+        else {
+            return Err(TemporalSmtAnswerRefusal::Association);
+        };
+        let mut answer = ProviderAnswer::new(index, item.kind(), ProviderVerdict::Unknown)?;
+        answer.smt_tool_unavailable = Some(cause);
+        answer.cross_check = cross_check;
+        Ok(answer)
+    }
+
+    fn linked_smt_target(&self, index: RequestIndex) -> bool {
+        self.descriptor.origin() == fsl_route::ProviderOrigin::Linked
+            && !self.descriptor.obligation_forms().is_empty()
+            && matches!(
+                self.targets.get(index.get()),
+                Some(
+                    ProviderTarget::Value(_)
+                        | ProviderTarget::Temporal(_)
+                        | ProviderTarget::Refinement(_)
+                        | ProviderTarget::Hyper(_)
+                )
+            )
+    }
+
     /// The caller's FSpec FR-462 limits for this provider.
     pub fn limits(&self) -> ProviderLimits {
         self.limits
@@ -2302,6 +2338,7 @@ pub struct ProviderAnswer {
     temporal_smt: Option<Box<temporal::Contribution>>,
     refinement_smt: Option<Box<refinement::Contribution>>,
     hyper_smt: Option<Box<hyper::Contribution>>,
+    smt_tool_unavailable: Option<SmtToolUnavailable>,
     kind: Capability,
     verdict: ProviderVerdict,
     plugin: Option<ProviderPluginInput>,
@@ -2309,6 +2346,63 @@ pub struct ProviderAnswer {
     accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
     _storage: Option<StorageLease>,
     _assignment_storage: Option<StorageLease>,
+}
+
+/// Why the linked primary SMT executable produced no query execution.
+#[derive(Debug)]
+pub enum SmtToolUnavailable {
+    /// The configured primary executable was unavailable at a probe.
+    MissingTool,
+    /// A selection or final version probe failed or exhausted its own limit.
+    ProbeFailed,
+    /// The probe printed a version outside the qualified list.
+    VersionUnlisted {
+        /// The exact version observation.
+        observed_version: String,
+    },
+    /// The final probe did not confirm the admitted version.
+    VersionMismatch {
+        /// The selection probe's exact observation.
+        expected_version: String,
+        /// The final probe's exact observation.
+        observed_version: String,
+    },
+    /// The executable was lost during launch after both probes passed.
+    ToolLost,
+    /// The host could not enforce the required memory ceiling.
+    MemoryEnforcementUnavailable,
+}
+
+impl SmtToolUnavailable {
+    fn terminal(self, index: RequestIndex, kind: Capability, backend: BackendId) -> TerminalRecord {
+        let mut detail = serde_json::Map::from_iter([
+            ("kind".to_owned(), capability_wire(kind).into()),
+            ("backend".to_owned(), backend.as_str().into()),
+        ]);
+        let lost = matches!(self, Self::ToolLost);
+        match self {
+            Self::MissingTool | Self::ToolLost => {
+                detail.insert("absent".to_owned(), "cvc5".into());
+            }
+            Self::ProbeFailed => {
+                detail.insert("reason".to_owned(), "version-probe-failed".into());
+            }
+            Self::VersionUnlisted { observed_version } => {
+                detail.insert("observed_version".to_owned(), observed_version.into());
+            }
+            Self::VersionMismatch {
+                expected_version,
+                observed_version,
+            } => {
+                detail.insert("expected_version".to_owned(), expected_version.into());
+                detail.insert("observed_version".to_owned(), observed_version.into());
+            }
+            Self::MemoryEnforcementUnavailable => {
+                detail.insert("reason".to_owned(), "memory-enforcement-unavailable".into());
+            }
+        }
+        TerminalRecord::linked_tool_unavailable(index, backend, detail, lost)
+    }
 }
 
 impl ProviderAnswer {
@@ -2327,6 +2421,7 @@ impl ProviderAnswer {
             temporal_smt: None,
             refinement_smt: None,
             hyper_smt: None,
+            smt_tool_unavailable: None,
             plugin: None,
             cross_check: None,
             _storage: None,
@@ -3888,6 +3983,15 @@ pub(crate) fn settle_items(
                         defect(ToolFailure::UnroutedItem)
                     }
                     Some(answer) if answer.kind != kind => defect(ToolFailure::UnadvertisedKind),
+                    Some(answer) if answer.smt_tool_unavailable.is_some() => {
+                        if request.linked_smt_target(local_index)
+                            && answer.accounting.tool().is_none()
+                        {
+                            Ok(answer)
+                        } else {
+                            defect(ToolFailure::UnroutedItem)
+                        }
+                    }
                     Some(answer)
                         if !request.accepts_temporal_smt(local_index, &answer)
                             || !request.accepts_refinement_smt(local_index, &answer)
@@ -3972,6 +4076,31 @@ pub(crate) fn finish(
     exec: &fsl_eval::context::EvalContext<'_>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<EngineReport, crate::analyze::AnalyzeRefusal> {
+    let settled = match settled {
+        Some(Ok(ProviderAnswer {
+            smt_tool_unavailable: Some(cause),
+            cross_check,
+            accounting,
+            kind,
+            ..
+        })) => {
+            let Ok(index) = usize::try_from(accounting.request_index()) else {
+                return Ok(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                    "invalid_result",
+                    "invalid-value",
+                ))));
+            };
+            let terminal = apply_optional_cross_check(
+                cause.terminal(RequestIndex::new(index), kind, engine.id().clone()),
+                cross_check,
+            );
+            return Ok(account_report(
+                admitted_owner_result(terminal, None),
+                accounting,
+            ));
+        }
+        settled => settled,
+    };
     let composition = matches!(work.selection, ProviderSelection::Composition(_, _));
     let mut contract = None;
     let mut composition_scope = None;

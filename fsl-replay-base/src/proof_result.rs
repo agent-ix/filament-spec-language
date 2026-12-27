@@ -718,9 +718,8 @@ pub enum UnavailabilityCause {
     /// No backend satisfying the request's capability negotiation is
     /// present.
     BackendAbsent,
-    /// Marks an `unsupported` record the request's disposition settled
-    /// (FR-281, FR-286): it carries the FR-272 diagnostic and no cause, so
-    /// this value is never written as a cause.
+    /// Marks a diagnostic-only `unsupported` record (FR-281, FR-286,
+    /// FR-331). The FR-272 diagnostic is written in place of a cause.
     Disposition,
     /// A clause with a fairness constraint was evaluated over a supplied
     /// trace, which carries no enabledness (FR-132, ADR-019 SV-2): the
@@ -3177,6 +3176,25 @@ impl<A> TerminalStorage<A> {
             load_buffering_diagnostics: None,
             verdict_cancellation: None,
         }
+    }
+
+    /// A tool refused after the provider was selected. The item keeps its
+    /// supported disposition and the result carries the existing diagnostic.
+    #[implements("FSpec-FR-331-AC-102")]
+    pub fn linked_tool_unavailable(
+        request_index: RequestIndex,
+        backend: BackendId,
+        detail: serde_json::Map<String, serde_json::Value>,
+        lost_after_probes: bool,
+    ) -> Self {
+        let code = CatalogCode::new("unsupported_projection", "tool-unavailable");
+        let record = if lost_after_probes {
+            Self::failed_with(request_index, backend, code)
+        } else {
+            Self::unsupported(request_index, backend, UnavailabilityCause::Disposition)
+                .with_diagnostic(Some(code))
+        };
+        record.with_diagnostic_detail(detail)
     }
 
     pub(crate) fn with_backend(
