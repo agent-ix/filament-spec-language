@@ -159,7 +159,7 @@ fn actual_model_successor_order_matches_native_for_two_receivers_and_parameter_v
     let body = format!(
         "{}\
          pre CanSet using v on M::Counter::setTo {{ true }}\n\
-         post Set using v on M::Counter::setTo {{ self.value = n }}\n",
+         post SetValue using v on M::Counter::setTo {{ self.value = n }}\n",
         counter::CONTRACT
     );
     let document = counter::document_with_ranged_parameter();
