@@ -3,13 +3,14 @@
 
 use filament_contract_model::{
     read_checked_package, CheckedNodeKind, CheckedOccurrenceRole, CheckedPackageDispatchResult,
-    CheckedPackageReadLimits, CheckedTerm, FunctionForm, RequirementRecord,
+    CheckedPackageReadLimits, CheckedPackageV2, CheckedTerm, FunctionForm, RequirementRecord,
     SelectedExactIdentities,
 };
 use filament_exact::{
-    Cancel, NodeKey, PopulationId, StorageBudget, StorageClass, Value, ValueLimits, ValueType,
+    Cancel, Integer, NodeKey, PopulationId, StorageBudget, StorageClass, Value, ValueLimits,
+    ValueType,
 };
-use fsl_proof_ir::goal::{EvidenceIdentity, GoalValue};
+use fsl_proof_ir::goal::{EvidenceIdentity, GoalKind, GoalValue};
 use fsl_proof_ir::inventory::ProofTool;
 use fsl_proof_ir::rule::RuleKind;
 use fsl_proof_ir::shape::{
@@ -23,7 +24,10 @@ use fsl_proof_ir::term::{
     Resolved,
 };
 use fsl_proof_ir::visit::{walk, Edge, Event};
-use fsl_replay::{acquire_checked_closure, CompileUnit, ReplayLimits, SourceIdentity, StageLimits};
+use fsl_replay::{
+    acquire_checked_closure, CheckedClosureCompilation, CompileUnit, ReplayLimits, SourceIdentity,
+    StageLimits,
+};
 use ix_trace_rs::trace;
 
 const SOURCE: &str = r#"
@@ -112,9 +116,7 @@ impl<'a> MemberSource<'a, &'a str, Abi> for OriginalMember<'a> {
 
 struct OriginalTypes<'a> {
     identities: &'a SelectedExactIdentities,
-    key: &'a NodeKey,
-    declaration: Occurrence<'a>,
-    fields: &'a [DeclaredField<'a>],
+    nominal: Option<(&'a NodeKey, Nominal<'a>)>,
 }
 
 impl<'a> Declarations<'a> for OriginalTypes<'a> {
@@ -122,10 +124,8 @@ impl<'a> Declarations<'a> for OriginalTypes<'a> {
         self.identities
     }
     fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>> {
-        (key == self.key).then_some(Nominal::Product(
-            ProductDeclaration::Record(self.declaration),
-            self.fields,
-        ))
+        self.nominal
+            .and_then(|(original, nominal)| (key == original).then_some(nominal))
     }
     fn reference(
         &self,
@@ -181,9 +181,7 @@ impl<'a> PhysicalPlan for BackendPlan<'a> {
     }
 }
 
-#[test]
-#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
-fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
+fn execution() -> (filament_exact::Bounds, StorageBudget) {
     let bounds = filament_exact::Bounds::new(
         ValueLimits {
             integer_bits: 1_000,
@@ -198,17 +196,26 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         Cancel::new(),
     );
     let storage = StorageBudget::new(StorageClass::Builder, 200_000_000);
+    (bounds, storage)
+}
+
+fn compile_fixture(
+    source: &str,
+    model: Option<&[u8]>,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+) -> CheckedClosureCompilation {
     let exec = fsl_foundation::exec::Exec::route_root(
-        &bounds,
+        bounds,
         fsl_foundation::exec::StorageOwner::new(storage.clone(), "storage.builder_bytes"),
     );
-    let models = fsl_model_intake::package_input([DOMAIN], &bounds, &storage).unwrap();
-    let compilation = acquire_checked_closure(
+    let models = fsl_model_intake::package_input(model, bounds, storage).unwrap();
+    acquire_checked_closure(
         CompileUnit {
             source: SourceIdentity::new("consumer", "linked.native"),
             package_name: "linked".to_owned(),
             path: "linked.native",
-            bytes: SOURCE.as_bytes(),
+            bytes: source.as_bytes(),
         },
         &models,
         &Default::default(),
@@ -216,20 +223,37 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         ReplayLimits::default(),
         &exec,
     )
-    .expect("compile the original linked postcondition");
+    .expect("compile the original proof fixture")
+}
+
+fn read_fixture(
+    compilation: &CheckedClosureCompilation,
+    model: Option<&[u8]>,
+) -> Box<CheckedPackageV2> {
     let emitted = compilation.package();
     let mut evidence = emitted.evidence().clone();
-    evidence
-        .insert_domain_package_document("example/config-version", DOMAIN)
-        .expect("supply the original selected model to the strict reader");
-    let package = match read_checked_package(
+    if let Some(model) = model {
+        evidence
+            .insert_domain_package_document("example/config-version", model)
+            .expect("supply the original selected model to the strict reader");
+    }
+    match read_checked_package(
         emitted.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("strict package read: {other:?}"),
-    };
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
+    let (bounds, storage) = execution();
+    let compilation = compile_fixture(SOURCE, Some(DOMAIN), &bounds, &storage);
+    let emitted = compilation.package();
+    let package = read_fixture(&compilation, Some(DOMAIN));
     let (requirement, occurrence) = package
         .requirement_items()
         .iter()
@@ -317,9 +341,10 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     }];
     let types = OriginalTypes {
         identities: &identities,
-        key: &record.record_key,
-        declaration,
-        fields: &fields,
+        nominal: Some((
+            &record.record_key,
+            Nominal::Product(ProductDeclaration::Record(declaration), &fields),
+        )),
     };
     let snapshot = SNAPSHOT;
     let item = ["contract_subject".to_owned(), "label".to_owned()];
@@ -522,5 +547,90 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         prepare_member(&nested_member, &bounds, &storage),
         Err(ProofRefusal::Admission(diagnostic))
             if diagnostic.code() == DiagnosticCode::MissingMember
+    ));
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn generated_function_retains_its_declaration_and_nonboolean_completion_goal() {
+    let (bounds, storage) = execution();
+    let source = r#"
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function advance using v(input: Integer): Integer pure { input + 1 }
+"#;
+    let compilation = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compilation, None);
+    let function = package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| {
+            matches!(
+                package.node_kind(&node.node_id),
+                Some(CheckedNodeKind::Function(_))
+            )
+        })
+        .unwrap();
+    let declaration = function
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.role == CheckedOccurrenceRole::Declaration)
+        .unwrap();
+    let original = Occurrence::from_checked(&package, &function.node_id, declaration).unwrap();
+    let (parameters, body) = checked_function_parts(&function.body).unwrap();
+    let [CheckedTerm::Reference { target: input }] = parameters else {
+        panic!("one declared argument")
+    };
+    let CheckedTerm::Reference { target: result } = body else {
+        panic!("one exact source body")
+    };
+    let input_node = package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| &node.node_id == input)
+        .unwrap();
+    let input_site = Occurrence::from_checked(&package, input, &input_node.occurrences[0]).unwrap();
+    let identities = SelectedExactIdentities::default();
+    let types = OriginalTypes {
+        identities: &identities,
+        nominal: None,
+    };
+    let input_type = package
+        .project_exact_type_bounded(input, &identities, &bounds, &storage)
+        .unwrap();
+    let result_type = package
+        .project_exact_type_bounded(result, &identities, &bounds, &storage)
+        .unwrap();
+    let generated = OriginalMember {
+        occurrence: original,
+        selected: MemberOrigin::Function(original),
+        types: &types,
+        rule: RuleKind::Function,
+        bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
+        reads: vec![
+            ReadSite::project(
+                input_site,
+                Phase::Entry,
+                0,
+                &input_node.body,
+                input_type.value_type(),
+            ),
+            ReadSite::project(original, Phase::Entry, 0, body, result_type.value_type()),
+        ],
+        invocation: Invocation::InputsOnly,
+    };
+    let checked = prepare_member(&generated, &bounds, &storage).unwrap();
+    assert!(checked.program().requirement().is_none());
+    let goal = checked.program().goals().next().unwrap();
+    assert_eq!(goal.kind(), GoalKind::Definedness);
+    assert!(std::ptr::eq(goal.origin().original(), function));
+    assert!(goal
+        .reify(goal.evidence(), Eval::Val(Value::Boolean(true), ()))
+        .is_err());
+    assert!(matches!(
+        goal.reify(goal.evidence(), Eval::Val(Value::Integer(Integer::from(4_u64)), ())),
+        Ok(Eval::Val(GoalValue::Defined(Value::Integer(value)), ())) if value.to_u64() == Some(4)
     ));
 }

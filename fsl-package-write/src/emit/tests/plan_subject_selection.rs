@@ -19,17 +19,31 @@ fn renamed(id: &CheckedNodeId) -> CheckedNodeId {
     }
 }
 
-const CLAUSES: &str = "temporal C using tt over (c: Config::ConfigVersion) clock \"model-time\" on origin { always holds(c.versionNumber = 2) }\n\
-    temporal D using tt over (c: Config::ConfigVersion) clock \"model-time\" on origin { eventually holds(c.versionNumber = 3) }\n\
-    record State { now: Integer; }\n\
-    record Inputs { x: Integer; }\n\
-    record Scope { y: Integer; }\n\
-    record Result { lab: String; }\n\
-    function results using v(): Sequence<Result> pure { sequence[Result { lab: \"a\" }] }\n\
-    function e0 using v(s: State): State pure { s }\n\
-    function e1 using v(s: State, i: Inputs): State pure { s }\n\
-    function e2 using v(s: State, p: Scope): State pure { s }\n\
-    function e3 using v(s: State, g: Integer): State pure { s }\n";
+const CLAUSES: &str = r#"
+temporal C using tt over (c: Config::ConfigVersion) clock "model-time" on origin { always holds(c.versionNumber = 2) }
+temporal D using tt over (c: Config::ConfigVersion) clock "model-time" on origin { eventually holds(c.versionNumber = 3) }
+"#;
+
+// The monitor generator's entry interface for a plan without buffers.
+const ENTRIES: &str = r#"
+record Activation { subformula: Integer; origin_tick: Integer; status: Boolean; }
+record State { now: Integer; history_start: Integer; activations: Sequence<Activation>; event_position: Integer; }
+record Inputs { a0: Boolean; }
+record Scope { subject: Integer; }
+record Instance { subject: String; subformula: Integer; origin_tick: Integer; }
+record ReadingGapExceeded { gap: Integer; max_reading_gap: Integer; }
+record LimitReached { limit: String; amount: Integer; setting: String; }
+union Outcome { Failed(ReadingGapExceeded), False, Incomplete(LimitReached), Indeterminate, Pending, True }
+record Result { instance: Instance; outcome: Outcome; }
+type Results = Sequence<Result>;
+tuple Step(State, Results);
+function noActs using v(): Sequence<Activation> pure { sequence[] }
+function noResults using v(): Results pure { sequence[] }
+function e0 using v(): State pure { State { now: 0, history_start: 0 - 1, activations: noActs(), event_position: 0 } }
+function e1 using v(s: State, delta: Integer, i: Inputs): Step pure { Step(s, noResults()) }
+function e2 using v(s: State, boundary: Integer, p: Scope): Step pure { Step(s, noResults()) }
+function e3 using v(s: State, gap: Integer): Step pure { Step(s, noResults()) }
+"#;
 
 /// A unit with two temporal clauses, emitted, and the plan root written
 /// over it for the clause at `selected`; each clause's `(node, claim
@@ -49,7 +63,7 @@ fn rooted_clauses(selected: usize, clauses: &str) -> Rooted {
 
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
     let packages = crate::emit::tests::model_input([document]).unwrap();
-    let unit = super::clock_places::clocked_unit(clauses).replace(
+    let unit = super::clock_places::clocked_unit(&format!("{clauses}{ENTRIES}")).replace(
         "profile t = \"filament.temporal.complete/v1\";\n",
         "profile t = \"filament.temporal.complete/v1\";\nprofile tt = \"filament.temporal.timed/v1\";\n",
     );
@@ -102,8 +116,8 @@ fn rooted_clauses(selected: usize, clauses: &str) -> Rooted {
         scope: "Scope",
         result: "Result",
         entries: ["e0", "e1", "e2", "e3"],
-        renamed_records: &[],
-        renames: &[],
+        renamed_records: &["Instance", "Activation", "LimitReached"],
+        renames: &[("origin_tick", "origin"), ("amount", "value")],
     };
     let rooted = emit_monitor_plan_over(
         &base,
