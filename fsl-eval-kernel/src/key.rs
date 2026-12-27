@@ -197,6 +197,11 @@ impl Hash for StateKey {
 }
 
 impl StateKey {
+    /// Logical canonical length, including for a file-backed key.
+    pub fn byte_len(&self) -> usize {
+        self.0.len()
+    }
+
     /// The wrapped canonical key bytes.
     pub fn as_bytes(&self) -> &[u8] {
         self.0.bytes()

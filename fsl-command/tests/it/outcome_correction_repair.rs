@@ -638,21 +638,36 @@ fn replay_corpus_temporal_meters_inline_samples_before_dispatch() {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();
     setup(dir);
-    let small = probe_fixture(&[(0, 0), (5, 2)], 7);
+    let mut small = probe_fixture(&[(0, 0), (5, 2)], 7);
+    let authority = "event-clock";
+    timestamped(&mut small)["observations"][1]["order_key"] =
+        json!({"authority":authority,"key":1});
+    let path = write(dir, "keyed.json", &small);
+    let mut larger_key = small.clone();
+    timestamped(&mut larger_key)["observations"][1]["order_key"]["authority"] =
+        json!("event-clocks");
     let large = probe_fixture(&[(0, 0), (2, 0), (3, 0), (5, 2)], 7);
     let source_bytes = std::fs::read(dir.join("seen.native")).unwrap().len();
-    let exact_bytes = source_bytes
-        + "trace-0".len()
-        + 2 * ("record-sample".len() + r#"{"level":{"integer":"0"}}"#.len());
+    let exact_bytes = source_bytes + "trace-0".len() + keyed_temporal_bytes(authority);
     let mut limits = corpus_limits(1);
     limits.input_bytes = exact_bytes;
     let fits = replay_temporal_corpus(
-        vec![corpus_row(dir, 0, None, &small, None)],
+        vec![prepared_corpus_row(&path, 0, None, None)],
         &limits,
         &Cancel::new(),
     )
     .unwrap();
-    assert_eq!(output(&fits[0]).exit_code, 0);
+    assert_eq!(output(&fits[0]), &ordinary_publication(&path));
+    let denied = command::corpus_replay::replay_temporal_corpus_with_test_publication(
+        vec![corpus_row(dir, 0, None, &larger_key, None)],
+        &limits,
+        &Cancel::new(),
+        |_| panic!("an over-limit keyed row reached publication"),
+    );
+    assert_eq!(
+        denied,
+        Err(CorpusRefusal::InputBytes { limit: exact_bytes })
+    );
     assert_eq!(
         replay_temporal_corpus(
             vec![corpus_row(dir, 0, None, &large, None)],
@@ -670,6 +685,112 @@ fn replay_corpus_temporal_meters_inline_samples_before_dispatch() {
         ),
         Err(CorpusRefusal::InputBytes {
             limit: exact_bytes - 1
+        })
+    );
+}
+
+fn keyed_temporal_bytes(authority: &str) -> usize {
+    let temporal_selection = 1 + "Seen".len() + 1;
+    let assertion = 8 + 1 + 8 + 2;
+    let observation = "record-sample".len() + r#"{"level":{"integer":"0"}}"#.len() + 8 + 1;
+    let order = authority.len() + 8;
+    let binding = 1 + PROFILE.len() + "plant-ms".len() + 1 + "ms".len();
+    let window = 2 + 2 * 2 + 2;
+    let progress_ledger_tag = 1;
+    let clock_namespaces = 1 + 2 * ("plant-ms".len() + 1 + "ms".len());
+    temporal_selection
+        + assertion
+        + 2 * observation
+        + order
+        + binding
+        + window
+        + progress_ledger_tag
+        + clock_namespaces
+}
+
+#[test]
+#[trace("FR-1076-AC-1", "FR-1076-AC-2", "FR-641-AC-3")]
+fn replay_corpus_temporal_meters_a_native_progress_ledger_before_dispatch() {
+    use fsl_replay_spine::spine::ClauseRunSelection;
+
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    setup(dir);
+    let authority = "event-clock";
+    let mut input = probe_fixture(&[(0, 0), (5, 2)], 7);
+    timestamped(&mut input)["observations"][1]["order_key"] =
+        json!({"authority":authority,"key":1});
+    let original = write(dir, "before-progress.json", &input);
+    let expected = ordinary_publication(&original);
+    let native: Value = serde_json::from_slice(expected.native_report.as_ref().unwrap()).unwrap();
+    let ledger_json = &native["ledger"];
+    assert_eq!(ledger_json["format"], "filament.progress-ledger/1");
+    assert_eq!(ledger_json["entries"].as_array().unwrap().len(), 1);
+    assert!(!ledger_json["entries"][0]["covered"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    write(dir, "native-progress.json", ledger_json);
+    input["request"]["clause"]["selection"]["temporal"]["ledger"] = json!("native-progress.json");
+    let path = write(dir, "with-progress.json", &input);
+    let row = || prepared_corpus_row(&path, 0, None, None);
+    let prepared = row();
+    let ClauseRunSelection::SampledTemporal {
+        ledger: Some(ledger),
+        ..
+    } = &prepared.request.selection
+    else {
+        panic!("the native reader retained the progress ledger");
+    };
+    let (binding, entry) = ledger.entries().next().unwrap();
+    let clause = binding.clause.view();
+    let clause_bytes = clause.package().len()
+        + 8
+        + clause
+            .path()
+            .map(|part| match part {
+                filament_exact::PathSegmentView::Text(text) => 1 + text.len(),
+                filament_exact::PathSegmentView::Node(_) => {
+                    panic!("fixture uses a flat clause identity")
+                }
+            })
+            .sum::<usize>();
+    let covered_bytes = entry
+        .covered()
+        .map(|position| {
+            position.identity.len()
+                + 8
+                + 8
+                + 1
+                + position.fingerprint.as_ref().map_or(0, String::len)
+                + 1
+        })
+        .sum::<usize>();
+    let ledger_bytes = binding.package.len()
+        + binding.clock.len()
+        + binding.profile.len()
+        + 8
+        + clause_bytes
+        + 19
+        + 1
+        + covered_bytes;
+    let source_bytes = std::fs::read(dir.join("seen.native")).unwrap().len();
+    let mut limits = corpus_limits(1);
+    limits.input_bytes =
+        source_bytes + "trace-0".len() + keyed_temporal_bytes(authority) + ledger_bytes;
+    let fits = replay_temporal_corpus(vec![prepared], &limits, &Cancel::new()).unwrap();
+    assert_eq!(output(&fits[0]), &ordinary_publication(&path));
+    limits.input_bytes -= 1;
+    let denied = command::corpus_replay::replay_temporal_corpus_with_test_publication(
+        vec![row()],
+        &limits,
+        &Cancel::new(),
+        |_| panic!("the over-limit ledger reached publication"),
+    );
+    assert_eq!(
+        denied,
+        Err(CorpusRefusal::InputBytes {
+            limit: limits.input_bytes
         })
     );
 }

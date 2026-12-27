@@ -17,6 +17,7 @@ use super::{
     execute_prepared_clause, PreparedClauseRun, PreparedProtocolReplay, RunError, RunResult,
 };
 
+mod input;
 mod probe;
 pub use probe::{TemporalProbeBatch, TemporalProbeFailure, TemporalProbeRow};
 
@@ -118,7 +119,10 @@ impl From<ReplayCorpusRevision> for CorpusRow {
 pub struct CorpusLimits {
     /// Maximum rows, including refused and unstarted entries.
     pub rows: usize,
-    /// Maximum retained source, observation and input-ledger bytes.
+    /// Maximum logical input bytes. Source text, document bytes, labels and
+    /// inline samples are counted at their exact byte lengths. Typed fields
+    /// count their tags, fixed-width scalars and exact numeric payloads.
+    /// Correction ledgers use their canonical length.
     pub input_bytes: usize,
     /// Maximum retained bytes of the result documents and snapshots.
     pub result_bytes: usize,
@@ -337,35 +341,6 @@ fn charge_ledger(
     Ok(())
 }
 
-fn charge_observations(
-    used: &mut usize,
-    limit: usize,
-    trace: &TraceInput,
-) -> Result<(), CorpusRefusal> {
-    let mut charge = |document: &fsl_semantics::model::observation::DocumentRef| {
-        charge_input_bytes(used, limit, document.authority.len())?;
-        charge_input_bytes(used, limit, document.identity.len())
-    };
-    match trace {
-        TraceInput::Finite(trace) | TraceInput::Progressed { trace, .. } => {
-            trace.iter().try_for_each(charge)
-        }
-        TraceInput::Timestamped { observations, .. } => observations
-            .iter()
-            .try_for_each(|sample| charge(&sample.document)),
-        TraceInput::Timed { prefix, repeat, .. } => prefix
-            .iter()
-            .chain(repeat)
-            .try_for_each(|sample| charge(&sample.document)),
-        TraceInput::Lasso { prefix, repeat } => prefix.iter().chain(repeat).try_for_each(charge),
-        TraceInput::Model {
-            initial, universes, ..
-        } => std::iter::once(initial)
-            .chain(universes)
-            .try_for_each(charge),
-    }
-}
-
 fn admit_rows(
     rows: &mut [CorpusRow],
     limit: usize,
@@ -392,22 +367,18 @@ fn admit_rows(
             }
             RowRequest::Temporal { request, authority } => (request, authority),
         };
-        let trace = match &request.selection {
-            ClauseRunSelection::Temporal { trace, .. }
-            | ClauseRunSelection::SampledTemporal { trace, .. } => trace,
-            _ => return Err(CorpusRefusal::OutsideCoverage(row.ordinal)),
-        };
-        charge_observations(&mut input_bytes, limit, trace)?;
+        if !matches!(
+            &request.selection,
+            ClauseRunSelection::Temporal { .. } | ClauseRunSelection::SampledTemporal { .. }
+        ) {
+            return Err(CorpusRefusal::OutsideCoverage(row.ordinal));
+        }
         for source in request.sources.as_slice() {
             charge_input_bytes(&mut input_bytes, limit, source.text().len())?;
         }
-        for bytes in request
-            .snapshots
-            .values()
-            .chain(request.invocations.values())
-        {
-            charge_input_bytes(&mut input_bytes, limit, bytes.len())?;
-        }
+        let bytes = input::temporal_bytes(request, limit - input_bytes)
+            .ok_or(CorpusRefusal::InputBytes { limit })?;
+        charge_input_bytes(&mut input_bytes, limit, bytes)?;
         let row_ledger = temporal_ledger(&mut request.selection);
         let group = if let Some(authority) = authority {
             let Some(row_ledger) = row_ledger else {
