@@ -111,8 +111,6 @@ fn event_position_selection(
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
     selections: &[fsl_package_base::TemporalClockSelection],
 ) -> bool {
-    use filament_contract_model::ClockConfiguration;
-
     let record = package.checker_record();
     let Some(facts) = record.temporal_clause_facts_of(node) else {
         return false;
@@ -131,12 +129,9 @@ fn event_position_selection(
     let Some(row) = selected.next() else {
         return false;
     };
-    let ClockConfiguration::EventPosition { sequence_authority } = &row.clock else {
-        return false;
-    };
     selected.next().is_none()
         && row.trace.is_none()
-        && !sequence_authority.is_empty()
+        && exact_event_clock(&row.clock)
         && row.definition
             == fsl_package::temporal_clock_selection(
                 row.source.clone(),
@@ -144,6 +139,33 @@ fn event_position_selection(
                 row.clock.clone(),
             )
             .definition
+}
+
+fn exact_event_clock(clock: &filament_contract_model::ClockConfiguration) -> bool {
+    matches!(
+        clock,
+        filament_contract_model::ClockConfiguration::EventPosition { .. }
+    ) && fsl_package_base::clock_configuration_invalid_field(clock).is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use filament_contract_model::ClockConfiguration;
+    use filament_semantic_value::selection::MAX_SELECTION_IDENTITY_BYTES;
+    use ix_trace_rs::trace;
+
+    use super::exact_event_clock;
+
+    #[trace("FR-315-AC-67")]
+    #[test]
+    fn exact_model_clock_refuses_a_nonempty_oversized_authority() {
+        let authority =
+            |sequence_authority| ClockConfiguration::EventPosition { sequence_authority };
+        assert!(exact_event_clock(&authority("order-events".into())));
+        assert!(!exact_event_clock(&authority(
+            "a".repeat(MAX_SELECTION_IDENTITY_BYTES + 1).into(),
+        )));
+    }
 }
 
 impl ExactTemporalModelInvocation<'_> {
