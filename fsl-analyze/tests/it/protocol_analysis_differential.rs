@@ -7,6 +7,48 @@ use serde_json::json;
 
 use crate::analyze_cli_support::{analyze, label, litmus_request, order_protocol, Workspace};
 
+#[test]
+#[trace("FR-205-AC-1")]
+fn realizability_declines_an_over_object_outside_the_universe() {
+    let ws = Workspace::new("realizability-unknown-over-object");
+    let binding = json!({"type": "model-binding", "selection": "test/litmus"});
+    let item = |key: &str| {
+        json!({
+            "claim": "Flow", "kind": "realizability", "assessed_root": root(),
+            "options": {"role_knowledge": "[]", "environment": "[]"},
+            "temporal": {
+                "profile": "bounded", "max_depth": 16, "max_history": 16,
+                "subject": {"protocol": {
+                    "protocol": "Flow",
+                    "over": {"reference": {"population": "ix://test/litmus/cores", "key": key}},
+                    "roles": {"Buyer": binding, "Seller": binding}
+                }}
+            }
+        })
+    };
+    let run = analyze(&litmus_request(
+        &ws,
+        &order_protocol(true),
+        json!({"items": [item("missing"), item("core")]}),
+    ));
+    assert_eq!(run.exit, 20, "{}", run.document());
+    let refused = run.item(0);
+    assert_eq!(label(&refused), "declined", "{refused}");
+    assert_eq!(
+        refused["record"]["cause"]["kind"], "invalid-input",
+        "{refused}"
+    );
+    assert_eq!(
+        refused["record"]["cause"]["code"], "invalid_runtime_input",
+        "{refused}"
+    );
+    assert_eq!(
+        refused["record"]["diagnostic"]["cause"], "invalid-value",
+        "{refused}"
+    );
+    assert_eq!(label(&run.item(1)), "proved", "{}", run.document());
+}
+
 /// FR-636-AC-2: global deadlock freedom agrees with projection.
 #[trace("TC-1596", "FR-636-AC-2")]
 #[test]
