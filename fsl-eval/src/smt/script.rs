@@ -14,6 +14,7 @@
 
 use std::fmt;
 use std::marker::PhantomData;
+use std::mem::size_of;
 use std::ops::Not;
 
 use filament_exact::{
@@ -286,7 +287,10 @@ impl Term {
     /// The stop of an integer spelling.
     pub fn text(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<String, Stop> {
         let mut out = String::new();
-        self.print(&mut out, bounds, storage)?;
+        self.print(bounds, storage, None, |piece| {
+            out.push_str(piece);
+            Ok(true)
+        })?;
         Ok(out)
     }
 
@@ -294,55 +298,96 @@ impl Term {
     /// the canonical printing writes them.
     fn print(
         &self,
-        out: &mut String,
         bounds: &Bounds,
         storage: &StorageBudget,
+        lease: Option<StorageLease>,
+        mut emit: impl FnMut(&str) -> Result<bool, Stop>,
     ) -> Result<(), Stop> {
-        let mut pending = vec![Piece::Term(self)];
-        while let Some(piece) = pending.pop() {
+        let mut pending = PrintStack {
+            pieces: Vec::new(),
+            lease,
+        };
+        pending.extend([Piece::Term(self)])?;
+        while let Some(piece) = pending.pieces.pop() {
+            if pending.lease.is_some() {
+                bounds.poll()?;
+            }
+            macro_rules! write_piece {
+                ($piece:expr) => {
+                    if !emit($piece)? {
+                        return Ok(());
+                    }
+                };
+            }
             let term = match piece {
                 Piece::Text(text) => {
-                    out.push_str(text);
+                    write_piece!(text);
                     continue;
                 }
                 Piece::Integer(value) => {
-                    print_integer(value, out, bounds, storage)?;
+                    if !print_number(value, "", bounds, storage, &mut emit)? {
+                        return Ok(());
+                    }
+                    continue;
+                }
+                Piece::Operands(terms) => {
+                    if let Some((term, remaining)) = terms.split_first() {
+                        write_piece!(" ");
+                        pending.extend([Piece::Operands(remaining), Piece::Term(term)])?;
+                    }
                     continue;
                 }
                 Piece::Term(term) => term,
             };
             match term {
                 Self::Bool(value) | Self::Cond(value) => {
-                    out.push_str(if *value { "true" } else { "false" });
+                    write_piece!(if *value { "true" } else { "false" });
                 }
-                Self::Int(value) => print_number(value, "", out, bounds, storage)?,
-                Self::Real(value) => print_number(value, ".0", out, bounds, storage)?,
-                Self::Const(symbol) => out.push_str(symbol),
+                Self::Int(value) | Self::Real(value) => {
+                    let suffix = if matches!(term, Self::Real(_)) {
+                        ".0"
+                    } else {
+                        ""
+                    };
+                    if !print_number(value, suffix, bounds, storage, &mut emit)? {
+                        return Ok(());
+                    }
+                }
+                Self::Const(symbol) => {
+                    write_piece!(symbol);
+                }
                 Self::Scale(factor, inner) => {
-                    out.push_str("(* ");
-                    print_integer(factor, out, bounds, storage)?;
-                    out.push(' ');
-                    pending.extend([Piece::Text(")"), Piece::Term(inner)]);
+                    write_piece!("(* ");
+                    if !print_number(factor, "", bounds, storage, &mut emit)? {
+                        return Ok(());
+                    }
+                    write_piece!(" ");
+                    pending.extend([Piece::Text(")"), Piece::Term(inner)])?;
                 }
                 Self::Modulo(inner, divisor) => {
-                    out.push_str("(mod ");
+                    write_piece!("(mod ");
                     pending.extend([
                         Piece::Text(")"),
                         Piece::Integer(divisor),
                         Piece::Text(" "),
                         Piece::Term(inner),
-                    ]);
+                    ])?;
+                }
+                list @ (Self::And(terms) | Self::Or(terms) | Self::Add(terms)) => {
+                    write_piece!("(");
+                    write_piece!(list.head());
+                    pending.extend([Piece::Text(")"), Piece::Operands(terms)])?;
                 }
                 application => {
                     // `(head t ...)`: each operand follows one space.
-                    out.push('(');
-                    out.push_str(application.head());
-                    pending.push(Piece::Text(")"));
-                    let first = pending.len();
+                    write_piece!("(");
+                    write_piece!(application.head());
+                    pending.extend([Piece::Text(")")])?;
+                    let first = pending.pieces.len();
                     for operand in application.operands() {
-                        pending.extend([Piece::Text(" "), Piece::Term(operand)]);
+                        pending.extend([Piece::Text(" "), Piece::Term(operand)])?;
                     }
-                    pending[first..].reverse();
+                    pending.pieces[first..].reverse();
                 }
             }
         }
@@ -537,8 +582,41 @@ impl Term {
 /// A piece of output still to be written by an iterative printer.
 enum Piece<'t> {
     Term(&'t Term),
+    Operands(&'t [Term]),
     Text(&'static str),
     Integer(&'t Integer),
+}
+
+struct PrintStack<'t> {
+    pieces: Vec<Piece<'t>>,
+    lease: Option<StorageLease>,
+}
+
+impl<'t> PrintStack<'t> {
+    fn extend<const N: usize>(&mut self, pieces: [Piece<'t>; N]) -> Result<(), Stop> {
+        if let Some(lease) = &mut self.lease {
+            let needed = self.pieces.len().saturating_add(N);
+            if needed > self.pieces.capacity() {
+                let capacity = needed.max(self.pieces.capacity().saturating_mul(2));
+                let bytes = capacity.saturating_mul(size_of::<Piece<'t>>());
+                lease.resize(length_amount(bytes))?;
+                self.pieces
+                    .try_reserve_exact(capacity - self.pieces.len())
+                    .map_err(|_| {
+                        Stop::Physical(PhysicalStop::Allocation {
+                            requested_bytes: bytes,
+                        })
+                    })?;
+                lease.resize(length_amount(
+                    self.pieces
+                        .capacity()
+                        .saturating_mul(size_of::<Piece<'t>>()),
+                ))?;
+            }
+        }
+        self.pieces.extend(pieces);
+        Ok(())
+    }
 }
 
 impl Drop for Term {
@@ -701,36 +779,18 @@ impl std::ops::Not for Term {
     }
 }
 
-fn print_integer(
-    value: &Integer,
-    out: &mut String,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<(), Stop> {
-    print_number(value, "", out, bounds, storage)
-}
-
 fn print_number(
     value: &Integer,
     suffix: &str,
-    out: &mut String,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<(), Stop> {
+    emit: &mut impl FnMut(&str) -> Result<bool, Stop>,
+) -> Result<bool, Stop> {
     let text = value.to_decimal_text(bounds, storage)?;
     match text.as_str().strip_prefix('-') {
-        Some(magnitude) => {
-            out.push_str("(- ");
-            out.push_str(magnitude);
-            out.push_str(suffix);
-            out.push(')');
-        }
-        None => {
-            out.push_str(text.as_str());
-            out.push_str(suffix);
-        }
+        Some(magnitude) => Ok(emit("(- ")? && emit(magnitude)? && emit(suffix)? && emit(")")?),
+        None => Ok(emit(text.as_str())? && emit(suffix)?),
     }
-    Ok(())
 }
 
 /// A printable SMT-LIB symbol for `name`: itself when it is a simple symbol,
@@ -848,10 +908,41 @@ impl Script {
         Ok(script)
     }
 
-    pub(super) fn define_tuple_binding(
+    pub(super) fn define_tuple_real(
         &mut self,
         name: &str,
-        real: bool,
+        term: &Term,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), Stop> {
+        self.begin_tuple_binding(name, "Real")?;
+        self.print_tuple_term(term, bounds, storage)?;
+        self.end_tuple_binding()
+    }
+
+    pub(super) fn begin_tuple_binding(&mut self, name: &str, sort: &str) -> Result<(), Stop> {
+        self.push(&["(define-fun ", name, " () ", sort, " "])
+    }
+
+    pub(super) fn end_tuple_binding(&mut self) -> Result<(), Stop> {
+        self.push(&[")\n"])?;
+        self.declared += 1;
+        Ok(())
+    }
+
+    pub(super) fn assert_tuple(
+        &mut self,
+        term: &Term,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), Stop> {
+        self.push(&["(assert "])?;
+        self.print_tuple_term(term, bounds, storage)?;
+        self.push(&[")\n"])
+    }
+
+    pub(super) fn print_tuple_term(
+        &mut self,
         term: &Term,
         bounds: &Bounds,
         storage: &StorageBudget,
@@ -859,16 +950,15 @@ impl Script {
         if self.exceeded {
             return Ok(());
         }
-        let body = term.text(bounds, storage)?;
-        let sort = if real { "Real" } else { "Bool" };
-        self.push(&["(define-fun ", name, " () ", sort, " ", &body, ")\n"])?;
-        self.declared += 1;
-        Ok(())
+        term.print(bounds, storage, Some(storage.reserve(0)?), |piece| {
+            self.push(&[piece])?;
+            Ok(!self.exceeded)
+        })
     }
 
     /// Append `pieces` as one command, or mark the script exceeded when the
     /// command would pass the byte limit.
-    fn push(&mut self, pieces: &[&str]) -> Result<(), Stop> {
+    pub(super) fn push(&mut self, pieces: &[&str]) -> Result<(), Stop> {
         let length = pieces
             .iter()
             .fold(0_usize, |total, piece| total.saturating_add(piece.len()));

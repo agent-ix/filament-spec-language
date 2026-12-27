@@ -281,20 +281,22 @@ fn exact_tuple_numeric_operations_and_native_stop_boundaries() {
             Holds,
         ),
         (
-            "let a: Decimal[-30, 30; 0, 2] = decimal(5, 1) in \
-             let b: Decimal[-30, 30; 0, 2] = decimal(50, 2) in \
+            "let a: Decimal[-30, 30; 0, 2; exact] = decimal(5, 1) in \
+             let b: Decimal[-30, 30; 0, 2; exact] = decimal(50, 2) in \
              let c = a + b in let d = c - a in let e = a * b in \
              let f = e / d in let g = -f in \
              a = b and c = decimal(1, 0) and d = b and e < f and g < e",
             Holds,
         ),
-        ("rational(1, 2) = rational(1, 3)", False),
+        ("let a: Rational[1, 1; 1, 3] = rational(1, 2) in a = rational(1, 3)", False),
         ("if x.i = 0 then true else (let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1))", Holds),
         ("x.i = 0 or (let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1))", Holds),
+        ("x.i != 0 and (let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1))", False),
+        ("x.i != 0 implies (let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1))", Holds),
         ("let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1)", DivisionByZero),
         ("let q: Rational[1, 2; 2, 2] = (1 + x.i) / (1 + x.i) in q = rational(1, 2)", RationalOutOfDomain),
-        ("let one: Decimal[0, 20; 0, 2] = decimal(1, 0) in let three: Decimal[0, 20; 0, 2] = decimal(3, 0) in one / three = one", InexactDecimal),
-        ("let d: Decimal[0, 20; 1, 2] = decimal(15, 1) in d + d = d", DecimalOutOfDomain),
+        ("let one: Decimal[0, 20; 0, 2; exact] = decimal(1, 0) in let three: Decimal[0, 20; 0, 2; exact] = decimal(3, 0) in one / three = one", InexactDecimal),
+        ("let d: Decimal[0, 20; 1, 2; exact] = decimal(15, 1) in d + d = d", DecimalOutOfDomain),
     ];
     let cancel = filament_exact::Cancel::new();
     let root = crate::route::TestRoot::with_limits(UNLIMITED, &cancel);
@@ -327,7 +329,7 @@ fn exact_tuple_request_wide_limits_and_canonical_members() {
     use fsl_eval::smt::{Measure, Refusal, SmtEncodingRefusal};
 
     let body = "let q: Rational[1, 2; 1, 2] = 2 / (1 + y.i) in \
-                let d: Decimal[-2, 2; 0, 1] = decimal(1, 1) in \
+                let d: Decimal[-2, 2; 0, 1; exact] = decimal(1, 1) in \
                 q = rational(1, 1) and d + d = decimal(2, 1)";
     let (package, (relation, _), _) =
         relation_claims::package_and_relation(Vault::Secure, &declaration(body));
@@ -367,6 +369,48 @@ fn exact_tuple_request_wide_limits_and_canonical_members() {
         "{script}"
     );
     assert_eq!(script.matches("(= v1 0.0)").count(), 1, "{script}");
+    assert!(
+        script.contains(concat!(
+            "(define-fun d1 () Bool (or (= v1 (- 2.0)) (= v1 (- 1.0)) (= v1 0.0) ",
+            "(= v1 1.0) (= v1 2.0) (= v1 (/ (- 1.0) 5.0)) (= v1 (/ (- 1.0) 10.0)) ",
+            "(= v1 (/ 1.0 10.0)) (= v1 (/ 1.0 5.0))))\n",
+        )),
+        "{script}"
+    );
+
+    let longest = u64::try_from(exact.undefined().len().max(exact.false_value().len()))
+        .expect("fixture byte length fits");
+    let caps = |max_constants, max_script_bytes| {
+        encode_exact_relation_tuple(
+            &package,
+            &relation,
+            &integer_arguments(&relation),
+            &SmtEncodingLimits {
+                max_constants,
+                max_script_bytes,
+                ..SmtEncodingLimits::default()
+            },
+            &ctx,
+        )
+    };
+    assert_eq!(
+        caps(4, longest).expect("both scripts including closing commands fit exactly"),
+        exact
+    );
+    assert!(matches!(
+        caps(3, longest),
+        Err(SmtEncodingRefusal::Refused(Refusal::TooLarge {
+            measure: Measure::Constants,
+            value: 4,
+            limit: 3,
+            ..
+        }))
+    ));
+    assert!(
+        matches!(caps(4, longest - 1), Err(SmtEncodingRefusal::Refused(Refusal::TooLarge {
+        measure: Measure::ScriptBytes, value, limit, ..
+    })) if value == longest && limit == longest - 1)
+    );
     assert_native(
         &package,
         &relation,
@@ -388,6 +432,158 @@ fn exact_tuple_request_wide_limits_and_canonical_members() {
             "sat"
         );
     }
+}
+
+#[trace("TC-900", "FR-315-AC-65")]
+#[test]
+fn exact_tuple_compares_admitted_decimal_binders_at_different_scales() {
+    use filament_exact::{Decimal, Integer};
+    use serde_json::json;
+
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&hyper_world::document(false, false)).expect("vault model JSON");
+    let parameter = &mut document["types"][1]["operations"][0]["params"][0];
+    parameter["typeRef"] = json!("ix://filament/native/Decimal");
+    parameter["decimal"] = json!({"precision": 2, "scale": 2});
+    let (package, (relation, _), _) = relation_claims::package_and_relation_with_document(
+        serde_json::to_vec(&document).expect("Decimal parameter model JSON"),
+        Vault::Custom("post Step using v on V::Vault::step { self.l = 0 }\n"),
+        &declaration("x.i = y.i"),
+    );
+    let cancel = filament_exact::Cancel::new();
+    let root = crate::route::TestRoot::with_limits(UNLIMITED, &cancel);
+    let mut ctx = root.exec();
+    let arguments = |ctx: &fsl_eval::context::EvalContext<'_>| {
+        let decimal = |coefficient, scale| {
+            let value = Decimal::from_coefficient(
+                Integer::from(coefficient),
+                scale,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("concrete Decimal argument");
+            assert_eq!(value.representation().scale(), scale);
+            Value::Decimal(value)
+        };
+        bound_arguments(&relation, decimal(5_i64, 1), decimal(50_i64, 2))
+    };
+    let queries = encode_exact_relation_tuple(
+        &package,
+        &relation,
+        &arguments(&ctx),
+        &SmtEncodingLimits::default(),
+        &ctx,
+    )
+    .expect("both original Decimal arguments admit");
+    let native = arguments(&ctx);
+    assert_native(
+        &package,
+        &relation,
+        native.into(),
+        NativeResult::Holds,
+        &mut ctx,
+    );
+    assert_probes(&queries, NativeResult::Holds);
+}
+
+#[trace("TC-900", "FR-315-AC-64")]
+#[test]
+fn exact_tuple_accepts_receivers_from_inherited_operation_transitions() {
+    use fsl_eval::simulation::model::ModelSystem;
+    use serde_json::json;
+
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&hyper_world::document(false, false)).expect("vault model JSON");
+    let child = hyper_world::ident("SpecialVault");
+    document["types"].as_array_mut().expect("object types").push(json!({
+        "identity": child, "displayName": "SpecialVault",
+        "kind": {"module": hyper_world::PACKAGE, "name": "object_type"},
+        "origin": {"generated": {"generatorIdentity": child, "generatorVersion": "1.0.0", "inputIdentities": [child]}},
+        "roles": [], "constraints": [], "extensions": [], "unknownPolicy": "reject",
+        "supertypes": [hyper_world::ident("Vault")], "fields": [], "operations": [], "relationships": []
+    }));
+    let (package, (relation, _), document) = relation_claims::package_and_relation_with_document(
+        serde_json::to_vec(&document).expect("emit inherited fixture"),
+        Vault::Secure,
+        &declaration("let z: Rational[1, 1; 1, 2] = 1 / (1 + x.i) in z = rational(1, 1)"),
+    );
+    let cancel = filament_exact::Cancel::new();
+    let root = crate::route::TestRoot::with_limits(UNLIMITED, &cancel);
+    let mut ctx = root.exec();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], ctx.bounds(), ctx.builder())
+            .expect("inherited package input");
+    let mut snapshots = DocumentProvision::default();
+    let snapshot = crate::shared_world::write_snapshot(
+        &mut snapshots,
+        "inherited",
+        hyper_world::PACKAGE,
+        vec![json!({
+            "population": hyper_world::ident("vaults"), "complete": true,
+            "objects": [{"key":"v", "type": child, "fields": {"h": {"integer":"0"}, "l": {"integer":"0"}}}]
+        })],
+    );
+    let outcome = check_model_relation(
+        ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            relation: &relation,
+            package: &package,
+            subjects: relation_claims::subjects(&package, &packages, &snapshots, &[snapshot]),
+            limits: ModelCheckLimits::default(),
+            max_depth: None,
+        },
+        &mut ctx,
+    )
+    .expect("accept an actual inherited operation over the vault population");
+    let ModelRelationOutcome::Refuted { counterexample, .. } = outcome else {
+        panic!("a checked false tuple over inherited operations: {outcome:?}");
+    };
+    let mut arguments = Vec::new();
+    for trace in &counterexample.traces {
+        let Some(fsl_replay::HyperStep::Model(step)) = trace.steps.last() else {
+            panic!("a trace ends with its inherited step");
+        };
+        let receiver =
+            ModelSystem::transition_receiver(&step.transition, ctx.bounds(), ctx.builder())
+                .expect("native receiver admits")
+                .expect("native transition records its receiver");
+        let filament_exact::ValueType::Reference(declared) =
+            &relation.parameters()[arguments.len()].1
+        else {
+            panic!("expected a receiver binder");
+        };
+        assert_ne!(
+            receiver.object_type(),
+            declared,
+            "the witness keeps its most-specific type"
+        );
+        arguments.push(Value::Reference(receiver));
+        let wire: serde_json::Value =
+            serde_json::from_str(&step.transition.arguments()[0]).expect("native argument JSON");
+        let integer = wire["value"]
+            .as_str()
+            .expect("integer text")
+            .parse::<i128>()
+            .expect("fixture integer fits");
+        arguments.push(Value::Integer(fixture_integer_value(integer)));
+    }
+    let pair = encode_exact_relation_tuple(
+        &package,
+        &relation,
+        &arguments,
+        &SmtEncodingLimits::default(),
+        &ctx,
+    )
+    .expect("subtype receiver conforms to its declaring binder");
+    assert_native(
+        &package,
+        &relation,
+        arguments,
+        NativeResult::False,
+        &mut ctx,
+    );
+    assert_probes(&pair, NativeResult::False);
 }
 
 fn rational_model_document() -> Vec<u8> {

@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-315 concrete exact-numeric relation queries for FSpec FR-837 parity.
 
-use std::mem::size_of;
-
 use filament_checked::model::hyper::CheckedModelRelation;
 use filament_exact::{
     evaluate_integer_arithmetic, Bounds, Decimal, DecimalType, Integer, IntegerArithmetic,
     Rational, RationalDomain, Stop, StorageBudget, Value, ValueType,
 };
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
@@ -80,7 +78,15 @@ pub fn encode_exact_relation_tuple(
     }
     let mut slots = Vec::new();
     for (value, (_, value_type)) in arguments.iter().zip(relation.parameters()) {
-        if !value_type.admits(value, bounds, storage)? {
+        let admits = match (value, value_type) {
+            (Value::Reference(reference), ValueType::Reference(declared)) => package
+                .checked()
+                .scope()
+                .types()
+                .conforms(reference.object_type(), declared, bounds, storage)?,
+            _ => value_type.admits(value, bounds, storage)?,
+        };
+        if !admits {
             return Err(refused("argument outside its checked tuple type").into());
         }
         if matches!(value_type, ValueType::Reference(_)) {
@@ -164,7 +170,10 @@ impl ExactTuple {
         let domain_name = format!("d{position}");
         let value = || Term::constant(value_name.clone());
         self.script
-            .define_tuple_binding(&value_name, true, term, bounds, storage)?;
+            .define_tuple_real(&value_name, term, bounds, storage)?;
+        if self.script.exceeded() {
+            return Err(self.script_refusal());
+        }
 
         let count = domain_count(domain, bounds, storage)?;
         let limit = self.limits.max_candidates;
@@ -176,28 +185,36 @@ impl ExactTuple {
                 limit,
             ));
         };
-        let count = usize::try_from(total - self.candidates)
-            .map_err(|_| too_large(Measure::Candidates, total, limit))?;
         self.candidates = total;
 
-        // Each comparison has one vector slot and up to four boxed terms.
-        // Hold the temporary guard's storage until it has been printed.
-        let bytes = count.saturating_mul(5 * size_of::<Term>() + value_name.len());
-        let _guard_storage = storage.reserve(filament_exact::length_amount(bytes))?;
-        let mut members = Vec::new();
-        members
-            .try_reserve_exact(count)
-            .map_err(|_| SmtEncodingRefusal::Allocation { requested: bytes })?;
-        domain_members(domain, bounds, storage, |literal| {
-            members.push(value().equal(literal))
-        })?;
-        self.script.define_tuple_binding(
-            &domain_name,
-            false,
-            &Term::any(members),
-            bounds,
-            storage,
-        )?;
+        self.script.begin_tuple_binding(&domain_name, "Bool")?;
+        let mut first = None;
+        let mut disjunction = false;
+        if !self.script.exceeded() {
+            domain_members(domain, bounds, storage, |literal| {
+                let equality = value().equal(literal);
+                if !disjunction {
+                    let Some(previous) = first.take() else {
+                        first = Some(equality);
+                        return Ok(true);
+                    };
+                    self.script.push(&["(or "])?;
+                    self.script.print_tuple_term(&previous, bounds, storage)?;
+                    disjunction = true;
+                }
+                self.script.push(&[" "])?;
+                self.script.print_tuple_term(&equality, bounds, storage)?;
+                Ok(!self.script.exceeded())
+            })?;
+            if disjunction {
+                self.script.push(&[")"])?;
+            } else if let Some(only) = first {
+                self.script.print_tuple_term(&only, bounds, storage)?;
+            } else {
+                self.script.push(&["false"])?;
+            }
+        }
+        self.script.end_tuple_binding()?;
         if self.script.exceeded() {
             return Err(self.script_refusal());
         }
@@ -219,12 +236,12 @@ impl ExactTuple {
         storage: &StorageBudget,
     ) -> Result<ExactRelationTupleQueries, SmtEncodingRefusal> {
         let mut false_value = self.script.copy_prelude(storage)?;
-        false_value.assert(
+        false_value.assert_tuple(
             &Term::all([defined.checked_copy(bounds, storage)?, !predicate]),
             bounds,
             storage,
         )?;
-        self.script.assert(&(!defined), bounds, storage)?;
+        self.script.assert_tuple(&(!defined), bounds, storage)?;
         if self.script.closing_command_exceeded() || false_value.closing_command_exceeded() {
             return Err(self.script_refusal());
         }
@@ -280,8 +297,8 @@ fn domain_members(
     domain: ExactDomain<'_>,
     bounds: &Bounds,
     storage: &StorageBudget,
-    mut member: impl FnMut(Term),
-) -> Result<(), Stop> {
+    mut member: impl FnMut(Term) -> Result<bool, Stop>,
+) -> Result<bool, Stop> {
     match domain {
         ExactDomain::Rational(domain) => each_integer(
             domain.numerator().lower(),
@@ -300,16 +317,16 @@ fn domain_members(
                         if rational.numerator() == numerator
                             && rational.denominator() == denominator
                         {
-                            member(rational_term(&rational, bounds, storage)?);
+                            return member(rational_term(&rational, bounds, storage)?);
                         }
-                        Ok(())
+                        Ok(true)
                     },
                 )
             },
         ),
         ExactDomain::Decimal(domain) => {
             for scale in domain.min_scale()..=domain.max_scale() {
-                each_integer(
+                let complete = each_integer(
                     domain.lower(),
                     domain.upper(),
                     bounds,
@@ -322,13 +339,16 @@ fn domain_members(
                             storage,
                         )?;
                         if scale == decimal.normalized().scale().max(domain.min_scale()) {
-                            member(decimal_term(&decimal, bounds, storage)?);
+                            return member(decimal_term(&decimal, bounds, storage)?);
                         }
-                        Ok(())
+                        Ok(true)
                     },
                 )?;
+                if !complete {
+                    return Ok(false);
+                }
             }
-            Ok(())
+            Ok(true)
         }
     }
 }
@@ -338,15 +358,17 @@ fn each_integer(
     upper: &Integer,
     bounds: &Bounds,
     storage: &StorageBudget,
-    mut visit: impl FnMut(&Integer) -> Result<(), Stop>,
-) -> Result<(), Stop> {
+    mut visit: impl FnMut(&Integer) -> Result<bool, Stop>,
+) -> Result<bool, Stop> {
     let mut value = lower.checked_copy(bounds, storage)?;
     let one = Integer::one();
     loop {
         bounds.poll()?;
-        visit(&value)?;
+        if !visit(&value)? {
+            return Ok(false);
+        }
         if &value == upper {
-            return Ok(());
+            return Ok(true);
         }
         value = integer(IntegerArithmetic::Add(&value, &one), bounds, storage)?;
     }
@@ -360,4 +382,51 @@ fn integer(
     into_stop(evaluate_integer_arithmetic(
         operation, None, bounds, storage,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::{IntegerInterval, StorageClass};
+    use ix_trace_rs::trace;
+
+    #[trace("TC-900", "FR-315-AC-66")]
+    #[test]
+    fn wide_exact_domain_stops_at_script_limit_under_tight_builder() {
+        let (bounds, roomy) = crate::test_support::context();
+        let interval = |lower: i64, upper: i64| {
+            IntegerInterval::construct(Integer::from(lower), Integer::from(upper), &bounds, &roomy)
+                .expect("checked interval")
+        };
+        let domain =
+            RationalDomain::construct(interval(-1024, 1024), interval(1, 2), &bounds, &roomy)
+                .expect("checked exact domain");
+        let storage = StorageBudget::new(StorageClass::Workspace, 4096);
+        let limits = SmtEncodingLimits {
+            max_script_bytes: 128,
+            max_candidates: 4098,
+            ..SmtEncodingLimits::default()
+        };
+        let mut exact = ExactTuple {
+            script: Script::exact_tuple(limits.max_script_bytes, &storage)
+                .expect("room for header"),
+            limits,
+            candidates: 0,
+        };
+        assert!(matches!(
+            exact.bind_result(
+                ExactDomain::Rational(&domain),
+                &Term::Real(Integer::zero()),
+                &bounds,
+                &storage
+            ),
+            Err(SmtEncodingRefusal::Refused(Refusal::TooLarge {
+                measure: Measure::ScriptBytes,
+                limit: 128,
+                ..
+            }))
+        ));
+        drop(exact);
+        assert_eq!(storage.live(), 0);
+    }
 }
