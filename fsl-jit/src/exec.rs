@@ -441,6 +441,52 @@ typed_shim!(
         state.run_check_native(&record.data, a, b)
     }
 );
+typed_shim!(
+    integer_arithmetic_shim,
+    filament_checked::node::Arithmetic,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<filament_checked::node::Arithmetic>,
+     a,
+     b| { state.run_integer_arithmetic(record.data, record.meta.operands, a, b) }
+);
+typed_shim!(
+    rational_arithmetic_shim,
+    crate::shim::RationalOperationData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::RationalOperationData<'static>>,
+     a,
+     b| { state.run_rational_arithmetic(&record.data, a, b) }
+);
+typed_shim!(
+    rational_negate_shim,
+    &'static filament_exact::RationalDomain,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::RationalDomain>,
+     a,
+     _| { state.run_rational_negate(record.data, a) }
+);
+typed_shim!(
+    decimal_arithmetic_shim,
+    crate::shim::DecimalOperationData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::DecimalOperationData<'static>>,
+     a,
+     b| { state.run_decimal_arithmetic(&record.data, &record.meta.location, a, b) }
+);
+typed_shim!(
+    decimal_negate_shim,
+    &'static filament_exact::DecimalType,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::DecimalType>,
+     a,
+     _| { state.run_decimal_negate(record.data, &record.meta.location, a) }
+);
+typed_shim!(negate_shim, (), |state: &mut KernelState<'_, '_>,
+                              record: &OperandRecord<()>,
+                              a,
+                              _| {
+    state.run_negate(record.meta.operands, a)
+});
 
 /// The declared kernel shim of a module.
 #[derive(Clone, Copy)]
@@ -448,6 +494,12 @@ pub(crate) struct Shim {
     dispatch: FuncId,
     literal: FuncId,
     check_native: FuncId,
+    integer_arithmetic: FuncId,
+    rational_arithmetic: FuncId,
+    rational_negate: FuncId,
+    decimal_arithmetic: FuncId,
+    decimal_negate: FuncId,
+    negate: FuncId,
     frame_start: FuncId,
     frame_argument: FuncId,
     frame_enter: FuncId,
@@ -470,6 +522,26 @@ impl Shim {
 
     pub(crate) fn check_native(&self) -> FuncId {
         self.check_native
+    }
+
+    pub(crate) fn integer_arithmetic(&self) -> FuncId {
+        self.integer_arithmetic
+    }
+
+    pub(crate) fn rational_arithmetic(&self) -> FuncId {
+        self.rational_arithmetic
+    }
+    pub(crate) fn rational_negate(&self) -> FuncId {
+        self.rational_negate
+    }
+    pub(crate) fn decimal_arithmetic(&self) -> FuncId {
+        self.decimal_arithmetic
+    }
+    pub(crate) fn decimal_negate(&self) -> FuncId {
+        self.decimal_negate
+    }
+    pub(crate) fn negate(&self) -> FuncId {
+        self.negate
     }
 
     pub(crate) fn frame_start(&self) -> FuncId {
@@ -538,6 +610,21 @@ impl Machine {
         builder.symbol("fsl_jit_shim", KernelTable { shim }.shim() as *const u8);
         builder.symbol("fsl_jit_literal", literal_shim as *const u8);
         builder.symbol("fsl_jit_check_native", check_native_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_integer_arithmetic",
+            integer_arithmetic_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_rational_arithmetic",
+            rational_arithmetic_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_rational_negate", rational_negate_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_decimal_arithmetic",
+            decimal_arithmetic_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_decimal_negate", decimal_negate_shim as *const u8);
+        builder.symbol("fsl_jit_negate", negate_shim as *const u8);
         builder.symbol("fsl_jit_frame_start", frame_start_shim as *const u8);
         builder.symbol("fsl_jit_frame_argument", frame_argument_shim as *const u8);
         builder.symbol("fsl_jit_frame_enter", frame_enter_shim as *const u8);
@@ -579,6 +666,44 @@ impl Machine {
             .map_err(|_| MachineError::Unavailable)?;
         let check_native = module
             .declare_function("fsl_jit_check_native", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let integer_arithmetic = module
+            .declare_function(
+                "fsl_jit_integer_arithmetic",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let rational_arithmetic = module
+            .declare_function(
+                "fsl_jit_rational_arithmetic",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let rational_negate = module
+            .declare_function(
+                "fsl_jit_rational_negate",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let decimal_arithmetic = module
+            .declare_function(
+                "fsl_jit_decimal_arithmetic",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let decimal_negate = module
+            .declare_function(
+                "fsl_jit_decimal_negate",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let negate = module
+            .declare_function("fsl_jit_negate", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
         let frame_start = module
             .declare_function("fsl_jit_frame_start", Linkage::Import, &literal_signature)
@@ -635,6 +760,12 @@ impl Machine {
                 dispatch: id,
                 literal,
                 check_native,
+                integer_arithmetic,
+                rational_arithmetic,
+                rational_negate,
+                decimal_arithmetic,
+                decimal_negate,
+                negate,
                 frame_start,
                 frame_argument,
                 frame_enter,

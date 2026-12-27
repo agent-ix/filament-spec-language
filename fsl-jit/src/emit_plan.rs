@@ -87,6 +87,12 @@ pub(crate) fn emit<'g>(
             shim: shim.id(),
             literal_shim: shim.literal(),
             check_native_shim: shim.check_native(),
+            integer_arithmetic_shim: shim.integer_arithmetic(),
+            rational_arithmetic_shim: shim.rational_arithmetic(),
+            rational_negate_shim: shim.rational_negate(),
+            decimal_arithmetic_shim: shim.decimal_arithmetic(),
+            decimal_negate_shim: shim.decimal_negate(),
+            negate_shim: shim.negate(),
             frame_start_shim: shim.frame_start(),
             frame_argument_shim: shim.frame_argument(),
             frame_enter_shim: shim.frame_enter(),
@@ -200,6 +206,12 @@ struct Emit<'b, 'm, 'g> {
     shim: FuncId,
     literal_shim: FuncId,
     check_native_shim: FuncId,
+    integer_arithmetic_shim: FuncId,
+    rational_arithmetic_shim: FuncId,
+    rational_negate_shim: FuncId,
+    decimal_arithmetic_shim: FuncId,
+    decimal_negate_shim: FuncId,
+    negate_shim: FuncId,
     frame_start_shim: FuncId,
     frame_argument_shim: FuncId,
     frame_enter_shim: FuncId,
@@ -703,6 +715,93 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 a,
                 b,
             );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::Arithmetic(operator)),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.integer_arithmetic_shim,
+                *operator,
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::Rational { operator, domain }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.rational_arithmetic_shim,
+                crate::shim::RationalOperationData {
+                    operator: *operator,
+                    domain: *domain,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::RationalNegate(domain)),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.rational_negate_shim,
+                *domain,
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::Decimal { operator, target }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.decimal_arithmetic_shim,
+                crate::shim::DecimalOperationData {
+                    operator: *operator,
+                    target: *target,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::DecimalNegate(target)),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.decimal_negate_shim,
+                *target,
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if matches!(
+            self.ops.get(id).map(|op| &op.kind),
+            Some(ShimOp::Kernel(fsl_plan::KernelOp::Negate))
+        ) {
+            return self.typed_call(self.negate_shim, (), operands, location, sites, a, b);
         }
         if let Some(Operation {
             kind: ShimOp::Frame(kind),

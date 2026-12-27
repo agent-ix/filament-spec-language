@@ -30,7 +30,9 @@ use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarCon
 
 use crate::invariant::JitInvariant;
 use crate::operand_pool::{OperandMeta, OperandRecord};
-use crate::shim::{divide, FrameArgumentData, Op, ShimOp};
+use crate::shim::{
+    divide, DecimalOperationData, FrameArgumentData, Op, RationalOperationData, ShimOp,
+};
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
 use fsl_eval::value::composite::{
@@ -360,12 +362,12 @@ fn decimal_value(
     outcome: Outcome<DecimalResult>,
     exec: &EvalContext<'_>,
     losses: &mut Vec<LocatedLoss>,
-    op: &Op<'_>,
+    location: &ExpressionLocation,
 ) -> Result<Value, Halt> {
     let result = completed(outcome)?;
     if let Some(loss) = result.loss() {
         losses.push(LocatedLoss {
-            location: op.location.clone(),
+            location: location.clone(),
             loss: filament_semantic_value::loss::ValueLoss::Decimal(
                 loss.checked_copy(exec.bounds(), exec.builder())?,
             ),
@@ -725,6 +727,135 @@ impl KernelState<'_, '_> {
             self.exec.builder(),
         ))?;
         Ok(0)
+    }
+
+    pub(crate) fn run_integer_arithmetic(
+        &mut self,
+        operator: Arithmetic,
+        operands: [Repr; 2],
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        let left = integer_operand(operands, &self.values, a, 0)?;
+        let right = integer_operand(operands, &self.values, b, 1)?;
+        let (left, right) = (left.integer()?, right.integer()?);
+        #[cfg(feature = "test-support")]
+        INTEGER_ARITHMETIC_CALLS.with(|calls| {
+            calls
+                .borrow_mut()
+                .push((operator, spelled(left), spelled(right)));
+        });
+        let operation = match operator {
+            Arithmetic::Add => IntegerArithmetic::Add(left, right),
+            Arithmetic::Subtract => IntegerArithmetic::Subtract(left, right),
+            Arithmetic::Multiply => IntegerArithmetic::Multiply(left, right),
+        };
+        let result = completed(evaluate_integer_arithmetic(
+            operation,
+            None,
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        store(&mut self.values, self.exec, &Value::Integer(result))
+    }
+
+    pub(crate) fn run_rational_arithmetic(
+        &mut self,
+        data: &RationalOperationData<'_>,
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
+        let (left, right) = (rational(&left)?, rational(&right)?);
+        let operation = match data.operator {
+            ArithmeticOperator::Add => RationalArithmetic::Add(left, right),
+            ArithmeticOperator::Subtract => RationalArithmetic::Subtract(left, right),
+            ArithmeticOperator::Multiply => RationalArithmetic::Multiply(left, right),
+            ArithmeticOperator::Divide => RationalArithmetic::Divide(left, right),
+        };
+        let result = completed(evaluate_rational_arithmetic(
+            operation,
+            Some(data.domain),
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        store(&mut self.values, self.exec, &Value::Rational(result))
+    }
+
+    pub(crate) fn run_rational_negate(
+        &mut self,
+        domain: &RationalDomain,
+        a: i64,
+    ) -> Result<i64, Halt> {
+        let operand = held(&self.values, a)?;
+        let result = completed(evaluate_rational_arithmetic(
+            RationalArithmetic::Negate(rational(&operand)?),
+            Some(domain),
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        store(&mut self.values, self.exec, &Value::Rational(result))
+    }
+
+    pub(crate) fn run_decimal_arithmetic(
+        &mut self,
+        data: &DecimalOperationData<'_>,
+        location: &ExpressionLocation,
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
+        let (left, right) = (decimal(&left)?, decimal(&right)?);
+        let operation = match data.operator {
+            ArithmeticOperator::Add => DecimalOperation::Add(left, right),
+            ArithmeticOperator::Subtract => DecimalOperation::Subtract(left, right),
+            ArithmeticOperator::Multiply => DecimalOperation::Multiply(left, right),
+            ArithmeticOperator::Divide => DecimalOperation::Divide(left, right),
+        };
+        let result = decimal_value(
+            evaluate_decimal(
+                operation,
+                data.target,
+                self.exec.bounds(),
+                self.exec.builder(),
+            ),
+            self.exec,
+            &mut self.losses,
+            location,
+        )?;
+        store(&mut self.values, self.exec, &result)
+    }
+
+    pub(crate) fn run_decimal_negate(
+        &mut self,
+        target: &DecimalType,
+        location: &ExpressionLocation,
+        a: i64,
+    ) -> Result<i64, Halt> {
+        let operand = held(&self.values, a)?;
+        let result = decimal_value(
+            evaluate_decimal(
+                DecimalOperation::Negate(decimal(&operand)?),
+                target,
+                self.exec.bounds(),
+                self.exec.builder(),
+            ),
+            self.exec,
+            &mut self.losses,
+            location,
+        )?;
+        store(&mut self.values, self.exec, &result)
+    }
+
+    pub(crate) fn run_negate(&mut self, operands: [Repr; 2], a: i64) -> Result<i64, Halt> {
+        let operand = integer_operand(operands, &self.values, a, 0)?;
+        let result = completed(evaluate_integer_arithmetic(
+            IntegerArithmetic::Negate(operand.integer()?),
+            None,
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        store(&mut self.values, self.exec, &Value::Integer(result))
     }
 
     pub(crate) fn run_frame_start(&mut self, callee: &NodeKey) -> Result<i64, Halt> {
@@ -1238,7 +1369,7 @@ impl KernelState<'_, '_> {
                     evaluate_decimal(operation, target, bounds, exec.builder()),
                     exec,
                     losses,
-                    op,
+                    &op.location,
                 )?;
                 store(values, exec, &result)
             }
@@ -1253,7 +1384,7 @@ impl KernelState<'_, '_> {
                     ),
                     exec,
                     losses,
-                    op,
+                    &op.location,
                 )?;
                 store(values, exec, &result)
             }
@@ -1269,7 +1400,7 @@ impl KernelState<'_, '_> {
                         ),
                         exec,
                         losses,
-                        op,
+                        &op.location,
                     )?,
                     Value::Rational(source) => {
                         let numerator = decimal_of(source.numerator(), exec)?;
@@ -1283,7 +1414,7 @@ impl KernelState<'_, '_> {
                             ),
                             exec,
                             losses,
-                            op,
+                            &op.location,
                         )?
                     }
                     _ => return Err(Halt::Fault("jit-convert-decimal-source-is-covered")),
