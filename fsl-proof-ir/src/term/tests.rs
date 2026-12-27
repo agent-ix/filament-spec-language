@@ -62,12 +62,9 @@ impl<'a> Draft<'a> {
         self.try_finish().unwrap()
     }
 
-    fn try_finish(
-        mut self,
-    ) -> Result<PreparedMember<'a, Member<'a>, String, ()>, ProofRefusal<'a>> {
+    fn read_instruction(&mut self) -> Instruction<'a> {
         self.builder.record_read(self.read).unwrap();
-        let read = self
-            .builder
+        self.builder
             .instruction(InstructionInput {
                 operation: Op::Read,
                 inputs: Box::new([]),
@@ -76,7 +73,26 @@ impl<'a> Draft<'a> {
                 site: self.read,
                 origin: self.original,
             })
+            .unwrap()
+    }
+
+    fn try_finish(
+        mut self,
+    ) -> Result<PreparedMember<'a, Member<'a>, String, ()>, ProofRefusal<'a>> {
+        let read = self.read_instruction();
+        let goal = self.builder.goal().unwrap();
+        let assertion = self
+            .instruction(Op::Assert(goal), Box::new([self.predicate]))
             .unwrap();
+        let exit = self.instruction(Op::Return, Box::new([])).unwrap();
+        self.builder
+            .define_block(self.entry, Box::new([]), Box::new([read, assertion]), exit)
+            .unwrap();
+        self.builder.seal(self.entry)
+    }
+
+    fn try_finish(mut self) -> Result<PreparedMember<'a, Member<'a>, String, ()>, Diagnostic<'a>> {
+        let read = self.read_instruction();
         let goal = self.builder.goal().unwrap();
         let assertion = self
             .instruction(Op::Assert(goal), Box::new([self.predicate]))
@@ -485,6 +501,51 @@ fn validation_stops_under_the_original_storage_and_cancellation_owners() {
         }))
     ));
     assert_eq!(member.storage.live(), 0);
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-6")]
+fn cover_cannot_discharge_a_mandatory_goal() {
+    let package = crate::test_support::checked_package();
+    let domain = ValueType::Boolean;
+    let member = Member::inputs(selected(&package), &domain);
+    let seal = |assert_goal| {
+        let mut draft = Draft::open(&member);
+        let read = draft.read_instruction();
+        let goal = draft.builder.goal().unwrap();
+        let mut body = vec![read];
+        if assert_goal {
+            body.push(
+                draft
+                    .instruction(Op::Assert(goal), Box::new([draft.predicate]))
+                    .unwrap(),
+            );
+        }
+        body.push(
+            draft
+                .instruction(Op::Cover, Box::new([draft.predicate]))
+                .unwrap(),
+        );
+        let exit = draft.instruction(Op::Return, Box::new([])).unwrap();
+        draft
+            .builder
+            .define_block(draft.entry, Box::new([]), body.into_boxed_slice(), exit)
+            .unwrap();
+        draft.builder.seal(draft.entry)
+    };
+
+    assert_eq!(
+        seal(false).unwrap_err().code(),
+        DiagnosticCode::MissingMember
+    );
+    let prepared = seal(true).unwrap();
+    let [read, assertion, cover] = prepared.program().blocks()[0].body() else {
+        panic!("the sealed block retains the read and both checks");
+    };
+    assert!(matches!(read.operation(), Op::Read));
+    assert!(matches!(assertion.operation(), Op::Assert(_)));
+    assert!(matches!(cover.operation(), Op::Cover));
+    assert_eq!(assertion.inputs(), cover.inputs());
 }
 
 #[test]

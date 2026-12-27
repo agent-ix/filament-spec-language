@@ -893,6 +893,35 @@ fn a_clause_defined_at_every_case_is_proved() {
 }
 
 #[trace("FSpec-TC-972", "FSpec-FR-483-AC-2")]
+#[test]
+fn a_defined_false_precondition_does_not_cover_its_operation() {
+    let with_guard = |guard| {
+        world(
+            &format!(
+                "pre Guard using v on Config::ConfigVersion::attemptUpdate {{ {guard} }}\n\
+                 post Bounded using v on Config::ConfigVersion::attemptUpdate \
+                 {{ self.versionNumber >= 0 }}\n"
+            ),
+            0,
+        )
+    };
+    let disabled = with_guard("self.versionNumber > 3");
+    assert_proved(&run(&disabled, &clause(&disabled, "Guard"), None));
+    let post = run(&disabled, &clause(&disabled, "Bounded"), None);
+    assert!(
+        matches!(
+            terminal(&post).inconclusive_cause(),
+            Some(ReportedInconclusiveCause::KaniVacuousProof)
+        ),
+        "{:?}",
+        terminal(&post)
+    );
+
+    let enabled = with_guard("self.versionNumber <= 3");
+    assert_proved(&run(&enabled, &clause(&enabled, "Bounded"), None));
+}
+
+#[trace("FSpec-TC-972", "FSpec-FR-483-AC-2")]
 #[trace("FSpec-TC-972", "FSpec-FR-483-AC-1")]
 #[trace("FR-1051-AC-37")]
 #[test]
