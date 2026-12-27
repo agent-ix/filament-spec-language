@@ -41,6 +41,7 @@ pub struct TemporalSmtSelection<'a> {
     subject: ClauseSubject<'a>,
     basis: SmtProofBasis,
     certificate_limits: CertificateCheckLimits,
+    trusted_linked_smt_grant: bool,
 }
 
 /// The native envelope projection shared by linked temporal-family targets.
@@ -184,6 +185,8 @@ pub enum TemporalSmtAnswerRefusal {
 pub enum TemporalSmtFailure {
     /// The owner could not bind an evaluable model subject.
     NoSubject,
+    /// The selected provider was registered without the application's grant.
+    ExactModelRegistration,
     /// Native subject or identity preparation stopped or refused.
     Subject(PolicyStateError),
     /// FR-315 refused or stopped before printing a solver query.
@@ -477,7 +480,7 @@ pub(crate) fn item<'a>(
     package: &'a CheckedPackage,
     item: &'a ClaimItem,
     subject: ClauseSubject<'a>,
-    backend: &BackendId,
+    engine: &Engine,
     binding: &SubjectBinding<'a>,
     engines: &Engines,
     (limits, shared): (&AnalyzeLimits, Option<Shared<'a>>),
@@ -510,15 +513,16 @@ pub(crate) fn item<'a>(
         },
         _ => return None,
     };
-    let selected = checked_projection(item, backend, binding, limits);
+    let selected = checked_projection(item, engine.id(), binding, limits);
     let selected = TemporalSmtSelection {
         selected,
         subject,
         basis,
         certificate_limits: super::induction_check_limits(&limits.engines),
+        trusted_linked_smt_grant: engine.has_trusted_linked_smt_grant(),
     };
     work(
-        (package, item, backend),
+        (package, item, engine.id()),
         binding,
         engines,
         (limits, shared),
@@ -713,6 +717,9 @@ pub(super) fn finish(
         Contribution::Failure { cause, .. } => {
             let refusal = match cause {
                 TemporalSmtFailure::NoSubject => unsupported("solver-subject"),
+                TemporalSmtFailure::ExactModelRegistration => {
+                    unsupported("exact-model-registration")
+                }
                 TemporalSmtFailure::Subject(PolicyStateError::Stopped(stop))
                 | TemporalSmtFailure::Evidence(TemporalSmtEvidenceError::Subject(
                     PolicyStateError::Stopped(stop),

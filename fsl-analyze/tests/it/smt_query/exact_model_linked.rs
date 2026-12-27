@@ -13,7 +13,7 @@ use fsl_analyze::analyze::{
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_analyze::provider::{
     ExactTemporalModelFailure, ExactTemporalModelInvocation, ExternalProvider, ProviderAnswer,
-    ProviderRequest, ProviderTarget,
+    ProviderRequest, ProviderTarget, TemporalSmtFailure,
 };
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
@@ -37,7 +37,7 @@ use serde_json::{json, Value};
 use super::exact_model_parity::execute;
 use super::{ModelDocuments, CONTRACT};
 
-const BACKEND: &str = "test-exact-model-smt";
+const BACKEND: &str = "smt";
 const SOLVER_MODEL: &[u8] = br"sat
 (
   (define-fun h0 () Bool false) (define-fun h1 () Bool false)
@@ -50,6 +50,7 @@ const SOLVER_MODEL: &[u8] = br"sat
 #[derive(Debug)]
 struct ExactProvider {
     executable: Option<OsString>,
+    expected_grant: bool,
 }
 
 impl ExternalProvider for ExactProvider {
@@ -70,6 +71,28 @@ impl ExternalProvider for ExactProvider {
         let caller = request.exec();
         let mut exec =
             EvalContext::route_root_with_owner(caller.bounds(), caller.builder().clone());
+        if !self.expected_grant {
+            assert!(selected
+                .bind(&exec)
+                .expect("ordinary binding still works")
+                .is_some());
+            return Ok(request
+                .items()
+                .iter()
+                .zip([selected, other])
+                .map(|(item, target)| {
+                    let Err(ExactTemporalModelFailure::Selection(
+                        failure @ TemporalSmtFailure::ExactModelRegistration,
+                    )) = target.exact_model_qualification(&mut exec)
+                    else {
+                        panic!("a generic registration with the same metadata lacks the grant");
+                    };
+                    request
+                        .temporal_smt_failure(item.index(), failure)
+                        .expect("normal linked refusal contribution")
+                })
+                .collect());
+        }
         let build = |exec: &mut EvalContext<'_>| {
             selected
                 .exact_model_qualification(exec)
@@ -216,7 +239,7 @@ fn decimal_counter_inputs() -> (ModelDocuments, Vec<DocumentRef>) {
     (documents, initial)
 }
 
-#[trace("FR-315-AC-67", "FR-315-AC-68")]
+#[trace("FR-315-AC-67", "FR-315-AC-68", "FR-950-AC-6")]
 #[test]
 fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
     let (documents, initial) = decimal_counter_inputs();
@@ -234,8 +257,20 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
         candidate.clone(),
         ProviderOrigin::Linked,
         ProviderParty::FirstParty,
-        [(Capability::TemporalSatisfaction, Mode::Bounded)],
-        Some([DomainKind::Integer, DomainKind::Population].into()),
+        [
+            (Capability::ValueValidity, Mode::Bounded),
+            (Capability::ValueValidity, Mode::Unbounded),
+            (Capability::TemporalSatisfaction, Mode::Bounded),
+            (Capability::TemporalSatisfaction, Mode::Unbounded),
+        ],
+        Some(
+            [
+                DomainKind::Integer,
+                DomainKind::Collection,
+                DomainKind::Population,
+            ]
+            .into(),
+        ),
         None,
     )
     .expect("a bounded linked candidate")
@@ -244,65 +279,94 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
         ObligationForm::Induction,
         ObligationForm::MathematicalInteger,
     ]);
-    let executable = std::env::var_os("FILAMENT_CVC5_BIN");
-    let external = Engine::external(
+    let tool = BackendTool::new("filament-contract-codegen", "fixture").expect("tool identity");
+    let lookalike = Engine::external(
+        descriptor.clone(),
+        tool.clone(),
+        Box::new(ExactProvider {
+            executable: None,
+            expected_grant: false,
+        }),
+    )
+    .expect("ordinary linked registration still admits");
+    let trusted = Engine::trusted_linked_smt(
         descriptor,
-        BackendTool::new("test-exact-temporal-provider", "1").expect("tool identity"),
-        Box::new(ExactProvider { executable }),
+        tool,
+        Box::new(ExactProvider {
+            executable: std::env::var_os("FILAMENT_CVC5_BIN"),
+            expected_grant: true,
+        }),
     )
     .expect("the linked fixture registration admits");
-    let mut engines = Engines::fsl().expect("native FSL engines register");
-    engines
-        .with(external)
-        .expect("one separate fixture backend");
-    let items = package
-        .checked()
-        .temporal_clauses()
-        .iter()
-        .enumerate()
-        .map(|(index, node)| NegotiatedItem {
-            item: ClaimItem {
-                request_index: RequestIndex::new(index),
-                claim: fsl_replay::node_occurrence(node),
-                kind: Capability::TemporalSatisfaction,
-                extent: ExtentClassification::Bounded,
-                backend: Some(backend.clone()),
-                candidates: vec![candidate.clone()],
-                options: ItemOptions {
-                    required: true,
-                    ..Default::default()
+    assert_eq!(lookalike.manifest_wire(), trusted.manifest_wire());
+    let run = |engine| {
+        let mut engines = Engines::fsl().expect("native FSL engines register");
+        engines.with(engine).expect("one configured SMT backend");
+        let items = package
+            .checked()
+            .temporal_clauses()
+            .iter()
+            .enumerate()
+            .map(|(index, node)| NegotiatedItem {
+                item: ClaimItem {
+                    request_index: RequestIndex::new(index),
+                    claim: fsl_replay::node_occurrence(node),
+                    kind: Capability::TemporalSatisfaction,
+                    extent: ExtentClassification::Bounded,
+                    backend: Some(backend.clone()),
+                    candidates: vec![candidate.clone()],
+                    options: ItemOptions {
+                        required: true,
+                        ..Default::default()
+                    },
+                    form: Some(ItemForm::Temporal(TemporalItem {
+                        max_depth: Some(1),
+                        ..Default::default()
+                    })),
                 },
-                form: Some(ItemForm::Temporal(TemporalItem {
-                    max_depth: Some(1),
-                    ..Default::default()
-                })),
-            },
-            disposition: RouteDisposition::Supported(candidate.clone()),
-            diagnostic: None,
-        })
-        .collect();
-    let result = analyze(
-        &package,
-        &AnalyzeRequest {
-            binding: SubjectBinding {
-                packages: &documents.packages,
-                snapshots: &documents.snapshots,
-                initial,
-                universe_selectors: Vec::new(),
-                universes: crate::counter::universe(&["c"]),
-            },
-            items,
-            provision: SourceProvision::single(package.checker_record().source(), unit.as_bytes())
+                disposition: RouteDisposition::Supported(candidate.clone()),
+                diagnostic: None,
+            })
+            .collect();
+        analyze(
+            &package,
+            &AnalyzeRequest {
+                binding: SubjectBinding {
+                    packages: &documents.packages,
+                    snapshots: &documents.snapshots,
+                    initial: initial.clone(),
+                    universe_selectors: Vec::new(),
+                    universes: crate::counter::universe(&["c"]),
+                },
+                items,
+                provision: SourceProvision::single(
+                    package.checker_record().source(),
+                    unit.as_bytes(),
+                )
                 .with_temporal_selections(crate::fill::tcb_01_event_position_selection(&package)),
-            certification: Default::default(),
-            invocation: None,
-        },
-        &engines,
-        &AnalyzeLimits::published(DeadlineSupply::Unbounded),
-        &Cancel::new(),
-    )
-    .expect("the real linked analysis admits")
-    .into_value();
+                certification: Default::default(),
+                invocation: None,
+            },
+            &engines,
+            &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &Cancel::new(),
+        )
+        .expect("the real linked analysis admits")
+        .into_value()
+    };
+    let denied = run(lookalike);
+    assert_eq!(denied.records.len(), 2);
+    assert!(
+        denied
+            .records
+            .iter()
+            .all(|record| matches!(record.value().native_value(), TerminalValue::Unsupported(_))),
+        "{:?}",
+        denied.records
+    );
+    assert!(denied.counterexamples.is_empty());
+
+    let result = run(trusted);
     assert_eq!(result.records.len(), 2);
     assert!(
         result

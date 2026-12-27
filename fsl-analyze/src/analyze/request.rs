@@ -1957,7 +1957,7 @@ fn work<'a>(
                             package,
                             item,
                             subject,
-                            engine.id(),
+                            engine,
                             binding,
                             engines,
                             (limits, shared),

@@ -50,14 +50,18 @@ impl TemporalSmtSelection<'_> {
     /// Prepare the model-only route for exact-family qualification. The attempt
     /// owns the checked request association and cannot settle a production proof.
     /// # Errors
-    /// The selection is outside the exact bounded fragment, or preparation
-    /// refused or stopped under the original request.
+    /// The provider lacks the host grant, the selection is outside the exact
+    /// bounded fragment, or preparation refused or stopped under the original
+    /// request.
     #[implements("FR-315-AC-68")]
     pub fn exact_model_qualification(
         &self,
         exec: &mut EvalContext<'_>,
     ) -> Result<ExactTemporalModelInvocation<'_>, ExactTemporalModelFailure> {
         let selection = ExactTemporalModelFailure::Selection;
+        if !self.trusted_linked_smt_grant {
+            return Err(selection(TemporalSmtFailure::ExactModelRegistration));
+        }
         let basis = self.proof_basis();
         let SmtProofBasis::BoundedComplete { depth } = basis else {
             return Err(selection(TemporalSmtFailure::Encoding(
