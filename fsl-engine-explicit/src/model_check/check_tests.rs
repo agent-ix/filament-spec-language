@@ -161,7 +161,10 @@ mod worker_determinism_tests {
         assert_eq!(stop.cause, StopCause::SearchLimit);
         assert_eq!(stop.setting, Some("model_check.native_prepare_work_units"));
         assert_eq!(stop.bound, Some(0));
-        assert_eq!(stop.needed, Some(filament_exact::Needed::AtLeast(1)));
+        assert!(stop.needed.as_ref().is_some_and(|needed| {
+            needed.amount == filament_exact::Needed::AtLeast(1)
+                && needed.unit == fsl_foundation::stop_record::StopUnit::Count
+        }));
     }
 
     #[test]
