@@ -6,7 +6,7 @@ mod frame;
 use std::io;
 
 use filament_exact::{Bounds, Cancel, Integer, Value};
-use filament_semantic_value::declaration::TypeEnvironment;
+use filament_semantic_value::declaration::{TypeEnvironment, TypeEnvironmentLimits};
 use fsl_foundation::eval_storage::EvalStorage;
 use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::value_wire::ValueWireContext;
@@ -23,7 +23,14 @@ fn main() -> io::Result<()> {
     );
     let storage = EvalStorage::defaults();
     let limits = WireLimits::new(&bounds, storage.builder().budget());
-    let types = TypeEnvironment::new([], []).expect("empty fixture type environment");
+    let types = TypeEnvironment::bounded(
+        [],
+        [],
+        TypeEnvironmentLimits::default(),
+        limits.bounds,
+        limits.storage,
+    )
+    .expect("empty fixture type environment");
     let value = frame::read(io::stdin().lock(), ValueWireContext::new(&types, limits))?;
     let input = match value {
         Value::Integer(integer) => integer.to_u64().filter(|value| *value <= 9),
