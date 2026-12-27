@@ -452,6 +452,7 @@ pub(super) struct Graph<'a> {
     by_key: BTreeMap<NodeKey, usize>,
     by_id: BTreeMap<String, usize>,
     closures: std::cell::RefCell<DependencyClosures>,
+    cached_flows: std::cell::RefCell<BTreeMap<usize, Vec<usize>>>,
 }
 
 impl<'a> Graph<'a> {
@@ -480,6 +481,7 @@ impl<'a> Graph<'a> {
             by_key,
             by_id,
             closures: Default::default(),
+            cached_flows: Default::default(),
         })
     }
 
@@ -531,15 +533,24 @@ impl<'a> Graph<'a> {
             .admit(root, progress, |position| self.dependencies(position))
     }
 
+    /// Admit the unsupported root itself before locating the refusal.
+    fn admit_refusal_node(
+        &self,
+        root: usize,
+        progress: &mut ProjectionProgress<'_>,
+    ) -> std::result::Result<(), (&'static str, u64)> {
+        if self.closures.borrow().0.contains_key(&root) {
+            return Ok(());
+        }
+        progress.admit_node()
+    }
+
     /// The flow-equation nodes (each mode's `rates`) of the hybrid modes in
     /// `closure`, once each, in node order.
-    fn flows(
-        &self,
-        closure: &BTreeSet<usize>,
-        cached: &mut BTreeMap<usize, Vec<usize>>,
-    ) -> Result<BTreeSet<usize>> {
+    fn flows(&self, closure: &BTreeSet<usize>) -> Result<BTreeSet<usize>> {
         use std::collections::btree_map::Entry;
 
+        let mut cached = self.cached_flows.borrow_mut();
         let mut flows = BTreeSet::new();
         for &position in closure {
             let positions = match cached.entry(position) {
@@ -669,7 +680,6 @@ pub fn map_package(
         nodes: 0,
         remaining_steps: effective.steps,
     };
-    let mut cached_flows = BTreeMap::new();
     // One slot per requested name, in request order. The slot of an
     // obligation the target can state stays empty until lowering gives it
     // its disposition and regions; no record is assumed `preserved`.
@@ -696,13 +706,10 @@ pub fn map_package(
             .by_key
             .get(key)
             .ok_or_else(|| internal("an obligation's clause is not a node of the package"))?;
-        let closure = match graph.admit_closure(root, &mut progress) {
-            Ok(closure) => closure,
-            Err((setting, bound)) => return Ok(Mapped::Incomplete { setting, bound }),
-        };
-        let index = slots.len();
-        slots.push(None);
         if clause.construct == HYPERPROPERTY {
+            if let Err((setting, bound)) = graph.admit_refusal_node(root, &mut progress) {
+                return Ok(Mapped::Incomplete { setting, bound });
+            }
             unlowered = Some(graph.unlowered(
                 name,
                 root,
@@ -712,7 +719,13 @@ pub fn map_package(
             )?);
             break;
         }
-        let flows = graph.flows(&closure, &mut cached_flows)?;
+        let closure = match graph.admit_closure(root, &mut progress) {
+            Ok(closure) => closure,
+            Err((setting, bound)) => return Ok(Mapped::Incomplete { setting, bound }),
+        };
+        let index = slots.len();
+        slots.push(None);
+        let flows = graph.flows(&closure)?;
         if !flows.is_empty() {
             if let Some(slot) = slots.last_mut() {
                 *slot = Some(Record {

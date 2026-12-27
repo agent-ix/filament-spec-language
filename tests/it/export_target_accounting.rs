@@ -577,7 +577,7 @@ fn an_unimplemented_construct_stops_before_a_later_obligations_node_charge() {
         let mut member = export_member(Target::Tla, obligations);
         member["minimum_fidelity"] = json!("any");
         member["output"] = json!({"file": "m.out"});
-        member["limits"] = json!({"export.nodes": bound});
+        member["limits"] = json!({"export.steps": bound});
         let path = counter_case(directory.path(), Some(&unit), member, true);
         let result = run(&path);
         assert!(!directory.path().join("m.out").exists());
@@ -588,48 +588,29 @@ fn an_unimplemented_construct_stops_before_a_later_obligations_node_charge() {
         assert_eq!(value["export"]["records"], json!([]), "{value}");
         assert_eq!(
             value["export"]["cause"],
-            json!({"type": "limit-reached", "limit": "nodes",
-            "setting": "export.nodes", "value": bound}),
+            json!({"type": "limit-reached", "limit": "steps",
+            "setting": "export.steps", "value": bound}),
             "{value}"
         );
     };
-    let mut first = 1;
-    let mut last = fsl_foundation::Setting::ExportNodes
-        .default_bound()
-        .unwrap();
-    while first < last {
-        let bound = first + (last - first) / 2;
-        let (exit, value) = run_with(&["Equal"], bound);
-        match exit {
-            21 => {
-                assert_eq!(
-                    value["export"]["refusal"]["cause"], "unimplemented-meaning",
-                    "{value}"
-                );
-                last = bound;
-            }
-            22 => {
-                check_stop(&value, bound);
-                first = bound + 1;
-            }
-            _ => panic!("{value}"),
-        }
-    }
-    let (exit, single) = run_with(&["Equal"], first);
+    let (exit, value) = run_with(&["Equal", "Bounded"], 0);
+    assert_eq!(exit, 22, "{value}");
+    check_stop(&value, 0);
+    let (exit, single) = run_with(&["Equal"], 1);
     assert_eq!(exit, 21, "{single}");
     assert_eq!(
         single["export"]["refusal"]["cause"], "unimplemented-meaning",
         "{single}"
     );
-    let (exit, value) = run_with(&["Equal", "Bounded"], first);
+    let (exit, value) = run_with(&["Equal", "Bounded"], 1);
     assert_eq!(exit, 21, "{value}");
     assert_eq!(
         value["export"]["refusal"], single["export"]["refusal"],
         "{value}"
     );
-    let (exit, value) = run_with(&["Bounded", "Equal"], first);
+    let (exit, value) = run_with(&["Bounded", "Equal"], 1);
     assert_eq!(exit, 22, "{value}");
-    check_stop(&value, first);
+    check_stop(&value, 1);
 }
 
 // ---- unrepresented obligation ----------------------------------------------
