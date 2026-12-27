@@ -294,6 +294,7 @@ struct TestProvider {
 struct TestPredicate {
     threshold: i64,
     damage: Option<Damage>,
+    parent_cancel: Option<Cancel>,
 }
 
 impl MutationWindowProvider for TestProvider {
@@ -317,6 +318,7 @@ impl MutationWindowProvider for TestProvider {
                 mutant_threshold
             },
             damage: (!original).then_some(self.damage),
+            parent_cancel: self.parent_cancel.clone(),
         }))
     }
 }

@@ -81,6 +81,7 @@ base64 = "0.22"
 # QSL-3829: the `analyze_heap` target's peak heap per emitted package byte.
 allocation-counter = "0.8.1"
 filament-observation = { workspace = true }
+fsl-engine-mutation = { path = "../fsl-engine-mutation" }
 # QSL-3570's S4 regression reads the feature-gated operand rewrite counter.
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
