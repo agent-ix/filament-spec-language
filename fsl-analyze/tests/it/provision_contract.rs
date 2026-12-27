@@ -113,6 +113,7 @@ fn exact(world: &prob_world::World, limits: ExactProbLimits) -> NegotiatedItem {
                 sampler: None,
                 max_witnesses: None,
                 workers: None,
+                audit_samples: None,
                 symmetry: Vec::new(),
                 timed_sampling: None,
             })),

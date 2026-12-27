@@ -244,6 +244,7 @@ pub(super) fn sampled(world: &World, claim: &str) -> Answer {
     let outcome = check_statistical(
         StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: ModelSubject {
                 simulation: world.request(),
                 proof_bounds: Vec::new(),

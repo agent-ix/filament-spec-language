@@ -84,6 +84,7 @@ fn statistical_interval(world: &World, seed: u64) -> (Rational, Rational, Decisi
     let outcome = check_statistical(
         StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: world.subject(),
             claim: world.claim("Cross"),
             method: StatisticalMethod::ClopperPearson,

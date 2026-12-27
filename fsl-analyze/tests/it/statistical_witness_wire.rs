@@ -38,6 +38,7 @@ fn item(world: &World, claim: &str, max_witnesses: u32) -> Value {
             index: fsl_foundation::RequestIndex::new(0),
             request: StatisticalRequest {
                 workers: 1,
+                audit_samples: None,
                 subject: world.subject(),
                 claim: world.claim(claim),
                 method: StatisticalMethod::Okamoto,
@@ -73,6 +74,7 @@ fn timed_item(world: &crate::timed_world::World, claim_name: &str, max_witnesses
             index: fsl_foundation::RequestIndex::new(0),
             request: StatisticalRequest {
                 workers: 1,
+                audit_samples: None,
                 subject: ModelSubject {
                     simulation: world.request(),
                     proof_bounds: Vec::new(),

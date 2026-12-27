@@ -143,6 +143,7 @@ fn stack_safe_window_deep() {
         let outcome = check_statistical(
             StatisticalRequest {
                 workers: 1,
+                audit_samples: None,
                 subject: ModelSubject {
                     simulation,
                     proof_bounds: Vec::new(),

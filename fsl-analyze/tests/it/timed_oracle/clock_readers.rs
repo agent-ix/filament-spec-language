@@ -473,6 +473,7 @@ pub(super) fn settle<'c>(
     check_statistical(
         StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: ModelSubject {
                 simulation: world.request(),
                 proof_bounds: Vec::new(),

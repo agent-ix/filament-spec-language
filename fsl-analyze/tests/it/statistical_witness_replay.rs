@@ -42,6 +42,7 @@ fn decide(
     let outcome = check_statistical(
         StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: world.subject(),
             claim: world.claim(claim),
             method,
@@ -577,6 +578,7 @@ fn the_provider_entry_serves_a_package_with_a_mixed_workload() {
                 index: RequestIndex::new(0),
                 request: StatisticalRequest {
                     workers: 1,
+                    audit_samples: None,
                     subject: world.subject(),
                     claim: world.claim("Two"),
                     method: StatisticalMethod::Okamoto,
@@ -642,6 +644,7 @@ fn routed<'a>(
         index: fsl_foundation::RequestIndex::new(index),
         request: StatisticalRequest {
             workers: 1,
+            audit_samples: None,
             subject: world.subject(),
             claim: world.claim("Two"),
             method,
