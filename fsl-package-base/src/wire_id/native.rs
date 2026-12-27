@@ -5,7 +5,7 @@ use super::preparation::{GraphProvision, RowProvision};
 use super::*;
 use core::mem::size_of;
 use filament_contract_model::{
-    with_checked_node_order, CheckedNodeComparisonError, CheckedNodeOrderRank,
+    with_checked_node_order, CheckedNodeComparisonError, CheckedNodeOrderIndex,
     CheckedTraversalBudget, NativeJoinLocusSource,
 };
 use filament_exact::{Stop, StorageLease};
@@ -46,6 +46,54 @@ pub enum NativeWireGraphError<E> {
 pub struct NativeIdRanks {
     ranks: Vec<usize>,
     _held: StorageLease,
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-76")]
+fn compare_native_rank_positions<B: CheckedTraversalBudget + ?Sized>(
+    index: &CheckedNodeOrderIndex<'_, '_>,
+    left: usize,
+    right: usize,
+    budget: &mut B,
+) -> Result<std::cmp::Ordering, CheckedNodeComparisonError<B::Error>> {
+    let left_rank = index
+        .rank_at(left, budget, locus())?
+        .expect("the left batch position has a native rank");
+    let right_rank = index
+        .rank_at(right, budget, locus())?
+        .expect("the right batch position has a native rank");
+    Ok(left_rank.cmp(&right_rank).then_with(|| left.cmp(&right)))
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-76")]
+fn sift_native_rank_heap<B: CheckedTraversalBudget + ?Sized>(
+    positions: &mut [usize],
+    mut root: usize,
+    end: usize,
+    index: &CheckedNodeOrderIndex<'_, '_>,
+    budget: &mut B,
+) -> Result<(), CheckedNodeComparisonError<B::Error>> {
+    loop {
+        let left = root * 2 + 1;
+        if left >= end {
+            return Ok(());
+        }
+        let right = left + 1;
+        let child = if right < end
+            && compare_native_rank_positions(index, positions[left], positions[right], budget)?
+                .is_lt()
+        {
+            right
+        } else {
+            left
+        };
+        if compare_native_rank_positions(index, positions[root], positions[child], budget)?.is_lt()
+        {
+            positions.swap(root, child);
+            root = child;
+        } else {
+            return Ok(());
+        }
+    }
 }
 
 impl NativeIdRanks {
@@ -382,33 +430,34 @@ pub fn rank_node_ids_native<B: CheckedTraversalBudget + ?Sized>(
         .len()
         .checked_mul(size_of::<usize>())
         .ok_or(NativeWireGraphError::SizeOverflow)?;
-    let pair_bytes = ids
+    let position_bytes = ids
         .len()
-        .checked_mul(size_of::<(CheckedNodeOrderRank<'static>, usize)>())
+        .checked_mul(size_of::<usize>())
         .ok_or(NativeWireGraphError::SizeOverflow)?;
     let rank_storage = u64::try_from(rank_bytes).map_err(|_| NativeWireGraphError::SizeOverflow)?;
-    let pair_storage = u64::try_from(pair_bytes).map_err(|_| NativeWireGraphError::SizeOverflow)?;
+    let position_storage =
+        u64::try_from(position_bytes).map_err(|_| NativeWireGraphError::SizeOverflow)?;
     with_checked_node_order(ids, budget, locus(), |index, budget| {
         let _ranked_held = budget
             .storage()
-            .reserve(pair_storage)
+            .reserve(position_storage)
             .map_err(|stop| CheckedNodeComparisonError::Budget(stop.into()))?;
-        let mut ranked = Vec::new();
-        ranked.try_reserve_exact(ids.len()).map_err(|source| {
+        let mut ordered = Vec::new();
+        ordered.try_reserve_exact(ids.len()).map_err(|source| {
             CheckedNodeComparisonError::Allocation {
-                requested: pair_bytes,
+                requested: position_bytes,
                 source,
             }
         })?;
-        for position in 0..ids.len() {
-            let rank = index
-                .rank_at(position, budget, locus())?
-                .expect("each input identity has a native rank");
-            ranked.push((rank, position));
+        ordered.extend(0..ids.len());
+        let len = ordered.len();
+        for root in (0..len / 2).rev() {
+            sift_native_rank_heap(&mut ordered, root, len, &index, budget)?;
         }
-        ranked.sort_unstable_by(|(left_rank, left), (right_rank, right)| {
-            left_rank.cmp(right_rank).then_with(|| left.cmp(right))
-        });
+        for end in (1..ordered.len()).rev() {
+            ordered.swap(0, end);
+            sift_native_rank_heap(&mut ordered, 0, end, &index, budget)?;
+        }
 
         let held = budget
             .storage()
@@ -424,7 +473,10 @@ pub fn rank_node_ids_native<B: CheckedTraversalBudget + ?Sized>(
         ranks.resize(ids.len(), 0);
         let mut dense = 0;
         let mut previous = None;
-        for (rank, position) in ranked {
+        for position in ordered {
+            let rank = index
+                .rank_at(position, budget, locus())?
+                .expect("each input identity has a native rank");
             if previous.is_some_and(|prior| prior != rank) {
                 dense += 1;
             }
@@ -489,11 +541,7 @@ mod tests {
                     ranks
                         .rank_at(left_at)
                         .expect("left identity has a rank")
-                        .cmp(
-                            &ranks
-                                .rank_at(right_at)
-                                .expect("right identity has a rank")
-                        ),
+                        .cmp(&ranks.rank_at(right_at).expect("right identity has a rank")),
                     order
                 );
             }
