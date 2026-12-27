@@ -299,8 +299,7 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
         filament_semantic_value::declaration::TypeEnvironment::default(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     );
-    let (bounds, storage) = V2ReadLimits::fixture()
-        .execution_resources(&filament_exact::Cancel::new());
+    let (bounds, storage) = V2ReadLimits::fixture().execution_resources(&filament_exact::Cancel::new());
     let mut checked = 0;
     for case in vectors["reader_cases"].as_array().unwrap() {
         if case["expected"] != "admitted" {
@@ -407,25 +406,66 @@ fn guard_families_deep_clone_compare_debug_and_drop_use_heap_walks() {
 /// inventory must preserve the ambiguous root claim for refusal instead of
 /// silently dropping it.
 #[test]
+#[trace("FR-940-AC-87")]
 fn foreign_ambiguous_bare_state_clause_name_is_not_omitted() {
-    const FOREIGN_FIXTURE: &str = "fixtures/positive-clause-operations.json";
-    let (_fspec, directory, _) = super::fspec_v2_fixtures();
-    let mut envelope = super::read_fixture(&directory.join("positive-clause-operations.json"));
-    for (existing, qualified) in [
-        ("NotAboveThree", vec!["P"]),
-        ("AtMostTwo", vec!["A", "P"]),
-    ] {
+    let (setup_bounds, setup_storage) =
+        V2ReadLimits::fixture().execution_resources(&filament_exact::Cancel::new());
+    let packages = fsl_model_intake::package_input(
+        [include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../examples/config-version/model.semantic-ir.json"
+        ))
+        .as_slice()],
+        &setup_bounds,
+        &setup_storage,
+    )
+    .expect("the fixture model input is valid");
+    let limits = V2ReadLimits::bounded(1 << 24);
+    let mut envelope: Value = serde_json::from_slice(include_bytes!(
+        "../../source_model_availability/timed/fixtures/package.json"
+    ))
+    .expect("the fixture package is JSON");
+    for (existing, qualified) in [("Valid", vec!["P"]), ("TaskClaim", vec!["A", "P"])] {
         let row = envelope["claim_names"]
             .as_array_mut()
             .unwrap()
             .iter_mut()
             .find(|row| row["name"] == existing)
-            .unwrap_or_else(|| panic!("fixture has state clause {existing}"));
+            .unwrap_or_else(|| panic!("fixture has claim {existing}"));
         row["name"] = json!("P");
         row["qualified_name"] = json!(qualified);
     }
-    let admitted = super::admitted_fixture(FOREIGN_FIXTURE, &envelope);
+    let admitted = crate::package_admission::admit_checked_package(
+        &serde_json::to_vec(&envelope).expect("the fixture package serializes"),
+        &packages,
+        limits,
+    )
+    .expect("the fixture package with colliding claim names is admitted");
     let (bounds, storage) = V2ReadLimits::fixture().execution_resources(&filament_exact::Cancel::new());
+    let identities = crate::ReadIdentityRows::read(
+        include_bytes!("../../source_model_availability/timed/fixtures/identities.json"),
+        &admitted,
+        &bounds,
+        &storage,
+    )
+    .expect("the source-object identity fixture joins");
+    let equality = crate::ReadEqualityRows::read(
+        include_bytes!("../../source_model_availability/timed/fixtures/equality.json"),
+        &admitted,
+        &bounds,
+        &storage,
+    )
+    .expect("the equality witness fixture joins");
+    let bare = crate::BarePackage::new(&admitted)
+        .with_supply(
+            crate::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &bounds,
+            &storage,
+        )
+        .expect("the fixture identity and equality supply joins");
     let mut preparation = crate::input_preparation::InputPreparation::new(
         &bounds,
         &storage,
@@ -434,20 +474,49 @@ fn foreign_ambiguous_bare_state_clause_name_is_not_omitted() {
             form: "test-state-clause-inventory",
         },
     );
-    let rows = crate::bare_term::clause_inventory::prepared_rows(&admitted, &mut preparation)
-        .expect("the foreign fixture's claim-name inventory is structurally valid");
-    assert!(
-        rows.iter().any(|(_, row)| {
-            row.qualified_name.len() == 1 && row.qualified_name[0].as_ref() == "P"
-        }),
-        "the bare P row must reach state_clause_declarations' ambiguity refusal"
+    let package_graph = admitted.resolved_graph();
+    let graph = crate::wire_id::WireGraph::try_with_operand_rows_native(
+        package_graph.nodes.iter().map(|node| &node.node_id),
+        &package_graph.operand_rows,
+        &mut preparation,
+    )
+    .expect("the fixture package has a valid native graph");
+    let state = fsl_semantics::model::state::StateModel::from_views(
+        Vec::new(),
+        filament_semantic_value::declaration::TypeEnvironment::default(),
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     );
-    let result = crate::BarePackage::new(&admitted).state_clause_declarations(&bounds, &storage);
+    let result = bare.state_clause_declarations_in_model(&state, &graph, &mut preparation);
     assert!(
         matches!(
             result,
-            Err(crate::BareSelectionFailure::AmbiguousClaimName { ref name }) if name == "P"
+            Err(crate::bare_term::ImportedClauseFailure::Selection(
+                crate::BareSelectionFailure::AmbiguousClaimName { ref name }
+            )) if name == "P"
         ),
-        "state_clause_declarations must refuse the ambiguous bare P name: {result:?}"
+        "the prepared reader must refuse the ambiguous bare P name: {result:?}"
     );
+
+    let cancelled = filament_exact::Cancel::new();
+    cancelled.cancel(filament_exact::CancelCause::Requested);
+    let (cancelled_bounds, cancelled_storage) =
+        V2ReadLimits::fixture().execution_resources(&cancelled);
+    let mut cancelled_preparation = crate::input_preparation::InputPreparation::new(
+        &cancelled_bounds,
+        &cancelled_storage,
+        filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "test-state-clause-inventory-cancelled",
+        },
+    );
+    assert!(matches!(
+        bare.state_clause_declarations_in_model(&state, &graph, &mut cancelled_preparation,),
+        Err(crate::bare_term::ImportedClauseFailure::Preparation(
+            crate::input_preparation::InputPreparationFailure::Stop(
+                filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested
+                }
+            )
+        ))
+    ));
 }
