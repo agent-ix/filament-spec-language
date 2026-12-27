@@ -57,10 +57,23 @@ pub fn encode<T: serde::Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Canoni
 /// Returns an unsafe-integer refusal or the shared canonical encoder's error.
 #[implements("FR-286-AC-26", "FR-286-AC-32")]
 pub fn encode_value(json: &serde_json::Value) -> Result<Vec<u8>, CanonicalJsonError> {
+    encode_value_with_limit(json, u64::MAX)
+}
+
+/// Encode a JSON tree with the same canonical and exact-integer rules as
+/// [`encode_value`], under `max_bytes` canonical output bytes.
+/// # Errors
+/// Returns the original encoding refusal, including a byte limit exceeded
+/// before publishing an overlong result.
+#[implements("FR-286-AC-26", "FR-286-AC-32")]
+pub fn encode_value_with_limit(
+    json: &serde_json::Value,
+    max_bytes: u64,
+) -> Result<Vec<u8>, CanonicalJsonError> {
     reject_unsafe_integer(json)?;
     Ok(filament_canonical::to_vec(
         json,
-        filament_canonical::Limits::new(u64::MAX),
+        filament_canonical::Limits::new(max_bytes),
     )?)
 }
 

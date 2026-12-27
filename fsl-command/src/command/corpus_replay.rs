@@ -291,6 +291,9 @@ fn admit_rows(
             if row_ledger.is_some() && row_ledger.as_ref() != authority.0.as_ref().as_ref() {
                 return Err(CorpusRefusal::ConflictingLedger(row.ordinal));
             }
+            // Once the supplied snapshot is verified, keep only the bound
+            // authority's copy. Dispatch installs its current snapshot.
+            *row_ledger = None;
             match authority_indexes.entry(Arc::as_ptr(&authority.0)) {
                 std::collections::btree_map::Entry::Occupied(index) => {
                     Group::Authority(*index.get())
@@ -318,6 +321,7 @@ fn admit_rows(
 struct Staged {
     outcome: CorpusOutcome,
     ledger: Option<EvidenceLedgerFile>,
+    started: bool,
 }
 
 impl Staged {
@@ -325,15 +329,45 @@ impl Staged {
         Self {
             outcome,
             ledger: None,
+            started: true,
         }
     }
 }
 
 fn stage_native(request: PreparedClauseRun, allowance: usize, cancel: &Cancel) -> Staged {
+    if let Some(cause) = cancel.cause() {
+        return Staged {
+            outcome: CorpusOutcome::Cancelled {
+                cause,
+                started: false,
+            },
+            ledger: None,
+            started: false,
+        };
+    }
     match stage_native_result(request, allowance, cancel) {
         Ok(staged) => staged,
         Err(outcome) => Staged::failed(outcome),
     }
+}
+
+fn encode_staged(
+    value: &serde_json::Value,
+    remaining: &mut usize,
+) -> Result<Vec<u8>, CorpusOutcome> {
+    use fsl_foundation::canonical_json::{encode_value_with_limit, CanonicalJsonError};
+
+    let ceiling = u64::try_from(*remaining).map_err(|_| CorpusOutcome::ResultBudget)?;
+    let bytes = encode_value_with_limit(value, ceiling).map_err(|error| match error {
+        CanonicalJsonError::Encode(filament_canonical::Error::Limit(_)) => {
+            CorpusOutcome::ResultBudget
+        }
+        _ => CorpusOutcome::OutputFault,
+    })?;
+    *remaining = remaining
+        .checked_sub(bytes.len())
+        .ok_or(CorpusOutcome::ResultBudget)?;
+    Ok(bytes)
 }
 
 #[implements("FR-1076-AC-1", "FR-1076-AC-2")]
@@ -342,6 +376,7 @@ fn stage_native_result(
     allowance: usize,
     cancel: &Cancel,
 ) -> Result<Staged, CorpusOutcome> {
+    let mut remaining = allowance;
     let sources = request.sources.clone();
     let (exit_code, outcome, diagnostic, ledger) = match execute_prepared_clause(request, cancel) {
         Ok((result, report)) => {
@@ -349,9 +384,8 @@ fn stage_native_result(
                 .finite_window
                 .as_ref()
                 .and_then(|window| window.correction())
-                .map(|correction| fsl_foundation::canonical_json::encode_value(&correction.ledger))
-                .transpose()
-                .map_err(|_| CorpusOutcome::OutputFault)?;
+                .map(|correction| encode_staged(&correction.ledger, &mut remaining))
+                .transpose()?;
             (
                 result.exit_code,
                 result.outcome.ok_or(CorpusOutcome::OutputFault)?,
@@ -362,8 +396,7 @@ fn stage_native_result(
         Err(cause) => {
             let error = RunError::new(fsl_replay::Operation::Monitor, cause, sources);
             let message = error.value().map_err(|_| CorpusOutcome::OutputFault)?;
-            let diagnostic = fsl_foundation::canonical_json::encode_value(&message)
-                .map_err(|_| CorpusOutcome::OutputFault)?;
+            let diagnostic = encode_staged(&message, &mut remaining)?;
             (
                 error.category().exit_code(),
                 error.outcome_document(),
@@ -372,20 +405,11 @@ fn stage_native_result(
             )
         }
     };
-    let outcome = crate::outcome_format::outcome_document_bytes(&outcome)
+    let projection = crate::outcome_format::outcome_document_value(&outcome)
         .map_err(|_| CorpusOutcome::OutputFault)?;
-    let size = [
-        outcome.len(),
-        diagnostic.as_ref().map_or(0, Vec::len),
-        ledger.as_ref().map_or(0, Vec::len),
-    ];
-    if size
-        .into_iter()
-        .try_fold(0usize, usize::checked_add)
-        .is_none_or(|size| size > allowance)
-    {
-        return Err(CorpusOutcome::ResultBudget);
-    }
+    let outcome = encode_staged(&projection, &mut remaining);
+    fsl_foundation::node_wire::discard_node_json(projection);
+    let outcome = outcome?;
     let next = ledger
         .as_deref()
         .map(read_evidence_ledger)
@@ -399,6 +423,7 @@ fn stage_native_result(
             ledger,
         }),
         ledger: next,
+        started: true,
     })
 }
 
@@ -450,9 +475,32 @@ fn execute_wave(
 /// out-of-scope requests or input limits. Native refusals remain per-row.
 #[implements("FR-1076-AC-1", "FR-1076-AC-2")]
 pub fn replay_temporal_corpus(
+    rows: Vec<CorpusRevision>,
+    limits: &CorpusLimits,
+    cancel: &Cancel,
+) -> Result<Vec<CorpusResult>, CorpusRefusal> {
+    replay_temporal_corpus_with_publication(rows, limits, cancel, |_| {})
+}
+
+/// Exercise the normal producer and publication path with a controlled
+/// checkpoint immediately before each logical wave publishes (zero based).
+/// # Errors
+/// Returns the same corpus admission refusal as [`replay_temporal_corpus`].
+#[cfg(feature = "test-support")]
+pub fn replay_temporal_corpus_with_test_publication(
+    rows: Vec<CorpusRevision>,
+    limits: &CorpusLimits,
+    cancel: &Cancel,
+    before_publication: impl FnMut(usize),
+) -> Result<Vec<CorpusResult>, CorpusRefusal> {
+    replay_temporal_corpus_with_publication(rows, limits, cancel, before_publication)
+}
+
+fn replay_temporal_corpus_with_publication(
     mut rows: Vec<CorpusRevision>,
     limits: &CorpusLimits,
     cancel: &Cancel,
+    mut before_publication: impl FnMut(usize),
 ) -> Result<Vec<CorpusResult>, CorpusRefusal> {
     if rows.len() > limits.rows {
         return Err(CorpusRefusal::Rows {
@@ -477,7 +525,7 @@ pub fn replay_temporal_corpus(
         })
         .collect();
     let mut rows: Vec<_> = rows.into_iter().map(|row| Some(row.request)).collect();
-    for wave in waves {
+    for (wave_index, wave) in waves.into_iter().enumerate() {
         if let Some(cause) = cancel.cause() {
             for (index, row) in rows.iter().enumerate().take(funded) {
                 if row.is_some() {
@@ -504,12 +552,13 @@ pub fn replay_temporal_corpus(
             })
             .collect();
         let staged = execute_wave(jobs, workers, allowance, cancel);
+        before_publication(wave_index);
         let cancelled = cancel.cause();
         for (index, staged) in staged {
             if let Some(cause) = cancelled {
                 results[index].outcome = CorpusOutcome::Cancelled {
                     cause,
-                    started: true,
+                    started: staged.started,
                 };
                 continue;
             }

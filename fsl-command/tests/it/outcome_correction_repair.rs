@@ -408,3 +408,234 @@ fn replay_corpus_temporal_cancellation_and_invalid_graph_are_explicit() {
         );
     }
 }
+
+fn output(
+    row: &command::corpus_replay::CorpusResult,
+) -> &command::corpus_replay::CorpusPublication {
+    let CorpusOutcome::Published(output) = &row.outcome else {
+        panic!("expected native publication for {}", row.ordinal);
+    };
+    output
+}
+
+fn with_ledger(request: &Value, file: &str) -> Value {
+    let mut request = request.clone();
+    request["request"]["clause"]["selection"]["temporal"]["evidence_ledger"] = json!(file);
+    request
+}
+
+fn assert_native_refusal(row: &command::corpus_replay::CorpusResult, cause: &str) {
+    let output = output(row);
+    assert_eq!(output.exit_code, 20);
+    let diagnostic = std::str::from_utf8(output.diagnostic.as_ref().expect("native diagnostic"))
+        .expect("canonical JSON");
+    assert!(diagnostic.contains(cause), "{diagnostic}");
+    assert!(output.ledger.is_none());
+}
+
+#[test]
+#[trace("FR-1076-AC-2")]
+fn replay_corpus_temporal_shared_ledger_preserves_distinct_keys_and_exact_snapshots() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    setup(dir);
+    let unit = dir.join("seen.native");
+    let source = std::fs::read_to_string(&unit).unwrap();
+    std::fs::write(
+        &unit,
+        source
+            + "\ntemporal Other using w over (r: Reading) clock \"plant-ms\" on origin \
+               { eventually[0,5] holds(r.level = 2) }\n",
+    )
+    .unwrap();
+    let mut other_request = request(1);
+    other_request["request"]["clause"]["selection"]["temporal"]["name"] = json!("Other");
+
+    let (_, seen) = printed(dir, "seen-first.json", &request(0));
+    write(
+        dir,
+        "seen-ledger.json",
+        &seen["items"][0]["evidence_ledger"],
+    );
+    let (_, both) = printed(
+        dir,
+        "other-first.json",
+        &with_ledger(&other_request, "seen-ledger.json"),
+    );
+    assert_eq!(
+        both["items"][0]["evidence_ledger"]["results"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    write(
+        dir,
+        "shared-ledger.json",
+        &both["items"][0]["evidence_ledger"],
+    );
+    let repair = correction(&seen, 2);
+    let (_, corrected) = printed(
+        dir,
+        "seen-repair.json",
+        &with_ledger(&repair, "shared-ledger.json"),
+    );
+    let wrong_key = correction(&both, 2);
+
+    for workers in [1, 2, 4] {
+        let slot = LedgerAuthority::new(None);
+        let other_slot = LedgerAuthority::new(None);
+        let rows = vec![
+            corpus_row(dir, 6, Some(4), &repair, Some(other_slot)),
+            corpus_row(dir, 5, Some(4), &wrong_key, Some(slot.clone())),
+            corpus_row(dir, 3, Some(4), &repair, Some(slot.clone())),
+            corpus_row(dir, 4, None, &other_request, Some(slot.clone())),
+            corpus_row(dir, 2, None, &request(0), Some(slot)),
+        ];
+        let actual = replay_temporal_corpus(rows, &corpus_limits(workers), &Cancel::new()).unwrap();
+        for (row, expected) in [
+            (&actual[0], &seen),
+            (&actual[1], &corrected),
+            (&actual[2], &both),
+        ] {
+            let published = output(row);
+            assert_eq!(
+                published.outcome,
+                fsl_foundation::canonical_json::encode_value(expected).unwrap()
+            );
+            assert_eq!(
+                published.ledger.as_deref(),
+                Some(
+                    fsl_foundation::canonical_json::encode_value(
+                        &expected["items"][0]["evidence_ledger"]
+                    )
+                    .unwrap()
+                    .as_slice()
+                ),
+            );
+        }
+        assert_native_refusal(&actual[3], "predecessor-unknown");
+        assert_native_refusal(&actual[4], "no-ledger");
+    }
+}
+
+#[test]
+#[trace("FR-1076-AC-2")]
+fn replay_corpus_temporal_output_denial_keeps_authority_absent() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    setup(dir);
+    let (_, original) = printed(dir, "original.json", &request(0));
+    let repair = correction(&original, 2);
+    let mut declined = request(0);
+    declined["request"]["clause"]["selection"]["temporal"]["relation"] =
+        json!({"superseding":"missing-prior-result"});
+    let later_repair = correction(&original, 2);
+
+    for workers in [1, 2, 4] {
+        let mut limits = corpus_limits(workers);
+        let alone = replay_temporal_corpus(
+            vec![corpus_row(dir, 1, None, &repair, None)],
+            &limits,
+            &Cancel::new(),
+        )
+        .unwrap();
+        let refusal = output(&alone[0]);
+        let refusal_bytes = refusal.outcome.len() + refusal.diagnostic.as_ref().unwrap().len();
+        let original_bytes = fsl_foundation::canonical_json::encode_value(&original)
+            .unwrap()
+            .len()
+            + fsl_foundation::canonical_json::encode_value(
+                &original["items"][0]["evidence_ledger"],
+            )
+            .unwrap()
+            .len();
+        assert!(refusal_bytes < original_bytes);
+        // Both slots are fully funded. The original reaches native
+        // correction settlement but its result+ledger cannot publish.
+        limits.row_result_bytes = NonZeroUsize::new(refusal_bytes).unwrap();
+        limits.result_bytes = 2 * refusal_bytes;
+        let slot = LedgerAuthority::new(None);
+        let actual = replay_temporal_corpus(
+            vec![
+                corpus_row(dir, 0, None, &request(0), Some(slot.clone())),
+                corpus_row(dir, 1, Some(0), &repair, Some(slot)),
+            ],
+            &limits,
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert_eq!(actual[0].outcome, CorpusOutcome::ResultBudget);
+        assert_native_refusal(&actual[1], "no-ledger");
+
+        // A native refusal is published as such, with no ledger authority
+        // for a dependent revision either.
+        let slot = LedgerAuthority::new(None);
+        let actual = replay_temporal_corpus(
+            vec![
+                corpus_row(dir, 2, None, &declined, Some(slot.clone())),
+                corpus_row(dir, 3, Some(2), &later_repair, Some(slot)),
+            ],
+            &corpus_limits(workers),
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert_native_refusal(&actual[0], "no-ledger");
+        assert_native_refusal(&actual[1], "no-ledger");
+    }
+}
+
+#[test]
+#[trace("FR-1076-AC-1", "FR-1076-AC-2", "FR-1076-AC-3")]
+fn replay_corpus_temporal_cancel_at_publication_keeps_only_the_committed_wave() {
+    use command::corpus_replay::replay_temporal_corpus_with_test_publication;
+
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    setup(dir);
+    let (_, original) = printed(dir, "original.json", &request(0));
+    let base = fsl_foundation::canonical_json::encode_value(&original).unwrap();
+    for workers in [1, 2, 4] {
+        let mut limits = corpus_limits(workers);
+        limits.wave_rows = NonZeroUsize::new(2).unwrap();
+        let cancel = Cancel::new();
+        let slot = LedgerAuthority::new(None);
+        let rows = vec![
+            corpus_row(dir, 4, Some(2), &request(0), Some(slot.clone())),
+            corpus_row(dir, 3, None, &request(1), None),
+            corpus_row(
+                dir,
+                2,
+                Some(0),
+                &correction(&original, 2),
+                Some(slot.clone()),
+            ),
+            corpus_row(dir, 1, None, &request(1), None),
+            corpus_row(dir, 0, None, &request(0), Some(slot)),
+        ];
+        let actual = replay_temporal_corpus_with_test_publication(rows, &limits, &cancel, |wave| {
+            if wave == 1 {
+                cancel.cancel(CancelCause::Deadline);
+            }
+        })
+        .unwrap();
+        assert_eq!(output(&actual[0]).outcome, base);
+        assert!(output(&actual[1]).ledger.is_some());
+        for index in [2, 3] {
+            assert_eq!(
+                actual[index].outcome,
+                CorpusOutcome::Cancelled {
+                    cause: CancelCause::Deadline,
+                    started: true
+                },
+            );
+        }
+        assert_eq!(
+            actual[4].outcome,
+            CorpusOutcome::Cancelled {
+                cause: CancelCause::Deadline,
+                started: false
+            },
+        );
+    }
+}
