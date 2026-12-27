@@ -1037,9 +1037,9 @@ impl<'g> Candidate<'g> {
 
     /// FR-322's declaration rule, as IR applies it: `declaration` is absent
     /// on an `expression`, `relation`, `state`, `temporal` or
-    /// `correspondence` node other than `component_composition`, and on
-    /// structural `value`/`enum_value` or `value`/`parameter` nodes. On eligible
-    /// nodes it is present exactly when the node has a `declaration` occurrence.
+    /// `correspondence` node other than `component_composition`, and on a
+    /// `value`/`enum_value` node; on eligible nodes it is present exactly
+    /// when the node has a `declaration` occurrence.
     #[ix_trace_rs::string_edge]
     #[implements("FR-569-AC-11", "FSpec-FR-322-AC-51")]
     fn declaration_matches_occurrences(&self) -> bool {
@@ -1054,8 +1054,6 @@ impl<'g> Candidate<'g> {
         // `Declaration` occurrence to an enum-value node (for example while
         // building out a future enum-value declaration form), this arm is
         // what keeps that node refused instead of silently accepted.
-        // A parameter's declaration occurrence belongs to its binder, while
-        // its structural node still has no declaration name (FR-092).
         let source_population = self.tag == CheckedNodeTag::Relation
             && self.node.semantic_form() == "population"
             && matches!(self.node.owner(), Some(Owner::Source(_)));
@@ -1069,7 +1067,7 @@ impl<'g> Candidate<'g> {
             && self.node.semantic_form() != "component_composition")
             || matches!(
                 CheckedNodeKind::decode(self.tag, self.node.semantic_form()),
-                Some(CheckedNodeKind::Value(ValueForm::EnumValue | ValueForm::Parameter))
+                Some(CheckedNodeKind::Value(ValueForm::EnumValue))
             ))
             && !source_population;
         let declared = !forced_absent

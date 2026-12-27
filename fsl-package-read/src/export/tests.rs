@@ -522,20 +522,47 @@ fn emit_operation_scope(
         &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 23)),
     )
     .expect("the checked frame and its argument declarations emit");
+    let checked = read_operation_scope(emission.package().bytes(), &emission, document);
+    (emission, checked)
+}
+
+fn read_operation_scope(
+    bytes: &[u8],
+    emission: &fsl_package_base::Emission,
+    document: &serde_json::Value,
+) -> Box<filament_contract_model::CheckedPackageV2> {
     let identity = document["package"]["identity"].as_str().unwrap().to_owned();
     let mut evidence = emission.evidence().clone();
     evidence
         .insert_domain_package_document(identity, serde_json::to_vec(document).unwrap())
         .unwrap();
-    let checked = match filament_contract_model::CheckedPackageV2::read(
-        emission.package().bytes(),
+    match filament_contract_model::CheckedPackageV2::read(
+        bytes,
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
         filament_contract_model::CheckedPackageV2ReadResult::Admitted(checked) => checked,
         failure => panic!("the parameterized checked package must admit: {failure:?}"),
-    };
-    (emission, checked)
+    }
+}
+
+fn source_operation_arguments<'a>(
+    checked: &filament_contract_model::CheckedPackageV2,
+    emission: &'a fsl_package_base::Emission,
+    member: &super::OperationBinding<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> &'a [(filament_exact::NodeKey, filament_exact::Origin)] {
+    let bare = crate::BarePackage::new(checked);
+    let (context, operation) = bare
+        .operation_anchor_ref(member.anchor(), bounds, storage)
+        .unwrap()
+        .unwrap();
+    let declaring = bare.node_key(context, bounds, storage).unwrap().unwrap();
+    emission
+        .operation_argument_occurrences()
+        .arguments(&declaring, operation)
+        .unwrap()
 }
 
 fn original_argument_range(
@@ -547,16 +574,7 @@ fn original_argument_range(
 ) -> serde_json::Value {
     use serde_json::json;
 
-    let bare = crate::BarePackage::new(checked);
-    let (context, operation) = bare
-        .operation_anchor_ref(member.anchor(), bounds, storage)
-        .unwrap()
-        .unwrap();
-    let declaring = bare.node_key(context, bounds, storage).unwrap().unwrap();
-    let arguments = emission
-        .operation_argument_occurrences()
-        .arguments(&declaring, operation)
-        .unwrap();
+    let arguments = source_operation_arguments(checked, emission, member, bounds, storage);
     let [(parameter, origin), _] = arguments else {
         panic!("the source declared two ordered parameters")
     };
@@ -583,14 +601,54 @@ fn original_argument_range(
             mapping.name
         );
         assert!(node.occurrences.iter().any(|row| row.role
-            == filament_contract_model::CheckedOccurrenceRole::Declaration
+            == filament_contract_model::CheckedOccurrenceRole::Expression
             && row.ordinal == origin.ordinal()));
     }
     let parameter = fsl_package_base::wire_id::structural_id(parameter);
     json!({
-        "kind": "effective-range", "locus": {"node": parameter, "occurrence": {"role": "declaration", "ordinal": origin.ordinal()}},
+        "kind": "effective-range", "locus": {"node": parameter, "occurrence": {"role": "expression", "ordinal": origin.ordinal()}},
         "lower": "0", "upper": "9",
     })
+}
+
+fn without_abstraction_arguments(
+    emission: &fsl_package_base::Emission,
+    arguments: &[(filament_exact::NodeKey, filament_exact::Origin)],
+) -> Vec<u8> {
+    use serde_json::{json, Value};
+
+    // The historical producer had the clause's checked binder occurrences,
+    // but did not issue the abstraction binding's own argument occurrences.
+    let mut wire: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
+    for (argument, site) in arguments {
+        let key = json!(fsl_package_base::wire_id::structural_id(argument));
+        let ordinal = site.ordinal();
+        let keep = |row: &mut Value| {
+            if row["role"] != "expression" {
+                return true;
+            }
+            let observed = row["ordinal"].as_u64().unwrap();
+            if observed > ordinal {
+                row["ordinal"] = json!(observed - 1);
+            }
+            observed != ordinal
+        };
+        let argument = wire["semantic_graph"]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["node_id"] == key)
+            .unwrap();
+        argument["occurrences"]
+            .as_array_mut()
+            .unwrap()
+            .retain_mut(keep);
+        wire["source_map"]
+            .as_array_mut()
+            .unwrap()
+            .retain_mut(|row| row["node_id"] != key || keep(row));
+    }
+    serde_json::to_vec(&wire).unwrap()
 }
 
 #[test]
@@ -699,18 +757,38 @@ fn admitted_clause_parameters_require_the_same_operation_and_unique_declarations
         (other_precondition, "", false),
         (same_precondition, other_binding, false),
     ] {
-        let (package, emission, checked) =
+        let (package, emission, source_checked) =
             emitted_operation_scope(&document, precondition, other_binding);
-        let identities = crate::source_read::identity_rows::identity_rows(
-            &emission, &checked, &bounds, &storage,
+        let item = clause_item(&package, "Versioned");
+        let source = super::PreparedProof::select_from_source(
+            &source_checked,
+            &emission,
+            &item,
+            filament_contract_model::CapabilityKind::OperationContract,
+            &bounds,
+            &storage,
         )
         .unwrap();
-        let item = clause_item(&package, "Versioned");
+        let Some(super::ProofMember::Call(source_member)) = source.job().member(1) else {
+            panic!("the source retains its original preservation member");
+        };
+        let mut range =
+            original_argument_range(&source_checked, &emission, source_member, &bounds, &storage);
+        let arguments = source_operation_arguments(
+            &source_checked,
+            &emission,
+            source_member,
+            &bounds,
+            &storage,
+        );
+        let legacy_bytes = without_abstraction_arguments(&emission, arguments);
+        let checked = read_operation_scope(&legacy_bytes, &emission, &document);
+        range["locus"]["occurrence"]["ordinal"] = json!(0);
         let bare = super::PreparedProof::select(
             &checked,
             &item,
             filament_contract_model::CapabilityKind::OperationContract,
-            Some(&identities),
+            None,
             &bounds,
             &storage,
         )
@@ -725,7 +803,7 @@ fn admitted_clause_parameters_require_the_same_operation_and_unique_declarations
                     if matches!(operation.state_clause_kind(), Ok(Some(StateClauseKind::Precondition))))
         }).unwrap();
         let entries = [
-            original_argument_range(&checked, &emission, member, &bounds, &storage),
+            range,
             json!({"kind": "authored-precondition", "locus": {"node": authored.claim, "occurrence": authored.occurrence}}),
         ];
         let members = [

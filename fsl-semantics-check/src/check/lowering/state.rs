@@ -688,15 +688,10 @@ impl Lowering<'_> {
         for (position, (name, value_type)) in parameters.iter().enumerate() {
             self.poll(location)?;
             let type_node = self.type_node(value_type, location)?;
-            let parameter = self.parameter(name, position + 1, type_node, location)?;
-            let origin = self
-                .record_capture(
-                    parameter.clone().into(),
-                    OccurrenceRole::Declaration,
-                    location.clone(),
-                    None,
-                )?
-                .expect("an admitted parameter records its declaration immediately");
+            let (parameter, origin) =
+                self.parameter_ref(name, position + 1, type_node.into(), location)?;
+            let parameter = super::require_admitted(parameter, location)?;
+            let origin = origin.expect("an admitted parameter records its occurrence immediately");
             declarations.push((parameter, origin));
         }
         std::sync::Arc::make_mut(&mut self.graph.operation_arguments.0)

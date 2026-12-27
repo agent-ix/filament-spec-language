@@ -3,7 +3,7 @@
 use filament_contract_model::{
     BoundedDomainForm, CheckedMemberType, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
     CheckedOccurrenceRole, CheckedOperationReadBoundedError, CheckedPackageV2, CheckedTerm,
-    ScalarTypeForm, StateClauseKind,
+    ScalarTypeForm, StateClauseKind, ValueForm,
 };
 use filament_exact::{
     Bounds, Integer, Needed, PhysicalStop, Stop, StorageBudget, StorageLease, ValueType,
@@ -550,7 +550,7 @@ impl<'p, 'b> Scope<'p, 'b> {
                 let mut declarations = node
                     .occurrences
                     .iter()
-                    .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Declaration);
+                    .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Expression);
                 unique &= declarations.next().is_some() && declarations.next().is_none();
             }
             if !unique {
@@ -646,7 +646,7 @@ impl<'p, 'b> Scope<'p, 'b> {
                 || signature
                     .is_some_and(|parameters| parameters[position].name() != binder.name.as_ref())
                 || !node.occurrences.iter().any(|occurrence| {
-                    occurrence.role == CheckedOccurrenceRole::Declaration
+                    occurrence.role == CheckedOccurrenceRole::Expression
                         && occurrence.ordinal == origin.ordinal()
                 })
             {
@@ -911,7 +911,11 @@ impl<'p, 'b> Scope<'p, 'b> {
         let owner = &super::read_node(self.package, declaration, self.bounds)?
             .ok_or(Refusal::Form)?
             .owner;
-        let role = if selected_ordinal.is_none()
+        let role = if self.package.node_kind(declaration)
+            == Some(CheckedNodeKind::Value(ValueForm::Parameter))
+        {
+            CheckedOccurrenceRole::Expression
+        } else if selected_ordinal.is_none()
             && !members.is_empty()
             && matches!(owner, Some(CheckedNodeOwner::Model { .. }))
         {
