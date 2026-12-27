@@ -64,6 +64,14 @@ fn selects_library(contents: &str) -> bool {
         || ["package", "workspace"]
             .into_iter()
             .any(|section| manifest.get(section).is_some_and(kani_redirects_target))
+        || !manifest
+            .get("workspace")
+            .and_then(|workspace| workspace.get("default-members"))
+            .is_none_or(|members| {
+                members.as_array().is_some_and(
+                    |members| matches!(members.as_slice(), [Value::String(root)] if root == "."),
+                )
+            })
     {
         return false;
     }
@@ -184,6 +192,13 @@ mod tests {
         fs::write(
             &manifest,
             format!("{package}[package.metadata.kani.flags]\nmanifest-path = 'other/Cargo.toml'\n"),
+        )
+        .unwrap();
+        assert!(BoundManifest::read(directory, &budget).is_none());
+
+        fs::write(
+            &manifest,
+            format!("{package}[workspace]\ndefault-members = ['other']\n"),
         )
         .unwrap();
         assert!(BoundManifest::read(directory, &budget).is_none());
