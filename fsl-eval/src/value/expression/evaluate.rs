@@ -1147,6 +1147,7 @@ struct Iteration<N> {
     node: N,
     state: IterationState,
     exact_total: Option<i64>,
+    observed_sum: bool,
     source_origins: ReferenceOrigins,
     population_origin: Option<ReferenceOrigins>,
     stable_sequence: bool,
@@ -1174,6 +1175,8 @@ pub(crate) struct Machine<'a, 'm, 'b, N> {
     objects: &'a ObjectEnvironment,
     checked_population_bounds: Option<CheckedBounds<'a>>,
     named_integer_sum: Option<crate::value::IntegerColumnReducer>,
+    named_sum_observation: Option<NamedSumObservation<'a>>,
+    observed_named_sum: bool,
     /// Actual checked/admitted original declarations, never derived from values.
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
@@ -1484,6 +1487,14 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         self
     }
 
+    pub(super) fn with_named_sum_observation(
+        mut self,
+        observation: Option<NamedSumObservation<'a>>,
+    ) -> Self {
+        self.named_sum_observation = observation;
+        self
+    }
+
     /// Register the formed `unit` in this evaluation's scope.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn form_unit(
@@ -1619,6 +1630,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             objects,
             checked_population_bounds: None,
             named_integer_sum: None,
+            named_sum_observation: None,
+            observed_named_sum: false,
             clock_declarations: clocks.cloned(),
             pre_objects,
             diagnostic_points: None,
@@ -7131,6 +7144,15 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         use filament_checked::model::observation::Observation;
 
         let reduce = self.named_integer_sum?;
+        let field = self.current_named_field(node)?;
+        let column = crate::value::IntegerColumn::named_field(
+            elements, self.objects, self.world.types(), field,
+        );
+        let bounds = self.ctx.bounds();
+        column.exact_total(reduce(column, bounds)?, node.value_type(), bounds)
+    }
+
+    fn current_named_field(&self, node: N) -> Option<&'a FieldRef> {
         // Only the ordinary current observation uses its own immutable object
         // closure without receiver substitution or a metered location lookup.
         if self.anchor != Anchor::Post
@@ -7142,33 +7164,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         {
             return None;
         }
-        let NodeKind::Query { visit: Visit::Sum, slot, source, body, .. } = node.kind() else {
-            return None;
-        };
-        let source = node.at(*source);
-        let population = match source.kind() {
-            NodeKind::NamedPopulation { population, .. } => population.node.as_str(),
-            NodeKind::AllInstances { .. } => declared_population(source)?,
-            _ => return None,
-        };
-        if !self.objects.population_complete(&PopulationKey::decode(population.to_owned())) {
-            return None;
-        }
-        let body = node.at(*body);
-        let NodeKind::Attribute { reference, field, optional: false, .. } = body.kind() else {
-            return None;
-        };
-        if !matches!(body.at(*reference).kind(), NodeKind::Local(binder) if binder == slot)
-            || !matches!(body.value_type(), ValueType::Integer | ValueType::Int(_))
-            || self.reads?.get(body.location()?) == Some(&Observation::Pre)
-        {
-            return None;
-        }
-        let column = crate::value::IntegerColumn::named_field(
-            elements, self.objects, self.world.types(), field,
-        );
-        let bounds = self.ctx.bounds();
-        column.exact_total(reduce(column, bounds)?, node.value_type(), bounds)
+        let shape = named_sum::shape(node)?;
+        (self.objects.population_completeness().get(shape.population.node.as_str()) == Some(&true)
+            && self.reads?.get(shape.read.location()?) != Some(&filament_checked::model::observation::Observation::Pre))
+            .then_some(shape.field)
     }
 
     fn start_iteration(&mut self, node: N) -> Result<(), Halt> {
@@ -7240,9 +7239,11 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             }
             Err(other) => return Err(lift(other)),
         };
+        let observed_sum = self.observe_named_sum(node, state.source.elements());
         self.iterate(Box::new(Iteration {
             node,
             exact_total: self.named_field_total(node, state.source.elements()),
+            observed_sum,
             state,
             source_origins,
             population_origin,
@@ -8046,11 +8047,21 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             )?;
         }
         self.push_value(finished.value, false)?;
+        if iteration.observed_sum {
+            if let (Some(observation), Some(Value::Integer(value))) =
+                (self.named_sum_observation, self.values.last())
+            {
+                observation.observer.settled(value);
+            }
+        }
         Ok(())
     }
 }
 
 mod carried_sum;
+mod named_sum;
+pub use named_sum::{NamedSumObserver, NamedSumSite};
+pub(super) use named_sum::NamedSumObservation;
 #[cfg(test)]
 mod invariants;
 #[cfg(test)]

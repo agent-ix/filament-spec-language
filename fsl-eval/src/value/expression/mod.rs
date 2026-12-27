@@ -4119,13 +4119,20 @@ pub(crate) fn evaluate_source_clause_with_observation(
 ) -> Result<ClauseEvaluation, CallFailure> {
     evaluate_source_clause(
         package, clause, observations, types, session, ctx,
-        ClauseObservationOptions { consequents: limits, named_integer_sum: None },
+        ClauseObservationOptions {
+            consequents: limits,
+            named_integer_sum: None,
+            named_sum_observation: None,
+        },
     )
 }
 
-struct ClauseObservationOptions {
+pub use evaluate::{NamedSumObserver, NamedSumSite};
+
+struct ClauseObservationOptions<'a> {
     consequents: Option<ConsequentObservationLimits>,
     named_integer_sum: Option<super::IntegerColumnReducer>,
+    named_sum_observation: Option<evaluate::NamedSumObservation<'a>>,
 }
 
 /// Evaluate a checked clause on its native route with an optional exact
@@ -4149,7 +4156,38 @@ pub fn evaluate_clause_with_named_integer_sum(
         .filter(|_| observations.pre.is_none() && observations.post.is_none());
     evaluate_source_clause(
         package, clause, observations, None, SessionLimits::default(), ctx,
-        ClauseObservationOptions { consequents: None, named_integer_sum },
+        ClauseObservationOptions {
+            consequents: None,
+            named_integer_sum,
+            named_sum_observation: None,
+        },
+    )
+}
+
+/// Evaluate the original checked clause with a read-only diagnostic observer.
+/// Only its selected, bounded current-state sum can call the observer.
+///
+/// # Errors
+/// The native clause evaluation's original failure.
+#[implements("FR-1077-AC-1", "FR-1077-AC-2")]
+pub fn evaluate_clause_observing_named_sum(
+    package: &CheckedPackage,
+    clause: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    ctx: &mut EvalContext<'_>,
+    site: NamedSumSite<'_>,
+    observer: &dyn NamedSumObserver,
+) -> Result<ClauseEvaluation, CallFailure> {
+    let named_sum_observation = (observations.current.is_some() && observations.pre.is_none()
+        && observations.post.is_none() && observations.invocation.is_none())
+        .then_some(evaluate::NamedSumObservation { site, observer });
+    evaluate_source_clause(
+        package, clause, observations, None, SessionLimits::default(), ctx,
+        ClauseObservationOptions {
+            consequents: None,
+            named_integer_sum: None,
+            named_sum_observation,
+        },
     )
 }
 
@@ -4160,12 +4198,15 @@ fn evaluate_source_clause(
     types: Option<&TypeEnvironment>,
     session: SessionLimits,
     ctx: &mut EvalContext<'_>,
-    options: ClauseObservationOptions,
+    options: ClauseObservationOptions<'_>,
 ) -> Result<ClauseEvaluation, CallFailure> {
     let mut setup = ClauseSetup::of(package, clause, observations, ctx)?;
     setup.trail.consequents = options.consequents.map(ConsequentObservation::new);
     let named_integer_sum = options.named_integer_sum.filter(|_| {
         setup.declaration.observation() == filament_checked::model::observation::Observation::Current
+    });
+    let named_sum_observation = options.named_sum_observation.filter(|observation| {
+        observation.site.matches_clause(setup.declaration)
     });
     let identity = setup.declaration.identity();
     // FR-380-AC-7: an observation listing more objects of a bounded
@@ -4196,6 +4237,7 @@ fn evaluate_source_clause(
     .with_type_environment(types)
     .with_checked_population_bounds(bounds)
     .with_named_integer_sum(named_integer_sum)
+    .with_named_sum_observation(named_sum_observation)
     .with_reference_origins(setup.reference_origins);
     let evaluation = evaluate_declaration(
         S6aFamilyKind::ProtocolClause,

@@ -33,6 +33,8 @@ rayon = "1.12.0"
 test-support = []
 
 [dev-dependencies]
+fsl-gpu = { path = "../fsl-gpu" }
+fsl-gpu-plan = { path = "../fsl-gpu-plan" }
 fsl-jit = { path = ".", features = ["test-support"] }
 fsl-qualification = { path = "../fsl-qualification", features = ["test-support"] }
 tempfile = "3.27.0"

@@ -62,7 +62,7 @@ impl From<PrepareFailure> for IntegerSumError {
 pub struct IntegerSumKernel<'g> {
     argument: &'g CollectionType,
     domain: &'g ValueType,
-    ptx: CString,
+    ptx: SumPtx,
 }
 
 impl<'g> IntegerSumKernel<'g> {
@@ -130,21 +130,12 @@ impl<'g> IntegerSumKernel<'g> {
     ///
     /// # Errors
     /// Returns a device refusal, driver fault or probe cancellation.
-    #[allow(unsafe_code)]
     pub fn prepare(
         &self,
         device: &GpuDevice,
         cancel: &Cancel,
     ) -> Result<PreparedIntegerSumKernel<'g>, IntegerSumError> {
-        // SAFETY: the emitted entry has the exact four word-buffer arguments.
-        // Padded lanes exit before touching storage. Each active block leader
-        // reads only complete pairs inside its block's logical words, and
-        // writes the first pair (or a single zero for a one-word block).
-        // CUDA places output immediately after input, so the stores use
-        // individual 32-bit words even for a complete pair.
-        // The other active lanes write zero, except lane 1 which the leader
-        // owns. Output is consumed only under the admitted even shape.
-        let kernel = unsafe { device.prepare_u32_kernel(&self.ptx, ENTRY, cancel) }?;
+        let kernel = prepare(&self.ptx, device, cancel)?;
         Ok(PreparedIntegerSumKernel {
             argument: self.argument,
             domain: self.domain,
@@ -179,22 +170,59 @@ impl PreparedIntegerSumKernel<'_> {
             return Err(IntegerSumError::InputType);
         }
         let column = IntegerColumn::scalars(input.elements());
-        let (launch, bytes) = launch_shape(column.len())?;
-        if bytes > max_device_bytes {
-            return Err(GpuError::DeviceMemoryLimit {
-                needed: bytes,
-                limit: max_device_bytes,
-            }
-            .into());
-        }
-        let staged = Staged::new(column, self.domain, probe_bounds, launch.output_words)?;
-        let output = self
-            .kernel
-            .dispatch(&staged.words, launch, max_device_bytes, cancel)?;
-        verify_output(&staged.proofs, &output, launch.output_words, cancel)?;
-        poll(cancel)?;
-        Ok(staged.total)
+        dispatch_column(
+            &mut self.kernel,
+            column,
+            self.domain,
+            probe_bounds,
+            max_device_bytes,
+        )
     }
+}
+
+#[allow(unsafe_code)]
+pub(super) fn prepare(
+    ptx: &SumPtx,
+    device: &GpuDevice,
+    cancel: &Cancel,
+) -> Result<PreparedU32Kernel, GpuError> {
+    // SAFETY: private callers supply only this module's emitted entry. Padded
+    // lanes exit before touching storage. Active leaders read complete pairs
+    // within their block, writing the first pair (or one zero for an odd tail).
+    // Output begins directly after input and may be only 32-bit aligned. Each
+    // store is a word and writes its own slot, with lane 1 owned by the leader.
+    unsafe { device.prepare_u32_kernel(&ptx.0, ENTRY, cancel) }
+}
+
+pub(super) fn dispatch_column(
+    kernel: &mut PreparedU32Kernel,
+    column: IntegerColumn<'_>,
+    domain: &ValueType,
+    bounds: &Bounds,
+    max_device_bytes: usize,
+) -> Result<i64, IntegerSumError> {
+    let cancel = bounds.cancel();
+    let (launch, bytes) = launch_shape(column.len())?;
+    if bytes > max_device_bytes {
+        return Err(GpuError::DeviceMemoryLimit {
+            needed: bytes,
+            limit: max_device_bytes,
+        }
+        .into());
+    }
+    let staged = Staged::new(column, domain, bounds, launch.output_words)?;
+    let output = kernel.dispatch(&staged.words, launch, max_device_bytes, cancel)?;
+    verify_output(&staged.proofs, &output, launch.output_words, cancel)?;
+    poll(cancel)?;
+    Ok(staged.total)
+}
+
+pub(super) fn host_staging_bytes(rows: usize) -> Option<usize> {
+    let words = rows.checked_mul(4 * size_of::<u32>())?;
+    let proofs = rows
+        .div_ceil(ROWS_PER_BLOCK)
+        .checked_mul(size_of::<IntegerSubtotal<'_>>())?;
+    words.checked_add(proofs)
 }
 
 fn launch_shape(rows: usize) -> Result<(U32Launch, usize), IntegerSumError> {
@@ -299,7 +327,9 @@ fn poll(cancel: &Cancel) -> Result<(), GpuError> {
         .map_or(Ok(()), |cause| Err(GpuError::Cancelled(cause)))
 }
 
-fn emit(meter: &mut PrepareSteps<'_>) -> Result<CString, IntegerSumError> {
+pub(super) struct SumPtx(CString);
+
+pub(super) fn emit(meter: &mut PrepareSteps<'_>) -> Result<SumPtx, IntegerSumError> {
     let entry = ENTRY.to_str().map_err(|_| IntegerSumError::Plan)?;
     let block = U32_BLOCK_THREADS;
     let source = format!(
@@ -356,7 +386,9 @@ INACTIVE:
 "#
     );
     meter.visit_block(u64::try_from(source.len()).map_err(|_| IntegerSumError::Plan)?)?;
-    CString::new(source).map_err(|_| IntegerSumError::Plan)
+    CString::new(source)
+        .map(SumPtx)
+        .map_err(|_| IntegerSumError::Plan)
 }
 
 #[cfg(test)]
@@ -429,14 +461,11 @@ mod tests {
     #[trace("FR-1077-AC-2")]
     #[test]
     #[ignore = "requires a qualified CUDA device"]
-    #[allow(unsafe_code)]
     fn sum_probe_ptx_guards_unpaired_words_on_cuda() {
         let cancel = Cancel::new();
         let device = GpuDevice::probe().unwrap();
         let ptx = emit(&mut PrepareSteps::new(&PrepareLimits::default(), &cancel)).unwrap();
-        // SAFETY: this is the same emitted entry loaded by IntegerSumKernel.
-        // The raw dispatches exercise its bounds with an unpaired final word.
-        let mut kernel = unsafe { device.prepare_u32_kernel(&ptx, ENTRY, &cancel) }.unwrap();
+        let mut kernel = prepare(&ptx, &device, &cancel).unwrap();
         for items in [1, 3, U32_BLOCK_THREADS + 1] {
             let words = usize::try_from(items).unwrap();
             let mut input = vec![0; words];

@@ -6,8 +6,12 @@
 mod admit;
 mod emit;
 mod integer_sum;
+mod named_sum;
 
 pub use integer_sum::{IntegerSumError, IntegerSumKernel, PreparedIntegerSumKernel};
+pub use named_sum::{
+    NamedSumKernel, NamedSumLimits, NamedSumReport, NamedSumStatus, PreparedNamedSum,
+};
 
 use std::ffi::CString;
 

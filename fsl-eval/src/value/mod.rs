@@ -16,7 +16,10 @@ pub mod composite;
 mod expression;
 mod population_column;
 pub use expression::{convert_exact_scalar, ScalarConversionStop};
-pub use expression::evaluate_clause_with_named_integer_sum;
+pub use expression::{
+    evaluate_clause_observing_named_sum, evaluate_clause_with_named_integer_sum, NamedSumObserver,
+    NamedSumSite,
+};
 pub use population_column::{IntegerColumn, IntegerColumnReducer, IntegerSubtotal};
 pub mod stop;
 

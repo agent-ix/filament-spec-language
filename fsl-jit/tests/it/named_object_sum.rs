@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use filament_eval::{FamilyOutcome, StopAtStep, StopRecord};
-use filament_exact::{Bounds, CancelCause, Outcome, Refusal, SemanticStop, Stop};
+use filament_exact::{
+    Bounds, Cancel, CancelCause, Integer, Outcome, Refusal, SemanticStop, Stop, ValueLimits,
+    ValueType,
+};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_eval::value::{CheckedPackageEvaluation, ClauseEvaluation, IntegerColumn, IntegerSubtotal};
+use fsl_eval::execution::{PrepareLimits, PrepareSteps};
+use fsl_eval::value::{
+    evaluate_clause_observing_named_sum, CheckedPackageEvaluation, ClauseEvaluation, IntegerColumn,
+    IntegerSubtotal, NamedSumObserver, NamedSumSite,
+};
 use fsl_foundation::QualifiedName;
 use fsl_jit::evaluate_clause_with_population_columns;
 use fsl_package::CheckedPackage;
@@ -42,18 +50,20 @@ struct Snapshot {
 
 impl Assessment {
     fn new() -> Self {
-        let checked = fixture::check_with_checker(
-            false,
-            "",
+        Self::with_expression("sum<Total>(o in M::counters : o.v) = 4096")
+    }
+
+    fn with_expression(expression: &str) -> Self {
+        let declaration = format!(
             "bound B on M::counters [4096]\n\
              type Total = Int[0, 8192];\n\
-             invariant TotalIs4096 using v on M::Counter at current {\n\
-                 sum<Total>(o in M::counters : o.v) = 4096 }",
-            |declarations, evaluator| {
+             invariant TotalIs4096 using v on M::Counter at current {{ {expression} }}"
+        );
+        let checked =
+            fixture::check_with_checker(false, "", &declaration, |declarations, evaluator| {
                 declarations.check(CheckMode::Kernel, CheckingLimits::default(), evaluator)
-            },
-        )
-        .expect("a real named population and its checked clauses");
+            })
+            .expect("a real named population and its checked clauses");
         Self {
             package: CheckedPackage::link(checked.graph),
             model: checked.packages,
@@ -120,6 +130,259 @@ impl Assessment {
             storage,
         )
     }
+}
+
+fn named_sum_site<'a>(assessment: &'a Assessment, path: &[usize]) -> NamedSumSite<'a> {
+    fsl_plan::lower_named_integer_sum(
+        assessment.package.checker_record(),
+        CLAUSE,
+        path,
+        &mut PrepareSteps::new(&PrepareLimits::default(), &Cancel::new()),
+    )
+    .expect("the checked projection prepares")
+    .expect("the selected node is a named integer sum")
+}
+
+#[derive(Default)]
+struct FakeSumObserver {
+    hits: Cell<usize>,
+    projected: Cell<Option<i64>>,
+    matched: Cell<bool>,
+}
+
+impl NamedSumObserver for FakeSumObserver {
+    fn ineligible(&self) {
+        self.hits.set(self.hits.get() + 1);
+    }
+
+    fn projected(&self, column: IntegerColumn<'_>, domain: &ValueType, limits: &ValueLimits) {
+        self.hits.set(self.hits.get() + 1);
+        let bounds = Bounds::new(*limits, Cancel::new());
+        let total = column
+            .subtotal(0..column.len())
+            .and_then(|proof| column.exact_total(proof, domain, &bounds));
+        self.projected.set(total);
+    }
+
+    fn settled(&self, value: &Integer) {
+        self.matched.set(
+            self.projected
+                .get()
+                .is_some_and(|total| Integer::from(total) == *value),
+        );
+    }
+}
+
+#[trace("FR-1077-AC-1", "FR-1077-AC-2")]
+#[test]
+fn named_object_gpu_observes_only_the_bound_checked_occurrence() {
+    let expression =
+        "sum<Total>(o in M::counters : o.v) = 0 and sum<Total>(o in M::counters : o.v) = 4";
+    let assessment = Assessment::with_expression(expression);
+    let other = Assessment::with_expression(expression);
+    let clause = name(CLAUSE);
+    let first = named_sum_site(&assessment, &[0, 0]);
+    let second = named_sum_site(&assessment, &[1, 0]);
+    let crossed = named_sum_site(&other, &[0, 0]);
+    assert_eq!(first.sum().location(), crossed.sum().location());
+    let mut observations = assessment.admit(CLAUSE, 4, None, true).unwrap();
+    let bounds = crate::common::bounds(ROOMY);
+    let baseline_log = reset_read_log(&mut observations);
+    let baseline = with_ctx(&bounds, None, |ctx| {
+        assessment
+            .package
+            .evaluate_clause(&clause, &observations, ctx)
+    })
+    .unwrap();
+    assert_eq!(baseline.completed_boolean(), Some(false));
+    assert_counter_field_reads(&baseline_log, 4);
+    for (site, reached) in [(first, true), (second, false), (crossed, false)] {
+        let log = reset_read_log(&mut observations);
+        let fake = FakeSumObserver::default();
+        let actual = with_ctx(&bounds, None, |ctx| {
+            evaluate_clause_observing_named_sum(
+                &assessment.package,
+                &clause,
+                &observations,
+                ctx,
+                site,
+                &fake,
+            )
+        })
+        .unwrap();
+        assert_eq!(fake.hits.get(), usize::from(reached));
+        assert_eq!(fake.projected.get(), reached.then_some(4));
+        assert_eq!(fake.matched.get(), reached);
+        assert_eq!(actual.completed_boolean(), baseline.completed_boolean());
+        assert_eq!(ordered_reads(&actual), ordered_reads(&baseline));
+        assert_eq!(log.reads(), baseline_log.reads());
+    }
+}
+
+#[trace("FR-1077-AC-2", "FR-1077-AC-3")]
+#[test]
+fn named_object_gpu_observer_preserves_a_native_stop_after_the_sum() {
+    let assessment = Assessment::with_expression(
+        "sum<Total>(o in M::counters : o.v) = 4 and sum<Total>(o in M::counters : o.v) = 4",
+    );
+    let site = named_sum_site(&assessment, &[0, 0]);
+    let clause = name(CLAUSE);
+    let mut observations = assessment.admit(CLAUSE, 4, None, true).unwrap();
+    for step in 1..128 {
+        let at = Some(StopAtStep {
+            step: std::num::NonZeroU64::new(step).unwrap(),
+            cause: CancelCause::Requested,
+        });
+        let fake = FakeSumObserver::default();
+        let log = reset_read_log(&mut observations);
+        let actual = with_ctx(&crate::common::bounds(ROOMY), at, |ctx| {
+            evaluate_clause_observing_named_sum(
+                &assessment.package,
+                &clause,
+                &observations,
+                ctx,
+                site,
+                &fake,
+            )
+        })
+        .unwrap();
+        if !fake.matched.get() || actual.evaluation.stop.is_none() {
+            continue;
+        }
+        let baseline_log = reset_read_log(&mut observations);
+        let baseline = with_ctx(&crate::common::bounds(ROOMY), at, |ctx| {
+            assessment
+                .package
+                .evaluate_clause(&clause, &observations, ctx)
+        })
+        .unwrap();
+        assert_eq!(actual.completed_boolean(), None);
+        assert_eq!(actual.evaluation.stop, baseline.evaluation.stop);
+        assert_eq!(actual.evaluation.location, baseline.evaluation.location);
+        assert_eq!(ordered_reads(&actual), ordered_reads(&baseline));
+        assert_eq!(log.reads(), baseline_log.reads());
+        return;
+    }
+    panic!("the fixture must expose a native stop after the observed sum");
+}
+
+#[trace("FR-1077-AC-1", "FR-1077-AC-2", "FR-1077-AC-3")]
+#[test]
+#[ignore = "requires a qualified CUDA device"]
+fn named_object_gpu_matches_native_on_cuda() {
+    use fsl_gpu::{GpuDevice, GpuError};
+    use fsl_gpu_plan::{IntegerSumError, NamedSumKernel, NamedSumLimits, NamedSumStatus};
+
+    let assessment = Assessment::new();
+    let name = name(CLAUSE);
+    let cancel = Cancel::new();
+    let lowered = NamedSumKernel::lower(
+        assessment.package.checker_record(),
+        CLAUSE,
+        &[0],
+        &mut PrepareSteps::new(&PrepareLimits::default(), &cancel),
+    )
+    .unwrap();
+    let device = GpuDevice::probe().expect("the qualification host exposes CUDA");
+    let limits = NamedSumLimits {
+        invocations: 3,
+        rows: 4096,
+        host_bytes: 1 << 20,
+        device_bytes: 1 << 20,
+    };
+    let mut probe = lowered.prepare(&device, limits, cancel.clone()).unwrap();
+    let mut tiny = lowered
+        .prepare(
+            &device,
+            NamedSumLimits {
+                device_bytes: 1,
+                ..limits
+            },
+            Cancel::new(),
+        )
+        .unwrap();
+    let mut observations = assessment.admit(CLAUSE, 4096, None, true).unwrap();
+    let bounds = crate::common::bounds(ROOMY);
+    let baseline_log = reset_read_log(&mut observations);
+    let baseline = with_ctx(&bounds, None, |ctx| {
+        assessment
+            .package
+            .evaluate_clause(&name, &observations, ctx)
+    })
+    .unwrap();
+    assert_eq!(baseline.completed_boolean(), Some(true));
+    let compare = |native: ClauseEvaluation, log: &ReadLog| {
+        assert_eq!(native.completed_boolean(), baseline.completed_boolean());
+        assert_eq!(ordered_reads(&native), ordered_reads(&baseline));
+        assert_eq!(
+            native.evaluation.peak_live_occurrences,
+            baseline.evaluation.peak_live_occurrences
+        );
+        assert_eq!(log.reads(), baseline_log.reads());
+    };
+    let log = reset_read_log(&mut observations);
+    let actual = with_ctx(&bounds, None, |ctx| {
+        probe.observe(&assessment.package, &name, &observations, ctx)
+    });
+    assert!(
+        matches!(actual.probe, NamedSumStatus::NativeSumMatched(4096)),
+        "{:?}",
+        actual.probe
+    );
+    compare(actual.native.unwrap(), &log);
+
+    let log = reset_read_log(&mut observations);
+    let failed = with_ctx(&bounds, None, |ctx| {
+        tiny.observe(&assessment.package, &name, &observations, ctx)
+    });
+    assert!(matches!(
+        failed.probe,
+        NamedSumStatus::Failed(IntegerSumError::Device(GpuError::DeviceMemoryLimit { .. }))
+    ));
+    compare(failed.native.unwrap(), &log);
+
+    let at = Some(StopAtStep {
+        step: std::num::NonZeroU64::new(150).unwrap(),
+        cause: CancelCause::Requested,
+    });
+    let baseline_log = reset_read_log(&mut observations);
+    let baseline = with_ctx(&crate::common::bounds(ROOMY), at, |ctx| {
+        assessment
+            .package
+            .evaluate_clause(&name, &observations, ctx)
+    })
+    .unwrap();
+    let log = reset_read_log(&mut observations);
+    let stopped = with_ctx(&crate::common::bounds(ROOMY), at, |ctx| {
+        probe.observe(&assessment.package, &name, &observations, ctx)
+    });
+    assert!(matches!(
+        stopped.probe,
+        NamedSumStatus::ProjectedMatch(4096)
+    ));
+    let stopped = stopped.native.unwrap();
+    assert!(stopped.evaluation.stop.is_some());
+    assert_eq!(stopped.evaluation.stop, baseline.evaluation.stop);
+    assert_eq!(stopped.evaluation.location, baseline.evaluation.location);
+    assert_eq!(ordered_reads(&stopped), ordered_reads(&baseline));
+    assert_eq!(log.reads(), baseline_log.reads());
+
+    cancel.cancel(CancelCause::Requested);
+    let log = reset_read_log(&mut observations);
+    let cancelled = with_ctx(&bounds, None, |ctx| {
+        probe.observe(&assessment.package, &name, &observations, ctx)
+    });
+    assert!(matches!(
+        cancelled.probe,
+        NamedSumStatus::Cancelled(CancelCause::Requested)
+    ));
+    compare(cancelled.native.unwrap(), &log);
+    let log = reset_read_log(&mut observations);
+    let exhausted = with_ctx(&bounds, None, |ctx| {
+        probe.observe(&assessment.package, &name, &observations, ctx)
+    });
+    assert!(matches!(exhausted.probe, NamedSumStatus::InvocationLimit));
+    compare(exhausted.native.unwrap(), &log);
 }
 
 impl Snapshot {
