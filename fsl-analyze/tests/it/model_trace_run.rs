@@ -509,7 +509,8 @@ fn a_model_trace_stop_keeps_the_refused_candidate_on_both_routes() {
         let monitor = fsl_replay::outcome::OutcomeDocument::from_clause_runs(
             Some(fsl_replay::outcome::OutcomeStage::S6a), [("C", report)],
         ).unwrap();
-        let mut monitor = serde_json::to_value(monitor).unwrap();
+        let monitor = fsl_command::outcome_format::outcome_document_bytes(&monitor).unwrap();
+        let mut monitor: serde_json::Value = serde_json::from_slice(&monitor).unwrap();
         assert_eq!(monitor["items"][0]["cause"], native["disposition"]["outcome"]);
         assert!(schema.is_valid(&monitor), "{monitor}");
         monitor["items"][0]["cause"]["setting"] = serde_json::json!("expansion.max_candidates");
