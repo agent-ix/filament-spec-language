@@ -195,6 +195,13 @@ impl ExternalProvider for Certified {
                         }),
                     )
                     .unwrap();
+                request
+                    .attach_smt_cross_check_tool(
+                        item.index(),
+                        &mut answer,
+                        BackendTool::new("z3", "4.16.0").unwrap(),
+                    )
+                    .unwrap();
             }
             answers.push(answer);
         }
@@ -313,6 +320,10 @@ fn check_certificate(item: &Value) {
         json!({"tool":"z3","verdict":"inconclusive"}),
     );
     assert_eq!(
+        item["accounting"]["cross_check_tool"],
+        json!({"name":"z3","version":"4.16.0"}),
+    );
+    assert_eq!(
         item["certificate"]["document"]["format"],
         "authored-induction-smt/1",
     );
@@ -378,7 +389,7 @@ fn check_caller_limits(case: &Case, input: &Value, stored: &Value, solver: &Path
 
 #[test]
 #[ignore = "requires the qualification cvc5 in QSL_4480_CVC5"]
-#[trace("FR-1064-AC-12", "FR-621-AC-48", "FR-621-AC-49")]
+#[trace("FR-1064-AC-12", "FR-621-AC-48", "FR-621-AC-49", "FR-621-AC-50")]
 fn checked_induction_round_trips_from_source_and_package() {
     let solver = PathBuf::from(std::env::var_os("QSL_4480_CVC5").unwrap());
     let engine = || {
@@ -408,6 +419,13 @@ fn checked_induction_round_trips_from_source_and_package() {
                 let result = compute.execute().unwrap();
                 let bytes = reader.encode(&result, LIMITS).unwrap();
                 let replayed = reader.read(&bytes, LIMITS).unwrap();
+                let tool = replayed
+                    .document()
+                    .accounting(0)
+                    .unwrap()
+                    .cross_check_tool()
+                    .unwrap();
+                assert_eq!((tool.name(), tool.version()), ("z3", "4.16.0"));
                 let [record] = replayed.facts().records.as_slice() else {
                     panic!("the single original proof was retained");
                 };
@@ -430,6 +448,24 @@ fn checked_induction_round_trips_from_source_and_package() {
                     json!(["z3", "inconclusive"]);
                 assert!(reader
                     .read(&serde_json::to_vec(&positional).unwrap(), LIMITS)
+                    .is_err());
+                let mut older = stored.clone();
+                older["outcome"]["items"][0]["accounting"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("cross_check_tool");
+                assert!(reader
+                    .read(&serde_json::to_vec(&older).unwrap(), LIMITS)
+                    .unwrap()
+                    .document()
+                    .accounting(0)
+                    .unwrap()
+                    .cross_check_tool()
+                    .is_none());
+                older["outcome"]["items"][0]["accounting"]["cross_check_tool"] =
+                    json!(["z3", "4.16.0"]);
+                assert!(reader
+                    .read(&serde_json::to_vec(&older).unwrap(), LIMITS)
                     .is_err());
                 let certificate = &item["certificate"]["document"];
                 let queries = [

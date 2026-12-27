@@ -26,6 +26,8 @@ struct DeadlineAtNegotiation(bool);
 #[derive(Debug)]
 enum LinkedTemporal {
     Stop,
+    ComparisonStop { caller_deadline: bool },
+    UnsealedComparison,
     Model(&'static [u8]),
     ProbeMismatch,
     ToolLost,
@@ -89,6 +91,7 @@ impl fsl_analyze::provider::ExternalProvider for LinkedTemporal {
                 .unwrap()]);
         }
         let status = match self {
+            Self::ComparisonStop { .. } => SolverStatus::StoppedAtWallClockLimit,
             Self::Model(model) => {
                 if let Some(candidate) = bound
                     .initial_model_counterexample(model, &mut exec)
@@ -120,9 +123,30 @@ impl fsl_analyze::provider::ExternalProvider for LinkedTemporal {
             &mut exec,
         )
         .unwrap();
-        Ok(vec![request
-            .temporal_smt_answer(item.index(), evidence)
-            .unwrap()])
+        let mut answer = request.temporal_smt_answer(item.index(), evidence).unwrap();
+        let z3 = || fsl_analyze::analyze::BackendTool::new("z3", "4.16.0").unwrap();
+        match self {
+            Self::ComparisonStop { caller_deadline } => {
+                assert!(request
+                    .attach_smt_cross_check_tool(RequestIndex::new(7), &mut answer, z3())
+                    .is_err());
+                request
+                    .attach_smt_cross_check_tool(item.index(), &mut answer, z3())
+                    .unwrap();
+                if *caller_deadline {
+                    cancel.cancel(filament_exact::CancelCause::Deadline);
+                }
+            }
+            Self::UnsealedComparison => {
+                use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+                let mut accounting =
+                    ItemAccounting::new(item.index(), AccountingSettlement::Result).unwrap();
+                accounting.set_cross_check_tool(z3()).unwrap();
+                answer = answer.with_accounting(accounting);
+            }
+            _ => {}
+        }
+        Ok(vec![answer])
     }
 }
 
@@ -248,6 +272,58 @@ fn linked_temporal_provider_receives_selected_subject_and_retains_named_stop() {
         matches!(result.records[0].value(), TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
         if stop.setting == Some("smt.max_solver_steps") && stop.bound == Some(1) && stop.needed.is_none())
     );
+}
+
+#[test]
+#[trace("FR-950-AC-7", "FR-621-AC-50")]
+fn linked_temporal_alternate_tool_survives_actual_result_and_late_deadline() {
+    let property = "always[0,3] holds(c.value <= 3)";
+    for caller_deadline in [false, true] {
+        let result =
+            linked_temporal_result(property, LinkedTemporal::ComparisonStop { caller_deadline });
+        let terminal = result.records[0].value();
+        assert!(
+            if caller_deadline {
+                matches!(
+                    terminal,
+                    TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                        if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
+                )
+            } else {
+                matches!(
+                    terminal,
+                    TerminalValue::Incomplete(IncompleteCause::TimedOut)
+                )
+            },
+            "{terminal:?}"
+        );
+        let tool = result.details[0]
+            .accounting
+            .as_ref()
+            .unwrap()
+            .cross_check_tool()
+            .unwrap();
+        assert_eq!((tool.name(), tool.version()), ("z3", "4.16.0"));
+    }
+    for reply in [
+        LinkedTemporal::ProbeMismatch,
+        LinkedTemporal::UnsealedComparison,
+    ] {
+        let unsealed = matches!(reply, LinkedTemporal::UnsealedComparison);
+        let result = linked_temporal_result(property, reply);
+        assert!(result.details[0]
+            .accounting
+            .as_ref()
+            .unwrap()
+            .cross_check_tool()
+            .is_none());
+        if unsealed {
+            assert!(matches!(
+                result.records[0].value(),
+                TerminalValue::ToolFailed(_) | TerminalValue::Failed
+            ));
+        }
+    }
 }
 
 #[test]

@@ -1311,6 +1311,39 @@ mod persisted_analyze {
     }
 
     #[test]
+    #[trace("FR-621-AC-50")]
+    fn persisted_process_result_refuses_a_claimed_alternate_tool() {
+        let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
+        for path in paths {
+            let calls = Arc::new(AtomicUsize::new(0));
+            command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &mut crate::negotiation::Fr290,
+                vec![engine_with_origin(&calls, fsl_route::ProviderOrigin::Process)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let (reader, compute) = execution.into_parts();
+                    let result = compute.execute().unwrap();
+                    let bytes = reader.encode(&result, LIMITS).unwrap();
+                    assert!(reader.read(&bytes, LIMITS).is_ok());
+                    let mut forged: Value = serde_json::from_slice(&bytes).unwrap();
+                    forged["outcome"]["items"][0]["accounting"]["cross_check_tool"] =
+                        json!({"name": "z3", "version": "4.16.0"});
+                    assert!(matches!(
+                        reader.read(&serde_json::to_vec(&forged).unwrap(), LIMITS),
+                        Err(command::AnalyzeReadError::Unsupported("/items/accounting/cross_check_tool"))
+                    ));
+                },
+            )
+            .unwrap();
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[test]
     #[trace("FR-621-AC-33", "FR-621-AC-34", "FR-621-AC-36")]
     fn admitted_analyze_persisted_refutation_replays_source_and_package_without_provider() {
         round_trip(json!({"claim":"No","backend":BACKEND}), "refuted", true);

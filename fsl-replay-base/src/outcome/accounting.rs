@@ -1245,6 +1245,42 @@ mod tests {
 
     type Record = AccountingRecord<RecordedWarning>;
 
+    #[trace("FR-621-AC-50")]
+    #[test]
+    fn alternate_accounting_admits_only_a_closed_z3_tool_object() {
+        let mut record = Record::new(RequestIndex::new(7), AccountingSettlement::Result).unwrap();
+        let older = serde_json::to_value(&record).unwrap();
+        assert!(Record::read_native(older.clone())
+            .unwrap()
+            .cross_check_tool()
+            .is_none());
+        record
+            .set_cross_check_tool(BackendTool::new("z3", "4.16.0").unwrap())
+            .unwrap();
+        let wire = serde_json::to_value(&record).unwrap();
+        assert_eq!(Record::read_native(wire.clone()).unwrap(), record);
+        assert!(Record::read_provider(wire.clone()).is_err());
+
+        for tool in [
+            json!(null),
+            json!(["z3", "4.16.0"]),
+            json!({"name": "z3"}),
+            json!({"name": "z3", "version": ""}),
+            json!({"name": "cvc5", "version": "1.4.2"}),
+            json!({"name": "z3", "version": "4.16.0", "receipt": true}),
+        ] {
+            let mut malformed = older.clone();
+            malformed["cross_check_tool"] = tool;
+            assert!(Record::read_native(malformed).is_err());
+        }
+        let mut disposition = wire;
+        disposition["settled_by"] = json!("disposition");
+        assert!(matches!(
+            Record::read_native(disposition),
+            Err(AccountingReadError::Contract(AccountingError::DispositionExtras))
+        ));
+    }
+
     #[trace("FR-621-AC-38", "FR-286-AC-32")]
     #[test]
     fn native_seed_domain_is_stricter_than_provider_decimal() {
