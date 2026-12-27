@@ -65,6 +65,17 @@ pub struct ProgressAssertion {
     pub execution: ProgressClosure,
 }
 
+impl ProgressAssertion {
+    /// Logical input bytes for the watermark, completeness and closure fields.
+    pub const fn input_payload_bytes(self) -> usize {
+        let through = match self.completeness {
+            ProgressCompleteness::Complete { .. } => 8,
+            ProgressCompleteness::Incomplete => 0,
+        };
+        8 + 1 + through + 1 + 1
+    }
+}
+
 /// The dimension an assertion contradicts (FR-502 Outputs).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContradictedDimension {

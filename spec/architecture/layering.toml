@@ -243,6 +243,7 @@ normal = [
     "fsl-export",
     "fsl-forms",
     "fsl-foundation",
+    # FR-1075 and FR-1076: bounded mutation and temporal proof comparisons.
     "fsl-gpu",
     "fsl-gpu-plan",
     "fsl-inspect",

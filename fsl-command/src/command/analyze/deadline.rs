@@ -240,6 +240,7 @@ pub(in crate::command) struct RouteDeadline<'a> {
 }
 
 /// The original clock and cancellation handle across a split command.
+#[derive(Clone)]
 pub(in crate::command) struct PreparedDeadline {
     cancel: Cancel,
     clock: MonotonicClock,
@@ -250,6 +251,56 @@ impl PreparedDeadline {
     pub(in crate::command) fn run<T>(self, work: impl FnOnce(&RouteDeadline<'_>) -> T) -> T {
         RouteDeadline::start_at(&self.cancel, self.clock, self.limit).run(work)
     }
+
+    pub(in crate::command) fn isolated(mut self) -> Self {
+        let cancel = Cancel::new();
+        if let Some(cause) = self.cancel.cause() {
+            cancel.cancel(cause);
+        }
+        self.cancel = cancel;
+        self
+    }
+
+    pub(in crate::command) fn cause_at(
+        &self,
+        checkpoint: DeadlineCheckpoint,
+    ) -> Option<CancelCause> {
+        if self.clock.elapsed_at(checkpoint) >= self.limit {
+            self.cancel.cancel(CancelCause::Deadline);
+        }
+        self.cancel.cause()
+    }
+}
+
+/// Relay the first observed campaign cause without polling the parent handle.
+pub(in crate::command) fn with_parent_cancel<T>(
+    parent: &Cancel,
+    row: &Cancel,
+    work: impl FnOnce() -> T,
+) -> T {
+    if let Some(cause) = parent.cause() {
+        row.cancel(cause);
+        return work();
+    }
+    std::thread::scope(|scope| {
+        let (done, pending) = std::sync::mpsc::channel::<()>();
+        scope.spawn(move || loop {
+            if let Some(cause) = parent.cause() {
+                row.cancel(cause);
+                break;
+            }
+            match pending.recv_timeout(Duration::from_millis(1)) {
+                Err(RecvTimeoutError::Timeout) => {}
+                _ => break,
+            }
+        });
+        let result = work();
+        drop(done);
+        if let Some(cause) = parent.cause() {
+            row.cancel(cause);
+        }
+        result
+    })
 }
 
 impl<'a> RouteDeadline<'a> {

@@ -1066,8 +1066,19 @@ fn evaluate_window_over(
             };
         }
     };
-    let result = evaluate_finite_window(&facts, trace, &mut letters, ctx)
-        .map(|evaluation| super::finite_window::WindowEvaluationView::Owned(Box::new(evaluation)));
+    let probe_holds = ctx.finite_window_probe().is_some()
+        && matches!(
+            evaluator_clause.formula().nodes(),
+            [FormulaNode::Unary { .. }, FormulaNode::Holds]
+        );
+    let result = super::finite_window::evaluate_finite_window_with_probe(
+        &facts,
+        trace,
+        &mut letters,
+        ctx,
+        probe_holds,
+    )
+    .map(|evaluation| super::finite_window::WindowEvaluationView::Owned(Box::new(evaluation)));
     // As `evaluate_observed`: a refusal the result passed over is dropped.
     let stopped = match (letters.stopped, &result) {
         (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,

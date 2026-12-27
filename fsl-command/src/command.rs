@@ -4,6 +4,7 @@
 mod analyze;
 mod cause;
 mod clause;
+pub mod corpus_replay;
 mod dependency_manifest;
 mod execution;
 mod export;
@@ -44,9 +45,10 @@ mod wire;
 
 pub use analyze::{
     analyze, analyze_with_limits, analyze_with_providers, analyze_with_providers_and_limits,
-    prepare_analyze, with_analyze_execution, AnalyzeCompute, AnalyzeExecution, AnalyzeFacts,
-    AnalyzeFinishError, AnalyzeInput, AnalyzeMeaningError, AnalyzeReadContext, AnalyzeReadError,
-    AnalyzeReadLimits, AnalyzeValue, PreparedAnalyze,
+    prepare_analyze, prepare_protocol_replay, with_analyze_execution, AnalyzeCompute,
+    AnalyzeExecution, AnalyzeFacts, AnalyzeFinishError, AnalyzeInput, AnalyzeMeaningError,
+    AnalyzeReadContext, AnalyzeReadError, AnalyzeReadLimits, AnalyzeValue, PreparedAnalyze,
+    PreparedProtocolReplay,
 };
 pub use flow::{analyze_flow_report, FlowAnalyzeError};
 pub use fsl_replay::spine::RouteResult;
@@ -1052,6 +1054,7 @@ pub struct PreparedModelBasedTestRun {
 
 /// A typed clause request together with every source admitted to prepare it.
 pub struct PreparedClauseRun {
+    deadline: Option<analyze::deadline::PreparedDeadline>,
     request: Box<fsl_replay::spine::ClauseRunRequest>,
     sources: crate::Sources,
     emit_output_bytes: u64,
@@ -3214,10 +3217,11 @@ fn read_file_with_cancel(
 
 struct Intake<'a> {
     directory: &'a Path,
-    parser: fsl_cst::ParserContext,
+    parser: std::sync::Arc<fsl_cst::ParserContext>,
     remaining: usize,
     maximum: usize,
     dependent_limit: Option<DependentLimit>,
+    capture: Option<CaptureBudget>,
     prefetched_observations: std::collections::BTreeMap<String, Vec<u8>>,
     sources: Vec<Source>,
     additional_files: usize,
@@ -3227,6 +3231,19 @@ struct Intake<'a> {
     bounds: filament_exact::Bounds,
     /// The storage the intake's readers reserve decoded values from.
     storage: fsl_foundation::exec::StorageOwner,
+}
+
+struct CaptureBudget {
+    maximum: usize,
+    remaining: usize,
+}
+
+impl CaptureBudget {
+    fn refusal(&self) -> RunCause {
+        RunCause::Limit(IntakeLimitKind::DependentBytes {
+            maximum: self.maximum,
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -3291,16 +3308,25 @@ impl Intake<'_> {
     }
 
     fn bounded_file(&mut self, path: &str, ceiling: usize) -> Result<Vec<u8>> {
-        let bytes = read_file_with_cancel(
-            &self.directory.join(path),
-            ceiling.min(self.remaining),
-            &self.cancel,
-        )
-        .map_err(|cause| match cause {
-            RunCause::Limit(IntakeLimitKind::FileBytes) => self.dependent_bytes_refusal(),
-            cause => cause,
-        })?;
+        let native = ceiling.min(self.remaining);
+        let limit = self
+            .capture
+            .as_ref()
+            .map_or(native, |capture| native.min(capture.remaining));
+        let bytes = read_file_with_cancel(&self.directory.join(path), limit, &self.cancel)
+            .map_err(|cause| match cause {
+                RunCause::Limit(IntakeLimitKind::FileBytes) if limit < native => self
+                    .capture
+                    .as_ref()
+                    .expect("capture narrowed the read")
+                    .refusal(),
+                RunCause::Limit(IntakeLimitKind::FileBytes) => self.dependent_bytes_refusal(),
+                cause => cause,
+            })?;
         self.admit_dependent_bytes(bytes.len())?;
+        if let Some(capture) = &mut self.capture {
+            capture.remaining -= bytes.len();
+        }
         Ok(bytes)
     }
 
@@ -4876,6 +4902,23 @@ pub fn prepare_run(request: &RunRequest<'_>) -> std::result::Result<PreparedRun,
     )
 }
 
+/// Prepare a split run with a controlled operation clock.
+#[cfg(feature = "test-support")]
+pub fn prepare_run_with_test_clock(
+    request: &RunRequest<'_>,
+    now: std::sync::Arc<dyn Fn(DeadlineCheckpoint) -> std::time::Duration + Send + Sync>,
+) -> std::result::Result<PreparedRun, Box<RunError>> {
+    let cancel = request.cancel.cloned().unwrap_or_default();
+    let deadline = analyze::deadline::RouteDeadline::start_with_fake_now(
+        &cancel,
+        std::time::Duration::from_millis(
+            request.limits.deadline_ms(request.overrides.deadline_ms()),
+        ),
+        now,
+    );
+    deadline.run(|deadline| prepare_selected(request.path, request.limits, &request.overrides, deadline))
+}
+
 #[implements("FR-287-AC-15")]
 fn prepare_selected(
     path: &Path,
@@ -4906,6 +4949,7 @@ fn prepare_selected(
                 match &mut prepared {
                     PreparedRun::Package(package) => package.deadline = Some(deadline.prepared()),
                     PreparedRun::TlLowering(lowering) => lowering.deadline = Some(deadline.prepared()),
+                    PreparedRun::Clause(clause) => clause.deadline = Some(deadline.prepared().isolated()),
                     _ => {}
                 }
                 prepared
@@ -6663,6 +6707,66 @@ enum SourceClockSelections {
     Available,
 }
 
+struct AdmittedSourceInputs {
+    documents: Vec<FormalSource>,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
+    libraries: Vec<FormalSource>,
+    extension_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
+}
+
+impl AdmittedSourceInputs {
+    fn read(
+        request: &wire::CompileRequest,
+        intake: &mut Intake<'_>,
+        extension_catalog_override: Option<fsl_semantics::library::bundle::DefinitionCatalog>,
+    ) -> Result<Self> {
+        let selected_models = request.models.as_deref().unwrap_or_default();
+        if selected_models
+            .iter()
+            .any(|model| !is_model_input_format(model))
+        {
+            return Err(RunCause::CompleteSelection(CompleteSelection::NativeModels));
+        }
+        let documents = selected_models
+            .iter()
+            .enumerate()
+            .map(|(index, model)| intake.source(&model.source, &format!("models[{index}].source")))
+            .collect::<Result<Vec<_>>>()?;
+        let packages = package_input_from_selected_models(intake, selected_models, &documents)?;
+        let libraries = library_sources(request, intake)?
+            .into_iter()
+            .map(|(_, source)| source)
+            .collect();
+        // Definition reads follow model admission and all library reads.
+        let extension_catalog = match extension_catalog_override {
+            Some(catalog) => catalog,
+            None => extension_catalog(&request.extensions, intake)?,
+        };
+        Ok(Self {
+            documents,
+            packages,
+            libraries,
+            extension_catalog,
+        })
+    }
+}
+
+struct SourceCheckContext {
+    parser: std::sync::Arc<fsl_cst::ParserContext>,
+    bounds: filament_exact::Bounds,
+    storage: filament_exact::StorageBudget,
+}
+
+impl SourceCheckContext {
+    fn from_intake(intake: &Intake<'_>) -> Self {
+        Self {
+            parser: std::sync::Arc::clone(&intake.parser),
+            bounds: intake.bounds().clone(),
+            storage: intake.storage().clone(),
+        }
+    }
+}
+
 /// The pipeline of [`complete_sources`] through S4: the checked unit is
 /// handed to `finish` with the admitted domain packages, the library
 /// sources and the map from a spine failure to its located cause.
@@ -6700,26 +6804,91 @@ fn check_sources<T>(
         &dyn Fn(fsl_replay::spine::FrontEndFailure) -> RunCause,
     ) -> Result<T>,
 ) -> Result<T> {
-    let selected_models = request.models.as_deref().unwrap_or_default();
-    if selected_models
+    let admitted = AdmittedSourceInputs::read(request, intake, extension_catalog_override)?;
+    let context = SourceCheckContext::from_intake(intake);
+    check_admitted_sources(
+        request,
+        request_operand,
+        &context,
+        admitted,
+        sources,
+        unit_list,
+        limits,
+        integer_division,
+        clock_selections,
+        |checked,
+         clocks,
+         points,
+         packages,
+         libraries,
+         library_bytes,
+         model_bytes,
+         inventory,
+         catalog,
+         failure| {
+            finish(
+                intake,
+                checked,
+                clocks,
+                points,
+                packages,
+                libraries,
+                library_bytes,
+                model_bytes,
+                inventory,
+                catalog,
+                failure,
+            )
+        },
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The existing checker passes its retained native inputs to a scoped owner."
+)]
+#[implements("FR-621-AC-31", "FR-640-AC-3")]
+fn check_admitted_sources<T>(
+    request: &wire::CompileRequest,
+    request_operand: Option<&str>,
+    context: &SourceCheckContext,
+    admitted: AdmittedSourceInputs,
+    sources: &[FormalSource],
+    unit_list: bool,
+    limits: fsl_replay::spine::SpineLimits,
+    integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    clock_selections: SourceClockSelections,
+    finish: impl FnOnce(
+        fsl_replay::spine::CheckedUnit,
+        &[fsl_replay::spine::TemporalClockSelection],
+        fsl_replay::spine::StateClauseExecutionPoints,
+        fsl_semantics::model::intake::ModelPackageInput,
+        Vec<&FormalSource>,
+        Vec<fsl_replay::spine::SuppliedLibrary>,
+        Vec<Vec<u8>>,
+        Option<
+            std::result::Result<
+                filament_contract_model::source_obligation::SourceInventoryOutcome,
+                crate::package_inputs::InventoryError,
+            >,
+        >,
+        &fsl_semantics::library::bundle::DefinitionCatalog,
+        &dyn Fn(fsl_replay::spine::FrontEndFailure) -> RunCause,
+    ) -> Result<T>,
+) -> Result<T> {
+    let AdmittedSourceInputs {
+        documents,
+        packages,
+        libraries,
+        extension_catalog,
+    } = admitted;
+    let libraries: Vec<_> = request
+        .libraries
+        .as_deref()
+        .unwrap_or_default()
         .iter()
-        .any(|model| !is_model_input_format(model))
-    {
-        return Err(RunCause::CompleteSelection(CompleteSelection::NativeModels));
-    }
-    let documents = selected_models
-        .iter()
-        .enumerate()
-        .map(|(index, model)| intake.source(&model.source, &format!("models[{index}].source")))
-        .collect::<Result<Vec<_>>>()?;
-    let packages = package_input_from_selected_models(intake, selected_models, &documents)?;
-    let libraries = library_sources(request, intake)?;
-    // FR-660: read definitions after the program and library sources, under
-    // the same aggregate dependent-file ceiling.
-    let extension_catalog = match extension_catalog_override {
-        Some(catalog) => catalog,
-        None => extension_catalog(&request.extensions, intake)?,
-    };
+        .zip(&libraries)
+        .collect();
     if request.handoff.is_some() && unit_list {
         return Err(RunCause::ClauseRequest {
             member: "handoff".to_owned(),
@@ -6809,9 +6978,9 @@ fn check_sources<T>(
         fsl_replay::spine::preflight_unit_list(&parse_requests, &dependencies)
             .map_err(|refusal| spine_failure(*refusal))?;
     }
-    let cancel = intake.cancel.clone();
-    let bounds = intake.bounds().clone();
-    let storage = intake.storage().clone();
+    let cancel = context.bounds.cancel();
+    let bounds = &context.bounds;
+    let storage = &context.storage;
     let failure = |failure| match failure {
         fsl_foundation::diagnostic::StageFailure::Cancelled(cause) => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
@@ -6839,8 +7008,8 @@ fn check_sources<T>(
                     limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
                 },
                 limits.source,
-                &cancel,
-                intake.parser_context(),
+                cancel,
+                &context.parser,
             )
             .map(|stage| stage.into_value())
             .map_err(failure)
@@ -6861,8 +7030,8 @@ fn check_sources<T>(
             &packages,
             limits.model,
             limits.source,
-            &bounds,
-            &storage,
+            bounds,
+            storage,
         )
         .map_err(failure)?
         .into_value();
@@ -6884,8 +7053,8 @@ fn check_sources<T>(
                     &models,
                     &dependencies,
                     limits,
-                    &bounds,
-                    &storage,
+                    bounds,
+                    storage,
                 )
             },
         )
@@ -6907,7 +7076,7 @@ fn check_sources<T>(
             .into_iter()
             .next()
             .ok_or(RunCause::EmptyCompileProgram)?;
-        let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &bounds, &storage)
+        let models = fsl_replay::spine::select(&parsed, &packages, limits.model, bounds, storage)
             .map_err(failure)?
             .into_value();
         let checked_result = fsl_replay::spine::check(
@@ -6929,8 +7098,8 @@ fn check_sources<T>(
                     &models,
                     &dependencies,
                     limits,
-                    &bounds,
-                    &storage,
+                    bounds,
+                    storage,
                 )
             },
         );
@@ -6955,12 +7124,11 @@ fn check_sources<T>(
         (checked, selections)
     };
     finish(
-        intake,
         checked,
         &package_selections,
         execution_points,
         packages,
-        libraries.iter().map(|(_, source)| source).collect(),
+        libraries.iter().map(|(_, source)| *source).collect(),
         handoff_libraries,
         handoff_models,
         handoff_inventory,
@@ -7376,12 +7544,13 @@ fn intake_with_limit<'directory>(
         cancel: bounds.cancel().clone(),
         bounds,
         storage,
-        parser: fsl_cst::ParserContext::new(),
+        parser: std::sync::Arc::new(fsl_cst::ParserContext::new()),
         additional_files,
         directory,
         remaining: maximum,
         maximum,
         dependent_limit,
+        capture: None,
         prefetched_observations: std::collections::BTreeMap::new(),
         sources: Vec::new(),
     })
@@ -7976,6 +8145,7 @@ fn prepare_complete_run(
         )?;
         let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
         return Ok(PreparedRun::Clause(Box::new(PreparedClauseRun {
+            deadline: None,
             emit_output_bytes: fsl_package_base::internal::emit_limit_values(
                 &overrides::item_limits(overrides).subject.emit,
             )
@@ -8292,6 +8462,42 @@ fn require_interpreter(backend: Option<filament_eval::ExecutionBackendChoice>) -
     Ok(())
 }
 
+/// Execute and render through the native route. The corpus also needs the
+/// settled report's exact correction ledger, after result admission succeeds.
+#[implements("FR-1076-AC-2")]
+fn execute_prepared_clause(
+    prepared: PreparedClauseRun,
+    cancel: &filament_exact::Cancel,
+    probe: Option<&std::cell::Cell<Option<fsl_eval::temporal::FiniteWindowProbe>>>,
+) -> Result<(RunResult, fsl_replay_clause::spine::clause::ClauseRunReport)> {
+    let PreparedClauseRun { request, sources, .. } = prepared;
+    let accounting = request.accounting;
+    let mut source_map = None;
+    let run = fsl_replay::spine::ClauseRun {
+        source_map: Some(&mut source_map),
+        ..fsl_replay::spine::ClauseRun::from(*request)
+    };
+    let (mut report, selection) = match probe {
+        Some(capture) => fsl_replay_clause::spine::clause::run_clause_with_finite_window_probe(
+            run, cancel, capture,
+        ),
+        None => fsl_replay::spine::run_clause_with_cancel_and_selection(run, cancel),
+    }
+    .map_err(|error| RunCause::ClauseRequest {
+        member: "clause".to_owned(),
+        reason: error.to_string(),
+    })?;
+    let mut result = output::render_clause_report(
+        &mut report,
+        &selection,
+        &mut package_run::output_owner(),
+        accounting,
+        cancel,
+    )?;
+    result.sources = sources.with_source_map(source_map);
+    Ok((result, report))
+}
+
 #[implements("FR-296-AC-4", "FR-296-AC-5", "FR-100-AC-27")]
 #[implements("FR-296-AC-7", "FR-296-AC-9", "FR-296-AC-10")]
 fn execute_prepared(
@@ -8324,37 +8530,8 @@ fn execute_prepared(
             return transfer::execute(*prepared, settle);
         }
         PreparedRun::Clause(prepared) => {
-            let PreparedClauseRun {
-                request,
-                sources,
-                emit_output_bytes,
-            } = *prepared;
-            let accounting = request.accounting;
-            // The source map is kept on every clause run: it is an Arc clone of the
-            // emission's map, and JSON rendering never reads it, so only text
-            // witness lines pay for it.
-            let mut source_map = None;
-            let (report, selection) = fsl_replay::spine::run_clause_with_cancel_and_selection(
-                fsl_replay::spine::ClauseRun {
-                    source_map: Some(&mut source_map),
-                    ..fsl_replay::spine::ClauseRun::from(*request)
-                },
-                settle.cancel,
-            )
-            .map_err(|error| RunCause::ClauseRequest {
-                member: "clause".to_owned(),
-                reason: error.to_string(),
-            })?;
-            let mut output_owner = package_run::output_owner();
-            let mut result = output::clause_report(
-                report,
-                &selection,
-                &mut output_owner,
-                accounting,
-                settle.cancel,
-            )?;
-            result.sources = sources.with_source_map(source_map);
-            return Ok(result);
+            return execute_prepared_clause(*prepared, settle.cancel, None)
+                .map(|(result, _)| result);
         }
     };
     let mut prepared = *prepared.data;

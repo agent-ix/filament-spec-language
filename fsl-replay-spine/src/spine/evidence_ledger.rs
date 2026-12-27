@@ -3,6 +3,7 @@
 //! reads, the relation a request names to an earlier result and the refusal
 //! of a relation that changes nothing.
 
+use filament_canonical::{Encode, Error as CanonicalError, Limits, Sink, Writer};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// The format tag of the evidence ledger file a run writes (FR-975).
@@ -61,10 +62,68 @@ pub struct EvidenceLedgerFile {
     pub(super) results: Vec<LedgerResult>,
 }
 
+impl EvidenceLedgerFile {
+    /// Count the ledger's canonical bytes under `limit`, without copying its
+    /// correspondence trees or retaining the encoded document.
+    pub fn canonical_byte_len(&self, limit: u64) -> Result<u64, CanonicalError> {
+        struct Discard;
+        impl Sink for Discard {
+            fn write_bytes(&mut self, _: &[u8]) -> Result<(), CanonicalError> {
+                Ok(())
+            }
+        }
+        filament_canonical::encode(&mut Discard, self, Limits::new(limit))
+    }
+}
+
+impl Encode for EvidenceLedgerFile {
+    fn encode_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), CanonicalError> {
+        writer.begin_object()?;
+        writer.name("format")?;
+        writer.string(&self.format)?;
+        writer.name("results")?;
+        writer.begin_array()?;
+        for entry in &self.results {
+            writer.begin_object()?;
+            writer.name("correspondence")?;
+            match &entry.correspondence {
+                Some(value) => value.encode_into(writer)?,
+                None => writer.null()?,
+            }
+            writer.name("input_identity")?;
+            writer.string(&entry.input_identity)?;
+            writer.name("key")?;
+            entry.key.encode_into(writer)?;
+            writer.name("lineage")?;
+            writer.integer(i128::from(entry.lineage))?;
+            writer.name("result_identity")?;
+            writer.string(&entry.result_identity)?;
+            writer.name("superseded")?;
+            writer.serialize(&entry.superseded)?;
+            writer.end_object()?;
+        }
+        writer.end_array()?;
+        writer.end_object()
+    }
+}
+
 /// The obligation instance an evidence ledger entry is of (FR-975 `key`).
 /// Its derived order is the file's entry order: package, clause, occurrence
 /// role and ordinal, then trigger with `null` first.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    Eq,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    Serialize,
+    Deserialize,
+    filament_canonical::FixedShape,
+)]
 #[serde(deny_unknown_fields)]
 pub struct EvidenceKey {
     pub(super) package: String,
@@ -89,7 +148,17 @@ impl EvidenceKey {
 }
 
 /// The selected clause occurrence (FR-516 `occurrence`).
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    Eq,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    Serialize,
+    Deserialize,
+    filament_canonical::FixedShape,
+)]
 #[serde(deny_unknown_fields)]
 pub(super) struct KeyOccurrence {
     pub(super) role: String,

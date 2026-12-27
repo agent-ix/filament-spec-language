@@ -107,7 +107,7 @@ pub(crate) use fsl_replay_spine::spine::{CallOutcome, CallValue, RunRefusal};
 use fsl_replay_spine::spine::{
     ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
     NativeConstructionFailure, ProgressRefusal, TemporalIndeterminateReason, TemporalTraceRefusal,
-    TemporalUndefinedCause, TemporalVerdict,
+    TemporalUndefinedCause, TemporalVerdict, TraceInput,
 };
 use fsl_replay_spine::spine::{
     ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
@@ -1450,7 +1450,7 @@ impl From<ClauseRunRequest> for ClauseRun<'_> {
 /// name (FR-640).
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, ClauseRunRefusal> {
-    run_clause_under(run.into(), None, None).map(|(report, _)| report)
+    run_clause_under(run.into(), None, None, None).map(|(report, _)| report)
 }
 
 /// Execute a clause with the cancellation handle supplied at route intake.
@@ -1469,7 +1469,7 @@ pub fn run_clause_retaining_selection<'a>(
     run: impl Into<ClauseRun<'a>>,
     cancel: &Cancel,
 ) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
-    run_clause_under(run.into(), Some(cancel), None)
+    run_clause_under(run.into(), Some(cancel), None, None)
 }
 
 /// Execute a clause and return its original selection for result writing.
@@ -1478,6 +1478,34 @@ pub fn run_clause_with_cancel_and_selection<'a>(
     cancel: &Cancel,
 ) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
     run_clause_retaining_selection(run, cancel)
+}
+
+/// Run an ordinary clause and optionally retain a scratch projection of an
+/// independent original timestamped scan. The report and selection retain
+/// their native settlement and writing authority.
+///
+/// # Errors
+/// Returns the original native clause refusal.
+#[implements("FR-1076-AC-1", "FR-1076-AC-2")]
+pub fn run_clause_with_finite_window_probe(
+    run: ClauseRun<'_>,
+    cancel: &Cancel,
+    capture: &std::cell::Cell<Option<fsl_eval::temporal::FiniteWindowProbe>>,
+) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
+    let selected = match &run.request.selection {
+        ClauseRunSelection::Temporal { trace, .. }
+        | ClauseRunSelection::SampledTemporal { trace, .. } => matches!(
+            trace,
+            TraceInput::Timestamped { window, .. }
+                if matches!(window.late.relation, fsl_replay_spine::spine::evidence_ledger::RunRelation::Original)
+                    && window.late.evidence_ledger.is_none()
+                    && window.late.admit_late.is_empty()
+                    && window.missing_valuations.is_empty()
+        ),
+        _ => false,
+    };
+    capture.set(None);
+    run_clause_under(run, Some(cancel), selected.then_some(capture), None)
 }
 
 /// Run the ordinary source clause route and retain one activation when its
@@ -1492,7 +1520,7 @@ pub fn run_model_clause_observing_activation<'a>(
         at,
         observation: std::cell::Cell::new(None),
     };
-    let (report, _) = run_clause_under(run.into(), Some(cancel), Some(&probe))?;
+    let (report, _) = run_clause_under(run.into(), Some(cancel), None, Some(&probe))?;
     Ok((report, probe.observation.into_inner()))
 }
 
@@ -1504,6 +1532,7 @@ struct ModelActivationProbe {
 fn run_clause_under(
     run: ClauseRun<'_>,
     cancel: Option<&Cancel>,
+    finite_window_probe: Option<&std::cell::Cell<Option<fsl_eval::temporal::FiniteWindowProbe>>>,
     model_activation: Option<&ModelActivationProbe>,
 ) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
     let ClauseRun {
@@ -1530,6 +1559,7 @@ fn run_clause_under(
                     .then_some(&mut retain_map as &mut dyn FnMut(&fsl_package_base::Emission)),
                 consequent_limits,
                 cancel_override: cancel,
+                finite_window_probe,
                 model_activation,
             },
             &mut binding,
@@ -1658,6 +1688,7 @@ fn run_clause_reading(
             retain_source_map: None,
             consequent_limits: None,
             cancel_override: cancel,
+            finite_window_probe: None,
             model_activation: None,
         },
         &mut binding,
@@ -1687,6 +1718,8 @@ struct ClauseObservers<'capture> {
     consequent_limits: Option<ConsequentObservationLimits>,
     /// The cancel that replaces the request's own, when the caller holds one.
     cancel_override: Option<&'capture Cancel>,
+    finite_window_probe:
+        Option<&'capture std::cell::Cell<Option<fsl_eval::temporal::FiniteWindowProbe>>>,
     model_activation: Option<&'capture ModelActivationProbe>,
 }
 
@@ -1710,6 +1743,7 @@ fn run_compiling(
         mut retain_source_map,
         consequent_limits,
         cancel_override,
+        finite_window_probe,
         model_activation,
     } = observers;
     let unit = request.source.unit();
@@ -1749,7 +1783,8 @@ fn run_compiling(
     let cancel = cancel_override.unwrap_or(&request.cancel);
     let bounds = fsl_replay_spine::route::route_bounds(request.accounting, cancel);
     let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default())
+            .with_finite_window_probe(finite_window_probe);
     let compile_bounds = published_bounds(cancel);
     let compile_ctx = fsl_replay_spine::route::route_ctx_with_owner(
         &compile_bounds,
