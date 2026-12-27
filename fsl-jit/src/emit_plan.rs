@@ -131,6 +131,11 @@ pub(crate) fn emit<'g>(
             convert_scalar_shim: shim.convert_scalar(),
             reaches_shim: shim.reaches(),
             coerce_shim: shim.coerce(),
+            iteration_start_shim: shim.iteration_start(),
+            iteration_next_shim: shim.iteration_next(),
+            iteration_accumulator_shim: shim.iteration_accumulator(),
+            iteration_absorb_shim: shim.iteration_absorb(),
+            iteration_finish_shim: shim.iteration_finish(),
             frame_start_shim: shim.frame_start(),
             frame_argument_shim: shim.frame_argument(),
             frame_enter_shim: shim.frame_enter(),
@@ -288,6 +293,11 @@ struct Emit<'b, 'm, 'g> {
     convert_scalar_shim: FuncId,
     reaches_shim: FuncId,
     coerce_shim: FuncId,
+    iteration_start_shim: FuncId,
+    iteration_next_shim: FuncId,
+    iteration_accumulator_shim: FuncId,
+    iteration_absorb_shim: FuncId,
+    iteration_finish_shim: FuncId,
     frame_start_shim: FuncId,
     frame_argument_shim: FuncId,
     frame_enter_shim: FuncId,
@@ -1505,6 +1515,130 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             return self.typed_call(
                 self.coerce_shim,
                 crate::shim::CoerceData { target },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::IterationStart {
+                    shape,
+                    value_type,
+                    reduce,
+                    has_identity,
+                    identity_boolean,
+                    identity_integer,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.iteration_start_shim,
+                crate::shim::IterationStartData {
+                    shape: *shape,
+                    value_type,
+                    reduce: *reduce,
+                    has_identity: *has_identity,
+                    identity_boolean: *identity_boolean,
+                    identity_integer: *identity_integer,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::IterationNext {
+                    element_boolean,
+                    element_integer,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.iteration_next_shim,
+                crate::shim::IterationNextData {
+                    element_boolean: *element_boolean,
+                    element_integer: *element_integer,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::IterationAccumulator { boolean, integer }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.iteration_accumulator_shim,
+                crate::shim::IterationAccumulatorData {
+                    boolean: *boolean,
+                    integer: *integer,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::IterationAbsorb {
+                    shape,
+                    value_type,
+                    summand,
+                    result_boolean,
+                    result_integer,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.iteration_absorb_shim,
+                crate::shim::IterationAbsorbData {
+                    shape: *shape,
+                    value_type,
+                    summand: summand.clone(),
+                    result_boolean: *result_boolean,
+                    result_integer: *result_integer,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::IterationFinish {
+                    shape,
+                    value_type,
+                    result_boolean,
+                    result_integer,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.iteration_finish_shim,
+                crate::shim::IterationFinishData {
+                    shape: *shape,
+                    value_type,
+                    result_boolean: *result_boolean,
+                    result_integer: *result_integer,
+                },
                 operands,
                 location,
                 sites,

@@ -181,6 +181,40 @@ pub(crate) struct CoerceData<'p> {
     pub(crate) target: &'p filament_exact::IntegerInterval,
 }
 
+pub(crate) struct IterationStartData<'p> {
+    pub(crate) shape: fsl_eval::value::collections::Shape,
+    pub(crate) value_type: &'p filament_exact::ValueType,
+    pub(crate) reduce: bool,
+    pub(crate) has_identity: bool,
+    pub(crate) identity_boolean: bool,
+    pub(crate) identity_integer: bool,
+}
+
+pub(crate) struct IterationNextData {
+    pub(crate) element_boolean: bool,
+    pub(crate) element_integer: bool,
+}
+
+pub(crate) struct IterationAccumulatorData {
+    pub(crate) boolean: bool,
+    pub(crate) integer: bool,
+}
+
+pub(crate) struct IterationAbsorbData<'p> {
+    pub(crate) shape: fsl_eval::value::collections::Shape,
+    pub(crate) value_type: &'p filament_exact::ValueType,
+    pub(crate) summand: Option<filament_semantic_value::location::ExpressionLocation>,
+    pub(crate) result_boolean: bool,
+    pub(crate) result_integer: bool,
+}
+
+pub(crate) struct IterationFinishData<'p> {
+    pub(crate) shape: fsl_eval::value::collections::Shape,
+    pub(crate) value_type: &'p filament_exact::ValueType,
+    pub(crate) result_boolean: bool,
+    pub(crate) result_integer: bool,
+}
+
 pub(crate) enum ShimOp<'g> {
     Kernel(OpKind<'g>),
     Frame(FrameOp),

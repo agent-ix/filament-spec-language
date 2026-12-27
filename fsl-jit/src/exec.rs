@@ -757,6 +757,52 @@ typed_shim!(
      a,
      _| state.run_coerce(&record.data, record.meta.operands, a)
 );
+typed_shim!(
+    iteration_start_shim,
+    crate::shim::IterationStartData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::IterationStartData<'static>>,
+     a,
+     b| state.run_iteration_start(&record.data, record.meta.operands, a, b)
+);
+typed_shim!(
+    iteration_next_shim,
+    crate::shim::IterationNextData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::IterationNextData>,
+     a,
+     _| state.run_iteration_next(&record.data, a)
+);
+typed_shim!(
+    iteration_accumulator_shim,
+    crate::shim::IterationAccumulatorData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::IterationAccumulatorData>,
+     a,
+     _| state.run_iteration_accumulator(&record.data, a)
+);
+typed_shim!(
+    iteration_absorb_shim,
+    crate::shim::IterationAbsorbData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::IterationAbsorbData<'static>>,
+     a,
+     b| state.run_iteration_absorb(
+        &record.data,
+        record.meta.operands,
+        a,
+        b,
+        &record.meta.location
+    )
+);
+typed_shim!(
+    iteration_finish_shim,
+    crate::shim::IterationFinishData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::IterationFinishData<'static>>,
+     a,
+     _| state.run_iteration_finish(&record.data, a)
+);
 
 /// The declared kernel shim of a module.
 #[derive(Clone, Copy)]
@@ -808,6 +854,11 @@ pub(crate) struct Shim {
     convert_scalar: FuncId,
     reaches: FuncId,
     coerce: FuncId,
+    iteration_start: FuncId,
+    iteration_next: FuncId,
+    iteration_accumulator: FuncId,
+    iteration_absorb: FuncId,
+    iteration_finish: FuncId,
     frame_start: FuncId,
     frame_argument: FuncId,
     frame_enter: FuncId,
@@ -965,6 +1016,21 @@ impl Shim {
     pub(crate) fn coerce(&self) -> FuncId {
         self.coerce
     }
+    pub(crate) fn iteration_start(&self) -> FuncId {
+        self.iteration_start
+    }
+    pub(crate) fn iteration_next(&self) -> FuncId {
+        self.iteration_next
+    }
+    pub(crate) fn iteration_accumulator(&self) -> FuncId {
+        self.iteration_accumulator
+    }
+    pub(crate) fn iteration_absorb(&self) -> FuncId {
+        self.iteration_absorb
+    }
+    pub(crate) fn iteration_finish(&self) -> FuncId {
+        self.iteration_finish
+    }
 
     pub(crate) fn frame_start(&self) -> FuncId {
         self.frame_start
@@ -1103,6 +1169,20 @@ impl Machine {
         builder.symbol("fsl_jit_convert_scalar", convert_scalar_shim as *const u8);
         builder.symbol("fsl_jit_reaches", reaches_shim as *const u8);
         builder.symbol("fsl_jit_coerce", coerce_shim as *const u8);
+        builder.symbol("fsl_jit_iteration_start", iteration_start_shim as *const u8);
+        builder.symbol("fsl_jit_iteration_next", iteration_next_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_iteration_accumulator",
+            iteration_accumulator_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_iteration_absorb",
+            iteration_absorb_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_iteration_finish",
+            iteration_finish_shim as *const u8,
+        );
         builder.symbol("fsl_jit_frame_start", frame_start_shim as *const u8);
         builder.symbol("fsl_jit_frame_argument", frame_argument_shim as *const u8);
         builder.symbol("fsl_jit_frame_enter", frame_enter_shim as *const u8);
@@ -1345,6 +1425,41 @@ impl Machine {
         let coerce = module
             .declare_function("fsl_jit_coerce", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
+        let iteration_start = module
+            .declare_function(
+                "fsl_jit_iteration_start",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let iteration_next = module
+            .declare_function(
+                "fsl_jit_iteration_next",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let iteration_accumulator = module
+            .declare_function(
+                "fsl_jit_iteration_accumulator",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let iteration_absorb = module
+            .declare_function(
+                "fsl_jit_iteration_absorb",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let iteration_finish = module
+            .declare_function(
+                "fsl_jit_iteration_finish",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
         let frame_start = module
             .declare_function("fsl_jit_frame_start", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
@@ -1444,6 +1559,11 @@ impl Machine {
                 convert_scalar,
                 reaches,
                 coerce,
+                iteration_start,
+                iteration_next,
+                iteration_accumulator,
+                iteration_absorb,
+                iteration_finish,
                 frame_start,
                 frame_argument,
                 frame_enter,

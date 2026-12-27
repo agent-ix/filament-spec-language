@@ -34,9 +34,10 @@ use crate::shim::{
     divide, BuildCollectionData, BuildRecordData, BuildTupleData, BuildUnionData, BuildValueData,
     CoerceData, ContainsData, ConvertCollectionData, ConvertDecimalData, ConvertScalarData,
     ConvertTextData, DecimalOperationData, DivideOperationData, EqualityOperationData, FieldData,
-    FlattenData, FrameArgumentData, NamedAllInstancesData, Op, OrderOperationData,
-    PopulationObjectsData, RationalOperationData, ReachesData, RemoveOneData, SequencePushData,
-    ShimOp, TupleProjectData, UnionMemberData, UnionPayloadData,
+    FlattenData, FrameArgumentData, IterationAbsorbData, IterationAccumulatorData,
+    IterationFinishData, IterationNextData, IterationStartData, NamedAllInstancesData, Op,
+    OrderOperationData, PopulationObjectsData, RationalOperationData, ReachesData, RemoveOneData,
+    SequencePushData, ShimOp, TupleProjectData, UnionMemberData, UnionPayloadData,
 };
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
@@ -1756,6 +1757,212 @@ impl KernelState<'_, '_> {
                     )?,
                 },
             ))))
+        }
+    }
+
+    pub(crate) fn run_iteration_start(
+        &mut self,
+        data: &IterationStartData<'_>,
+        operands: [Repr; 2],
+        source_word: i64,
+        identity_word: i64,
+    ) -> Result<i64, Halt> {
+        let source = held(&self.values, source_word)?;
+        let Value::Collection(source) = &*source else {
+            return Err(Halt::Fault("jit-iteration-source-is-collection"));
+        };
+        let spec = Spec::new(data.shape, data.value_type);
+        let identity = if data.has_identity {
+            Some(
+                scalar_operand(
+                    operands,
+                    &self.values,
+                    (identity_word, 1),
+                    (data.identity_boolean, data.identity_integer),
+                )?
+                .into_owned(self.exec)?,
+            )
+        } else {
+            None
+        };
+        let state = Iteration::start(&spec, source.clone(), identity, data.reduce, self.exec)
+            .map_err(iteration_halt)?;
+        let index = i64::try_from(self.iterations.len())
+            .map_err(|_| Halt::Fault("jit-iteration-handle-overflow"))?;
+        self.iterations.push(Some(state));
+        Ok(index)
+    }
+
+    pub(crate) fn run_iteration_next(
+        &mut self,
+        data: &IterationNextData,
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let Self {
+            iterations,
+            values,
+            exec,
+            ..
+        } = self;
+        let index = iteration_index(iterations, handle)?;
+        let state = iterations[index]
+            .as_mut()
+            .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
+        match state.next(exec).map_err(iteration_halt)? {
+            Flow::Exhausted => Ok(-1),
+            Flow::Visit { element, .. } => {
+                if data.element_boolean {
+                    match element {
+                        Value::Boolean(value) => Ok(i64::from(value)),
+                        _ => Err(Halt::Fault("jit-iteration-boolean-element")),
+                    }
+                } else if data.element_integer {
+                    match element {
+                        Value::Integer(_) => store(values, exec, &element),
+                        _ => Err(Halt::Fault("jit-iteration-integer-element")),
+                    }
+                } else {
+                    store(values, exec, &element)
+                }
+            }
+        }
+    }
+
+    pub(crate) fn run_iteration_accumulator(
+        &mut self,
+        data: &IterationAccumulatorData,
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let Self {
+            iterations,
+            values,
+            exec,
+            ..
+        } = self;
+        let index = iteration_index(iterations, handle)?;
+        let accumulator = iterations[index]
+            .as_ref()
+            .and_then(Iteration::accumulator)
+            .ok_or(Halt::Fault("jit-fold-accumulator-is-present"))?;
+        if data.boolean {
+            match accumulator {
+                Value::Boolean(value) => Ok(i64::from(*value)),
+                _ => Err(Halt::Fault("jit-fold-boolean-accumulator")),
+            }
+        } else if data.integer {
+            match accumulator {
+                Value::Integer(value) => analysis()
+                    .to_i64(value)
+                    .ok_or(Halt::Fault("jit-fold-integer-accumulator-fits-register")),
+                _ => Err(Halt::Fault("jit-fold-integer-accumulator")),
+            }
+        } else {
+            store(values, exec, accumulator)
+        }
+    }
+
+    pub(crate) fn run_iteration_absorb(
+        &mut self,
+        data: &IterationAbsorbData<'_>,
+        operands: [Repr; 2],
+        handle: i64,
+        result_word: i64,
+        location: &ExpressionLocation,
+    ) -> Result<i64, Halt> {
+        let Self {
+            iterations,
+            values,
+            exec,
+            losses,
+            ..
+        } = self;
+        let index = iteration_index(iterations, handle)?;
+        let result = scalar_operand(
+            operands,
+            values,
+            (result_word, 1),
+            (data.result_boolean, data.result_integer),
+        )?
+        .into_owned(exec)?;
+        let spec = Spec::new(data.shape, data.value_type);
+        let mut decimal_loss = None;
+        let absorbed = iterations[index]
+            .as_mut()
+            .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?
+            .absorb(&spec, result, |total, summand| {
+                if matches!(data.shape, IterationShape::Query(Visit::Sum)) {
+                    let Some(sum) = fsl_eval::value::collections::sum_exact(
+                        data.value_type,
+                        total,
+                        summand,
+                        exec,
+                    ) else {
+                        return Err(Halt::Fault("jit-query-sum-type-is-exact"));
+                    };
+                    match sum {
+                        Ok((value, loss)) => {
+                            decimal_loss = loss;
+                            Ok(value)
+                        }
+                        Err(
+                            fsl_eval::value::collections::ValueCollectionHalt::SumSeedOutOfDomain,
+                        ) => {
+                            let site = data
+                                .summand
+                                .as_ref()
+                                .ok_or(Halt::Fault("jit-sum-summand-is-located"))?;
+                            Err(Halt::LocatedStop(
+                                Stop::Semantic(SemanticStop::Undefined(Undefined::SumOutOfDomain)),
+                                site.clone(),
+                            ))
+                        }
+                        Err(error) => Err(iteration_halt(error)),
+                    }
+                } else {
+                    Ok(summand)
+                }
+            })?;
+        if matches!(absorbed, Absorbed::Exit { .. }) {
+            iterations[index].take();
+        }
+        if let Some(loss) = decimal_loss {
+            losses.push(LocatedLoss {
+                location: location.clone(),
+                loss: filament_semantic_value::loss::ValueLoss::Decimal(loss),
+            });
+        }
+        Ok(0)
+    }
+
+    pub(crate) fn run_iteration_finish(
+        &mut self,
+        data: &IterationFinishData<'_>,
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let Self {
+            iterations,
+            values,
+            exec,
+            ..
+        } = self;
+        let index = iteration_index(iterations, handle)?;
+        let state = iterations[index]
+            .take()
+            .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
+        let spec = Spec::new(data.shape, data.value_type);
+        let finished = state.finish(&spec, false, exec).map_err(iteration_halt)?;
+        if data.result_boolean {
+            match finished.value {
+                Value::Boolean(value) => Ok(i64::from(value)),
+                _ => Err(Halt::Fault("jit-iteration-boolean-result")),
+            }
+        } else if data.result_integer {
+            match finished.value {
+                Value::Integer(_) => store(values, exec, &finished.value),
+                _ => Err(Halt::Fault("jit-iteration-integer-result")),
+            }
+        } else {
+            store(values, exec, &finished.value)
         }
     }
 
