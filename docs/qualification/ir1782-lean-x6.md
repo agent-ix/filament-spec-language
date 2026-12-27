@@ -20,6 +20,43 @@ Each run requires an ix-build cgroup-v2 hard memory limit at or below 16,000,000
 
 Titan run `r45674` at `4c4bd2079` reached the deadline control after passing the genuine artifact, mutation, and confinement assertions. The original 32 MiB sampled-RSS control returned exit 0 after 5,579 ms. Its enclosing scope reported a trial peak of 1,417,891,840 bytes. The process-group observer did not account for all namespace descendants in this run. The dedicated hard-memory control measures the entire scope through the existing ix-build cgroup.
 
+## Observed regular controls
+
+The first execution, Titan `r45674`, recorded the regular controls before its legacy sampled-memory assertion failed. It did not write a whole-run summary. Titan `r45682` at `68da2e92` repeated the regular controls in fresh directories and passed in 147,391 ms. The harness recorded a 16,000,000,000-byte requested and effective hard cap and a 4,055,302,144-byte whole-scope peak at summary time. The source for the regular controls is identical at `664d3967`. Neither record establishes the separate hard-memory pressure result.
+
+| Case | Observed result in both runs | First ms | First peak B | Repeat ms | Repeat peak B |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Positive | Kernel accepted | 18,618 | 3,410,726,912 | 19,975 | 3,542,192,128 |
+| Negative witness | Kernel accepted | 12,122 | 3,432,849,408 | 11,682 | 3,565,293,568 |
+| Finite segment | Kernel accepted | 12,443 | 3,424,280,576 | 12,807 | 3,554,406,400 |
+| Lasso | Kernel accepted | 12,112 | 2,251,149,312 | 11,780 | 2,287,316,992 |
+| Wrong proof name | Structural refusal | 11,532 | 1,557,213,184 | 11,414 | 1,987,072,000 |
+| Wrong named target | Structural refusal | 12,039 | 1,024,401,408 | 11,787 | 1,125,502,976 |
+| Altered target bytes | Structural admission, then kernel type mismatch | 11,758 | 1,010,802,688 | 12,717 | 854,278,144 |
+| Changed witness | Structural refusal | 11,092 | 1,020,923,904 | 12,369 | 986,365,952 |
+| Changed segment | Structural refusal | 11,425 | 1,010,614,272 | 11,778 | 999,501,824 |
+| Added axiom | Structural refusal | 10,995 | 1,003,651,072 | 13,255 | 995,475,456 |
+| Added import | Structural refusal | 3,788 | 1,310,339,072 | 14,674 | 1,289,658,368 |
+| Outside import | Calibration compiled, confined caller refused | 862 | 1,292,193,792 | 1,088 | 1,272,782,848 |
+| Deadline | `WallExceeded` resource stop | 1,043 | 1,280,028,672 | 1,030 | 1,261,760,512 |
+
+The [recorded case data](ir1782-lean-x6-evidence/recorded-cases.jsonl) preserves phase timings, exit codes, available diagnostics, source digests, proof and target `.olean` digests, and both pinned executable hashes. The outside-import diagnostic redacts the host evidence and toolchain directory prefixes. These first and repeat measurements used separate fixture directories without controlling the host page cache.
+
+Both runs recorded original target SHA-256 `5117ab169c8a6515a00c595e069e720b58bb5ef6df1de775e7e98ade96574693`. The altered-target control replayed the genuine negative proof against target SHA-256 `e28d967a5dd84999c498811c452f0ccde26c9848fba906eb02c1b2c5823291c5`. The proof digest stayed `667eb2ff452cc68ceaf84c03c5a8183c9f2c6d3e21f045b424c87a32920b19d0`, which matches the accepted negative case across both runs. The [generated segment proof](ir1782-lean-x6-evidence/generated-segment.lean) is the exact captured source. Other source fixtures are in [lean-x6](../../fsl-export/tests/fixtures/lean-x6/).
+
+## Observed hard-memory control
+
+Both Titan runs used revision `664d3967`, the pinned Lean distribution above, and separate ix-build scopes with `memory.max=536870912` and `memory.swap.max=0` verified at launch. Both used `Memory.lean` SHA-256 `23b2f604eebb5fd53bc1b9828396725303e93183f9f26bf00cdee5fa89b9a56c`.
+
+| Run | Observed result | Timing | Aggregate cgroup peak |
+| --- | --- | --- | ---: |
+| `r45694` calibration | Lean exited 0 and reported 1,024 materialized values. Local `max` went from 0 to 45; local `oom` and `oom_kill` stayed at 0. | 2.623 s in the test | 536,870,912 B, trial `memory.peak` |
+| `r45697` pressure | ix-build reported `IB_OOM_KILLED`. The kernel journal recorded `CONSTRAINT_MEMCG` with `oom_memcg` matching the trial scope. The scope killed the test, leaving its phase-start record and the external OOM evidence. | About 4.656 s from persisted launch record to kernel event; 28.562 s active ix-build time including termination | 536,870,912 B, ix-build cgroup peak |
+
+The pressure receipt's separate RSS sample was 457,220,096 B. The matching journal scope and cgroup peak establish the hard-memory stop. The [hard-memory records](ir1782-lean-x6-evidence/hard-memory.json) retain the scope suffixes for comparison and redact their host-specific parent paths. They include the calibration output, pressure start record, selected receipt fields, source and tool hashes, and the matching kernel event fields. The pressure result is a resource stop and carries no proof verdict.
+
+## Reproduction
+
 Build the `fsl-export` library test binary using `cargo test --locked -p fsl-export --lib -j 4 --no-run` through ix-build. Run the binary through ix-build with the hard scope and a bounded `timeout`, passing `tools::x6_controls::ir1782_x6_pinned_standalone_lean_controls --ignored --exact --nocapture --test-threads=4`. Set `IR1782_LEAN_ROOT` to the exact toolchain root, `IR1782_ROUND` to `first` or `repeat`, and `IR1782_EVIDENCE_DIR` to a new absolute directory for each run. Fresh case directories prevent reuse of compiled proof or target artifacts between rounds.
 
 For the separate memory control, run the binary twice through ix-build with `--memory 536870912` and a bounded `timeout`, passing `tools::x6_controls::ir1782_x6_pinned_lean_hard_memory --ignored --exact --nocapture --test-threads=4`. Use the same `IR1782_LEAN_ROOT`, a new `IR1782_EVIDENCE_DIR` for each run, and `IR1782_MEMORY_MODE=calibration` or `IR1782_MEMORY_MODE=pressure`. Save `start.json` and the job receipt for both runs. The trial records its cgroup path, device and inode, hard cap, and starting `memory.events.local` counters (`max`, `oom`, `oom_kill`). Calibration requires both OOM counters to stay unchanged. A surviving pressure test requires a failed Lean run and increases in both local `oom` and `oom_kill`, recorded in `result.json`.
