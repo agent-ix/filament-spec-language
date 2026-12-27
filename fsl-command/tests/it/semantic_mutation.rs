@@ -13,6 +13,7 @@ use filament_exact::{
     Bounds, Cancel, Integer, Location, Needed, Outcome, PhysicalStop, Stop, StorageBudget,
     StorageClass, Undefined, Value,
 };
+use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::semantic_mutation::{
     run_bounded, BoundedCampaign, CallBudget, CampaignLimits, CampaignRefusal, CampaignReport,
     CampaignResources, CampaignStop, Disposition, Domain, FixedCase, Mutant, MutationOperator,
@@ -49,6 +50,15 @@ const FIXED: [FixedCase; 3] = [
 ];
 
 fn checked(label: &str, domain: Domain, expression: &str) -> CheckedUnit {
+    checked_with_mode(label, domain, expression, None)
+}
+
+fn checked_with_mode(
+    label: &str,
+    domain: Domain,
+    expression: &str,
+    check_mode: Option<CheckMode>,
+) -> CheckedUnit {
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -73,16 +83,18 @@ fn checked(label: &str, domain: Domain, expression: &str) -> CheckedUnit {
     let models = spine::select(&parsed, &Default::default(), limits.model, bounds, storage)
         .expect("the unit selects its domains")
         .into_value();
+    let mut options = spine::UnitCheckOptions::new(
+        label.to_owned(),
+        &models,
+        &DependencyInput::default(),
+        limits,
+        bounds,
+        storage,
+    );
+    options.check_mode = check_mode;
     spine::check(
         &parsed,
-        spine::UnitCheckOptions::new(
-            label.to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            bounds,
-            storage,
-        ),
+        options,
     )
     .expect("the thermostat predicate checks")
     .into_value()
@@ -295,8 +307,22 @@ fn only_complete_native_coverage_establishes_equivalence() {
 #[test]
 #[trace("FR-1075-AC-2")]
 fn checked_undefined_cell_replays_its_cause_and_locus_without_inclusion() {
-    let scenario = Scenario::new(&["if x = 7 then (1 mod 0 = 0) else (x <= 5)"]);
-    let mutants = scenario.variants();
+    let scenario = Scenario::new(&[]);
+    let undefined = checked_with_mode(
+        "undefined-mutant",
+        TEMPERATURE,
+        "if x = 7 then (1 mod 0 = 0) else (x <= 5)",
+        Some(CheckMode::Kernel),
+    );
+    let mutants = vec![Mutant {
+        id: 1,
+        operator: MutationOperator::Comparison,
+        occurrence: &scenario.occurrence,
+        predicate: Predicate {
+            package: undefined.package(),
+            entry: &scenario.name,
+        },
+    }];
     let report = run(scenario.request(&mutants, &FIXED), &Jit, 4, limits()).unwrap();
     let mutant = &report.mutants[0];
     assert_eq!(mutant.verified_rows, 11);
@@ -385,7 +411,9 @@ fn competing_rows_stop_at_the_same_canonical_failure() {
         assert_eq!(mutant.stop.as_ref().unwrap().ordinal, Some(4));
         assert!(matches!(
             mutant.stop.as_ref().unwrap().cause,
-            CampaignStop::Cell(_)
+            CampaignStop::Window(fsl_analyze::semantic_mutation::WindowFault::Disagreement {
+                ordinal: 4
+            })
         ));
         assert_eq!(report.work.executed, 19);
         assert_eq!(report.work.committed, 15);
@@ -405,7 +433,9 @@ fn forged_screening_cannot_establish_equivalence_or_hide_an_earlier_witness() {
         assert_eq!(mutant.disposition, Disposition::Unresolved);
         assert_eq!(
             mutant.stop.as_ref().unwrap().cause,
-            CampaignStop::Disagreement
+            CampaignStop::Window(fsl_analyze::semantic_mutation::WindowFault::Disagreement {
+                ordinal: 6
+            })
         );
         assert_eq!(mutant.stop.as_ref().unwrap().ordinal, Some(6));
         assert!(mutant.semantic.mutant_only.is_none());

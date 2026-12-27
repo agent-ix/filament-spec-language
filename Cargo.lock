@@ -1389,6 +1389,7 @@ dependencies = [
  "filament-walk",
  "fsl-analyze",
  "fsl-cst",
+ "fsl-engine-mutation",
  "fsl-eval",
  "fsl-export",
  "fsl-forms",

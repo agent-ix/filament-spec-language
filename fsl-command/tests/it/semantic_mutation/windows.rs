@@ -503,7 +503,7 @@ fn later_invalid_window_keeps_earlier_replayed_distinction_and_fixed_evidence() 
     assert_eq!(mutant.suite, SuiteDisposition::Detected);
     assert_eq!(report.sensitivity, Some((1, 1)));
     assert_eq!(report.work.committed, 15);
-    assert_eq!(report.work.native_calls, 24);
+    assert_eq!(report.work.native_calls, 23);
 }
 
 #[test]

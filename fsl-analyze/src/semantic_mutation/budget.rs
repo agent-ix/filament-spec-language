@@ -198,8 +198,11 @@ impl WorkBudget {
     }
 
     pub(super) fn window(&mut self, requested: usize) -> Result<usize, CampaignStop> {
-        let proposals = self.limits.proposals - self.work.admitted;
-        let native = self.limits.native_calls - self.work.native_calls;
+        let proposals = self.limits.proposals.saturating_sub(self.work.admitted);
+        let native = self
+            .limits
+            .native_calls
+            .saturating_sub(self.work.native_calls);
         if proposals == 0 {
             return Err(CampaignStop::ProposalCalls);
         }
@@ -212,7 +215,12 @@ impl WorkBudget {
     }
 
     pub(super) fn replay_pair(&mut self) -> Result<(), CampaignStop> {
-        if self.limits.native_calls - self.work.native_calls < 2 {
+        if self
+            .limits
+            .native_calls
+            .saturating_sub(self.work.native_calls)
+            < 2
+        {
             return Err(CampaignStop::NativeCalls);
         }
         self.work.native_calls += 2;

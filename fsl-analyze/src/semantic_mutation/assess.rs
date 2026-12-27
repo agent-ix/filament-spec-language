@@ -159,6 +159,10 @@ fn cell_stop(stop: CellStop) -> CampaignStop {
     match stop {
         CellStop::Call(failure) => match *failure {
             filament_eval::CallFailure::Cancelled(cause) => CampaignStop::Cancelled(cause),
+            filament_eval::CallFailure::Storage {
+                stop: Stop::Cancelled { cause },
+                ..
+            } => CampaignStop::Cancelled(cause),
             failure => CampaignStop::Cell(CellStop::Call(Box::new(failure))),
         },
         CellStop::Evaluation(Stop::Cancelled { cause }) => CampaignStop::Cancelled(cause),
