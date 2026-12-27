@@ -31,6 +31,7 @@ use fsl_replay_base::model_check::state_graph::{
     WitnessSource,
 };
 use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
+use fsl_replay_base::outcome::front_end_refusal::CompileRefusal;
 #[cfg(test)]
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use fsl_replay_base::proof_result::TerminalValue;
@@ -489,6 +490,7 @@ pub fn settle_state_graph(
 #[implements("FR-169-AC-19", "FR-160-AC-2", "FR-169-AC-4", "FR-169-AC-8")]
 #[implements("FR-169-AC-15", "FSpec-FR-331-AC-87")]
 #[implements("FR-289-AC-3")]
+#[implements("FR-255-AC-1")]
 fn settle_shared_state_graph(
     instance: &StateGraphInstanceOutcome,
     context: StateGraphSettlementContext<'_, '_>,
@@ -549,6 +551,9 @@ fn settle_shared_state_graph(
                         })
                     }
                     ClauseRootRefusal::Stopped(stop) => graph_setup_stop(ctx, stop)?,
+                    ClauseRootRefusal::EmitLimit(refusal) => CompileRefusal::Emit(*refusal, None)
+                        .stop_record()
+                        .map_or_else(row_failed, replay_limit_row),
                     // The claim-root read reached a caller `i2.*` limit: the row
                     // names that setting and its bound (FR-255 Behavior 1).
                     ClauseRootRefusal::Limit(limit) => {
@@ -563,7 +568,6 @@ fn settle_shared_state_graph(
                     ClauseRootRefusal::Undeclared { .. }
                     | ClauseRootRefusal::Unresolved(_)
                     | ClauseRootRefusal::Package(_)
-                    | ClauseRootRefusal::EmitLimit(_)
                     | ClauseRootRefusal::Provision(_)
                     | ClauseRootRefusal::MissingProvision => row_failed(),
                 };
