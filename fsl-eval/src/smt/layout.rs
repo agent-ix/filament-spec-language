@@ -31,8 +31,9 @@
 //! and bounded collection/map members.
 
 use filament_exact::{
-    Bounds, CollectionKind, EnumMember, FieldValue, Integer, IntegerArithmetic, Rational, Stop,
-    StorageBox, StorageBudget, TextProfile, UnionMember, Value, ValueType,
+    length_amount, Bounds, CollectionKind, EnumMember, FieldValue, Integer, IntegerArithmetic,
+    Needed, PhysicalStop, Rational, Stop, StorageBox, StorageBudget, StorageLease, TextProfile,
+    UnionMember, Value, ValueType,
 };
 use filament_semantic_value::declaration::{CompositeShape, Presence};
 use ix_trace_rs::implements;
@@ -232,7 +233,7 @@ fn sort_of_inner(
                                         let mut field_sort = sort_of_inner(
                                             field.value_type(),
                                             exact,
-                                            types,
+                                            Some(types),
                                             bounds,
                                             storage,
                                             active,
@@ -252,7 +253,12 @@ fn sort_of_inner(
                                     product.reserve(fields.len());
                                     for (index, field) in fields.iter().enumerate() {
                                         let field_sort = sort_of_inner(
-                                            field, exact, types, bounds, storage, active,
+                                            field,
+                                            exact,
+                                            Some(types),
+                                            bounds,
+                                            storage,
+                                            active,
                                         )?
                                         .map_err(|_| {
                                             NoSort("a tuple position without a supported SMT sort")
@@ -269,7 +275,7 @@ fn sort_of_inner(
                                         fields.reserve(arm.positions().len());
                                         for position in arm.positions() {
                                             fields.push(
-                                    sort_of_inner(position, exact, types, bounds, storage, active)?.map_err(
+                                                    sort_of_inner(position, exact, Some(types), bounds, storage, active)?.map_err(
                                         |_| NoSort("a union payload without a supported SMT sort"),
                                     )?,
                                 );
@@ -928,10 +934,19 @@ fn recover_induction_value(
             if length < *minimum || length > *maximum {
                 return Ok(None);
             }
+            let bytes =
+                capacity
+                    .checked_mul(std::mem::size_of::<Value>())
+                    .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                        requested: Needed::Unrepresentable,
+                    }))?;
+            let _held = storage.reserve(length_amount(bytes))?;
             let mut elements = Vec::new();
-            if elements.try_reserve_exact(capacity).is_err() {
-                return Ok(None);
-            }
+            elements.try_reserve_exact(capacity).map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: bytes,
+                })
+            })?;
             for index in 0..length {
                 let Some(value) = recover_induction_value(
                     element,
@@ -975,10 +990,18 @@ fn recover_induction_value(
             if length < *minimum || length > *maximum {
                 return Ok(None);
             }
+            let bytes = capacity
+                .checked_mul(std::mem::size_of::<(Value, Value)>())
+                .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::Unrepresentable,
+                }))?;
+            let _held = storage.reserve(length_amount(bytes))?;
             let mut entries = Vec::new();
-            if entries.try_reserve_exact(capacity).is_err() {
-                return Ok(None);
-            }
+            entries.try_reserve_exact(capacity).map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: bytes,
+                })
+            })?;
             for index in 0..length {
                 let Some(entry_key) = recover_induction_value(
                     key,
@@ -2046,6 +2069,41 @@ fn representation_equal(sort: &FieldSort, left: &FieldTerms, right: &FieldTerms)
                         &left.parts[index as usize],
                         &right.parts[index as usize],
                     ))
+                }))
+            } else if *kind == CollectionKind::Bag {
+                let representation_count =
+                    |source: &FieldTerms, exemplar: &FieldTerms, exemplar_index: u64| {
+                        let counts = (0..*maximum)
+                            .map(|source_index| {
+                                let same_value = field_terms_equal(
+                                    element,
+                                    &exemplar.parts[exemplar_index as usize],
+                                    &source.parts[source_index as usize],
+                                );
+                                let same_representation = representation_equal(
+                                    element,
+                                    &exemplar.parts[exemplar_index as usize],
+                                    &source.parts[source_index as usize],
+                                );
+                                Term::all([
+                                    active(source, source_index),
+                                    same_value,
+                                    same_representation,
+                                ])
+                                .select(Term::Int(Integer::one()), Term::Int(Integer::zero()))
+                            })
+                            .collect::<Vec<_>>();
+                        if counts.is_empty() {
+                            Term::Int(Integer::zero())
+                        } else {
+                            Term::Add(counts)
+                        }
+                    };
+                Term::all((0..*maximum).map(|index| {
+                    active(left, index).implies(
+                        representation_count(left, left, index)
+                            .equal(representation_count(right, left, index)),
+                    )
                 }))
             } else if *kind == CollectionKind::OrderedSet {
                 let rank = |terms: &FieldTerms, index: u64| {
