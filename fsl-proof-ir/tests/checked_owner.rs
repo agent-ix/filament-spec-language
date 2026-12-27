@@ -18,6 +18,23 @@ use ix_trace_rs::trace;
 
 mod support;
 
+fn execution_bounds() -> filament_exact::Bounds {
+    use filament_exact::{Bounds, Cancel, ValueLimits};
+    Bounds::new(
+        ValueLimits {
+            integer_bits: 1000,
+            decimal_digits: 1000,
+            scale_expansion: 1000,
+            text_input_bytes: 1000,
+            text_scalars: 1000,
+            normalized_scalars: 1000,
+            unit_edges: 1000,
+            value_occurrences: 1000,
+        },
+        Cancel::new(),
+    )
+}
+
 #[test]
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn external_reader_projects_the_original_checked_requirement() {
@@ -146,7 +163,7 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
     let original =
         Occurrence::from_checked(&package, &requirement.claim, &requirement.occurrence).unwrap();
     let types = CheckedTypes(SelectedExactIdentities::default());
-    let bounds = support::bounds();
+    let bounds = execution_bounds();
     let storage =
         filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1_000_000);
     let checked = package
@@ -279,7 +296,7 @@ fn generated_function_retains_its_declaration_and_nonboolean_completion_goal() {
         .unwrap();
     let input_site = Occurrence::from_checked(&package, input, &input_node.occurrences[0]).unwrap();
     let types = CheckedTypes(SelectedExactIdentities::default());
-    let bounds = support::bounds();
+    let bounds = execution_bounds();
     let storage =
         filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1_000_000);
     let input_type = package

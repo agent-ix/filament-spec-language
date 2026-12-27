@@ -2,8 +2,9 @@
 //! A separate crate acquires the original checked proof input through FSL.
 
 use filament_contract_model::{
-    read_checked_package, CheckedOccurrenceRole, CheckedPackageDispatchResult,
-    CheckedPackageReadLimits, CheckedTerm, RequirementRecord, SelectedExactIdentities,
+    read_checked_package, CheckedNodeKind, CheckedOccurrenceRole, CheckedPackageDispatchResult,
+    CheckedPackageReadLimits, CheckedTerm, FunctionForm, RequirementRecord,
+    SelectedExactIdentities,
 };
 use filament_exact::{
     Cancel, NodeKey, PopulationId, StorageBudget, StorageClass, Value, ValueLimits, ValueType,
@@ -16,9 +17,9 @@ use fsl_proof_ir::shape::{
     ReferenceDomain, Shape, Size,
 };
 use fsl_proof_ir::term::{
-    prepare_member, BoundId, Bounds, CheckedOperation, Encoding, Eval, Invocation, MemberOrigin,
-    MemberSource, Occurrence, Op, Phase, PhysicalPlan, Program, ProgramId, ReadSite, Receipt,
-    Representation, RepresentationValidity, Resolved,
+    checked_function_parts, prepare_member, BoundId, Bounds, CheckedOperation, Encoding, Eval,
+    Invocation, MemberOrigin, MemberSource, Occurrence, Op, Phase, PhysicalPlan, Program,
+    ProgramId, ReadSite, Receipt, Representation, RepresentationValidity, Resolved,
 };
 use fsl_proof_ir::visit::{walk, Edge, Event};
 use fsl_replay::{acquire_checked_closure, CompileUnit, ReplayLimits, SourceIdentity, StageLimits};
@@ -27,38 +28,29 @@ use ix_trace_rs::trace;
 const SOURCE: &str = r#"
 language "ix:native" edition "1-draft";
 profile P = "filament.model.complete/v1";
+model Config = "example/config-version";
 record Payload { flags: Map<Boolean, Sequence<Boolean>[0, 1]>[0, 2]; }
-object Item identity (id) {
-  id: Int[0, 9];
-  population items;
-  operation label(input: Payload): Boolean;
-}
+function inspect using P(input: Payload): Boolean pure { true }
 abstraction Link using P {
-  type Item to "Item" { id to "id" means Int[0, 9]; };
-  operation Item::label to "contract_subject::label" receiver "self" (input to "input" means Payload) result means Boolean;
+  operation Config::ConfigVersion::attemptUpdate to "contract_subject::label" receiver "self" () result means Boolean;
 }
-post Check using P on Item::label { result }
+post Check using P on Config::ConfigVersion::attemptUpdate { result }
 "#;
 
 mod contract_subject {
-    pub struct Item;
-
-    pub struct Payload {
-        pub flags: std::collections::BTreeMap<bool, Vec<bool>>,
+    pub struct Item {
+        pub version_number: u64,
     }
 
-    pub fn label(_item: &Item, input: Payload) -> bool {
-        input
-            .flags
-            .get(&true)
-            .and_then(|flags| flags.first())
-            .copied()
-            .unwrap_or(false)
+    pub fn label(item: &Item) -> bool {
+        item.version_number == 1
     }
 }
 
-type Abi = fn(&contract_subject::Item, contract_subject::Payload) -> bool;
+type Abi = fn(&contract_subject::Item) -> bool;
 const SNAPSHOT: &str = include_str!("proof_consumer.rs");
+const DOMAIN: &[u8] =
+    include_bytes!("../../../../../examples/config-version/model.semantic-ir.json");
 
 struct FixtureResolution<'a> {
     operation: CheckedOperation<'a>,
@@ -81,6 +73,7 @@ impl<'a> FixtureResolution<'a> {
 
 struct OriginalMember<'a> {
     occurrence: Occurrence<'a>,
+    rule: RuleKind,
     selected: MemberOrigin<'a>,
     types: &'a OriginalTypes<'a>,
     bounds: Bounds,
@@ -103,7 +96,7 @@ impl<'a> MemberSource<'a, &'a str, Abi> for OriginalMember<'a> {
         self.occurrence
     }
     fn kind(&self) -> RuleKind {
-        RuleKind::Postcondition
+        self.rule
     }
     fn bounds(&self) -> &Bounds {
         &self.bounds
@@ -155,7 +148,7 @@ struct BackendPlan<'a> {
     tool: ProofTool,
     shape_path: Vec<&'static str>,
     reads: [Representation; 1],
-    bound: [BoundId; 2],
+    bound: Vec<BoundId>,
     resolved: Option<&'a FixtureResolution<'a>>,
 }
 
@@ -208,6 +201,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         &bounds,
         fsl_foundation::exec::StorageOwner::new(storage.clone(), "storage.builder_bytes"),
     );
+    let models = fsl_model_intake::package_input([DOMAIN], &bounds, &storage).unwrap();
     let compilation = acquire_checked_closure(
         CompileUnit {
             source: SourceIdentity::new("consumer", "linked.native"),
@@ -215,7 +209,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
             path: "linked.native",
             bytes: SOURCE.as_bytes(),
         },
-        &Default::default(),
+        &models,
         &Default::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -248,18 +242,34 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         .find_map(|node| match &node.body {
             CheckedTerm::AbstractionRelation { frames, .. } => frames
                 .iter()
-                .find(|frame| frame.operation.as_ref() == "label"),
+                .find(|frame| frame.operation.as_ref() == "attemptUpdate"),
             _ => None,
         })
         .expect("original admitted binding");
     let CheckedTerm::Application { arguments, .. } = &occurrence.original().body else {
         panic!("postcondition application")
     };
-    let [CheckedTerm::Aggregate { members, .. }, _, condition] = arguments.as_slice() else {
+    let [_, _, condition] = arguments.as_slice() else {
         panic!("postcondition parameters and condition")
     };
-    let CheckedTerm::Reference { target: input } = &members[2] else {
-        panic!("original operation parameter")
+    let function_node = package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| {
+            package.node_kind(&node.node_id)
+                == Some(CheckedNodeKind::Function(FunctionForm::PureFunction))
+        })
+        .expect("the native function that reads the nested argument");
+    let function = Occurrence::from_checked(
+        &package,
+        &function_node.node_id,
+        &function_node.occurrences[0],
+    )
+    .expect("the original function declaration");
+    let (parameters, function_body) = checked_function_parts(&function_node.body).unwrap();
+    let [CheckedTerm::Reference { target: input }] = parameters else {
+        panic!("original function parameter")
     };
     let input_node = package
         .resolved_graph()
@@ -321,7 +331,40 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     let sequence_length = sequence.bound().expect("original bounded sequence");
     let member = |binding| OriginalMember {
         occurrence,
+        rule: RuleKind::Postcondition,
         selected: MemberOrigin::Requirement(requirement),
+        types: &types,
+        bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
+        reads: vec![ReadSite::project(
+            occurrence,
+            Phase::Result,
+            0,
+            condition,
+            &result_domain,
+        )],
+        invocation: Invocation::Call(
+            &snapshot,
+            Resolved::project(&item, &item[..1], &[], &abi, binding, [0; 32], [0; 32]),
+        ),
+    };
+    let selected = member(frame);
+    let prepared =
+        prepare_member(&selected, &bounds, &storage).expect("checked call and result read");
+    let program = prepared.program();
+    assert_eq!(prepared.operation().unwrap().operation(), "attemptUpdate");
+    assert!(std::ptr::eq(program.requirement().unwrap(), requirement));
+    let block = &program.blocks()[program.entry().ordinal() as usize];
+    assert!(matches!(block.body()[0].operation(), Op::Call(_)));
+    assert!(matches!(block.body()[1].operation(), Op::Read));
+    let goal = program.goals().next().unwrap();
+    assert!(std::ptr::eq(
+        program.site(goal.site()).unwrap().read().path(),
+        condition
+    ));
+    let mut nested_member = OriginalMember {
+        occurrence: function,
+        rule: RuleKind::Function,
+        selected: MemberOrigin::Function(function),
         types: &types,
         bounds: Bounds::admit(
             Box::new([]),
@@ -338,31 +381,16 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
                 &input.original().body,
                 projected.value_type(),
             ),
-            ReadSite::project(occurrence, Phase::Result, 0, condition, &result_domain),
+            ReadSite::project(function, Phase::Entry, 0, function_body, &result_domain),
         ],
-        invocation: Invocation::Call(
-            &snapshot,
-            Resolved::project(&item, &item[..1], &[], &abi, binding, [0; 32], [0; 32]),
-        ),
+        invocation: Invocation::InputsOnly,
     };
-    let selected = member(frame);
-    let prepared =
-        prepare_member(&selected, &bounds, &storage).expect("checked call and result read");
-    let program = prepared.program();
-    assert_eq!(prepared.operation().unwrap().operation(), "label");
-    assert!(std::ptr::eq(program.requirement().unwrap(), requirement));
-    let block = &program.blocks()[program.entry().ordinal() as usize];
-    assert!(matches!(block.body()[1].operation(), Op::Call(_)));
-    assert!(matches!(block.body()[2].operation(), Op::Read));
-    let goal = program.goals().next().unwrap();
-    assert!(std::ptr::eq(
-        program.site(goal.site()).unwrap().read().path(),
-        condition
-    ));
+    let nested = prepare_member(&nested_member, &bounds, &storage).expect("checked nested inputs");
+    let nested_program = nested.program();
     let mut shape_path = vec![];
     walk(
-        program,
-        program.reads().next().unwrap().shape(),
+        nested_program,
+        nested_program.reads().next().unwrap().shape(),
         &bounds,
         &storage,
         |event| {
@@ -371,7 +399,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
                 Event::Enter(_, Shape::Map { .. }) => shape_path.push("map"),
                 Event::Enter(_, Shape::Seq { .. }) => shape_path.push("sequence"),
                 Event::Edge(Edge::Field(field), _) => assert!(matches!(
-                    program.field_identity(field),
+                    nested_program.field_identity(field),
                     Some(FieldInput::Named {
                         name: "flags",
                         position: 0,
@@ -384,10 +412,34 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         },
     )
     .unwrap();
-    let (bound, original_size) = program.bound(0).expect("checked positional bound");
+    let (bound, original_size) = nested_program.bound(0).expect("checked positional bound");
     assert_eq!(original_size, Size::Finite(cardinality));
-    let (sequence_bound, original_length) = program.bound(1).expect("checked sequence length");
+    let (sequence_bound, original_length) =
+        nested_program.bound(1).expect("checked sequence length");
     assert_eq!(original_length, Size::Finite(sequence_length));
+    let nested_goal = nested_program.goals().next().unwrap();
+    let nested_material = nested
+        .material(BackendPlan {
+            program: nested_program,
+            goal: nested_goal.evidence(),
+            tool: ProofTool::Lean,
+            shape_path,
+            reads: [nested_program
+                .representation(
+                    nested_goal.site(),
+                    Box::new([nested_goal.condition()]),
+                    RepresentationValidity::ExactDomain,
+                )
+                .unwrap()],
+            bound: vec![bound, sequence_bound],
+            resolved: None,
+        })
+        .unwrap();
+    assert_eq!(
+        nested_material.plan().shape_path,
+        ["record", "map", "sequence"]
+    );
+    assert_eq!(nested_material.plan().unwind(), [bound, sequence_bound]);
     let operation = program.operation().expect("semantic call");
     let resolution = FixtureResolution::admit(operation, snapshot, abi)
         .expect("fixture's registered executable");
@@ -403,9 +455,9 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
             program,
             goal: goal.evidence(),
             tool,
-            shape_path: shape_path.clone(),
+            shape_path: Vec::new(),
             reads: [representation],
-            bound: [bound, sequence_bound],
+            bound: Vec::new(),
             resolved,
         }
     };
@@ -415,53 +467,48 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         assert!(std::ptr::eq(material.source(), &selected));
         assert_eq!(material.plan().backend(), tool);
         assert_eq!(material.plan().layout()[0].site(), goal.site());
-        assert_eq!(material.plan().unwind(), [bound, sequence_bound]);
-        assert_eq!(material.plan().shape_path, ["record", "map", "sequence"]);
         assert_eq!(
             material.program().goals().next().unwrap().evidence(),
             material.plan().goal
         );
         if let Some((_, admitted)) = material.plan().invocation() {
             for input in [true, false] {
-                let observation = (admitted.invoke)(
-                    &contract_subject::Item,
-                    contract_subject::Payload {
-                        flags: [(true, vec![input])].into(),
-                    },
-                );
+                let observation = (admitted.invoke)(&contract_subject::Item {
+                    version_number: u64::from(input),
+                });
                 assert!(
                     matches!(goal.reify(goal.evidence(), Eval::Val(Value::Boolean(observation), ())), Ok(Eval::Val(GoalValue::Truth(value), ())) if value == input)
                 );
             }
         }
     }
-    let substitute: Abi = |_, _| false;
+    let substitute: Abi = |_| false;
     assert!(FixtureResolution::admit(operation, snapshot, substitute).is_none());
     assert!(FixtureResolution::admit(operation, "other source", abi).is_none());
     assert!(prepared.material(plan(ProofTool::Kani, None)).is_err());
     let counterfeit = member(&cloned_binding);
     assert!(prepare_member(&counterfeit, &bounds, &storage).is_err());
-    let mut missing_input = member(frame);
-    missing_input.reads.remove(0);
-    assert!(prepare_member(&missing_input, &bounds, &storage).is_err());
     let mut missing_call = member(frame);
     missing_call.invocation = Invocation::InputsOnly;
     assert!(prepare_member(&missing_call, &bounds, &storage).is_err());
     let mut wrong_phase = member(frame);
-    wrong_phase.reads[1] =
+    wrong_phase.reads[0] =
         ReadSite::project(occurrence, Phase::Current, 0, condition, &result_domain);
     assert!(prepare_member(&wrong_phase, &bounds, &storage).is_err());
     let mut wrong_lane = member(frame);
-    wrong_lane.reads[1] =
+    wrong_lane.reads[0] =
         ReadSite::project(occurrence, Phase::Result, 1, condition, &result_domain);
     assert!(prepare_member(&wrong_lane, &bounds, &storage).is_err());
-    let mut wrong_bound = member(frame);
-    wrong_bound.bounds = Bounds::admit(
+    drop(nested_material);
+    drop(nested);
+    nested_member.bounds = Bounds::admit(
         Box::new([]),
         Box::new([Size::Finite(sequence_length), Size::Finite(cardinality)]),
         3,
         None,
     )
     .unwrap();
-    assert!(prepare_member(&wrong_bound, &bounds, &storage).is_err());
+    assert!(prepare_member(&nested_member, &bounds, &storage).is_err());
+    nested_member.reads.remove(0);
+    assert!(prepare_member(&nested_member, &bounds, &storage).is_err());
 }
