@@ -29,7 +29,7 @@ mod shim;
 pub use fsl_plan::coverage;
 pub use prepared::{CallableEntry, Jit, PreparedJit};
 
-#[cfg(feature = "test-support")]
+#[cfg(all(feature = "test-support", target_arch = "x86_64"))]
 pub use emit_plan::take_call_audit_counts_for_test;
 #[cfg(feature = "test-support")]
 pub use kernel::take_integer_arithmetic_calls_for_test;
