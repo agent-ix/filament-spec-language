@@ -698,10 +698,14 @@ fn cvc5_checks_the_original_definedness_query_for_guarded_division() {
     let directory =
         std::path::PathBuf::from(std::env::var_os("FSL_CVC5_DIVISION_CAPTURE").unwrap());
     let proof = qualification::read_capture(&directory, "division", "query.smt2");
-    assert_eq!(proof.query, holding_division_query());
     let root = crate::route::TestRoot::with_cancel(&Cancel::new());
-    let (result, unchecked) =
-        qualification::captured_proof(QueryPart::Unrolling, &proof, &mut root.exec());
+    let (result, unchecked) = qualification::captured_proof(
+        QueryPart::Unrolling,
+        &holding_division_query(),
+        &proof,
+        &mut root.exec(),
+    )
+    .expect("the capture corresponds to the original checked division query");
     assert!(
         matches!(result, SmtProofCheck::Verified),
         "{result:?}: {unchecked:?}"
