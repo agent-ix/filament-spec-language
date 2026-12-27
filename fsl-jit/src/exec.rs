@@ -100,7 +100,7 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
             result: 0,
             state: KernelState::new(
                 exec,
-                graph,
+                graph.scope().types(),
                 environment,
                 initial_live_occurrences,
                 live_occurrence_limit,
