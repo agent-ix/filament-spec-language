@@ -699,7 +699,12 @@ impl<'g> Lower<'g, '_, '_> {
             | NodeKind::Size(a)
             | NodeKind::DropFirst(a)
             | NodeKind::Field { operand: a, .. }
-            | NodeKind::TupleProject { operand: a, .. } => {
+            | NodeKind::TupleProject { operand: a, .. }
+            | NodeKind::Present(a)
+            | NodeKind::Value(a)
+            | NodeKind::OptionSome(a)
+            | NodeKind::Attribute { reference: a, .. }
+            | NodeKind::Navigate { reference: a, .. } => {
                 self.computation(node, [Some(node.at(*a)), None]);
             }
             NodeKind::Rational { left, right, .. }
@@ -739,14 +744,9 @@ impl<'g> Lower<'g, '_, '_> {
             | NodeKind::IeeeNumericEquality(..)
             | NodeKind::IeeeTotalOrder(..)
             | NodeKind::IeeeBitIdentical(..)
-            | NodeKind::Attribute { .. }
-            | NodeKind::Navigate { .. }
-            | NodeKind::Present(..)
             | NodeKind::PlaceReference { .. }
             | NodeKind::PlacePresence { .. }
             | NodeKind::SlotPresence { .. }
-            | NodeKind::Value(..)
-            | NodeKind::OptionSome(..)
             | NodeKind::Map { .. }
             | NodeKind::IeeeToRational(..)
             | NodeKind::BytesLength(..)
@@ -921,6 +921,7 @@ impl<'g> Lower<'g, '_, '_> {
         });
     }
 
+    #[implements("FR-560-AC-5")]
     fn compute(
         &mut self,
         node: CheckedNode<'g>,
@@ -995,6 +996,27 @@ impl<'g> Lower<'g, '_, '_> {
             } => KernelOp::Field {
                 field: field.clone(),
                 optional: *optional,
+                value_type: node.value_type(),
+            },
+            NodeKind::Present(_) => KernelOp::Present,
+            NodeKind::Value(_) => KernelOp::OptionValue,
+            NodeKind::OptionSome(_) => KernelOp::OptionSome(node.value_type()),
+            NodeKind::Attribute {
+                field, optional, ..
+            } => KernelOp::Attribute {
+                field,
+                optional: *optional,
+                value_type: node.value_type(),
+            },
+            NodeKind::Navigate {
+                relationship,
+                near,
+                unique,
+                ..
+            } => KernelOp::Navigate {
+                relationship,
+                near: *near,
+                unique: *unique,
                 value_type: node.value_type(),
             },
             NodeKind::TupleProject {

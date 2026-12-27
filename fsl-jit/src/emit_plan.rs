@@ -145,6 +145,11 @@ pub(crate) fn emit<'g>(
             union_is_member_shim: shim.union_is_member(),
             union_payload_shim: shim.union_payload(),
             field_shim: shim.field(),
+            present_shim: shim.present(),
+            option_value_shim: shim.option_value(),
+            option_some_shim: shim.option_some(),
+            attribute_shim: shim.attribute(),
+            navigate_shim: shim.navigate(),
             contains_shim: shim.contains(),
             tuple_project_shim: shim.tuple_project(),
             build_record_shim: shim.build_record(),
@@ -1350,6 +1355,11 @@ struct Emit<'b, 'm, 'g> {
     union_is_member_shim: FuncId,
     union_payload_shim: FuncId,
     field_shim: FuncId,
+    present_shim: FuncId,
+    option_value_shim: FuncId,
+    option_some_shim: FuncId,
+    attribute_shim: FuncId,
+    navigate_shim: FuncId,
     contains_shim: FuncId,
     tuple_project_shim: FuncId,
     build_record_shim: FuncId,
@@ -2309,6 +2319,85 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                     field: field.clone(),
                     optional: *optional,
                     value_type,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::Present),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(self.present_shim, (), operands, location, sites, a, b);
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::OptionValue),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(self.option_value_shim, (), operands, location, sites, a, b);
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::OptionSome(value_type)),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.option_some_shim,
+                crate::shim::OptionSomeData { value_type },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::Attribute {
+                    field,
+                    optional,
+                    value_type,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.attribute_shim,
+                crate::shim::AttributeData {
+                    field: *field,
+                    optional: *optional,
+                    value_type: *value_type,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::Navigate {
+                    relationship,
+                    near,
+                    unique,
+                    value_type,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.navigate_shim,
+                crate::shim::NavigateData {
+                    relationship: *relationship,
+                    near: *near,
+                    unique: *unique,
+                    value_type: *value_type,
                 },
                 operands,
                 location,

@@ -742,6 +742,41 @@ typed_shim!(
      a,
      _| state.run_field(&record.data, a)
 );
+typed_shim!(present_shim, (), |state: &mut KernelState<'_, '_>,
+                               _,
+                               a,
+                               _| {
+    state.run_present(a)
+});
+typed_shim!(
+    option_value_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, _, a, _| { state.run_option_value(a) }
+);
+typed_shim!(
+    option_some_shim,
+    crate::shim::OptionSomeData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::OptionSomeData<'static>>,
+     a,
+     _| { state.run_option_some(&record.data, a) }
+);
+typed_shim!(
+    attribute_shim,
+    crate::shim::AttributeData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::AttributeData<'static>>,
+     a,
+     _| { state.run_attribute(&record.data, a) }
+);
+typed_shim!(
+    navigate_shim,
+    crate::shim::NavigateData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::NavigateData<'static>>,
+     a,
+     _| { state.run_navigate(&record.data, a) }
+);
 typed_shim!(
     contains_shim,
     crate::shim::ContainsData,
@@ -927,6 +962,11 @@ pub(crate) struct Shim {
     union_is_member: FuncId,
     union_payload: FuncId,
     field: FuncId,
+    present: FuncId,
+    option_value: FuncId,
+    option_some: FuncId,
+    attribute: FuncId,
+    navigate: FuncId,
     contains: FuncId,
     tuple_project: FuncId,
     build_record: FuncId,
@@ -1180,6 +1220,21 @@ impl Shim {
     pub(crate) fn field(&self) -> FuncId {
         self.field
     }
+    pub(crate) fn present(&self) -> FuncId {
+        self.present
+    }
+    pub(crate) fn option_value(&self) -> FuncId {
+        self.option_value
+    }
+    pub(crate) fn option_some(&self) -> FuncId {
+        self.option_some
+    }
+    pub(crate) fn attribute(&self) -> FuncId {
+        self.attribute
+    }
+    pub(crate) fn navigate(&self) -> FuncId {
+        self.navigate
+    }
     pub(crate) fn contains(&self) -> FuncId {
         self.contains
     }
@@ -1391,6 +1446,11 @@ impl Machine {
         builder.symbol("fsl_jit_union_is_member", union_is_member_shim as *const u8);
         builder.symbol("fsl_jit_union_payload", union_payload_shim as *const u8);
         builder.symbol("fsl_jit_field", field_shim as *const u8);
+        builder.symbol("fsl_jit_present", present_shim as *const u8);
+        builder.symbol("fsl_jit_option_value", option_value_shim as *const u8);
+        builder.symbol("fsl_jit_option_some", option_some_shim as *const u8);
+        builder.symbol("fsl_jit_attribute", attribute_shim as *const u8);
+        builder.symbol("fsl_jit_navigate", navigate_shim as *const u8);
         builder.symbol("fsl_jit_contains", contains_shim as *const u8);
         builder.symbol("fsl_jit_tuple_project", tuple_project_shim as *const u8);
         builder.symbol("fsl_jit_build_record", build_record_shim as *const u8);

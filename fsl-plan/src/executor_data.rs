@@ -4,7 +4,7 @@
 use crate::Repr;
 use filament_checked::integer_division::AdmittedIntegerDivision;
 use filament_checked::key::DeclarationKey;
-use filament_checked::node::{NodeId, OrderedKind, RecordField, RecordSlot};
+use filament_checked::node::{EndSide, NodeId, OrderedKind, RecordField, RecordSlot};
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, DecimalType, EffectiveId, IntegerInterval,
     NodeKey, ValueType,
@@ -138,6 +138,34 @@ pub struct FieldData<'p> {
     /// Whether the field is optional.
     pub optional: bool,
     /// The checked field value type.
+    pub value_type: &'p ValueType,
+}
+
+/// Data for constructing an option value.
+pub struct OptionSomeData<'p> {
+    /// The checked option type.
+    pub value_type: &'p ValueType,
+}
+
+/// Data for a model attribute read.
+pub struct AttributeData<'p> {
+    /// The checked field identity.
+    pub field: &'p FieldRef,
+    /// Whether the field read produces an optional value.
+    pub optional: bool,
+    /// The checked result type.
+    pub value_type: &'p ValueType,
+}
+
+/// Data for relationship navigation.
+pub struct NavigateData<'p> {
+    /// The checked relationship identity.
+    pub relationship: &'p DeclarationKey,
+    /// The receiver end.
+    pub near: EndSide,
+    /// Whether the destination end is unique.
+    pub unique: bool,
+    /// The checked result type.
     pub value_type: &'p ValueType,
 }
 

@@ -9,14 +9,14 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use filament_checked::node::Visit;
-use filament_eval::{FrameRecord, StopRecord};
+use filament_eval::{FrameRecord, ReferenceUnresolved, StopRecord};
 use filament_exact::{
     evaluate_boolean, evaluate_decimal, evaluate_integer_arithmetic,
     evaluate_native_integer_arithmetic, evaluate_rational_arithmetic, form, order_numbers,
-    BooleanConnective, Bounds, CollectionKind, CollectionType, Decimal, DecimalOperation,
-    DecimalResult, DecimalType, DivisionMember, FieldValue, Integer, IntegerArithmetic,
-    IntegerDomain, LimitKind, NativeInteger, NativeIntegerOperands, Needed, NodeKey,
-    ObjectReference, OrderedOperands, Outcome, PhysicalStop, Presence, Rational,
+    BooleanConnective, BoundViolation, Bounds, CardinalityBound, CollectionKind, CollectionType,
+    Decimal, DecimalOperation, DecimalResult, DecimalType, DivisionMember, FieldValue, Integer,
+    IntegerArithmetic, IntegerDomain, LimitKind, NativeInteger, NativeIntegerOperands, Needed,
+    NodeKey, ObjectReference, OrderedOperands, Outcome, PhysicalStop, Presence, Rational,
     RationalArithmetic, RationalDomain, Refusal, SemanticStop, Stop, StorageBox, StorageLease,
     Undefined, UnionValue, Value, ValueType,
 };
@@ -26,19 +26,21 @@ use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::quantity::UnitScope;
+use filament_semantic_value::relationship_extent::Resolution;
 use fsl_eval::context::EvalContext;
+use fsl_eval::value::expression::NavigationRefusal;
 use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarConversionStop};
 use fsl_semantics::check::SourceCheckedGraph;
 
 use crate::analysis::analysis;
 use crate::executor_data::{
-    BuildCollectionData, BuildRecordData, BuildTupleData, BuildUnionData, BuildValueData,
-    CoerceData, ContainsData, ConvertCollectionData, ConvertDecimalData, ConvertScalarData,
-    ConvertTextData, DivideOperationData, EqualityOperationData, FieldData, FlattenData,
-    FrameArgumentData, IterationAbsorbData, IterationAccumulatorData, IterationFinishData,
-    IterationNextData, IterationStartData, NamedAllInstancesData, OperandMeta, OperandRecord,
-    PopulationObjectsData, ReachesData, RemoveOneData, SequencePushData, TupleProjectData,
-    UnionMemberData, UnionPayloadData,
+    AttributeData, BuildCollectionData, BuildRecordData, BuildTupleData, BuildUnionData,
+    BuildValueData, CoerceData, ContainsData, ConvertCollectionData, ConvertDecimalData,
+    ConvertScalarData, ConvertTextData, DivideOperationData, EqualityOperationData, FieldData,
+    FlattenData, FrameArgumentData, IterationAbsorbData, IterationAccumulatorData,
+    IterationFinishData, IterationNextData, IterationStartData, NamedAllInstancesData,
+    NavigateData, OperandMeta, OperandRecord, OptionSomeData, PopulationObjectsData, ReachesData,
+    RemoveOneData, SequencePushData, TupleProjectData, UnionMemberData, UnionPayloadData,
 };
 use crate::{NativeArithmetic, Repr};
 use filament_checked::node::{Arithmetic, OrderedKind};
@@ -324,6 +326,38 @@ fn iteration_index(iterations: &[Option<Iteration>], handle: i64) -> Result<usiz
         .ok()
         .filter(|index| iterations.get(*index).is_some_and(Option::is_some))
         .ok_or(Halt::Fault("executor-iteration-handle-is-valid"))
+}
+
+fn single_navigation_target(
+    mut elements: Vec<Value>,
+    lower: u64,
+    unique: bool,
+) -> Result<Option<Value>, Halt> {
+    let count = u64::try_from(elements.len()).unwrap_or(u64::MAX);
+    let violation = if count < lower {
+        Some(BoundViolation::BelowMinimum)
+    } else if count > 1 {
+        Some(BoundViolation::AboveMaximum)
+    } else {
+        None
+    };
+    if let Some(violation) = violation {
+        let bound = CardinalityBound::new(lower, 1)
+            .map_err(|_| Halt::Fault("executor-navigate-cardinality-bound-is-valid"))?;
+        return Err(Halt::Stop(Stop::Semantic(SemanticStop::Refused(
+            Refusal::CardinalityOutOfBound {
+                violation,
+                kind: if unique {
+                    CollectionKind::Set
+                } else {
+                    CollectionKind::Bag
+                },
+                bound,
+                count,
+            },
+        ))));
+    }
+    Ok(elements.pop())
 }
 
 /// The stop a bounded interval membership test reports instead of an answer,
@@ -1656,6 +1690,170 @@ impl Executor<'_, '_> {
         match read.value {
             Value::Boolean(value) => Ok(i64::from(value)),
             value => store(values, *exec, &value),
+        }
+    }
+
+    #[implements("FR-560-AC-5")]
+    pub fn run_present(&mut self, handle: i64) -> Result<i64, Halt> {
+        let value = held(&self.values, handle)?;
+        let Value::Option(option) = &*value else {
+            return Err(Halt::Fault("executor-present-option-is-covered"));
+        };
+        Ok(i64::from(option.payload().is_some()))
+    }
+
+    #[implements("FR-560-AC-5")]
+    pub fn run_option_value(&mut self, handle: i64) -> Result<i64, Halt> {
+        let value = held(&self.values, handle)?;
+        let Value::Option(option) = &*value else {
+            return Err(Halt::Fault("executor-option-value-option-is-covered"));
+        };
+        let Some(payload) = option.payload() else {
+            return Err(Halt::Stop(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::NoneValue,
+            ))));
+        };
+        store(&mut self.values, self.exec, payload)
+    }
+
+    #[implements("FR-560-AC-5")]
+    pub fn run_option_some(&mut self, data: &OptionSomeData<'_>, handle: i64) -> Result<i64, Halt> {
+        let payload = held(&self.values, handle)?;
+        let ValueType::Option(payload_type) = data.value_type else {
+            return Err(Halt::Fault("executor-option-some-result-is-option"));
+        };
+        let option = completed(filament_exact::OptionValue::construct(
+            (**payload_type).checked_copy(self.exec.bounds(), self.exec.builder())?,
+            Some(payload.checked_copy(self.exec.bounds(), self.exec.builder())?),
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        store(&mut self.values, self.exec, &option)
+    }
+
+    #[implements("FR-560-AC-5")]
+    pub fn run_attribute(&mut self, data: &AttributeData<'_>, handle: i64) -> Result<i64, Halt> {
+        let value = held(&self.values, handle)?;
+        let Value::Reference(reference) = &*value else {
+            return Err(Halt::Fault("executor-attribute-operand-is-reference"));
+        };
+        let environment = self
+            .environment
+            .ok_or(Halt::Fault("executor-attribute-environment-is-present"))?;
+        if environment.references_are_unresolved() && !environment.objects().contains(reference) {
+            return Err(Halt::FamilyRefused(Box::new(ReferenceUnresolved)));
+        }
+        let slot = environment
+            .attribute(self.types, reference, data.field)
+            .ok_or(Halt::Fault("executor-attribute-slot-is-admitted"))?;
+        let value = fsl_eval::value::composite::project(
+            self.types,
+            slot,
+            data.optional,
+            data.value_type,
+            false,
+            self.exec,
+        )?;
+        match value {
+            Value::Boolean(value) => Ok(i64::from(value)),
+            value => store(&mut self.values, self.exec, &value),
+        }
+    }
+
+    #[implements("FR-560-AC-5")]
+    pub fn run_navigate(&mut self, data: &NavigateData<'_>, handle: i64) -> Result<i64, Halt> {
+        let value = held(&self.values, handle)?;
+        let Value::Reference(receiver) = &*value else {
+            return Err(Halt::Fault("executor-navigate-operand-is-reference"));
+        };
+        let receiver = receiver.clone();
+        self.exec.bounds().check(LimitKind::ValueOccurrences, 1)?;
+        let environment = self
+            .environment
+            .ok_or(Halt::Fault("executor-navigate-environment-is-present"))?;
+        let refuse = |cause| Halt::FamilyRefused(Box::new(cause));
+        let Some(extents) = environment
+            .extents()
+            .filter(|extents| extents.complete(data.relationship))
+        else {
+            return Err(refuse(NavigationRefusal::ExtentIncomplete {
+                relationship: data.relationship.clone(),
+                receiver,
+            }));
+        };
+        let selected: Vec<ObjectReference> = match data.near {
+            filament_checked::node::EndSide::Source => extents
+                .targets(data.relationship, &receiver)
+                .cloned()
+                .collect(),
+            filament_checked::node::EndSide::Target => extents
+                .sources(data.relationship, &receiver)
+                .cloned()
+                .collect(),
+        };
+        let manifest = extents
+            .manifest(self.types, self.exec.bounds(), self.exec.builder())
+            .map_err(|failure| match failure {
+                fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                    Halt::Stop(stop)
+                }
+                _ => Halt::Fault("executor-navigate-manifest-is-admitted"),
+            })?;
+        let mut elements = Vec::with_capacity(selected.len());
+        let multi_valued = matches!(data.value_type, ValueType::Collection(_));
+        for target in selected {
+            match environment
+                .objects()
+                .resolve(&target, self.types, &manifest)
+            {
+                Resolution::Present => {}
+                Resolution::Dangling => {
+                    return Err(refuse(NavigationRefusal::TargetDangling {
+                        relationship: data.relationship.clone(),
+                        reference: target,
+                    }));
+                }
+                Resolution::Undecidable => {
+                    return Err(refuse(NavigationRefusal::TargetUndecidable {
+                        relationship: data.relationship.clone(),
+                        reference: target,
+                    }));
+                }
+            }
+            if multi_valued {
+                self.exec.bounds().poll()?;
+            }
+            elements.push(Value::Reference(target));
+        }
+        match data.value_type {
+            ValueType::Collection(collection_type) => {
+                let value = completed(form(
+                    collection_type,
+                    elements,
+                    self.exec.bounds(),
+                    self.exec.builder(),
+                ))?;
+                store(&mut self.values, self.exec, &value)
+            }
+            ValueType::Reference(_) => {
+                let Some(Value::Reference(reference)) =
+                    single_navigation_target(elements, 1, data.unique)?
+                else {
+                    return Err(Halt::Fault("executor-navigate-required-target-present"));
+                };
+                store(&mut self.values, self.exec, &Value::Reference(reference))
+            }
+            ValueType::Option(payload) => {
+                let target = single_navigation_target(elements, 0, data.unique)?;
+                let value = completed(filament_exact::OptionValue::construct(
+                    (**payload).checked_copy(self.exec.bounds(), self.exec.builder())?,
+                    target,
+                    self.exec.bounds(),
+                    self.exec.builder(),
+                ))?;
+                store(&mut self.values, self.exec, &value)
+            }
+            _ => Err(Halt::Fault("executor-navigate-result-type-is-checked")),
         }
     }
 

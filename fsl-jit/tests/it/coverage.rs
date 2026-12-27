@@ -39,6 +39,10 @@ fn the_published_coverage_lists_the_value_floor() {
         "forall",
         "exists",
         "reaches",
+        "present",
+        "deref",
+        "value",
+        "optionsome",
         "union",
         "case",
         "seq",
@@ -165,7 +169,11 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
         vec!["mixedIdentity".to_owned(), "mixedCase".to_owned()]
     );
     let (_, unsupported) = &prepared.unsupported()[0];
-    let UnsupportedCause::Untranslatable { construct, location } = &unsupported.cause else {
+    let UnsupportedCause::Untranslatable {
+        construct,
+        location,
+    } = &unsupported.cause
+    else {
         panic!(
             "expected a type coverage refusal, got {:?}",
             unsupported.cause
