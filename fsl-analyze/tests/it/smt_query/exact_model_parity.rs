@@ -337,6 +337,29 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             ),
             "{case}: {replay:?}"
         );
+        if case == "decimal-field" {
+            let original_script = std::str::from_utf8(query.bytes()).expect("canonical SMT-LIB");
+            let check = "(check-sat)\n";
+            let keep_half = "(assert (= s0.c.rate (/ 1.0 2.0)))\n";
+            assert_eq!(original_script.matches(check).count(), 1);
+            assert!(!original_script.contains(keep_half));
+            let prefix = original_script
+                .strip_suffix(check)
+                .expect("closing check-sat");
+            let mutant = format!("{prefix}{keep_half}{check}");
+            assert_eq!(mutant.matches(keep_half).count(), 1);
+            assert_ne!(mutant.as_bytes(), query.bytes());
+
+            let mutant_output = execute(executable, mutant.as_bytes());
+            assert_eq!(
+                mutant_output,
+                b"unsat\n",
+                "{case}: expected an UNSAT mutant against original native {native:?}; solver {}",
+                String::from_utf8_lossy(&mutant_output)
+            );
+            assert_eq!(native_kind, Some(&CounterexampleKind::Formula));
+            eprintln!("{case}: dropping the original 1.50 row changed cvc5 SAT to UNSAT despite the unchanged native refutation");
+        }
     }
 }
 
