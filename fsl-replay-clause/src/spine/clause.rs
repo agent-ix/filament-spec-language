@@ -107,7 +107,7 @@ pub(crate) use fsl_replay_spine::spine::{CallOutcome, CallValue, RunRefusal};
 use fsl_replay_spine::spine::{
     ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
     NativeConstructionFailure, ProgressRefusal, TemporalIndeterminateReason, TemporalTraceRefusal,
-    TemporalUndefinedCause, TemporalVerdict,
+    TemporalUndefinedCause, TemporalVerdict, TraceInput,
 };
 use fsl_replay_spine::spine::{
     ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
