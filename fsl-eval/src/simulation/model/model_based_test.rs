@@ -24,7 +24,10 @@ use serde::{Deserialize, Serialize};
 mod capture_storage;
 mod graph_reads;
 mod plan_clause;
+mod proposals;
 pub use plan_clause::{read_clause, read_prepared_plan_clause, read_prepared_tick_plan_clause};
+pub(super) use proposals::ProposalRun;
+pub use proposals::{SeededProposalLimits, SeededProposalStats};
 mod value_target;
 use value_target::ValueTarget;
 mod temporal_target;
@@ -780,7 +783,28 @@ pub fn run_model_based_test(
     admission: &dyn RootAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
-    run_model_based_test_with_model(package, request, None, admission, ctx)
+    run_model_based_test_with_model(package, request, None, admission, None, ctx)
+}
+
+/// Run the native tester with opt-in CPU proposals for covered source subjects.
+///
+/// The returned proposal statistics describe scratch work. The test record,
+/// including its coverage and counterexample, is settled by the native owner.
+/// # Errors
+/// Returns the same typed native admission or execution failures as
+/// [`run_model_based_test`].
+#[implements("FR-1074-AC-1", "FR-1074-AC-3")]
+pub fn run_model_based_test_with_cpu_proposals(
+    package: ModelBasedTestInput<'_>,
+    request: &ModelBasedTestRequest<'_>,
+    admission: &dyn RootAdmission,
+    limits: SeededProposalLimits,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(ModelBasedTestRecord, SeededProposalStats), ModelBasedTestError> {
+    let proposals = std::sync::Arc::new(ProposalRun::new(limits));
+    let record =
+        run_model_based_test_with_model(package, request, None, admission, Some(&proposals), ctx)?;
+    Ok((record, proposals.stats()))
 }
 
 /// Run the model-based test over the plan step's selected domain model.
@@ -795,7 +819,7 @@ pub fn run_model_based_test_in_model(
     admission: &dyn RootAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
-    run_model_based_test_with_model(package, request, Some(model), admission, ctx)
+    run_model_based_test_with_model(package, request, Some(model), admission, None, ctx)
 }
 
 fn run_model_based_test_with_model(
@@ -803,6 +827,7 @@ fn run_model_based_test_with_model(
     request: &ModelBasedTestRequest<'_>,
     model: Option<&str>,
     admission: &dyn RootAdmission,
+    proposals: Option<&std::sync::Arc<ProposalRun>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let mut record = match &package {
@@ -814,6 +839,7 @@ fn run_model_based_test_with_model(
                 request,
                 model,
                 admission,
+                proposals,
                 ctx,
             )?
         }
@@ -912,6 +938,7 @@ fn run_selected_package_clause(
         frame,
         model,
         admission,
+        None,
         ctx,
     )
 }
@@ -923,6 +950,7 @@ fn run_selected_clause(
     request: &ModelBasedTestRequest<'_>,
     model: Option<&str>,
     admission: &dyn RootAdmission,
+    proposals: Option<&std::sync::Arc<ProposalRun>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let identity = request_identity(request).map_err(request_error)?;
@@ -1010,10 +1038,15 @@ fn run_selected_clause(
         }),
         model,
         admission,
+        proposals,
         ctx,
     )
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The source and package routes share their native admission and optional proposal execution."
+)]
 fn run_model_subject(
     input: ModelCheckInput<'_>,
     request: &ModelBasedTestRequest<'_>,
@@ -1021,6 +1054,7 @@ fn run_model_subject(
     frame: Option<(EffectiveId, String)>,
     model: Option<&str>,
     admission: &dyn RootAdmission,
+    proposals: Option<&std::sync::Arc<ProposalRun>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let max_trace_length = request
@@ -1047,12 +1081,15 @@ fn run_model_subject(
             emit: request.emit,
         },
     };
-    let system = match (model, subject.initial.is_empty()) {
+    let mut system = match (model, subject.initial.is_empty()) {
         (Some(model), _) => ModelSystem::for_model_based_test_in_model(simulation, model, ctx),
         (None, true) => ModelSystem::new_for_initial_domain(simulation, ctx),
         (None, false) => ModelSystem::new(simulation, ctx),
     }
     .map_err(subject_error)?;
+    if model.is_none() && !subject.initial.is_empty() && request.max_value_bits.is_none() {
+        system.seeded_proposals = proposals.cloned();
+    }
     let _initial_bits = if subject.initial.is_empty() {
         Some(
             install_value_bits(&system, request.max_value_bits, &[], true, ctx)
@@ -3201,8 +3238,20 @@ where
         }
 
         let first_sampled_case = case_index;
+        let mut proposals = proposals::ProposalCursor::new(
+            system,
+            sampler,
+            seed,
+            position_limit,
+            max_trace_length,
+            omitted_clause.as_ref(),
+        );
         while case_index < max_cases && counterexample.is_none() {
             let current_case = case_index;
+            let proposal = proposals.next(current_case, max_cases, ctx);
+            if let Some(cause) = proposals.cancelled(ctx) {
+                return Err(request_error(cancelled(cause)));
+            }
             case_index = case_index.saturating_add(1);
             counts.generated = counts.generated.saturating_add(1);
             let mut trace = sample_model_with_omitted_clause(
@@ -3214,6 +3263,7 @@ where
                 omitted_clause.clone(),
                 ctx,
             )?;
+            proposals.confirm(proposal, &trace.trace);
             trace.initial_context.max_states = Some(reachability_limits.max_states);
             if let Some(sample) = &trace.trace.provenance {
                 provenance.push(ModelBasedCaseProvenance {
