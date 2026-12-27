@@ -390,12 +390,21 @@ pub fn prepare_native_successors<'a>(
             ),
         ));
     }
-    if !matches!(
-        &request.item,
+    match &request.item {
         ModelCheckItem::Clause { clause, .. }
-            if matches!(clause.property_form(), Some(PropertyForm::Safety | PropertyForm::ReachableInvariant))
-    ) {
-        return Ok(NativePreparationRoute::Reference);
+            if matches!(
+                clause.property_form(),
+                Some(PropertyForm::Safety | PropertyForm::ReachableInvariant)
+            ) => {}
+        ModelCheckItem::Clause { .. } => {
+            return Ok(NativePreparationRoute::ReferenceRefused(
+                NativePreparationRefusal::request_member(
+                    super::NativeUnsupportedConstruct::TemporalRequest,
+                    "request.item.property_form",
+                ),
+            ));
+        }
+        _ => return Ok(NativePreparationRoute::Reference),
     }
 
     let mut budget =
@@ -405,7 +414,14 @@ pub fn prepare_native_successors<'a>(
         // The complete checked export is the sole profile classifier. An
         // unsupported occurrence is returned with its typed source locus and
         // no compiler has run, so the exact reference provider remains valid.
-        Ok(None) => return Ok(NativePreparationRoute::Reference),
+        Ok(None) => {
+            return Ok(NativePreparationRoute::ReferenceRefused(
+                NativePreparationRefusal::request_member(
+                    super::NativeUnsupportedConstruct::UnboundedValueDomain,
+                    "model.identity_universe",
+                ),
+            ));
+        }
         Err(fsl_eval::simulation::NativeIrExportError::Unsupported { kind, locus }) => {
             return Ok(NativePreparationRoute::ReferenceRefused(
                 NativePreparationRefusal::from_export(kind, locus),

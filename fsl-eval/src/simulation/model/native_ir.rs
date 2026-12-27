@@ -399,7 +399,7 @@ impl NativeStateLayout {
     /// backend view. No packing or state bytes are generated here.
     #[must_use]
     pub fn packed_view(&self) -> NativePackedLayoutView {
-        let objects = self
+        let mut objects: Vec<NativePackedObjectRow> = self
             .objects
             .iter()
             .map(|object| NativePackedObjectRow {

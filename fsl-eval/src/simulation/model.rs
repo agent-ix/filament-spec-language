@@ -3765,11 +3765,27 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
         meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<Option<NativeStateLayout>, NativeIrExportError<E>> {
+        let refusal_locus = || {
+            self.populations
+                .first()
+                .map(|population| NativeSourceLocus {
+                    declaration: population.key.clone(),
+                    node: NativeIrNodeIdentity::Declaration(population.key.clone()),
+                    artifact_id: None,
+                    coordinates: None,
+                })
+        };
         let Some(layout) = self.packed_layout_for_metered(true, ctx, meter)? else {
-            return Ok(None);
+            return Err(NativeIrExportError::Unsupported {
+                kind: NativeIrUnsupported::UnboundedValueDomain,
+                locus: refusal_locus().ok_or(NativeIrExportError::UnrepresentableLayout)?,
+            });
         };
         let Some(mut native) = layout.native_ir_layout(meter, ctx)? else {
-            return Ok(None);
+            return Err(NativeIrExportError::Unsupported {
+                kind: NativeIrUnsupported::ValueShape,
+                locus: refusal_locus().ok_or(NativeIrExportError::UnrepresentableLayout)?,
+            });
         };
         let mut field_indices = Vec::<(EffectiveId, String, u32)>::new();
         for object in &mut native.objects {
@@ -4684,7 +4700,15 @@ impl<'a> ModelSystem<'a> {
         for population in &self.populations {
             meter().map_err(NativeIrExportError::Meter)?;
             let Some(objects) = self.universes.get(&population.key) else {
-                continue;
+                return Err(NativeIrExportError::Unsupported {
+                    kind: NativeIrUnsupported::RequiresExplicitBound,
+                    locus: NativeSourceLocus {
+                        declaration: population.key.clone(),
+                        node: NativeIrNodeIdentity::Declaration(population.key.clone()),
+                        artifact_id: None,
+                        coordinates: None,
+                    },
+                });
             };
             for type_key in &population.member_types {
                 meter().map_err(NativeIrExportError::Meter)?;
@@ -4719,6 +4743,52 @@ impl<'a> ModelSystem<'a> {
                 }
             }
         }
+        // Classify every checked field domain before asking the packed layout
+        // builder to retain its rows. This preserves a typed family and field
+        // locus for finite-layout refusals such as unbounded scalars, text,
+        // and references without a finite identity universe.
+        let mut domain_layout = NativeStateLayout {
+            objects: Vec::new(),
+            references: Vec::new(),
+            bit_len: 0,
+        };
+        for values in references.values() {
+            for reference in values {
+                meter().map_err(NativeIrExportError::Meter)?;
+                domain_layout.references.push(NativeReferenceIdentity {
+                    reference: reference.clone(),
+                });
+            }
+        }
+        for population in &self.populations {
+            meter().map_err(NativeIrExportError::Meter)?;
+            for type_key in &population.member_types {
+                meter().map_err(NativeIrExportError::Meter)?;
+                let Some(fields) = self.fields.get(type_key) else {
+                    continue;
+                };
+                for field in fields.iter() {
+                    meter().map_err(NativeIrExportError::Meter)?;
+                    let locus = NativeSourceLocus {
+                        declaration: field.key.clone(),
+                        node: NativeIrNodeIdentity::Declaration(field.key.clone()),
+                        artifact_id: None,
+                        coordinates: None,
+                    };
+                    match native_ir::native_value_domain(
+                        &field.value_type,
+                        &domain_layout,
+                        &mut |integer| native_integer_bound(integer, ctx),
+                    ) {
+                        Ok(_) => {}
+                        Err(native_ir::NativeDomainFailure::Unsupported(kind)) => {
+                            return Err(NativeIrExportError::Unsupported { kind, locus });
+                        }
+                        Err(native_ir::NativeDomainFailure::Export(error)) => return Err(error),
+                    }
+                }
+            }
+        }
         let layout = PackedLayout::new_metered(
             &self.populations,
             &self.universes,
@@ -4734,8 +4804,24 @@ impl<'a> ModelSystem<'a> {
             packed::PackedLayoutBuildError::Model(stop) => {
                 NativeIrExportError::Model(ExpansionFailure::from_stop(stop))
             }
-        })?
-        .map(std::sync::Arc::new);
+        })?;
+        let Some(layout) = layout else {
+            let declaration = self
+                .populations
+                .first()
+                .map(|population| population.key.clone())
+                .ok_or(NativeIrExportError::UnrepresentableLayout)?;
+            return Err(NativeIrExportError::Unsupported {
+                kind: NativeIrUnsupported::ValueShape,
+                locus: NativeSourceLocus {
+                    declaration: declaration.clone(),
+                    node: NativeIrNodeIdentity::Declaration(declaration),
+                    artifact_id: None,
+                    coordinates: None,
+                },
+            });
+        };
+        let layout = Some(std::sync::Arc::new(layout));
         Ok(cache.get_or_init(|| layout).clone())
     }
 
