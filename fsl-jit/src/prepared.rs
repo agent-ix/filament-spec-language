@@ -44,6 +44,197 @@ use fsl_plan::coverage;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Jit;
 
+/// One checked, bounded scalar synthesis predicate compiled from the shared plan.
+/// This entry only proposes predicate results. The caller owns ordering,
+/// request accounting, and independent native confirmation.
+pub struct PreparedFiniteSynthesis<'p> {
+    compiled: Compiled,
+    owner: PreparedJit<'p>,
+    domain: std::ops::RangeInclusive<i64>,
+}
+
+impl<'p> PreparedFiniteSynthesis<'p> {
+    /// Select the authored synthesis in its own checked package and compile its
+    /// one independent, total integer predicate. Other forms and unavailable
+    /// executable memory are ineligible.
+    ///
+    /// # Errors
+    /// A preparation bound, cancellation or backend fault stopped compilation.
+    pub fn prepare(
+        package: &'p CheckedPackage,
+        declaration: &str,
+        limits: &PrepareLimits,
+        cancel: &Cancel,
+    ) -> Result<Option<Self>, PrepareFailure> {
+        use fsl_plan::{KernelOp, Rep, Root};
+
+        let graph = package.checker_record();
+        let Some(checked) = graph
+            .syntheses()
+            .iter()
+            .find(|item| item.name() == declaration)
+        else {
+            return Ok(None);
+        };
+        let Some(parameter @ Rep::Int { low, high }) = Rep::for_type(checked.domain()) else {
+            return Ok(None);
+        };
+        let body = checked.satisfies();
+        if checked.objective().is_some() || !admitted_synthesis_body(body) {
+            return Ok(None);
+        }
+        let mut meter = PrepareSteps::new(limits, cancel);
+        let roots = [Root::Body {
+            params: vec![Some(parameter)],
+            body: body.root(),
+        }];
+        let lowered = fsl_plan::lower(graph, &roots, coverage(), &mut meter)?;
+        let [Ok(entry)] = lowered.roots.as_slice() else {
+            return Ok(None);
+        };
+        let plan = &lowered.plan;
+        let [function] = plan.functions.as_slice() else {
+            return Ok(None);
+        };
+        let [block] = function.blocks.as_slice() else {
+            return Ok(None);
+        };
+        if function.result != Rep::Boolean
+            || !matches!(block.end, fsl_plan::Terminator::Return(_))
+            || plan.ops.iter().any(|operation| {
+                !matches!(
+                    operation.kind,
+                    KernelOp::CheckNative(_)
+                        | KernelOp::Equality { .. }
+                        | KernelOp::Literal(Value::Integer(_) | Value::Boolean(_))
+                )
+            })
+        {
+            return Ok(None);
+        }
+        let entry = *entry;
+        let (mut machine, shim) = match Machine::new() {
+            Ok(machine) => machine,
+            Err(crate::exec::MachineError::ExecutableMemoryRefused) => return Ok(None),
+            Err(crate::exec::MachineError::Unavailable) => {
+                return Err(fault("jit-host-code-generator-unavailable"));
+            }
+        };
+        let mut pool = OperandPool::new();
+        let emitted = crate::emit_plan::emit(
+            machine.module(),
+            &shim,
+            lowered.plan,
+            &[entry],
+            &mut Vec::new(),
+            &mut pool,
+            &mut meter,
+        )?;
+        let [emitted] = emitted.as_slice() else {
+            return Err(fault("jit-expected-one-synthesis-entry"));
+        };
+        match machine.finalize() {
+            Ok(()) => {}
+            Err(crate::exec::MachineError::ExecutableMemoryRefused) => return Ok(None),
+            Err(crate::exec::MachineError::Unavailable) => {
+                return Err(fault("jit-finalize-definitions"));
+            }
+        }
+        let compiled = Compiled {
+            entry: machine.entry(emitted.id, 1, emitted.signature),
+            parameters: vec![Some(RegisterKind::Integer)],
+            result_is_boolean: true,
+            result_is_integer: false,
+            site: body.root().location().clone(),
+            callee: None,
+        };
+        let owner = PreparedJit {
+            _machine: Some(Mutex::new(machine)),
+            pool,
+            ..refused_prepared(package, &[])
+        };
+        Ok(Some(Self {
+            compiled,
+            owner,
+            domain: low..=high,
+        }))
+    }
+
+    /// The exact finite integer interval that the prepared entry accepts.
+    pub fn domain(&self) -> &std::ops::RangeInclusive<i64> {
+        &self.domain
+    }
+
+    /// Convert a host-owned exact candidate to its admitted register image.
+    pub fn candidate_word(&self, candidate: &Integer) -> Option<i64> {
+        analysis()
+            .to_i64(candidate)
+            .filter(|word| self.domain.contains(word))
+    }
+
+    /// Evaluate one admitted candidate under the supplied worker context.
+    /// Only a complete, loss-free Boolean is a proposal.
+    pub fn propose(&self, candidate: i64, exec: &mut EvalContext<'_>) -> Option<bool> {
+        if !self.domain.contains(&candidate) {
+            return None;
+        }
+        let argument = Value::Integer(Integer::from(candidate));
+        let limit = exec.live_occurrences();
+        let result = self
+            .owner
+            .run_entry(
+                &self.compiled,
+                &[&argument],
+                None,
+                (0, limit),
+                None,
+                true,
+                exec,
+            )
+            .ok()?;
+        match result.outcome {
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value)))
+                if result.losses.is_empty() =>
+            {
+                Some(value)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn admitted_synthesis_body(body: &filament_checked::CheckedBody) -> bool {
+    use filament_checked::node::NodeKind;
+    use filament_exact::ValueType;
+
+    let mut remaining = 34_u64;
+    body.try_for_each_node_with_work(
+        &mut |work| {
+            remaining = remaining.checked_sub(work).ok_or(())?;
+            Ok(())
+        },
+        &mut |node| {
+            let integer = |value_type: &ValueType| {
+                matches!(value_type, ValueType::Integer | ValueType::Int(_))
+            };
+            let admitted = match node.kind() {
+                NodeKind::Local(0) => integer(node.value_type()),
+                NodeKind::Literal(literal) => match &literal.0 {
+                    Value::Integer(integer) => analysis().to_i64(integer).is_some(),
+                    Value::Boolean(_) => true,
+                    _ => false,
+                },
+                NodeKind::Arithmetic(_, left, right) | NodeKind::Equality(_, _, left, right) => {
+                    integer(node.at(*left).value_type()) && integer(node.at(*right).value_type())
+                }
+                _ => false,
+            };
+            admitted.then_some(()).ok_or(())
+        },
+    )
+    .is_ok()
+}
+
 /// One translated function.
 struct Compiled {
     entry: Entry,

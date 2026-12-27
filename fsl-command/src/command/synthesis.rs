@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-754: bounded candidate enumeration for value synthesis.
 
+mod batch;
+
+pub use batch::FiniteSynthesisBackend;
+#[cfg(feature = "test-support")]
+pub use batch::{take_finite_synthesis_work, FiniteSynthesisFault, FiniteSynthesisWork};
+
 use filament_exact::{
     Integer, IntegerArithmetic, IntegerInterval, NodeKey, Outcome, Stop, Value as ExactValue,
     ValueType,
@@ -1178,6 +1184,7 @@ pub(super) fn run_bytes(
     overrides: &super::RequestOverrides<'_>,
     settle: &super::settle::Settle<'_, '_>,
     deadline: &super::analyze::deadline::RouteDeadline<'_>,
+    finite_synthesis: Option<FiniteSynthesisBackend>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<Option<super::RunResult>> {
     let Some(mut document) =
@@ -1535,10 +1542,22 @@ pub(super) fn run_bytes(
     // request's value limits and the run's cancellation handle.
     let ctx = RefCell::new(request_context);
     let check_ctx = &ctx;
+    let batch = finite_synthesis
+        .filter(|_| objective.is_none() && checked.domain() == check_projected.domain())
+        .and_then(|backend| {
+            batch::CandidateBatch::prepare(
+                backend,
+                compiled.checked.package(),
+                checked.name(),
+                &selection.limits,
+                &ctx.borrow(),
+            )
+        });
     let mut searcher = SourceEvaluator {
         package: compiled.checked.package(),
         checked,
         ctx: &ctx,
+        batch,
     };
     let mut checker = PackageEvaluator {
         world: &check_world,
@@ -1577,6 +1596,7 @@ struct SourceEvaluator<'a, 'b> {
     package: &'a fsl_package::CheckedPackage,
     checked: &'a fsl_semantics::check::CheckedSynthesis,
     ctx: &'a RefCell<EvalContext<'b>>,
+    batch: Option<batch::CandidateBatch<'a>>,
 }
 
 impl SourceEvaluator<'_, '_> {
@@ -1602,6 +1622,11 @@ impl SourceEvaluator<'_, '_> {
 
 impl CandidateEvaluator for SourceEvaluator<'_, '_> {
     fn block(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt> {
+        if let Some(batch) = &mut self.batch {
+            if let Some(holds) = batch.propose(candidate, &self.ctx.borrow()) {
+                return Ok(ExactValue::Boolean(holds));
+            }
+        }
         let body = self.checked.satisfies();
         self.evaluate(body, candidate)
     }

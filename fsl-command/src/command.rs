@@ -37,6 +37,9 @@ mod settle;
 #[cfg(test)]
 mod stop_details_tests;
 mod synthesis;
+pub use synthesis::FiniteSynthesisBackend;
+#[cfg(feature = "test-support")]
+pub use synthesis::{take_finite_synthesis_work, FiniteSynthesisFault, FiniteSynthesisWork};
 mod version_op;
 pub use version_op::{version, VersionOutput, VersionRefusal, VersionRequest};
 mod tl;
@@ -3479,11 +3482,14 @@ pub struct RunRequest<'a> {
     /// Cancels intake, preparation, execution, settlement and publication.
     /// When absent, the route creates its own handle for the finite deadline.
     pub cancel: Option<&'a filament_exact::Cancel>,
-    /// The sole backend selection for [`run`]. Use [`preflight_execution`]
+    /// The FR-296 execution backend selection for [`run`]. Use [`preflight_execution`]
     /// before provider setup or [`RunExecution::supplied`] for an explicit
     /// implementation. Omission selects the interpreter. Exports and other
     /// interpreter-only routes refuse a different selection.
     pub execution: Option<RunExecution<'a>>,
+    /// Explicit provider selection for admitted finite value synthesis.
+    /// Omission uses the reference evaluator.
+    pub finite_synthesis: Option<FiniteSynthesisBackend>,
     /// Require this export selection and execute the export in place of the
     /// run. Read by [`run`] only; [`prepare_run`] ignores it.
     pub export: Option<ExportSelection>,
@@ -3512,6 +3518,7 @@ impl<'a> RunRequest<'a> {
             options: ProviderOptions::default(),
             cancel: None,
             execution: None,
+            finite_synthesis: None,
             export: None,
             stop_at_step: None,
             #[cfg(feature = "test-support")]
@@ -3712,6 +3719,7 @@ fn run_with_deadline(
     let providers = &request.providers;
     let options = &request.options;
     let execution = request.execution;
+    let finite_synthesis = request.finite_synthesis;
     let export = request.export;
     let stop_at = request.stop_at_step;
     #[cfg(feature = "test-support")]
@@ -3783,6 +3791,7 @@ fn run_with_deadline(
                 options,
                 cancel,
                 execution,
+                finite_synthesis,
                 deadline,
                 trusted_unbounded,
                 stop_at,
@@ -3811,6 +3820,7 @@ struct Settlement<'a> {
     options: &'a ProviderOptions,
     cancel: &'a filament_exact::Cancel,
     execution: Option<RunExecution<'a>>,
+    finite_synthesis: Option<FiniteSynthesisBackend>,
     deadline: &'a analyze::deadline::RouteDeadline<'a>,
     trusted_unbounded: bool,
     stop_at: Option<filament_eval::StopAtStep>,
@@ -3835,6 +3845,7 @@ fn run_configured(
         options,
         cancel,
         execution,
+        finite_synthesis,
         deadline,
         trusted_unbounded,
         stop_at,
@@ -3950,6 +3961,7 @@ fn run_configured(
                     overrides,
                     &settle,
                     deadline,
+                    finite_synthesis,
                     #[cfg(feature = "test-support")]
                     plan_fault,
                 )? {

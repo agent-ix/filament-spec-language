@@ -25,6 +25,15 @@ A validated candidate remains a candidate under the existing contract. Settle
 A missing row, unqualified predicate or incomplete device batch cannot
 establish absence.
 
+The programmatic run selection may request the compiled CPU proposal backend
+for checked source declarations over a bounded integer domain. Its admitted
+subset has no cost ranking and uses a proven total fixed-width scalar
+predicate. The reference enumerator still advances and commits each exact
+candidate, applies the original search limits, and confirms any proposal
+through the strict checked-package reader. Routes outside that admission,
+including package-only runs, use reference enumeration. A failed batch is
+discarded before reference evaluation resumes at the same candidate.
+
 ## Dependencies
 
 [FR-754](./FR-754-build-check-and-run-a-bounded-synthesis-declaration.md) owns

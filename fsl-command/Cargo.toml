@@ -142,6 +142,11 @@ required-features = ["test-support"]
 name = "it_semantic_mutation"
 path = "tests/it/semantic_mutation_binary.rs"
 
+[[test]]
+name = "it_finite_synthesis_backend"
+path = "tests/it/finite_synthesis_backend.rs"
+required-features = ["test-support"]
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

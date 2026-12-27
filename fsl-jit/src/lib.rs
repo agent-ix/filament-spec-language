@@ -32,7 +32,7 @@ pub use fsl_plan::coverage;
 pub use population_column::verify_scalar_population_sum;
 #[cfg(feature = "test-support")]
 pub use prepared::CallCheckpoint;
-pub use prepared::{CallableEntry, Jit, PreparedJit};
+pub use prepared::{CallableEntry, Jit, PreparedFiniteSynthesis, PreparedJit};
 
 /// Native execution and an independent proof of the selected integer sum.
 pub struct PopulationColumnAssessment {
