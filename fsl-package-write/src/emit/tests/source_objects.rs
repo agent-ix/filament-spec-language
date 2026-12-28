@@ -2678,7 +2678,7 @@ fn shared_union_transport_keeps_clock_declarations_separate_from_active_data() {
     }
 
     let source = format!(
-        "{}function observe using v(u: U): Boolean pure {{ true }}\n",
+        "{}function observe using P(u: U): Boolean pure {{ true }}\n",
         CLOCK_ENTRIES
             .replace("armed(Clock)", "armed(Clock, Integer)")
             .replace(" u: U;", ""),

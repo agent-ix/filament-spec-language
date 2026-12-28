@@ -956,6 +956,7 @@ pub struct PreparedProtocolModel {
     instance: std::sync::Arc<()>,
     model: fsl_semantics::model::state::StateModel,
     clock_declarations: ClockDeclarationTable,
+    record_catalogue_complete: bool,
 }
 
 impl PreparedProtocolModel {
@@ -989,6 +990,9 @@ impl PreparedProtocolModel {
         use filament_semantic_value::declaration::CompositeShape;
 
         bounds.poll()?;
+        if !self.record_catalogue_complete {
+            return Ok(false);
+        }
         let types = self.model.type_environment();
         let ancestor = match types.composite(ancestor, bounds, storage)? {
             Some(declaration) if matches!(declaration.shape(), CompositeShape::Record(_)) => {
@@ -1531,6 +1535,7 @@ impl<'package> BarePackage<'package> {
             instance: std::sync::Arc::new(()),
             model,
             clock_declarations: table,
+            record_catalogue_complete: self.objects.is_ok(),
         })
     }
 

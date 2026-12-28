@@ -1064,7 +1064,12 @@ fn proof_record_families_follow_the_original_model_conformance_table() {
     use filament_exact::Stop;
 
     let (bounds, storage) = crate::emit::tests::execution();
-    let document = crate::emit::tests::wire_bytes(&fixture::document()).unwrap();
+    let keys = ["OrderPlaced", "ExpressOrderPlaced", "RushOrderPlaced"].map(fixture::id);
+    let mut document = fixture::document();
+    document["types"].as_array_mut().unwrap().retain(|declaration| {
+        keys.iter().any(|key| declaration["identity"] == key.as_str())
+    });
+    let document = crate::emit::tests::wire_bytes(&document).unwrap();
     let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
