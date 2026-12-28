@@ -17,6 +17,29 @@ fn cancelled(cause: CancelCause) -> ModelKeyError {
     )
 }
 
+#[trace("FR-1059-AC-3")]
+#[test]
+fn native_result_member_uses_the_fr181_type_tag() {
+    use crate::simulation::model::{run_value_bytes, write_run_value, RunValueContext};
+
+    let bounds = test_route::bounds(Cancel::new());
+    let ctx = test_route::context(&bounds, 1 << 20);
+    let types = TypeEnvironment::default();
+    let inputs = || RunValueContext::new(&types, &[], &[], None, IdentityLimits::default());
+    let value = Value::Boolean(true);
+    let mut bytes = Vec::new();
+    let mut writer = Writer::new(&mut bytes, Limits::new(64));
+    writer.begin_array().unwrap();
+    write_run_value(&value, inputs(), &ctx, &mut writer).unwrap();
+    writer.end_array().unwrap();
+    writer.finish().unwrap();
+    assert_eq!(bytes, br#"[{"type":"boolean","value":true}]"#);
+    assert_eq!(
+        &bytes[1..bytes.len() - 1],
+        run_value_bytes(&value, inputs(), &ctx).unwrap(),
+    );
+}
+
 fn clock_place_fixture() -> (
     filament_exact::ObjectReference,
     DeclarationKey,

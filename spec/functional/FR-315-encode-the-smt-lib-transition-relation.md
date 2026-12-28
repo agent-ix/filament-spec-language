@@ -1486,6 +1486,119 @@ unmatched native stop keeps the case incomplete. Neither script is a
 production or certificate query, and the production encoders retain their
 existing type-family admission.
 
+### Exact numeric bounded model qualification
+
+The exact model entry SHALL select a source-checked discrete TP-2 `on origin`
+event-position false-extension unrolling with one FR-125 instance. Exact
+Rational and Decimal fields SHALL be required and immutable under every
+effective operation frame. The ordinary transition fragment continues to
+govern the operation contracts, parameters, results and writes. The checked
+state predicate admits the exact arithmetic and nonstrict control above.
+Integer multiplication still requires a literal factor. Other shapes SHALL
+produce a typed refusal. Production settlement remains
+unavailable until the model route and families have their FSpec FR-837
+qualification disposition. The legacy encoding continues to use QF_LIA.
+
+The exact model entry reads atoms that passed the ordinary S3 checks,
+including the temporal definedness check. Direct Rational division requires
+proved nonzero and result-domain obligations at S3. The initial exact model
+fragment SHALL refuse function calls, including checked calls to potentially
+partial helpers. Decimal division by an admitted nonzero literal can still
+encounter native `InexactDecimal` and exercises the semantic refusal case.
+Before admitting helpers, qualification SHALL demonstrate an actual
+`UndefinedEvaluation` from an admitted helper on the model route and through
+FR-128, preserving its first native position, locus and cause.
+
+The candidate SHALL use QF_NIRA, with genuine Int terms and explicit
+`to_real` promotion at checked integer division into Rational. Copy zero
+SHALL select one whole original initial row. Every Decimal field SHALL
+have a selector for its original coefficient and scale, constrained with
+its Real value and preserved through each operation and encoding stutter.
+The query SHALL charge these symbols and bounded arithmetic definitions
+against `max_constants`, and the raw candidates used to build exact
+definedness guards against a request-wide `max_candidates` cap, separately
+from the existing per-application counter. It SHALL preserve builder,
+script byte, cancellation and deadline stops and yield no partial query.
+
+The exact invocation SHALL bind its query and decoder to the same checked
+item, subject, proof basis, depth and limits, with no fallback to a legacy
+attempt on exact refusal. SAT recovery SHALL match live rows to actual native
+steps and apply rules 4a and 4b to the earliest live position. A short
+nonterminal trace supplies no candidate. Only an actual native undefined
+reading at the same first position, locus and cause can produce
+`UndefinedEvaluation`. Keep native semantic refusal and resource stop
+distinct. Any formula or undefined candidate goes through FR-128. A
+model-only invocation begins with model capture and no Alethe request. It
+retains any supplied certificate for the existing admission and rejection
+rules and preserves require-certified and cross-check policy.
+
+Qualification SHALL compare the same original model, initial rows, item
+and bounded inputs on the solver route and the independent native FR-126
+route. A native holds verdict requires complete coverage through the
+property cover or native terminal. A replayed solver path is additional
+evidence for refutations. Retain native refusal, resource and solver failure
+evidence with their original causes. A source-checked model whose original
+package the native route refuses supplies no qualification evidence.
+
+#### Bounded no-call candidate disposition
+
+This record supplies FR-315-AC-67 and AC-68 evidence for FSpec FR-837 and
+FR-355. The candidate covers one selected FR-125 instance of `always` or
+`eventually` over discrete TP-2 `on origin` false-extension at
+`model-steps`. Exact fields are required and immutable across all effective
+operation frames. Predicates use checked local bindings and demand-sensitive
+Boolean control without calls. Existing transition restrictions and caller
+limits apply. The depth-two corpus is a verification fixture.
+
+- **Rational.** Use reduced fractions within the checked numerator and
+  positive denominator intervals. The original field rows are `1/2` and
+  `3/2`, with numerator bounds `[1,3]` and denominator bounds `[2,4]`
+  in the registered corpus. Direct model evidence also exercises the repeated
+  denominator endpoints `[2,2]`. The predicates exercise exact equality,
+  ordering, addition, subtraction, multiplication, division, negation and
+  checked integer division into Rational. Direct Rational division retains
+  the S3 nonzero and result-domain obligations.
+- **Decimal.** Use exact rounding within the checked coefficient and scale
+  intervals. The registered field has precision three and scale two and
+  retains the original `0.5` and `1.50` payloads. The predicates exercise
+  exact equality, ordering, field-derived addition, subtraction,
+  multiplication, division and negation. The reached product
+  `1.50 × 7.02` exceeds the coefficient domain and retains
+  `DecimalOutOfDomain`. A reached `InexactDecimal` is a semantic refusal.
+
+Titan run 4986 passed the complete registered corpus at Codegen
+`66ec8ace799a17a6c9a36ce4cc9354b9ff104987`, with temporary FSL
+`9886c9e229e19923b302aa00b471ccaa3e2b4b3d` and Contract IR `94719a79`.
+It authenticated eight ordered same-input members through the existing
+linked SMT registration under test authority and the independent native
+route. Both families' holds settled `Uncertified`, the original
+refutations reproduced through FR-128, and the reached
+`DecimalOutOfDomain` and `InexactDecimal` refusals retained their causes.
+The require-certified and script-byte cap controls passed, as did both
+typed helper operation refusals and the generic and ordinary
+pre-activation controls.
+
+The registered corpus mismatch control preserves both outcomes when a
+native observation is changed for the test. The separate FSL live SMT
+mutant constrains the original Decimal query to exclude the `1.50` row.
+It yields solver UNSAT against the unchanged native refutation.
+
+FSL run 4989 (Titan `r45863`) at `6190771042` passed the typed Decimal
+admission boundary. The original required immutable field admits. A present
+optional field is refused with a named `FieldSort`, and a writable field
+is refused with a named `FieldDomain`.
+
+This bounded no-call Rational and Decimal fragment is qualified for the
+existing explicit host grant. The candidate activation is FSL `b342400d`
+and Codegen `6184e83d`. Live ordinary-route activation checks remain
+pending. This disposition preserves the caller's limits and typed refusals
+for helpers and other unsupported shapes. A model-only proof may settle
+`Uncertified` where policy permits; require-certified withholds it.
+Certified exact model proofs require independently checked FR-314 evidence.
+The separate authored induction proof remains unchecked at its recorded
+`and_simplify` command. Authored proof evidence and external or persisted
+sidecar transport remain outside this bounded model disposition.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -1556,6 +1669,8 @@ existing type-family admission.
 | FR-315-AC-64 | The exact tuple parity entry encodes the original checked relation with its admitted concrete arguments even when the model has an unread exact numeric field. The ordinary model encoder still gives `field-sort` for that field. A foreign checked relation, a state read or an unsupported operation returns neither parity query. | Test |
 | FR-315-AC-65 | Both probes execute over the same supplied tuple as native evaluation and distinguish true, false and reached semantic stops. The vectors cover every admitted exact numeric operation, canonical Rational membership, authored Decimal scales, Decimal representability, normalized coefficient bounds and guarded zero. Each no-value vector asserts its precise native cause independently. A wrong SMT encoding is detected. | Test |
 | FR-315-AC-66 | The exact request-wide candidate cap admits both probes, one fewer candidate refuses the pair, and higher successful limits produce byte-equal scripts. Canonical candidate ordering and equal Decimal value deduplication hold in the emitted predicates. | Test |
+| FR-315-AC-67 | A source-checked bounded exact model query emits mixed Int and Real terms, complete original initial rows and exact immutable frames. Two Decimal snapshots with equal magnitudes and different authored scales remain distinct. A later selector mutation to the other scale after a native transition is rejected. Exact-fit and one-short caps and legacy QF_LIA byte controls exercise the original caller limits. | Test |
+| FR-315-AC-68 | For the initial no-call fragment, native FR-126 independently covers bounded holds and refutation over the original admitted inputs, and a later-step solver counterexample reproduces through FR-128. S3 rejects a direct Rational divisor without a nonzero proof. The exact encoder refuses a checked partial helper call and nonlinear Int multiplication. Short nonterminal traces, semantic exact refusals and resource stops supply no undefined candidate. A supplied or rejected proof retains existing settlement policy, and absent qualification leaves production fenced. | Test |
 
 ## Dependencies
 

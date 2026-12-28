@@ -33,6 +33,79 @@ fn kernel_checked_scalar_narrowings_keep_the_interpreter_refusal() {
     }
 }
 
+#[trace("FR-563-AC-23")]
+#[test]
+fn only_completed_evaluations_keep_losses() {
+    use crate::common::{bounds, interpreted_over, jitted_over, same_value};
+    use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits};
+    use filament_exact::{Outcome, Value};
+    use fsl_eval::execution::PreparedEntries;
+
+    let package = package_with_mode(
+        "function third using v(): Decimal[-1000, 1000; 0, 2; nearest-even] pure {\
+             decimal(1, 0) / decimal(3, 0)\
+         }\n\
+         function rounded_then_narrowed using v(x: Rational[0, 20; 1, 10]): Integer pure {\
+             let rounded = third() in if rounded > decimal(0, 0) then convert<Integer>(x) else 0\
+         }",
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let function = "rounded_then_narrowed";
+    let prepared = prepare(&package, &[function]);
+    assert!(prepared.unsupported().is_empty());
+    for (denominator, completes) in [(1, true), (2, false)] {
+        let arguments = [Value::Rational(rational(1, denominator))];
+        let bounds = bounds(ROOMY);
+        let expected = interpreted_over(&package, function, &arguments, &bounds, None).unwrap();
+        let actual = jitted_over(
+            &prepared,
+            function,
+            &arguments,
+            &bounds,
+            SessionLimits::default(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(actual.location, expected.location);
+        assert_eq!(actual.peak_live_occurrences, expected.peak_live_occurrences);
+        assert_eq!(actual.losses, expected.losses);
+        if completes {
+            assert!(!actual.losses.is_empty());
+            for evaluation in [actual, expected] {
+                assert!(evaluation.stop.is_none());
+                assert!(matches!(evaluation.outcome,
+                    FamilyOutcome::Evaluated(Outcome::Completed(value)) if same_value(&value, &int(1))
+                ));
+            }
+        } else {
+            let expected_stop = expected
+                .stop
+                .expect("the interpreter records the stopped dispatch");
+            let actual_stop = actual.stop.expect("the JIT records the stopped dispatch");
+            assert_eq!(actual_stop.location, expected_stop.location);
+            assert_eq!(actual_stop.frames, expected_stop.frames);
+            assert_eq!(actual_stop.depth, expected_stop.depth);
+            assert!(actual_stop.steps > 0 && expected_stop.steps > 0);
+            let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(actual_cause)) =
+                actual.outcome
+            else {
+                panic!("the JIT must preserve the typed narrowing refusal");
+            };
+            let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(expected_cause)) =
+                expected.outcome
+            else {
+                panic!("the interpreter must produce a typed narrowing refusal");
+            };
+            assert_eq!(actual_cause.catalog_code(), expected_cause.catalog_code());
+            assert_eq!(
+                actual_cause.catalog_fields(),
+                expected_cause.catalog_fields()
+            );
+            assert!(actual.losses.is_empty());
+        }
+    }
+}
+
 #[trace("FR-563-AC-23", "FR-109-AC-14")]
 #[test]
 fn kernel_checked_sum_seed_refusal_points_to_the_summand() {

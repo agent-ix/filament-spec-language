@@ -9753,11 +9753,16 @@ fn timed_body_operands(
 }
 
 /// Ordered endpoint text is retained even when both bounds are equal.
+#[implements("FSpec-FR-322-AC-385")]
 #[ix_trace_rs::string_edge]
 fn retains_bound_text(content: &NodeContent) -> bool {
-    const RANGE_FORMS: [&str; 3] = ["integer_range", "decimal_range", "collection_bounds"];
-    content.node_tag == NodeTag::BoundedDomain
-        && RANGE_FORMS.contains(&content.semantic_form)
+    const RANGE_FORMS: [&str; 4] = [
+        "integer_range",
+        "rational_range",
+        "decimal_range",
+        "collection_bounds",
+    ];
+    content.node_tag == NodeTag::BoundedDomain && RANGE_FORMS.contains(&content.semantic_form)
 }
 
 /// Whether `content` is a `carried_quantity` scalar type (the FR-322 wire
@@ -9947,9 +9952,9 @@ fn walked_operands(
         seen_text: HashSet<String>,
         seen_nodes: HashSet<NodeKey>,
         operands: Vec<PathSegment>,
-        /// Whether a repeated text operand is kept: integer and decimal ranges
-        /// retain each named bound even when its text equals another bound's,
-        /// so only a repeated node is dropped.
+        /// Whether a repeated text operand is kept: range forms retain each
+        /// named bound even when its text equals another bound's, so only a
+        /// repeated node is dropped.
         keep_text_repeats: bool,
         /// Whether every operand position is kept (a computation node).
         keep_repeats: bool,

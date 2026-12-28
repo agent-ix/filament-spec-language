@@ -5,8 +5,6 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use filament_checked::node::NodeKind;
-use filament_checked::CheckedNode;
 use filament_eval::{
     CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
     FamilyResult, FrameRecord, StopRecord, UnsupportedCause, UnsupportedEntry,
@@ -25,7 +23,7 @@ use fsl_eval::execution::{
     CallLimits, EntryKind, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits,
     PrepareSteps, PreparedCall, PreparedEntries,
 };
-use fsl_eval::value::admit_arguments;
+use fsl_eval::value::{admit_arguments, ClauseEvaluation};
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -260,18 +258,11 @@ impl Jit {
                 let Some(clause) = graph.checked().state_clause(&name_string) else {
                     continue;
                 };
-                let carries_reaches_self = contains_reaches(clause.body().root());
                 let params = clause
                     .parameters()
                     .iter()
                     .enumerate()
-                    .map(|(position, (_, ty))| {
-                        if position == 0 && !carries_reaches_self {
-                            None
-                        } else {
-                            fsl_plan::Rep::for_type(ty)
-                        }
-                    })
+                    .map(|(_, (_, ty))| fsl_plan::Rep::for_type(ty))
                     .collect();
                 roots.push(fsl_plan::Root::Body {
                     params,
@@ -298,10 +289,9 @@ impl Jit {
                     functions.push(id);
                     requested.push((name, index));
                 }
-                Err(outside) => unsupported.push((
-                    selection.clone(),
-                    untranslatable(outside, graph.checked())?,
-                )),
+                Err(outside) => {
+                    unsupported.push((selection.clone(), untranslatable(outside, graph.checked())?))
+                }
             }
         }
         let emitted = crate::emit_plan::emit(
@@ -364,7 +354,6 @@ impl Jit {
             let Some(clause) = graph.checked().state_clause(&name.render_double_colon()) else {
                 return Err(fault("jit-clause-vanished"));
             };
-            let carries_reaches_self = contains_reaches(clause.body().root());
             compiled_clauses.insert(
                 name,
                 Compiled {
@@ -373,13 +362,7 @@ impl Jit {
                         .parameters()
                         .iter()
                         .enumerate()
-                        .map(|(position, (_, value_type))| {
-                            if position == 0 && !carries_reaches_self {
-                                None
-                            } else {
-                                register_kind(value_type)
-                            }
-                        })
+                        .map(|(_, (_, value_type))| register_kind(value_type))
                         .collect(),
                     result_is_boolean: entry.result_is_boolean,
                     result_is_integer: entry.result_is_integer,
@@ -417,18 +400,6 @@ impl Jit {
     ) -> Result<PreparedJit<'p>, PrepareFailure> {
         self.prepare_using(package, entries, limits, cancel, provider)
     }
-}
-
-/// Whether a checked clause body needs its implicit self reference as a value.
-fn contains_reaches(root: CheckedNode<'_>) -> bool {
-    let mut pending = vec![root];
-    while let Some(node) = pending.pop() {
-        if matches!(node.kind(), NodeKind::Reaches { .. }) {
-            return true;
-        }
-        pending.extend(node.children_iter());
-    }
-    false
 }
 
 impl ExecutionBackend for Jit {
@@ -623,6 +594,67 @@ impl PreparedEntries for PreparedJit<'_> {
             true,
             exec,
         )
+    }
+
+    fn evaluate_clause(
+        &self,
+        clause: &QualifiedName,
+        input: &AdmittedObservations,
+        _limits: &CallLimits,
+        exec: &mut EvalContext<'_>,
+        cancel: &Cancel,
+    ) -> Result<ClauseEvaluation, CallFailure> {
+        if let Some(cause) = cancel.cause() {
+            return Err(CallFailure::Cancelled(cause));
+        }
+        if let Some((_, reason)) = self.unsupported.iter().find(|(selection, _)| {
+            selection.kind() == EntryKind::Clause && selection.name() == Some(clause)
+        }) {
+            return Err(match reason.checked_copy(exec.bounds(), exec.builder()) {
+                Ok(reason) => CallFailure::Unsupported(reason),
+                Err(Stop::Cancelled { cause }) => CallFailure::Cancelled(cause),
+                Err(stop) => CallFailure::Storage { parameter: 0, stop },
+            });
+        }
+        if !self.compiled_clauses.contains_key(clause) {
+            return Err(InputRefusal::UnknownClause(clause.render_double_colon()).into());
+        }
+        let graph = self.package.checker_record().checked();
+        let checked_clause = graph
+            .state_clause(&clause.render_double_colon())
+            .ok_or_else(|| InputRefusal::UnknownClause(clause.render_double_colon()))?;
+        if input.clause != *checked_clause.identity() {
+            return Err(InputRefusal::ObservationsMismatch.into());
+        }
+        let root = checked_clause.body().root();
+        let key = graph.node_key(root).ok_or_else(|| {
+            CallFailure::Fault(InternalFault::new(
+                "FR-560",
+                "jit-clause-report-root-has-key",
+            ))
+        })?;
+        let ExpressionOwner::StateClause { clause: owner, .. } = &root.location().origin else {
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-560",
+                "jit-clause-report-root-has-clause-owner",
+            )));
+        };
+        let _location_storage = exec
+            .bounds()
+            .poll()
+            .and_then(|()| exec.builder().reserve(filament_exact::length_amount(owner.len())))
+            .map_err(|stop| match stop {
+                Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
+                stop => CallFailure::Storage { parameter: 0, stop },
+            })?;
+        // The generated body produces the scalar outcome without the native clause trail.
+        Err(CallFailure::Unsupported(UnsupportedEntry {
+            backend: ExecutionBackendChoice::Jit,
+            cause: UnsupportedCause::Untranslatable {
+                construct: UntranslatableConstruct::Operation(key.clone()),
+                location: filament_eval::UntranslatableLocation::Expression(root.location().clone()),
+            },
+        }))
     }
 
     #[implements("FR-279-AC-6", "FR-294-AC-3")]
@@ -954,6 +986,13 @@ pub(super) fn finish_evaluation(
         (Status::Stopped, Some(Halt::FamilyRefused(cause, location, record))) => Ok(Evaluation {
             outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)),
             location: Some(location),
+            losses: Vec::new(),
+            stop: Some(record),
+            peak_live_occurrences,
+        }),
+        (Status::Stopped, Some(Halt::FamilyUndefined(cause, location, record))) => Ok(Evaluation {
+            outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)),
+            location: Some(location),
             losses,
             stop: Some(record),
             peak_live_occurrences,
@@ -962,7 +1001,7 @@ pub(super) fn finish_evaluation(
             Ok(Evaluation {
                 outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)),
                 location: Some(location),
-                losses,
+                losses: Vec::new(),
                 stop: Some(record),
                 peak_live_occurrences,
             })
@@ -1051,7 +1090,11 @@ fn result_value(compiled: &Compiled, frame: &EntryFrame<'_, '_>) -> Result<Optio
 }
 
 fn copy_result<T>(cancel: &Cancel, copy: impl FnOnce() -> Result<T, Stop>) -> Result<T, Stop> {
-    let poll = || cancel.cause().map_or(Ok(()), |cause| Err(Stop::Cancelled { cause }));
+    let poll = || {
+        cancel
+            .cause()
+            .map_or(Ok(()), |cause| Err(Stop::Cancelled { cause }))
+    };
     poll()?;
     let value = copy()?;
     poll()?;

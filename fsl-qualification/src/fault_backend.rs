@@ -56,14 +56,14 @@ impl PreparedEntries for FaultInjectingPrepared {
         Err(fault())
     }
 
-    fn evaluate(
+    fn evaluate_clause(
         &self,
         _clause: &QualifiedName,
         _input: &AdmittedObservations,
         _limits: &CallLimits,
         _ctx: &mut EvalContext<'_>,
         _cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
+    ) -> Result<fsl_eval::value::ClauseEvaluation, CallFailure> {
         Err(fault())
     }
 

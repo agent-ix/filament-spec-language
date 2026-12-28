@@ -3,7 +3,7 @@
 
 use ix_trace_rs::trace;
 
-use super::{ProofOutcome, Query, Reading};
+use super::{Check, ProofOutcome, Query, Reading};
 
 fn context() -> crate::exec_fixture::Root {
     crate::exec_fixture::Root::new()
@@ -902,4 +902,374 @@ fn cong_reorders_only_the_arguments_of_an_equality() {
     // An `=` of three operands is not reordered.
     assert!(accepted("(= y x 1) (= (+ y 1) (+ x 1) 1)", "t0 t1"));
     assert!(!accepted("(= y x 1) (= (+ y 1) (+ x 1) 1)", "t1 t0"));
+}
+
+fn boolean_rule_query() -> Query {
+    read_query(
+        b"(declare-const p Bool) (declare-const q Bool) (declare-const r Bool)
+          (declare-const x Int) (declare-const y Int)
+          (assert p) (assert (= p q)) (assert (not (= p q))) (assert (and p q))
+          (assert (= x y)) (assert (= (= (= x y) true) (= x y)))",
+    )
+    .expect("the Boolean rule query reads")
+}
+
+fn read_rule_proof(text: &str, query: &Query) -> super::Proof {
+    let Reading::Read(proof) = read_proof(text.as_bytes(), query) else {
+        panic!("proof commands must parse: {text}");
+    };
+    proof
+}
+
+#[trace("TC-893", "FR-314-AC-26")]
+#[test]
+fn equivalence_elimination_checks_both_operand_orientations() {
+    let root = context();
+    let ctx = root.ctx();
+    let query = boolean_rule_query();
+    for (rule, premise, pairs) in [
+        ("equiv1", "(= p q)", ["(not p) q", "(not q) p"]),
+        ("equiv2", "(= p q)", ["p (not q)", "q (not p)"]),
+        ("not_equiv1", "(not (= p q))", ["p q", "q p"]),
+        (
+            "not_equiv2",
+            "(not (= p q))",
+            ["(not p) (not q)", "(not q) (not p)"],
+        ),
+    ] {
+        for pair in pairs {
+            let text =
+                format!("(assume a0 {premise})(step t0 (cl {pair}) :rule {rule} :premises (a0))");
+            let proof = read_rule_proof(&text, &query);
+            assert_eq!(proof.invalid_step(&query, &ctx).unwrap(), None, "{text}");
+            assert_eq!(proof.commands[1].judge(&query, &ctx).unwrap(), Check::Holds);
+        }
+    }
+
+    // The Step proof's nested A = B premise, isolated as a query assumption.
+    let text = "(assume a0 (= (! (= (! (= x y) :named b) true) :named a) b))
+                (step t0 (cl a (not b)) :rule equiv2 :premises (a0))";
+    let proof = read_rule_proof(text, &query);
+    assert_eq!(proof.invalid_step(&query, &ctx).unwrap(), None);
+    assert_eq!(proof.commands[1].judge(&query, &ctx).unwrap(), Check::Holds);
+}
+
+#[trace("TC-893", "FR-314-AC-26")]
+#[test]
+fn equivalence_elimination_requires_the_exact_premise_and_pair() {
+    let root = context();
+    let ctx = root.ctx();
+    let query = boolean_rule_query();
+    let assert_invalid = |text: &str, index| {
+        let proof = read_rule_proof(text, &query);
+        assert_eq!(
+            proof.invalid_step(&query, &ctx).unwrap(),
+            Some(index),
+            "{text}"
+        );
+    };
+    let premise = "(assume a0 (= p q))";
+    for pair in ["p (not r)", "(not q) p", "p", "p p", "p (not q) p"] {
+        assert_invalid(
+            &format!("{premise}(step t0 (cl {pair}) :rule equiv2 :premises (a0))"),
+            1,
+        );
+    }
+    for wrong_premise in [
+        "(assume a0 (not (= p q)))",
+        "(assume a0 (and p q))",
+        "(step a0 (cl (= p q) r) :rule hole)",
+    ] {
+        assert_invalid(
+            &format!("{wrong_premise}(step t0 (cl p (not q)) :rule equiv2 :premises (a0))"),
+            1,
+        );
+    }
+    for (preamble, clause_and_rule, extra, index) in [
+        (premise, "(cl p q) :rule not_equiv1", ":premises (a0)", 1),
+        (premise, "(cl p (not q)) :rule equiv2", "", 1),
+        (
+            "(assume a0 (= p q))(assume a1 (and p q))",
+            "(cl p (not q)) :rule equiv2",
+            ":premises (a0 a1)",
+            2,
+        ),
+        (
+            premise,
+            "(cl p (not q)) :rule equiv2",
+            ":premises (a0) :args (true)",
+            1,
+        ),
+        (
+            "(assume a0 (= x y))",
+            "(cl x (not y)) :rule equiv2",
+            ":premises (a0)",
+            1,
+        ),
+    ] {
+        assert_invalid(
+            &format!("{preamble}(step t0 {clause_and_rule} {extra})"),
+            index,
+        );
+    }
+}
+
+#[trace("TC-893", "FR-314-AC-26")]
+#[test]
+fn equivalence_elimination_observes_visibility_and_anchor_context() {
+    let root = context();
+    let ctx = root.ctx();
+    let query = boolean_rule_query();
+    let forward = "(step t0 (cl p (not q)) :rule equiv2 :premises (a0))
+                   (assume a0 (= p q))";
+    assert_eq!(
+        read_rule_proof(forward, &query)
+            .invalid_step(&query, &ctx)
+            .unwrap(),
+        Some(0)
+    );
+
+    let anchor = "(assume a0 (= p q))
+                  (anchor :step close :args ((local Bool)))
+                  (step close.t0 (cl p (not q)) :rule equiv2 :premises (a0))
+                  (step close (cl (= local local)) :rule refl)";
+    let proof = read_rule_proof(anchor, &query);
+    assert_eq!(proof.invalid_step(&query, &ctx).unwrap(), None);
+    assert_eq!(
+        proof.commands[2].judge(&query, &ctx).unwrap(),
+        Check::Undecided
+    );
+}
+
+#[trace("TC-893", "FR-314-AC-27")]
+#[test]
+fn captured_boolean_simplifications_check_and_charge_expanded_terms() {
+    let root = context();
+    let ctx = root.ctx();
+    let query = boolean_rule_query();
+    let text = "(step t45 (cl (= (or (! (= x y) :named c) true) true)) :rule or_simplify)
+                (step t46 (cl (= true (or true c))) :rule or_simplify)
+                (step ite (cl (= (or c q) (ite c true q)))
+                          :rule rare_rewrite :args (\"ite-then-true\" c q))
+                (anchor :step close)
+                (step close.t0 (cl (= (= c false) (not c))) :rule equiv_simplify)
+                (step close.t1 (cl (= c (= true c))) :rule equiv_simplify)
+                (step close (cl (= c c)) :rule refl)";
+    let checked = read_rule_proof(text, &query);
+    for index in [0, 1, 2, 4, 5] {
+        assert_eq!(
+            checked.commands[index].judge(&query, &ctx).unwrap(),
+            Check::Holds
+        );
+    }
+    let unchecked = text
+        .replace(":rule or_simplify", ":rule unsupported")
+        .replace(":rule equiv_simplify", ":rule unsupported")
+        .replace("ite-then-true", "unsupported");
+    let unchecked = read_rule_proof(&unchecked, &query);
+    assert!(checked.edges() > unchecked.edges());
+    for index in [0, 1, 2, 4, 5] {
+        assert_eq!(
+            unchecked.commands[index].judge(&query, &ctx).unwrap(),
+            Check::Undecided
+        );
+    }
+}
+
+#[trace("TC-893", "FR-314-AC-27")]
+#[test]
+fn captured_boolean_simplifications_reject_supported_mutations() {
+    let root = context();
+    let ctx = root.ctx();
+    let query = boolean_rule_query();
+    for (conclusion_and_rule, extra) in [
+        ("(= (or p true) false) :rule or_simplify", ""),
+        ("(= (or p true) true) :rule or_simplify", ":args (p)"),
+        ("(= (or p true) true) :rule or_simplify", ":premises (a0)"),
+        ("(= (or p true) true) :rule or_simplify", ":discharge (a0)"),
+        ("(= (or x true) true) :rule or_simplify", ""),
+        ("(= (= p true) q) :rule equiv_simplify", ""),
+        ("(= (= p false) p) :rule equiv_simplify", ""),
+        ("(= (= p false) (not q)) :rule equiv_simplify", ""),
+        ("(= (= p false) (not p)) :rule equiv_simplify", ":args (p)"),
+        ("(= (= x true) p) :rule equiv_simplify", ""),
+        (
+            "(= (ite p true q) (or p r)) :rule rare_rewrite",
+            ":args (\"ite-then-true\" p q)",
+        ),
+        (
+            "(= (ite p true q) (or p q)) :rule rare_rewrite",
+            ":args (\"ite-then-true\" r q)",
+        ),
+        (
+            "(= (ite p true q) (or p q)) :rule rare_rewrite",
+            ":args (\"ite-then-true\" p)",
+        ),
+        (
+            "(= (ite p true q) (or p q)) :rule rare_rewrite",
+            ":args (\"ite-then-true\" p q r)",
+        ),
+        (
+            "(= (ite x true q) (or x q)) :rule rare_rewrite",
+            ":args (\"ite-then-true\" x q)",
+        ),
+    ] {
+        let (clause, rule) = conclusion_and_rule.split_once(" :rule ").unwrap();
+        let text = format!("(assume a0 p)(step t0 (cl {clause}) :rule {rule} {extra})");
+        let proof = read_rule_proof(&text, &query);
+        assert_eq!(proof.invalid_step(&query, &ctx).unwrap(), Some(1), "{text}");
+    }
+    let multi = "(step t0 (cl (= (or p true) true) q) :rule or_simplify)";
+    assert_eq!(
+        read_rule_proof(multi, &query)
+            .invalid_step(&query, &ctx)
+            .unwrap(),
+        Some(0)
+    );
+    let malformed = b"(step t0 (cl (= (or p true) true)) :rule or_simplify :args true)";
+    assert!(matches!(read_proof(malformed, &query), Reading::Malformed));
+}
+
+#[trace("TC-893", "FR-314-AC-27")]
+#[test]
+fn captured_boolean_simplifications_require_list_attributes_when_present() {
+    let root = context();
+    let ctx = root.ctx();
+    let query = boolean_rule_query();
+    for body in [
+        "(cl (= (or p true) true)) :rule or_simplify",
+        "(cl (= (= p false) (not p))) :rule equiv_simplify",
+    ] {
+        let absent = read_rule_proof(&format!("(step t0 {body})"), &query);
+        let empty = read_rule_proof(
+            &format!("(step t0 {body} :args () :premises () :discharge ())"),
+            &query,
+        );
+        for proof in [&absent, &empty] {
+            assert_eq!(proof.commands[0].judge(&query, &ctx).unwrap(), Check::Holds);
+        }
+        assert_eq!(absent.edges(), empty.edges());
+        for attribute in [":args", ":premises", ":discharge"] {
+            let bare = format!("(step t0 {body} {attribute})");
+            let (clause, rule) = body.split_once(" :rule ").unwrap();
+            let before_rule = format!("(step t0 {clause} {attribute} :rule {rule})");
+            for text in [bare, before_rule] {
+                assert!(
+                    matches!(read_proof(text.as_bytes(), &query), Reading::Malformed),
+                    "{text}"
+                );
+            }
+        }
+    }
+    let clause = "(cl (= (ite p true q) (or p q)))";
+    let rule = ":rule rare_rewrite";
+    let args = r#":args ("ite-then-true" p q)"#;
+    let named = read_rule_proof(&format!("(step t0 {clause} {rule} {args})"), &query);
+    let empty = read_rule_proof(
+        &format!("(step t0 {clause} {rule} {args} :premises () :discharge ())"),
+        &query,
+    );
+    assert_eq!(empty.commands[0].judge(&query, &ctx).unwrap(), Check::Holds);
+    assert_eq!(named.edges(), empty.edges());
+    let define_alias =
+        format!(r#"(step t0 {clause} {rule} :args ((! "ite-then-true" :named tag) p q))"#);
+    let expanded = read_rule_proof(
+        &format!("{define_alias}(step t1 {clause} {rule} :args (tag p q))"),
+        &query,
+    );
+    assert_eq!(
+        expanded.commands[1].judge(&query, &ctx).unwrap(),
+        Check::Holds
+    );
+    assert_eq!(expanded.edges(), 2 * named.edges());
+    for text in [
+        format!("(step t0 {clause} {rule} :args)"),
+        format!("(step t0 {clause} :args {rule})"),
+    ] {
+        let unnamed = read_rule_proof(&text, &query);
+        assert_eq!(
+            unnamed.commands[0].judge(&query, &ctx).unwrap(),
+            Check::Undecided
+        );
+    }
+    for text in [
+        format!("(step t0 {clause} {rule} {args} :premises)"),
+        format!("(step t0 {clause} {rule} :premises {args})"),
+        format!("(step t0 {clause} {rule} {args} :discharge)"),
+        format!("(step t0 {clause} {rule} :discharge {args})"),
+        format!("{define_alias}(step t1 {clause} {rule} :args (tag p q) :premises)"),
+        format!("{define_alias}(step t1 {clause} {rule} :discharge :args (tag p q))"),
+    ] {
+        assert!(
+            matches!(read_proof(text.as_bytes(), &query), Reading::Malformed),
+            "{text}"
+        );
+    }
+}
+
+#[trace("TC-893", "FR-314-AC-27")]
+#[test]
+fn captured_boolean_simplifications_distinguish_the_overlapping_ite_rules() {
+    let root = context();
+    let ctx = root.ctx();
+    let query = boolean_rule_query();
+    for (result, expected) in [
+        ("(or true q)", Check::Holds),
+        ("true", Check::Undecided),
+        ("false", Check::Fails),
+        ("(or true r)", Check::Fails),
+    ] {
+        let text = format!(
+            r#"(step t0 (cl (= (ite true true q) {result}))
+                        :rule rare_rewrite :args ("ite-then-true" true q))"#
+        );
+        let proof = read_rule_proof(&text, &query);
+        assert_eq!(
+            proof.commands[0].judge(&query, &ctx).unwrap(),
+            expected,
+            "{text}"
+        );
+    }
+}
+
+#[trace("TC-893", "FR-314-AC-27")]
+#[test]
+fn other_simplifications_and_substitution_contexts_stay_unchecked() {
+    let root = context();
+    let ctx = root.ctx();
+    let query = boolean_rule_query();
+    for step in [
+        "(cl (= (ite true p q) p)) :rule rare_rewrite :args (\"ite-then-true\" p q)",
+        "(cl (= (ite p false q) (and (not p) q))) :rule rare_rewrite :args (\"ite-then-true\" p q)",
+        "(cl (= (ite p true q) (or p q))) :rule rare_rewrite :args (\"ite-then-true\" x q)",
+        "(cl (= (or p false) p)) :rule or_simplify",
+        "(cl (= (or p q true) true)) :rule or_simplify",
+        "(cl (= (= p q) (= q p))) :rule equiv_simplify",
+        "(cl (= (= true false) false)) :rule equiv_simplify",
+        "(cl (= (>= x y) (>= (- x y) 0))) :rule rare_rewrite :args (\"arith-geq-norm1-int\" x y)",
+    ] {
+        let text = format!("(step t0 {step})");
+        let proof = read_rule_proof(&text, &query);
+        assert_eq!(
+            proof.commands[0].judge(&query, &ctx).unwrap(),
+            Check::Undecided,
+            "{text}"
+        );
+    }
+    for step in [
+        "(cl (= (ite p true q) (or p q))) :rule rare_rewrite :args (\"ite-then-true\" p q)",
+        "(cl (= (or p true) true)) :rule or_simplify",
+        "(cl (= (= p false) (not p))) :rule equiv_simplify",
+    ] {
+        let text = format!(
+            "(anchor :step close :args ((p Bool)))
+             (step close.t0 {step})(step close (cl (= p p)) :rule refl)"
+        );
+        let proof = read_rule_proof(&text, &query);
+        assert_eq!(
+            proof.commands[1].judge(&query, &ctx).unwrap(),
+            Check::Undecided,
+            "{text}"
+        );
+    }
 }

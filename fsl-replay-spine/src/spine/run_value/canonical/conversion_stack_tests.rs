@@ -5,6 +5,35 @@ use super::*;
 use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget, StorageClass};
 use ix_trace_rs::trace;
 
+#[test]
+#[trace("FR-1059-AC-4")]
+fn native_result_uses_the_checked_canonical_value_reader() {
+    use fsl_replay_base::reference_budget::ReferenceResources;
+    use fsl_replay_base::reference_codec::with_admitted_json_member;
+
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    let types = TypeEnvironment::default();
+    let forms = Forms::new(&types, &[], &exec);
+    let resources = ReferenceResources::new(exec.bounds(), exec.storage().budget());
+    let read = |bytes: &[u8]| {
+        let document = filament_canonical::read(bytes, bytes.len() as u64).unwrap();
+        with_admitted_json_member(document.root(), resources, |member| {
+            forms.read_canonical(member, &ValueType::Boolean)
+        })
+        .unwrap()
+    };
+    assert!(matches!(
+        read(br#"{"type":"boolean","value":true}"#),
+        Ok(Value::Boolean(true))
+    ));
+    assert!(matches!(read(b"true"), Err(ReadStop::Defect(_))));
+    assert!(matches!(
+        read(br#"{"type":"integer","value":"1"}"#),
+        Err(ReadStop::Defect(_))
+    ));
+}
+
 fn kind_error(
     forms: &Forms<'_>,
     form: &Json,

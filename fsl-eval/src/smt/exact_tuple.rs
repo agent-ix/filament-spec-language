@@ -2,19 +2,16 @@
 //! FR-315 concrete exact-numeric relation queries for FSpec FR-837 parity.
 
 use filament_checked::model::hyper::CheckedModelRelation;
-use filament_exact::{
-    evaluate_integer_arithmetic, Bounds, Decimal, DecimalType, Integer, IntegerArithmetic,
-    Rational, RationalDomain, Stop, StorageBudget, Value, ValueType,
-};
+use filament_exact::{Bounds, Decimal, Integer, Rational, Stop, StorageBudget, Value, ValueType};
 use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
+use crate::smt::exact_domain::{ExactDomain, ExactValue};
 use crate::smt::expression::{ExactKind, Reader, Sym};
 use crate::smt::query::{script_bytes, too_large};
 use crate::smt::script::{Script, Term};
 use crate::smt::{ExpressionLocus, Measure, Refusal, SmtEncodingLimits, SmtEncodingRefusal};
-use crate::value::stop::into_stop;
 
 /// The two exact queries for one concrete, source-checked tuple. Neither is
 /// a production proof query or a certificate input.
@@ -92,25 +89,18 @@ pub fn encode_exact_relation_tuple(
         if matches!(value_type, ValueType::Reference(_)) {
             slots.push(None);
         } else {
-            let sym = ExactTuple::value(value, bounds, storage)?
+            let sym = ExactBindings::tuple_value(value, bounds, storage)?
                 .ok_or_else(|| refused("argument sort outside the exact numeric tuple fragment"))?;
             slots.push(Some(sym));
         }
     }
-    let mut exact = ExactTuple {
-        script: Script::exact_tuple(limits.max_script_bytes, storage)?,
-        limits: *limits,
-        candidates: 0,
-    };
+    let mut exact = ExactBindings::new(
+        Script::exact_tuple(limits.max_script_bytes, storage)?,
+        *limits,
+    );
     let (predicate, defined) =
         Reader::exact_tuple(relation.name(), slots, &mut exact, (bounds, storage)).boolean(root)?;
     exact.finish(predicate, defined, bounds, storage)
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum ExactDomain<'a> {
-    Rational(&'a RationalDomain),
-    Decimal(&'a DecimalType),
 }
 
 impl ExactDomain<'_> {
@@ -122,14 +112,26 @@ impl ExactDomain<'_> {
     }
 }
 
-pub(super) struct ExactTuple {
+pub(super) struct ExactBindings {
     script: Script,
     limits: SmtEncodingLimits,
     candidates: u64,
 }
 
-impl ExactTuple {
-    pub(super) fn value(
+impl ExactBindings {
+    pub(super) const fn new(script: Script, limits: SmtEncodingLimits) -> Self {
+        Self {
+            script,
+            limits,
+            candidates: 0,
+        }
+    }
+
+    pub(super) fn into_script(self) -> Script {
+        self.script
+    }
+
+    pub(super) fn tuple_value(
         value: &Value,
         bounds: &Bounds,
         storage: &StorageBudget,
@@ -138,14 +140,26 @@ impl ExactTuple {
             Value::Boolean(value) => Sym::Bool(Term::literal(*value)),
             Value::Integer(value) => Sym::Int(Term::Real(value.checked_copy(bounds, storage)?)),
             Value::Enum(member) => Sym::Int(Term::Real(Integer::from(u64::from(member.rank())))),
-            Value::Rational(value) => {
-                Sym::Exact(ExactKind::Rational, rational_term(value, bounds, storage)?)
-            }
-            Value::Decimal(value) => {
-                Sym::Exact(ExactKind::Decimal, decimal_term(value, bounds, storage)?)
-            }
-            _ => return Ok(None),
+            _ => return Self::exact_value(value, bounds, storage),
         }))
+    }
+
+    pub(super) fn exact_value(
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Sym>, Stop> {
+        Ok(match value {
+            Value::Rational(value) => Some(Sym::Exact(
+                ExactKind::Rational,
+                rational_term(value, bounds, storage)?,
+            )),
+            Value::Decimal(value) => Some(Sym::Exact(
+                ExactKind::Decimal,
+                decimal_term(value, bounds, storage)?,
+            )),
+            _ => None,
+        })
     }
 
     pub(super) fn bind_result(
@@ -175,7 +189,7 @@ impl ExactTuple {
             return Err(self.script_refusal());
         }
 
-        let count = domain_count(domain, bounds, storage)?;
+        let count = domain.raw_candidate_count(bounds, storage)?;
         let limit = self.limits.max_candidates;
         let total = count.and_then(|count| self.candidates.checked_add(count));
         let Some(total) = total.filter(|total| *total <= limit) else {
@@ -191,7 +205,11 @@ impl ExactTuple {
         let mut first = None;
         let mut disjunction = false;
         if !self.script.exceeded() {
-            domain_members(domain, bounds, storage, |literal| {
+            domain.visit_exact(bounds, storage, |member| {
+                let literal = match member {
+                    ExactValue::Rational(value) => rational_term(&value, bounds, storage)?,
+                    ExactValue::Decimal(value) => decimal_term(&value, bounds, storage)?,
+                };
                 let equality = value().equal(literal);
                 if !disjunction {
                     let Some(previous) = first.take() else {
@@ -252,7 +270,11 @@ impl ExactTuple {
     }
 }
 
-fn rational_term(value: &Rational, bounds: &Bounds, storage: &StorageBudget) -> Result<Term, Stop> {
+pub(super) fn rational_term(
+    value: &Rational,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Term, Stop> {
     let numerator = Term::Real(value.numerator().checked_copy(bounds, storage)?);
     if value.denominator() == &Integer::one() {
         return Ok(numerator);
@@ -261,7 +283,11 @@ fn rational_term(value: &Rational, bounds: &Bounds, storage: &StorageBudget) -> 
     Ok(Term::Quotient(Box::new(numerator), Box::new(denominator)))
 }
 
-fn decimal_term(value: &Decimal, bounds: &Bounds, storage: &StorageBudget) -> Result<Term, Stop> {
+pub(super) fn decimal_term(
+    value: &Decimal,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Term, Stop> {
     rational_term(
         &value.normalized().to_rational(bounds, storage)?,
         bounds,
@@ -269,125 +295,10 @@ fn decimal_term(value: &Decimal, bounds: &Bounds, storage: &StorageBudget) -> Re
     )
 }
 
-fn domain_count(
-    domain: ExactDomain<'_>,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Option<u64>, Stop> {
-    let count = |lower, upper| {
-        integer(IntegerArithmetic::Subtract(upper, lower), bounds, storage)
-            .map(|difference| difference.to_u64().and_then(|width| width.checked_add(1)))
-    };
-    let (first, second) = match domain {
-        ExactDomain::Rational(domain) => (
-            count(domain.numerator().lower(), domain.numerator().upper())?,
-            count(domain.denominator().lower(), domain.denominator().upper())?,
-        ),
-        ExactDomain::Decimal(domain) => (
-            count(domain.lower(), domain.upper())?,
-            Some(u64::from(domain.max_scale() - domain.min_scale()) + 1),
-        ),
-    };
-    Ok(first
-        .zip(second)
-        .and_then(|(first, second)| first.checked_mul(second)))
-}
-
-fn domain_members(
-    domain: ExactDomain<'_>,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-    mut member: impl FnMut(Term) -> Result<bool, Stop>,
-) -> Result<bool, Stop> {
-    match domain {
-        ExactDomain::Rational(domain) => each_integer(
-            domain.numerator().lower(),
-            domain.numerator().upper(),
-            bounds,
-            storage,
-            |numerator| {
-                each_integer(
-                    domain.denominator().lower(),
-                    domain.denominator().upper(),
-                    bounds,
-                    storage,
-                    |denominator| {
-                        let rational =
-                            Rational::from_parts(numerator, denominator, bounds, storage)?;
-                        if rational.numerator() == numerator
-                            && rational.denominator() == denominator
-                        {
-                            return member(rational_term(&rational, bounds, storage)?);
-                        }
-                        Ok(true)
-                    },
-                )
-            },
-        ),
-        ExactDomain::Decimal(domain) => {
-            for scale in domain.min_scale()..=domain.max_scale() {
-                let complete = each_integer(
-                    domain.lower(),
-                    domain.upper(),
-                    bounds,
-                    storage,
-                    |coefficient| {
-                        let decimal = Decimal::from_coefficient(
-                            coefficient.checked_copy(bounds, storage)?,
-                            scale,
-                            bounds,
-                            storage,
-                        )?;
-                        if scale == decimal.normalized().scale().max(domain.min_scale()) {
-                            return member(decimal_term(&decimal, bounds, storage)?);
-                        }
-                        Ok(true)
-                    },
-                )?;
-                if !complete {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        }
-    }
-}
-
-fn each_integer(
-    lower: &Integer,
-    upper: &Integer,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-    mut visit: impl FnMut(&Integer) -> Result<bool, Stop>,
-) -> Result<bool, Stop> {
-    let mut value = lower.checked_copy(bounds, storage)?;
-    let one = Integer::one();
-    loop {
-        bounds.poll()?;
-        if !visit(&value)? {
-            return Ok(false);
-        }
-        if &value == upper {
-            return Ok(true);
-        }
-        value = integer(IntegerArithmetic::Add(&value, &one), bounds, storage)?;
-    }
-}
-
-fn integer(
-    operation: IntegerArithmetic<'_>,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Integer, Stop> {
-    into_stop(evaluate_integer_arithmetic(
-        operation, None, bounds, storage,
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{IntegerInterval, StorageClass};
+    use filament_exact::{IntegerInterval, RationalDomain, StorageClass};
     use ix_trace_rs::trace;
 
     #[trace("TC-900", "FR-315-AC-66")]
@@ -407,7 +318,7 @@ mod tests {
             max_candidates: 4098,
             ..SmtEncodingLimits::default()
         };
-        let mut exact = ExactTuple {
+        let mut exact = ExactBindings {
             script: Script::exact_tuple(limits.max_script_bytes, &storage)
                 .expect("room for header"),
             limits,

@@ -1165,7 +1165,8 @@ fn encoding_refusal(
         }
         SmtEncodingRefusal::Refused(SmtRefusal::HyperBody { .. })
         | SmtEncodingRefusal::Refused(SmtRefusal::FieldSort { .. })
-        | SmtEncodingRefusal::Refused(SmtRefusal::OutOfFragment { .. }) => {
+        | SmtEncodingRefusal::Refused(SmtRefusal::OutOfFragment { .. })
+        | SmtEncodingRefusal::Refused(SmtRefusal::ExactScalar { .. }) => {
             Ok(row_unsupported(UnavailabilityCause::UnsupportedSmtFragment))
         }
         SmtEncodingRefusal::Refused(SmtRefusal::QueryKind { kind, .. }) => {

@@ -57,6 +57,82 @@ impl Budget {
     }
 }
 
+#[trace("FR-1059-AC-4")]
+#[test]
+fn canonical_result_member_stays_funded_through_typed_admission() {
+    let frame = br#"{"outcome":{"type":"integer","value":"1"}}"#;
+    let document = filament_canonical::read(frame, frame.len() as u64).unwrap();
+    let outcome = document.root().get("outcome").unwrap();
+    let funded = Budget::new(1 << 20);
+    let decoded = super::with_admitted_json_member(outcome, funded.resources(), |node| {
+        assert!(funded.storage.live() > 0);
+        assert_eq!(node, &json!({"type": "integer", "value": "1"}));
+        node["value"].as_str().unwrap().parse::<i64>().unwrap()
+    })
+    .unwrap();
+    assert_eq!(decoded, 1);
+    assert_eq!(funded.storage.live(), 0);
+
+    let empty = Budget::new(0);
+    let refusal = super::with_admitted_json_member(outcome, empty.resources(), |_| {
+        panic!("an unfunded result never reaches typed admission")
+    });
+    assert!(refusal.is_err());
+    assert_eq!(empty.storage.live(), 0);
+}
+
+#[trace("FR-1059-AC-4")]
+#[test]
+fn native_leaf_spelling_stays_funded_for_its_original_reader() {
+    let text = r#"["filament.native-result-leaf/v1","stop",["cancelled","requested"]]"#;
+    let document = filament_canonical::read(text.as_bytes(), text.len() as u64).unwrap();
+    let funded = Budget::new(1 << 20);
+    let read = super::with_canonical_member_text(
+        document.root(),
+        text.len() as u64,
+        funded.resources(),
+        |observed| {
+            assert_eq!(observed, text);
+            assert!(funded.storage.live() >= text.len() as u64);
+            observed.len()
+        },
+    );
+    assert_eq!(read.unwrap(), text.len());
+    assert_eq!(funded.storage.live(), 0);
+    let denied: Result<(), ModelKeyError> = super::with_canonical_member_text(
+        document.root(),
+        text.len() as u64 - 1,
+        funded.resources(),
+        |_| panic!("an overlong leaf never reaches its reader"),
+    );
+    assert!(denied.is_err());
+    assert_eq!(funded.storage.live(), 0);
+}
+
+#[trace("FR-1059-AC-3")]
+#[test]
+fn owned_exact_leaf_emits_a_nested_value_instead_of_quoted_json() {
+    use filament_canonical::{Encode, Limits, Writer};
+
+    let text = r#"["filament.native-result-leaf/v1","stop",["cancelled","requested"]]"#;
+    let funded = Budget::new(1 << 20);
+    let value = filament_exact::JsonObject::from_json_text(text, &funded.bounds, &funded.storage)
+        .unwrap();
+    let original = funded.storage.live();
+    let mut bytes = Vec::new();
+    let mut writer = Writer::new(&mut bytes, Limits::new(1 << 10));
+    writer.begin_array().unwrap();
+    super::with_exact_leaf_member(&value, 1 << 10, funded.resources(), |node| {
+        assert!(funded.storage.live() > original);
+        node.encode_into(&mut writer).unwrap();
+    })
+    .unwrap();
+    assert_eq!(funded.storage.live(), original);
+    writer.end_array().unwrap();
+    writer.finish().unwrap();
+    assert_eq!(bytes, format!("[{text}]").into_bytes());
+}
+
 /// The least byte allowance under which `succeeds` holds, found by search.
 fn least_storage(succeeds: impl Fn(usize) -> bool) -> usize {
     let mut high = 1_usize;

@@ -74,6 +74,8 @@ fn negated_integer(value: &Integer, route: &dyn Route) -> Result<Integer, Stop> 
 }
 
 mod fold;
+#[cfg(feature = "test-support")]
+pub(super) mod qualification;
 mod term;
 mod walks;
 
@@ -761,6 +763,8 @@ enum Rule {
     Evaluate,
     AciSimp,
     AndSimplify,
+    OrSimplify,
+    EquivSimplify,
     ImpliesSimplify,
     CompSimplify,
     Bind,
@@ -831,6 +835,8 @@ const CHECKED: &[(&str, Rule)] = &[
     ("evaluate", Rule::Evaluate),
     ("aci_simp", Rule::AciSimp),
     ("and_simplify", Rule::AndSimplify),
+    ("or_simplify", Rule::OrSimplify),
+    ("equiv_simplify", Rule::EquivSimplify),
     ("implies_simplify", Rule::ImpliesSimplify),
     ("comp_simplify", Rule::CompSimplify),
 ];
@@ -1173,6 +1179,7 @@ fn read_commands_of(bytes: &[u8], names: &mut Names<'_>, ctx: &EvalContext<'_>) 
                 let Some(Sexpr::Atom(rule)) = attrs.get(":rule") else {
                     return Reading::Malformed;
                 };
+                let rule_kind = checked_rule(rule);
                 let Some(premise_ids) = id_list(attrs.get(":premises")) else {
                     return Reading::Malformed;
                 };
@@ -1193,7 +1200,21 @@ fn read_commands_of(bytes: &[u8], names: &mut Names<'_>, ctx: &EvalContext<'_>) 
                     }
                     Some(Sexpr::Atom(_)) => return Reading::Malformed,
                 };
-                if counts_expanded_edges(rule, &args) {
+                let requires_lists =
+                    matches!(rule_kind, Some(Rule::OrSimplify | Rule::EquivSimplify))
+                        || (rule_kind == Some(Rule::RareRewrite)
+                            && matches!(
+                                RareRewrite::from_arguments(&args),
+                                Some((RareRewrite::IteThenTrue, _))
+                            ));
+                if requires_lists
+                    && [":args", ":premises", ":discharge"]
+                        .into_iter()
+                        .any(|key| attrs.has_bare(key))
+                {
+                    return Reading::Malformed;
+                }
+                if counts_expanded_edges(rule_kind, &args) {
                     for term in literals.iter().chain(&args) {
                         match expanded_nodes.count(term) {
                             Ok(count) => edges = edges.saturating_add(count),
@@ -1331,6 +1352,11 @@ impl<'s> Attributes<'s> {
     /// The value of `key`, if it has one.
     fn get(&self, key: &str) -> Option<&'s Sexpr> {
         self.0.get(key).copied().flatten()
+    }
+
+    /// Whether the key occurs without a value.
+    fn has_bare(&self, key: &str) -> bool {
+        matches!(self.0.get(key), Some(None))
     }
 }
 
@@ -1652,6 +1678,7 @@ enum RareRewrite {
     BoolEqFalse,
     BoolEqTrue,
     BoolImplFalse,
+    IteThenTrue,
     EqSymm,
     ArithElimLt,
     ArithElimLeq,
@@ -1661,6 +1688,14 @@ enum RareRewrite {
 }
 
 impl RareRewrite {
+    fn from_arguments(args: &[Rc<Term>]) -> Option<(Self, &[Rc<Term>])> {
+        let (name, arguments) = args.split_first()?;
+        let Term::Symbol(name) = &**name else {
+            return None;
+        };
+        Some((Self::from_quoted(name)?, arguments))
+    }
+
     /// The rule a double-quoted rule name names, `None` for any other text.
     #[ix_trace_rs::string_edge]
     fn from_quoted(text: &str) -> Option<Self> {
@@ -1669,6 +1704,7 @@ impl RareRewrite {
             "bool-eq-false" => Some(Self::BoolEqFalse),
             "bool-eq-true" => Some(Self::BoolEqTrue),
             "bool-impl-false1" => Some(Self::BoolImplFalse),
+            "ite-then-true" => Some(Self::IteThenTrue),
             "eq-symm" => Some(Self::EqSymm),
             "arith-elim-lt" => Some(Self::ArithElimLt),
             "arith-elim-leq" => Some(Self::ArithElimLeq),
@@ -1680,16 +1716,15 @@ impl RareRewrite {
     }
 }
 
-fn counts_expanded_edges(rule: &str, args: &[Rc<Term>]) -> bool {
-    match checked_rule(rule) {
-        Some(Rule::RareRewrite) => matches!(
-            args.first().map(Rc::as_ref),
-            Some(Term::Symbol(name)) if RareRewrite::from_quoted(name).is_some()
-        ),
+fn counts_expanded_edges(rule: Option<Rule>, args: &[Rc<Term>]) -> bool {
+    match rule {
+        Some(Rule::RareRewrite) => RareRewrite::from_arguments(args).is_some(),
         Some(
             Rule::Evaluate
             | Rule::AciSimp
             | Rule::AndSimplify
+            | Rule::OrSimplify
+            | Rule::EquivSimplify
             | Rule::ImpliesSimplify
             | Rule::CompSimplify,
         ) => true,
@@ -1920,6 +1955,8 @@ impl Step {
             | Rule::Evaluate
             | Rule::AciSimp
             | Rule::AndSimplify
+            | Rule::OrSimplify
+            | Rule::EquivSimplify
             | Rule::ImpliesSimplify
             | Rule::CompSimplify => {
                 if self.closes.is_some() {
@@ -1930,6 +1967,9 @@ impl Step {
                     Rule::Evaluate => self.evaluate(ctx),
                     Rule::AciSimp => self.aci_simp(query, ctx),
                     Rule::CompSimplify if context.is_empty() => self.comp_simplify(ctx),
+                    Rule::OrSimplify | Rule::EquivSimplify if context.is_empty() => {
+                        self.simplify_boolean_literal(rule, query, ctx)
+                    }
                     Rule::AndSimplify | Rule::ImpliesSimplify if context.is_empty() => {
                         self.simplify_false_operand(rule, ctx)
                     }
@@ -2009,7 +2049,7 @@ impl Step {
         })
     }
 
-    #[implements("FR-314-AC-21")]
+    #[implements("FR-314-AC-21", "FR-314-AC-27")]
     fn rare_rewrite(
         &self,
         context: &[Entry],
@@ -2019,13 +2059,7 @@ impl Step {
         if !self.premises.is_empty() {
             return Ok(Check::Fails);
         }
-        let Some((name, arguments)) = self.args.split_first() else {
-            return Ok(Check::Undecided);
-        };
-        let Term::Symbol(name) = &**name else {
-            return Ok(Check::Undecided);
-        };
-        let Some(name) = RareRewrite::from_quoted(name) else {
+        let Some((name, arguments)) = RareRewrite::from_arguments(&self.args) else {
             return Ok(Check::Undecided);
         };
         // These rules rely on global sorts, which anchor arguments can shadow.
@@ -2034,6 +2068,7 @@ impl Step {
             RareRewrite::BoolEqFalse
                 | RareRewrite::BoolEqTrue
                 | RareRewrite::BoolImplFalse
+                | RareRewrite::IteThenTrue
                 | RareRewrite::EqSymm
                 | RareRewrite::ArithLeqNorm
         ) && !context.is_empty()
@@ -2084,6 +2119,31 @@ impl Step {
                 let falsity = Rc::new(Term::Symbol("false".into()));
                 let implication = Term::app("=>", vec![operand.clone(), falsity]);
                 self.equality_is(&implication, &Term::not(operand))
+            }
+            (RareRewrite::IteThenTrue, [guard, otherwise]) => {
+                let Some((left, right)) = self.equality() else {
+                    return Ok(Check::Fails);
+                };
+                if ![left, right]
+                    .into_iter()
+                    .any(|term| ite(term).is_some_and(|[_, then, _]| then.is_symbol("true")))
+                {
+                    return Ok(Check::Undecided);
+                }
+                if [guard, otherwise]
+                    .into_iter()
+                    .any(|term| sort_of(term, query, &mut Vec::new()) != Ok(Sort::Bool))
+                {
+                    return Ok(Check::Undecided);
+                }
+                let truth = Rc::new(Term::Symbol("true".into()));
+                let conditional =
+                    Term::app("ite", vec![guard.clone(), truth.clone(), otherwise.clone()]);
+                if guard.is_symbol("true") && self.equality_is(&conditional, &truth) {
+                    return Ok(Check::Undecided);
+                }
+                let disjunction = Term::app("or", vec![guard.clone(), otherwise.clone()]);
+                self.equality_is(&conditional, &disjunction)
             }
             (RareRewrite::EqSymm, [left, right]) => {
                 let left_sort = sort_of(left, query, &mut Vec::new());
@@ -2196,6 +2256,66 @@ impl Step {
                 consequent.is_symbol("false").then(|| Term::not(antecedent))
             }
             _ => None,
+        };
+        Ok(match (simplify(left), simplify(right)) {
+            (None, None) => Check::Undecided,
+            (left_result, right_result) => {
+                (left_result.as_ref() == Some(right) || right_result.as_ref() == Some(left)).into()
+            }
+        })
+    }
+
+    #[implements("FR-314-AC-27")]
+    fn simplify_boolean_literal(
+        &self,
+        rule: Rule,
+        query: &Query,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Check, Interrupt> {
+        if !self.premises.is_empty() || !self.args.is_empty() {
+            return Ok(Check::Fails);
+        }
+        self.admit_work(ctx)?;
+        let Some((left, right)) = self.equality() else {
+            return Ok(Check::Fails);
+        };
+        let simplify = |term: &Term| {
+            let literal = |term: &Term| match term {
+                Term::Symbol(name) => boolean_literal(name),
+                _ => None,
+            };
+            let (operand, result) = match rule {
+                Rule::OrSimplify => {
+                    let [a, b] = term.args_of("or")? else {
+                        return None;
+                    };
+                    if a.is_symbol("true") {
+                        (b, a.clone())
+                    } else if b.is_symbol("true") {
+                        (a, b.clone())
+                    } else {
+                        return None;
+                    }
+                }
+                Rule::EquivSimplify => {
+                    let [a, b] = term.args_of("=")? else {
+                        return None;
+                    };
+                    let (operand, positive) = match (literal(a), literal(b)) {
+                        (Some(value), None) => (b, value),
+                        (None, Some(value)) => (a, value),
+                        _ => return None,
+                    };
+                    let result = if positive {
+                        operand.clone()
+                    } else {
+                        Term::not(operand)
+                    };
+                    (operand, result)
+                }
+                _ => return None,
+            };
+            (sort_of(operand, query, &mut Vec::new()) == Ok(Sort::Bool)).then_some(result)
         };
         Ok(match (simplify(left), simplify(right)) {
             (None, None) => Check::Undecided,
@@ -2373,6 +2493,33 @@ impl Step {
         match self.premise()? {
             [literal] => Some(literal),
             _ => None,
+        }
+    }
+
+    /// Eliminate either source orientation of a canonical Boolean equality.
+    #[implements("FR-314-AC-26")]
+    fn eliminates_equivalence(&self, rule: Rule) -> bool {
+        if !self.args.is_empty() {
+            return false;
+        }
+        let Some(unit) = self.premise_unit() else {
+            return false;
+        };
+        let clause = self.clause.as_slice();
+        let not = Term::not;
+        match rule {
+            Rule::Equiv1 => equiv(unit)
+                .is_some_and(|[a, b]| oriented(clause, &[not(a), b.clone()], &[not(b), a.clone()])),
+            Rule::Equiv2 => equiv(unit)
+                .is_some_and(|[a, b]| oriented(clause, &[a.clone(), not(b)], &[b.clone(), not(a)])),
+            Rule::NotEquiv1 => unit.negated().and_then(equiv).is_some_and(|[a, b]| {
+                oriented(clause, &[a.clone(), b.clone()], &[b.clone(), a.clone()])
+            }),
+            Rule::NotEquiv2 => unit
+                .negated()
+                .and_then(equiv)
+                .is_some_and(|[a, b]| oriented(clause, &[not(a), not(b)], &[not(b), not(a)])),
+            _ => false,
         }
     }
 
@@ -2554,13 +2701,12 @@ impl Step {
                     clause.len() == conjuncts.len()
                         && clause.iter().zip(conjuncts).all(|(l, c)| *l == not(c))
                 }),
+            Rule::Equiv1 | Rule::Equiv2 | Rule::NotEquiv1 | Rule::NotEquiv2 => {
+                self.eliminates_equivalence(rule)
+            }
             Rule::Implies
             | Rule::NotImplies1
             | Rule::NotImplies2
-            | Rule::Equiv1
-            | Rule::Equiv2
-            | Rule::NotEquiv1
-            | Rule::NotEquiv2
             | Rule::Ite1
             | Rule::Ite2
             | Rule::NotIte1
@@ -2585,12 +2731,6 @@ impl Step {
                         .args_of("=>")
                         .and_then(two)
                         .map(|[_, b]| vec![not(b)]),
-                    (Rule::Equiv1, false) => equiv(operand).map(|[a, b]| vec![not(a), b.clone()]),
-                    (Rule::Equiv2, false) => equiv(operand).map(|[a, b]| vec![a.clone(), not(b)]),
-                    (Rule::NotEquiv1, true) => {
-                        equiv(operand).map(|[a, b]| vec![a.clone(), b.clone()])
-                    }
-                    (Rule::NotEquiv2, true) => equiv(operand).map(|[a, b]| vec![not(a), not(b)]),
                     (Rule::Ite1, false) => ite(operand).map(|[c, _, e]| vec![c.clone(), e.clone()]),
                     (Rule::Ite2, false) => ite(operand).map(|[c, t, _]| vec![not(c), t.clone()]),
                     (Rule::NotIte1, true) => ite(operand).map(|[c, _, e]| vec![c.clone(), not(e)]),
@@ -2677,6 +2817,8 @@ impl Step {
             | Rule::Evaluate
             | Rule::AciSimp
             | Rule::AndSimplify
+            | Rule::OrSimplify
+            | Rule::EquivSimplify
             | Rule::ImpliesSimplify
             | Rule::CompSimplify => false,
         }

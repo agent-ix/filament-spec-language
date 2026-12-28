@@ -20,6 +20,15 @@ use ix_trace_rs::implements;
 
 use crate::execute::{argument, checked_package_enum_declarations, stop_refusal, ReplayRefusal};
 
+#[cfg(feature = "test-support")]
+#[path = "induction/qualification.rs"]
+mod qualification;
+#[cfg(feature = "test-support")]
+pub use qualification::{
+    NativeInductionCheck, NativeInductionFinding, NativeInductionQualification,
+    NativeInductionQualificationRefusal,
+};
+
 type ReplayResult = (Result<Option<ReproducedViolation>, label::Stop>, u64, bool);
 
 #[derive(Debug, Eq, PartialEq)]
@@ -378,7 +387,7 @@ impl ValueTarget<'_> {
                         || function
                             .parameters()
                             .iter()
-                            .any(|(_, ty)| ty != &ValueType::Integer)
+                            .any(|(_, ty)| ty != induction.domain())
                     {
                         return Ok(None);
                     }
@@ -412,7 +421,7 @@ impl ValueTarget<'_> {
                         || selected.parameters.iter().zip(&role.parameters).any(
                             |(selected, parameter)| {
                                 selected.node != parameter.node
-                                    || selected.value_type != ValueType::Integer
+                                    || &selected.value_type != induction.domain()
                             },
                         )
                     {

@@ -124,7 +124,7 @@ fn abstraction_rust_path_field_and_receiver_spellings_follow_rust_syntax() {
     }
 
     for binding in [
-        r#"type M::Order to "r#type::config_store" { id to "0"; };"#,
+        r#"type M::Order to "r#type::config_store" { id to "0" means Int[0, 999]; };"#,
         r#"operation M::Order::pay to "config_store::pay" receiver "self" ();"#,
         r#"operation M::Order::pay to "config_store::pay" receiver "store" ();"#,
     ] {

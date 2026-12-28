@@ -30,65 +30,264 @@ impl<'p> Selection<'p> {
         occurrence: &OccurrenceKey,
         meter: &mut Meter<'_>,
     ) -> Result<Self> {
-        use AuthoredQueryFailure::Selection as Missing;
-        if !matches!(occurrence.origin().role().as_str(), "claim" | "declaration") {
+        with_roles(
+            package,
+            occurrence,
+            meter,
+            |nodes, [property, base, step, rank], _| {
+                let property = Function::read(package, &nodes, property, 1)?;
+                let base = Function::read(package, &nodes, base, 1)?;
+                let step = Function::read(package, &nodes, step, 2)?;
+                let rank = Function::read(package, &nodes, rank, 1)?;
+                Ok(Self {
+                    nodes,
+                    property,
+                    base,
+                    step,
+                    rank,
+                })
+            },
+        )
+    }
+}
+
+pub(super) fn with_roles<'p, T>(
+    package: &'p CheckedPackageV2,
+    occurrence: &OccurrenceKey,
+    meter: &mut Meter<'_>,
+    read: impl FnOnce(NodeMap<'p>, [&CheckedNodeId; 4], &mut Meter<'_>) -> Result<T>,
+) -> Result<T> {
+    use AuthoredQueryFailure::Selection as Missing;
+    if !matches!(occurrence.origin().role().as_str(), "claim" | "declaration") {
+        return Err(Missing);
+    }
+    let graph = &package.resolved_graph().nodes;
+    meter.reserve(length_amount(graph.len()).saturating_mul(64))?;
+    let mut nodes = BTreeMap::new();
+    let mut inductions = Vec::new();
+    for node in graph {
+        meter.route.bounds().poll()?;
+        nodes.insert(&node.node_id, node);
+        if node.semantic_form.as_ref() == "induction" {
+            inductions.push(&node.node_id);
+        }
+    }
+    let bare = BarePackage::new(package);
+    let mut matches = None;
+    for id in inductions {
+        meter.route.bounds().poll()?;
+        let induction = package.induction_body(id).ok_or(Missing)?;
+        let property_node = nodes.get(induction.property()).ok_or(Missing)?;
+        let name = property_node
+            .declaration
+            .as_ref()
+            .and_then(|declaration| declaration.qualified_name.last())
+            .ok_or(Missing)?;
+        let mut declarations = property_node
+            .occurrences
+            .iter()
+            .filter(|role| role.role == CheckedOccurrenceRole::Declaration);
+        let declaration = declarations.next().ok_or(Missing)?;
+        if declarations.next().is_some() {
             return Err(Missing);
         }
-        let graph = &package.resolved_graph().nodes;
-        meter.reserve(length_amount(graph.len()).saturating_mul(64))?;
-        let mut nodes = BTreeMap::new();
-        let mut inductions = Vec::new();
-        for node in graph {
-            meter.route.bounds().poll()?;
-            nodes.insert(&node.node_id, node);
-            if node.semantic_form.as_ref() == "induction" {
-                inductions.push(&node.node_id);
-            }
+        let function = ValueFunction {
+            node: induction.property().clone(),
+            name: name.to_string(),
+            declaration: declaration.clone(),
+        };
+        if bare
+            .value_function_clause(&function, meter.route.bounds(), meter.route.storage())?
+            .is_some_and(|body| body.occurrences.contains(occurrence))
+            && matches.replace(induction).is_some()
+        {
+            return Err(Missing);
         }
-        let bare = BarePackage::new(package);
-        let mut matches = None;
-        for id in inductions {
-            meter.route.bounds().poll()?;
-            let induction = package.induction_body(id).ok_or(Missing)?;
-            let property_node = nodes.get(induction.property()).ok_or(Missing)?;
-            let name = property_node
-                .declaration
-                .as_ref()
-                .and_then(|declaration| declaration.qualified_name.last())
-                .ok_or(Missing)?;
-            let mut declarations = property_node
-                .occurrences
-                .iter()
-                .filter(|role| role.role == CheckedOccurrenceRole::Declaration);
-            let declaration = declarations.next().ok_or(Missing)?;
-            if declarations.next().is_some() {
-                return Err(Missing);
-            }
-            let function = ValueFunction {
-                node: induction.property().clone(),
-                name: name.to_string(),
-                declaration: declaration.clone(),
-            };
-            if bare
-                .value_function_clause(&function, meter.route.bounds(), meter.route.storage())?
-                .is_some_and(|body| body.occurrences.contains(occurrence))
-                && matches.replace(induction).is_some()
-            {
-                return Err(Missing);
-            }
+    }
+    let induction = matches.ok_or(Missing)?;
+    read(
+        nodes,
+        [
+            induction.property(),
+            induction.base(),
+            induction.step(),
+            induction.order(),
+        ],
+        meter,
+    )
+}
+
+#[cfg(feature = "test-support")]
+pub(super) struct ExactSelection {
+    pub(super) domain: filament_exact::ValueType,
+    pub(super) roles: [fsl_package_read::reader_protocol_projection::ReaderProtocolProjection; 4],
+}
+
+#[cfg(feature = "test-support")]
+impl ExactSelection {
+    pub(super) fn of(
+        bare: &BarePackage<'_>,
+        occurrence: &OccurrenceKey,
+        meter: &mut Meter<'_>,
+    ) -> Result<Self> {
+        use filament_exact::ValueType;
+        use AuthoredQueryFailure::Unencodable as Refusal;
+
+        if bare.identities().is_none() || bare.supply().and_then(|supply| supply.equality).is_none()
+        {
+            eprintln!("exact authored-induction checker requires joined original identity and equality evidence");
+            return Err(Refusal);
         }
-        let induction = matches.ok_or(Missing)?;
-        let property = Function::read(package, &nodes, induction.property(), 1)?;
-        let base = Function::read(package, &nodes, induction.base(), 1)?;
-        let step = Function::read(package, &nodes, induction.step(), 2)?;
-        let rank = Function::read(package, &nodes, induction.order(), 1)?;
-        Ok(Self {
-            nodes,
-            property,
-            base,
-            step,
-            rank,
+        with_roles(bare.package(), occurrence, meter, |nodes, roles, meter| {
+            let mut read = Vec::with_capacity(4);
+            for (role, role_name) in roles.into_iter().zip(["property", "base", "step", "rank"]) {
+                meter.visit()?;
+                let (name, occurrence) = exact_role_source(&nodes, role)?;
+                let name_bytes = name.iter().fold(0u64, |total, part| {
+                    total.saturating_add(length_amount(part.len()).saturating_add(1))
+                });
+                meter.reserve(name_bytes.saturating_add(256))?;
+                let function = ValueFunction {
+                    node: role.clone(),
+                    name: name.join("."),
+                    declaration: occurrence.clone(),
+                };
+                let projection = bare
+                    .project_value_function(&function, meter.route.bounds(), meter.route.storage())
+                    .map_err(|failure| match failure.into_stop() {
+                        Ok(stop) => AuthoredQueryFailure::Stopped(stop),
+                        Err(error) => {
+                            use fsl_package_read::BareSelectionFailure as ReadFailure;
+                            let kind = match error {
+                                ReadFailure::Identity(_) => "identity witness",
+                                ReadFailure::Equality(_) => "equality witness",
+                                ReadFailure::FunctionParameterType { .. } => {
+                                    "checked parameter type"
+                                }
+                                ReadFailure::FunctionResultType { .. } => "checked result type",
+                                _ => "checked body",
+                            };
+                            eprintln!(
+                                "exact authored-induction checker refused {role_name} {kind}"
+                            );
+                            Refusal
+                        }
+                    })?
+                    .ok_or(Refusal)?;
+                let expected = bare
+                    .node_key(role, meter.route.bounds(), meter.route.storage())?
+                    .ok_or(Refusal)?;
+                if !projection
+                    .selected_function()
+                    .is_some_and(|found| found.node == &expected)
+                {
+                    return Err(Refusal);
+                }
+                read.push(projection);
+            }
+            let roles: [_; 4] = read.try_into().map_err(|_| Refusal)?;
+            let property = roles[0].selected_function().ok_or(Refusal)?;
+            let domain = &property.parameters.first().ok_or(Refusal)?.value_type;
+            if !matches!(domain, ValueType::Rational(_) | ValueType::Decimal(_)) {
+                return Err(Refusal);
+            }
+            for (position, (projection, arity)) in roles.iter().zip([1, 1, 2, 1]).enumerate() {
+                let role = projection.selected_function().ok_or(Refusal)?;
+                if role.parameters.len() != arity
+                    || !role
+                        .parameters
+                        .iter()
+                        .all(|parameter| &parameter.value_type == domain)
+                    || if position == 3 {
+                        !matches!(role.result_type, ValueType::Integer | ValueType::Int(_))
+                    } else {
+                        !matches!(role.result_type, ValueType::Boolean)
+                    }
+                {
+                    return Err(Refusal);
+                }
+            }
+            let domain = domain.checked_copy(meter.route.bounds(), meter.route.storage())?;
+            Ok(Self { domain, roles })
         })
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn exact_role_source<'a, Body>(
+    nodes: &BTreeMap<&CheckedNodeId, &'a CheckedSemanticNodeV2<Body>>,
+    role: &CheckedNodeId,
+) -> Result<(
+    &'a [Box<str>],
+    &'a filament_contract_model::CheckedOccurrence,
+)> {
+    use AuthoredQueryFailure::Unencodable as Refusal;
+    let node = nodes.get(role).ok_or(Refusal)?;
+    let declaration = node.declaration.as_ref().ok_or(Refusal)?;
+    let mut declarations = node
+        .occurrences
+        .iter()
+        .filter(|row| row.role == CheckedOccurrenceRole::Declaration);
+    let occurrence = declarations.next().ok_or(Refusal)?;
+    if declarations.next().is_some() || declaration.qualified_name.is_empty() {
+        return Err(Refusal);
+    }
+    Ok((&declaration.qualified_name, occurrence))
+}
+
+#[cfg(test)]
+mod exact_role_tests {
+    use super::*;
+    use filament_contract_model::{CheckedDeclaration, CheckedNodePathSegment, CheckedOccurrence};
+    use ix_trace_rs::trace;
+
+    fn row(namespace: &str, ordinal: u64) -> CheckedSemanticNodeV2<()> {
+        let id = CheckedNodeId {
+            package: "test/exact-role-identity".into(),
+            path: vec![
+                CheckedNodePathSegment::Name(namespace.into()),
+                CheckedNodePathSegment::Name("Step".into()),
+            ],
+            ordinal: 0,
+        };
+        CheckedSemanticNodeV2 {
+            node_id: id.clone(),
+            schema_version: "filament.checked-semantic-graph/v2".into(),
+            node_tag: "function".into(),
+            semantic_form: "function".into(),
+            semantic_type: id,
+            dependencies: Vec::new(),
+            occurrences: vec![CheckedOccurrence {
+                role: CheckedOccurrenceRole::Declaration,
+                ordinal,
+            }],
+            recursion_group: None,
+            declaration: Some(CheckedDeclaration {
+                qualified_name: vec![namespace.into(), "Step".into()],
+            }),
+            owner: None,
+            owner_model: None,
+            check_mode: None,
+            body: (),
+        }
+    }
+
+    #[test]
+    #[trace("FR-1064-AC-14")]
+    fn authenticated_role_ignores_an_unrelated_same_leaf_declaration() {
+        let selected = row("Selected", 3);
+        let sibling = row("Unrelated", 9);
+        let graph = BTreeMap::from([(&selected.node_id, &selected), (&sibling.node_id, &sibling)]);
+        let Ok((name, occurrence)) = exact_role_source(&graph, &selected.node_id) else {
+            panic!("the exact role selects its authenticated graph node")
+        };
+        assert_eq!(name.join("."), "Selected.Step");
+        assert_eq!(occurrence.ordinal, 3);
+        let absent = row("Absent", 5);
+        assert!(matches!(
+            exact_role_source(&graph, &absent.node_id),
+            Err(AuthoredQueryFailure::Unencodable)
+        ));
     }
 }
 

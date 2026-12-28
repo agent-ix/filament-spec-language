@@ -1145,6 +1145,12 @@ impl<'a> RunValueContext<'a> {
             identity,
         }
     }
+
+    fn typing(&self) -> Typing<'a> {
+        Typing::with_variants(self.types, self.variants)
+            .with_enums(self.enums)
+            .with_enum_members(self.enum_members)
+    }
 }
 
 /// Write one borrowed value using the supplied typed and identity context.
@@ -1164,21 +1170,24 @@ pub fn run_value_bytes<'k>(
     context: RunValueContext<'_>,
     ctx: &crate::context::EvalContext<'k>,
 ) -> Result<Vec<u8>, super::ModelKeyError> {
-    let RunValueContext {
-        types,
-        enums,
-        variants,
-        enum_members,
-        identity,
-    } = context;
-    bounded::value_bytes(
-        value,
-        Typing::with_variants(types, variants)
-            .with_enums(enums)
-            .with_enum_members(enum_members),
-        identity,
-        ctx,
-    )
+    bounded::value_bytes(value, context.typing(), context.identity, ctx)
+}
+
+/// Write the FR-181 value directly as a member of an existing canonical document.
+///
+/// The same admitted declarations and route limits as [`run_value_bytes`]
+/// determine the value. The enclosing writer retains its own byte limit.
+///
+/// # Errors
+/// The original projection, kernel stop or canonical writer refusal.
+#[implements("FR-1059-AC-3")]
+pub fn write_run_value<S: Sink + ?Sized>(
+    value: &Value,
+    context: RunValueContext<'_>,
+    ctx: &crate::context::EvalContext<'_>,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), super::ModelKeyError> {
+    bounded::write_value_into(value, context.typing(), context.identity, ctx, writer)
 }
 
 /// The canonical declaration name of an admitted run type's structural key.

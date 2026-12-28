@@ -172,7 +172,9 @@ fn emit_with_model_tuple_and_union() -> (CheckedPackage, Emission, Vec<u8>) {
     (checked, emission, document)
 }
 
-fn emit_with_bounded_rational_tuple_and_union() -> (CheckedPackage, Emission, Vec<u8>) {
+fn emit_with_bounded_rational_tuple_and_union(
+    max_denominator: i64,
+) -> (CheckedPackage, Emission, Vec<u8>) {
     let ratio = fixture::id("Ratio");
     let constraint = |keyword: &str, value: i64| {
         let identity = format!("{ratio}/constraints/{keyword}");
@@ -195,7 +197,7 @@ fn emit_with_bounded_rational_tuple_and_union() -> (CheckedPackage, Emission, Ve
         json!({
             "scalar": "rational",
             "constraints": [
-                constraint("maxDenominator", 12),
+                constraint("maxDenominator", max_denominator),
                 constraint("minNumerator", -3),
                 constraint("minDenominator", 1),
                 constraint("maxNumerator", 7),
@@ -295,7 +297,7 @@ fn bounded_rational_tuple_position_and_variant_payload_keep_the_range_node() {
     let (bounds, storage) = crate::emit::tests::execution();
     use filament_exact::{Integer, ValueType};
 
-    let (checked, emission, _document) = emit_with_bounded_rational_tuple_and_union();
+    let (checked, emission, _document) = emit_with_bounded_rational_tuple_and_union(12);
     let semantic = checked.checker_record().semantic_graph();
     let tuple_node = semantic
         .nodes()
@@ -423,6 +425,24 @@ fn bounded_rational_tuple_position_and_variant_payload_keep_the_range_node() {
         serde_json::to_value(payload_node).expect("the payload type node id serializes"),
         range_nodes[0]["node_id"],
         "c's payload names the emitted rational_range node"
+    );
+}
+
+#[trace("FSpec-FR-322-AC-385")]
+#[test]
+fn repeated_rational_denominator_bounds_keep_both_endpoint_segments() {
+    let (_, emission, _) = emit_with_bounded_rational_tuple_and_union(1);
+    let wire = wire(&emission);
+    let range = nodes(&wire)
+        .iter()
+        .find(|node| node["semantic_form"] == "rational_range")
+        .expect("the bounded Rational range is emitted");
+    assert_eq!(
+        range["node_id"]["path"],
+        json!([
+            "bounded_domain", "rational_range", "numerator_min", {"node": 0}, "-3",
+            "numerator_max", "7", "denominator_min", "1", "denominator_max", "1", {"node": 1}
+        ])
     );
 }
 
@@ -675,7 +695,7 @@ fn the_shared_range_reader_reads_the_emitted_rational_range_and_refuses_a_forged
     use crate::reader_protocol_projection::{rational_range_type, TypeError};
     use filament_exact::{Integer, ValueType};
 
-    let (_checked, emission, _document) = emit_with_bounded_rational_tuple_and_union();
+    let (_checked, emission, _document) = emit_with_bounded_rational_tuple_and_union(12);
     let wire = wire(&emission);
     let range = nodes(&wire)
         .iter()
@@ -733,7 +753,7 @@ fn the_shared_range_reader_reads_the_emitted_rational_range_and_refuses_a_forged
 fn the_emitted_builtin_scalar_nodes_have_the_scalar_type_form_path() {
     use fsl_semantics::check::{node_path::builtin_scalar_names, BuiltinScalar};
 
-    let (_checked, emission, _document) = emit_with_bounded_rational_tuple_and_union();
+    let (_checked, emission, _document) = emit_with_bounded_rational_tuple_and_union(12);
     let wire = wire(&emission);
     let mut seen = 0;
     for (scalar, form) in [

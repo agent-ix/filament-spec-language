@@ -633,6 +633,18 @@ impl PreparedEntries for Probed<'_> {
         self.prepared.evaluate(clause, input, limits, ctx, cancel)
     }
 
+    fn evaluate_clause(
+        &self,
+        clause: &QualifiedName,
+        input: &fsl_semantics::model::observation::AdmittedObservations,
+        limits: &CallLimits,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
+        cancel: &Cancel,
+    ) -> Result<fsl_eval::value::ClauseEvaluation, CallFailure> {
+        self.prepared
+            .evaluate_clause(clause, input, limits, ctx, cancel)
+    }
+
     fn evaluate_expression(
         &self,
         expression: &filament_checked::model::expression::ExpressionRecord,

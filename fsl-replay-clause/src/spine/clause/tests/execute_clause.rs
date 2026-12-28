@@ -3,7 +3,7 @@
 //! interpreter's `evaluate` over FR-109's ConfigVersion unit, with the
 //! observations FR-106 admits from the healthy-parent and violating-parent
 //! snapshots.
-use super::*;
+use super::{clause_paths::assert_path_option, *};
 use filament_eval::{
     ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
 };
@@ -188,6 +188,43 @@ fn the_interpreter_evaluates_a_prepared_clause() {
         );
         let expected = reference(&compiled, "ParentOrder", &input);
         assert_eq!(format!("{evaluated:?}"), format!("{expected:?}"));
+
+        let fixture = FixtureContext::new();
+        let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+        let report = prepared
+            .evaluate_clause(
+                &name("ParentOrder"),
+                &input,
+                &CallLimits {
+                    session: filament_eval::SessionLimits::default(),
+                },
+                &mut context,
+                &Cancel::new(),
+            )
+            .expect("the prepared interpreter retains the clause report");
+        let fixture = FixtureContext::new();
+        let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+        let direct = compiled
+            .package
+            .evaluate_clause(&name("ParentOrder"), &input, &mut context)
+            .expect("the checked interpreter evaluates the clause");
+        assert_eq!(report.completed_boolean(), direct.completed_boolean());
+        let mut comparison_owner = fixture_output_owner();
+        assert_path_option(
+            report.receiver_path(),
+            direct.receiver_path(),
+            &mut comparison_owner,
+        );
+        assert!(!direct.reads().is_empty());
+        assert_eq!(report.reads().len(), direct.reads().len());
+        for (prepared_read, direct_read) in report.reads().iter().zip(direct.reads()) {
+            assert_eq!(prepared_read.location, direct_read.location);
+            assert_path_option(
+                prepared_read.path.as_ref(),
+                direct_read.path.as_ref(),
+                &mut comparison_owner,
+            );
+        }
     }
     let other = admitted(&compiled, "NoCycle", 1, 2);
     let expected = reference(&compiled, "ParentOrder", &other);
@@ -356,14 +393,14 @@ impl PreparedEntries for RefusesPrepared {
         unreachable!("only clauses are selected")
     }
 
-    fn evaluate(
+    fn evaluate_clause(
         &self,
         clause: &QualifiedName,
         _input: &AdmittedObservations,
         _limits: &CallLimits,
         _context: &mut fsl_eval::context::EvalContext<'_>,
         _cancel: &Cancel,
-    ) -> Result<filament_eval::Evaluation, CallFailure> {
+    ) -> Result<fsl_eval::value::ClauseEvaluation, CallFailure> {
         let entry = self
             .0
             .iter()

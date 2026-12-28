@@ -3194,15 +3194,16 @@ mod generator_tests {
             Ok(evaluation)
         }
 
-        fn evaluate(
+        fn evaluate_clause(
             &self,
             clause: &QualifiedName,
             input: &AdmittedObservations,
             limits: &CallLimits,
             ctx: &mut fsl_eval::context::EvalContext<'_>,
             cancel: &Cancel,
-        ) -> Result<Evaluation, CallFailure> {
-            self.inner.evaluate(clause, input, limits, ctx, cancel)
+        ) -> Result<fsl_eval::value::ClauseEvaluation, CallFailure> {
+            self.inner
+                .evaluate_clause(clause, input, limits, ctx, cancel)
         }
 
         fn evaluate_expression(

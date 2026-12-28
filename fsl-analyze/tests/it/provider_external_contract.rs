@@ -645,6 +645,10 @@ fn scalar_refuses_nonlinear_multiplication_in_dead_branch() {
 #[trace("FR-1065-AC-1", "FR-1065-AC-3", "FR-1065-AC-4", "FR-1065-AC-9")]
 #[test]
 fn div14_holding_query_retains_guard_and_emits_checked_package() {
+    holding_division_query();
+}
+
+fn holding_division_query() -> Vec<u8> {
     let fixture = Fixture::new(DIV14_HOLDING);
     let observed = Arc::new(Mutex::new(None));
     let engine = engines_for(
@@ -681,6 +685,32 @@ fn div14_holding_query_retains_guard_and_emits_checked_package() {
         text.contains("(assert (and (not (= p1 0)) (= p1 0)))"),
         "{text}"
     );
+    bytes
+}
+
+#[trace("FR-1065-AC-3")]
+#[test]
+#[ignore = "requires the budgeted cvc5 1.4.2 capture in FSL_CVC5_DIVISION_CAPTURE"]
+fn cvc5_checks_the_original_definedness_query_for_guarded_division() {
+    use fsl_replay::QueryPart;
+    use fsl_replay_certificate_check::certificate::smt::{qualification, SmtProofCheck};
+
+    let directory =
+        std::path::PathBuf::from(std::env::var_os("FSL_CVC5_DIVISION_CAPTURE").unwrap());
+    let proof = qualification::read_capture(&directory, "division", "query.smt2");
+    let root = crate::route::TestRoot::with_cancel(&Cancel::new());
+    let (result, unchecked) = qualification::captured_proof(
+        QueryPart::Unrolling,
+        &holding_division_query(),
+        &proof,
+        &mut root.exec(),
+    )
+    .expect("the capture corresponds to the original checked division query");
+    assert!(
+        matches!(result, SmtProofCheck::Verified),
+        "{result:?}: {unchecked:?}"
+    );
+    assert!(unchecked.is_empty(), "{unchecked:?}");
 }
 
 pub(crate) fn engines(

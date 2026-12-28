@@ -60,6 +60,24 @@ pub enum KernelOp<'g> {
         optional: bool,
         value_type: &'g ValueType,
     },
+    Present,
+    OptionValue,
+    OptionSome {
+        value_type: &'g ValueType,
+        boolean: bool,
+        integer: bool,
+    },
+    Attribute {
+        field: &'g FieldRef,
+        optional: bool,
+        value_type: &'g ValueType,
+    },
+    Navigate {
+        relationship: &'g DeclarationKey,
+        near: filament_checked::node::EndSide,
+        unique: bool,
+        value_type: &'g ValueType,
+    },
     Contains {
         item_boolean: bool,
         item_integer: bool,

@@ -1,0 +1,133 @@
+{
+  "revision": "664d3967",
+  "bundled_leanchecker_sha256": "2b2ff08805ace61c935b023f8114ac3f7f1d3bc79cb4e8c47ef7801a5af58798",
+  "redactions": "Scope parent paths are replaced with <cgroup-prefix>. Receipt and kernel excerpts omit process identifiers and unrelated metadata.",
+  "calibration": {
+    "run": "r45694",
+    "start": {
+      "inputs": {
+        "memory-source": "23b2f604eebb5fd53bc1b9828396725303e93183f9f26bf00cdee5fa89b9a56c",
+        "mode": "e152337e4e85aa3e81482f0ce329aec7bfad531413fe53fef84f1f0d4165caee"
+      },
+      "phase": "memory-control",
+      "record": {
+        "cgroup": "<cgroup-prefix>/ix-build-be54878f62ce49c35e618a192dcfe98b.scope",
+        "cgroup_device": 30,
+        "cgroup_inode": 5162193,
+        "disposition": "launching",
+        "effective_hard_memory_bytes": 536870912,
+        "lean": "Lean (version 4.36.0, x86_64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
+        "lean_sha256": "db7f559d05795e7af52e42bc966c90240a39dcb9712161c54c97afa546e20c00",
+        "memory_events_local_before": {
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0
+        },
+        "mode": "calibration",
+        "swap_max_bytes": 0,
+        "wall_seconds": 20
+      }
+    },
+    "result": {
+      "aggregate_peak_bytes": 536870912,
+      "elapsed_ms": 2623,
+      "input_sha256": {
+        "memory-source": "23b2f604eebb5fd53bc1b9828396725303e93183f9f26bf00cdee5fa89b9a56c",
+        "mode": "e152337e4e85aa3e81482f0ce329aec7bfad531413fe53fef84f1f0d4165caee"
+      },
+      "phases": [
+        {
+          "code": 0,
+          "elapsed_ms": 2609,
+          "outcome": "exited",
+          "phase": "memory-control"
+        }
+      ],
+      "result": {
+        "cgroup": "<cgroup-prefix>/ix-build-be54878f62ce49c35e618a192dcfe98b.scope",
+        "cgroup_device": 30,
+        "cgroup_inode": 5162193,
+        "disposition": "calibration-completed",
+        "effective_hard_memory_bytes": 536870912,
+        "lean": "Lean (version 4.36.0, x86_64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
+        "lean_sha256": "db7f559d05795e7af52e42bc966c90240a39dcb9712161c54c97afa546e20c00",
+        "memory_events_local_after": {
+          "max": 45,
+          "oom": 0,
+          "oom_kill": 0
+        },
+        "memory_events_local_before": {
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0
+        },
+        "mode": "calibration",
+        "swap_max_bytes": 0,
+        "terminal": "exit Some(0)\nstdout:\nmaterialized 1024 values, sample 1\n\nstderr:\n",
+        "wall_seconds": 20
+      }
+    },
+    "receipt": {
+      "state": "succeeded",
+      "code": null,
+      "running_seconds": 16.016,
+      "memory_cap_bytes": 536870912,
+      "scope": "ix-build-be54878f62ce49c35e618a192dcfe98b.scope",
+      "scope_oom_killed": false,
+      "memory_sample": {
+        "metric": "cgroup_memory_peak",
+        "bytes": 291508224
+      }
+    }
+  },
+  "pressure": {
+    "run": "r45697",
+    "start": {
+      "inputs": {
+        "memory-source": "23b2f604eebb5fd53bc1b9828396725303e93183f9f26bf00cdee5fa89b9a56c",
+        "mode": "b667446e6eb2552fbe29d98e8f5c3bb7197cad4ab1ec72cf710c406956e71e55"
+      },
+      "phase": "memory-control",
+      "record": {
+        "cgroup": "<cgroup-prefix>/ix-build-2376776795ade79f09e518c760bc3960.scope",
+        "cgroup_device": 30,
+        "cgroup_inode": 5197188,
+        "disposition": "launching",
+        "effective_hard_memory_bytes": 536870912,
+        "lean": "Lean (version 4.36.0, x86_64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
+        "lean_sha256": "db7f559d05795e7af52e42bc966c90240a39dcb9712161c54c97afa546e20c00",
+        "memory_events_local_before": {
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0
+        },
+        "mode": "pressure",
+        "swap_max_bytes": 0,
+        "wall_seconds": 20
+      }
+    },
+    "start_record_mtime": "2026-12-27T11:52:41.993944496-08:00",
+    "kernel": {
+      "timestamp": "2026-12-27T11:52:46.650048-08:00",
+      "constraint": "CONSTRAINT_MEMCG",
+      "oom_memcg": "<cgroup-prefix>/ix-build-2376776795ade79f09e518c760bc3960.scope"
+    },
+    "start_to_kernel_seconds": 4.656,
+    "disposition": "hard-memory-resource-stop",
+    "receipt": {
+      "state": "failed",
+      "code": "IB_OOM_KILLED",
+      "running_seconds": 28.562,
+      "memory_cap_bytes": 536870912,
+      "scope": "ix-build-2376776795ade79f09e518c760bc3960.scope",
+      "scope_oom_killed": true,
+      "memory_sample": {
+        "metric": "cgroup_memory_peak",
+        "bytes": 536870912
+      },
+      "limit_key": "request.memory_bytes",
+      "limit_value": 536870912,
+      "sampled_rss_bytes": 457220096
+    }
+  }
+}

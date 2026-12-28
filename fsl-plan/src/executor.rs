@@ -9,36 +9,40 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use filament_checked::node::Visit;
-use filament_eval::{FrameRecord, StopRecord};
+use filament_eval::{FamilyResult, FrameRecord, ReferenceUnresolved, StopRecord};
 use filament_exact::{
     evaluate_boolean, evaluate_decimal, evaluate_integer_arithmetic,
     evaluate_native_integer_arithmetic, evaluate_rational_arithmetic, form, order_numbers,
-    BooleanConnective, Bounds, CollectionKind, CollectionType, Decimal, DecimalOperation,
-    DecimalResult, DecimalType, DivisionMember, FieldValue, Integer, IntegerArithmetic,
-    IntegerDomain, LimitKind, NativeInteger, NativeIntegerOperands, Needed, NodeKey,
-    ObjectReference, OrderedOperands, Outcome, PhysicalStop, Presence, Rational,
+    BooleanConnective, BoundViolation, Bounds, CardinalityBound, CollectionKind, CollectionType,
+    Decimal, DecimalOperation, DecimalResult, DecimalType, DivisionMember, FieldValue, Integer,
+    IntegerArithmetic, IntegerDomain, LimitKind, NativeInteger, NativeIntegerOperands, Needed,
+    NodeKey, ObjectReference, OrderedOperands, Outcome, PhysicalStop, Presence, Rational,
     RationalArithmetic, RationalDomain, Refusal, SemanticStop, Stop, StorageBox, StorageLease,
     Undefined, UnionValue, Value, ValueType,
 };
-use filament_semantic_value::catalog::CatalogCoded;
+use filament_semantic_value::catalog::{CatalogCoded, UndefinedCoded};
 use filament_semantic_value::declaration::{CompositeShape, FieldRef, TypeEnvironment};
 use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::quantity::UnitScope;
+use filament_semantic_value::relationship_extent::Resolution;
 use fsl_eval::context::EvalContext;
-use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarConversionStop};
+use fsl_eval::value::{
+    admitted_attribute_slot, convert_exact_scalar, AdmittedAttributeSlotError,
+    NamedPopulationIncomplete, NavigationRefusal, ScalarConversionStop,
+};
 use fsl_semantics::check::SourceCheckedGraph;
 
 use crate::analysis::analysis;
 use crate::executor_data::{
-    BuildCollectionData, BuildRecordData, BuildTupleData, BuildUnionData, BuildValueData,
-    CoerceData, ContainsData, ConvertCollectionData, ConvertDecimalData, ConvertScalarData,
-    ConvertTextData, DivideOperationData, EqualityOperationData, FieldData, FlattenData,
-    FrameArgumentData, IterationAbsorbData, IterationAccumulatorData, IterationFinishData,
-    IterationNextData, IterationStartData, NamedAllInstancesData, OperandMeta, OperandRecord,
-    PopulationObjectsData, ReachesData, RemoveOneData, SequencePushData, TupleProjectData,
-    UnionMemberData, UnionPayloadData,
+    AttributeData, BuildCollectionData, BuildRecordData, BuildTupleData, BuildUnionData,
+    BuildValueData, CoerceData, ContainsData, ConvertCollectionData, ConvertDecimalData,
+    ConvertScalarData, ConvertTextData, DivideOperationData, EqualityOperationData, FieldData,
+    FlattenData, FrameArgumentData, IterationAbsorbData, IterationAccumulatorData,
+    IterationFinishData, IterationNextData, IterationStartData, NamedAllInstancesData,
+    NavigateData, OperandMeta, OperandRecord, OptionSomeData, PopulationObjectsData, ReachesData,
+    RemoveOneData, SequencePushData, TupleProjectData, UnionMemberData, UnionPayloadData,
 };
 use crate::{NativeArithmetic, Repr};
 use filament_checked::node::{Arithmetic, OrderedKind};
@@ -101,6 +105,8 @@ pub enum Halt {
     LocatedStop(Stop, ExpressionLocation),
     /// A refusal from an evaluation family.
     FamilyRefused(Box<dyn CatalogCoded>),
+    /// An undefined result from an evaluation family.
+    FamilyUndefined(Box<dyn UndefinedCoded>),
     /// A collection operation could not evaluate an unavailable source value.
     FamilyIncomplete(Box<UnavailableObservation>),
     /// A backend invariant broke.
@@ -324,6 +330,38 @@ fn iteration_index(iterations: &[Option<Iteration>], handle: i64) -> Result<usiz
         .ok()
         .filter(|index| iterations.get(*index).is_some_and(Option::is_some))
         .ok_or(Halt::Fault("executor-iteration-handle-is-valid"))
+}
+
+fn single_navigation_target(
+    mut elements: Vec<Value>,
+    lower: u64,
+    unique: bool,
+) -> Result<Option<Value>, Halt> {
+    let count = u64::try_from(elements.len()).unwrap_or(u64::MAX);
+    let violation = if count < lower {
+        Some(BoundViolation::BelowMinimum)
+    } else if count > 1 {
+        Some(BoundViolation::AboveMaximum)
+    } else {
+        None
+    };
+    if let Some(violation) = violation {
+        let bound = CardinalityBound::new(lower, 1)
+            .map_err(|_| Halt::Fault("executor-navigate-cardinality-bound-is-valid"))?;
+        return Err(Halt::Stop(Stop::Semantic(SemanticStop::Refused(
+            Refusal::CardinalityOutOfBound {
+                violation,
+                kind: if unique {
+                    CollectionKind::Set
+                } else {
+                    CollectionKind::Bag
+                },
+                bound,
+                count,
+            },
+        ))));
+    }
+    Ok(elements.pop())
 }
 
 /// The stop a bounded interval membership test reports instead of an answer,
@@ -633,11 +671,12 @@ impl<'a, 'e> Executor<'a, 'e> {
     pub fn store_value(&mut self, value: &Value) -> Result<i64, Stop> {
         store(&mut self.values, self.exec, value).map_err(|halt| match halt {
             Halt::Stop(stop) | Halt::LocatedStop(stop, _) => stop,
-            Halt::FamilyRefused(_) | Halt::FamilyIncomplete(_) | Halt::Fault(_) => {
-                Stop::Physical(PhysicalStop::Capacity {
-                    requested: Needed::Unrepresentable,
-                })
-            }
+            Halt::FamilyRefused(_)
+            | Halt::FamilyUndefined(_)
+            | Halt::FamilyIncomplete(_)
+            | Halt::Fault(_) => Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }),
         })
     }
 
@@ -645,11 +684,12 @@ impl<'a, 'e> Executor<'a, 'e> {
     pub fn store_admitted_reference(&mut self, value: &ObjectReference) -> Result<i64, Stop> {
         store_admitted_reference(&mut self.values, self.exec, value).map_err(|halt| match halt {
             Halt::Stop(stop) | Halt::LocatedStop(stop, _) => stop,
-            Halt::FamilyRefused(_) | Halt::FamilyIncomplete(_) | Halt::Fault(_) => {
-                Stop::Physical(PhysicalStop::Capacity {
-                    requested: Needed::Unrepresentable,
-                })
-            }
+            Halt::FamilyRefused(_)
+            | Halt::FamilyUndefined(_)
+            | Halt::FamilyIncomplete(_)
+            | Halt::Fault(_) => Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }),
         })
     }
 
@@ -1659,6 +1699,198 @@ impl Executor<'_, '_> {
         }
     }
 
+    #[implements("FR-560-AC-5")]
+    pub fn run_present(&mut self, handle: i64) -> Result<i64, Halt> {
+        let value = held(&self.values, handle)?;
+        let Value::Option(option) = &*value else {
+            return Err(Halt::Fault("executor-present-option-is-covered"));
+        };
+        Ok(i64::from(option.payload().is_some()))
+    }
+
+    #[implements("FR-560-AC-5")]
+    pub fn run_option_value(&mut self, handle: i64) -> Result<i64, Halt> {
+        let value = held(&self.values, handle)?;
+        let Value::Option(option) = &*value else {
+            return Err(Halt::Fault("executor-option-value-option-is-covered"));
+        };
+        let Some(payload) = option.payload() else {
+            return Err(Halt::Stop(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::NoneValue,
+            ))));
+        };
+        match payload {
+            Value::Boolean(value) => Ok(i64::from(*value)),
+            payload => store(&mut self.values, self.exec, payload),
+        }
+    }
+
+    #[implements("FR-560-AC-5")]
+    pub fn run_option_some(&mut self, data: &OptionSomeData<'_>, handle: i64) -> Result<i64, Halt> {
+        let payload = scalar_operand(
+            [
+                if data.boolean || data.integer {
+                    Repr::Register
+                } else {
+                    Repr::Handle
+                },
+                Repr::Handle,
+            ],
+            &self.values,
+            (handle, 0),
+            (data.boolean, data.integer),
+        )?
+        .into_owned(self.exec)?;
+        let ValueType::Option(payload_type) = data.value_type else {
+            return Err(Halt::Fault("executor-option-some-result-is-option"));
+        };
+        let option = completed(filament_exact::OptionValue::construct(
+            (**payload_type).checked_copy(self.exec.bounds(), self.exec.builder())?,
+            Some(payload),
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        store(&mut self.values, self.exec, &option)
+    }
+
+    #[implements("FR-560-AC-5")]
+    pub fn run_attribute(&mut self, data: &AttributeData<'_>, handle: i64) -> Result<i64, Halt> {
+        let value = held(&self.values, handle)?;
+        let Value::Reference(reference) = &*value else {
+            return Err(Halt::Fault("executor-attribute-operand-is-reference"));
+        };
+        let environment = self
+            .environment
+            .ok_or(Halt::Fault("executor-attribute-environment-is-present"))?;
+        if environment.references_are_unresolved() && !environment.objects().contains(reference) {
+            return Err(Halt::FamilyRefused(Box::new(ReferenceUnresolved)));
+        }
+        let (slot, witnessed) =
+            admitted_attribute_slot(self.types, environment, reference, data.field, self.exec)
+                .map_err(|failure| match failure {
+                    AdmittedAttributeSlotError::Stop(stop) => Halt::Stop(stop),
+                    AdmittedAttributeSlotError::Family(FamilyResult::Refused(cause)) => {
+                        Halt::FamilyRefused(cause)
+                    }
+                    AdmittedAttributeSlotError::Family(FamilyResult::Undefined(cause)) => {
+                        Halt::FamilyUndefined(cause)
+                    }
+                    AdmittedAttributeSlotError::Family(FamilyResult::Incomplete(_)) => {
+                        Halt::Fault("attribute-slot-admission-incomplete-is-covered")
+                    }
+                    AdmittedAttributeSlotError::Fault(fault) => Halt::Fault(fault.invariant()),
+                })?;
+        let value = fsl_eval::value::composite::project(
+            self.types,
+            slot,
+            data.optional,
+            data.value_type,
+            witnessed,
+            self.exec,
+        )?;
+        match value {
+            Value::Boolean(value) => Ok(i64::from(value)),
+            value => store(&mut self.values, self.exec, &value),
+        }
+    }
+
+    #[implements("FR-560-AC-5")]
+    pub fn run_navigate(&mut self, data: &NavigateData<'_>, handle: i64) -> Result<i64, Halt> {
+        let value = held(&self.values, handle)?;
+        let Value::Reference(receiver) = &*value else {
+            return Err(Halt::Fault("executor-navigate-operand-is-reference"));
+        };
+        let receiver = receiver.clone();
+        self.exec.bounds().check(LimitKind::ValueOccurrences, 1)?;
+        let environment = self
+            .environment
+            .ok_or(Halt::Fault("executor-navigate-environment-is-present"))?;
+        let refuse = |cause| Halt::FamilyRefused(Box::new(cause));
+        let Some(extents) = environment
+            .extents()
+            .filter(|extents| extents.complete(data.relationship))
+        else {
+            return Err(refuse(NavigationRefusal::ExtentIncomplete {
+                relationship: data.relationship.clone(),
+                receiver,
+            }));
+        };
+        let selected: Vec<ObjectReference> = match data.near {
+            filament_checked::node::EndSide::Source => extents
+                .targets(data.relationship, &receiver)
+                .cloned()
+                .collect(),
+            filament_checked::node::EndSide::Target => extents
+                .sources(data.relationship, &receiver)
+                .cloned()
+                .collect(),
+        };
+        let manifest = extents
+            .manifest(self.types, self.exec.bounds(), self.exec.builder())
+            .map_err(|failure| match failure {
+                fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                    Halt::Stop(stop)
+                }
+                _ => Halt::Fault("executor-navigate-manifest-is-admitted"),
+            })?;
+        let mut elements = Vec::with_capacity(selected.len());
+        let multi_valued = matches!(data.value_type, ValueType::Collection(_));
+        for target in selected {
+            match environment
+                .objects()
+                .resolve(&target, self.types, &manifest)
+            {
+                Resolution::Present => {}
+                Resolution::Dangling => {
+                    return Err(refuse(NavigationRefusal::TargetDangling {
+                        relationship: data.relationship.clone(),
+                        reference: target,
+                    }));
+                }
+                Resolution::Undecidable => {
+                    return Err(refuse(NavigationRefusal::TargetUndecidable {
+                        relationship: data.relationship.clone(),
+                        reference: target,
+                    }));
+                }
+            }
+            if multi_valued {
+                self.exec.bounds().poll()?;
+            }
+            elements.push(Value::Reference(target));
+        }
+        match data.value_type {
+            ValueType::Collection(collection_type) => {
+                let value = completed(form(
+                    collection_type,
+                    elements,
+                    self.exec.bounds(),
+                    self.exec.builder(),
+                ))?;
+                store(&mut self.values, self.exec, &value)
+            }
+            ValueType::Reference(_) => {
+                let Some(Value::Reference(reference)) =
+                    single_navigation_target(elements, 1, data.unique)?
+                else {
+                    return Err(Halt::Fault("executor-navigate-required-target-present"));
+                };
+                store(&mut self.values, self.exec, &Value::Reference(reference))
+            }
+            ValueType::Option(payload) => {
+                let target = single_navigation_target(elements, 0, data.unique)?;
+                let value = completed(filament_exact::OptionValue::construct(
+                    (**payload).checked_copy(self.exec.bounds(), self.exec.builder())?,
+                    target,
+                    self.exec.bounds(),
+                    self.exec.builder(),
+                ))?;
+                store(&mut self.values, self.exec, &value)
+            }
+            _ => Err(Halt::Fault("executor-navigate-result-type-is-checked")),
+        }
+    }
+
     pub fn run_contains(
         &mut self,
         data: &ContainsData,
@@ -2226,15 +2458,19 @@ impl Executor<'_, '_> {
         Ok(0)
     }
 
-    pub fn run_frame_address(&mut self, frame_word: i64) -> Result<i64, Halt> {
+    /// Borrow the checked argument words for a call frame.
+    ///
+    /// The returned slice is the frame's mutable argument storage. Backends
+    /// that need a native address must keep that conversion in their private
+    /// boundary layer.
+    pub fn run_frame_words(&mut self, frame_word: i64) -> Result<&mut [i64], Halt> {
         let index =
             usize::try_from(frame_word).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
         let slots = self
             .call_slots
             .get_mut(index)
             .ok_or(Halt::Fault("executor-call-frame-index"))?;
-        Ok(i64::try_from(slots.as_mut_ptr() as usize)
-            .map_err(|_| Halt::Fault("executor-call-frame-address"))?)
+        Ok(slots.as_mut_slice())
     }
 
     pub fn run_continuation_start(&mut self, count_word: i64) -> Result<i64, Halt> {

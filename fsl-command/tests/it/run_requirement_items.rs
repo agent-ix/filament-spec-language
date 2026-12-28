@@ -190,6 +190,182 @@ fn a_required_call_stopped_at_publication_uses_the_closed_cancelled_error_and_re
         .expect("the cancelled outcome has the existing closed lifecycle shape");
 }
 
+fn assert_stopped_call(error: &command::RunError, cause: &str, item_count: usize) {
+    assert_eq!(error.category().exit_code(), 22, "{error:?}");
+    let refusal = error.value().unwrap();
+    assert_eq!(refusal["code"], "cancelled", "{refusal}");
+    assert_eq!(refusal["cause"], cause, "{refusal}");
+    let bytes =
+        fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap();
+    let outcome: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(outcome["category"], "incomplete", "{outcome}");
+    assert_eq!(outcome["diagnostics"][0]["cause"], cause, "{outcome}");
+    assert_eq!(outcome["result"], Value::Null, "{outcome}");
+    let items = outcome["items"].as_array().map_or(&[][..], Vec::as_slice);
+    assert_eq!(items.len(), item_count, "{outcome}");
+    if item_count == 0 {
+        assert!(error.requirements().is_none(), "{error:?}");
+        assert!(error.sources().is_empty());
+    } else {
+        assert_eq!(error.requirements().unwrap().records.len(), item_count);
+        for item in items {
+            assert_eq!(item["record"]["result"], "incomplete", "{item}");
+            assert_eq!(
+                item["record"]["cause"],
+                json!({"kind": "cancelled", "source": cause}),
+                "{item}"
+            );
+        }
+    }
+    assert_execute_document_valid(&outcome);
+}
+
+#[test]
+#[trace("FR-296-AC-8", "FR-296-AC-9", "FR-961-AC-5")]
+fn a_stopped_call_classifies_the_retained_request_after_file_replacement() {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_analyze::provider::ProviderVerdict;
+
+    let directory = tempfile::tempdir().unwrap();
+    let requirements = || Some(json!({"backend": PROVIDER}));
+    for (before, after, item_count) in [(None, requirements(), 0), (requirements(), None, 3)] {
+        let path = sq(directory.path(), before);
+        let cancel = Cancel::new();
+        let selection = command::preflight_execution(
+            fsl_replay::ExecutionBackendChoice::Interpreter,
+            &path,
+            command::RunLimits::default(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(sq(directory.path(), after), path);
+        cancel.cancel(CancelCause::Requested);
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let mut negotiator = Counting {
+            negotiations: AtomicUsize::new(0),
+        };
+        let mut request = command::RunRequest::new(&path, &mut negotiator);
+        request.execution = Some(selection.execution());
+        request.providers = vec![recording_provider(&seen, ProviderVerdict::Proved)];
+        let error = command::run(&mut request).unwrap_err();
+        assert_stopped_call(&error, "requested", item_count);
+        assert_eq!(seen.lock().unwrap().settle_calls, 0);
+        assert_eq!(negotiator.negotiations.load(Ordering::Relaxed), 0);
+    }
+}
+
+#[test]
+#[trace("FR-296-AC-9", "FR-961-AC-5")]
+fn an_intake_deadline_does_not_admit_a_required_call() {
+    use command::{DeadlineCheckpoint, RunRequest};
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_analyze::provider::ProviderVerdict;
+    use std::time::Duration;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = sq(directory.path(), Some(json!({"backend": PROVIDER})));
+    std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Deadline);
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let mut negotiator = Counting {
+        negotiations: AtomicUsize::new(0),
+    };
+    let mut request = RunRequest::new(&path, &mut negotiator);
+    request.cancel = Some(&cancel);
+    request.providers = vec![recording_provider(&seen, ProviderVerdict::Proved)];
+    let error = command::run_with_test_clock(
+        &mut request,
+        Arc::new(|checkpoint| {
+            assert_ne!(checkpoint, DeadlineCheckpoint::RunRequiredCallAdmission);
+            Duration::ZERO
+        }),
+    )
+    .unwrap_err();
+    assert_stopped_call(&error, "deadline", 0);
+    assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+    assert_eq!(seen.lock().unwrap().settle_calls, 0);
+    assert_eq!(negotiator.negotiations.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+#[trace("FR-296-AC-9", "FR-961-AC-4", "FR-961-AC-5", "FR-961-AC-6")]
+fn a_requested_call_keeps_its_first_stop_across_item_admission() {
+    use command::{DeadlineCheckpoint, RunRequest};
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_analyze::provider::ProviderVerdict;
+    use fsl_foundation::Setting;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = sq(directory.path(), Some(json!({"backend": PROVIDER})));
+    let mut authored: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    authored["request"]["deadline_ms"] = json!(100);
+    std::fs::write(&path, authored.to_string()).unwrap();
+    let settings = std::collections::BTreeMap::from([(Setting::S1Nodes, 1)]);
+    let run = |expire, limit_compile| {
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let mut negotiator = Counting {
+            negotiations: AtomicUsize::new(0),
+        };
+        let mut request = RunRequest::new(&path, &mut negotiator);
+        request.cancel = Some(&cancel);
+        request.limits.deadline_ms = Some(160);
+        request.providers = vec![recording_provider(&seen, ProviderVerdict::Proved)];
+        if limit_compile {
+            request.overrides.limits = Some(&settings);
+        }
+        let intake = Arc::new(AtomicUsize::new(0));
+        let samples = intake.clone();
+        let reached = Arc::new(AtomicBool::new(false));
+        let observed = reached.clone();
+        let error = command::run_with_test_clock(
+            &mut request,
+            Arc::new(move |checkpoint| {
+                if checkpoint == DeadlineCheckpoint::Intake {
+                    let prior = samples.fetch_add(1, Ordering::Relaxed);
+                    return Duration::from_millis(if prior == 0 { 10 } else { 40 });
+                }
+                if checkpoint == DeadlineCheckpoint::RunRequiredCallAdmission {
+                    observed.store(true, Ordering::Relaxed);
+                }
+                Duration::from_millis(if expire && observed.load(Ordering::Relaxed) {
+                    110
+                } else {
+                    40
+                })
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(intake.load(Ordering::Relaxed), 1);
+        assert!(
+            reached.load(Ordering::Relaxed),
+            "the call reached admission"
+        );
+        assert_eq!(cancel.cause(), Some(CancelCause::Requested));
+        assert_eq!(seen.lock().unwrap().settle_calls, 0);
+        assert_eq!(negotiator.negotiations.load(Ordering::Relaxed), 0);
+        error
+    };
+
+    assert_stopped_call(&run(false, false), "requested", 3);
+    assert_stopped_call(&run(true, false), "requested", 0);
+    let limited = run(false, true);
+    assert_eq!(limited.category().exit_code(), 22);
+    assert!(limited.requirements().is_none());
+    let refusal = limited.value().unwrap();
+    assert_eq!(refusal["code"], "stage_limit_exceeded", "{refusal}");
+    let command::RunCause::Spine(failure) = &limited.cause else {
+        panic!("the source compile owns this limit: {limited:?}");
+    };
+    let limit = failure.refusal.limit().unwrap();
+    assert_eq!(limit.setting(), Setting::S1Nodes);
+    assert_eq!(limit.configured_bound(), 1);
+}
+
 /// FR-960-AC-1, FR-960-AC-2, FR-960-AC-4, FR-963-AC-1, FR-963-AC-3,
 /// FR-963-AC-4: `call.requirements` asks for settlement and names each
 /// item's backend; the three outcome forms report the items.

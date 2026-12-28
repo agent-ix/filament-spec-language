@@ -2375,6 +2375,71 @@ pub fn clone_recording_json_with_budget(
     admission.finish(result)
 }
 
+/// Borrow a materialized member of an already admitted canonical document.
+///
+/// The temporary JSON owner remains charged for the entire callback. The
+/// callback can admit an owned semantic value through the usual typed reader
+/// without copying or reserializing the surrounding document.
+///
+/// # Errors
+/// The original materialization failure, including cancellation and storage.
+#[implements("FR-1059-AC-4")]
+pub fn with_admitted_json_member<T>(
+    node: filament_canonical::NodeRef<'_>,
+    resources: ReferenceResources<'_>,
+    receive: impl FnOnce(&Value) -> T,
+) -> Result<T, ModelKeyError> {
+    let held = RefCell::new(None);
+    let admission = Admission::new(resources.bounds, resources.storage, &held);
+    let materialized = admission.admitted_member(node);
+    let value = json::DeepJson(Some(admission.finish(materialized)?));
+    Ok(receive(value.0.as_ref().expect("the admitted member remains owned")))
+}
+
+/// Borrow the bounded canonical spelling of an admitted result member.
+///
+/// The original typed leaf reader can consume the spelling while its scratch
+/// allocation is still charged to the same owner as the retained result.
+///
+/// # Errors
+/// The original canonical write or caller resource refusal.
+#[implements("FR-1059-AC-4")]
+pub fn with_canonical_member_text<T>(
+    node: filament_canonical::NodeRef<'_>,
+    max_bytes: u64,
+    resources: ReferenceResources<'_>,
+    receive: impl FnOnce(&str) -> T,
+) -> Result<T, ModelKeyError> {
+    use filament_canonical::{Encode, Limits};
+
+    let held = RefCell::new(None);
+    let admission = Admission::new(resources.bounds, resources.storage, &held);
+    let written = admission.encoded(Limits::new(max_bytes), |writer| node.encode_into(writer))?;
+    let text = std::str::from_utf8(&written)
+        .map_err(|_| ModelKeyError::Unsupported("native result member is not UTF-8"))?;
+    Ok(receive(text))
+}
+
+/// Borrow a canonical node from a native Exact leaf's owned JSON spelling.
+///
+/// The original Exact writer and the enclosing output writer retain their
+/// owners. The temporary arena stays charged here until the callback returns.
+///
+/// # Errors
+/// The original reader or caller resource refusal.
+#[implements("FR-1059-AC-3")]
+pub fn with_exact_leaf_member<T>(
+    leaf: &filament_exact::JsonObject,
+    max_bytes: u64,
+    resources: ReferenceResources<'_>,
+    receive: impl for<'d> FnOnce(filament_canonical::NodeRef<'d>) -> T,
+) -> Result<T, ModelKeyError> {
+    let held = RefCell::new(None);
+    let admission = Admission::new(resources.bounds, resources.storage, &held);
+    let document = admission.admit_document(leaf.canonical_text().as_bytes(), max_bytes)?;
+    Ok(receive(document.root()))
+}
+
 /// Materialize one already-admitted canonical document with privately held
 /// original number ownership hints. Hints confer no result/native authority.
 #[implements("FR-895-AC-57", "FR-895-AC-58")]

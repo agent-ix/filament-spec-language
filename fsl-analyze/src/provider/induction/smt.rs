@@ -3,8 +3,9 @@
 
 use super::{Candidate, InductionSelection, InductionSelectionRefusal, ProviderRequest};
 use crate::provider::{
-    decode_parameter_model, ModelShape, PackageBytes, ProviderAnswer, ProviderPluginInput,
-    ProviderVerdict, ScalarQueryInconclusiveCause, ScalarSmtModelFailure,
+    decode_parameter_model, model_definition, parse_scalar_value, read_smt_model, ModelShape,
+    PackageBytes, ProviderAnswer, ProviderPluginInput, ProviderVerdict,
+    ScalarQueryInconclusiveCause, ScalarSmtModelFailure, SCALAR_MODEL_MAX_DIGITS,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use filament_contract_model::CheckedNodeId;
@@ -383,9 +384,12 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
         let bytes = run
             .model()
             .ok_or(Refusal::Model(ScalarSmtModelFailure::MissingModel))?;
-        let (values, storage) =
+        let (values, storage) = if queries.has_exact_coordinates() {
+            decode_induction_coordinates(queries, parameters.len(), bytes, exec)?
+        } else {
             decode_parameter_model(parameters, bytes, ModelShape::ExactIntegers, exec)?
-                .map_err(Refusal::Model)?;
+        }
+        .map_err(Refusal::Model)?;
         let kept = exec
             .builder()
             .reserve(length_amount(parameters.len().saturating_mul(
@@ -506,6 +510,67 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
                 diagnostic: None,
             }))
     }
+}
+
+type CoordinateModel = Result<(Vec<filament_exact::Value>, StorageLease), ScalarSmtModelFailure>;
+
+fn decode_induction_coordinates(
+    queries: &InductionQueries,
+    arity: usize,
+    bytes: &[u8],
+    exec: &EvalContext<'_>,
+) -> Result<CoordinateModel, Stop> {
+    use filament_exact::Value;
+    use ScalarSmtModelFailure as Refusal;
+
+    let (entries, _tree) = match read_smt_model(bytes, exec)? {
+        Ok(model) => model,
+        Err(error) => return Ok(Err(error)),
+    };
+    let storage = exec.builder().reserve(length_amount(
+        arity
+            .saturating_mul(std::mem::size_of::<Option<Value>>())
+            .saturating_add(arity.saturating_mul(std::mem::size_of::<Value>())),
+    ))?;
+    let mut assignments = Vec::with_capacity(arity);
+    assignments.resize_with(arity, || None);
+    for entry in &entries {
+        exec.bounds().poll()?;
+        let Some((name, sort, sexp)) = model_definition(entry) else {
+            return Ok(Err(Refusal::NonIntegralValue));
+        };
+        let Some(index) = name
+            .strip_prefix('p')
+            .and_then(|position| position.parse::<usize>().ok())
+        else {
+            return Ok(Err(Refusal::UnknownParameter));
+        };
+        let Some(slot) = assignments
+            .get_mut(index)
+            .filter(|_| name == format!("p{index}"))
+        else {
+            return Ok(Err(Refusal::UnknownParameter));
+        };
+        if sort.is_some_and(|sort| sort != "Int") {
+            return Ok(Err(Refusal::WrongSort));
+        }
+        if slot.is_some() {
+            return Ok(Err(Refusal::DuplicateParameter));
+        }
+        let coordinate = match parse_scalar_value(sexp, SCALAR_MODEL_MAX_DIGITS, exec)? {
+            Ok(Value::Integer(coordinate)) => coordinate,
+            Ok(_) => return Ok(Err(Refusal::WrongSort)),
+            Err(error) => return Ok(Err(error)),
+        };
+        let Some(value) = queries.decode_exact_coordinate(&coordinate, exec)? else {
+            return Ok(Err(Refusal::OutOfDomain));
+        };
+        *slot = Some(value);
+    }
+    let Some(values) = assignments.into_iter().collect::<Option<Vec<_>>>() else {
+        return Ok(Err(Refusal::MissingParameter));
+    };
+    Ok(Ok((values, storage)))
 }
 
 impl ProviderRequest<'_> {

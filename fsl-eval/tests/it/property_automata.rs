@@ -18,14 +18,19 @@ use fsl_eval::automaton::{
     AutomatonKind, Gba, GbaBuilder, Guard, Letter, Monitor, PropertyAutomaton, StateId,
 };
 use fsl_eval::temporal::{
-    evaluate, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
-    TemporalTrace,
+    evaluate, evaluate_finite_window, AtomReading, ClockCover, IndeterminateReason, LetterStop,
+    LowerBoundary, TemporalLetters, TemporalOutcome, TemporalPosition, TemporalTrace,
+    TimestampedObservation, TimestampedTrace, Watermark, WindowClock, WindowProgress,
+    WindowVerdict,
 };
+use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, Fixture, EVENT, INFINITE};
 
 const LIMIT: u64 = 1 << 16;
+const FIXED_SAMPLE: &str = "filament.temporal.fixed-sample.false-extension/v1";
+const FINITE_WINDOW: &str = "filament.temporal.timestamped-event.finite-window/v1";
 const WHEN: &str = "on each (q: Counter) when (true)";
 const EACH: &str = "on each (q: Counter)";
 const ORIGIN: &str = "on origin";
@@ -171,8 +176,233 @@ fn reading(holds: bool) -> AtomReading {
     }
 }
 
+/// Read a one-atom TP3 trace whose event stamps are exact unit-spaced steps.
+struct StepLetters<'a> {
+    values: &'a [bool],
+}
+
+impl TemporalLetters for StepLetters<'_> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
+    fn atom(
+        &mut self,
+        _node: FormulaNodeId,
+        position: TemporalPosition,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<AtomReading, LetterStop> {
+        let index = usize::try_from(position.index()).expect("small test position");
+        Ok(reading(
+            *self.values.get(index).expect("admitted observation"),
+        ))
+    }
+
+    fn activation(
+        &mut self,
+        _position: TemporalPosition,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<AtomReading, LetterStop> {
+        Ok(AtomReading::True)
+    }
+}
+
+/// A deliberately narrow bridge for X7: unit-spaced, exact TP3 Steps inputs
+/// can be represented by the event-position automaton once watermark and
+/// completeness both establish the same inclusive horizon. It never turns an
+/// open or incomplete window into false extension.
+fn settled_step_automaton_trace(
+    watermark: Watermark,
+    completeness: ProgressCompleteness,
+    deadline: u64,
+) -> Option<TemporalTrace> {
+    let watermark = match watermark {
+        Watermark::Inclusive(tick) => i128::from(tick),
+        Watermark::HalfOpen { end } => i128::from(end) - 1,
+    };
+    let complete_through = match completeness {
+        ProgressCompleteness::Complete { through } => i128::from(through),
+        ProgressCompleteness::Incomplete => return None,
+    };
+    (watermark >= i128::from(deadline) && complete_through >= i128::from(deadline)).then_some(
+        TemporalTrace::Finite {
+            len: deadline.checked_add(1).expect("small test horizon"),
+        },
+    )
+}
+
+fn step_window_verdict(
+    body: &str,
+    values: &[bool],
+    watermark: Watermark,
+    completeness: ProgressCompleteness,
+) -> WindowVerdict {
+    let fixture = fixture(FINITE_WINDOW, "c: Counter", ORIGIN, body);
+    assert!(!values.is_empty(), "a finite-window trace has an origin");
+    let progress = WindowProgress {
+        watermark,
+        completeness,
+        scope: ProgressClosure::Closed,
+        execution: ProgressClosure::Closed,
+        lower_boundary: LowerBoundary::AuthoritativeOrigin,
+    };
+    let observations = values
+        .iter()
+        .enumerate()
+        .map(|(index, holds)| TimestampedObservation {
+            stamp: u64::try_from(index).expect("small test stamp"),
+            order_key: None,
+            observation: format!("p={holds}"),
+        })
+        .collect();
+    let trace = TimestampedTrace::admit(
+        fixture.clause.name(),
+        WindowClock {
+            name: "steps".to_owned(),
+            profile: "exact-unit-steps".to_owned(),
+            unit: "tick".to_owned(),
+            cover: ClockCover::Exact,
+        },
+        observations,
+        progress,
+    )
+    .expect("unit-spaced observations and the progress assertion admit");
+    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+        &fixture.clause,
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("checked clause facts");
+    let mut letters = StepLetters { values };
+    let mut meter = crate::ctx();
+    let report = evaluate_finite_window(&facts, &trace, &mut letters, &mut meter)
+        .expect("finite-window evaluation completes");
+    report.verdict
+}
+
+/// IR-1783: adapt a TP3 Steps window to the event-position automaton only
+/// when exact unit-spaced input has reached its inclusive deadline in both
+/// watermark and completeness. Half-open `end = k + 1` is equivalent to
+/// inclusive `k`; either progress signal short of the deadline prevents the
+/// adapter from claiming a closed trace.
+#[trace("FR-338-AC-6")]
+#[test]
+fn steps_watermark_adapter_matches_the_event_position_automaton() {
+    let complete = ProgressCompleteness::Complete { through: 2 };
+    for body in ["eventually[0,2] holds(p)", "always[0,2] holds(p)"] {
+        let event = bounded(body);
+        for bits in 0_u8..8 {
+            let values: Vec<bool> = (0..3).map(|index| bits & (1 << index) != 0).collect();
+            let word: Vec<Letter> = values
+                .iter()
+                .map(|holds| letter(&event, *holds, false))
+                .collect();
+            let automaton_trace =
+                settled_step_automaton_trace(Watermark::Inclusive(2), complete, 2)
+                    .expect("inclusive watermark and completeness establish the deadline");
+            let temporal = evaluator_outcome(&event, &word, automaton_trace);
+            let mut monitor = Monitor::bad_prefix(&event.gba, LIMIT)
+                .expect("bounded eventuality and always are safety properties");
+            let mut state = monitor.initial().expect("the initial state fits");
+            for observed in &word {
+                state = monitor.step(state, *observed).expect("the letter fits");
+            }
+            let monitor_holds = monitor
+                .false_extension_rejects(state)
+                .map(|rejects| !rejects)
+                .expect("finite false extension fits");
+            match temporal {
+                TemporalOutcome::Holds => assert!(monitor_holds, "{body}, word {bits:03b}"),
+                TemporalOutcome::Violated { at } => {
+                    assert!(!monitor_holds, "{body}, word {bits:03b}");
+                    assert_eq!(at, TemporalPosition::new(0), "{body}, word {bits:03b}");
+                }
+                other => panic!("{body}, word {bits:03b}: unexpected evaluator result {other:?}"),
+            }
+
+            for watermark in [Watermark::Inclusive(2), Watermark::HalfOpen { end: 3 }] {
+                assert_eq!(
+                    settled_step_automaton_trace(watermark, complete, 2),
+                    Some(TemporalTrace::Finite { len: 3 }),
+                    "the adapter preserves the inclusive deadline"
+                );
+                let actual = step_window_verdict(body, &values, watermark, complete);
+                match (monitor_holds, actual) {
+                    (true, WindowVerdict::Holds) => {}
+                    (false, WindowVerdict::Violated { at }) => {
+                        assert_eq!(at, TemporalPosition::new(0));
+                    }
+                    (expected, other) => panic!(
+                        "TP3 Steps verdict differs for {body}, word {bits:03b}, {watermark:?}: expected holds={expected}, got {other:?}"
+                    ),
+                }
+            }
+        }
+    }
+
+    assert!(settled_step_automaton_trace(
+        Watermark::Inclusive(2),
+        ProgressCompleteness::Incomplete,
+        2,
+    )
+    .is_none());
+    assert!(settled_step_automaton_trace(Watermark::Inclusive(1), complete, 2,).is_none());
+    assert!(settled_step_automaton_trace(
+        Watermark::HalfOpen { end: 2 },
+        complete,
+        2,
+    )
+    .is_none());
+    assert!(settled_step_automaton_trace(
+        Watermark::Inclusive(2),
+        ProgressCompleteness::Complete { through: 1 },
+        2,
+    )
+    .is_none());
+    let all_false = [false, false, false];
+    assert!(matches!(
+        step_window_verdict(
+            "eventually[0,2] holds(p)",
+            &all_false,
+            Watermark::Inclusive(1),
+            complete,
+        ),
+        WindowVerdict::Pending { deadline: 2, .. }
+    ));
+    assert!(matches!(
+        step_window_verdict(
+            "eventually[0,2] holds(p)",
+            &all_false,
+            Watermark::Inclusive(2),
+            ProgressCompleteness::Incomplete,
+        ),
+        WindowVerdict::Indeterminate { .. }
+    ));
+    assert!(matches!(
+        step_window_verdict(
+            "eventually[0,2] holds(p)",
+            &all_false,
+            Watermark::HalfOpen { end: 2 },
+            complete,
+        ),
+        WindowVerdict::Pending { deadline: 2, .. }
+    ));
+    assert!(matches!(
+        step_window_verdict(
+            "eventually[0,2] holds(p)",
+            &all_false,
+            Watermark::Inclusive(2),
+            ProgressCompleteness::Complete { through: 1 },
+        ),
+        WindowVerdict::Indeterminate {
+            at: _,
+            reason: IndeterminateReason::IncompleteInput,
+        }
+    ));
+}
+
 /// Whether the clause holds on `trace` over `word`, by the evaluator.
-fn evaluator_holds(subject: &Subject, word: &[Letter], trace: TemporalTrace) -> bool {
+fn evaluator_outcome(subject: &Subject, word: &[Letter], trace: TemporalTrace) -> TemporalOutcome {
     let loop_edge_counts = match (trace, subject.property.uncounted()) {
         (TemporalTrace::Lasso { prefix, .. }, Some(uncounted)) => usize::try_from(prefix)
             .ok()
@@ -186,11 +416,295 @@ fn evaluator_holds(subject: &Subject, word: &[Letter], trace: TemporalTrace) -> 
         loop_edge_counts,
     };
     let mut meter = crate::ctx();
-    match evaluate(&subject.fixture.clause, trace, &mut letters, &mut meter) {
-        Ok(TemporalOutcome::Holds) => true,
-        Ok(TemporalOutcome::Violated { .. }) => false,
+    evaluate(&subject.fixture.clause, trace, &mut letters, &mut meter)
+        .unwrap_or_else(|error| panic!("{}: the evaluator stopped: {error:?}", subject.body))
+}
+
+fn evaluator_holds(subject: &Subject, word: &[Letter], trace: TemporalTrace) -> bool {
+    match evaluator_outcome(subject, word, trace) {
+        TemporalOutcome::Holds => true,
+        TemporalOutcome::Violated { .. } => false,
         other => panic!("{}: the evaluator settled {other:?}", subject.body),
     }
+}
+
+fn assert_violated_at(outcome: TemporalOutcome, expected: u64, case: &str) {
+    match outcome {
+        TemporalOutcome::Violated { at } => {
+            assert_eq!(at, TemporalPosition::new(expected), "{case}");
+        }
+        other => panic!("{case}: expected a violation, got {other:?}"),
+    }
+}
+
+/// The first finite bad prefix, if the supplied word already violates the
+/// automaton. Terminal false extension is checked separately because it can
+/// settle a closed trace without changing the activation's failure position.
+fn monitor_first_bad_prefix(automaton: &Gba, word: &[Letter]) -> Option<u64> {
+    let mut monitor = Monitor::bad_prefix(automaton, LIMIT).expect("a safety automaton");
+    let mut state = monitor.initial().expect("the initial state fits");
+    for (position, letter) in word.iter().enumerate() {
+        state = monitor
+            .step(state, *letter)
+            .expect("the monitor reads the letter");
+        if monitor.is_rejecting(state).expect("a reached state") {
+            return Some(u64::try_from(position).expect("a small position"));
+        }
+    }
+    None
+}
+
+fn letter(subject: &Subject, holds: bool, activates: bool) -> Letter {
+    let mut result = if holds {
+        Letter::default().with(atom(0))
+    } else {
+        Letter::default()
+    };
+    if activates {
+        if let Some(when) = subject.property.when() {
+            result = result.with(when);
+        }
+    }
+    result
+}
+
+fn published_oracle() -> serde_json::Value {
+    serde_json::from_str(include_str!("../fixtures/ir-1783-temporal-oracle.json"))
+        .expect("the published IR-1783 oracle vectors are valid JSON")
+}
+
+fn oracle_text<'a>(case: &'a serde_json::Value, key: &str) -> &'a str {
+    case.get(key)
+        .and_then(serde_json::Value::as_str)
+        .expect("the oracle field is text")
+}
+
+fn oracle_levels(case: &serde_json::Value) -> Vec<i64> {
+    case.get("levels")
+        .and_then(serde_json::Value::as_array)
+        .expect("the oracle field is a level array")
+        .iter()
+        .map(|level| level.as_i64().expect("an integer level"))
+        .collect()
+}
+
+/// IR-1783: published prefix vectors go through the evaluator and monitor for
+/// both finite false-extension profiles. The all-true prefix only fails when
+/// closed, which distinguishes terminal extension from a bad prefix already
+/// observed by the monitor.
+#[trace("FR-338-AC-6")]
+#[test]
+fn published_profile_boundary_vectors_match_temporal_trace() {
+    let oracle = published_oracle();
+    let finite = &oracle["finite_prefix"];
+    let finite_body = oracle_text(finite, "body");
+    let levels = oracle_levels(finite);
+    for profile in [EVENT, FIXED_SAMPLE] {
+        let subject = subject_with(profile, ORIGIN, finite_body);
+        let word: Vec<Letter> = levels
+            .iter()
+            .map(|level| letter(&subject, *level == 2, false))
+            .collect();
+        for prefix_len in 1..=word.len() {
+            let prefix = &word[..prefix_len];
+            let outcome = evaluator_outcome(
+                &subject,
+                prefix,
+                TemporalTrace::Finite {
+                    len: u64::try_from(prefix_len).expect("small prefix"),
+                },
+            );
+            let evaluator_violates = matches!(outcome, TemporalOutcome::Violated { .. });
+            let first_bad = monitor_first_bad_prefix(&subject.gba, prefix);
+            let mut monitor = Monitor::bad_prefix(&subject.gba, LIMIT).expect("a safety automaton");
+            let mut state = monitor.initial().expect("the initial state fits");
+            for letter in prefix {
+                state = monitor
+                    .step(state, *letter)
+                    .expect("the monitor reads the letter");
+            }
+            let terminal_rejects = monitor
+                .false_extension_rejects(state)
+                .expect("terminal false extension fits");
+            assert_eq!(
+                evaluator_violates,
+                first_bad.is_some() || terminal_rejects,
+                "{profile} prefix {prefix_len}: evaluator {outcome:?}, first bad {first_bad:?}, terminal {terminal_rejects}"
+            );
+            assert!(evaluator_violates, "the oracle vector refutes at origin");
+        }
+        assert_eq!(
+            monitor_first_bad_prefix(&subject.gba, &word),
+            finite["first_bad_prefix"].as_u64(),
+            "{profile}: the second position is the first bad prefix"
+        );
+
+        let terminal = &oracle["terminal_closure"];
+        let closed = subject_with(profile, ORIGIN, oracle_text(terminal, "body"));
+        let all_true: Vec<Letter> = oracle_levels(terminal)
+            .iter()
+            .map(|_| letter(&closed, true, false))
+            .collect();
+        assert_violated_at(
+            evaluator_outcome(
+                &closed,
+                &all_true,
+                TemporalTrace::Finite {
+                    len: u64::try_from(all_true.len()).expect("small trace"),
+                },
+            ),
+            terminal["violation_at"]
+                .as_u64()
+                .expect("an origin position"),
+            "FR-327-AC-1 false extension at closure",
+        );
+        let mut monitor =
+            Monitor::bad_prefix(&closed.gba, LIMIT).expect("a bounded safety automaton");
+        let mut state = monitor.initial().expect("the initial state fits");
+        for letter in all_true {
+            state = monitor
+                .step(state, letter)
+                .expect("the monitor reads the letter");
+        }
+        assert!(!monitor
+            .is_rejecting(state)
+            .expect("the reached state exists"));
+        assert!(monitor
+            .false_extension_rejects(state)
+            .expect("closure fits"));
+    }
+}
+
+/// FR-327-AC-1's exact three-position Counter corpus is part of the public
+/// oracle. Compare all four outcomes and origin locations with the bounded
+/// automaton, including its terminal false extension.
+#[trace("TC-837", "FR-327-AC-1")]
+#[test]
+fn published_fr327_ac1_vector_matches_the_event_position_automaton() {
+    let oracle = published_oracle();
+    let corpus = &oracle["fr327_ac1"];
+    assert_eq!(
+        oracle_text(corpus, "profile"),
+        EVENT,
+        "the vector names the event-position profile"
+    );
+    let levels = oracle_levels(corpus);
+    assert_eq!(levels, [0, 1, 2], "the FR-327-AC-1 Counter corpus");
+
+    for case in corpus["cases"].as_array().expect("the four AC-1 cases") {
+        let body = oracle_text(case, "body");
+        let atom_body = oracle_text(case, "atom");
+        let subject = bounded(body);
+        let word: Vec<Letter> = levels
+            .iter()
+            .map(|level| {
+                let atom_holds = match atom_body {
+                    "c.level = 2" => *level == 2,
+                    "c.level <= 2" => *level <= 2,
+                    "c.level > 2" => *level > 2,
+                    other => panic!("unrecognized AC-1 atom {other}"),
+                };
+                letter(&subject, atom_holds, false)
+            })
+            .collect();
+        let outcome = evaluator_outcome(
+            &subject,
+            &word,
+            TemporalTrace::Finite {
+                len: levels.len() as u64,
+            },
+        );
+        let expected = oracle_text(case, "expected");
+        match expected {
+            "holds" => assert!(
+                matches!(outcome, TemporalOutcome::Holds),
+                "{body}: {outcome:?}"
+            ),
+            "violated" => assert_violated_at(
+                outcome,
+                case["at"].as_u64().expect("violation position"),
+                body,
+            ),
+            other => panic!("unknown expected outcome {other}"),
+        }
+
+        let first_bad = monitor_first_bad_prefix(&subject.gba, &word);
+        let mut monitor = Monitor::bad_prefix(&subject.gba, LIMIT).expect("a safety automaton");
+        let mut state = monitor.initial().expect("the initial state fits");
+        for letter in &word {
+            state = monitor
+                .step(state, *letter)
+                .expect("the monitor reads the letter");
+        }
+        let terminal_rejects = monitor
+            .false_extension_rejects(state)
+            .expect("terminal false extension fits");
+        let automaton_violates = first_bad.is_some() || terminal_rejects;
+        assert_eq!(
+            automaton_violates,
+            expected == "violated",
+            "{body}: first bad prefix {first_bad:?}, terminal rejects {terminal_rejects}"
+        );
+        let expected_first_bad = case["first_bad_prefix"].as_u64();
+        assert_eq!(
+            first_bad, expected_first_bad,
+            "{body}: monitor first bad prefix differs from its oracle"
+        );
+        if case.get("closure_mutation").is_some() {
+            assert_eq!(
+                oracle_text(case, "closure_mutation"),
+                "true_extension",
+                "the vector names the closure mutation"
+            );
+            let evaluator_violates = case["expected"] == "violated";
+            assert!(evaluator_violates, "the closure control must be observable");
+            let mut mutated_monitor =
+                Monitor::bad_prefix(&subject.gba, LIMIT).expect("a safety automaton");
+            let mut mutated_state = mutated_monitor.initial().expect("the initial state fits");
+            for observed in &word {
+                mutated_state = mutated_monitor
+                    .step(mutated_state, *observed)
+                    .expect("the monitor reads the observed prefix");
+            }
+            mutated_state = mutated_monitor
+                .step(mutated_state, Letter::default().with(atom(0)))
+                .expect("the mutated closure appends a true letter");
+            assert!(
+                !mutated_monitor
+                    .is_rejecting(mutated_state)
+                    .expect("the mutated state exists"),
+                "true-extension mutant must miss the closure-only violation"
+            );
+        }
+    }
+}
+
+/// The FR-329-AC-1 three-position lasso is checked by both semantic routes:
+/// the evaluator reports the refutation at the origin and the liveness
+/// automaton accepts that violating lasso.
+#[trace("TC-839", "FR-329-AC-1")]
+#[test]
+fn published_lasso_vector_matches_temporal_trace() {
+    let oracle = published_oracle();
+    let lasso = &oracle["infinite_lasso"];
+    let subject = infinite(oracle_text(lasso, "body"));
+    let word: Vec<Letter> = oracle_levels(lasso)
+        .iter()
+        .map(|level| letter(&subject, *level == 0, false))
+        .collect();
+    assert_violated_at(
+        evaluator_outcome(
+            &subject,
+            &word,
+            TemporalTrace::Lasso {
+                prefix: lasso["prefix"].as_u64().expect("a loop prefix"),
+                loop_len: lasso["loop_len"].as_u64().expect("a loop length"),
+            },
+        ),
+        lasso["violation_at"].as_u64().expect("an origin position"),
+        "infinite lasso violation location",
+    );
+    assert!(accepts(&subject.gba, &word, 0));
 }
 
 /// Whether `gba` accepts the lasso `word`, whose loop starts at `prefix`: a
@@ -410,6 +924,27 @@ fn bounded_agrees(body: &str, longest: usize) {
     let subject = bounded(body);
     assert_eq!(subject.property.kind(), AutomatonKind::Bounded, "{body}");
     assert!(agree(&subject, longest) > 0);
+}
+
+/// IR-1783 X7: closed event-position monitors agree with TemporalTrace over
+/// every one-atom word through k+2 positions at the required k sweep.
+#[trace("FR-338-AC-6")]
+#[test]
+fn the_published_k_sweep_matches_closed_temporal_traces() {
+    let oracle = published_oracle();
+    let sweep = oracle["k_sweep"].as_array().expect("the X7 k sweep");
+    let sweep: Vec<usize> = sweep
+        .iter()
+        .map(|k| usize::try_from(k.as_u64().expect("integer k")).expect("small k"))
+        .collect();
+    assert_eq!(sweep, [1, 2, 4, 8], "the required X7 horizon values");
+    for k in sweep {
+        let body = format!("eventually[0,{k}] holds(p)");
+        let subject = bounded(&body);
+        assert_eq!(subject.property.kind(), AutomatonKind::Bounded, "{body}");
+        let compared = agree(&subject, k + 2);
+        assert!(compared > 0, "{body}: no finite words were compared");
+    }
 }
 
 /// SM-6: a bounded formula gets a finite monitor that answers to the closed
@@ -1620,8 +2155,17 @@ fn randomized_untimed_lassos_match_the_temporal_evaluator() {
 /// translation for a safety formula with a false lasso.
 #[test]
 fn randomized_lasso_oracle_rejects_an_all_accepting_mutation() {
-    let subject = infinite("always holds(a0)");
-    let word = [Letter::from_bits(0)];
+    let oracle = published_oracle();
+    let vector = &oracle["mutation_control"];
+    assert_eq!(oracle_text(vector, "mutant"), "all_accepting");
+    let subject = infinite(oracle_text(vector, "body"));
+    let word: Vec<Letter> = oracle_levels(vector)
+        .iter()
+        .map(|level| Letter::from_bits(u64::try_from(*level).expect("letter bits")))
+        .collect();
+    let prefix =
+        usize::try_from(vector["prefix"].as_u64().expect("loop prefix")).expect("small prefix");
+    let loop_len = vector["loop_len"].as_u64().expect("loop length");
     let mut mutated = GbaBuilder::new();
     mutated
         .add_transition(Gba::INITIAL, Guard::always(), Gba::INITIAL)
@@ -1631,12 +2175,13 @@ fn randomized_lasso_oracle_rejects_an_all_accepting_mutation() {
         &subject,
         &word,
         TemporalTrace::Lasso {
-            prefix: 0,
-            loop_len: 1,
+            prefix: u64::try_from(prefix).expect("small prefix"),
+            loop_len,
         },
     );
+    assert_eq!(oracle_text(vector, "expected"), "violated");
     assert!(!expected_acceptance, "the false atom makes always false");
-    assert_ne!(accepts(&mutated, &word, 0), expected_acceptance);
+    assert_ne!(accepts(&mutated, &word, prefix), expected_acceptance);
 }
 
 /// The randomized differential also covers finite closed traces under both

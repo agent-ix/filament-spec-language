@@ -148,6 +148,91 @@ impl ExpressionLocationWire {
             &self.path,
         )
     }
+
+    /// Check this spelling against a location supplied by the admitted package.
+    ///
+    /// The comparison borrows the already checked path. It does not build a
+    /// new path or grant authority to a name or position from the wire.
+    ///
+    /// # Errors
+    /// The caller's cancellation or deadline stop.
+    #[implements("FR-1059-AC-4")]
+    pub fn matches_checked(
+        &self,
+        checked: &Location,
+        bounds: &filament_exact::Bounds,
+    ) -> Result<bool, filament_exact::Stop> {
+        bounds.poll()?;
+        if self.path.len() != checked.depth() || !self.declaration.matches(&checked.origin) {
+            return Ok(false);
+        }
+        for (candidate, (_, index)) in self.path.iter().rev().zip(checked.ancestry()) {
+            bounds.poll()?;
+            if *candidate != index {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+impl DeclarationWire {
+    fn matches(&self, origin: &Declaration) -> bool {
+        match (self, origin) {
+            (
+                Self::Body { function, index },
+                Declaration::Body {
+                    function: name,
+                    index: position,
+                },
+            )
+            | (
+                Self::Measure { function, index },
+                Declaration::Measure {
+                    function: name,
+                    index: position,
+                },
+            )
+            | (
+                Self::StateClause {
+                    clause: function,
+                    index,
+                },
+                Declaration::StateClause {
+                    clause: name,
+                    index: position,
+                },
+            ) => function == name && index == position,
+            (Self::Expression, Declaration::Expression) => true,
+            (Self::TypeDeclaration { name }, Declaration::TypeDeclaration { name: checked }) => {
+                name == checked
+            }
+            (
+                Self::ProtocolAttempt { protocol, attempt },
+                Declaration::ProtocolAttempt {
+                    protocol: checked_protocol,
+                    attempt: checked_attempt,
+                },
+            ) => protocol == checked_protocol && attempt == checked_attempt,
+            (
+                Self::ModelOperationClause {
+                    operation,
+                    clause,
+                    position,
+                },
+                Declaration::ModelOperationClause {
+                    operation: name,
+                    kind,
+                    position: index,
+                },
+            ) => {
+                operation == name
+                    && OperationClauseKind::from(*clause) == *kind
+                    && position == index
+            }
+            _ => false,
+        }
+    }
 }
 
 impl ExpressionLocationWire {
@@ -190,5 +275,43 @@ impl ExpressionLocationWire {
         (core::mem::size_of::<Self>() as u128)
             + (self.path.len() as u128) * (core::mem::size_of::<usize>() as u128)
             + (text as u128)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::{Bounds, Cancel, CancelCause, Stop};
+    use ix_trace_rs::trace;
+
+    #[trace("FR-1059-AC-4")]
+    #[test]
+    fn expression_location_spelling_checks_the_original_owner_and_path() {
+        let owner = Declaration::Body {
+            function: "check".into(),
+            index: 1,
+        };
+        let location = Location::at(owner.clone(), &[2, 5, 3]);
+        let candidate = ExpressionLocationWire::of(&location);
+        let cancel = Cancel::new();
+        let bounds = Bounds::new(crate::setting::default_value_limits(), cancel.clone());
+        assert!(candidate.matches_checked(&location, &bounds).unwrap());
+        assert!(!candidate
+            .matches_checked(&Location::at(owner, &[3, 5, 2]), &bounds)
+            .unwrap());
+        let other = Declaration::Measure {
+            function: "check".into(),
+            index: 1,
+        };
+        assert!(!candidate
+            .matches_checked(&Location::at(other, &[2, 5, 3]), &bounds)
+            .unwrap());
+        cancel.cancel(CancelCause::Requested);
+        assert!(matches!(
+            candidate.matches_checked(&location, &bounds),
+            Err(Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        ));
     }
 }

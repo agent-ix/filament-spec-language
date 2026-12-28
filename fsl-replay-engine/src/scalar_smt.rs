@@ -12,6 +12,8 @@ mod universal;
 pub use induction::{
     encode_induction_queries, InductionEncodingRefusal, InductionQueries, InductionQueryPart,
 };
+#[cfg(feature = "test-support")]
+pub use induction::encode_exact_induction_candidate;
 
 use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeId, NodeKind, OrderedKind,

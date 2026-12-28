@@ -21,7 +21,9 @@ use filament_semantic_value::relationship_extent::{
 use filament_semantic_value::value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
-use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_eval::execution::{
+    CallLimits, EntrySelection, Interpreter, PrepareLimits, SuppliedBackend,
+};
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -160,7 +162,7 @@ impl PopulationEnumerator<DeclarationKey> for Rows {
 
 /// TC-1040 step 9: `self.home.level < 50` over the current snapshot `N`,
 /// `self` `p1`, housed by `t1` at level 10.
-#[trace("TC-1040", "FR-107-AC-17")]
+#[trace("TC-1040", "FR-107-AC-17", "FR-294-AC-1")]
 #[test]
 fn a_selection_on_a_navigation_is_located_at_the_referenced_object() {
     let package = orders_package();
@@ -272,18 +274,36 @@ fn a_selection_on_a_navigation_is_located_at_the_referenced_object() {
         created: Vec::new(),
         deleted: Vec::new(),
     };
-    let evaluation = package
+    let bounds = crate::support::route::bounds();
+    let name = QualifiedName::unqualified("TankLevel", &bounds, &crate::support::kernel::storage())
+        .expect("the clause name is admitted");
+    let prepared = Interpreter
+        .prepare_entries(
+            &package,
+            &[EntrySelection::clause(name.clone())],
+            &PrepareLimits::default(),
+            bounds.cancel(),
+        )
+        .expect("the interpreter prepares the clause");
+    let evaluation = prepared
         .evaluate_clause(
-            &QualifiedName::unqualified(
-                "TankLevel",
-                &crate::support::kernel::bounds(),
-                &crate::support::kernel::storage(),
-            )
-            .unwrap(),
+            &name,
             &observations,
-            &mut crate::support::route::root(&crate::support::route::bounds()),
+            &CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
+            &mut crate::support::route::root(&bounds),
+            bounds.cancel(),
         )
         .expect("the clause evaluates");
+    let receiver = evaluation
+        .receiver_path()
+        .expect("the receiver is reported");
+    assert!(receiver.steps.is_empty());
+    assert!(matches!(
+        &receiver.subject,
+        ValuePathSubject::Object(reference) if reference == &observations.self_object
+    ));
     assert!(matches!(
         evaluation.evaluation.outcome,
         filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(

@@ -727,8 +727,7 @@ mod deep_tests {
     }
 
     /// FR-356-AC-5: `Reader::integer` finds the literal at the bottom of a
-    /// 100,000-deep aggregate on a 512 KiB stack. The term is leaked:
-    /// dropping it is the contract model's derived recursion.
+    /// 100,000-deep aggregate, then the term drops on the same 512 KiB stack.
     #[trace("FR-356-AC-5")]
     #[test]
     fn integer_reads_through_a_deep_aggregate_on_a_small_stack() {
@@ -745,10 +744,10 @@ mod deep_tests {
                     term = CheckedTerm::aggregate(vec![term]);
                 }
                 assert_eq!(Reader::integer(&term), Some(7));
-                std::mem::forget(term);
+                drop(term);
             })
             .expect("the thread starts")
             .join()
-            .expect("the read does not overflow the stack");
+            .expect("the read and drop do not overflow the stack");
     }
 }

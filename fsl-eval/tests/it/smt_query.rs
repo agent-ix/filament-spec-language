@@ -574,6 +574,291 @@ fn counter(profile: &str, formulas: &[&str]) -> SmtQuery {
     counter_with(COUNTER_CONTRACT, profile, formulas)
 }
 
+#[trace("FR-315-AC-67", "FR-315-AC-68")]
+#[test]
+fn exact_model_preserves_decimal_payloads_through_a_native_step() {
+    use filament_exact::{Integer, Rational};
+    use fsl_eval::model_subject::AtomStop;
+    use fsl_eval::simulation::model::ClauseOutcome;
+    use fsl_eval::smt::{
+        encode_exact_model_candidate, ExactModelFailure, ExactModelFamily, ExactModelValue,
+    };
+    use fsl_semantics::model::observation::document_reference;
+
+    let mut rate = field(
+        "Counter",
+        "rate",
+        "ix://filament/native/Decimal",
+        "required",
+    );
+    rate["decimal"] = json!({"precision": 3, "scale": 2});
+    let document = document(
+        "Counter",
+        vec![field("Counter", "value", &ident("Level"), "required"), rate],
+        vec![operation("Counter", "inc", &["value"])],
+    );
+    let mut world = world(
+        ("Counter", "c"),
+        &document,
+        COUNTER_CONTRACT,
+        BOUNDED,
+        &[
+            "always[0,1] holds(c.rate = c.rate and c.value = 0)",
+            "always[0,2] holds(c.rate = c.rate and c.value = 0)",
+            "always[0,1] holds(if c.value = 0 then false else (let d: Decimal[0, 20; 0, 2; exact] = decimal(1,0) in d / decimal(3,0) = d))",
+            "always[0,1] holds(if c.value = 0 then true else (let d: Decimal[0, 20; 0, 2; exact] = decimal(1,0) in d / decimal(3,0) = d))",
+            "always[0,4] holds(c.rate = c.rate and c.value <= 3)",
+        ],
+        &[(
+            "c",
+            json!({"value": {"integer": "0"}, "rate": {"kind": "decimal", "coefficient": "15", "scale": "1"}}),
+        )],
+    );
+    let mut second: Json =
+        serde_json::from_slice(&world.snapshots[&world.initial]).expect("a fixture snapshot");
+    second["identity"]["identity"] = json!("s1");
+    second["populations"][0]["objects"][0]["fields"]["rate"] =
+        json!({"kind": "decimal", "coefficient": "150", "scale": "2"});
+    let second = serde_json::to_vec(&second).expect("a second fixture snapshot");
+    let second_ref = document_reference(&second).expect("second snapshot identity");
+    world.world.snapshots.insert(second_ref.clone(), second);
+    let mut subject = world.subject(&["c"]);
+    subject.simulation.initial.push(second_ref);
+    let encode = |clause: usize, limits: &SmtEncodingLimits| {
+        encode_exact_model_candidate(
+            &subject,
+            &world.clauses[clause],
+            1,
+            limits,
+            &mut crate::ctx(),
+        )
+    };
+    let query = encode(0, &SmtEncodingLimits::default()).expect("the exact candidate encodes");
+    assert_eq!(
+        query.first_exact_field(ExactModelFamily::Decimal),
+        Some(("c", "rate"))
+    );
+    assert!(query
+        .first_exact_predicate_node(ExactModelFamily::Decimal)
+        .is_some());
+    assert_eq!(query.first_exact_field(ExactModelFamily::Rational), None);
+    assert_eq!(
+        query.first_exact_predicate_node(ExactModelFamily::Rational),
+        None
+    );
+    let script = std::str::from_utf8(query.bytes()).expect("SMT-LIB UTF-8");
+    assert!(script.starts_with("(set-logic QF_NIRA)\n"));
+    assert!(script.contains("(declare-const s0.c.value Int)\n"));
+    assert!(script.contains("(declare-const s0.c.rate Real)\n"));
+    assert!(script.contains("(= s0.c.rate.repr 0)") && script.contains("(= s0.c.rate.repr 1)"));
+    assert!(script.contains("(= s1.c.rate.repr s0.c.rate.repr)"));
+    let bytes = u64::try_from(query.bytes().len()).expect("fixture SMT-LIB length fits u64");
+    let exact_fit = SmtEncodingLimits {
+        max_constants: 8,
+        max_script_bytes: bytes,
+        ..Default::default()
+    };
+    assert_eq!(
+        encode(0, &exact_fit).expect("exact-fit limits").bytes(),
+        query.bytes()
+    );
+    assert!(matches!(
+        encode(
+            0,
+            &SmtEncodingLimits {
+                max_script_bytes: bytes - 1,
+                ..exact_fit
+            }
+        ),
+        Err(SmtEncodingRefusal::Refused(Refusal::TooLarge {
+            measure: Measure::ScriptBytes,
+            ..
+        }))
+    ));
+    assert!(matches!(
+        world.query(0, SmtQueryKind::Unrolling { depth: 1 }),
+        Err(SmtEncodingRefusal::Refused(Refusal::FieldSort { .. }))
+    ));
+
+    let real = || {
+        let ctx = crate::ctx();
+        Rational::from_parts(
+            &Integer::from(3_i64),
+            &Integer::from(2_i64),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("the exact decimal magnitude")
+    };
+    let integer = |value| ExactModelValue::Int(Integer::from(value));
+    let mut model = BTreeMap::from([
+        ("h0", ExactModelValue::Bool(false)),
+        ("h1", ExactModelValue::Bool(false)),
+        ("s0.c.value", integer(0_i64)),
+        ("s1.c.value", integer(1_i64)),
+        ("s0.c.rate", ExactModelValue::Real(real())),
+        ("s1.c.rate", ExactModelValue::Real(real())),
+        ("s0.c.rate.repr", integer(0_i64)),
+        ("s1.c.rate.repr", integer(0_i64)),
+    ]);
+    let prefix = query
+        .recover(|name| model.get(name), &mut crate::ctx())
+        .expect("the decoded trace agrees with native execution")
+        .expect("the real increment violates the item");
+    assert_eq!(prefix.initial_state, 0);
+    assert_eq!(prefix.steps.len(), 1);
+    assert!(prefix.undefined.is_none());
+    let short = encode(1, &SmtEncodingLimits::default()).expect("the shorter unrolling encodes");
+    assert!(short
+        .recover(|name| model.get(name), &mut crate::ctx())
+        .expect("short native trace")
+        .is_none());
+    let earlier =
+        encode(2, &SmtEncodingLimits::default()).expect("the earlier rejection fixture encodes");
+    let recovered = earlier
+        .recover(|name| model.get(name), &mut crate::ctx())
+        .expect("an earlier rejection precedes the later native refusal")
+        .expect("a formula candidate through the cover");
+    assert_eq!(recovered.steps.len(), 1);
+    assert!(recovered.undefined.is_none());
+    let refused =
+        encode(3, &SmtEncodingLimits::default()).expect("the Decimal refusal fixture encodes");
+    assert!(matches!(
+        refused.recover(|name| model.get(name), &mut crate::ctx()),
+        Err(ExactModelFailure::Atom { position: 1, cause: AtomStop::Refused(outcome) })
+            if matches!(*outcome, ClauseOutcome::KernelRefused(filament_exact::Refusal::InexactDecimal { .. }))
+    ));
+    model.insert("s1.c.rate.repr", integer(1_i64));
+    assert!(matches!(
+        query.recover(|name| model.get(name), &mut crate::ctx()),
+        Err(ExactModelFailure::Model { position: 1 })
+    ));
+
+    let terminal = encode_exact_model_candidate(
+        &subject,
+        &world.clauses[4],
+        4,
+        &SmtEncodingLimits::default(),
+        &mut crate::ctx(),
+    )
+    .expect("terminal false-extension fixture encodes");
+    let mut model: BTreeMap<_, _> = (0_i64..=3)
+        .flat_map(|position| {
+            [
+                (format!("h{position}"), ExactModelValue::Bool(false)),
+                (format!("s{position}.c.value"), integer(position)),
+                (format!("s{position}.c.rate"), ExactModelValue::Real(real())),
+                (format!("s{position}.c.rate.repr"), integer(0_i64)),
+            ]
+        })
+        .collect();
+    model.insert("h4".to_owned(), ExactModelValue::Bool(true));
+    let recovered = terminal
+        .recover(|name| model.get(name), &mut crate::ctx())
+        .expect("the end flag agrees with native terminality")
+        .expect("the false end letter refutes always");
+    assert_eq!(recovered.steps.len(), 3);
+    assert!(recovered.undefined.is_none());
+}
+
+#[trace("FR-315-AC-67", "FR-315-AC-68")]
+#[test]
+fn unvisited_helper_preserves_the_legacy_query_and_exact_predicate_footprint() {
+    use fsl_eval::smt::{encode_exact_model_candidate, ExactModelFamily};
+
+    let load = |other: Option<&str>| {
+        let mut operations = vec![operation("Counter", "inc", &["value"])];
+        let mut contracts = COUNTER_CONTRACT.to_owned();
+        if let Some(other) = other {
+            operations.push(operation_with(
+                "Counter",
+                "aux",
+                &[("peer", ident(other))],
+                None,
+                &[],
+                false,
+            ));
+            contracts.push_str("pre Aux using v on M::Counter::aux { Noop() }\n");
+        }
+        let raw = document(
+            "Counter",
+            vec![field("Counter", "value", &ident("Level"), "required")],
+            operations,
+        );
+        let mut raw: Json = serde_json::from_slice(&raw).expect("domain document");
+        raw["types"]
+            .as_array_mut()
+            .expect("declared types")
+            .push(wire_type(
+                &ident("Other"),
+                "object_type",
+                json!({"supertypes": [], "fields": [], "operations": [], "relationships": []}),
+            ));
+        raw["populations"][0]["members"]
+            .as_array_mut()
+            .expect("population members")
+            .push(json!(ident("Other")));
+        let raw = serde_json::to_vec(&raw).expect("the extra type has no initial instances");
+        world(("Counter", "c"), &raw, &contracts, BOUNDED, &[
+            "always[0,1] holds(c.value <= 3)",
+            "always[0,1] holds(let q: Rational[-4,4;1,4] = 1 / (c.value + 1) in q > rational(0,1))",
+        ], &[("c", json!({"value": {"integer": "0"}}))])
+    };
+    let baseline = load(None);
+    let unvisited = load(Some("Other"));
+    let kind = SmtQueryKind::Unrolling { depth: 1 };
+    let limits = SmtEncodingLimits {
+        max_applications: 1,
+        ..Default::default()
+    };
+    let expected = baseline
+        .query_with_limits(0, kind, &limits)
+        .expect("ordinary legacy query");
+    assert!(expected.starts_with("(set-logic QF_LIA)\n"));
+    assert_eq!(
+        unvisited
+            .query_with_limits(0, kind, &limits)
+            .expect("the helper has no application"),
+        expected
+    );
+
+    let before = encode_exact_model_candidate(
+        &baseline.subject(&["c"]),
+        &baseline.clauses[1],
+        1,
+        &limits,
+        &mut crate::ctx(),
+    )
+    .expect("the baseline exact predicate encodes");
+    let after = encode_exact_model_candidate(
+        &unvisited.subject(&["c"]),
+        &unvisited.clauses[1],
+        1,
+        &limits,
+        &mut crate::ctx(),
+    )
+    .expect("the exact query does not read the helper either");
+    assert_eq!(after.bytes(), before.bytes());
+    assert_eq!(after.first_exact_field(ExactModelFamily::Rational), None);
+    let node = after
+        .first_exact_predicate_node(ExactModelFamily::Rational)
+        .expect("the demanded Rational expression has an original node");
+    assert_eq!(
+        before.first_exact_predicate_node(ExactModelFamily::Rational),
+        Some(node)
+    );
+    assert_eq!(
+        after.first_exact_predicate_node(ExactModelFamily::Decimal),
+        None
+    );
+
+    let demanded = load(Some("Counter"));
+    assert!(matches!(demanded.query(0, kind),
+        Err(SmtEncodingRefusal::Refused(Refusal::OutOfFragment { form: "call", locus }))
+            if locus.clause == "Aux"
+    ));
+}
+
 /// Over `Counter` with the universe `[c]`, an initial state holding no
 /// object and `setTo(n: Integer)`: row 8 `no-instance` comes before row 9
 /// `object-lifecycle` and row 12 `parameter-domain`.
@@ -1549,6 +1834,82 @@ fn a_nonlinear_atom_is_refused_with_its_locus() {
         }
         other => panic!("expected a refusal, got {other:?}"),
     }
+}
+
+#[trace("FR-315-AC-68")]
+#[test]
+fn exact_model_refuses_nonlinear_int_and_checked_partial_calls() {
+    use fsl_eval::smt::encode_exact_model_candidate;
+    use fsl_semantics::check::{CheckCause, Obligation};
+
+    let mut world = counter(BOUNDED, &["always[0,1] holds(c.value * c.value <= 3)"]);
+    let nonlinear = encode_exact_model_candidate(
+        &world.subject(&["c"]),
+        &world.clauses[0],
+        1,
+        &SmtEncodingLimits::default(),
+        &mut crate::ctx(),
+    );
+    assert!(matches!(
+        nonlinear,
+        Err(SmtEncodingRefusal::Refused(Refusal::OutOfFragment {
+            form: "nonlinear multiplication", locus,
+        })) if locus.clause == "C0"
+    ));
+
+    let header = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         profile t = \"{BOUNDED}\";\n\
+         model M = \"{PACKAGE}\";\n{COUNTER_CONTRACT}",
+    );
+    let source = UnitSource {
+        authority: "agent-ix",
+        identity: "partial-model",
+        path: "partial-model.native",
+    };
+    let direct = header.clone()
+        + "temporal DirectPartial using t over (c: M::Counter) clock \"model-steps\" on origin {\n\
+           always[0,1] holds(let q: Rational[-4,4;1,4] = 1 / c.value in q = rational(1,1))\n\
+           }";
+    let refusals = World::check_unit(&direct, &source, &world.packages, CheckMode::Linked, false)
+        .err()
+        .expect("direct partiality is refused at S3");
+    assert!(
+        refusals.iter().any(|refusal| matches!(
+            refusal.cause.as_ref(),
+            CheckCause::Unproved(Obligation::Nonzero)
+        )),
+        "the direct divisor's nonzero obligation remains unproved: {refusals:?}"
+    );
+
+    let indirect = header
+        + "function q using v(x: Integer): Integer pure { 3 mod x }\n\
+           temporal UsesHelper using t over (c: M::Counter) clock \"model-steps\" on origin {\n\
+           always[0,1] holds(q(c.value) >= 0)\n\
+           }";
+    let graph = World::check_unit(
+        &indirect,
+        &source,
+        &world.packages,
+        CheckMode::Kernel,
+        false,
+    )
+    .expect("S3 admits a call to a Kernel-checked helper");
+    world.world.package = fsl_package::CheckedPackage::link(graph);
+    let clause = world.package.checked().temporal_clauses()[0].clause();
+    let result = encode_exact_model_candidate(
+        &world.subject(&["c"]),
+        clause,
+        1,
+        &SmtEncodingLimits::default(),
+        &mut crate::ctx(),
+    );
+    assert!(matches!(
+        result,
+        Err(SmtEncodingRefusal::Refused(Refusal::OutOfFragment { form: "call", locus }))
+            if locus.clause == "UsesHelper"
+    ));
 }
 
 /// The IEEE relations and the float orderings built from them are outside

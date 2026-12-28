@@ -18,6 +18,16 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
+#[cfg(feature = "test-support")]
+#[path = "induction/exact.rs"]
+mod exact;
+#[cfg(feature = "test-support")]
+#[path = "induction/grid.rs"]
+mod grid;
+#[cfg(feature = "test-support")]
+#[path = "induction/project.rs"]
+mod project;
+
 /// The two proof parts and the two diagnostic-only witness searches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(usize)]
@@ -70,9 +80,41 @@ pub struct InductionQueries {
     bytes: [StorageBox<QueryBytes>; 4],
     target: Arc<()>,
     encoding: Arc<()>,
+    exact_members: Option<Arc<ExactMembers>>,
+}
+
+struct ExactMembers {
+    coordinates: Vec<(Term, Value)>,
+    _lease: StorageLease,
 }
 
 impl InductionQueries {
+    /// Whether the candidate uses exact finite-domain coordinates for witnesses.
+    pub fn has_exact_coordinates(&self) -> bool {
+        self.exact_members.is_some()
+    }
+
+    /// Recover an original domain value from an exact candidate model coordinate.
+    ///
+    /// # Errors
+    /// Returns the original caller stop for polling or copying the value.
+    pub fn decode_exact_coordinate(
+        &self,
+        coordinate: &Integer,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Value>, Stop> {
+        let Some(members) = &self.exact_members else {
+            return Ok(None);
+        };
+        let spelling = coordinate.to_decimal_text(ctx.bounds(), ctx.builder())?;
+        for (term, value) in &members.coordinates {
+            ctx.bounds().poll()?;
+            if matches!(term, Term::Int(literal) if literal.as_str() == spelling.as_str()) {
+                return value.checked_copy(ctx.bounds(), ctx.builder()).map(Some);
+            }
+        }
+        Ok(None)
+    }
     /// Canonical SMT-LIB bytes for a proof or witness part.
     pub fn bytes(&self, part: InductionQueryPart) -> &[u8] {
         &self.bytes[part as usize].bytes
@@ -186,6 +228,25 @@ pub fn encode_induction_queries(
         // Only an edge that decreases towards its predecessor replays.
         Term::any(encoder.rank_cases(rank_x, rank_y, RankRelation::Strict)?),
     ]);
+    finish_queries(
+        target,
+        limits,
+        owner,
+        ctx,
+        [unary, binary, base_failure, step_witness],
+        None,
+    )
+}
+
+fn finish_queries(
+    target: &ValueTarget<'_>,
+    limits: &SmtEncodingLimits,
+    owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+    [unary, binary, base_failure, step_witness]: [Term; 4],
+    exact_members: Option<Arc<ExactMembers>>,
+) -> Encoding<InductionQueries> {
+    use InductionEncodingRefusal as Refusal;
     // Keep one budget for all scripts, including diagnostic searches.
     let mut remaining = limits.max_script_bytes;
     let mut print = |term: &Term, arity| -> Encoding<StorageBox<QueryBytes>> {
@@ -223,7 +284,95 @@ pub fn encode_induction_queries(
         bytes,
         target: target.scalar_smt_identity(),
         encoding: Arc::new(()),
+        exact_members,
     })
+}
+
+/// Exercise the production candidate projection without changing provider
+/// admission. Qualification also needs native and independent proof checks.
+///
+/// # Errors
+/// Returns the typed refusal or original budget stop of exact encoding.
+#[cfg(feature = "test-support")]
+pub fn encode_exact_induction_candidate(
+    target: &ValueTarget<'_>,
+    limits: &SmtEncodingLimits,
+    owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+) -> Encoding<InductionQueries> {
+    use fsl_eval::smt::exact_domain::ExactDomain;
+    use grid::Family;
+    use InductionEncodingRefusal as Refusal;
+
+    ctx.bounds().poll()?;
+    if limits.max_constants < 2 {
+        return Err(Refusal::Size);
+    }
+    let (family, domain) = match target.induction().ok_or(Refusal::Role)?.domain() {
+        ValueType::Rational(domain) => (Family::Rational, ExactDomain::Rational(domain)),
+        ValueType::Decimal(domain) => (Family::Decimal, ExactDomain::Decimal(domain)),
+        _ => return Err(Refusal::Domain),
+    };
+    let [property, base, step, rank] = target
+        .induction_bodies(ctx.bounds(), ctx.builder())?
+        .ok_or(Refusal::Role)?;
+    let mut encoder = Encoder {
+        ctx,
+        remaining: limits.max_applications,
+        lease: ctx.builder().reserve(0)?,
+    };
+    let mut projection = project::Projection::new(family, &mut encoder, limits.max_candidates);
+    projection.include_domain(domain)?;
+    for (body, name) in [
+        (&property, "property"),
+        (&base, "base"),
+        (&step, "step"),
+        (&rank, "order"),
+    ] {
+        projection.scan(body, name)?;
+    }
+    let coordinates = projection.members(domain)?;
+    let x = Term::constant("p0");
+    let y = Term::constant("p1");
+    let edge = projection.role(&step, &[x.clone(), y.clone()], "step")?;
+    let offset = predecessor(&edge.value, &x, &y).ok_or(Refusal::Predecessor)?;
+    let previous = x.clone().minus(Term::Int(offset.clone()));
+    let unary = exact::Unary {
+        domain: projection.membership(&x, &coordinates)?,
+        predecessor_domain: projection.membership(&previous, &coordinates)?,
+        base: projection.role(&base, &[x.clone()], "base")?,
+        property: projection.role(&property, &[x.clone()], "property")?,
+        coverage: projection.role(&step, &[previous, x.clone()], "step")?,
+        rank: projection.role(&rank, &[x.clone()], "order")?,
+    };
+    let binary = exact::Binary {
+        predecessor_domain: projection.membership(&x, &coordinates)?,
+        next_domain: projection.membership(&y, &coordinates)?,
+        edge,
+        predecessor_property: projection.role(&property, &[x.clone()], "property")?,
+        next_property: projection.role(&property, &[y.clone()], "property")?,
+        predecessor_rank: projection.role(&rank, &[x], "order")?,
+        next_rank: projection.role(&rank, &[y], "order")?,
+    };
+    let terms = exact::formulae(unary, binary, &mut encoder)?;
+    let mut bytes = filament_exact::length_amount(coordinates.capacity())
+        .saturating_mul(std::mem::size_of::<(Term, Value)>() as u64);
+    for (term, value) in &coordinates {
+        ctx.bounds().poll()?;
+        let Term::Int(literal) = term else {
+            return Err(Refusal::Domain);
+        };
+        bytes = bytes
+            .saturating_add(filament_exact::length_amount(literal.as_str().len()))
+            .saturating_add(filament_exact::length_amount(
+                value.checked_retained_bytes(ctx.bounds(), ctx.builder())?,
+            ));
+    }
+    let exact_members = Some(Arc::new(ExactMembers {
+        coordinates,
+        _lease: ctx.builder().reserve(bytes)?,
+    }));
+    finish_queries(target, limits, owner, ctx, terms, exact_members)
 }
 
 fn predecessor<'a>(term: &'a Term, x: &Term, y: &Term) -> Option<&'a IntLiteral> {

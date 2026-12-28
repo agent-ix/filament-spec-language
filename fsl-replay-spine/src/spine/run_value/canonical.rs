@@ -321,8 +321,11 @@ impl<'a> fsl_foundation::walk::Fold for CanonicalValues<'a, '_, '_, '_> {
 }
 
 impl Forms<'_> {
-    #[cfg(test)]
-    pub(crate) fn read_canonical(
+    /// Read a canonical FR-181 member under the selected declaration.
+    ///
+    /// # Errors
+    /// The original typed input or route refusal.
+    pub fn read_canonical(
         &self,
         form: &Json,
         declared: &ValueType,

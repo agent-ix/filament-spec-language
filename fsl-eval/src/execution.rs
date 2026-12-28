@@ -118,7 +118,7 @@ use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
-use crate::value::CheckedPackageEvaluation;
+use crate::value::{CheckedPackageEvaluation, ClauseEvaluation};
 use fsl_foundation::QualifiedName;
 
 pub mod coverage;
@@ -441,7 +441,26 @@ pub trait PreparedEntries {
         limits: &CallLimits,
         ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure>;
+    ) -> Result<Evaluation, CallFailure> {
+        self.evaluate_clause(clause, input, limits, ctx, cancel)
+            .map(|clause| clause.evaluation)
+    }
+
+    /// Evaluate the checked clause over already admitted observations and
+    /// retain its complete native result, including the reports, trail and
+    /// receiver path. A backend must return its typed unsupported cause when
+    /// it cannot produce the complete result for the selected clause.
+    ///
+    /// # Errors
+    /// The original typed clause failure, cancellation or unsupported entry.
+    fn evaluate_clause(
+        &self,
+        clause: &QualifiedName,
+        input: &AdmittedObservations,
+        limits: &CallLimits,
+        ctx: &mut EvalContext<'_>,
+        cancel: &Cancel,
+    ) -> Result<ClauseEvaluation, CallFailure>;
 
     /// Evaluate a checked expression over its parameter values and object
     /// environment, over the caller's existing `ctx` and bounded by
@@ -691,30 +710,29 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         evaluation
     }
 
-    fn evaluate(
+    #[implements("FR-294-AC-1")]
+    fn evaluate_clause(
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
         limits: &CallLimits,
         ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
+    ) -> Result<ClauseEvaluation, CallFailure> {
         if let Some(cause) = cancel.cause() {
             return Err(CallFailure::Cancelled(cause));
         }
-        let evaluated = crate::value::evaluate_source_clause_with_observation(
+        let evaluation = crate::value::evaluate_clause_with_session_limits(
             self.package,
             clause,
             input,
-            None,
             limits.session,
             ctx,
-            None,
         );
         if let Some(cause) = cancel.tripped() {
             return Err(CallFailure::Cancelled(cause));
         }
-        evaluated.map(|clause| clause.evaluation)
+        evaluation
     }
 
     #[implements("FR-279-AC-6", "FR-403-AC-13")]
@@ -743,6 +761,23 @@ impl PreparedEntries for InterpreterPrepared<'_> {
             return Err(CallFailure::Cancelled(cause));
         }
         evaluation
+    }
+}
+
+impl InterpreterPrepared<'_> {
+    /// Evaluate the named checked clause and retain its complete native report.
+    ///
+    /// # Errors
+    /// Returns the clause evaluation's original failure or cancellation.
+    pub fn evaluate_clause(
+        &self,
+        clause: &QualifiedName,
+        input: &AdmittedObservations,
+        limits: &CallLimits,
+        ctx: &mut EvalContext<'_>,
+        cancel: &Cancel,
+    ) -> Result<ClauseEvaluation, CallFailure> {
+        PreparedEntries::evaluate_clause(self, clause, input, limits, ctx, cancel)
     }
 }
 

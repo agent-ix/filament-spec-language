@@ -32,7 +32,8 @@ use std::cell::Cell;
 #[path = "../smt/independent_query/mod.rs"]
 mod independent_query;
 use independent_query::{
-    encode_authored_queries, encode_refinement_query, encode_smt_query, AuthoredQueryFailure,
+    encode_authored_queries, encode_refinement_query, encode_smt_query, AuthoredQueries,
+    AuthoredQueryFailure,
 };
 
 use filament_checked::model::temporal::Activation;
@@ -53,6 +54,10 @@ use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 
 use super::alethe::{read_proof, read_query, Interrupt, Proof, ProofOutcome, Query, Reading};
+
+#[cfg(feature = "test-support")]
+#[path = "smt/qualification.rs"]
+pub mod qualification;
 use super::closure::CertificateRejection;
 use super::exact_ops::{self, LentRoute, Settle as _};
 use super::zone_certificate::CertificateCheckLimits;
@@ -144,6 +149,34 @@ pub fn check_authored_induction_smt_proof(
     limits: &CertificateCheckLimits,
     exec: &mut EvalContext<'_>,
 ) -> Result<SmtProofCheck, CertificateRejection> {
+    check_authored_induction_proof_with(certificate, limits, exec, |route| {
+        encode_authored_queries(package, occurrence, route)
+    })
+}
+
+/// Independently check the exact authored-induction qualification candidate.
+///
+/// # Errors
+/// Rejects any mismatched selection, canonical query, or checked proof part.
+#[cfg(feature = "test-support")]
+pub fn check_exact_authored_induction_candidate_proof(
+    package: &fsl_package_read::BarePackage<'_>,
+    occurrence: &OccurrenceKey,
+    certificate: &AuthoredInductionSmtCertificate,
+    limits: &CertificateCheckLimits,
+    exec: &mut EvalContext<'_>,
+) -> Result<SmtProofCheck, CertificateRejection> {
+    check_authored_induction_proof_with(certificate, limits, exec, |route| {
+        independent_query::encode_exact_authored_queries(package, occurrence, route)
+    })
+}
+
+fn check_authored_induction_proof_with(
+    certificate: &AuthoredInductionSmtCertificate,
+    limits: &CertificateCheckLimits,
+    exec: &mut EvalContext<'_>,
+    reconstruct: impl FnOnce(&dyn exact_ops::Route) -> Result<AuthoredQueries, AuthoredQueryFailure>,
+) -> Result<SmtProofCheck, CertificateRejection> {
     let budget = Budget {
         limits: *limits,
         bytes: Cell::new(0),
@@ -152,19 +185,16 @@ pub fn check_authored_induction_smt_proof(
     };
     let check = || {
         let base = QueryPart::Base;
-        let expected =
-            encode_authored_queries(package, occurrence, &budget.exec).map_err(|failure| {
-                match failure {
-                    AuthoredQueryFailure::Selection => reject(
-                        CertificateRule::ShapeMismatch,
-                        CertificateLocus::Query { part: base },
-                    ),
-                    AuthoredQueryFailure::Unencodable => {
-                        Halt::Check(SmtProofCheck::Unencodable { part: base })
-                    }
-                    AuthoredQueryFailure::Stopped(stop) => budget.kernel(stop),
-                }
-            })?;
+        let expected = reconstruct(&budget.exec).map_err(|failure| match failure {
+            AuthoredQueryFailure::Selection => reject(
+                CertificateRule::ShapeMismatch,
+                CertificateLocus::Query { part: base },
+            ),
+            AuthoredQueryFailure::Unencodable => {
+                Halt::Check(SmtProofCheck::Unencodable { part: base })
+            }
+            AuthoredQueryFailure::Stopped(stop) => budget.kernel(stop),
+        })?;
         let mut parts = Vec::with_capacity(2);
         for (part, expected, carried) in [
             (base, expected.parts[0].as_slice(), &certificate.base),
@@ -971,6 +1001,84 @@ mod tests {
         ));
     }
 
+    #[trace("TC-893", "FR-314-AC-27")]
+    #[test]
+    fn captured_boolean_rules_stop_before_judgment_when_one_edge_short() {
+        let query = b"(set-logic QF_LIA)
+                      (declare-const x Int) (declare-const y Int) (declare-const z Int)
+                      (declare-const b Bool) (declare-const q Bool)
+                      (assert (! (= x y) :named @guard))
+                      (assert b) (assert (not b)) (check-sat)";
+        // Four commands and two premise edges in each case. After expanding
+        // @guard, the ITE conclusion has 12 nodes and its arguments have five.
+        // The OR and Boolean equality conclusions have seven and ten nodes.
+        for (rule, valid, wrong, exact) in [
+            (
+                r#"rare_rewrite :args ("ite-then-true" @guard q)"#,
+                "(= (ite @guard true q) (or @guard q))",
+                "(= (ite @guard true q) (or q @guard))",
+                23,
+            ),
+            (
+                "or_simplify",
+                "(= (or @guard true) true)",
+                "(= (or @guard true) false)",
+                13,
+            ),
+            (
+                "equiv_simplify",
+                "(= (= @guard false) (not @guard))",
+                "(= (= @guard false) (not (= x z)))",
+                16,
+            ),
+        ] {
+            let check = |conclusion, max_certificate_edges| {
+                let proof = format!(
+                    "(step s (cl {conclusion}) :rule {rule})
+                     (assume a b) (assume n (not b))
+                     (step r (cl) :rule resolution :premises (a n))",
+                );
+                check_unrolling(
+                    query.to_vec(),
+                    proof.into_bytes(),
+                    CertificateCheckLimits {
+                        max_certificate_edges,
+                        ..CertificateCheckLimits::default()
+                    },
+                )
+            };
+            assert!(
+                matches!(check(valid, exact), Ok(SmtProofCheck::Verified)),
+                "{rule}"
+            );
+            for conclusion in [valid, wrong] {
+                assert!(
+                    matches!(
+                        check(conclusion, exact - 1),
+                        Ok(SmtProofCheck::Stopped(IncompleteCause::Stopped { stop }))
+                            if stop.setting == Some(ModelCheckLimit::CertificateMaxEdges.setting())
+                                && stop.bound == Some(exact - 1)
+                                && stop.needed.as_ref().is_some_and(|need| need.amount == filament_exact::Needed::Exact(exact))
+                    ),
+                    "{rule}: {conclusion}"
+                );
+            }
+            assert!(
+                matches!(
+                    check(wrong, exact),
+                    Err(CertificateRejection {
+                        rule: CertificateRule::ProofStepInvalid,
+                        at: CertificateLocus::ProofStep {
+                            part: QueryPart::Unrolling,
+                            index: 0,
+                        },
+                    })
+                ),
+                "{rule}"
+            );
+        }
+    }
+
     #[trace("TC-893", "FR-314-AC-21")]
     #[test]
     fn shared_aliases_charge_expanded_edges_without_expanding_the_walk() {
@@ -982,7 +1090,11 @@ mod tests {
             let mut definitions = String::from("(define-fun t0 () Int 1)\n");
             for index in 1..=depth {
                 let child = index - 1;
-                writeln!(definitions, "(define-fun t{index} () Int (+ t{child} t{child}))").unwrap();
+                writeln!(
+                    definitions,
+                    "(define-fun t{index} () Int (+ t{child} t{child}))"
+                )
+                .unwrap();
             }
             let proof = format!(
                 r#"{definitions}
