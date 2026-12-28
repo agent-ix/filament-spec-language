@@ -430,8 +430,9 @@ that a candidate event cannot represent losslessly. The native
 for these host/coordinator stops.
 
 The `native-coordinator-stop/1` wire form is UTF-8 JCS JSON with exactly the
-top-level members `boundary`, `stop_record`, and `version` (`1`). `boundary`
-is a tagged object with exact phase strings `before_candidate`,
+top-level members `boundary`, `stop_record`, and `version`; `version` is the
+JSON number `1`, not a string. `boundary` is a tagged object with exact phase
+strings `before_candidate`,
 `candidate_evaluation`, or `edge_admission`. Its exact members are `phase`,
 `parent_ordinal`, and `next_candidate` for `before_candidate`; `phase` and
 `position` for `candidate_evaluation`; and `phase`, `parent_ordinal`, and
@@ -439,14 +440,20 @@ is a tagged object with exact phase strings `before_candidate`,
 eight `StepEventV1` position fields
 `parent_ordinal`, `candidate_ordinal`, `operation`, `receiver`, `argument`,
 `membership`, `field`, and `result`, with `null` for each not-applicable
-position. An edge position is encoded as `parent_ordinal` and
-`edge_ordinal`. Optional ordinal/position members are present as JSON `null`
-when absent. `stop_record` is encoded and read back by FR-286's common
-`StopRecord` codec and schema, without projecting away nullable members. The
-strict reader rejects an unknown or missing envelope member, an invalid phase
-payload, a candidate/edge position whose parent disagrees with its boundary,
-an unsupported version, or a malformed FR-286 record. Re-encoding a
-successful strict read SHALL reproduce the original canonical bytes exactly.
+position. Every non-null ordinal or nested candidate/edge index in this
+envelope SHALL use FSpec FR-331's `U64String`: a canonical decimal string in
+the range `0` through `18446744073709551615`. This includes parent,
+candidate, operation/receiver/argument/membership/field/result, and edge
+ordinals. An edge position is encoded as `parent_ordinal` and `edge_ordinal`.
+Optional ordinal/position members are present as JSON `null` when absent.
+`stop_record` is encoded and read back by FR-286's common `StopRecord` codec
+and schema, without projecting away nullable members. The strict reader
+rejects an unknown or missing envelope member, an invalid phase payload, a
+candidate/edge position whose parent disagrees with its boundary, an
+unsupported version, a malformed FR-286 record, a JSON number in place of any
+`U64String`, an out-of-range or noncanonical decimal string, or non-JCS input.
+Re-encoding a successful strict read SHALL reproduce the original canonical
+bytes exactly.
 
 The runner SHALL keep each parent's output staged until its complete candidate
 expansion is validated. A chunk ending inside a parent is continuation data,
@@ -717,7 +724,7 @@ common stop record and the setting name listed above.
 | FR-1070-AC-13 | Before a route switch, the published restoration matrix demonstrates FR-101 typed-state/key, canonical-byte, identity, order, and provenance restoration, and names the exact CPU/PTX/reference routes and their admission status. | Inspection |
 | FR-1070-AC-14 | Vary one parent's fanout and empty-parent count independently, including a reversed diamond and cancellation inside every candidate tile. Candidate-tile rows/bytes, staged-output slots/bytes, merge workspace, and outstanding parent/task descriptors stay within their independent limits; the earliest unfinished canonical tile retains its progress resources even when later parents complete first. Split, regenerated, and unsplit runs preserve the full-parent barrier, FR-181 edge order, original logical charges, exact stop identity under the FR-101-AC-18/19 arbiter, first parents, frontier, findings, open/closed status, result/evidence/replay/certificate bytes, and publish no duplicate events, findings, output slots, or discoveries; preparation and admission stops follow their distinct discard/prefix rules. Physical reevaluation, key encoding, merge work, pinned parent/key/diagnostic/continuation bytes, and all resource high-water marks are measured separately. | Test |
 | FR-1070-AC-15 | Force reversed physical completion while later parent output slots are full; the earliest unfinished canonical tile still progresses with every resource required by its next tile/merge/output/descriptor reserved, and the settled result equals the serial run. A zero bound with no demand after empty-parent/horizon checks produces no stop; the first actual use at that same bound produces a stop before retaining the resource. Keep parent/task pins byte-owned while continuation is suspended between tiles. Separately cancel at matched canonical logical checkpoints during preparation and admission and compare exact charge deltas, authoritative stop record, frontier, graph evidence, and prefix. At one fixed preflight, deny two or more required capacity fields and verify the first field in `NativeExecutionLimitsV1` order wins; request cancellation at the same checkpoint and verify it wins before preflight. Use paired cases at the same `CandidatePosV1` sub-event: a fixed-resource denial uses the coordinator envelope before evaluation and wins before a logical charge event, while a value-dependent output-byte denial follows the existing semantic charge event and loses to a logical charge denial at that point. Run same-budget parity separately from subminimum-capacity cases; only the latter may produce a capacity stop. The stop owner transitions to quiescing; private in-flight work cannot publish effects, and no new evaluation starts after quiescing begins. | Test |
-| FR-1070-AC-16 | Cancel before the first candidate and separately during edge admission. The first stop carries a `BeforeCandidate` boundary and the second an `EdgeAdmission` boundary in `NativeCoordinatorStopV1`; each retains its exact canonical boundary and unchanged FR-286 `StopRecord`, including null setting, needed, or locus fields where the common record has them null. Encode both as `native-coordinator-stop/1`, strictly read them back, and require byte-identical re-encoding. Neither stop is fabricated as a `StepEventV1`, the `EventSink` receives no event after quiescing begins, and in-flight work publishes no later event, charge, finding, edge, or discovery. | Test |
+| FR-1070-AC-16 | Cancel before the first candidate and separately during edge admission. The first stop carries a `BeforeCandidate` boundary and the second an `EdgeAdmission` boundary in `NativeCoordinatorStopV1`; each retains its exact canonical boundary and unchanged FR-286 `StopRecord`, including null setting, needed, or locus fields where the common record has them null. Encode both as `native-coordinator-stop/1`, strictly read them back, and require byte-identical re-encoding. The string ordinals `"9007199254740992"` and `"18446744073709551615"` round-trip in every applicable parent, candidate, and edge index. Strict reading rejects JSON numbers for these fields (including `9007199254740992`), `"01"`, `"-1"`, `"18446744073709551616"`, a string version, version other than numeric `1`, non-JCS member order/whitespace, and a nested position whose parent disagrees with the boundary; it preserves absent members as `null`. Neither stop is fabricated as a `StepEventV1`, the `EventSink` receives no event after quiescing begins, and in-flight work publishes no later event, charge, finding, edge, or discovery. | Test |
 
 ## Dependencies
 
