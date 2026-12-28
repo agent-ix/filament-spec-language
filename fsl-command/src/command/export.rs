@@ -265,7 +265,8 @@ fn run_document(
                 &request.obligations,
                 &request.protocols,
                 !request.universes.is_empty(),
-            ),
+            )
+            .with_floor(request.floor),
             &request.limits.effective(),
         )
         .map_err(|error| producer_error(error, &exec))?;
@@ -640,7 +641,8 @@ fn compile_and_map<'a>(
                 &request.obligations,
                 &request.protocols,
                 !request.universes.is_empty(),
-            );
+            )
+            .with_floor(request.floor);
             let exec = intake.exec();
             let exporter = fsl_replay_spine::route::route_ctx(
                 intake.bounds(),

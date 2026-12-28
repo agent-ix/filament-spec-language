@@ -898,7 +898,7 @@ mod tests {
                 }),
             ),
         ];
-        for limit in ["export.output_bytes", "export.nodes"] {
+        for limit in ["export.output_bytes", "export.nodes", "export.steps"] {
             changes.push((
                 limit,
                 Box::new(move |p| {

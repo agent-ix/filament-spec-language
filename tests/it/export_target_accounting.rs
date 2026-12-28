@@ -505,6 +505,110 @@ fn tla_conditional_mapping_names_its_condition_and_regions() {
     assert_record_invariants(export);
 }
 
+/// FR-1015-AC-21: the no-initial conditional TLA+ prelude is charged by
+/// declaration even though its CONSTANTS, ASSUME and VARIABLES lines touch.
+#[test]
+#[trace("TC-3020", "FR-1015-AC-21")]
+fn tla_conditional_prelude_steps_have_an_exact_boundary() {
+    let directory = tempfile::tempdir().unwrap();
+    let unit = counter_unit_with(TEMPORAL_T);
+    let mut unbounded_member = export_member(Target::Tla, &["T"]);
+    unbounded_member["output"] = json!({"file": "unbounded.tla"});
+    let unbounded_path = counter_case(directory.path(), Some(&unit), unbounded_member, false);
+    let (unbounded_exit, unbounded) = run(&unbounded_path);
+    assert_eq!(unbounded_exit, 0, "{unbounded}");
+    let text = unbounded["export"]["target_text"]
+        .as_str()
+        .expect("target text");
+    let lines: Vec<_> = text.lines().collect();
+    let constants = lines
+        .iter()
+        .position(|line| line.starts_with("CONSTANTS "))
+        .expect("conditional prelude CONSTANTS");
+    let variables = lines
+        .iter()
+        .position(|line| line.starts_with("VARIABLES "))
+        .expect("conditional prelude VARIABLES");
+    assert!(variables > constants + 1, "{text}");
+    assert!(
+        lines[constants + 1..variables]
+            .iter()
+            .all(|line| line.starts_with("ASSUME ")),
+        "{text}"
+    );
+    let prelude_statements = 2 + lines[constants + 1..variables].len();
+    let n = text
+        .split("\n\n")
+        .filter_map(|block| {
+            let statements: Vec<_> = block
+                .lines()
+                .filter(|line| {
+                    !line.starts_with("\\*")
+                        && !line.starts_with("---- MODULE")
+                        && *line != "===="
+                        && !line.starts_with("EXTENDS ")
+                })
+                .collect();
+            (!statements.is_empty()).then_some(statements)
+        })
+        .map(|statements| {
+            if statements.iter().any(|line| line.starts_with("CONSTANTS ")) {
+                prelude_statements
+            } else {
+                1
+            }
+        })
+        .sum::<usize>();
+
+    // Determine the classification charge independently through export.nodes.
+    let classification_charge = (1..256)
+        .find(|bound| {
+            let mut member = export_member(Target::Tla, &["T"]);
+            member["limits"] = json!({"export.nodes": bound});
+            let path = counter_case(directory.path(), Some(&unit), member, false);
+            run(&path).1["export"]["status"] == "assembled"
+        })
+        .expect("the conditional export fits within the node search bound");
+    let exact_steps = classification_charge + n;
+
+    let mut exact_member = export_member(Target::Tla, &["T"]);
+    exact_member["output"] = json!({"file": "exact.tla"});
+    exact_member["limits"] = json!({"export.steps": exact_steps});
+    let exact_path = counter_case(directory.path(), Some(&unit), exact_member, false);
+    let (exit, exact) = run(&exact_path);
+    assert_eq!(exit, 0, "{exact}");
+    let exact_text = exact["export"]["target_text"]
+        .as_str()
+        .expect("target text");
+    assert_eq!(exact_text, text);
+    assert_eq!(
+        std::fs::read(directory.path().join("exact.tla")).unwrap(),
+        text.as_bytes()
+    );
+
+    let mut under_member = export_member(Target::Tla, &["T"]);
+    under_member["output"] = json!({"file": "under.tla"});
+    under_member["limits"] = json!({"export.steps": exact_steps - 1});
+    let under_path = counter_case(directory.path(), Some(&unit), under_member, false);
+    let (exit, under) = run(&under_path);
+    assert_eq!(exit, 22, "{under}");
+    assert_eq!(under["export"]["status"], "incomplete", "{under}");
+    assert_eq!(under["export"]["records"], json!([]), "{under}");
+    assert_eq!(
+        under["export"]["cause"],
+        json!({
+            "type": "limit-reached",
+            "limit": "steps",
+            "value": exact_steps - 1,
+            "setting": "export.steps"
+        }),
+        "{under}"
+    );
+    assert!(under["export"].get("target_text").is_none(), "{under}");
+    assert!(under["export"].get("package").is_none(), "{under}");
+    assert!(!directory.path().join("under.tla").exists());
+}
+
 /// FSpec FR-651 "Fidelity", FR-121: a hyperproperty is an obligation of the
 /// program, never a `refused` `not-an-obligation` record. This build lowers
 /// no hyperproperty, so the export stops with the typed refusal of a
@@ -566,6 +670,51 @@ fn tla_hyperproperty_obligation_is_a_typed_refusal_not_a_record() {
 #[trace("FSpec-TC-150", "FSpec-FR-121-AC-2")]
 fn lean_hyperproperty_obligation_is_a_typed_refusal_not_a_record() {
     hyper_obligation(Target::Lean);
+}
+
+#[test]
+#[trace("FSpec-TC-150", "FSpec-FR-121-AC-2", "FSpec-FR-817-AC-11")]
+fn an_unimplemented_construct_stops_before_a_later_obligations_node_charge() {
+    let directory = tempfile::tempdir().unwrap();
+    let unit = counter_unit_with(HYPER_EQUAL);
+    let run_with = |obligations: &[&str], bound: u64| {
+        let mut member = export_member(Target::Tla, obligations);
+        member["minimum_fidelity"] = json!("any");
+        member["output"] = json!({"file": "m.out"});
+        member["limits"] = json!({"export.steps": bound});
+        let path = counter_case(directory.path(), Some(&unit), member, true);
+        let result = run(&path);
+        assert!(!directory.path().join("m.out").exists());
+        result
+    };
+    let check_stop = |value: &Value, bound: u64| {
+        assert_eq!(value["export"]["status"], "incomplete", "{value}");
+        assert_eq!(value["export"]["records"], json!([]), "{value}");
+        assert_eq!(
+            value["export"]["cause"],
+            json!({"type": "limit-reached", "limit": "steps",
+            "setting": "export.steps", "value": bound}),
+            "{value}"
+        );
+    };
+    let (exit, value) = run_with(&["Equal", "Bounded"], 0);
+    assert_eq!(exit, 22, "{value}");
+    check_stop(&value, 0);
+    let (exit, single) = run_with(&["Equal"], 1);
+    assert_eq!(exit, 21, "{single}");
+    assert_eq!(
+        single["export"]["refusal"]["cause"], "unimplemented-meaning",
+        "{single}"
+    );
+    let (exit, value) = run_with(&["Equal", "Bounded"], 1);
+    assert_eq!(exit, 21, "{value}");
+    assert_eq!(
+        value["export"]["refusal"], single["export"]["refusal"],
+        "{value}"
+    );
+    let (exit, value) = run_with(&["Bounded", "Equal"], 1);
+    assert_eq!(exit, 22, "{value}");
+    check_stop(&value, 1);
 }
 
 // ---- unrepresented obligation ----------------------------------------------
