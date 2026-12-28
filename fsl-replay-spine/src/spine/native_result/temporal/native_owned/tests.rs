@@ -214,25 +214,29 @@ fn malformed_number_requires_the_exact_scalar_index_in_temporal_readback() {
         read_native_run_result_bounded(&bytes, NativeRunLimits::UNBOUNDED)
     };
     assert!(read(&value).is_err());
-    value.pointer_mut(cause).unwrap()["detail"] = json!({"scalar_index": "3"});
-    value.pointer_mut(outcome).unwrap()["detail"] = json!({"scalar_index": "3"});
-    let NativeRunResult::Clause(record) = read(&value).unwrap() else {
-        panic!("expected a clause result");
-    };
-    let Some(TemporalRecord::Undefined { counterexample, .. }) = record.temporal() else {
-        panic!("expected undefined temporal evidence");
-    };
-    assert!(matches!(
-        counterexample.undefined_cause(),
-        Some(crate::spine::TemporalUndefinedCause::Kernel(
-            filament_exact::Undefined::MalformedNumber { scalar_index: 3 }
-        ))
-    ));
-    for index in [json!("2"), json!("03"), json!(3), Value::Null] {
-        value.pointer_mut(cause).unwrap()["detail"]["scalar_index"] = index;
+    for expected in [3, 2] {
+        value.pointer_mut(outcome).unwrap()["detail"] = json!({"scalar_index": expected.to_string()});
+        let NativeRunResult::Clause(record) = read(&value).unwrap() else {
+            panic!("expected a clause result");
+        };
+        let Some(TemporalRecord::Undefined { counterexample, .. }) = record.temporal() else {
+            panic!("expected undefined temporal evidence");
+        };
+        assert!(matches!(
+            counterexample.undefined_cause(),
+            Some(crate::spine::TemporalUndefinedCause::Kernel(
+                filament_exact::Undefined::MalformedNumber { scalar_index }
+            )) if scalar_index == expected
+        ));
+    }
+    let mut extra = value.clone();
+    extra.pointer_mut(cause).unwrap()["detail"] = json!({"scalar_index": "2"});
+    assert!(read(&extra).is_err());
+    for index in [json!("03"), json!(3), Value::Null] {
+        value.pointer_mut(outcome).unwrap()["detail"]["scalar_index"] = index;
         assert!(read(&value).is_err());
     }
-    value.pointer_mut(cause).unwrap()["detail"] = json!(["3"]);
+    value.pointer_mut(outcome).unwrap()["detail"] = json!(["3"]);
     assert!(read(&value).is_err());
 }
 
