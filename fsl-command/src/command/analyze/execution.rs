@@ -10,8 +10,8 @@ use fsl_analyze::analyze::document::{AnalyzeSelection, ItemSelection, SubjectSel
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_analyze::provider::ProviderOptions;
 use fsl_foundation::{Setting, SettingLimits};
-use fsl_package::{CheckedPackage, DependencyArtifact};
-use fsl_replay::CertificationPolicy;
+use fsl_package::CheckedPackage;
+use fsl_replay::{CertificationPolicy, HandoffSupply};
 use fsl_replay_base::limits::ValueLimitsExt as _;
 use fsl_semantics::model::observation::DocumentProvision;
 use serde::Serialize;
@@ -268,9 +268,14 @@ impl super::AnalyzeExecution<'_> {
             Package::Source(package) => self
                 .admitted
                 .source_composition_dependency_graphs(request_index, package),
-            Package::Admitted(_, bytes, artifacts, package) => self
-                .admitted
-                .admitted_composition_dependency_graphs(request_index, package, bytes, artifacts),
+            Package::Admitted(_, bytes, supply, package) => {
+                self.admitted.admitted_composition_dependency_graphs(
+                    request_index,
+                    package,
+                    bytes,
+                    supply.dependencies,
+                )
+            }
         };
         result.map_err(|refusal| {
             Box::new(crate::command::RunError::new(
@@ -301,10 +306,14 @@ pub(super) enum Package<'a> {
     Admitted(
         &'a CheckedPackageV2,
         &'a [u8],
-        &'a [DependencyArtifact],
+        HandoffSupply<'a>,
         &'a fsl_package::BarePackage<'a>,
     ),
 }
+
+/// The original strict package view and its raw handoff files, borrowed together.
+pub(super) type AuthoredInductionHandoff<'a> =
+    (&'a fsl_package::BarePackage<'a>, HandoffSupply<'a>);
 
 pub(super) struct AnalyzeInputs<'a> {
     pub(super) package: Package<'a>,
@@ -338,6 +347,16 @@ impl<'a> AnalyzeInputs<'a> {
             invocation: routed.invocation.as_ref(),
             provider_options,
             frontend_deadline_ms: routed.deadline_ms,
+        }
+    }
+
+    /// Read an original handoff supplied as package input to this request.
+    /// A cold source request has no original handoff files to read.
+    #[implements("FR-621-AC-51")]
+    pub(super) fn authored_induction_handoff(&self) -> Option<AuthoredInductionHandoff<'a>> {
+        match self.package {
+            Package::Source(_) => None,
+            Package::Admitted(_, _, supply, package) => Some((package, supply)),
         }
     }
 
@@ -525,7 +544,8 @@ impl<'a> AnalyzeInputs<'a> {
                     bytes: emission.package().bytes(),
                 })
                 .collect(),
-            Package::Admitted(_, _, dependencies, _) => dependencies
+            Package::Admitted(_, _, supply, _) => supply
+                .dependencies
                 .iter()
                 .map(|dependency| Content {
                     authority: "",

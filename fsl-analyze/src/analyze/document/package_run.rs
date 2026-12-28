@@ -1466,6 +1466,7 @@ fn with_package_settlement<R>(
             let admitted = negotiated.iter().any(provider_decides).then(|| {
                 std::sync::Arc::new(crate::provider::AdmittedProviderPackage {
                     checked: input.package().package(),
+                    handoff: (input.package(), supply),
                     bytes: package_bytes.to_vec(),
                     dependencies: supply
                         .dependencies
@@ -1685,6 +1686,7 @@ fn with_package_settlement<R>(
             super::AnalyzeSelection {
                 registry: &registry,
                 source_read: None,
+                source_authored_induction_handoff: None,
                 selected: selection.selected,
                 requests: selection.requests,
                 claim_names: selection.claim_names,

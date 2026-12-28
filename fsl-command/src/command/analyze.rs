@@ -709,15 +709,16 @@ fn run_package_with<R>(
     let meaning_subject = subject.clone();
     let meaning_invocation = invocation.clone();
     let binding = subject.binding(&supplied, &documents);
+    let run_supply = fsl_replay::HandoffSupply {
+        dependencies: &dependencies,
+        identities: &identity_bytes,
+        equality: equality_bytes.as_deref(),
+        definition_catalog: &definition_catalog,
+    };
     let run = PackageRun {
         package: &package,
         package_bytes: &package_bytes,
-        supply: fsl_replay::HandoffSupply {
-            dependencies: &dependencies,
-            identities: &identity_bytes,
-            equality: equality_bytes.as_deref(),
-            definition_catalog: &definition_catalog,
-        },
+        supply: run_supply,
         subject,
         binding,
         items: items.as_deref(),
@@ -758,7 +759,7 @@ fn run_package_with<R>(
                 package: execution::Package::Admitted(
                     &admitted,
                     &package_bytes,
-                    &dependencies,
+                    run_supply,
                     &package,
                 ),
                 documents: &documents,
@@ -3680,6 +3681,7 @@ fn with_settled_items<'u, R>(
         &mut *settle.negotiator(),
         &mut owner,
         operation,
+        catalog,
         &|index| settle.checkpoint(index),
         settle.ledger,
         |admitted| {

@@ -154,6 +154,32 @@ pub fn check_authored_induction_smt_proof(
     })
 }
 
+/// Independently check both exact authored-induction refutations.
+///
+/// The caller must strictly admit the original package bytes and join both
+/// original sidecars after authenticating their identities against the
+/// certificate scope. The package view must retain those bytes and witnesses.
+///
+/// # Errors
+/// Rejects a mismatched selection, canonical query or checked proof part.
+/// Missing package bytes or sidecar witnesses leave the obligation unencodable.
+#[implements("FR-621-AC-51")]
+pub fn check_exact_authored_induction_smt_proof(
+    package: &fsl_package_read::BarePackage<'_>,
+    occurrence: &OccurrenceKey,
+    certificate: &AuthoredInductionSmtCertificate,
+    limits: &CertificateCheckLimits,
+    exec: &mut EvalContext<'_>,
+) -> Result<SmtProofCheck, CertificateRejection> {
+    check_authored_induction_proof_with(certificate, limits, exec, |route| {
+        route.bounds().poll()?;
+        if package.canonical_bytes().is_none() {
+            return Err(AuthoredQueryFailure::Unencodable);
+        }
+        independent_query::encode_exact_authored_queries(package, occurrence, route)
+    })
+}
+
 /// Independently check the exact authored-induction qualification candidate.
 ///
 /// # Errors
