@@ -59,13 +59,16 @@ impl Drop for ModelRowId {
         if row.references != 0 {
             return;
         }
-        let Some(row) = data.rows[index].take() else {
+        let Some(row) = data.rows[index].as_mut() else {
             return;
         };
-        if let Some(bucket) = data.buckets.get_mut(&row.hash) {
+        let hash = row.hash;
+        row.bytes = Vec::new();
+        row.references = 0;
+        if let Some(bucket) = data.buckets.get_mut(&hash) {
             bucket.retain(|candidate| *candidate != self.index);
             if bucket.is_empty() {
-                data.buckets.remove(&row.hash);
+                data.buckets.remove(&hash);
             }
         }
         data.free_indices.push(self.index);
