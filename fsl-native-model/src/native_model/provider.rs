@@ -79,6 +79,16 @@ impl NativeSuccessorKernel for NativeKernel {
         Some(self.prepare_postcondition_batch_inner(system, state, start, row_limit, ctx))
     }
 
+    fn prepare_postcondition_range(
+        &self,
+        system: &ModelSystem<'_>,
+        parents: &fsl_eval::simulation::NativeParentRange,
+        range: fsl_eval::simulation::NativeCandidateRange,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<NativePostconditionBatch, NativeCandidatePhaseStop>> {
+        Some(self.prepare_postcondition_range_inner(system, parents, range, ctx))
+    }
+
     #[implements("FR-1070-AC-1", "FR-120-AC-29")]
     fn expand_live(
         &self,
@@ -235,11 +245,32 @@ impl NativeKernel {
             .pack_state(state, ctx)
             .map_err(|failure| batch_stop(row_limit, Vec::new(), 0, failure))?
             .ok_or_else(|| batch_stop(row_limit, Vec::new(), 0, broken_stop()))?;
-        let predecessor = packed.native_bytes();
+        let parents = fsl_eval::simulation::NativeParentRange::new(vec![
+            fsl_eval::simulation::NativePackedParentRow {
+                ordinal: fsl_eval::simulation::NativeParentOrdinal(0),
+                packed_state: packed.native_bytes().to_vec(),
+            },
+        ])
+        .map_err(|_| batch_stop(row_limit, Vec::new(), 0, broken_stop()))?;
+        self.prepare_postcondition_range_inner(
+            system,
+            &parents,
+            fsl_eval::simulation::NativeCandidateRange::new(start, row_limit),
+            ctx,
+        )
+    }
+
+    fn prepare_postcondition_range_inner(
+        &self,
+        system: &ModelSystem<'_>,
+        parents: &fsl_eval::simulation::NativeParentRange,
+        range: fsl_eval::simulation::NativeCandidateRange,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<NativePostconditionBatch, NativeCandidatePhaseStop> {
+        let broken_stop = || broken();
+        let start = range.start();
+        let row_limit = NonZeroUsize::new(range.row_limit()).expect("candidate range is nonzero");
         let packed_view = self.ir.layout.packed_view();
-        let predecessor_row = padded_row(&packed_view, predecessor)
-            .map_err(|failure| batch_stop(row_limit, Vec::new(), 0, failure))?;
-        let mut meter = system.native_candidate_meter();
         let mut rows = Vec::new();
         rows.try_reserve_exact(row_limit.get()).map_err(|_| {
             batch_stop(
@@ -255,143 +286,153 @@ impl NativeKernel {
         let mut enumeration_failure = None;
         let mut failure_ordinal = None;
 
-        'operations: for (operation_index, operation) in self.ir.operations.iter().enumerate() {
-            let receiver_indices = self
-                .receiver_orders
-                .get(operation_index)
-                .ok_or_else(broken_stop)
+        'parents: for parent in parents.rows() {
+            let predecessor = &parent.packed_state;
+            let predecessor_row = padded_row(&packed_view, predecessor)
                 .map_err(|failure| batch_stop(row_limit, rows.clone(), ordinal, failure))?;
-            let parameter_radices = operation
-                .parameters
-                .iter()
-                .map(|parameter| cardinality(&parameter.domain).ok_or_else(broken_stop))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|failure| batch_stop(row_limit, rows.clone(), ordinal, failure))?;
-            for (receiver_index, parameter_values) in
-                ReceiverParameterOrder::new(&receiver_indices, parameter_radices)
-            {
-                let receiver_layout = self
-                    .ir
-                    .layout
-                    .objects
-                    .get(receiver_index)
+            let mut meter = system.native_candidate_meter();
+            'operations: for (operation_index, operation) in self.ir.operations.iter().enumerate() {
+                let receiver_indices = self
+                    .receiver_orders
+                    .get(operation_index)
                     .ok_or_else(broken_stop)
                     .map_err(|failure| batch_stop(row_limit, rows.clone(), ordinal, failure))?;
-                if !object_is_operation_receiver(predecessor, receiver_layout, operation)
-                    .map_err(|failure| batch_stop(row_limit, rows.clone(), ordinal, failure))?
+                let parameter_radices = operation
+                    .parameters
+                    .iter()
+                    .map(|parameter| cardinality(&parameter.domain).ok_or_else(broken_stop))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|failure| batch_stop(row_limit, rows.clone(), ordinal, failure))?;
+                for (receiver_index, parameter_values) in
+                    ReceiverParameterOrder::new(&receiver_indices, parameter_radices)
                 {
-                    continue;
-                }
-                let receiver = u64::try_from(receiver_index)
-                    .map_err(|_| batch_stop(row_limit, rows.clone(), ordinal, broken_stop()))?;
-                if !self
-                    .preconditions_hold(
+                    let receiver_layout = self
+                        .ir
+                        .layout
+                        .objects
+                        .get(receiver_index)
+                        .ok_or_else(broken_stop)
+                        .map_err(|failure| batch_stop(row_limit, rows.clone(), ordinal, failure))?;
+                    if !object_is_operation_receiver(predecessor, receiver_layout, operation)
+                        .map_err(|failure| batch_stop(row_limit, rows.clone(), ordinal, failure))?
+                    {
+                        continue;
+                    }
+                    let receiver = u64::try_from(receiver_index)
+                        .map_err(|_| batch_stop(row_limit, rows.clone(), ordinal, broken_stop()))?;
+                    if !self
+                        .preconditions_hold(
+                            operation_index,
+                            operation,
+                            predecessor,
+                            &parameter_values,
+                            receiver,
+                        )
+                        .map_err(|failure| batch_stop(row_limit, rows.clone(), ordinal, failure))?
+                    {
+                        continue;
+                    }
+                    let enumeration = for_each_candidate(
+                        &self.ir,
                         operation_index,
                         operation,
+                        &self.clauses,
+                        &self.frames,
                         predecessor,
-                        &parameter_values,
                         receiver,
-                    )
-                    .map_err(|failure| batch_stop(row_limit, rows.clone(), ordinal, failure))?
-                {
-                    continue;
-                }
-                let enumeration = for_each_candidate(
-                    &self.ir,
-                    operation_index,
-                    operation,
-                    &self.clauses,
-                    &self.frames,
-                    predecessor,
-                    receiver,
-                    &parameter_values,
-                    &mut meter,
-                    None,
-                    ctx,
-                    |locals, post, _writes, _charged, _ctx| {
-                        for postcondition_index in 0..operation.postconditions.len() {
-                            let current = ordinal;
-                            ordinal = ordinal.checked_add(1).ok_or_else(|| {
-                                failure_ordinal = Some(current);
-                                broken_stop()
-                            })?;
-                            if current < start.0 {
-                                continue;
-                            }
-                            if rows.len() == row_limit.get() {
-                                continuation = Some(NativeRowOrdinal(current));
-                                stopped = true;
-                                return Err(broken_stop());
-                            }
-                            let clause = operation
-                                .postconditions
-                                .get(postcondition_index)
-                                .ok_or_else(|| {
+                        &parameter_values,
+                        &mut meter,
+                        None,
+                        ctx,
+                        |locals, post, _writes, _charged, _ctx| {
+                            for postcondition_index in 0..operation.postconditions.len() {
+                                let current = ordinal;
+                                ordinal = ordinal.checked_add(1).ok_or_else(|| {
                                     failure_ordinal = Some(current);
                                     broken_stop()
                                 })?;
-                            let bound_locals = bind_clause_locals(
-                                clause,
-                                Some(operation),
-                                locals,
-                                &self.ir,
-                                receiver,
-                            )
-                            .map_err(|failure| {
-                                failure_ordinal = Some(current);
-                                failure
-                            })?;
-                            let candidate_row =
-                                padded_row(&packed_view, &post).map_err(|failure| {
+                                if current < start.0 {
+                                    continue;
+                                }
+                                if rows.len() == row_limit.get() {
+                                    continuation = Some(NativeRowOrdinal(current));
+                                    stopped = true;
+                                    return Err(broken_stop());
+                                }
+                                let clause = operation
+                                    .postconditions
+                                    .get(postcondition_index)
+                                    .ok_or_else(|| {
+                                        failure_ordinal = Some(current);
+                                        broken_stop()
+                                    })?;
+                                let bound_locals = bind_clause_locals(
+                                    clause,
+                                    Some(operation),
+                                    locals,
+                                    &self.ir,
+                                    receiver,
+                                )
+                                .map_err(|failure| {
                                     failure_ordinal = Some(current);
                                     failure
                                 })?;
-                            rows.push(NativePreparedCandidateRow {
-                                ordinal: NativeRowOrdinal(current),
-                                operation: u32::try_from(operation_index).map_err(|_| {
-                                    failure_ordinal = Some(current);
-                                    broken_stop()
-                                })?,
-                                receiver: u32::try_from(receiver_index).map_err(|_| {
-                                    failure_ordinal = Some(current);
-                                    broken_stop()
-                                })?,
-                                parameters: Vec::new(),
-                                frame_values: Vec::new(),
-                                bound_locals,
-                                postcondition: Some(
-                                    fsl_eval::simulation::NativePostconditionIdentity {
-                                        operation: u32::try_from(operation_index).map_err(
-                                            |_| {
-                                                failure_ordinal = Some(current);
-                                                broken_stop()
-                                            },
-                                        )?,
-                                        index: u32::try_from(postcondition_index).map_err(
-                                            |_| {
-                                                failure_ordinal = Some(current);
-                                                broken_stop()
-                                            },
-                                        )?,
-                                    },
-                                ),
-                                predecessor_state: predecessor_row.clone(),
-                                candidate_state: Some(candidate_row),
-                            });
+                                let candidate_row =
+                                    padded_row(&packed_view, &post).map_err(|failure| {
+                                        failure_ordinal = Some(current);
+                                        failure
+                                    })?;
+                                rows.push(NativePreparedCandidateRow {
+                                    parent: parent.ordinal,
+                                    ordinal: NativeRowOrdinal(current),
+                                    operation: u32::try_from(operation_index).map_err(|_| {
+                                        failure_ordinal = Some(current);
+                                        broken_stop()
+                                    })?,
+                                    receiver: u32::try_from(receiver_index).map_err(|_| {
+                                        failure_ordinal = Some(current);
+                                        broken_stop()
+                                    })?,
+                                    parameters: Vec::new(),
+                                    frame_values: Vec::new(),
+                                    bound_locals,
+                                    postcondition: Some(
+                                        fsl_eval::simulation::NativePostconditionIdentity {
+                                            operation: u32::try_from(operation_index).map_err(
+                                                |_| {
+                                                    failure_ordinal = Some(current);
+                                                    broken_stop()
+                                                },
+                                            )?,
+                                            index: u32::try_from(postcondition_index).map_err(
+                                                |_| {
+                                                    failure_ordinal = Some(current);
+                                                    broken_stop()
+                                                },
+                                            )?,
+                                        },
+                                    ),
+                                    predecessor_state: predecessor_row.clone(),
+                                    candidate_state: Some(candidate_row),
+                                });
+                            }
+                            Ok(())
+                        },
+                    );
+                    if let Err(failure) = enumeration {
+                        if stopped {
+                            break 'parents;
                         }
-                        Ok(())
-                    },
-                );
-                if let Err(failure) = enumeration {
-                    if stopped {
+                        let stop_ordinal = failure_ordinal.unwrap_or(ordinal);
+                        continuation = Some(NativeRowOrdinal(stop_ordinal));
+                        enumeration_failure = Some(failure);
+                        ordinal = stop_ordinal;
                         break 'operations;
                     }
-                    let stop_ordinal = failure_ordinal.unwrap_or(ordinal);
-                    continuation = Some(NativeRowOrdinal(stop_ordinal));
-                    enumeration_failure = Some(failure);
-                    ordinal = stop_ordinal;
-                    break 'operations;
                 }
+            }
+            if enumeration_failure.is_some() {
+                break 'parents;
             }
         }
 

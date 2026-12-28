@@ -11,9 +11,11 @@ use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::{
     model::{ModelSimState, ModelSystem},
     ExpansionFailure, ExplorationLimits, NativeCandidatePhaseDisposition,
-    NativeCandidatePhaseOutcome, NativeExpansionOrdinal, NativeExpansionParent, NativeExpression,
-    NativeIrExportError, NativeIrUnsupported, NativeLiteral, NativePostconditionBatch,
-    NativePostconditionIdentity, NativePreparedCandidateRow, NativeValueDomain, TransitionSystem,
+    NativeCandidatePhaseOutcome, NativeCandidateRange, NativeExpansionOrdinal,
+    NativeExpansionParent, NativeExpression, NativeIrExportError, NativeIrUnsupported,
+    NativeLiteral, NativePackedParentRow, NativeParentOrdinal, NativeParentRange,
+    NativePostconditionBatch, NativePostconditionIdentity, NativePreparedCandidateRow,
+    NativeValueDomain, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
@@ -258,9 +260,48 @@ fn compiled_postcondition_verifier_returns_same_input_results_with_original_ordi
     assert_eq!(ir.operations[0].postconditions.len(), 1);
     let view = ir.layout.packed_view();
     let pre = pack_single_counter_row(&view, 0);
+    let parents = NativeParentRange::new(vec![
+        NativePackedParentRow {
+            ordinal: NativeParentOrdinal(5),
+            packed_state: pre.clone(),
+        },
+        NativePackedParentRow {
+            ordinal: NativeParentOrdinal(9),
+            packed_state: pre.clone(),
+        },
+    ])
+    .expect("parent ordinals are in canonical range order");
+    let ranged = system
+        .native_prepare_postcondition_range(
+            &parents,
+            NativeCandidateRange::new(
+                NativeRowOrdinal(0),
+                std::num::NonZeroUsize::new(4).expect("candidate row limit is nonzero"),
+            ),
+            &mut ctx,
+        )
+        .expect("the compiled CPU provider exposes its ordered parent-range seam")
+        .expect("both packed parent rows enumerate successfully");
+    assert_eq!(
+        ranged
+            .rows()
+            .iter()
+            .map(|row| row.parent)
+            .collect::<Vec<_>>(),
+        vec![NativeParentOrdinal(5), NativeParentOrdinal(9)]
+    );
+    assert_eq!(
+        ranged
+            .rows()
+            .iter()
+            .map(|row| row.ordinal)
+            .collect::<Vec<_>>(),
+        vec![NativeRowOrdinal(0), NativeRowOrdinal(1)]
+    );
     let accepted_post = pack_single_counter_row(&view, 1);
     let rejected_post = pack_single_counter_row(&view, 0);
     let row = |ordinal, candidate_state| NativePreparedCandidateRow {
+        parent: NativeParentOrdinal(0),
         ordinal: NativeRowOrdinal(ordinal),
         operation: 0,
         receiver: 0,

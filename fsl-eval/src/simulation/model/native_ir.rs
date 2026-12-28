@@ -1812,6 +1812,78 @@ pub struct NativeCandidateWrite {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct NativeRowOrdinal(pub u128);
 
+/// Stable identity of one packed parent row inside an explicit parent range.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct NativeParentOrdinal(pub u128);
+
+/// One packed parent row supplied to a bounded native search range.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativePackedParentRow {
+    /// Global identity of this parent row in the caller's ordered stream.
+    pub ordinal: NativeParentOrdinal,
+    /// Canonical packed bytes from the admitted native layout.
+    pub packed_state: Vec<u8>,
+}
+
+/// Ordered parent rows for a CPU-owned packed candidate range.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeParentRange {
+    rows: Vec<NativePackedParentRow>,
+}
+
+impl NativeParentRange {
+    /// Create a parent range with unique, strictly increasing global ordinals.
+    pub fn new(rows: Vec<NativePackedParentRow>) -> Result<Self, NativeParentRangeError> {
+        if rows
+            .windows(2)
+            .any(|pair| pair[0].ordinal >= pair[1].ordinal)
+        {
+            return Err(NativeParentRangeError::RowsNotStrictlyIncreasing);
+        }
+        Ok(Self { rows })
+    }
+
+    /// Packed parents in their canonical caller-owned order.
+    #[must_use]
+    pub fn rows(&self) -> &[NativePackedParentRow] {
+        &self.rows
+    }
+}
+
+/// Invalid shape of an explicit packed parent range.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeParentRangeError {
+    /// Parent ordinals must be strictly increasing.
+    RowsNotStrictlyIncreasing,
+}
+
+/// A bounded half-open range over canonical candidate row ordinals.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeCandidateRange {
+    start: NativeRowOrdinal,
+    row_limit: std::num::NonZeroUsize,
+}
+
+impl NativeCandidateRange {
+    /// Request at most `row_limit` rows beginning at the global candidate ordinal.
+    #[must_use]
+    pub const fn new(start: NativeRowOrdinal, row_limit: std::num::NonZeroUsize) -> Self {
+        Self { start, row_limit }
+    }
+
+    /// First candidate ordinal requested from this ordered parent stream.
+    #[must_use]
+    pub const fn start(self) -> NativeRowOrdinal {
+        self.start
+    }
+
+    /// Maximum number of candidate rows returned.
+    #[must_use]
+    pub const fn row_limit(self) -> usize {
+        self.row_limit.get()
+    }
+}
+
 /// Rank of one finite candidate dimension. This is an ordinal only; it is not
 /// a carrier for the typed value represented by that ordinal. `Present` keeps
 /// the full `u128` rank, including values above `u64::MAX`.
@@ -1933,6 +2005,8 @@ pub enum NativeCandidatePhase {
 /// A CPU-prepared candidate row for an optional phase verifier.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativePreparedCandidateRow {
+    /// Parent row that owns this candidate occurrence.
+    pub parent: NativeParentOrdinal,
     /// Global canonical row identity, stable across all batches.
     pub ordinal: NativeRowOrdinal,
     /// Operation index in the checked native model.
@@ -1979,6 +2053,8 @@ pub enum NativeCandidateBatchError {
     ExceedsRowLimit,
     /// Prepared row ordinals were not strictly increasing.
     RowsNotStrictlyIncreasing,
+    /// Parent ordinals in returned rows moved backwards.
+    ParentOrderMismatch,
     /// A continuation ordinal did not follow every row in this batch.
     ContinuationNotAfterRows,
     /// The verifier replied for a different candidate phase.
@@ -2078,6 +2154,9 @@ impl NativePreparedCandidateBatch {
             .any(|pair| pair[0].ordinal >= pair[1].ordinal)
         {
             return Err(NativeCandidateBatchError::RowsNotStrictlyIncreasing);
+        }
+        if rows.windows(2).any(|pair| pair[0].parent > pair[1].parent) {
+            return Err(NativeCandidateBatchError::ParentOrderMismatch);
         }
         if next_row.is_some_and(|next| rows.last().is_some_and(|last| next <= last.ordinal)) {
             return Err(NativeCandidateBatchError::ContinuationNotAfterRows);
@@ -2444,6 +2523,7 @@ mod packed_view_tests {
     #[test]
     fn candidate_batches_preserve_full_ordinals_and_reject_bad_replies() {
         let row = |ordinal| NativePreparedCandidateRow {
+            parent: NativeParentOrdinal(0),
             ordinal: NativeRowOrdinal(ordinal),
             operation: 3,
             receiver: 8,
@@ -2536,6 +2616,7 @@ mod packed_view_tests {
     #[test]
     fn candidate_batches_refuse_over_limit_and_non_increasing_rows() {
         let row = |ordinal| NativePreparedCandidateRow {
+            parent: NativeParentOrdinal(0),
             ordinal: NativeRowOrdinal(ordinal),
             operation: 0,
             receiver: 0,

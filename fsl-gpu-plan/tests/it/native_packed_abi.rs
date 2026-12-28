@@ -28,6 +28,7 @@ fn gpu_consumer_observes_shared_cross_word_rows_and_original_candidate_ordinals(
                 .pad_logical_row(&successor.logical_state)
                 .expect("fixture state matches the common logical byte length");
             NativePreparedCandidateRow {
+                parent: fsl_eval::simulation::NativeParentOrdinal(0),
                 ordinal: fsl_eval::simulation::model::native_ir::NativeRowOrdinal(
                     successor.ordinal,
                 ),

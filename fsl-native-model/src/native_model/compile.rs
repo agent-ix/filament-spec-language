@@ -12,7 +12,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use fsl_eval::simulation::{
-    NativeClause, NativeExpression, NativeExpressionNode, NativeFrameAction, NativeFrameObject,
+    NativeClause, NativeExpression, NativeFrameAction, NativeFrameObject,
     NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeModelIr, NativeObservation,
     NativeValueDomain,
 };

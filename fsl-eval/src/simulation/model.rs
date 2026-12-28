@@ -1753,6 +1753,21 @@ pub trait NativeSuccessorKernel: Send + Sync {
     {
         None
     }
+
+    /// Prepare a bounded postcondition batch across an ordered range of
+    /// already packed parents. Candidate ordinals are global across this
+    /// parent range, and the provider remains responsible for all enumeration,
+    /// writes, charging and exact stop attribution.
+    fn prepare_postcondition_range(
+        &self,
+        _system: &ModelSystem<'_>,
+        _parents: &native_ir::NativeParentRange,
+        _range: native_ir::NativeCandidateRange,
+        _ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<native_ir::NativePostconditionBatch, native_ir::NativeCandidatePhaseStop>>
+    {
+        None
+    }
 }
 
 /// A safe compiler for a completely admitted native finite-model profile.
@@ -4557,6 +4572,22 @@ impl<'a> ModelSystem<'a> {
         self.native_successors.get().and_then(|kernel| {
             kernel.prepare_postcondition_batch(self, state, start, row_limit, ctx)
         })
+    }
+
+    /// Ask the installed native provider for a bounded, ordered postcondition
+    /// range over caller-owned packed parents. Candidate ordinals are global
+    /// across the supplied parent range and continue through `range.start()`.
+    #[implements("FR-1070-AC-5")]
+    pub fn native_prepare_postcondition_range(
+        &self,
+        parents: &native_ir::NativeParentRange,
+        range: native_ir::NativeCandidateRange,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<native_ir::NativePostconditionBatch, native_ir::NativeCandidatePhaseStop>>
+    {
+        self.native_successors
+            .get()
+            .and_then(|kernel| kernel.prepare_postcondition_range(self, parents, range, ctx))
     }
 
     /// Materialize one fully evaluated native candidate. This path only
