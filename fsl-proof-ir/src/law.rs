@@ -210,6 +210,7 @@ pub(crate) enum ExactApplication {
     BooleanNot,
     RationalNarrow,
     CollectionSize,
+    CollectionContains,
     Ieee(IeeeConversion),
 }
 
@@ -255,6 +256,15 @@ impl ExactApplication {
                 is_integer(result)
                     && operands.len() == 1
                     && matches!(operands.next(), Some(ValueType::Collection(_)))
+            }
+            Self::CollectionContains => {
+                result == &ValueType::Boolean
+                    && operands.len() == 2
+                    && matches!(
+                        (operands.next(), operands.next()),
+                        (Some(ValueType::Collection(collection)), Some(item))
+                        if collection.element() == item
+                    )
             }
             Self::Ieee(conversion) => {
                 operands.len() == 1
@@ -328,6 +338,14 @@ impl ExactApplication {
                 return fsl_eval_kernel::collections::size(collection, &(bounds, storage))
                     .map(Some);
             }
+            (Self::CollectionContains, [Value::Collection(collection), item]) => {
+                return fsl_eval_kernel::collections::contains(
+                    item,
+                    collection,
+                    &(bounds, storage),
+                )
+                .map(Some);
+            }
             (Self::RationalNarrow, [value @ Value::Rational(_)]) => {
                 let ValueType::Rational(domain) = target else {
                     return Ok(None);
@@ -397,6 +415,10 @@ const STRICT_EXACT: &[(OperationId, ExactApplication)] = &[
     (
         OperationId::CollectionSize,
         ExactApplication::CollectionSize,
+    ),
+    (
+        OperationId::CollectionContains,
+        ExactApplication::CollectionContains,
     ),
 ];
 

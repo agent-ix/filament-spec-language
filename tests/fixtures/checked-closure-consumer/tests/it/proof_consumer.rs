@@ -1041,6 +1041,55 @@ fn generated_collection_size_matches_native_members_in_each_collection_kind() {
     }
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_collection_contains_matches_native_with_repeated_members() {
+    let (bounds, storage) = execution();
+    let native = fsl_eval::context::EvalContext::route_root_with_owner(&bounds, storage.clone());
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function hasTrue using v(items: Bag<Boolean>[0, 3]): Boolean pure { contains(items, true) }
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+        let input = goal
+            .program()
+            .site_instructions()
+            .find(|instruction| matches!(instruction.operation(), Op::Read))
+            .expect("original checked bag input");
+        let ValueType::Collection(domain) = input.site().unwrap().read().domain() else {
+            panic!("the checked input must retain its bag domain");
+        };
+        for present in [false, true] {
+            let formed = filament_exact::form_collection(
+                domain,
+                vec![
+                    Value::Boolean(false),
+                    Value::Boolean(false),
+                    Value::Boolean(present),
+                ],
+                &bounds,
+                &storage,
+            );
+            let filament_exact::Outcome::Completed(Value::Collection(collection)) = formed else {
+                panic!("the fixture's duplicate input forms an admitted bag");
+            };
+            let native =
+                fsl_eval::value::collections::contains(&Value::Boolean(true), &collection, &native)
+                    .unwrap();
+            assert!(matches!(native, Value::Boolean(result) if result == present));
+            let argument = Value::Collection(collection);
+            let evaluated = goal
+                .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds, &storage).unwrap(), ()))
+                .unwrap();
+            assert!(
+                matches!(evaluated, Eval::Val(GoalValue::Defined(Value::Boolean(result)), ()) if result == present)
+            );
+        }
+    });
+}
+
 #[path = "proof_consumer/chained_conversion.rs"]
 mod chained_conversion;
 #[path = "proof_consumer/lazy.rs"]
