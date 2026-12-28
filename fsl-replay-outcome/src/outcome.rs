@@ -6078,6 +6078,21 @@ fn read_outcome_document_owned_in_context(
         .filter(|result| result["kind"] == "undefined")
     {
         check_undefined_detail(result, "reason", "/result")?;
+        if wire["operation"] == "execute" && result["reason"] == "malformed-number" {
+            let path = "/result/location";
+            let location = result.get("location").ok_or_else(|| {
+                OutcomeReadError::Schema(LocatedReason::new(
+                    path,
+                    "malformed-number requires the reached expression location",
+                ))
+            })?;
+            serde_json::from_value::<ExpressionLocationWire>(location.clone()).map_err(|source| {
+                OutcomeReadError::Member {
+                    path: path.to_owned(),
+                    source,
+                }
+            })?;
+        }
     }
     for (position, item) in items.iter().enumerate() {
         if let Some(cause) = item
@@ -7234,13 +7249,20 @@ impl OutcomeDocument {
                 detail,
                 location,
             } => {
+                if !undefined_detail_matches(reason, detail.is_some()) {
+                    return Err(CauseCodecError::Value("undefined evaluation detail"));
+                }
+                let location = if *reason == "malformed-number" {
+                    Some(ExpressionLocationWire::of(location.as_ref().ok_or(
+                        CauseCodecError::Value("malformed-number expression location"),
+                    )?))
+                } else {
+                    None
+                };
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::Undefined {
                     reason,
                     detail: *detail,
-                    location: location
-                        .as_ref()
-                        .filter(|_| detail.is_some())
-                        .map(ExpressionLocationWire::of),
+                    location,
                 }));
             }
             CallOutcome::Incomplete(incomplete) => {

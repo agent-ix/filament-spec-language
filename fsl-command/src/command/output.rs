@@ -2012,6 +2012,8 @@ mod tests {
     /// string came from; `fsl_replay::spine::call::convert_outcome`'s own
     /// tests cover that distinction.
     fn assert_undefined_renders(reason: &'static str) {
+        use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+
         let detail = (reason == "malformed-number").then_some(
             fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail {
                 scalar_index: fsl_foundation::scalar_wire::U64String(3),
@@ -2027,7 +2029,10 @@ mod tests {
             CallOutcome::Undefined {
                 reason,
                 detail,
-                location: None,
+                location: Some(ExpressionLocation::root(ExpressionOwner::Body {
+                    function: "seven".to_owned(),
+                    index: 0,
+                })),
             },
             Some(filament_eval::ExecutionBackendChoice::Interpreter),
             None,
@@ -2038,6 +2043,10 @@ mod tests {
         let mut outcome = serde_json::json!({"kind": "undefined", "reason": reason});
         if reason == "malformed-number" {
             outcome["detail"] = serde_json::json!({"scalar_index": "3"});
+            outcome["location"] = serde_json::json!({
+                "origin": {"kind": "body", "function": "seven", "index": 0},
+                "path": []
+            });
         }
         assert_eq!(
             result.value.as_value(),

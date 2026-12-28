@@ -200,6 +200,35 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    fn assert_indexed_execute_location_required(document: &fsl_replay::OutcomeDocument) {
+        use fsl_foundation::canonical_json::encode_value;
+        use fsl_replay::{read_outcome_document, OutcomeReadError};
+        use serde_json::{json, Value};
+
+        let wire = crate::outcome_format::outcome_document_value(document).unwrap();
+        for supplied in [
+            None,
+            Some(Value::Null),
+            Some(json!({"declaration": {"kind": "expression"}, "path": ["x"]})),
+        ] {
+            let mut mutated = wire.clone();
+            let result = mutated["result"].as_object_mut().unwrap();
+            if let Some(supplied) = supplied {
+                result.insert("location".to_owned(), supplied);
+            } else {
+                result.remove("location");
+            }
+            let failure = read_outcome_document(&encode_value(&mutated).unwrap())
+                .expect_err("malformed-number needs its checked expression location");
+            let at = match &failure {
+                OutcomeReadError::Schema(located) => &located.at,
+                OutcomeReadError::Member { path, .. } => path,
+                _ => panic!("expected the existing outcome reader's location error: {failure}"),
+            };
+            assert_eq!(at, "/result/location");
+        }
+    }
+
     #[test]
     #[trace("FSpec-FR-478-AC-13", "FR-286-AC-4")]
     fn outcome_reader_requires_a_text_reason_at_each_undefined_boundary() {
@@ -264,6 +293,7 @@ mod tests {
                 }
             })
         );
+        assert_indexed_execute_location_required(&execute);
         let analyze = OutcomeDocument::settled(
             Operation::Analyze,
             Some(OutcomeStage::S6c),
