@@ -549,16 +549,15 @@ fn undefined_of(outcome: &ClauseOutcome) -> Option<UndefinedCause> {
     outcome.undefined_cause()
 }
 
-/// The target of `claim` over `concrete` and, for a simulation item, the
-/// refinement's `abstract_system`.
+/// Prepare the replay target over its authenticated concrete subject.
 ///
 /// # Errors
 ///
-/// [`ContractCheckUnsupported`] when the arm does not decide the item:
+/// [`ContractCheckUnsupported`] when this route cannot replay the item:
 /// it is bound (no implementation engine), a frame item has no
 /// implementation binding, or an invariant's context has a bound
-/// operation. An [`InternalFault`] when a simulation item has no
-/// abstract system.
+/// operation. A simulation item requires the separate typed replay
+/// constructor.
 #[implements("FSpec-FR-485-AC-5")]
 #[implements("FR-940-AC-28")]
 pub fn contract_target_new<'s, 'a>(
@@ -841,7 +840,7 @@ fn contract_target_replay(
         receiver: execution.subject.clone(),
         arguments: RecordedArguments::Values(copied_values(&execution.arguments, ctx)?),
     };
-    let evaluated = match contract_target_violations(target, &case, Some(&recorded), ctx) {
+    let evaluated = match contract_target_violations(target, &case, &recorded, ctx) {
         Ok(evaluated) => evaluated,
         Err(error) => return unreproduced(error).map(|()| None),
     };
@@ -1008,7 +1007,7 @@ fn contract_target_read_document(
         arguments: RecordedArguments::Wire(arguments),
     };
     let wanted = serde_json::to_value(document).map_err(|_| fault("a-document-serializes"))?;
-    let evaluated = match contract_target_violations(target, &case, Some(&application), ctx) {
+    let evaluated = match contract_target_violations(target, &case, &application, ctx) {
         Ok(evaluated) => evaluated,
         Err(error) => return unreproduced(error).map(|()| ReadDocument::NotReproduced(None)),
     };
@@ -1199,39 +1198,12 @@ fn contract_target_same(
     })
 }
 
-/// The producer's verdict at `case`: every application of the claim's
-/// operations is evaluated, none is recorded, and the first violation found
-/// is the case's (FSpec FR-485).
-///
-/// # Errors
-///
-/// A stop of the route, carried as [`ContractCheckError::Expansion`], and a
-/// broken evaluator invariant as [`ContractCheckError::Fault`].
-#[implements("FSpec-FR-485-AC-2")]
-pub fn evaluate_contract_case(
-    target: &ContractTargetData<'_, '_>,
-    case: &ContractCase,
-    ctx: &mut EvalContext<'_>,
-) -> Result<CaseVerdict, ContractCheckError> {
-    let Evaluated {
-        violations,
-        checks,
-        undecided,
-    } = contract_target_violations(target, case, None, ctx)?;
-    Ok(match violations.into_iter().next() {
-        Some(violation) => CaseVerdict::Violated(Box::new(violation)),
-        None if undecided => CaseVerdict::Undecided,
-        None if checks == 0 => CaseVerdict::Inapplicable,
-        None => CaseVerdict::Holds,
-    })
-}
-
 /// Every violation at `case`, with the checks it made and whether a
 /// reading was open.
 fn contract_target_violations(
     target: &ContractTargetData<'_, '_>,
     case: &ContractCase,
-    recorded: Option<&Recorded>,
+    recorded: &Recorded,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluated, ContractCheckError> {
     match &target.claim.target {
@@ -1305,29 +1277,18 @@ fn contract_target_anchor_of(
 }
 
 /// The application of `operation` (its declaring type, name and anchor)
-/// at `state` over receivers of the type `receiver`: every application
-/// when nothing is replayed, else the one `recorded` names alone (FSpec
-/// FR-485 "Replay"), and none when it records another operation or an
-/// argument vector that is not this operation's.
+/// at `state` for the receiver and arguments named by the recording (FSpec
+/// FR-485 "Replay"). It returns no cases for a different operation or
+/// argument vector.
 #[implements("FSpec-FR-485-AC-18")]
 fn contract_target_operation_cases(
     target: &ContractTargetData<'_, '_>,
     state: &ModelSimState,
     (declaring, name, anchor): (&EffectiveId, &str, Option<&NodeKey>),
-    (receiver, recorded): (EffectiveId, Option<&Recorded>),
+    (receiver, recorded): (EffectiveId, &Recorded),
     select: &dyn Fn(NodeKey) -> bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<OperationCases, ContractCheckError> {
-    let Some(recorded) = recorded else {
-        return Ok(target.concrete.operation_cases(
-            state,
-            declaring.clone(),
-            name,
-            receiver,
-            select,
-            ctx,
-        )?);
-    };
     Ok(
         match contract_target_bound(target, recorded, (declaring, name, anchor), ctx)? {
             Some(bound) => target.concrete.operation_cases_bound(
@@ -1642,7 +1603,7 @@ fn contract_target_invariant(
     target: &ContractTargetData<'_, '_>,
     case: &ContractCase,
     (clause, context): (NodeKey, EffectiveId),
-    recorded: Option<&Recorded>,
+    recorded: &Recorded,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluated, ContractCheckError> {
     let name = contract_target_clause(target, clause)?.name;
@@ -1749,7 +1710,7 @@ fn contract_target_precondition(
     target: &ContractTargetData<'_, '_>,
     state: &ModelSimState,
     (clause, context): (NodeKey, EffectiveId),
-    recorded: Option<&Recorded>,
+    recorded: &Recorded,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluated, ContractCheckError> {
     let mut evaluated = Evaluated::default();
@@ -1762,28 +1723,18 @@ fn contract_target_precondition(
         }
     }
     let operation = contract_target_clause(target, clause.clone())?.operation;
-    let cases = match recorded {
-        None => target.concrete.precondition_cases(state, clause, ctx)?,
-        Some(recorded) => {
-            let bound = match operation.as_ref() {
-                Some((declaring, name)) => {
-                    let anchor = contract_target_anchor_of(target, declaring, name, ctx)?;
-                    contract_target_bound(
-                        target,
-                        recorded,
-                        (declaring, name, anchor.as_ref()),
-                        ctx,
-                    )?
-                }
-                None => None,
-            };
-            match bound {
-                Some(bound) => target
-                    .concrete
-                    .precondition_cases_bound(state, clause, &bound, ctx)?,
-                None => Vec::new(),
-            }
+    let bound = match operation.as_ref() {
+        Some((declaring, name)) => {
+            let anchor = contract_target_anchor_of(target, declaring, name, ctx)?;
+            contract_target_bound(target, recorded, (declaring, name, anchor.as_ref()), ctx)?
         }
+        None => None,
+    };
+    let cases = match bound {
+        Some(bound) => target
+            .concrete
+            .precondition_cases_bound(state, clause, &bound, ctx)?,
+        None => Vec::new(),
     };
     for case in cases {
         evaluated.checks += 1;
@@ -1830,7 +1781,7 @@ fn contract_target_postcondition(
     state: &ModelSimState,
     (clause, context): (NodeKey, EffectiveId),
     (declaring, operation): &(EffectiveId, String),
-    recorded: Option<&Recorded>,
+    recorded: &Recorded,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluated, ContractCheckError> {
     let mut evaluated = Evaluated::default();
@@ -1973,7 +1924,7 @@ fn contract_target_simulation_step(
     refinement: &dyn RefinementRead,
     source: usize,
     state: &ModelSimState,
-    recorded: Option<&Recorded>,
+    recorded: &Recorded,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Evaluated, ContractCheckError> {
     use crate::certificate::simulation::vocabulary::ConcreteTransition;
