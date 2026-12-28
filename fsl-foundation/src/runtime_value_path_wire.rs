@@ -1261,6 +1261,10 @@ impl RuntimeValuePathWire {
         before(bound).map_err(PathProjectionError::Admission)?;
         let keys = Self::map_key_wire_bytes(path, w)?;
         before(keys).map_err(PathProjectionError::Admission)?;
+        let key_parse_scratch = keys
+            .checked_mul(16)
+            .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
+        before(key_parse_scratch).map_err(PathProjectionError::Admission)?;
         Ok(Self::of(path, w)?)
     }
 

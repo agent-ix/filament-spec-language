@@ -1426,7 +1426,7 @@ impl filament_canonical::Encode for ElementEncode<'_> {
 /// Fields of one document object: its members, with every name checked
 /// against the form's own.
 struct Fields<'d> {
-    members: Vec<(&'d str, NodeRef<'d>)>,
+    node: NodeRef<'d>,
 }
 
 impl<'d> Fields<'d> {
@@ -1440,15 +1440,13 @@ impl<'d> Fields<'d> {
         let Node::Object(members) = node.node() else {
             return Err(malformed("a deciding-element form is not an object"));
         };
-        let mut accepted = Vec::new();
-        for (name, value) in members {
+        for (name, _) in members {
             bounds.poll()?;
             if !allowed.contains(&name) {
                 return Err(malformed("a deciding-element form holds an unknown member"));
             }
-            accepted.push((name, value));
         }
-        Ok(Self { members: accepted })
+        Ok(Self { node })
     }
 
     fn of_reserved(
@@ -1457,26 +1455,12 @@ impl<'d> Fields<'d> {
         bounds: &filament_exact::Bounds,
         scratch: &mut StorageLease,
     ) -> Result<Self, ValueWireError> {
-        let Node::Object(members) = node.node() else {
-            return Err(malformed("a deciding-element form is not an object"));
-        };
-        let mut accepted = Vec::new();
-        reserve_decode_capacity(&mut accepted, members.len(), scratch)?;
-        for (name, value) in members {
-            bounds.poll()?;
-            if !allowed.contains(&name) {
-                return Err(malformed("a deciding-element form holds an unknown member"));
-            }
-            accepted.push((name, value));
-        }
-        Ok(Self { members: accepted })
+        let _ = scratch;
+        Self::of(node, allowed, bounds)
     }
 
     fn get(&self, name: &str) -> Option<NodeRef<'d>> {
-        self.members
-            .iter()
-            .find(|(member, _)| *member == name)
-            .map(|(_, node)| *node)
+        self.node.get(name)
     }
 
     fn require(&self, name: &str) -> Result<NodeRef<'d>, ValueWireError> {
@@ -1506,6 +1490,35 @@ fn kind_of<'d>(node: NodeRef<'d>) -> Option<&'d str> {
 fn fixed<T: serde::de::DeserializeOwned>(node: NodeRef<'_>) -> Result<T, ValueWireError> {
     let bytes = filament_canonical::to_vec(&node, Limits::new(u64::MAX))?;
     Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn fixed_with<T, R>(
+    node: NodeRef<'_>,
+    limits: &WireLimits<'_>,
+    read: impl FnOnce(T) -> Result<R, ValueWireError>,
+) -> Result<R, ValueWireError>
+where
+    T: serde::de::DeserializeOwned,
+{
+    struct Counter(usize);
+    impl filament_canonical::Sink for Counter {
+        fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
+            self.0 = self.0.checked_add(bytes.len()).ok_or_else(|| {
+                filament_canonical::Error::Serialize("fixed leaf size overflow".to_owned())
+            })?;
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    filament_canonical::encode(&mut counter, &node, Limits::new(u64::MAX))?;
+    let funded = counter
+        .0
+        .checked_mul(16)
+        .ok_or(ValueWireError::Value("fixed leaf size"))?;
+    let _lease = limits
+        .storage
+        .reserve(filament_exact::length_amount(funded))?;
+    read(fixed::<T>(node)?)
 }
 
 /// Validate the package-independent typed shape of one deciding element.
@@ -1558,7 +1571,7 @@ pub fn validate_element_shape(node: NodeRef<'_>, w: &WireLimits<'_>) -> Result<(
                     work.push(Check::Collection(fields.require("type")?));
                 }
                 _ => {
-                    fixed::<ScalarWire>(node)?.validate_shape(w)?;
+                    fixed_with::<ScalarWire, _>(node, w, |wire| wire.validate_shape(w))?;
                 }
             },
             Check::Type(node) => match kind_of(node) {
@@ -1571,14 +1584,14 @@ pub fn validate_element_shape(node: NodeRef<'_>, w: &WireLimits<'_>) -> Result<(
                     work.push(Check::Collection(fields.require("type")?));
                 }
                 _ => {
-                    fixed::<TypeLeafWire>(node)?.validate_shape(w)?;
+                    fixed_with::<TypeLeafWire, _>(node, w, |wire| wire.validate_shape(w))?;
                 }
             },
             Check::Collection(node) => {
                 let fields = Fields::of(node, &["collection", "element", "bound"], w.bounds)?;
-                let _: KindWire = fixed(fields.require("collection")?)?;
+                fixed_with::<KindWire, _>(fields.require("collection")?, w, |_| Ok(()))?;
                 if let Some(bound) = fields.get("bound") {
-                    fixed::<BoundWire>(bound)?.read()?;
+                    fixed_with::<BoundWire, _>(bound, w, |wire| wire.read().map(|_| ()))?;
                 }
                 work.push(Check::Type(fields.require("element")?));
             }
@@ -1758,16 +1771,14 @@ pub fn decode_element(
                         return Err(malformed("a composite's slots are not an array"));
                     };
                     let mut kinds = Vec::new();
-                    let mut present = Vec::new();
-                    for slot in items {
+                    for slot in items.clone() {
                         w.bounds.poll()?;
                         let slot_fields =
                             Fields::of_reserved(slot, &["slot", "value"], w.bounds, &mut scratch)?;
                         let value = slot_fields.get("value");
                         match (string_of(slot_fields.require("slot")?)?, value) {
-                            ("present", Some(value)) => {
+                            ("present", Some(_)) => {
                                 push_decode(&mut kinds, SlotKind::Present, &mut scratch)?;
-                                push_decode(&mut present, value, &mut scratch)?;
                             }
                             ("absent", None) => {
                                 push_decode(&mut kinds, SlotKind::Absent, &mut scratch)?
@@ -1790,9 +1801,13 @@ pub fn decode_element(
                         },
                         &mut scratch,
                     )?;
-                    for value in present.into_iter().rev() {
+                    for slot in items {
                         w.bounds.poll()?;
-                        push_decode(&mut pending, Decode::Value(value), &mut scratch)?;
+                        let slot_fields =
+                            Fields::of_reserved(slot, &["slot", "value"], w.bounds, &mut scratch)?;
+                        if let Some(value) = slot_fields.get("value") {
+                            push_decode(&mut pending, Decode::Value(value), &mut scratch)?;
+                        }
                     }
                 }
                 Some("collection") => {
@@ -1805,19 +1820,14 @@ pub fn decode_element(
                     let Node::Array(elements) = fields.require("elements")?.node() else {
                         return Err(malformed("a collection's elements are not an array"));
                     };
-                    let mut admitted_elements = Vec::new();
-                    for element in elements {
-                        w.bounds.poll()?;
-                        push_decode(&mut admitted_elements, element, &mut scratch)?;
-                    }
                     push_decode(
                         &mut pending,
                         Decode::CollectionValue {
-                            count: admitted_elements.len(),
+                            count: elements.len(),
                         },
                         &mut scratch,
                     )?;
-                    for element in admitted_elements.into_iter().rev() {
+                    for element in elements {
                         w.bounds.poll()?;
                         push_decode(&mut pending, Decode::Value(element), &mut scratch)?;
                     }
@@ -1829,7 +1839,7 @@ pub fn decode_element(
                 }
                 _ => push_decode(
                     &mut values,
-                    fixed::<ScalarWire>(node)?.read(keys)?,
+                    fixed_with::<ScalarWire, _>(node, w, |wire| wire.read(keys))?,
                     &mut scratch,
                 )?,
             },
@@ -1856,7 +1866,7 @@ pub fn decode_element(
                 }
                 _ => push_decode(
                     &mut types,
-                    fixed::<TypeLeafWire>(node)?.read(keys)?,
+                    fixed_with::<TypeLeafWire, _>(node, w, |wire| wire.read(keys))?,
                     &mut scratch,
                 )?,
             },
@@ -1867,10 +1877,12 @@ pub fn decode_element(
                     w.bounds,
                     &mut scratch,
                 )?;
-                let kind = fixed::<KindWire>(fields.require("collection")?)?.read();
+                let kind = fixed_with::<KindWire, _>(fields.require("collection")?, w, |wire| {
+                    Ok(wire.read())
+                })?;
                 let bound = fields
                     .get("bound")
-                    .map(|bound| fixed::<BoundWire>(bound)?.read())
+                    .map(|bound| fixed_with::<BoundWire, _>(bound, w, |wire| wire.read()))
                     .transpose()?;
                 push_decode(
                     &mut pending,
@@ -1950,21 +1962,15 @@ pub fn decode_element(
                         present += 1;
                     }
                 }
-                let mut decoded = values
-                    .split_off({
-                        let bytes = core::alloc::Layout::array::<Value>(present)
-                            .map_err(|_| ValueWireError::Value("deciding-element slots"))?
-                            .size();
-                        reserve_decode_scratch(&mut scratch, bytes)?;
-                        values.len().checked_sub(present).ok_or_else(underflow)?
-                    })
-                    .into_iter();
                 let mut fields = Vec::new();
                 reserve_decode_capacity(&mut fields, slots.len(), &mut scratch)?;
+                if values.len() < present {
+                    return Err(underflow());
+                }
                 for slot in slots {
                     w.bounds.poll()?;
                     let field = match slot {
-                        SlotKind::Present => decoded.next().map(FieldValue::Present),
+                        SlotKind::Present => values.pop().map(FieldValue::Present),
                         SlotKind::Absent => Some(FieldValue::Absent),
                         SlotKind::Null => Some(FieldValue::Null),
                     }
@@ -1980,12 +1986,15 @@ pub fn decode_element(
             }
             Decode::CollectionValue { count } => {
                 let collection_type = collections.pop().ok_or_else(underflow)?;
-                let bytes = core::alloc::Layout::array::<Value>(count)
-                    .map_err(|_| ValueWireError::Value("deciding-element elements"))?
-                    .size();
-                reserve_decode_scratch(&mut scratch, bytes)?;
-                let elements =
-                    values.split_off(values.len().checked_sub(count).ok_or_else(underflow)?);
+                if values.len() < count {
+                    return Err(underflow());
+                }
+                let mut elements = Vec::new();
+                reserve_decode_capacity(&mut elements, count, &mut scratch)?;
+                for _ in 0..count {
+                    w.bounds.poll()?;
+                    elements.push(values.pop().ok_or_else(underflow)?);
+                }
                 // Each element is admitted by conformance (FR-359 item 5);
                 // forming checks the bound, and a collapsed duplicate means
                 // the document listed one twice.
