@@ -204,7 +204,7 @@ fn a_separate_field_multiplicity_on_a_collection_field_is_refused() {
 fn bounded_integer_elements_and_option_operation_results_are_admitted() {
     let source = r#"language "ix:native" edition "1-draft";
 domain "example/w01";
-record OperationOptionResult_4_Ring_7_dequeue { value: Boolean; }
+record OperationOptionResult_4_Ring_7_dequeue { value_field: Boolean; }
 object Ring {
   slots: Sequence<Int[0,9]>[2,2];
   dequeue_result: Option<Boolean>;
@@ -312,7 +312,13 @@ object Ring {
         bounded["origin"]["source"]["sourceIdentity"],
         "ix://agent-ix/test:w01-option-result"
     );
-    assert_eq!(bounded["origin"]["source"]["startLine"], 4);
+    let inline_int_start = source.find("Int[0,9]").unwrap();
+    let inline_int_line = source[..inline_int_start]
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count()
+        + 1;
+    assert_eq!(bounded["origin"]["source"]["startLine"], inline_int_line);
     assert!(domain.records.iter().any(|record| matches!(
         record,
         DomainPackageRecord::FieldMember(field)
