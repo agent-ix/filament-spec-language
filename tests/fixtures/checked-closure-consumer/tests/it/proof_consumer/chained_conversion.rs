@@ -2,9 +2,13 @@
 
 use super::*;
 use filament_contract_model::CheckedNodeId;
-use filament_exact::{IeeeFlag, IeeeValue};
+use filament_exact::{
+    convert_ieee_width, IeeeFlag, IeeeFlags, IeeeValue, IeeeWidth, Outcome, Refusal, RoundingMode,
+    SemanticStop, Stop,
+};
 use fsl_proof_ir::law::ScalarObservation;
 use fsl_proof_ir::shape::DomainSite;
+use fsl_proof_ir::term::Cause;
 
 struct ConversionDomains<'a> {
     package: &'a CheckedPackageV2,
@@ -91,14 +95,24 @@ impl<'a> MemberSource<'a, (), ()> for ConversionMember<'a> {
 #[test]
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn chained_conversion_borrows_its_original_checked_intermediate_type() {
+    for (annotation, mode) in [
+        ("[nearest-even]", RoundingMode::NearestEven),
+        ("", RoundingMode::Exact),
+    ] {
+        check_chained_conversion(annotation, mode);
+    }
+}
+
+fn check_chained_conversion(annotation: &str, mode: RoundingMode) {
     let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
 function chain using v(input: Float64): Float64 pure {
-    convert<Float64>(convert<Float32>(input))
+    convert<Float64>(convert<Float32MODE>(input))
 }
-"#;
+"#
+    .replace("MODE", annotation);
     let (bounds, storage) = execution();
-    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let compiled = compile_fixture(&source, None, &bounds, &storage);
     let package = read_fixture(&compiled, None);
     let function = package
         .resolved_graph()
@@ -157,7 +171,16 @@ function chain using v(input: Float64): Float64 pure {
     let input = project(binding.target());
     let result = project(condition.type_subject());
     let intermediate_domain = project(intermediate);
-    assert_ne!(intermediate_domain.value_type(), result.value_type());
+    let ValueType::Float(intermediate_float) = intermediate_domain.value_type() else {
+        panic!("the original intermediate has a Float type");
+    };
+    let ValueType::Float(result_float) = result.value_type() else {
+        panic!("the original result has a Float type");
+    };
+    assert_eq!(intermediate_float.width(), IeeeWidth::Binary32);
+    assert_eq!(intermediate_float.rounding(), mode);
+    assert_eq!(result_float.width(), IeeeWidth::Binary64);
+    assert_eq!(result_float.rounding(), RoundingMode::Exact);
     let member = |loan| ConversionMember {
         original,
         declarations: ConversionDomains {
@@ -188,26 +211,80 @@ function chain using v(input: Float64): Float64 pure {
     let prepared = prepare_member(&checked, &bounds, &storage).unwrap();
     let program = prepared.program();
     let goal = program.goals().next().unwrap();
-    let mut observations = Vec::new();
-    let evaluated = goal
-        .evaluate_observing(
-            |_, _| Eval::Val(Value::Float(IeeeValue::binary64(0x3ff0_0000_0000_0001)), ()),
-            |site, value| {
-                observations.push((site, value));
-                Ok(())
-            },
-        )
-        .unwrap();
-    assert!(matches!(evaluated,
-        Eval::Val(GoalValue::Defined(Value::Float(value)), ()) if value.bits() == 0x3ff0_0000_0000_0000
-    ));
-    let [(site, ScalarObservation::IeeeFlags(flags))] = observations.as_slice() else {
-        panic!("only the reached narrowing is inexact");
+    let inner_site = |site| {
+        assert_ne!(site, goal.site());
+        assert!(std::ptr::eq(
+            program.site(site).unwrap().read().domain(),
+            intermediate_domain.value_type()
+        ));
     };
-    assert_ne!(*site, goal.site());
-    assert!(std::ptr::eq(
-        program.site(*site).unwrap().read().domain(),
-        intermediate_domain.value_type()
-    ));
-    assert_eq!(flags.iter().collect::<Vec<_>>(), [IeeeFlag::Inexact]);
+    for (bits, inexact) in [
+        (0x3ff0_0000_0000_0000, false),
+        (0x3ff0_0000_0000_0001, true),
+    ] {
+        let input = IeeeValue::binary64(bits);
+        let mut observations = Vec::new();
+        let evaluated = goal
+            .evaluate_observing(
+                |_, _| Eval::Val(Value::Float(input), ()),
+                |site, value| {
+                    observations.push((site, value));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let native = convert_ieee_width(input, intermediate_float.width(), mode, &bounds, &storage);
+        if inexact && mode == RoundingMode::Exact {
+            let Outcome::Stopped(Stop::Semantic(
+                native @ SemanticStop::Refused(Refusal::IeeeNotExact {
+                    would_be,
+                    target: IeeeWidth::Binary32,
+                }),
+            )) = native
+            else {
+                panic!("exact narrowing must refuse at the intermediate conversion");
+            };
+            assert_eq!(would_be.iter().collect::<Vec<_>>(), [IeeeFlag::Inexact]);
+            let Eval::Refused(site, Cause::Semantic(_, actual)) = evaluated else {
+                panic!("the strict Program must refuse: {evaluated:?}");
+            };
+            inner_site(site);
+            assert_eq!(actual, native);
+            assert!(observations.is_empty());
+            continue;
+        }
+
+        let Outcome::Completed(narrowed) = native else {
+            panic!("the authored narrowing must complete: {native:?}");
+        };
+        let widened = convert_ieee_width(
+            narrowed.value(),
+            result_float.width(),
+            result_float.rounding(),
+            &bounds,
+            &storage,
+        );
+        let Outcome::Completed(widened) = widened else {
+            panic!("the exact widening must complete: {widened:?}");
+        };
+        assert_eq!(widened.value(), IeeeValue::binary64(0x3ff0_0000_0000_0000));
+        assert_eq!(widened.flags(), IeeeFlags::EMPTY);
+        assert!(
+            matches!(evaluated,
+                Eval::Val(GoalValue::Defined(Value::Float(value)), ()) if value == widened.value()
+            ),
+            "the Program must match both native conversions: {evaluated:?}"
+        );
+        if inexact {
+            let [(site, ScalarObservation::IeeeFlags(flags))] = observations.as_slice() else {
+                panic!("only the reached narrowing is inexact");
+            };
+            inner_site(*site);
+            assert_eq!(*flags, narrowed.flags());
+            assert_eq!(flags.iter().collect::<Vec<_>>(), [IeeeFlag::Inexact]);
+        } else {
+            assert_eq!(narrowed.flags(), IeeeFlags::EMPTY);
+            assert!(observations.is_empty());
+        }
+    }
 }
