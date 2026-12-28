@@ -43,7 +43,8 @@ use crate::smt::expression::{Reader, Sym, Views};
 use crate::smt::layout::{StateCopy, StateLayout, StateRef};
 use crate::smt::monitor::MonitorTable;
 use crate::smt::relation::{
-    applications, check_domains, conforming_objects, count_applications, Application, CopyFacts,
+    applications, check_domains, conforming_objects, count_applications, declare_parameters,
+    has_symbolic_parameters, parameter_ranges, symbolic_parameter_count, Application, CopyFacts,
     StepRelation,
 };
 use crate::smt::script::{ChargedText, Script, Sort, Term};
@@ -379,7 +380,7 @@ pub fn encode_smt_query(
 /// # Errors
 /// The checked item or model is outside the exact fragment, or its encoding
 /// stopped under the original caller limits.
-#[implements("FR-315-AC-67")]
+#[implements("FR-315-AC-67", "FR-315-AC-69", "FR-315-AC-70")]
 pub fn encode_exact_model_candidate<'a>(
     subject: &ModelSubject<'a>,
     clause: &CheckedTemporalClause,
@@ -592,7 +593,7 @@ fn encode_query<'a>(
     let layout =
         StateLayout::with_exact(&symbolic, exact.then_some(&mut footprint), bounds, storage)?;
     // Row 12: parameter-domain.
-    check_domains(&symbolic)?;
+    check_domains(&symbolic, (bounds, storage))?;
     // Row 13: field-domain. The copy-0 reading expands what the query
     // expands, so it finds the refusal before the rows after it.
     let expands = !infinite || clause.is_none();
@@ -603,7 +604,7 @@ fn encode_query<'a>(
         let read = CopyFacts::read(
             (&symbolic, &layout),
             &built,
-            &StateCopy::at(0),
+            &StateCopy::failure(0),
             expands,
             limits.max_candidates,
             (bounds, storage),
@@ -685,7 +686,10 @@ fn encode_query<'a>(
         })
         .unwrap_or(u64::MAX)
         + u64::from(!infinite);
-    let constants = depth.saturating_add(1).saturating_mul(per_position);
+    let constants = depth
+        .saturating_add(1)
+        .saturating_mul(per_position)
+        .saturating_add(depth.saturating_mul(symbolic_parameter_count(&symbolic)));
     if constants > limits.max_constants {
         return Err(too_large(
             Measure::Constants,
@@ -897,7 +901,7 @@ impl<'q> Query<'q, '_> {
         CopyFacts::read(
             (self.subject, self.layout),
             &self.apps,
-            &StateCopy::at(position),
+            &StateCopy::failure(position),
             !self.infinite || matches!(self.property, Property::Deadlock),
             self.limits.max_candidates,
             self.route(),
@@ -982,7 +986,13 @@ impl<'q> Query<'q, '_> {
         let depth = self.kind.depth();
         let (bounds, storage) = self.route();
         let mut script = if self.exact {
-            Script::exact_model(self.limits.max_script_bytes, storage)?
+            if has_symbolic_parameters(self.subject) {
+                Script::exact_model_quantified(self.limits.max_script_bytes, storage)?
+            } else {
+                Script::exact_model(self.limits.max_script_bytes, storage)?
+            }
+        } else if has_symbolic_parameters(self.subject) {
+            Script::with_lia(self.limits.max_script_bytes, storage)?
         } else {
             Script::with_max_bytes(self.limits.max_script_bytes, storage)?
         };
@@ -996,6 +1006,9 @@ impl<'q> Query<'q, '_> {
             }
             if !self.infinite {
                 script.declare(&format!("h{position}"), Sort::Bool)?;
+            }
+            if position < depth {
+                declare_parameters(self.subject, &copy, &mut script, (bounds, storage))?;
             }
             self.check_size(&script)?;
         }
@@ -1013,6 +1026,13 @@ impl<'q> Query<'q, '_> {
                 .ranges(&StateCopy::at(position), bounds, storage)?
             {
                 script.assert(&range, bounds, storage)?;
+            }
+            if position < depth {
+                for range in
+                    parameter_ranges(self.subject, &StateCopy::at(position), (bounds, storage))?
+                {
+                    script.assert(&range, bounds, storage)?;
+                }
             }
             if let Some(table) = self.monitor() {
                 for instance in 0..self.monitor_count() {
@@ -1138,7 +1158,7 @@ impl<'q> Query<'q, '_> {
             copies.push(atoms.read(
                 *atom,
                 0,
-                &StateCopy::at(position),
+                &StateCopy::failure(position),
                 Some((&mut bindings, footprint.take())),
             )?);
         }

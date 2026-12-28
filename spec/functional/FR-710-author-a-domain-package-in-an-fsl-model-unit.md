@@ -177,6 +177,76 @@ in a model unit is one segment. Clause bodies (`block`) are FSL expressions
 over `self`, the operation's parameters, `result` and `pre(...)`, exactly as
 a state clause on the declaring type reads them (FR-104).
 
+### Collection-valued fields
+
+For a supported field consumed through the shared `read_object` lowering route
+(object, record, event, machine, process or interface), whose outer type reference
+is `Sequence<T>`, `Set<T>`, `Bag<T>` or `OrderedSet<T>`, the compiler SHALL use
+the single shared type
+lowering contract: lower `T` as the field's element `value_type` and lower the
+collection's inclusive bounds and kind to the field's admitted
+`Multiplicity` ([FSpec FR-154](https://github.com/agent-ix/filament-specification/blob/main/spec/functional/type-model/FR-154-admit-domain-package-model.md);
+[FSpec FR-322, “Model-owned members,” step 4](https://github.com/agent-ix/filament-specification/blob/main/spec/objects/interfaces/FR-322-checked-package-artifact.md#model-owned-members)). The collection constructor does not
+become a separate field value-type node. Its `ordered` and `unique` flags
+SHALL be, respectively: Sequence `(true, false)`, Set `(false, true)`, Bag
+`(false, false)` and OrderedSet `(true, true)`. The collection bounds and
+kind define the member multiplicity. When the collection type has no explicit
+bounds, the member multiplicity defaults to lower `0` and no upper bound.
+Field presence `?` remains a separate property; without `?`, the field
+remains required. This contract has one
+lowering route for all four constructors. It SHALL retain a nested
+non-collection element type (for example, Option) through the existing
+type-reference representation. This contract covers one outer collection
+wrapper over its element type; it does not require a representation for
+nested collection wrappers or their cardinalities. The element type may be a
+bounded inline integer such as `Int[0,9]`, which SHALL lower by the same
+generated scalar alias and inclusive constraints as a field-level `Int[0,9]`.
+An operation result of `Option<T>` SHALL consume the complete type-reference
+syntax and lower to an admitted generated Option value type whose `inner`
+resolves to `T`. Its identity SHALL be one package artifact-id segment in a
+dedicated hyphenated operation-result namespace, with the owner and operation
+encoded by their UTF-8 byte lengths and names, such as
+`ix://<domain>/operation-option-result-4-Ring-7-dequeue`. This identity
+mapping SHALL be injective over owner/operation pairs and disjoint from
+authored FSL type identifiers, whose grammar does not admit hyphens, and from
+field-option identities of the form `Option_<owner>_<field>`.
+
+When the resulting field multiplicity is `[1,1]`, the model-owned member
+meaning SHALL be the element type `T` regardless of the collection's
+`ordered` or `unique` flags, as FSpec FR-322 “Model-owned members” step 4
+requires. The field still retains the authored `[1,1]` multiplicity and its
+collection flags. The `typeRef` names `T`; the collection wrapper is not
+emitted as a separate value-type node.
+
+The refusal for a separate field-multiplicity suffix after a collection
+wrapper SHALL be checked on every supported declaration route that consumes
+fields through the shared reader and whose grammar permits that independent
+suffix: object, event, machine and process. It SHALL not be bypassed by
+declaration form or by an optional-presence marker. Record and interface fields
+use ordinary `Field` grammar without a separate `DomainMultiplicity` suffix;
+collection lowering still applies to them. Interface postprocessing SHALL
+retain collection-constructor `ordered` and `unique` flags, including Set's
+`unique=true` and OrderedSet's `ordered=true, unique=true`, while preserving
+the existing `unique=false` behavior for non-collection interface fields.
+Store declarations have no fields.
+
+The field grammar permits a collection type reference, an optional
+field-presence marker, and a separate field multiplicity suffix. A collection
+constructor's implicit unbounded cardinality (lower `0`, no upper) is a
+meaning even when the type reference has no explicit bounds; an explicit
+type-reference bound is another meaning. Because an FR-154 field has only one
+`Multiplicity`, any separate field multiplicity suffix on a collection field
+SHALL refuse `invalid_model_binding`/`unpreserved-model-meaning` at that
+suffix, whether or not the type reference also has explicit bounds. It SHALL
+emit no package document and SHALL NOT silently replace the collection
+meaning.
+
+For example, `slots: Sequence<Option<Boolean>>[2,2];` SHALL compile as a field
+whose `typeRef` resolves to the admitted Option type, whose `inner` resolves
+to native Boolean, and whose field multiplicity is lower `2`, upper `2`,
+ordered `true`, unique `false`. The field is required. The field and generated
+type nodes retain the model unit's source identity and source spans.
+
 An invariant declared on a model-unit type is a type-level invariant under
 FR-366. A run request selects it with a `value_invariants` entry inside
 `items.selections`, not by a unit state-clause name. When a named clause selection names that invariant
@@ -450,6 +520,10 @@ checked package (FR-810).
 | FR-710-AC-18 | A model unit that opens with a line comment or blank lines before `language` is a model unit: supplied as `native-model-unit/1` it compiles, and its document equals that of the unit without the comment up to the source spans. | Test (TC-1942) |
 | FR-710-AC-19 | With `enum E { A, B }`, `object O { e: E; operation f() modifies self.e { pre p { self.e = N::E::A }; } }` and `namespace N { members O; }`, the unit is admitted and the clause checks. With `self.e = E::A` in that unit, and in the unit with no `namespace`, the clause refuses `missing_declaration`/`missing-name` at the first segment, and the message gives the spelling `N::E::A`. | Test (TC-1942) |
 | FR-710-AC-20 | A model unit declaring a field `role` and operations `release`, `send` and `clock` is admitted, and a consuming unit reads `self.role` and names `M::Order::release` in a state clause. | Test (TC-1942) |
+| FR-710-AC-21 | The W01 Ring model field `slots: Sequence<Option<Boolean>>[2,2];` compiles to a document admitted by FSpec FR-154. Its field `typeRef` resolves to the Option type whose `inner` is `ix://filament/native/Boolean`; no Sequence value-type node is emitted. Its multiplicity is `{lower: 2, upper: 2, ordered: true, unique: false}`, with required presence. `unboundedMembers: Bag<Boolean>;` has native Boolean `typeRef`, typed multiplicity `{lower: 0, upper: None, ordered: false, unique: false}` and required presence; its admitted JSON omits `upper`. Field and generated type origins retain source identity and source spans, and repeated compilation gives equal bytes. | Test (TC-1942) |
+| FR-710-AC-22 | Each model field `items: Sequence<Boolean>[2,2]? [0,3];` and `items: Sequence<Boolean>? [0,3];` refuses `invalid_model_binding`/`unpreserved-model-meaning` at its separate `[0,3]` field-multiplicity suffix. The first refuses because the explicit collection bound and field multiplicity are independent; the second refuses because the collection's implicit unbounded cardinality and field multiplicity are independent. Each compilation emits no package document. | Test (TC-1942) |
+| FR-710-AC-23 | In one admitted model, `members: Set<Boolean>[3,4];`, `entries: Bag<Boolean>[1,5];` and `orderedMembers: OrderedSet<Boolean>[0,6];` resolve to native Boolean `typeRef` and multiplicities `{lower: 3, upper: 4, ordered: false, unique: true}`, `{lower: 1, upper: 5, ordered: false, unique: false}` and `{lower: 0, upper: 6, ordered: true, unique: true}`. `optionalMembers: Set<Boolean>[0,2]?;` has optional presence independently of multiplicity. `singleton: Sequence<Boolean>[1,1];` resolves to native Boolean and retains `{lower: 1, upper: 1, ordered: true, unique: false}`; FSpec FR-322 gives it Boolean member meaning regardless of those flags. No collection constructor becomes a value-type node. | Test (TC-1942) |
+| FR-710-AC-24 | In an admitted W01-shaped model, `slots: Sequence<Int[0,9]>[2,2];` has a generated bounded integer element definition with inclusive constraints `[0,9]` and collection multiplicity `{lower: 2, upper: 2, ordered: true, unique: false}`; `operation dequeue(): Option<Boolean>;` has an admitted generated Option result type whose `inner` is native Boolean and whose display name is exactly `Option<Boolean>`, and the admitted `dequeue` operation's `returns.typeRef` names that same Option type. Its identity is `ix://<domain>/operation-option-result-4-Ring-7-dequeue`; the operation-result identity mapping is injective over owner/operation pairs and disjoint from authored FSL type identifiers and field-option aliases. A record and interface collection field lower through the shared element-type and multiplicity contract. Interface collection fields retain constructor flags: Set is unordered/unique and OrderedSet is ordered/unique, while a non-collection interface field retains `unique=false`. Collection separate-suffix refusals apply to object, event, machine and process, whose grammar permits an independent suffix; event and process fixtures with a collection field followed by optional marker and independent `[0,3]` suffix refuse `invalid_model_binding`/`unpreserved-model-meaning` at the second suffix and emit no document. | Test (TC-1942) |
 
 ## Dependencies
 

@@ -154,7 +154,7 @@ limits is rebuilt as the solver received it.
 | 9 | `object-lifecycle` | An operation's frame creates or deletes objects, or a universe object is not held by every initial state at one type, so the objects of a state copy are not fixed | the operation, or the object |
 | 10 | `constant-name` | A name cannot be printed as an SMT-LIB symbol, or two constants would print the same name (two objects under one key, or a dotted key that prints as another object's field) | the name |
 | 11 | `field-sort` | A field of a universe object has a sort with no SMT form (FR-315-AC-3) | the object and field |
-| 12 | `parameter-domain` | An operation parameter, or an operation's declared result, has no finite domain under FR-120, has more values than FR-120 enumerates (65,536, so `Int[0, 70000]` is refused), or has a type with no SMT form | the operation, and the parameter or `result` |
+| 12 | `parameter-domain` | An operation parameter has a type with no SMT form; or a declared result has no finite domain under FR-120 or has more values than FR-120 enumerates | the operation, and the parameter or `result` |
 | 13 | `field-domain` | The query expands the candidates of an application (Finite behaviours, Deadlock-freedom, Undefined evaluation) and a field the application may write has no finite domain under FR-120, such as an `Integer` field | the object and field |
 | 14 | `instance-type` | An instance's object does not conform to the `over` type in an initial state | the instance |
 | 15 | `too-large` | The `constants`, then `applications`, then `monitor-atoms`, then `monitor-states`, then `candidates` measure passes its limit (Size limits) | the measure, its value and its limit |
@@ -242,8 +242,12 @@ internal-failure category, never `inconclusive` or `unsupported`:
   (`Int` for integer and enumeration fields with range assertions, `Bool`
   for Boolean fields), named `s<i>.<object>.<field>`; an optional field is
   a value constant of its element's sort and a `Bool` presence constant
-  `s<i>.<object>.<field>.present`. Every term the encoding prints is linear,
-  so each query is a `QF_LIA` script.
+  `s<i>.<object>.<field>.present`. Field, operation and property terms are
+  linear. For `encode_smt_query`, `encode_hyper_query` and
+  `encode_refinement_query`, a query without symbolic operation parameters is
+  `QF_LIA`; a query with symbolic parameters and any universally quantified
+  terminality check is `LIA`. Exact-model extensions retain their separately
+  specified arithmetic logic.
 - For a monitor item (Monitors) the encoding SHALL also declare, per
   position, one `Int` monitor-state constant `m<i>.<n>` per instance, `n`
   the instance's zero-based index in FR-125's canonical instance order
@@ -288,7 +292,7 @@ internal-failure category, never `inconclusive` or `unsupported`:
   part, its clauses in ascending name order, then the frame's equalities in
   (object, field) order. Each clause is printed as its definedness condition
   conjoined with its value, so an undefined clause holds in no disjunct.
-- An operation is never dropped from the relation for its parameter domain. A parameter whose domain has more values than FR-120 enumerates is refused as `parameter-domain` (row 12), naming the operation and the parameter, before the `applications` limit is read and whatever its value, so a domain too large to list is never a `too-large` refusal and never an empty disjunction. The refusal is the same in `encode_smt_query`, `encode_refinement_query` and `encode_hyper_query` (FR-315-AC-63).
+- An operation is never dropped from the relation for its parameter domain. A parameter with a QF_LIA translation and a domain larger than FR-120 enumerates, or with no finite domain, is represented by an SMT integer or Boolean symbol instead of an enumerated application dimension. Its admissible type range constrains the symbol. A parameter whose type has no SMT form is refused as `parameter-domain` (row 12), naming the operation and parameter. Declared-result handling remains as stated in row 12. The same symbolic parameter semantics apply in `encode_smt_query`, `encode_refinement_query` and `encode_hyper_query` (FR-315-AC-69).
 - **Proof-query stutter.** Under infinite-trace the step relation SHALL have
   one more disjunct, the proof-query stutter: the conjunction of field
   equality, copy `i+1` with copy `i`, for every field in declaration order.
@@ -470,7 +474,21 @@ below hold for every TP-2 item.
   The candidates are finite, so this is the exact existential, with no
   quantifier. Copy `i` is **terminal** when no application is enabled there.
   The encoding SHALL print it as `(not (or E1 ... En))`, `E1` to `En` the
-  applications' enabledness in step-disjunct order.
+  applications' enabledness in step-disjunct order, when every argument
+  vector is enumerated. For a symbolic parameter dimension, the encoding
+  SHALL assert that every admissible parameter tuple has no enabled
+  application. For each receiver, operation and combination of enumerated
+  parameters, it SHALL print `(forall ((u1 S1) ...) (=> R (not E)))`, where
+  the binders follow parameter declaration order, `Si` is the parameter's
+  translated SMT sort, `R` is the conjunction of its declared type-range
+  guards (`true` for an unbounded sort), and `E` is the same precondition and
+  finite candidate/result enabledness used by the transition relation. Bound
+  names are `u<i>.<receiver-index>.<operation-index>.<parameter-index>`.
+  Copies with only enumerated parameters keep the existing
+  `(not (or E1 ... En))` form. The full terminal predicate conjoins those
+  enumerated checks and the quantified check for each symbolic dimension.
+  A free tuple used to witness a transition SHALL NOT be reused as the
+  terminality tuple.
 - The encoding SHALL assert `(not h0)` after the initial-state predicate,
   and SHALL print the step assertion for step `i` as exactly
   `(and (= h<i+1> (or h<i> T)) (or h<i+1> D))`, with `T` the print of copy
@@ -712,20 +730,31 @@ below hold for every TP-2 item.
 ### Canonical printing
 
 - The canonical printing SHALL be, in this order:
-  1. `(set-logic QF_LIA)`;
+  1. `(set-logic QF_LIA)` when no symbolic parameter dimension or quantified
+     terminality check is present, otherwise `(set-logic LIA)`. An exact-model
+     query with no translated symbolic parameter retains `QF_NIRA`; with a
+     translated symbolic parameter it SHALL use `(set-logic ALL)` to admit
+     quantified parameter failure witnesses over the mixed exact model;
   2. the `declare-const` commands, position by position in ascending order:
      copy `i`'s constants in ascending (object key, field name) order, an
      optional field's value constant before its presence constant, then
-     the monitor constants `m<i>.<n>` in instance order, then `h<i>`;
+     the monitor constants `m<i>.<n>` in instance order, then `h<i>`, followed
+     by each symbolic transition-parameter tuple for the step beginning at
+     that position in receiver, operation and parameter order, named
+     `s<i>.a<receiver-index>.o<operation-index>.p<parameter-index>`;
   3. the range assertions, position by position: one per ranged value
      constant of copy `i` in declaration order, then each `m<i>.<n>`'s in
-     instance order;
+     instance order, then the symbolic transition-parameter type ranges in
+     receiver, operation and parameter order;
   4. for `Unrolling` and `InductionBase`, the initial-state predicate on
      copy 0, the disjunction over the subject's initial states in their
      list order, each the conjunction of its field values in declaration
      order (an absent optional field as `(not P)` alone); then, for a TP-2
      item, `(not h0)`;
-  5. one step assertion per step, in ascending order;
+  5. one step assertion per step, in ascending order. Each operation with
+     symbolic parameters has a fresh tuple for that step, with symbols named
+     `s<i>.a<receiver-index>.o<operation-index>.p<parameter-index>`; the tuple
+     is existential as part of the step disjunction;
   6. the monitor implications, position by position, within a position
      instance by instance in instance order, and each instance's in
      tabulation order (source state, then letter);
@@ -767,8 +796,8 @@ this order, and check each before it builds the terms the measure counts:
 
 | Measure | Counts | Limit |
 | --- | --- | --- |
-| `constants` | `declare-const` commands: `depth + 1` times the constants of one position, every `m<i>.<n>` and `h<i>` included | 1,048,576 (2^20) |
-| `applications` | applications of one step: receivers times operations times argument vectors, summed over the operations | 65,536 (2^16) |
+| `constants` | `declare-const` commands: `depth + 1` times the constants of one position, every `m<i>.<n>` and `h<i>` included, plus every symbolic operation-parameter constant for each encoded transition step and receiver | 1,048,576 (2^20) |
+| `applications` | applications of one step: receivers times operations times each finite enumerated parameter-domain size, with each symbolic parameter dimension counted as one, summed over the operations | 65,536 (2^16) |
 | `monitor-atoms` | members of a monitor item's model letter, a guarded item's condition included | 8 |
 | `monitor-states` | monitor states the item's one tabulation reaches, the same for every instance | 64 |
 | `candidates` | candidates of one application whose enabledness or postcondition failure the query expands | 65,536 (2^16) |
@@ -920,7 +949,7 @@ the order inside `R` (ascending abstract object key, then field name), are
 chosen in this requirement. `R` is the *rule* the query negates, as follows.
 
 **`Initial`.** The script SHALL be, in this order:
-1. `(set-logic QF_LIA)`;
+1. `(set-logic QF_LIA)` without symbolic parameters, otherwise `(set-logic LIA)`;
 2. the `declare-const` commands of copy `s0` (Canonical printing, step 2);
 3. the range assertions of copy `s0` (step 3);
 4. the initial-state predicate on `s0` (step 4);
@@ -933,7 +962,7 @@ chosen in this requirement. `R` is the *rule* the query negates, as follows.
 7. `(check-sat)`.
 
 **`Step { row }`.** The script SHALL be, in this order:
-1. `(set-logic QF_LIA)`;
+1. `(set-logic QF_LIA)` without symbolic parameters, otherwise `(set-logic LIA)`;
 2. the `declare-const` commands of copy `s0`, then of copy `s1`;
 3. the range assertions of copy `s0`, then of copy `s1`;
 4. one assertion per element of `H`, in `H`'s order, on `s0` only;
@@ -943,6 +972,16 @@ chosen in this requirement. `R` is the *rule* the query negates, as follows.
 
 The initial-state predicate is not asserted in a `Step` query, because the
 obligation holds for every pair of states of the declared types.
+
+For a concrete operation whose parameter domain is larger than FR-120
+enumerates or has no finite domain, each row application SHALL use a fresh
+  typed parameter tuple with symbols named
+`s0.a<receiver-index>.o<operation-index>.p<parameter-index>`. The tuple's type ranges and the operation's
+preconditions constrain the transition witness; the same tuple terms SHALL
+bind the operation arguments read by the refinement mapping rule. Each
+application is existential within the row disjunction. A query with any such
+tuple uses `(set-logic LIA)`; finite enumerated applications retain
+`QF_LIA`.
 
 The row index in `Step { row }` is the row's position in FR-375's `steps`
 array, which holds the step rows in declaration order; it selects the row and
@@ -1072,10 +1111,10 @@ to `Step { row }` only, for its own row:
 4. `Step { row }` whose row records `binds_result: true` (FR-136), because the
    rule would couple the concrete result to the abstract one across the result
    disjunctions: `out-of-fragment` naming the row;
-5. `Step { row }` whose row has a `_` argument, the first in written order:
-   `refinement-open-argument` naming the row and the argument, because the
-   negation would have to quantify universally and the `QF_LIA` scripts carry
-   no quantifier;
+  5. `Step { row }` whose row has a `_` argument, the first in written order:
+   `refinement-open-argument` naming the row and the argument, because an
+   unresolved row argument is not a declared concrete operation parameter
+   tuple and has no admitted binding in the refinement-row contract;
 6. a mapping row, receiver or argument outside the `QF_LIA` fragment this
    requirement prints: `out-of-fragment` naming it, with its locus, and no script.
 
@@ -1164,6 +1203,19 @@ ADR-023 HV-3 reads.
   declarations SHALL be ordered by position, then trace variable in
   quantifier order, then object and field as for one subject, with `m<i>`
   after the copies at position `i`.
+- **Parameter declarations.** At each position `i < depth`, after the
+  copies for every trace variable at `i`, the query SHALL declare one fresh
+  symbol for each symbolic parameter of each receiver and operation of that
+  variable's subject. Names use the symbolic parameter rule above. Their
+  type-range assertions follow the field ranges of that position, in trace
+  variable, receiver, operation and parameter order. A joint operation step
+  reads exactly its own component tuple's parameter symbols. At every
+  position `i`, every expanded precondition or postcondition failure formula
+  SHALL existentially bind an independent failure-witness tuple for each
+  symbolic parameter dimension, named
+  `f<i>.<trace-variable>.a<receiver-index>.o<operation-index>.p<parameter-index>`.
+  Its type ranges are conjoined inside the existential. Failure formulas do
+  not reuse the transition tuple for that position.
 - **Initial states.** `InductionBase` SHALL assert each trace variable's
   subject's initial-state predicate on that variable's copy 0, one
   assertion per variable in quantifier order, so the initial joint states
@@ -1177,6 +1229,20 @@ ADR-023 HV-3 reads.
   disjunct. It holds at every state, as for one subject, so it
   over-approximates each component's terminal stutter (SM-4), and its step
   label is `stutter` with every argument absent (HS-5).
+- **Symbolic parameters.** For each component step, a parameter dimension
+  larger than FR-120 enumerates or without a finite domain SHALL be one fresh
+  typed SMT symbol in that operation's disjunct, named
+  `s<i>.<trace-variable>.a<receiver-index>.o<operation-index>.p<parameter-index>`.
+  Its type range constrains the symbol. The disjunct is existential over its
+  own tuple. When terminality
+  is needed, the encoding SHALL use a separate universally quantified tuple
+  for each operation and require that no admissible tuple enables the
+  operation, using bound names
+  `u<i>.<trace-variable>.<receiver-index>.<operation-index>.<parameter-index>`
+  and the canonical quantified terminal formula of the single-subject
+  transition relation. The hyper query
+  SHALL use `(set-logic LIA)` whenever symbolic parameter terms or quantified
+  terminality occur.
 - **Joint steps.** For each step `i` to `i+1` the query SHALL assert one
   disjunction over tuples of component disjuncts, one per trace variable in
   quantifier order. The tuples are ordered lexicographically by each
@@ -1184,16 +1250,28 @@ ADR-023 HV-3 reads.
   joint disjunct is the conjunction of its component disjuncts, each over
   its variable's copies `i` and `i+1`. A tuple SHALL be a joint disjunct
   exactly when `μ_U`, evaluated through the one clause evaluator (FR-107)
-  over the tuple's step labels (HS-5), is true or undefined. The encoder
-  evaluates `μ_U`'s conjuncts as
+  over the tuple's step labels (HS-5), is true or undefined. For tuples whose
+  parameters are enumerated, the encoder evaluates `μ_U`'s conjuncts through
   [FR-487](FR-487-lower-hyper-atoms-and-match-conjuncts-to-checked-nodes.md)
-  lowers and evaluates them (`CheckedStepMatch::universal`): `Holds` and
-  `Undefined` keep the tuple, `Fails` drops it. The label of an operation
-  disjunct is the `ModelTransition` that FR-120 gives the same application
-  (operation, receiver and argument vector), and the label of the
-  proof-query stutter is `StepLabel::Stutter`. `μ_U` reads no state, so the
-  script prints no term for it, and every tuple is evaluated once whatever
-  `depth` and `kind` are. An empty `μ_U` admits every tuple.
+  (`CheckedStepMatch::universal`): `Holds` and `Undefined` keep the tuple,
+  `Fails` drops it. A tuple with symbolic parameters SHALL lower each accepted
+  `μ_U` conjunct over the same typed symbolic argument terms used in its
+  operation disjunct. Its contribution SHALL be constrained by the lowered
+  Boolean value and definedness condition: a defined false conjunct drops
+  the tuple, a defined true conjunct keeps it, and an undefined conjunct
+  keeps it and contributes the undefined-match failure. A `μ_U` construct
+  outside the linear SMT expression fragment is refused `out-of-fragment` at
+  its conjunct; a parameter is not refused merely because its range is
+  symbolic. Package-form `μ_U` conjuncts whose condition is available only as
+  a package `NodeKey` retain the finite-domain evaluator path; when a tuple
+  with a symbolic parameter would require lowering such a conjunct, the query
+  SHALL refuse `out-of-fragment` at the package match predicate because the
+  encoder has no checked expression node to translate. This refusal SHALL not
+  be `parameter-domain` for a translated parameter. The label of an operation
+  disjunct is the `ModelTransition` that
+  FR-120 gives the same application (operation, receiver and argument
+  vector), and the label of the proof-query stutter is `StepLabel::Stutter`.
+  An empty `μ_U` admits every tuple.
 - **Undefined match.** A tuple on which `μ_U` evaluates undefined SHALL be a
   definedness failure at position `i+1` when its component disjuncts hold
   between copies `i` and `i+1` (ADR-023 HV-8, ADR-018 UE-1).
@@ -1623,7 +1701,7 @@ sidecar transport remain outside this bounded model disposition.
 | FR-315-AC-18 | Read by a `QF_LIA` solver, over FR-315-AC-1's `Counter` under event-position false-extension: `Unrolling{depth: 3}` for `always[0,3] holds(c.value <= 3)` is unsatisfiable, the V-2 query of FR-314-AC-1. `Unrolling{depth: 5}` for `always[0,5] holds(c.value <= 3)` is satisfiable, the behaviour ending at position 3 and positions 4 and 5 lying past its end (FR-125-AC-2), and so is `Unrolling{depth: 5}` for `always[0,5] holds(c.value <= 2)`. `Unrolling{depth: 3}` for `eventually[0,3] holds(c.value = 3)` is unsatisfiable, and `Unrolling{depth: 2}` for `eventually[0,2] holds(c.value = 3)` is satisfiable. | Analysis (TC-900) |
 | FR-315-AC-19 | Over `Tally`, `InductionStep{depth: 1}` for `always holds(t.tally < 3)` has, among the negated property's disjuncts at position 1, `bump`'s precondition failure over copy 1 and its postcondition failure over copy 1 and the 16 candidates; each reads constants of copy 1 and literals only. The position-0 assertion before the negated property holds the property at position 0 and the negation of the same two failures over copy 0. | Test (TC-900) |
 | FR-315-AC-20 | For `Tally`'s deadlock-freedom item, `InductionBase{depth: 2}` declares no `m<i>` and no `h<i>`, keeps the stutter disjunct in each step assertion, and reads the violation at position `i` as copy `i` terminal, by the expansion over `bump`'s 16 candidates. With `terminal when P` for `P` the state predicate `t.tally = 2`, the violation at position `i` is copy `i` terminal conjoined with the negation of `P` over copy `i`. | Test (TC-900) |
-| FR-315-AC-21 | Each call refuses `SmtEncodingRefusal` with the code and locus given and writes no script: over `Counter`, the TP-4 claim `always eventually holds(c.value = 0)` names `item-form`; the TP-4 claim `always eventually holds(c.value = 0)` with a guarded `on each` activation `when c.value = 1` names `item-form`; `Counter` with FR-120-AC-3's operation `spawn()` (frame `creates Counter`) names `object-lifecycle` at `spawn`; `Counter` with an empty `initial` list names `no-initial-state`; `Counter` with an empty universe and an initial state that holds no object names `no-instance`; `Counter` with an operation `setTo(n: Integer)` names `parameter-domain` at `setTo` and `n`; `always holds(c.value * c.value <= 9)` names `out-of-fragment` at the product; `Unrolling{depth: 1048576}` for `always holds(c.value <= 3)` names `too-large` with measure `constants`, value 1,048,577 and limit 1,048,576, before any constant is built. Each refusal is equal across two calls. | Test (TC-900) |
+| FR-315-AC-21 | Each call refuses `SmtEncodingRefusal` with the code and locus given and writes no script: over `Counter`, the TP-4 claim `always eventually holds(c.value = 0)` names `item-form`; the TP-4 claim `always eventually holds(c.value = 0)` with a guarded `on each` activation `when c.value = 1` names `item-form`; `Counter` with FR-120-AC-3's operation `spawn()` (frame `creates Counter`) names `object-lifecycle` at `spawn`; `Counter` with an empty `initial` list names `no-initial-state`; `Counter` with an empty universe and an initial state that holds no object names `no-instance`; `Counter` with an operation parameter whose type has no SMT form names `parameter-domain` at the operation and parameter; `always holds(c.value * c.value <= 9)` names `out-of-fragment` at the product; `Unrolling{depth: 1048576}` for `always holds(c.value <= 3)` names `too-large` with measure `constants`, value 1,048,577 and limit 1,048,576, before any constant is built. Each refusal is equal across two calls. | Test (TC-900) |
 | FR-315-AC-22 | Over a `Counter` subject with the universe `{d, c}`, both objects initially 0, operations `inc` and `setTo(n: Int[0, 2])` (each with frame `modifies [value]`), `InductionStep{depth: 2}` for `always holds(x.value <= 2)` with `over (x: Counter)` declares `s0.c.value`, `s0.d.value`, `s1.c.value`, `s1.d.value`, `s2.c.value`, `s2.d.value` in that order, and then asserts, in order: six range assertions in declaration order; two step assertions; three distinctness assertions for positions `(0, 1)`, `(0, 2)` and `(1, 2)`; two assertions for positions 0 and 1; the negated property; and `(check-sat)`. Each step assertion's disjuncts are `c.inc`, `c.setTo(0)`, `c.setTo(1)`, `c.setTo(2)`, `d.inc`, `d.setTo(0)`, `d.setTo(1)`, `d.setTo(2)` and the stutter, in that order. The instances are `d` then `c`, FR-125's universe-list order (FR-125-AC-10), so the negated property's first two disjuncts are the violations of instance `d` and then instance `c` at position 2. | Test (TC-900) |
 | FR-315-AC-23 | For the TP-3 item `always (holds(c.value = 3) implies always holds(c.value = 3))` with `over (c: Counter)` over FR-315-AC-1's `Counter` under infinite-trace, `Unrolling{depth: 2}` asserts `(and (<= 0 m<i>.0) (<= m<i>.0 s-1))` for each position, `s` the tabulated monitor states with the initial state numbered 0; at position 0 one implication `(=> L (= m0.0 y))` per letter from the initial state; and at positions 1 and 2 one implication `(=> (and (= m<i-1>.0 x) L) (= m<i>.0 y))` per tabulated move, all after the step assertions. `InductionStep{depth: 2}` asserts no implication at position 0, so `m0.0` is constrained by its range assertion only. | Test (TC-900) |
 | FR-315-AC-24 | Over FR-315-AC-1's `Counter` with an added operation `isZero(): Boolean` (empty frame, postcondition `post Z { result = (self.value = 0) }`), each step assertion's `isZero` disjunct has the postcondition part `(or Z0 Z1)`, `Z0` being `Z` read with `result` the literal `false` and `Z1` with `true`, and the script declares no constant for the result. With `Counter` given a field `id: Integer` that `inc`'s frame also writes, the false-extension query of FR-315-AC-17, which expands `inc`'s candidates, refuses `field-domain` at `c.id`. | Test (TC-900) |
@@ -1664,13 +1742,18 @@ sidecar transport remain outside this bounded model disposition.
 | FR-315-AC-59 | Over an HP-2 clause with one object parameter whose universe is `{v, w}` and whose initial states hold an object under `v` only, `HyperProductIdentity::of` at the instance `w` refuses `instance-binding` at the parameter, and at `v` returns an identity. With an empty `initial` list it returns an identity at `v`, and the item settles `NoInitialState`. | Test (TC-3219) |
 | FR-315-AC-60 | Over FR-315-AC-1's `Counter` under infinite-trace with the universe `[c, d]`, `c` initially 0 and `d` initially 1, and `inc`'s frame `modifies self.value` (FR-154's receiver scope), the TP-1 claim `always holds(x.value <= 1)` with `over (x: Counter)` is violated for `d` by one `inc` and for `c` by two. At `Unrolling{depth: 2}` the item reports `over_binding` `c` with the prefix of two `inc` steps on `c`, whichever model the solver gives first: a first model naming `d` is followed by the query with `First(1)`, whose negated property holds `c`'s disjuncts only and whose other assertions are byte-equal to those of `All`. At `Unrolling{depth: 1}` the `First(1)` query is unsatisfiable and the item reports `d` with the prefix of one `inc` on `d`. | Test (TC-1201) |
 | FR-315-AC-61 | `encode_smt_query` for AC-60's item with `InductionStep{depth: 1}` and `SmtInstances::First(1)` refuses `query-kind` and returns no script; the same call with `SmtInstances::All` returns one. | Test (TC-1201) |
-| FR-315-AC-62 | Instancing outcomes are refused in FR-125's order. Over FR-315-AC-1's `Counter` with no universe for the population of `c` and an empty `initial` list, `encode_smt_query` refuses `requires-bound` naming the population, not `no-initial-state`. Over FR-125-AC-13's records, an `Animal` under `c` in `animals` and a `Dog` under `c` in `dogs`, a claim over `Animal` refuses `subject-admission` carrying `invalid_runtime_input`/`conflicting-identity`. Over `Counter` with the universe `[c]`, one initial state that holds no object and an operation `setTo(n: Integer)`, it refuses `no-instance`, not `object-lifecycle` or `parameter-domain`. Each call writes no script. | Test (TC-900) |
-| FR-315-AC-63 | Over a subject with an operation `widen(n: Int[0, 70000])`, which has 70,001 argument values, `encode_smt_query` refuses `parameter-domain` naming `widen` and `n` under the default limits and under `max_applications` 1,048,576, and writes no script. `encode_hyper_query` over a hyper clause of such a subject, and `encode_refinement_query` for a `Step` row that maps `widen` to the abstract `inc`, refuse the same. FR-314's checker rebuilds the query with the same refusal, so a temporal-clause certificate for it is rejected `QueryMismatch`, a refinement certificate is `Unencodable` at the step part, and neither is accepted. | Test (TC-900) |
+| FR-315-AC-62 | Instancing outcomes are refused in FR-125's order. Over FR-315-AC-1's `Counter` with no universe for the population of `c` and an empty `initial` list, `encode_smt_query` refuses `requires-bound` naming the population, not `no-initial-state`. Over FR-125-AC-13's records, an `Animal` under `c` in `animals` and a `Dog` under `c` in `dogs`, a claim over `Animal` refuses `subject-admission` carrying `invalid_runtime_input`/`conflicting-identity`. Over `Counter` with the universe `[c]`, one initial state that holds no object and an operation `setTo(n: Integer)`, it refuses `no-instance`, not a later row-12 or row-13 refusal. Each call writes no script. | Test (TC-900) |
+| FR-315-AC-63 | Over a subject with `widen(n: Int[0, 70000])`, temporal, hyper and refinement queries use a typed symbolic parameter rather than `parameter-domain`, preserve its `[0,70000]` guard, and count it as one symbolic dimension for `applications`. A parameter type with no SMT form still refuses `parameter-domain`; a declared result with no finite domain or too many values retains the row-12 refusal. | Test (TC-900) |
 | FR-315-AC-64 | The exact tuple parity entry encodes the original checked relation with its admitted concrete arguments even when the model has an unread exact numeric field. The ordinary model encoder still gives `field-sort` for that field. A foreign checked relation, a state read or an unsupported operation returns neither parity query. | Test |
 | FR-315-AC-65 | Both probes execute over the same supplied tuple as native evaluation and distinguish true, false and reached semantic stops. The vectors cover every admitted exact numeric operation, canonical Rational membership, authored Decimal scales, Decimal representability, normalized coefficient bounds and guarded zero. Each no-value vector asserts its precise native cause independently. A wrong SMT encoding is detected. | Test |
 | FR-315-AC-66 | The exact request-wide candidate cap admits both probes, one fewer candidate refuses the pair, and higher successful limits produce byte-equal scripts. Canonical candidate ordering and equal Decimal value deduplication hold in the emitted predicates. | Test |
 | FR-315-AC-67 | A source-checked bounded exact model query emits mixed Int and Real terms, complete original initial rows and exact immutable frames. Two Decimal snapshots with equal magnitudes and different authored scales remain distinct. A later selector mutation to the other scale after a native transition is rejected. Exact-fit and one-short caps and legacy QF_LIA byte controls exercise the original caller limits. | Test |
 | FR-315-AC-68 | For the initial no-call fragment, native FR-126 independently covers bounded holds and refutation over the original admitted inputs, and a later-step solver counterexample reproduces through FR-128. S3 rejects a direct Rational divisor without a nonzero proof. The exact encoder refuses a checked partial helper call and nonlinear Int multiplication. Short nonterminal traces, semantic exact refusals and resource stops supply no undefined candidate. A supplied or rejected proof retains existing settlement policy, and absent qualification leaves production fenced. | Test |
+| FR-315-AC-69 | Over operations with `Int[0,70000]`, `Integer`, and Boolean parameters, small finite parameter dimensions remain enumerated and large or unbounded supported parameters are emitted as fresh typed symbols with admissible type ranges in temporal, hyper and refinement queries. The parameter dimension counts as one for `applications`. A parameter type with no SMT form still refuses `parameter-domain`; declared-result domain policy is unchanged. | Test |
+| FR-315-AC-70 | A temporal or hyper transition disjunction admits a symbolic parameter tuple as an existential witness. Deadlock and false-extension terminal predicates universally quantify a separate tuple and hold only when no admissible tuple enables any operation. A state with some enabled tuple is not terminal, while a state with none is. Enumerated applications retain `(not (or E1 ... En))`; symbolic exclusions are conjoined separately. Partial pre/postcondition failures at every expanded copy use an independent, type-range-guarded `f<i>` tuple, never the outgoing `s<i>` transition tuple. | Test (TC-900) |
+| FR-315-AC-71 | Through the Codegen SMT consumer and a real LIA solver, a planted transition fault requiring `n = 70000`, above the former enumeration cutoff, is SAT and yields a witness carrying 70000. FR-314 rebuilds the same temporal query byte-for-byte. | Test |
+| FR-315-AC-72 | In a refinement `Step` query, each symbolic concrete operation parameter value that satisfies the transition is the argument value used by the refinement mapping rule for that application. The test mapping consumes the symbolic parameter and asserts that its emitted rule refers to the same `s0.a<receiver-index>.o<operation-index>.p<parameter-index>` symbol guarded by the concrete parameter range. | Test (TC-900) |
+| FR-315-AC-73 | In a hyper query whose source-checked `μ_U` compares a translated symbolic operation parameter in the linear SMT fragment, the query preserves checked conjunct order and short-circuiting: the first undefined conjunct retains the tuple and adds an undefined-match failure; the first false conjunct drops it and suppresses later undefined conjuncts; all true conjuncts retain it. A `μ_U` expression with no linear SMT translation refuses `out-of-fragment` at that conjunct. A package-form `μ_U` predicate remains supported for finite parameter tuples and refuses `out-of-fragment` at that predicate if symbolic parameter lowering would be required because its condition is available only as a package `NodeKey`. Neither refusal is `parameter-domain` for a translated parameter type. Each step rebinds the checked predicate to that step's parameter symbols. | Test (TC-900) |
 
 ## Dependencies
 

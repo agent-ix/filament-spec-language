@@ -290,6 +290,7 @@ pub fn compile_model_unit(
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4", "FR-710-AC-13")]
 #[implements("FR-710-AC-15")]
+#[implements("FR-710-AC-22", "FR-710-AC-24")]
 pub fn compile_model_unit_with_causes(
     parsed: &FormsSource,
     limits: ModelNormalizationLimits,
@@ -398,8 +399,13 @@ pub fn compile_model_unit_with_causes(
         validate_declaration_inheritance_syntax(&tokens, index, parsed)?;
         match tokens.get(index).map(|token| token.text.as_str()) {
             Some("object") => {
-                let Some((mut object, next)) = read_object(&tokens, index, &identity, parsed)
+                let mut refusal = None;
+                let Some((mut object, next)) =
+                    read_object(&tokens, index, &identity, parsed, &mut refusal)
                 else {
+                    if let Some(span) = refusal {
+                        return Err(vec![collection_suffix_refusal(parsed, span)].into());
+                    }
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -531,7 +537,13 @@ pub fn compile_model_unit_with_causes(
                 index = next;
             }
             Some("event") => {
-                let Some((event, next)) = read_event_type(&tokens, index, &identity, parsed) else {
+                let mut refusal = None;
+                let Some((event, next)) =
+                    read_event_type(&tokens, index, &identity, parsed, &mut refusal)
+                else {
+                    if let Some(span) = refusal {
+                        return Err(vec![collection_suffix_refusal(parsed, span)].into());
+                    }
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -590,9 +602,17 @@ pub fn compile_model_unit_with_causes(
                 index = next;
             }
             Some("interface") => {
-                let Some((interface, next)) =
-                    systems::read_systems_interface(&tokens, index, &identity, parsed)
-                else {
+                let mut refusal = None;
+                let Some((interface, next)) = systems::read_systems_interface(
+                    &tokens,
+                    index,
+                    &identity,
+                    parsed,
+                    &mut refusal,
+                ) else {
+                    if let Some(span) = refusal {
+                        return Err(vec![collection_suffix_refusal(parsed, span)].into());
+                    }
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -739,8 +759,13 @@ pub fn compile_model_unit_with_causes(
                 index = next;
             }
             Some("machine") => {
-                let Some((machine, next)) = read_state_machine(&tokens, index, &identity, parsed)
+                let mut refusal = None;
+                let Some((machine, next)) =
+                    read_state_machine(&tokens, index, &identity, parsed, &mut refusal)
                 else {
+                    if let Some(span) = refusal {
+                        return Err(vec![collection_suffix_refusal(parsed, span)].into());
+                    }
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -771,7 +796,13 @@ pub fn compile_model_unit_with_causes(
                 index = next;
             }
             Some("process") => {
-                let Some((process, next)) = read_process(&tokens, index, &identity, parsed) else {
+                let mut refusal = None;
+                let Some((process, next)) =
+                    read_process(&tokens, index, &identity, parsed, &mut refusal)
+                else {
+                    if let Some(span) = refusal {
+                        return Err(vec![collection_suffix_refusal(parsed, span)].into());
+                    }
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -815,7 +846,13 @@ pub fn compile_model_unit_with_causes(
                 index = next;
             }
             Some("store") => {
-                let Some((store, next)) = read_store(&tokens, index, &identity, parsed) else {
+                let mut refusal = None;
+                let Some((store, next)) =
+                    read_store(&tokens, index, &identity, parsed, &mut refusal)
+                else {
+                    if let Some(span) = refusal {
+                        return Err(vec![collection_suffix_refusal(parsed, span)].into());
+                    }
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -964,8 +1001,13 @@ pub fn compile_model_unit_with_causes(
                     )]
                     .into());
                 }
-                let Some((mut record, next)) = read_object(&tokens, index, &identity, parsed)
+                let mut refusal = None;
+                let Some((mut record, next)) =
+                    read_object(&tokens, index, &identity, parsed, &mut refusal)
                 else {
+                    if let Some(span) = refusal {
+                        return Err(vec![collection_suffix_refusal(parsed, span)].into());
+                    }
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -1718,6 +1760,7 @@ struct ObjectRead {
     additional_types: Vec<Value>,
     /// Generated bounded integer aliases and their authored type spans.
     inline_integers: Vec<(String, Span)>,
+    collection_fields: std::collections::BTreeSet<String>,
     member_names: Vec<(String, Span)>,
     relationship_targets: Vec<(String, Span)>,
     links: ObjectLinks,
@@ -1760,12 +1803,18 @@ struct MemberTarget {
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4")]
 #[implements("FR-710-AC-15")]
+#[implements("FR-710-AC-21", "FR-710-AC-22", "FR-710-AC-23", "FR-710-AC-24")]
 fn read_object(
     tokens: &[Token],
     mut index: usize,
     package: &str,
     parsed: &FormsSource,
+    refusal: &mut Option<Span>,
 ) -> Option<(ObjectRead, usize)> {
+    *refusal = collection_field_second_multiplicity(tokens, index);
+    if refusal.is_some() {
+        return None;
+    }
     let start = tokens.get(index)?.span.start;
     index += 1;
     let name_span = tokens.get(index)?.span;
@@ -1816,6 +1865,7 @@ fn read_object(
     let mut clauses = Vec::new();
     let mut additional_types = Vec::new();
     let mut inline_integers = Vec::new();
+    let mut collection_fields = std::collections::BTreeSet::new();
     let mut relationship_targets = Vec::new();
     let mut field_links = Vec::new();
     let mut operation_links = Vec::new();
@@ -1919,6 +1969,30 @@ fn read_object(
                 let mut type_name = tokens.get(index)?.text.clone();
                 index += 1;
                 let mut type_reference = None;
+                let mut collection_multiplicity = None;
+                if let Some((ordered, unique)) = collection_flags(&type_name) {
+                    collection_fields.insert(field_name.clone());
+                    let collection = read_collection_field_type(
+                        tokens,
+                        index - 1,
+                        &name,
+                        &field_name,
+                        package,
+                        parsed,
+                        &mut additional_types,
+                        &mut inline_integers,
+                        ordered,
+                        unique,
+                    )?;
+                    type_reference = Some(collection.type_reference);
+                    collection_multiplicity = Some((
+                        collection.lower,
+                        collection.upper,
+                        collection.ordered,
+                        collection.unique,
+                    ));
+                    index = collection.next;
+                }
                 if type_name == "Reference" && tokens.get(index).is_some_and(|t| t.text == "<") {
                     let target = tokens.get(index + 1)?.text.clone();
                     if target == "Clock" && tokens.get(index + 2)?.text == ">" {
@@ -2009,10 +2083,8 @@ fn read_object(
                     optional = true;
                     index += 1;
                 }
-                let mut lower = 1u64;
-                let mut upper = Some(1u64);
-                let mut ordered = false;
-                let mut unique = type_name != "Clock";
+                let (mut lower, mut upper, mut ordered, mut unique) =
+                    collection_multiplicity.unwrap_or((1, Some(1), false, type_name != "Clock"));
                 if tokens.get(index).is_some_and(|token| token.text == "[") {
                     let (field_lower, field_upper, field_ordered, field_unique, next) =
                         read_multiplicity(tokens, index)?;
@@ -2049,7 +2121,7 @@ fn read_object(
                     "presence": if optional {"optional"} else {"required"},
                     "nullable": false,
                     "defaultKind": "none",
-                    "multiplicity": {"lower": lower, "upper": upper, "ordered": ordered, "unique": unique},
+                    "multiplicity": end_multiplicity(lower, upper, ordered, unique),
                     "origin": source_origin(parsed, Span { start: member_start, end: tokens[index - 1].span.end }),
                 }));
             }
@@ -2085,6 +2157,7 @@ fn read_object(
             wire,
             additional_types,
             inline_integers,
+            collection_fields,
             member_names,
             relationship_targets,
         },
@@ -2422,11 +2495,13 @@ fn read_map_type(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-24")]
 fn read_event_type(
     tokens: &[Token],
     index: usize,
     package: &str,
     parsed: &FormsSource,
+    refusal: &mut Option<Span>,
 ) -> Option<(ObjectRead, usize)> {
     let occurs_index = (index..tokens.len()).find(|candidate| {
         tokens[*candidate].text == "occurs"
@@ -2435,7 +2510,7 @@ fn read_event_type(
                 .any(|token| token.text == "{")
     })?;
     let occurrence = tokens.get(occurs_index + 1)?.text.clone();
-    let (mut event, next) = read_object(tokens, index, package, parsed)?;
+    let (mut event, next) = read_object(tokens, index, package, parsed, refusal)?;
     let event_name = event.name.clone();
     event.wire["kind"]["name"] = json!("event_type");
     event.wire["supertypes"] = json!([]);
@@ -2519,13 +2594,15 @@ fn read_namespace(
     ))
 }
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-24")]
 fn read_state_machine(
     tokens: &[Token],
     index: usize,
     package: &str,
     parsed: &FormsSource,
+    refusal: &mut Option<Span>,
 ) -> Option<(ObjectRead, usize)> {
-    let (mut machine, next) = read_object(tokens, index, package, parsed)?;
+    let (mut machine, next) = read_object(tokens, index, package, parsed, refusal)?;
     let name = machine.name.clone();
     let states_index = (index..next).find(|candidate| tokens[*candidate].text == "states")?;
     let mut cursor = states_index + 2;
@@ -2602,13 +2679,15 @@ fn read_state_machine(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4")]
+#[implements("FR-710-AC-24")]
 fn read_process(
     tokens: &[Token],
     index: usize,
     package: &str,
     parsed: &FormsSource,
+    refusal: &mut Option<Span>,
 ) -> Option<(ObjectRead, usize)> {
-    let (mut process, next) = read_object(tokens, index, package, parsed)?;
+    let (mut process, next) = read_object(tokens, index, package, parsed, refusal)?;
     let name = process.name.clone();
     let mut steps = Vec::new();
     let mut cursor = index;
@@ -2690,8 +2769,9 @@ fn read_store(
     index: usize,
     package: &str,
     parsed: &FormsSource,
+    refusal: &mut Option<Span>,
 ) -> Option<(ObjectRead, usize)> {
-    let (mut store, next) = read_object(tokens, index, package, parsed)?;
+    let (mut store, next) = read_object(tokens, index, package, parsed, refusal)?;
     let mut cursor = index + 2;
     if tokens.get(cursor)?.text != "persists" {
         return None;
@@ -2868,12 +2948,269 @@ fn read_tuple_type(
 
 /// A relationship end's multiplicity; an unbounded `upper` is left out, as
 /// the Semantic IR schema admits no `null` bound.
+#[implements("FR-710-AC-21", "FR-710-AC-23", "FR-710-AC-24")]
 fn end_multiplicity(lower: u64, upper: Option<u64>, ordered: bool, unique: bool) -> Value {
     let mut multiplicity = json!({"lower": lower, "ordered": ordered, "unique": unique});
     if let Some(upper) = upper {
         multiplicity["upper"] = json!(upper);
     }
     multiplicity
+}
+
+struct CollectionFieldType {
+    type_reference: String,
+    lower: u64,
+    upper: Option<u64>,
+    ordered: bool,
+    unique: bool,
+    next: usize,
+}
+
+/// The admitted field multiplicity flags for one outer collection wrapper.
+#[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-23", "FR-710-AC-24")]
+fn collection_flags(kind: &str) -> Option<(bool, bool)> {
+    match kind {
+        "Sequence" => Some((true, false)),
+        "Set" => Some((false, true)),
+        "Bag" => Some((false, false)),
+        "OrderedSet" => Some((true, true)),
+        _ => None,
+    }
+}
+
+/// Find a collection field whose type-reference bounds are followed by the
+/// separate field-multiplicity suffix allowed by `DomainField` grammar.
+#[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-22", "FR-710-AC-24")]
+fn collection_field_second_multiplicity(tokens: &[Token], object_start: usize) -> Option<Span> {
+    let mut index = object_start;
+    while tokens.get(index)?.text != "{" {
+        index += 1;
+    }
+    index += 1;
+    while tokens.get(index)?.text != "}" {
+        if tokens.get(index + 1).is_some_and(|token| token.text == ":") {
+            let type_start = index + 2;
+            let kind = tokens.get(type_start)?.text.as_str();
+            if collection_flags(kind).is_some() && tokens.get(type_start + 1)?.text == "<" {
+                let mut depth = 0usize;
+                let mut end = type_start + 1;
+                while let Some(token) = tokens.get(end) {
+                    match token.text.as_str() {
+                        "<" => depth += 1,
+                        ">" => {
+                            depth = depth.checked_sub(1)?;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                if tokens.get(end)?.text != ">" {
+                    return None;
+                }
+                end += 1;
+                if tokens.get(end).is_some_and(|token| token.text == "[") {
+                    end = read_collection_bounds(tokens, end)?.2;
+                }
+                if tokens.get(end).is_some_and(|token| token.text == "?") {
+                    end += 1;
+                }
+                if tokens.get(end).is_some_and(|token| token.text == "[") {
+                    return tokens.get(end).map(|token| token.span);
+                }
+            }
+            index = skip_statement(tokens, index)?;
+        } else {
+            // Operations, invariants, relationships and other braced members
+            // are not field declarations; skip their whole member body so a
+            // parameter or body expression cannot be mistaken for a field.
+            index = skip_object_member(tokens, index)?;
+        }
+    }
+    None
+}
+
+#[ix_trace_rs::string_edge]
+fn skip_object_member(tokens: &[Token], mut index: usize) -> Option<usize> {
+    let mut brace_depth = 0usize;
+    while let Some(token) = tokens.get(index) {
+        match token.text.as_str() {
+            "{" => brace_depth += 1,
+            "}" if brace_depth > 0 => {
+                brace_depth -= 1;
+                if brace_depth == 0 {
+                    return Some(index + 1);
+                }
+            }
+            ";" if brace_depth == 0 => return Some(index + 1),
+            "}" => return Some(index),
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Lower a top-level collection wrapper to the field's element type and
+/// multiplicity. The collection itself is not emitted as a value-type node.
+#[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-21", "FR-710-AC-23", "FR-710-AC-24")]
+fn read_collection_field_type(
+    tokens: &[Token],
+    start: usize,
+    owner: &str,
+    field: &str,
+    package: &str,
+    parsed: &FormsSource,
+    additional_types: &mut Vec<Value>,
+    inline_integers: &mut Vec<(String, Span)>,
+    ordered: bool,
+    unique: bool,
+) -> Option<CollectionFieldType> {
+    if tokens.get(start + 1)?.text != "<" {
+        return None;
+    }
+    let element_start = start + 2;
+    let (type_reference, element_end) = read_collection_element_type(
+        tokens,
+        element_start,
+        owner,
+        field,
+        package,
+        parsed,
+        additional_types,
+        inline_integers,
+        format!("Option_{owner}_{field}"),
+    )?;
+    if tokens.get(element_end)?.text != ">" {
+        return None;
+    }
+    let mut next = element_end + 1;
+    let (lower, upper) = if tokens.get(next).is_some_and(|token| token.text == "[") {
+        let (lower, upper, after) = read_collection_bounds(tokens, next)?;
+        next = after;
+        (lower, upper)
+    } else {
+        (0, None)
+    };
+    Some(CollectionFieldType {
+        type_reference,
+        lower,
+        upper,
+        ordered,
+        unique,
+        next,
+    })
+}
+
+/// Lower an element type recursively through Option while retaining native
+/// or package types as the terminal value type. Nested collection wrappers
+/// are outside this field lowering contract.
+#[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-24")]
+fn read_collection_element_type(
+    tokens: &[Token],
+    start: usize,
+    owner: &str,
+    field: &str,
+    package: &str,
+    parsed: &FormsSource,
+    additional_types: &mut Vec<Value>,
+    inline_integers: &mut Vec<(String, Span)>,
+    option_identity: String,
+) -> Option<(String, usize)> {
+    let type_name = tokens.get(start)?.text.as_str();
+    if type_name == "Option" {
+        if tokens.get(start + 1)?.text != "<" {
+            return None;
+        }
+        let inner_start = start + 2;
+        let (inner, inner_end) = read_collection_element_type(
+            tokens,
+            inner_start,
+            owner,
+            field,
+            package,
+            parsed,
+            additional_types,
+            inline_integers,
+            format!("{option_identity}_inner"),
+        )?;
+        if tokens.get(inner_end)?.text != ">" {
+            return None;
+        }
+        let identity = format!("ix://{package}/{option_identity}");
+        additional_types.push(json!({
+            "identity": identity,
+            "displayName": format!("Option<{}>", type_name_for_display(tokens, inner_start, inner_end)),
+            "kind": "option",
+            "roles": [],
+            "inner": inner,
+            "constraints": [],
+            "extensions": [],
+            "unknownPolicy": "reject",
+            "origin": source_origin(parsed, Span {
+                start: tokens[start].span.start,
+                end: tokens[inner_end].span.end,
+            }),
+        }));
+        return Some((identity, inner_end + 1));
+    }
+    if collection_flags(type_name).is_some() {
+        return None;
+    }
+    if type_name == "Int" && tokens.get(start + 1)?.text == "[" {
+        let (org, package_name) = package.split_once('/')?;
+        let identities = PackageIdentity::new(org, package_name);
+        let identity = identities.alias_identity(owner, field).ok()?;
+        let (definition, inline, next) = read_inline_integer(
+            tokens,
+            start + 1,
+            tokens.get(start)?.span.start,
+            package,
+            &identity,
+            parsed,
+        )?;
+        additional_types.push(definition);
+        inline_integers.push(inline);
+        return Some((identity, next));
+    }
+    Some((type_ref(type_name, package), start + 1))
+}
+
+#[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-24")]
+fn type_name_for_display(tokens: &[Token], start: usize, end: usize) -> String {
+    tokens[start..end]
+        .iter()
+        .map(|token| token.text.as_str())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+#[ix_trace_rs::string_edge]
+fn read_collection_bounds(tokens: &[Token], mut index: usize) -> Option<(u64, Option<u64>, usize)> {
+    index += 1;
+    let lower = tokens.get(index)?.text.parse().ok()?;
+    index += 1;
+    if tokens.get(index)?.text != "," {
+        return None;
+    }
+    index += 1;
+    let upper = if tokens.get(index)?.text == "*" {
+        None
+    } else {
+        Some(tokens.get(index)?.text.parse().ok()?)
+    };
+    index += 1;
+    if tokens.get(index)?.text != "]" {
+        return None;
+    }
+    Some((lower, upper, index + 1))
 }
 
 #[ix_trace_rs::string_edge]
@@ -2920,6 +3257,7 @@ fn read_multiplicity(
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4")]
 #[implements("FR-710-AC-15")]
+#[implements("FR-710-AC-24")]
 fn read_operation(
     tokens: &[Token],
     mut index: usize,
@@ -2997,20 +3335,31 @@ fn read_operation(
     let returns = if tokens.get(index).is_some_and(|token| token.text == ":") {
         index += 1;
         let type_name = tokens.get(index)?.text.clone();
-        let reference = if type_name == "Int" {
+        let (reference, next) = if type_name == "Option" {
+            read_collection_element_type(
+                tokens,
+                index,
+                owner,
+                &format!("{name}_result"),
+                package,
+                parsed,
+                &mut additional_types,
+                &mut inline_integers,
+                format!(
+                    "operation-option-result-{}-{}-{}-{}",
+                    owner.len(),
+                    owner,
+                    name.len(),
+                    name
+                ),
+            )?
+        } else if type_name == "Int" {
             let (reference, next) = read_type(index, None)?;
-            index = next;
-            reference
+            (reference, next)
         } else {
-            index += 1;
-            if tokens.get(index).is_some_and(|token| token.text == "[") {
-                while tokens.get(index)?.text != "]" {
-                    index += 1;
-                }
-                index += 1;
-            }
-            type_ref(&type_name, package)
+            (type_ref(&type_name, package), index + 1)
         };
+        index = next;
         Some(json!({
             "typeRef": reference,
             "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
@@ -3374,6 +3723,17 @@ fn source_span(parsed: &FormsSource, span: Span) -> Value {
         "path": source_path(source), "startLine": line, "startColumn": column,
         "endLine": end_line, "endColumn": end_column,
     })
+}
+
+#[implements("FR-710-AC-22", "FR-710-AC-24")]
+fn collection_suffix_refusal(parsed: &FormsSource, span: Span) -> CompleteDiagnostic {
+    diagnostic(
+        parsed,
+        CompleteCode::InvalidModelBinding,
+        CompleteCause::UnpreservedModelMeaning,
+        span,
+        "a collection type bound and a separate field multiplicity cannot both be preserved by one admitted field multiplicity",
+    )
 }
 
 fn diagnostic(

@@ -6,7 +6,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::hyper::{CheckedStepMatch, StepLabel, StepMatch};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
-use fsl_eval::smt::{Measure, MonitorTable, Refusal};
+use fsl_eval::smt::{encode_hyper_script, HyperScriptRequest, Measure, MonitorTable, Refusal};
 use fsl_replay::{
     encode_hyper_query, HyperProductIdentity, HyperQuery, HyperQueryRequest, SmtEncodingLimits,
     SmtEncodingRefusal, SmtQueryKind,
@@ -30,6 +30,10 @@ const KERNEL_REMAINDER: &str = "function remainder using v(x: Integer): Integer 
 /// A third conjunct that calls a declared function.
 const CALLING: &str = "match { a.step.op = b.step.op and \
      a.step.Vault::step.i = b.step.Vault::step.i and Noop() }";
+
+/// A match conjunct that compares the two traces' symbolic `widen` values.
+const SYMBOLIC_INPUTS: &str = "match { a.step.op = b.step.op and \
+     a.step.Vault::widen.n = b.step.Vault::widen.n }";
 
 /// The vault, `matched` the `match` of its `NonInterference`.
 fn secure(matched: &str) -> World {
@@ -68,6 +72,27 @@ fn query(
         },
         kind,
     )
+}
+
+/// Encode the S3 source-checked clause before package assembly.
+fn source_script(
+    world: &World,
+    key: &str,
+    kind: SmtQueryKind,
+    encoding: SmtEncodingLimits,
+) -> Result<Vec<u8>, SmtEncodingRefusal> {
+    let subjects = [world.subject()];
+    let instance = instance(key);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(bounds(), filament_eval::StorageLimits::default());
+    encode_hyper_script(HyperScriptRequest {
+        clause: &world.unassembled,
+        subjects: &subjects,
+        instance: &instance,
+        ctx: &mut ctx,
+        encoding,
+        kind,
+    })
 }
 
 fn script(world: &World, kind: SmtQueryKind) -> String {
@@ -551,15 +576,16 @@ fn a_divisor_outside_the_fragment_is_refused_after_the_match_conjuncts() {
     assert!(!nonlinear("(assert (= (mod s0.a.v.h 2) (* 2 s0.b.v.h)))"));
 }
 
-/// FR-315-AC-46: the `μ_U` evaluations of the nine tuples each read complete,
-/// and the request encodes whatever the kind, depth or instance.
+/// FR-315-AC-46/73: the finite package-form `μ_U` evaluations of the nine
+/// tuples each read complete, and the request encodes for each kind, depth
+/// and instance.
 ///
 /// The universe holds only the instance's vault (`{v}`, or `{w}` for the
 /// request at `w`), not FR-315-AC-12's `{v, w}`: with two vaults each
 /// component has more disjuncts and the count is not nine. The charge count
 /// the AC states (work units and admissions of a `universal` call) is not
 /// asserted: the kernel has no work counter.
-#[trace("TC-1120", "FR-315-AC-46")]
+#[trace("TC-1120", "TC-900", "FR-315-AC-46", "FR-315-AC-73")]
 #[test]
 fn the_nine_tuples_read_complete_and_the_request_encodes() {
     for key in ["v", "w"] {
@@ -1059,40 +1085,102 @@ fn two_aliases_with_disjoint_universes_encode_per_component() {
     assert!(refusal.to_string().contains("`e`"), "{refusal}");
 }
 
-/// FR-315-AC-63: the vault's `widen(n: Int[0, 70000])` has more argument
-/// values than FR-120 enumerates, so `encode_hyper_query` refuses
-/// `parameter-domain` for it instead of leaving it out of the product, even
-/// where `max_applications` admits the operation.
-#[trace("TC-900", "FR-315-AC-63")]
+/// FR-315-AC-63/69/73: a symbolic large-range operation parameter is a typed
+/// query value, the source-checked `μ_U` compares that same value, and the
+/// accepted joint product stays within the twelve retained disjuncts.
+#[trace("TC-900", "FR-315-AC-63", "FR-315-AC-69", "FR-315-AC-73")]
 #[test]
-fn a_hyper_query_over_a_too_large_parameter_domain_is_refused() {
-    let world = World::build(
+fn a_hyper_query_lowers_symbolic_parameter_match_values() {
+    let source_world = World::build(
         &["v"],
         false,
-        &non_interference(EQUAL_INPUTS, ""),
+        &non_interference(SYMBOLIC_INPUTS, ""),
         &Build {
             wide: true,
             ..SECURE
         },
     );
-    for max_applications in [SmtEncodingLimits::default().max_applications, 1 << 20] {
-        let refused = query(
-            &world,
-            "v",
-            SmtQueryKind::InductionBase { depth: 1 },
-            SmtEncodingLimits {
-                max_applications,
-                ..SmtEncodingLimits::default()
-            },
-        );
-        assert!(
-            matches!(
-                &refused,
-                Err(SmtEncodingRefusal::Refused(Refusal::ParameterDomain { operation, parameter }))
-                    if operation == "widen" && parameter == "n"
-            ),
-            "{:?}",
-            refused.err()
-        );
-    }
+    let package_world = World::build(
+        &["v"],
+        false,
+        &non_interference("", ""),
+        &Build {
+            wide: true,
+            ..SECURE
+        },
+    );
+    let source_script = source_script(
+        &source_world,
+        "v",
+        SmtQueryKind::InductionBase { depth: 2 },
+        SmtEncodingLimits::default(),
+    )
+    .expect("a translated large-range source μ_U parameter is symbolic");
+    let source_text = String::from_utf8(source_script).expect("SMT-LIB is UTF-8");
+    assert!(
+        source_text.starts_with("(set-logic LIA)\n"),
+        "{source_text}"
+    );
+    assert!(
+        source_text.contains("(declare-const s0.a.a0.o1.p0 Int)"),
+        "{source_text}"
+    );
+    assert!(
+        source_text.contains("(declare-const s0.b.a0.o1.p0 Int)"),
+        "{source_text}"
+    );
+    assert!(
+        source_text.contains("(declare-const s1.a.a0.o1.p0 Int)"),
+        "the second joint step has its own symbolic tuple: {source_text}"
+    );
+    assert!(
+        source_text.contains("(declare-const s1.b.a0.o1.p0 Int)"),
+        "the second joint step has its own symbolic tuple: {source_text}"
+    );
+    assert!(
+        source_text.contains("(<= 0 s0.a.a0.o1.p0)"),
+        "{source_text}"
+    );
+    assert!(
+        source_text.contains("(<= s0.a.a0.o1.p0 70000)"),
+        "{source_text}"
+    );
+    assert!(
+        source_text.contains("(<= 0 s1.a.a0.o1.p0)")
+            && source_text.contains("(<= s1.a.a0.o1.p0 70000)"),
+        "the second joint step's μ_U reads the step-one tuple: {source_text}"
+    );
+    assert!(
+        source_text.contains("(= s1.a.a0.o1.p0 s1.b.a0.o1.p0)"),
+        "the second joint step's match compares its two step-one parameters: {source_text}"
+    );
+    assert!(!source_text.contains("parameter-domain"), "{source_text}");
+    let encoded = query(
+        &package_world,
+        "v",
+        SmtQueryKind::InductionBase { depth: 1 },
+        SmtEncodingLimits::default(),
+    )
+    .expect("a large-range translated parameter is a package-query symbol");
+    let text = String::from_utf8(encoded.script).expect("SMT-LIB is UTF-8");
+    assert!(text.contains("(declare-const s0.a.a0.o1.p0 Int)"), "{text}");
+    assert!(text.contains("(<= 0 s0.a.a0.o1.p0)"), "{text}");
+    assert!(text.contains("(<= s0.a.a0.o1.p0 70000)"), "{text}");
+    assert!(!text.contains("parameter-domain"), "{text}");
+    assert!(
+        !source_world.clause().mu_universal().is_empty(),
+        "the assembled public query retains its checked μ_U predicate"
+    );
+    let checked_encoded = query(
+        &source_world,
+        "v",
+        SmtQueryKind::InductionBase { depth: 1 },
+        SmtEncodingLimits::default(),
+    )
+    .expect("a checked source μ_U predicate lowers with a symbolic tuple");
+    let checked_text = String::from_utf8(checked_encoded.script).expect("SMT-LIB is UTF-8");
+    assert!(
+        checked_text.contains("(= s0.a.a0.o1.p0 s0.b.a0.o1.p0)"),
+        "the public checked μ_U uses the symbolic tuple: {checked_text}"
+    );
 }

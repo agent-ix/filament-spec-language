@@ -819,48 +819,41 @@ fn refinement_queries_are_in_normal_form() {
     );
 }
 
-/// FR-315-AC-63 (TC-900): `widen(n)` ranges over 70,001 values, more than
-/// FR-120 enumerates, and maps to the abstract `inc` although it changes
-/// nothing. Neither encoder drops the operation to an unsatisfiable step
-/// query: the producer refuses `parameter-domain`, and the checker's
-/// independent encoder reports the step `Unencodable`.
-#[trace("TC-900", "FR-315-AC-63")]
+/// FR-315-AC-63/69/72: `widen(n)`'s typed symbolic value is passed to the
+/// abstract mapping operation as the same transition tuple symbol.
+#[trace("TC-900", "FR-315-AC-63", "FR-315-AC-69", "FR-315-AC-72")]
 #[test]
-fn an_operation_over_a_too_large_domain_is_refused_not_dropped() {
+fn a_refinement_step_encodes_a_large_range_parameter_symbolically() {
     let world = World::with(
         Variant {
             wide: true,
-            ..Variant::CAS
+            ..Variant::ADD
         },
         &mutated(
-            &cas_refines_counter(),
+            &cas_refines_counter_add(),
             "step Impl::Counter::peek -> stutter;\n",
             "step Impl::Counter::peek -> stutter;\n\
-             step Impl::Counter::widen -> Spec::Counter::inc(self);\n",
+             step Impl::Counter::widen -> Spec::Counter::add(self, n mod 2);\n",
         ),
     );
     let widen = row_of(&world, "widen");
     with_request(&world, |request| {
-        assert_eq!(
-            encode(request, RefinementQueryKind::Step { row: widen }),
-            Err(Refusal::ParameterDomain {
-                operation: "widen".to_owned(),
-                parameter: "n".to_owned(),
-            }
-            .into())
-        );
-        let mut certificate = certificate(request, 8);
-        certificate.steps[usize::try_from(widen).expect("small")] =
-            part("anything".to_owned(), "(not a proof".to_owned());
-        let checked = check(request, &certificate);
+        let text = encode(request, RefinementQueryKind::Step { row: widen })
+            .expect("a translated large-range parameter is symbolic");
+        let row_assertion = text
+            .lines()
+            .filter(|line| line.starts_with("(assert "))
+            .last()
+            .expect("the row disjunction is asserted");
+        let transition_parameter = "(>= s0.a0.o8.p0 0)";
+        let mapping_parameter = "(mod s0.a0.o8.p0 2)";
         assert!(
-            matches!(
-                checked,
-                Ok(SmtProofCheck::Unencodable {
-                    part: QueryPart::Step { row: Some(_) }
-                })
-            ),
-            "every step of a subject with a too-large domain is unencodable: {checked:?}"
+            text.starts_with("(set-logic LIA)\n")
+                && text.contains("(declare-const s0.a0.o8.p0 Int)")
+                && text.contains("(<= s0.a0.o8.p0 70000)")
+                && row_assertion.contains(transition_parameter)
+                && row_assertion.contains(mapping_parameter),
+            "{text}"
         );
     });
 }

@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::OperationKey;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::{Bounds, EffectiveId, ObjectReference, Stop, StorageBudget, Value, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
@@ -67,6 +68,8 @@ pub enum ResultValues {
 /// One operation that applies to an object, with the clauses that apply to
 /// it as that object's operation.
 pub struct SymbolicOperation<'a> {
+    /// The declaration key of the operation's declaring object type.
+    pub declaring: DeclarationKey,
     /// The operation's declared name.
     pub name: String,
     /// The text of the operation declaration's identity, which a transition
@@ -92,6 +95,11 @@ pub struct SymbolicOperation<'a> {
 }
 
 impl SymbolicOperation<'_> {
+    /// Whether this is the checked operation key.
+    pub fn matches_key(&self, key: &OperationKey) -> bool {
+        self.declaring == key.declaring && self.name == key.operation.as_str()
+    }
+
     /// The transition FR-120 gives this operation applied to `receiver` with
     /// `arguments`, one for each declared parameter.
     pub fn transition(
@@ -512,6 +520,10 @@ impl<'a> ModelSystem<'a> {
             };
             reserve(&mut operations, 1)?;
             operations.push(SymbolicOperation {
+                declaring: DeclarationKey {
+                    package: application.declaring.original().package().to_owned(),
+                    node: application.declaring.original().node().to_owned(),
+                },
                 name: application.name.clone(),
                 text: application.text.clone(),
                 parameters,

@@ -5333,14 +5333,9 @@ impl<'a> Typer<'a> {
         let mut unit_type_facts = Vec::new();
         let mut operand_type_facts = Vec::new();
         for (operand_position, operand) in [(0, &left), (1, &right)] {
-            let source = (
-                operand.source_type(),
-                super::ir::EqualityUnitOperandRole::Source,
-            );
-            let target = operand.converts().then_some((
-                &operand.node.value_type,
-                super::ir::EqualityUnitOperandRole::ConversionTarget,
-            ));
+            let (source, target) = operand.equality_type_facts();
+            let source = (source, super::ir::EqualityUnitOperandRole::Source);
+            let target = target.map(|ty| (ty, super::ir::EqualityUnitOperandRole::ConversionTarget));
             for (value_type, role) in std::iter::once(source).chain(target) {
                 if let Some(unit_id) = quantity_unit(value_type).cloned() {
                     if !units.ids().any(|held| held == unit_id) {
