@@ -49,6 +49,7 @@ struct Recorder {
     settle_all: bool,
     caller_limits: Option<*const crate::command::CommandLimits>,
     bare_operations: Vec<(usize, String)>,
+    protocol_targets: Vec<String>,
 }
 
 impl GenerateExecutor for Recorder {
@@ -161,8 +162,30 @@ impl GenerateExecutor for Recorder {
                     fsl_package::proof::ProofSource::Function(_)
                 ));
             }
+            if dispatch.item().claim == "Wrapped" {
+                let (bounds, storage) = dispatch.owner();
+                let targets = job
+                    .protocol_targets(bounds, storage)
+                    .expect("original checked visits");
+                for target in targets.as_slice() {
+                    assert!(std::ptr::eq(
+                        target.carrier().package(),
+                        prepared.checked_package()
+                    ));
+                    let declaration = target
+                        .target()
+                        .declaration
+                        .as_ref()
+                        .expect("original local protocol");
+                    self.protocol_targets
+                        .push(declaration.qualified_name[0].to_string());
+                }
+            }
             if let Some(GenerateProofTarget::NativeInvariant(members)) = dispatch.proof_target() {
-                assert!(std::ptr::eq(members.initial().site(), job.original().site()));
+                assert!(std::ptr::eq(
+                    members.initial().site(),
+                    job.original().site()
+                ));
                 let NativeInvariantMembers::Package(members) = members else {
                     panic!("the package request borrows the original bare census");
                 };
@@ -542,6 +565,53 @@ fn a_boolean_function_claim_resolves_to_its_body_root_and_reaches_the_generator(
     assert_eq!(result.outcome.items()[0]["result"], "invalid-request");
     assert_eq!(result.outcome.items()[1]["result"], "generated");
     assert_eq!(recorder.claims.len(), 1);
+}
+
+#[test]
+#[trace("FSpec-FR-322-AC-66", "FSpec-FR-834-AC-23")]
+fn original_signature_routes_a_wrapped_protocol_clause_before_body_evaluation() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(
+        root.join("counter.json"),
+        include_str!("../../../tests/fixtures/cli-contract/counter.semantic-ir.json"),
+    )
+    .unwrap();
+    let models = json!([{
+        "format":"semantic-ir/2.0.0",
+        "source":{"file":"counter.json","authority":"test","identity":"test/counter",
+                  "document":"Counter","formal_revision":1}
+    }]);
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "test/counter";
+function Decoy using v(n: Int[0, 2]): Boolean pure { n = 0 and (protocol Other) }
+function Wrapped using v(n: Int[0, 2]): Boolean pure { n = 0 and (protocol Wanted) }
+protocol Wanted using p over (input: M::Counter) on origin {
+    role Actor on M::Counter;
+    run sequence Main { }
+    finish End as (outcome: Boolean) { true };
+}
+protocol Other using p over (input: M::Counter) on origin {
+    role Actor on M::Counter;
+    run sequence Main { }
+    finish End as (outcome: Boolean) { true };
+}
+"#;
+    compile(root, source, json!({"models":models}));
+    let mut request = package_items(json!([item("Wrapped")]));
+    request["models"] = models;
+    let path = write_request(root, request);
+    let mut recorder = Recorder::default();
+    let result = run(&path, &mut recorder);
+    assert_eq!(result.exit_code, 0, "{:?}", result.outcome.items());
+    assert_eq!(recorder.claims.len(), 1);
+    assert_eq!(
+        recorder.parts[0].extent,
+        fsl_route::request::ExtentClassification::Bounded
+    );
+    assert_eq!(recorder.protocol_targets, ["Wanted"]);
 }
 
 #[test]
