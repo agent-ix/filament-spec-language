@@ -2195,7 +2195,7 @@ fn bounded_rational_bag_min_max_reductions_are_permutation_invariant() {
 
 // ---------------------------------------------------------------- negatives
 
-#[trace("FSpec-TC-188", "FSpec-FR-143-AC-1", "FSpec-FR-143-AC-5")]
+#[trace("FSpec-TC-188", "FSpec-FR-143-AC-1", "FSpec-FR-143-AC-2")]
 #[test]
 fn authored_record_and_tuple_equality_keep_names_and_positions() {
     let declarations = "record Reading { left_value: Int[0, 2]; right_value: Int[0, 2]; }\n\
