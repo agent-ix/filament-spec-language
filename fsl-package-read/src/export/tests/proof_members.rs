@@ -255,7 +255,7 @@ fn named_function_member_joins_its_declaration_and_body_occurrence() {
     let ordinary_target = ordinary_job
         .target(&bounds, &storage)
         .expect("the named function selects its ordinary Function rule");
-    assert!(CheckedProofMember::no_call_rule(
+    let ordinary_member = CheckedProofMember::no_call_rule(
         &ordinary_job,
         &ordinary_target,
         &reader,
@@ -263,8 +263,10 @@ fn named_function_member_joins_its_declaration_and_body_occurrence() {
         &bounds,
         &storage,
     )
-    .and_then(|member| prepare_member(&member, &bounds, &storage))
-    .is_ok());
+    .expect("the ordinary named function body is admitted");
+    let ordinary_prepared = prepare_member(&ordinary_member, &bounds, &storage)
+        .expect("the ordinary named function lowers through the original census");
+    assert!(ordinary_prepared.program().goals().next().is_some());
     let proof_bounds = ProofBounds::admit(Box::new([]), Box::new([]), 0, None)
         .expect("the predicate has no collection or transition bounds");
     let member =
@@ -454,8 +456,9 @@ fn postcondition_member_joins_the_original_linked_frame() {
         .expect("the package retains the original attemptUpdate frame");
     let abi = ();
     let snapshot = ();
+    let item: Vec<String> = frame.function.iter().map(|part| part.to_string()).collect();
     let resolved = Resolved::project(
-        &frame.function,
+        &item,
         &[],
         &[],
         &abi,
@@ -486,8 +489,13 @@ fn postcondition_member_joins_the_original_linked_frame() {
 
     let mut substituted_frame = frame.clone();
     substituted_frame.operation = "differentOperation".into();
+    let substituted_item: Vec<String> = substituted_frame
+        .function
+        .iter()
+        .map(|part| part.to_string())
+        .collect();
     let substituted = Resolved::project(
-        &substituted_frame.function,
+        &substituted_item,
         &[],
         &[],
         &abi,
