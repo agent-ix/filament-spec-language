@@ -982,7 +982,7 @@ dependencies = [
 [[package]]
 name = "filament-checked"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=ce5a91a72597fe7bc83148f067644c5e8a12555f#ce5a91a72597fe7bc83148f067644c5e8a12555f"
+source = "git+https://github.com/agent-ix/filament-eval?rev=7b7ee86de2156e17b72f56bdd6c971b88ad697f5#7b7ee86de2156e17b72f56bdd6c971b88ad697f5"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
@@ -1021,7 +1021,7 @@ dependencies = [
 [[package]]
 name = "filament-eval"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=ce5a91a72597fe7bc83148f067644c5e8a12555f#ce5a91a72597fe7bc83148f067644c5e8a12555f"
+source = "git+https://github.com/agent-ix/filament-eval?rev=7b7ee86de2156e17b72f56bdd6c971b88ad697f5#7b7ee86de2156e17b72f56bdd6c971b88ad697f5"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -1035,7 +1035,7 @@ dependencies = [
 [[package]]
 name = "filament-eval-corpus"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=ce5a91a72597fe7bc83148f067644c5e8a12555f#ce5a91a72597fe7bc83148f067644c5e8a12555f"
+source = "git+https://github.com/agent-ix/filament-eval?rev=7b7ee86de2156e17b72f56bdd6c971b88ad697f5#7b7ee86de2156e17b72f56bdd6c971b88ad697f5"
 dependencies = [
  "filament-eval",
  "filament-exact",
