@@ -111,16 +111,17 @@ Clause order and short-circuit behavior remain those of FR-120.
 
 Consumers that require raw enumeration MAY observe all application attempts,
 including false and undecided applications, but SHALL preserve their typed
-distinction. The precondition-enabled application set is not itself the
-transition set supplied to EN-1 liveness, fairness, deadlock, or reduction
-logic. Such consumers SHALL use the retained FR-120 successor relation,
-including its postcondition and product-state rules. An application whose
-postcondition or product predicate rejects its candidate remains
-precondition-enabled but contributes no successor edge; it SHALL NOT be
-counted as an enabled transition for fairness or deadlock. Conversely, an
-application with a false or undecided effective precondition SHALL NOT be
-treated as precondition-enabled merely because it appears in raw enumeration.
-The existing FR-101 terminal,
+distinction. The contract distinguishes three stages: the precondition-enabled
+application set; the model-transition set whose applications have an FR-120
+successor (with existing protocol-cut rules); and the retained product edges
+after product-state predicates are applied. EN-1 liveness, fairness, deadlock,
+and reduction logic SHALL use the model-transition set before product-state
+filtering, as FR-126 requires. A false or undecided precondition is outside the
+precondition-enabled set. A true precondition whose postcondition rejects its
+candidate stays precondition-enabled but has no model successor and therefore
+is outside the model-transition set. A model successor rejected only by a
+product-state predicate remains in the model-transition set, though it
+contributes no retained product edge. The existing FR-101 terminal,
 deadlock, stutter, and fairness rules remain authoritative.
 
 ## Visitor and allocation contract
@@ -213,7 +214,7 @@ profile has separate parity evidence and explicit admission.
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-1097-AC-1 | For fixtures with equal concrete ModelRows but unequal refinement histories, fairness/property obligations, hyper aliases, alignments, joint property-machine states, or quantified witness-set configurations, the visitor and materialized adapters preserve distinct ProductRow identities and produce the same canonical result as the exact generic route. | Test (TC-3319) |
-| FR-1097-AC-2 | For identical complete observation and enabledness contexts, shared raw application enumeration yields the same ordered attempts, typed precondition outcomes, and retained edges as independent generic expansion. False and undecided preconditions are not precondition-enabled; changing any enabledness-relevant context prevents sharing. Postcondition rejection preserves a true-precondition outcome but contributes no FR-120 successor edge, and fairness/deadlock consumers receive the exact retained successor relation. | Test (TC-3319) |
+| FR-1097-AC-2 | For identical complete observation and enabledness contexts, shared raw application enumeration yields the same ordered attempts, typed precondition outcomes, model-transition set, and retained product edges as independent generic expansion. False and undecided preconditions are not precondition-enabled; changing any enabledness-relevant context prevents sharing. Postcondition rejection preserves a true-precondition outcome but contributes no model transition; product-predicate rejection preserves a model transition but contributes no product edge. Fairness/deadlock consumers receive the FR-120 model-transition set before product filtering, including existing protocol-cut rules. | Test (TC-3319) |
 | FR-1097-AC-3 | EdgeRange preserves canonical order, checked occurrence and label identities independently where present, typed synthetic terminal-stutter and stutter-closure identities, duplicate multiplicity, destination identities, and stable first-parent ordinals across worker schedules and compaction. | Test (TC-3319) |
 | FR-1097-AC-4 | An expansion lease is released after its last visitor completes, including cancellation and visitor failure. A forced allocation failure during row or edge construction leaves no published partial range and releases every acquired lease. Interleaved requests have isolated worker scratch: cancellation or budget exhaustion in one request leaves another request's canonical result and charges equal to its isolated run. | Test (TC-3319) |
 | FR-1097-AC-5 | Structural property views go through the FSL facade and retain checked occurrence, binding order, definedness, and stop behavior. Requests known to be outside the visitor profile before admission take the exact generic fallback and preserve its result, first witness, resource stop, and proof strength. Cancellation, physical allocation failure, and other failures after visitor admission return their typed outcome without retrying generic execution. | Test (TC-3319) |

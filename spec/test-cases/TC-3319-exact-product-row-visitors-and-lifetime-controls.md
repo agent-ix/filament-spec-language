@@ -28,15 +28,18 @@ ordering, context sharing, ownership release, property views, and fallback.
    witness-set configuration. Visit each pair through both adapters.
 2. For identical contexts, enumerate once for multiple eligible consumers
    and compare the ordered application attempts, typed precondition outcomes,
-   precondition-enabled application set, and retained EdgeRange with independently
-   expanded exact results. Include true, false, undefined, and refused
+   precondition-enabled application set, model-transition set, and retained
+   EdgeRange with independently expanded exact results. Include true, false, undefined, and refused
    effective preconditions; false and undecided applications must remain
    outside the precondition-enabled set, while undecided outcomes preserve
    their FR-120 finding. Include a true-precondition application rejected by
-   its postcondition and another rejected by a product predicate. Verify each
-   remains precondition-enabled but contributes no successor edge, and that
-   fairness/deadlock consumers see the same retained successor relation as
-   FR-120, including the zero-successor case. Repeat after changing a selected occurrence, binding/alias,
+   its postcondition and another with a valid FR-120 successor rejected by a
+   product predicate. Verify the postcondition-rejected application remains
+   precondition-enabled but has no model transition; verify the product-rejected
+   application remains in the model-transition set but contributes no product
+   edge. Fairness/deadlock consumers must observe the FR-120 model-transition
+   set before product filtering, including the zero-successor case. Repeat
+   after changing a selected occurrence, binding/alias,
    or protocol component that affects enabledness.
 3. Use a graph with equal source/destination edges carrying distinct checked
    occurrence identities and label identities, including cases where both
@@ -77,9 +80,10 @@ model bytes match. Identical observation and enabledness contexts may share
 raw application enumeration; any changed enabledness-relevant component
 prevents sharing. False and undecided preconditions are not enabled, and
 undecided outcomes retain their FR-120 finding. A postcondition or product
-predicate rejection preserves a true precondition outcome but contributes no
-successor edge; fairness and deadlock observe the exact retained FR-120
-successor relation. Both adapters agree with the exact generic route on
+predicate rejection preserves its model transition but contributes no product
+edge. Postcondition rejection contributes no model transition. Fairness and
+deadlock observe the FR-120 model-transition set before product filtering,
+including protocol-cut rules. Both adapters agree with the exact generic route on
 ordered identities, edges, findings, diagnostics,
 stops, and charges. Duplicate labeled edges and first-parent ordinals survive
 scheduling and compaction, preserving checked occurrence, label, and typed
