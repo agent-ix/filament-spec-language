@@ -1,5 +1,6 @@
 {
   "format": "ir-1783-temporal-oracle-v1",
+  "k_sweep": [1, 2, 4, 8],
   "fr327_ac1": {
     "profile": "filament.temporal.event-position.false-extension/v1",
     "levels": [0, 1, 2],
