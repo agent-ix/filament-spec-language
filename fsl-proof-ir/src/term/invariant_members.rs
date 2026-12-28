@@ -93,7 +93,7 @@ pub struct InvariantProofMembers<'a> {
     constraint: Option<Occurrence<'a>>,
 }
 
-impl InvariantProofMembers<'_> {
+impl<'a> InvariantProofMembers<'a> {
     /// Visit initialization at ordinal zero, then one preservation member per
     /// effective operation in the order of the original checked census.
     pub fn iter(&self) -> impl Iterator<Item = InvariantProofMember<'_>> {
@@ -113,6 +113,18 @@ impl InvariantProofMembers<'_> {
                 constraint: self.constraint,
             },
         ))
+    }
+
+    /// Borrow the original initialization member, whose payload is owned
+    /// directly by the checked package rather than the bounded census buffer.
+    pub fn initial(&self) -> InvariantProofMember<'a> {
+        InvariantProofMember {
+            original: self.original,
+            requirement: self.requirement,
+            ordinal: 0,
+            operation: None,
+            constraint: None,
+        }
     }
 }
 

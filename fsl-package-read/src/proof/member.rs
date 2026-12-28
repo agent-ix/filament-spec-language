@@ -2,12 +2,18 @@
 //! Reader-owned inputs to the shared checked proof-member producer.
 
 use filament_contract_model::{CheckedNodeId, SelectedExactIdentities};
-use filament_exact::{Bounds as ExecutionBounds, Stop, StorageBudget, ValueType};
+use filament_exact::{
+    Bounds as ExecutionBounds, PhysicalStop, Presence as ExactPresence, Stop, StorageBudget,
+    StorageLease, ValueType,
+};
 use fsl_foundation::eval_storage::LeasedVec;
 use fsl_foundation::exec::StorageOwner;
 use fsl_proof_ir::{
     rule::RuleKind,
-    shape::{AdmittedUnitWorld, Declarations, DomainSite, Nominal, ReferenceDomain},
+    shape::{
+        AdmittedUnitWorld, Declarations, DeclaredArm, DeclaredField, DomainSite, FieldInput,
+        Nominal, Presence, ProductDeclaration, QueryBinders, ReferenceDomain, SumDeclaration,
+    },
     term::{
         original_reads, Bounds as ProofBounds, CallResult, Diagnostic, DiagnosticCode, Invocation,
         MemberOrigin, MemberSource, ProofRefusal, ReadSite,
@@ -60,8 +66,13 @@ impl<'a, Snapshot, Abi> CheckedProofMember<'a, Snapshot, Abi> {
             return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original).into());
         }
 
-        let ProofTarget::Rule { subject, kind, .. } = target else {
-            return Err(refuse());
+        let (subject, kind, invariant) = match target {
+            ProofTarget::Rule { subject, kind, .. } => (*subject, *kind, None),
+            ProofTarget::Invariant { subject, members } => {
+                let initial = members.initial();
+                (*subject, RuleKind::Initial, Some(initial))
+            }
+            _ => return Err(refuse()),
         };
         let selected = subject.occurrence();
         if !core::ptr::eq(selected.package(), original.package())
@@ -71,29 +82,58 @@ impl<'a, Snapshot, Abi> CheckedProofMember<'a, Snapshot, Abi> {
             return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original).into());
         }
 
-        let source = match job.source() {
-            ProofSource::Requirement(row) => MemberOrigin::Requirement(row),
-            ProofSource::Function(_) => MemberOrigin::Function(original),
+        let source = match (job.source(), invariant) {
+            (_, Some(member)) => MemberOrigin::Invariant(member),
+            (ProofSource::Requirement(row), None) => MemberOrigin::Requirement(row),
+            (ProofSource::Function(declaration), None) => {
+                let function_site = declaration
+                    .occurrences
+                    .iter()
+                    .find(|site| {
+                        site.role == filament_contract_model::CheckedOccurrenceRole::Declaration
+                    })
+                    .ok_or_else(refuse)?;
+                let declaration = super::Occurrence::from_checked(
+                    original.package(),
+                    &declaration.node_id,
+                    function_site,
+                )
+                .ok_or_else(refuse)?;
+                if kind == RuleKind::Value {
+                    MemberOrigin::FunctionValueValidity {
+                        declaration,
+                        body: original,
+                    }
+                } else {
+                    MemberOrigin::Function(declaration)
+                }
+            }
         };
-        let census = original_reads(source, *kind, original, &invocation, bounds, storage)?;
+        let census = original_reads(source, kind, original, &invocation, bounds, storage)?;
         let identities = reader
             .identities()
             .ok_or_else(|| Diagnostic::at(DiagnosticCode::ForeignOwner, original))?;
-        let declarations = CheckedDeclarations {
+        let declarations = CheckedDeclarations::new(
             reader,
             identities,
             quantity_scope,
-        };
+            original,
+            bounds,
+            storage,
+        )?;
         let owner = StorageOwner::new(storage.clone(), "storage.builder_bytes");
         let mut reads = LeasedVec::new(&owner).map_err(ProofRefusal::Stopped)?;
         for binding in census.bindings() {
-            let domain = declarations
-                .exact_type(binding.target())
-                .map_err(ProofRefusal::Stopped)?
-                .ok_or_else(refuse)?;
-            reads
-                .push(binding.project(domain).map_err(ProofRefusal::from)?)
-                .map_err(ProofRefusal::Stopped)?;
+            let read = if binding.population_domain().is_some() {
+                binding.project_population().map_err(ProofRefusal::from)?
+            } else {
+                let domain = declarations
+                    .exact_type(binding.target())
+                    .map_err(ProofRefusal::Stopped)?
+                    .ok_or_else(refuse)?;
+                binding.project(domain).map_err(ProofRefusal::from)?
+            };
+            reads.push(read).map_err(ProofRefusal::Stopped)?;
         }
         let condition = census.condition();
         let condition_domain = declarations
@@ -113,7 +153,7 @@ impl<'a, Snapshot, Abi> CheckedProofMember<'a, Snapshot, Abi> {
         Ok(Self {
             original,
             source,
-            kind: *kind,
+            kind,
             declarations,
             reads,
             invocation,
@@ -162,7 +202,7 @@ impl<'a, Snapshot, Abi> MemberSource<'a, Snapshot, Abi> for CheckedProofMember<'
         Some(self.source)
     }
 
-    fn declarations(&self) -> &Self::Declarations {
+    fn declarations(&'a self) -> &'a Self::Declarations {
         &self.declarations
     }
 
@@ -206,9 +246,261 @@ pub struct CheckedDeclarations<'a> {
     reader: &'a BarePackage<'a>,
     identities: &'a SelectedExactIdentities,
     quantity_scope: Option<&'a AdmittedUnitWorld<'a>>,
+    nominals: Vec<CheckedNominal<'a>>,
+    _nominal_storage: Option<StorageLease>,
+}
+
+enum CheckedNominal<'a> {
+    Product {
+        key: filament_exact::NodeKey,
+        declaration: super::Occurrence<'a>,
+        tuple: bool,
+        fields: Box<[DeclaredField<'a>]>,
+    },
+    Sum {
+        key: filament_exact::NodeKey,
+        declaration: super::Occurrence<'a>,
+        arms: Box<[DeclaredArm<'a>]>,
+    },
+}
+
+static CLOCK_REFERENCE: ValueType = ValueType::ClockReference;
+
+fn declaration_occurrence<'a>(
+    reader: &'a BarePackage<'a>,
+    structural: &CheckedNodeId,
+) -> Option<super::Occurrence<'a>> {
+    let package = reader.package();
+    let key = package.structural_key(structural)?;
+    let declaration = package.resolved_graph().nodes.iter().find(|node| {
+        package
+            .structural_key(&node.node_id)
+            .is_some_and(|candidate| candidate == key)
+    })?;
+    let site = declaration
+        .occurrences
+        .iter()
+        .find(|site| site.role == filament_contract_model::CheckedOccurrenceRole::Declaration)?;
+    super::Occurrence::from_checked(package, &declaration.node_id, site)
 }
 
 impl<'a> CheckedDeclarations<'a> {
+    fn new(
+        reader: &'a BarePackage<'a>,
+        identities: &'a SelectedExactIdentities,
+        quantity_scope: Option<&'a AdmittedUnitWorld<'a>>,
+        original: super::Occurrence<'a>,
+        bounds: &ExecutionBounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, ProofRefusal<'a>> {
+        let nominal_count = identities
+            .source_record_rows()
+            .count()
+            .checked_add(identities.source_tuple_rows().count())
+            .and_then(|count| count.checked_add(identities.source_union_rows().count()))
+            .ok_or_else(|| {
+                Stop::Physical(PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                })
+            })?;
+        let field_count = identities
+            .source_record_rows()
+            .map(|row| row.members.len())
+            .chain(
+                identities
+                    .source_tuple_rows()
+                    .map(|row| row.positions.len()),
+            )
+            .chain(
+                identities
+                    .source_union_rows()
+                    .flat_map(|row| row.members.iter().map(|member| member.payload.len())),
+            )
+            .try_fold(0usize, |total, count| total.checked_add(count))
+            .ok_or_else(|| {
+                Stop::Physical(PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                })
+            })?;
+        let arm_count = identities
+            .source_union_rows()
+            .map(|row| row.members.len())
+            .try_fold(0usize, |total, count| total.checked_add(count))
+            .ok_or_else(|| {
+                Stop::Physical(PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                })
+            })?;
+        let bytes = nominal_count
+            .checked_mul(core::mem::size_of::<CheckedNominal<'_>>())
+            .and_then(|bytes| {
+                field_count
+                    .checked_mul(core::mem::size_of::<DeclaredField<'_>>())
+                    .and_then(|fields| bytes.checked_add(fields))
+            })
+            .and_then(|bytes| {
+                arm_count
+                    .checked_mul(core::mem::size_of::<DeclaredArm<'_>>())
+                    .and_then(|arms| bytes.checked_add(arms))
+            })
+            .ok_or_else(|| {
+                Stop::Physical(PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                })
+            })?;
+        let nominal_storage = storage.reserve(u64::try_from(bytes).map_err(|_| {
+            Stop::Physical(PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?)?;
+        let mut nominals = Vec::new();
+        nominals.try_reserve_exact(nominal_count).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: nominal_count
+                    .saturating_mul(core::mem::size_of::<CheckedNominal<'_>>()),
+            })
+        })?;
+
+        for row in identities.source_record_rows() {
+            bounds.poll()?;
+            let declaration = declaration_occurrence(reader, &row.structural_node)
+                .ok_or_else(|| Diagnostic::at(DiagnosticCode::MissingMember, original))?;
+            let mut fields = Vec::new();
+            fields.try_reserve_exact(row.members.len()).map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: row
+                        .members
+                        .len()
+                        .saturating_mul(core::mem::size_of::<DeclaredField<'_>>()),
+                })
+            })?;
+            for (position, member) in row.members.iter().enumerate() {
+                bounds.poll()?;
+                let Some(position) = u32::try_from(position).ok() else {
+                    return Err(Stop::Physical(PhysicalStop::Capacity {
+                        requested: filament_exact::Needed::Unrepresentable,
+                    })
+                    .into());
+                };
+                fields.push(DeclaredField {
+                    identity: FieldInput::Named {
+                        declaration,
+                        name: &member.admitted_name,
+                        position,
+                    },
+                    ty: member.value_type.as_deref().unwrap_or(&CLOCK_REFERENCE),
+                    presence: match member.presence {
+                        ExactPresence::Required => Presence::Required,
+                        ExactPresence::Optional => Presence::OptionalNullable,
+                    },
+                });
+            }
+            nominals.push(CheckedNominal::Product {
+                key: row.record_key.clone(),
+                declaration,
+                tuple: false,
+                fields: fields.into_boxed_slice(),
+            });
+        }
+
+        for row in identities.source_tuple_rows() {
+            bounds.poll()?;
+            let declaration = declaration_occurrence(reader, &row.structural_node)
+                .ok_or_else(|| Diagnostic::at(DiagnosticCode::MissingMember, original))?;
+            let mut fields = Vec::new();
+            fields.try_reserve_exact(row.positions.len()).map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: row
+                        .positions
+                        .len()
+                        .saturating_mul(core::mem::size_of::<DeclaredField<'_>>()),
+                })
+            })?;
+            for member in &row.positions {
+                bounds.poll()?;
+                let position = u32::try_from(member.ordinal).map_err(|_| {
+                    Stop::Physical(PhysicalStop::Capacity {
+                        requested: filament_exact::Needed::Unrepresentable,
+                    })
+                })?;
+                fields.push(DeclaredField {
+                    identity: FieldInput::Position {
+                        declaration,
+                        position,
+                    },
+                    ty: member.value_type.as_deref().unwrap_or(&CLOCK_REFERENCE),
+                    presence: Presence::Required,
+                });
+            }
+            nominals.push(CheckedNominal::Product {
+                key: row.type_handle.clone(),
+                declaration,
+                tuple: true,
+                fields: fields.into_boxed_slice(),
+            });
+        }
+
+        for row in identities.source_union_rows() {
+            bounds.poll()?;
+            let declaration = declaration_occurrence(reader, &row.structural_node)
+                .ok_or_else(|| Diagnostic::at(DiagnosticCode::MissingMember, original))?;
+            let mut arms = Vec::new();
+            arms.try_reserve_exact(row.members.len()).map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: row
+                        .members
+                        .len()
+                        .saturating_mul(core::mem::size_of::<DeclaredArm<'_>>()),
+                })
+            })?;
+            for member in &row.members {
+                bounds.poll()?;
+                let mut fields = Vec::new();
+                fields
+                    .try_reserve_exact(member.payload.len())
+                    .map_err(|_| {
+                        Stop::Physical(PhysicalStop::Allocation {
+                            requested_bytes: member
+                                .payload
+                                .len()
+                                .saturating_mul(core::mem::size_of::<DeclaredField<'_>>()),
+                        })
+                    })?;
+                for (position, ty) in member.payload.iter().enumerate() {
+                    bounds.poll()?;
+                    fields.push(DeclaredField {
+                        identity: FieldInput::Position {
+                            declaration,
+                            position: u32::try_from(position).map_err(|_| {
+                                Stop::Physical(PhysicalStop::Capacity {
+                                    requested: filament_exact::Needed::Unrepresentable,
+                                })
+                            })?,
+                        },
+                        ty,
+                        presence: Presence::Required,
+                    });
+                }
+                arms.push(DeclaredArm {
+                    fields: std::borrow::Cow::Owned(fields.into_boxed_slice().into_vec()),
+                });
+            }
+            nominals.push(CheckedNominal::Sum {
+                key: row.type_handle.clone(),
+                declaration,
+                arms: arms.into_boxed_slice(),
+            });
+        }
+
+        Ok(Self {
+            reader,
+            identities,
+            quantity_scope,
+            nominals,
+            _nominal_storage: Some(nominal_storage),
+        })
+    }
+
     #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
     fn exact_type(&self, subject: &CheckedNodeId) -> Result<Option<&'a ValueType>, Stop> {
         let reader: &'a BarePackage<'a> = self.reader;
@@ -253,7 +545,60 @@ impl<'a> Declarations<'a> for CheckedDeclarations<'a> {
         self.exact_type(subject).ok().flatten()
     }
 
-    fn nominal(&self, _key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
+    fn query_binder(
+        &self,
+        original: super::Occurrence<'a>,
+        query: &'a filament_contract_model::CheckedTerm,
+        bounds: &ExecutionBounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<&'a CheckedNodeId>, ProofRefusal<'a>> {
+        if !core::ptr::eq(original.package(), self.reader.package()) {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original).into());
+        }
+        crate::original_query_binder(original, query, bounds, storage)
+    }
+
+    fn query_binders(
+        &self,
+        original: super::Occurrence<'a>,
+        query: &'a filament_contract_model::CheckedTerm,
+        bounds: &ExecutionBounds,
+        storage: &StorageBudget,
+    ) -> Result<QueryBinders<'a>, ProofRefusal<'a>> {
+        if !core::ptr::eq(original.package(), self.reader.package()) {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original).into());
+        }
+        crate::original_query_binders(original, query, bounds, storage)
+    }
+
+    fn nominal(&'a self, key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
+        for nominal in &self.nominals {
+            match nominal {
+                CheckedNominal::Product {
+                    key: selected,
+                    declaration,
+                    tuple,
+                    fields,
+                } if selected == key => {
+                    return Some(Nominal::Product(
+                        if *tuple {
+                            ProductDeclaration::Tuple(*declaration)
+                        } else {
+                            ProductDeclaration::Record(*declaration)
+                        },
+                        fields,
+                    ));
+                }
+                CheckedNominal::Sum {
+                    key: selected,
+                    declaration,
+                    arms,
+                } if selected == key => {
+                    return Some(Nominal::Sum(SumDeclaration::Union(*declaration), arms));
+                }
+                _ => {}
+            }
+        }
         None
     }
 

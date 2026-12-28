@@ -440,25 +440,16 @@ impl<'program, 'source> Goal<'program, 'source> {
                             }
                         }
                     }
-                    let value = match instruction.inputs() {
-                        [] => evaluator.evaluate(&[], domain, bounds, storage),
-                        [one] => evaluator.evaluate(&[borrow(one)?], domain, bounds, storage),
-                        [left, right] => evaluator.evaluate(
-                            &[borrow(left)?, borrow(right)?],
-                            domain,
-                            bounds,
-                            storage,
-                        ),
-                        inputs => {
-                            let mut held = storage.reserve(0)?;
-                            let mut operands = Vec::new();
-                            memory::reserve(&mut operands, inputs.len(), &mut held, storage)?;
-                            for input in inputs {
-                                operands.push(borrow(input)?);
-                            }
-                            evaluator.evaluate(&operands, domain, bounds, storage)
-                        }
-                    };
+                    let inputs = instruction.inputs();
+                    let mut held = storage.reserve(0)?;
+                    let mut operands = Vec::new();
+                    memory::reserve(&mut operands, inputs.len(), &mut held, storage)?;
+                    for input in inputs {
+                        operands.push(borrow(input)?);
+                    }
+                    let value = domain.with_type(|domain| {
+                        evaluator.evaluate(&operands, domain, bounds, storage)
+                    });
                     let cause = |reason| match (law.operation().recipe(), law.operation()) {
                         (
                             Recipe::Ieee
@@ -602,7 +593,11 @@ impl<'program, 'source> Goal<'program, 'source> {
                         return Err(invalid().into());
                     }
                     let target = program.site(instruction.site()).ok_or_else(invalid)?;
-                    let spec = Spec::new(shape, target.read().domain());
+                    let read_domain = target.read().domain();
+                    let Some(domain) = read_domain.exact() else {
+                        return Err(invalid().into());
+                    };
+                    let spec = Spec::new(shape, domain);
                     let flat_map = if catalog.operation() == OperationId::CollectionFlatMap {
                         let domain = |slot| {
                             program

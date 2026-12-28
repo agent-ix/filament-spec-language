@@ -87,11 +87,11 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             (OperationId::CollectionFold, [seed])
                 if seed
                     .domain
-                    .try_eq_bounded(target.2, self.bounds, self.storage)? => {}
+                    .try_eq_bounded(ReadDomain::Exact(target.2), self.bounds, self.storage)? => {}
             (OperationId::CollectionFold, _) | (_, [_, ..]) => return Err(self.invalid()),
             (_, []) => {}
         }
-        let source_type = source.domain;
+        let source_type = source.domain.exact().ok_or_else(|| self.invalid())?;
         let ValueType::Collection(source_domain) = source_type else {
             return Err(self.invalid());
         };
@@ -222,7 +222,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     binder,
                     Operand {
                         slot: *slot,
-                        domain,
+                        domain: ReadDomain::Exact(domain),
                     },
                 ),
                 &mut self.scratch,

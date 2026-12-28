@@ -33,7 +33,7 @@ impl<'a> Declarations<'a> for ConversionDomains<'a> {
             .then_some(self.loan)
     }
 
-    fn nominal(&self, _: &NodeKey) -> Option<Nominal<'a>> {
+    fn nominal(&'a self, _: &NodeKey) -> Option<Nominal<'a>> {
         None
     }
 
@@ -71,7 +71,7 @@ impl<'a> MemberSource<'a, (), ()> for ConversionMember<'a> {
         Some(MemberOrigin::Function(self.original))
     }
 
-    fn declarations(&self) -> &Self::Declarations {
+    fn declarations(&'a self) -> &'a Self::Declarations {
         &self.declarations
     }
 

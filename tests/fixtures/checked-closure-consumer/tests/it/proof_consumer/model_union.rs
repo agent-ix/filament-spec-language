@@ -129,9 +129,15 @@ fn selected_model_union_preserves_authored_arm_order_and_payload_owners() {
             presence: Presence::Required,
         }];
         let arms = [
-            DeclaredArm { fields: &payload },
-            DeclaredArm { fields: &[] },
-            DeclaredArm { fields: &[] },
+            DeclaredArm {
+                fields: std::borrow::Cow::Borrowed(&payload),
+            },
+            DeclaredArm {
+                fields: std::borrow::Cow::Borrowed(&[]),
+            },
+            DeclaredArm {
+                fields: std::borrow::Cow::Borrowed(&[]),
+            },
         ];
         let types = OriginalTypes {
             identities: &identities,

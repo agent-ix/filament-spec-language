@@ -2,7 +2,7 @@
 
 use filament_contract_model::{
     CapabilityKind, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult, CheckedTerm,
 };
 use fsl_proof_ir::rule::RuleKind;
 use fsl_proof_ir::term::{prepare_member, Bounds as ProofBounds, DiagnosticCode, MemberSource};
@@ -13,7 +13,7 @@ use super::{clause_item, fixture, limits, package_in_domain};
 use crate::proof::{
     CheckedProofMember, Occurrence, ProofJob, ProofSelectionRefusal, ProofSource, ProofTarget,
 };
-use crate::{BarePackage, BareSupply, CheckedPackage};
+use crate::{AnalysisView, BarePackage, BareSupply, CheckedPackage};
 
 const CLAUSES: &str = "\
     invariant Safe using v on M::Leaf at current { self.f >= 0 }\n\
@@ -113,7 +113,7 @@ fn emit_checked(
 fn proof_job_member_source_projects_the_shared_ordered_census() {
     let domain = fixture::lineage_document();
     let source = package_in_domain(
-        "predicate Guarded using v(x: Int[0, 9], p: Boolean): Boolean { x >= 0 }\n",
+        "predicate Guarded using v(x: Int[0, 9], p: Boolean): Boolean { x >= 0 and p }\n",
         &domain,
     );
     let (emission, _evidence, checked) = emit_checked(&source, &domain);
@@ -161,7 +161,7 @@ fn proof_job_member_source_projects_the_shared_ordered_census() {
             .iter()
             .filter_map(|read| read.binding().map(|binding| binding.position()))
             .collect::<Vec<_>>(),
-        [0],
+        [0, 1],
     );
     assert!(member.reads().iter().all(|read| {
         core::ptr::eq(read.occurrence().package(), &*checked)
@@ -177,15 +177,119 @@ fn proof_job_member_source_projects_the_shared_ordered_census() {
 }
 
 #[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn named_function_member_joins_its_declaration_and_body_occurrence() {
+    let domain = fixture::lineage_document();
+    let source = package_in_domain(
+        "predicate Guarded using v(x: Int[0, 9], p: Boolean): Boolean { x >= 0 and p }\n",
+        &domain,
+    );
+    let (emission, _evidence, checked) = emit_checked(&source, &domain);
+    let (bounds, storage) = limits();
+    let rows = crate::source_read::identity_rows(&emission, &checked, &bounds, &storage)
+        .expect("identity rows join the exact emitted package");
+    let reader = BarePackage::new(&checked)
+        .with_supply(
+            BareSupply {
+                identities: &rows,
+                equality: None,
+            },
+            &bounds,
+            &storage,
+        )
+        .expect("the checked reader retains joined exact types");
+    let function = reader
+        .value_function("Guarded")
+        .expect("the named predicate is admitted");
+    let declaration = checked
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.node_id == function.node)
+        .expect("the function declaration is in the original package");
+    let CheckedTerm::Aggregate { members, .. } = &declaration.body else {
+        panic!("the function declaration has its checked binding aggregate");
+    };
+    let target = members
+        .iter()
+        .find_map(|member| match member {
+            CheckedTerm::Binding { name, value, .. }
+                if name.kind() == filament_contract_model::CheckedBindingNameKind::Body =>
+            {
+                match value.as_ref() {
+                    CheckedTerm::Reference { target } => Some(target),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .expect("the function retains its body node reference");
+    let body = checked
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.node_id == *target)
+        .expect("the referenced body is in the original package");
+    let body_site = body
+        .occurrences
+        .iter()
+        .find(|site| {
+            matches!(
+                site.role,
+                CheckedOccurrenceRole::Claim | CheckedOccurrenceRole::Declaration
+            )
+        })
+        .expect("the checked body has an eligible named occurrence");
+    let original = Occurrence::from_checked(&checked, target, body_site)
+        .expect("the selected occurrence belongs to the body node");
+    let job = ProofJob::for_function_value_validity(original, &function, &bounds, &storage)
+        .expect("the function job joins its declaration and body occurrence");
+    let target = job
+        .target(&bounds, &storage)
+        .expect("the target is checked");
+    let proof_bounds = ProofBounds::admit(Box::new([]), Box::new([]), 0, None)
+        .expect("the predicate has no collection or transition bounds");
+    let member =
+        CheckedProofMember::no_call_rule(&job, &target, &reader, &proof_bounds, &bounds, &storage)
+            .expect("the adapter lends the original declaration/body pair");
+    assert_eq!(
+        member
+            .reads()
+            .iter()
+            .filter_map(|read| read.binding().map(|binding| binding.position()))
+            .collect::<Vec<_>>(),
+        [0, 1],
+    );
+    let prepared = prepare_member(&member, &bounds, &storage)
+        .expect("the shared producer accepts the original function body census");
+    assert!(matches!(
+        prepared.program().goals().next().unwrap().kind(),
+        fsl_proof_ir::goal::GoalKind::Truth
+    ));
+}
+
+#[test]
 #[trace("FSpec-FR-840-AC-6")]
 fn invariant_proof_members_keep_initialization_then_the_checked_operation_order() {
     let domain = fixture::lineage_document();
     let source = package_in_domain(CLAUSES, &domain);
-    let checked = emit_and_admit(&source, &domain);
+    let (emission, _evidence, checked) = emit_checked(&source, &domain);
+    let (bounds, storage) = limits();
+    let rows = crate::source_read::identity_rows(&emission, &checked, &bounds, &storage)
+        .expect("identity rows join the exact emitted package");
+    let reader = BarePackage::new(&checked)
+        .with_supply(
+            BareSupply {
+                identities: &rows,
+                equality: None,
+            },
+            &bounds,
+            &storage,
+        )
+        .expect("the checked reader retains joined exact types");
     let original = occurrence(&checked, &source, "Safe");
     let constraint = occurrence(&checked, &source, "Limited");
     let row = requirement_row(&checked, original);
-    let (bounds, storage) = limits();
     let job = ProofJob::select(
         &checked,
         original,
@@ -206,6 +310,27 @@ fn invariant_proof_members_keep_initialization_then_the_checked_operation_order(
         panic!("the original requirement selects the invariant rule");
     };
     assert!(core::ptr::eq(subject.occurrence().site(), original.site()));
+    let target = job.target(&bounds, &storage).unwrap();
+    let proof_bounds = ProofBounds::admit(Box::new([]), Box::new([]), 0, None)
+        .expect("the invariant has no explicit finite proof bound");
+    let initial = CheckedProofMember::no_call_rule(
+        &job,
+        &target,
+        &reader,
+        &proof_bounds,
+        &bounds,
+        &storage,
+    )
+    .expect("the adapter projects the original initial invariant member");
+    assert_eq!(initial.kind(), RuleKind::Initial);
+    assert_eq!(
+        initial
+            .reads()
+            .iter()
+            .filter_map(|read| read.binding().map(|binding| binding.position()))
+            .collect::<Vec<_>>(),
+        [0],
+    );
     assert_eq!(
         members
             .iter()

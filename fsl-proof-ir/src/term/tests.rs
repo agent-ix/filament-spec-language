@@ -287,7 +287,7 @@ impl<'a> crate::shape::Declarations<'a> for NoDeclarations {
         IDENTITIES.get_or_init(Default::default)
     }
 
-    fn nominal(&self, _: &filament_exact::NodeKey) -> Option<crate::shape::Nominal<'a>> {
+    fn nominal(&'a self, _: &filament_exact::NodeKey) -> Option<crate::shape::Nominal<'a>> {
         None
     }
 
@@ -309,7 +309,7 @@ impl<'a> crate::shape::Declarations<'a> for NoDeclarations {
 impl<'a> MemberSource<'a, String, ()> for Member<'a> {
     type Declarations = NoDeclarations;
 
-    fn declarations(&self) -> &Self::Declarations {
+    fn declarations(&'a self) -> &'a Self::Declarations {
         &NoDeclarations
     }
 

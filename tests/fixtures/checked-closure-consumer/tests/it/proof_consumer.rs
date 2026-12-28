@@ -94,7 +94,7 @@ struct OriginalMember<'a> {
 impl<'a> MemberSource<'a, &'a str, Abi> for OriginalMember<'a> {
     type Declarations = OriginalTypes<'a>;
 
-    fn declarations(&self) -> &Self::Declarations {
+    fn declarations(&'a self) -> &'a Self::Declarations {
         self.types
     }
 
@@ -147,7 +147,7 @@ impl<'a> Declarations<'a> for OriginalTypes<'a> {
     ) -> Result<fsl_proof_ir::shape::QueryBinders<'a>, ProofRefusal<'a>> {
         fsl_package::original_query_binders(original, query, bounds, storage)
     }
-    fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>> {
+    fn nominal(&'a self, key: &NodeKey) -> Option<Nominal<'a>> {
         self.nominal
             .as_ref()
             .and_then(|(original, nominal, _)| (key == *original).then_some(*nominal))

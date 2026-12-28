@@ -33,6 +33,13 @@ pub enum MemberOrigin<'a> {
     Requirement(&'a RequirementItemRow),
     /// The checked function declaration whose own term supplies the goal.
     Function(Occurrence<'a>),
+    /// A named Boolean function declaration and its selected body occurrence.
+    FunctionValueValidity {
+        /// The function declaration that owns the body reference.
+        declaration: Occurrence<'a>,
+        /// The selected checked body occurrence.
+        body: Occurrence<'a>,
+    },
     /// A generated member of the original ordered invariant census.
     Invariant(InvariantProofMember<'a>),
 }
@@ -124,6 +131,11 @@ impl<'a> ReadBinding<'a> {
             .map(|population| ValueType::Population(Some(population.maximum)))
     }
 
+    /// The exact declared cardinality carried by this population binding.
+    pub fn population_cap(self) -> Option<u64> {
+        self.population.map(|population| population.maximum)
+    }
+
     /// Read this binding at entry with the adapter's original Exact type loan.
     pub fn project(self, domain: &'a ValueType) -> Result<ReadSite<'a>, Diagnostic<'a>> {
         if self
@@ -143,15 +155,33 @@ impl<'a> ReadBinding<'a> {
         Ok(ReadSite::for_binding(self, path, domain))
     }
 
+    /// Read this binding with the exact population domain carried by its
+    /// original checked population guard.
+    pub fn project_population(self) -> Result<ReadSite<'a>, Diagnostic<'a>> {
+        let invalid = || Diagnostic::at(DiagnosticCode::InvalidProgram, self.original);
+        if self.population_cap().is_none() {
+            return Err(invalid());
+        }
+        let path = self
+            .original
+            .package()
+            .term(self.target)
+            .ok_or_else(|| Diagnostic::at(DiagnosticCode::MissingMember, self.original))?;
+        ReadSite::for_population_binding(self, path).ok_or_else(invalid)
+    }
+
     pub(super) fn same(self, other: Self) -> bool {
         self.original.same(other.original)
             && self.position == other.position
             && std::ptr::eq(self.target, other.target)
     }
 
-    fn admits_read(self, read: ReadSite<'a>) -> bool {
+    fn admits_read(self, read: &ReadSite<'a>) -> bool {
         if let Some(binding) = read.binding() {
-            return self.same(binding);
+            return self.same(binding)
+                && self.population_cap().map_or(true, |cap| {
+                    matches!(read.domain(), super::ReadDomain::Population(actual) if actual == cap)
+                });
         }
         if self.population.is_some() {
             return false;
@@ -211,7 +241,17 @@ pub fn original_reads<'a, Snapshot, Abi>(
     if kind.requires_product() {
         return Err(missing().into());
     }
-    if !checked_rule(kind, original, requirement) {
+    let named_function_value = matches!(source, MemberOrigin::FunctionValueValidity { .. })
+        && kind == RuleKind::Value
+        && matches!(
+            original.site().role,
+            CheckedOccurrenceRole::Claim | CheckedOccurrenceRole::Declaration
+        )
+        && matches!(
+            original.package().node_kind(original.node()),
+            Some(CheckedNodeKind::Expression(_))
+        );
+    if !checked_rule(kind, original, requirement) && !named_function_value {
         return Err(invalid().into());
     }
     if matches!(source, MemberOrigin::Invariant(member) if member.operation().is_some()) {
@@ -251,7 +291,17 @@ pub fn original_reads<'a, Snapshot, Abi>(
     let (populations, population_storage) =
         original_population_bounds(original, requirement, bounds, storage)?;
     Ok(ReadCensus {
-        inputs: original_inputs(original, requirement, kind, operation)?,
+        inputs: match source {
+            MemberOrigin::FunctionValueValidity { declaration, .. } => {
+                let (parameters, _) =
+                    checked_function_parts(&declaration.original().body).ok_or_else(missing)?;
+                if !parameters.iter().all(|term| term_reference(term).is_some()) {
+                    return Err(missing().into());
+                }
+                Inputs::Terms(parameters.iter())
+            }
+            _ => original_inputs(original, requirement, kind, operation)?,
+        },
         populations,
         condition: ReadCondition {
             original,
@@ -405,7 +455,7 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
             (condition_spec.type_subject(), None)
         } else {
             let input = inputs.next().ok_or_else(invalid)?;
-            if goal.is_some() || read.phase() != Phase::Entry || !input.admits_read(*read) {
+            if goal.is_some() || read.phase() != Phase::Entry || !input.admits_read(read) {
                 return Err(invalid().into());
             }
             (input.target(), input.population_domain())
@@ -429,19 +479,26 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
                 })?;
             exact_type.value_type()
         };
-        if !original_domain.try_eq_bounded(read.domain(), bounds, storage)? {
+        if !read
+            .domain()
+            .try_eq_value(original_domain, bounds, storage)?
+        {
             return Err(invalid().into());
         }
-        let shape = builder.project_shape(*read, declarations, bounds, storage)?;
+        let shape = builder.project_shape(read.clone(), declarations, bounds, storage)?;
         memory::reserve(&mut builder.sites, 1, &mut retained, storage)?;
-        let site = builder.site(*read, shape)?;
+        let site = builder.site(read.clone(), shape)?;
         if condition {
-            if !builder.kind.completion_goal() && !matches!(read.domain(), ValueType::Boolean)
+            if !builder.kind.completion_goal()
+                && !matches!(
+                    read.domain(),
+                    super::ReadDomain::Exact(ValueType::Boolean)
+                )
                 || read.phase() != condition_spec.phase()
             {
                 return Err(invalid().into());
             }
-            if goal.replace((site, shape, *read)).is_some() {
+            if goal.replace((site, shape, read.clone())).is_some() {
                 return Err(Diagnostic::at(DiagnosticCode::DuplicateMember, occurrence).into());
             }
         } else {
@@ -449,14 +506,14 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
                 &mut builder,
                 site,
                 shape,
-                *read,
+                read.clone(),
                 &mut body,
                 (&mut retained, storage),
             )?;
             memory::push(
                 &mut arguments,
                 lower::Input {
-                    read: *read,
+                    read: read.clone(),
                     slot: value,
                 },
                 &mut scratch,
@@ -649,6 +706,30 @@ fn admit_source<'a>(
         MemberOrigin::Function(declaration)
             if matches!(rule, RuleKind::Function | RuleKind::Value)
                 && declaration.same(original) =>
+        {
+            Ok(None)
+        }
+        MemberOrigin::FunctionValueValidity { declaration, body }
+            if rule == RuleKind::Value
+                && body.same(original)
+                && std::ptr::eq(declaration.package(), original.package())
+                && declaration.site().role == CheckedOccurrenceRole::Declaration
+                && matches!(
+                    original.package().node_kind(declaration.node()),
+                    Some(CheckedNodeKind::Function(
+                        FunctionForm::PureFunction | FunctionForm::Predicate
+                    ))
+                )
+                && original
+                    .package()
+                    .node_kind(&declaration.original().semantic_type)
+                    == Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean))
+                && checked_function_parts(&declaration.original().body)
+                    .and_then(|(_, body)| match body {
+                        CheckedTerm::Reference { target } => Some(target),
+                        _ => None,
+                    })
+                    .is_some_and(|target| same_node(original, target, original.node())) =>
         {
             Ok(None)
         }
@@ -918,6 +999,14 @@ fn admit_invocation<'a, Snapshot, Abi>(
     bounds: &ExecutionBounds,
     storage: &StorageBudget,
 ) -> Result<Option<CheckedOperation<'a>>, ProofRefusal<'a>> {
+    if kind == RuleKind::Initial {
+        return match invocation {
+            Invocation::InputsOnly => Ok(None),
+            Invocation::Call(..) => {
+                Err(Diagnostic::at(DiagnosticCode::MissingMember, original).into())
+            }
+        };
+    }
     let Some(checked) = resolve_operation(original, requirement, bounds, storage)? else {
         return match invocation {
             Invocation::InputsOnly => Ok(None),
