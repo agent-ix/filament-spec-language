@@ -1070,6 +1070,7 @@ fn proof_record_families_follow_the_original_model_conformance_table() {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          model M = {package:?};\n\
+         tuple Unrelated(Boolean);\n\
          function occurredAt using v(e: M::OrderPlaced): Integer pure {{ e.occurred_at }}\n\
          function fromExpress using v(e: M::ExpressOrderPlaced): Integer pure {{ occurredAt(e) }}\n\
          function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) }}\n",
@@ -1108,13 +1109,9 @@ fn proof_record_families_follow_the_original_model_conformance_table() {
             Ok::<_, Stop>(())
         }).unwrap());
         assert!(leaf.is_empty());
-        let package = bare.package();
-        let function = package.resolved_graph().nodes.iter().find(|node| {
-            fsl_proof_ir::term::checked_function_parts(&node.body).is_some()
-        }).unwrap();
-        let foreign = package.structural_key(&function.node_id).unwrap();
+        let foreign = &identities.source_tuple_rows().next().unwrap().type_handle;
         assert!(!prepared.visit_record_descendants(foreign, &bounds, &storage, |_| {
-            panic!("a source function key has no model record catalogue")
+            panic!("a source tuple key has no model record catalogue")
         }).unwrap_or_else(|stop: Stop| panic!("{stop:?}")));
     });
 }
