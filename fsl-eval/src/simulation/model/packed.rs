@@ -327,12 +327,15 @@ impl PackedLayout {
                 objects,
             });
         }
+        let Ok(rows) = ModelRowArena::try_new() else {
+            return Ok(None);
+        };
         Ok(Some(Self {
             schema: Arc::new(PackedSchema {
                 populations: packed_populations,
                 bit_len,
             }),
-            rows: ModelRowArena::new(),
+            rows,
         }))
     }
 

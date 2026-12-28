@@ -1778,7 +1778,8 @@ pub struct ModelSystem<'a> {
     /// eligibility so an independently retained graph keeps its fallback.
     reconstruction_layout: std::sync::OnceLock<Option<std::sync::Arc<PackedLayout>>>,
     /// Shared exact row owner for packed product sidecars in this system.
-    product_rows: std::sync::OnceLock<fsl_eval_kernel::model_rows::ModelRowArena>,
+    product_rows:
+        std::sync::OnceLock<Option<fsl_eval_kernel::model_rows::ModelRowArena>>,
     /// FR-1000: subject-specific resolutions for checked reference literals.
     reference_bindings: ReferenceBindings,
     /// FR-125 "Instancing": the type of the member record the initial states

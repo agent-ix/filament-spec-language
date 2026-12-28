@@ -3,10 +3,11 @@
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use filament_exact::StorageLease;
 use ix_trace_rs::implements;
+use triomphe::Arc;
 
 #[derive(Debug)]
 struct OwnerTag;
@@ -154,7 +155,7 @@ pub struct ModelRowArena {
 
 impl Default for ModelRowArena {
     fn default() -> Self {
-        Self::with_hash(hash_row)
+        Self::try_with_hash(hash_row).expect("model row arena allocation")
     }
 }
 
@@ -164,6 +165,13 @@ impl ModelRowArena {
     #[implements("FR-101-AC-21")]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Try to create an empty owner-scoped arena without aborting on allocation
+    /// refusal. Optional packed storage should decline when this returns an
+    /// error and keep the native representation.
+    pub fn try_new() -> Result<Self, ModelRowError> {
+        Self::try_with_hash(hash_row)
     }
 
     /// A conservative resident-byte estimate for one row plus an ordered
@@ -184,16 +192,21 @@ impl ModelRowArena {
             .saturating_add(256)
     }
 
+    fn try_with_hash(hash: fn(&[u8]) -> u64) -> Result<Self, ModelRowError> {
+        let owner = Arc::try_new(OwnerTag).map_err(|_| ModelRowError::Allocation)?;
+        let data = Arc::try_new(Mutex::new(ArenaData {
+            rows: Vec::new(),
+            free_indices: Vec::new(),
+            buckets: HashMap::new(),
+            hash,
+        }))
+        .map_err(|_| ModelRowError::Allocation)?;
+        Ok(Self { owner, data })
+    }
+
+    #[cfg(test)]
     fn with_hash(hash: fn(&[u8]) -> u64) -> Self {
-        Self {
-            owner: Arc::new(OwnerTag),
-            data: Arc::new(Mutex::new(ArenaData {
-                rows: Vec::new(),
-                free_indices: Vec::new(),
-                buckets: HashMap::new(),
-                hash,
-            })),
-        }
+        Self::try_with_hash(hash).expect("model row arena allocation")
     }
 
     /// Intern one complete row and return its stable owner-scoped ID.
@@ -327,8 +340,9 @@ impl ModelRowArena {
         } else {
             (None, None)
         };
+        let bytes = Arc::try_new(bytes).map_err(|_| ModelRowError::Allocation)?;
         let slot = RowSlot {
-            bytes: Some(Arc::new(bytes)),
+            bytes: Some(bytes),
             references: 1,
             hash,
             _lease: metadata_lease,
