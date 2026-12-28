@@ -384,7 +384,7 @@ mod tests {
             CheckingLimits::default(),
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
-        .unwrap_or_else(|_| panic!("capture package checks"));
+        .unwrap_or_else(|error| panic!("capture package checks: {error:?}"));
         let package = fsl_package_base::CheckedPackage::link(graph);
         let emission = fsl_package_write::emit(
             &package,
@@ -413,7 +413,11 @@ mod tests {
             fsl_cst::SyntaxLimits::default(),
         )
         .expect("mutation source parses");
-        assert!(parsed.is_admissible(), "mutation source checks");
+        assert!(
+            parsed.is_admissible(),
+            "mutation source checks: {:?}",
+            parsed.diagnostics()
+        );
         let unit = fsl_forms::build_unit(&parsed).expect("mutation forms build");
         let (bounds, storage) = crate::term_scan::deep::limits();
         let graph = fsl_semantics::check::PackageDeclarations::assemble(
@@ -431,7 +435,7 @@ mod tests {
             filament_semantic_value::checking::CheckingLimits::default(),
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
-        .unwrap_or_else(|_| panic!("mutation package checks"));
+        .unwrap_or_else(|error| panic!("mutation package checks: {error:?}"));
         let package = fsl_package_base::CheckedPackage::link(graph);
         let emission = fsl_package_write::emit(
             &package,
