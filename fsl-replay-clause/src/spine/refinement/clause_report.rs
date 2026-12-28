@@ -118,7 +118,12 @@ fn classify_disposition(disposition: &ClauseDisposition) -> Classification {
             ),
         },
         ClauseDisposition::ArgumentRefusal(refusal) if refusal.cancel_cause().is_some() => {
-            one(Incomplete, Code::Cancelled, refusal.execution_cause())
+            let cause = match refusal.cancel_cause() {
+                Some(filament_exact::CancelCause::Requested) => Some("requested"),
+                Some(filament_exact::CancelCause::Deadline) => Some("deadline"),
+                None => None,
+            };
+            one(Incomplete, Code::Cancelled, cause)
         }
         ClauseDisposition::ArgumentRefusal(refusal) => match refusal.as_ref() {
             RunRefusal::Stopped(record) => {
