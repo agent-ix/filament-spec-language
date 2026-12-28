@@ -555,7 +555,6 @@ fn explicit_child_population_admits_compatible_ancestor_references() {
 
     const CHILD: &str = "ix://example/config-version/Child";
     const SIBLING: &str = "ix://example/config-version/Sibling";
-    const CHILDREN: &str = "ix://example/config-version/children";
     let (bounds, storage) = crate::emit::tests::execution();
     let mut document: serde_json::Value = serde_json::from_slice(DOCUMENT).unwrap();
     let base = document["types"][1].clone();
@@ -570,13 +569,7 @@ fn explicit_child_population_admits_compatible_ancestor_references() {
         child["operations"] = json!([]);
         document["types"].as_array_mut().unwrap().push(child);
     }
-    let mut children = document["populations"][0].clone();
-    children["identity"] = json!(CHILDREN);
-    children["displayName"] = json!("children");
-    children["origin"]["generated"]["generatorIdentity"] = json!(CHILDREN);
-    children["origin"]["generated"]["inputIdentities"] = json!([CHILDREN]);
-    children["members"] = json!([CHILD]);
-    document["populations"].as_array_mut().unwrap().push(children);
+    document["populations"][0]["members"] = json!([CHILD]);
     let document = crate::emit::tests::wire_bytes(&document).unwrap();
     let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let text = format!(
@@ -590,8 +583,15 @@ fn explicit_child_population_admits_compatible_ancestor_references() {
             &world, ModelSelections::new(&selections, &[]), &packages,
             ModelNormalizationLimits::default(), &bounds, &storage,
         ).unwrap();
+        let document = snapshot(None);
+        let mut state: serde_json::Value = serde_json::from_slice(&document[&identity()]).unwrap();
+        state["populations"][0]["objects"][0]["type"] = json!(CHILD);
+        let documents = BTreeMap::from([(identity(), serde_json::to_vec(&state).unwrap())]);
+        let state = prepared.model().admit_initial(
+            &documents, &identity(), ObservationLimits::default(), &bounds, &storage,
+        ).unwrap();
         let original = bare.admit_prepared_protocol_state(
-            &prepared, &selections[0], &admit_state(&prepared, None),
+            &prepared, &selections[0], &state,
             identity(), &bounds, &storage,
         ).unwrap();
         let proof = bare.proof_observation(&prepared, original.authority().unwrap()).unwrap();
@@ -601,7 +601,7 @@ fn explicit_child_population_admits_compatible_ancestor_references() {
         let base = target(OBJECT);
         let child = target(CHILD);
         let sibling = target(SIBLING);
-        let key = PopulationKey::decode(CHILDREN.to_owned());
+        let key = PopulationKey::decode(POPULATION.to_owned());
         let provenance = proof.population(&key).unwrap();
         let [(declared, universe)] = provenance.member_types() else {
             panic!("the named population declares only Child");
