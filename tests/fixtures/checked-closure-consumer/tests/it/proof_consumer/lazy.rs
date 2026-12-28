@@ -79,6 +79,65 @@ function choose using v(input: Integer): Integer pure {
     );
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-6")]
+fn generated_shadowing_preserves_the_outer_binding_after_the_inner_region() {
+    let source = r#"
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function nested using v(input: Integer): Integer pure {
+    let local = input + 3 in
+        (if input > 0 then (let local = local + 4 in local * local) else local) + local
+}
+"#;
+    check_control(
+        source,
+        &[(2, Some(86)), (-1, Some(4)), (0, Some(6))],
+        true,
+        |program| {
+            let bindings: Vec<_> = program
+                .blocks()
+                .iter()
+                .flat_map(|block| block.body())
+                .filter_map(|instruction| {
+                    let Op::Apply(law) = instruction.operation() else {
+                        return None;
+                    };
+                    let Some(Law::Catalog(law)) = program.law(*law) else {
+                        return None;
+                    };
+                    if law.operation() != OperationId::ControlLet {
+                        return None;
+                    }
+                    let [CheckedTerm::Binding {
+                        binder: Some(binder),
+                        ..
+                    }, _] = instruction.checked_operands().unwrap()
+                    else {
+                        panic!("the original let retains its exact binder");
+                    };
+                    let [(scope, captures)] = instruction.children() else {
+                        panic!("the checked binder has one lexical region");
+                    };
+                    let local = program.blocks()[scope.ordinal() as usize]
+                        .params()
+                        .last()
+                        .unwrap()
+                        .0;
+                    assert!(local.site().is_none());
+                    assert_ne!(captures.last(), Some(&local));
+                    Some((binder, local))
+                })
+                .collect();
+            let [(outer, outer_local), (inner, inner_local)] = bindings.as_slice() else {
+                panic!("both original enclosing and shadowed locals are retained");
+            };
+            assert!(!std::ptr::eq(*outer, *inner));
+            assert_ne!(outer_local, inner_local);
+        },
+    );
+}
+
 fn check_control(
     source: &str,
     cases: &[(i64, Option<i64>)],
