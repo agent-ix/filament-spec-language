@@ -1748,12 +1748,12 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     }
 
     #[implements("FSpec-FR-145-AC-14", "FSpec-FR-145-AC-15")]
-    fn iteration_unavailable(
+    fn collection_unavailable(
         &self,
         source: &ValueArc<CollectionValue>,
-        position: usize,
+        cause: UnavailableObservation,
     ) -> Result<Halt, Stop> {
-        let cause = UnavailableObservation::new(position);
+        let position = cause.index();
         let provenance = self
             .trail
             .as_ref()
@@ -5582,7 +5582,14 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 let item = self.pop()?;
                 match self.pop()? {
                     Value::Collection(collection) => {
-                        collections::contains(&item, &collection, self.ctx)?
+                        match collections::contains(&item, &collection, self.ctx)? {
+                            collections::OrderedMemberScan::Complete(index) => {
+                                Value::Boolean(index.is_some())
+                            }
+                            collections::OrderedMemberScan::Incomplete(cause) => {
+                                return Err(self.collection_unavailable(&collection, cause)?);
+                            }
+                        }
                     }
                     // FSpec FR-144 "Map values": `contains(m, k)` tests keys
                     // only.
@@ -7159,7 +7166,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             Flow::Visit { element, position } => (element, position),
             Flow::Unavailable { position } => {
                 self.iterations = self.iterations.saturating_sub(1);
-                return Err(self.iteration_unavailable(&iteration.state.source, position)?);
+                return Err(self.collection_unavailable(
+                    &iteration.state.source,
+                    UnavailableObservation::new(position),
+                )?);
             }
         };
         let element_origins = match &iteration.population_origin {

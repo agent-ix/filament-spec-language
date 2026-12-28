@@ -9,7 +9,7 @@ use filament_exact::{
 };
 pub use fsl_eval_kernel::collections::{
     contains, convert, exact_zero, flatten, is_exact_sum, literal, size, sum_exact, sum_step, Absorbed,
-    Finished, Flow, Iteration, Shape, Spec, ValueCollectionHalt,
+    Finished, Flow, Iteration, OrderedMemberScan, Shape, Spec, ValueCollectionHalt,
 };
 
 use crate::context::EvalContext;
