@@ -742,7 +742,7 @@ impl Resident {
                 Vec::new(),
                 Receipt {
                     version: 1,
-                    disposition: 0,
+                    disposition: if self.settled_finding { 2 } else { 0 },
                     parent_start: self.committed_parent_end,
                     parent_end: self.committed_parent_end,
                     candidate_start: start as u64,
@@ -762,10 +762,13 @@ impl Resident {
         let mut events = Vec::new();
         let mut next = start;
         let mut charged = self.charged;
+        let mut counter_overflow = false;
         for input in &inputs[start..end] {
-            charged = charged
-                .checked_add(input.charge)
-                .ok_or(AdvanceError::CounterOverflow)?;
+            let Some(next_charge) = charged.checked_add(input.charge) else {
+                counter_overflow = true;
+                break;
+            };
+            charged = next_charge;
             let event = evaluate(input);
             let stopped = matches!(&event.outcome, Outcome::Stopped { .. });
             events.push(event);
@@ -787,7 +790,7 @@ impl Resident {
                 self.staged_finding_parents.push(event.parent);
             }
         }
-        let last_processed = next - 1;
+        let last_processed = next.saturating_sub(1);
         let stop_parent = first_stop.map(|i| events[i as usize].parent);
         let mut parent_end = self.committed_parent_end;
         while let Some(parent) = inputs
@@ -816,6 +819,9 @@ impl Resident {
             .iter()
             .any(|parent| u64::from(*parent) < parent_end);
         self.settled_finding |= committed_finding;
+        if counter_overflow && !self.settled_finding {
+            return Err(AdvanceError::CounterOverflow);
+        }
         self.staged_finding_parents
             .retain(|parent| u64::from(*parent) >= parent_end);
         let output_high_water = events
@@ -832,6 +838,8 @@ impl Resident {
                 2
             } else if first_stop.is_some() {
                 1
+            } else if counter_overflow {
+                4
             } else {
                 0
             },
@@ -857,7 +865,7 @@ impl Resident {
         self.next = next;
         self.charged = charged;
         self.committed_parent_end = parent_end;
-        self.terminal = first_stop.is_some();
+        self.terminal = first_stop.is_some() || counter_overflow;
         Ok((events, receipt))
     }
 }
@@ -1036,6 +1044,10 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
         .expect("second segment completes the parent");
     assert_eq!(completing_segment.disposition, 2);
     assert_eq!(completing_segment.parent_end, 3);
+    let (_, exhausted_after_finding) = split_commit
+        .advance(&no_stop, 1, false)
+        .expect("an exhausted advance preserves the settled finding");
+    assert_eq!(exhausted_after_finding.disposition, 2);
 
     // An earlier canonical parent finding wins over a later parent stop,
     // whether both arrive in one segment or across resident advances.
@@ -1060,6 +1072,16 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
         .advance(&earlier_finding, 5, false)
         .expect("resident finding remains settled");
     assert_eq!(second_receipt.disposition, 2);
+
+    let mut overflow_after_finding = Resident {
+        charged: u64::MAX - 6,
+        ..Resident::default()
+    };
+    let (_, earlier_found) = overflow_after_finding
+        .advance(&earlier_finding, 8, false)
+        .expect("a later parent overflow cannot erase an earlier finding");
+    assert_eq!(earlier_found.disposition, 2);
+    assert_eq!(earlier_found.parent_end, 1);
 
     let mut resident = Resident::default();
     let (partial, r0) = resident
