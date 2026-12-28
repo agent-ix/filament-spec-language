@@ -894,7 +894,6 @@ mod tests {
         );
 
         let replacement_bytes = b"replacement".to_vec();
-        let replacement_payload = replacement_bytes.capacity() as u64;
         let replacement = arena
             .intern_owned_leased(
                 replacement_bytes,
@@ -904,14 +903,14 @@ mod tests {
         assert_eq!(replacement.offset(), first_offset);
         assert_eq!(
             budget.live(),
-            CHARGE * 2 - first_payload + replacement_payload,
-            "reusing a slot drops the replacement's duplicate metadata charge"
+            CHARGE * 2,
+            "the replacement row takes over the reused slot's metadata charge"
         );
 
         drop(second);
         assert_eq!(
             budget.live(),
-            CHARGE * 2 - first_payload - second_payload + replacement_payload,
+            CHARGE * 2 - second_payload,
             "the other row's released slot metadata remains charged"
         );
         drop(replacement);
