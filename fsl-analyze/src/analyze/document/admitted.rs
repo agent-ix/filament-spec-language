@@ -112,6 +112,7 @@ mod retained_authority_tests {
             AnalyzeSelection {
                 registry: &registry,
                 source_read: None,
+                source_authored_induction_handoff: None,
                 selected: Vec::new(),
                 requests: Vec::new(),
                 claim_names: Vec::new(),
@@ -147,6 +148,8 @@ mod retained_authority_tests {
 pub struct AnalyzeSelection<'a> {
     pub(super) registry: &'a Registry,
     pub(super) source_read: Option<&'a fsl_package::AdmittedPackageRead<'a>>,
+    pub(super) source_authored_induction_handoff:
+        Option<crate::provider::AuthoredInductionHandoff<'a>>,
     pub(super) selected: Vec<(RequestIndex, BackendId, bool)>,
     pub(super) requests: Vec<Value>,
     pub(super) claim_names: Vec<String>,
@@ -160,6 +163,14 @@ pub struct AnalyzeSelection<'a> {
 }
 
 impl<'a> AnalyzeSelection<'a> {
+    /// Borrow the authored source item's original strictly joined handoff.
+    #[implements("FR-621-AC-51")]
+    pub fn source_authored_induction_handoff(
+        &self,
+    ) -> Option<crate::provider::AuthoredInductionHandoff<'a>> {
+        self.source_authored_induction_handoff
+    }
+
     /// The original privately retained reference budget.
     fn original(
         &self,
@@ -899,6 +910,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             AnalyzeSelection {
                 registry,
                 source_read: None,
+                source_authored_induction_handoff: None,
                 selected: Vec::new(),
                 requests: Vec::new(),
                 claim_names: Vec::new(),

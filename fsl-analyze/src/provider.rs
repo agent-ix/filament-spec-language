@@ -258,6 +258,7 @@ pub fn run(
             cancel,
             certification,
             source_read: None,
+            source_catalog: None,
             checkpoint: &|_| None,
         },
     ) {
@@ -572,7 +573,15 @@ pub(crate) struct AdmittedProviderPackage<'p> {
     pub(crate) bytes: Vec<u8>,
     /// The dependency closure by identity, each after its own dependencies.
     pub(crate) dependencies: Vec<fsl_replay::HybridProcessDependency>,
+    /// The view and original sidecar bytes admitted together by the package route.
+    pub(crate) handoff: AuthoredInductionHandoff<'p>,
 }
+
+/// The original admitted view and raw handoff files for an exact induction.
+pub type AuthoredInductionHandoff<'a> = (
+    &'a fsl_package::BarePackage<'a>,
+    fsl_replay::HandoffSupply<'a>,
+);
 
 /// The package a provider item's request is built from.
 #[derive(Clone)]
@@ -611,6 +620,7 @@ pub struct ProviderRequest<'r> {
     batch: std::sync::Arc<()>,
     package: PackageBytes<'r>,
     checked: &'r filament_contract_model::CheckedPackageV2,
+    authored_induction_handoff: Option<AuthoredInductionHandoff<'r>>,
     graph: &'r WireGraph,
     items: Vec<RequirementItem>,
     targets: Vec<ProviderTarget<'r>>,
@@ -637,6 +647,12 @@ pub struct ProviderRequest<'r> {
 }
 
 impl<'r> ProviderRequest<'r> {
+    /// The original strict view and retained handoff bytes, if both were acquired.
+    #[implements("FR-621-AC-51")]
+    pub fn authored_induction_handoff(&self) -> Option<AuthoredInductionHandoff<'r>> {
+        self.authored_induction_handoff
+    }
+
     /// The exact execution owner used to build this provider request. Its
     /// bounds and storage ledger belong to the caller's analyze route; this
     /// accessor creates no new owner.
@@ -3833,6 +3849,7 @@ pub(crate) struct Shared<'r> {
     pub(crate) read: fsl_package::SourceRead<'r>,
     /// The bytes that were read.
     pub(crate) emitted: &'r EmittedPackage,
+    authored_induction_handoff: Option<AuthoredInductionHandoff<'r>>,
 }
 
 impl<'r> Shared<'r> {
@@ -3842,10 +3859,12 @@ impl<'r> Shared<'r> {
         read: &'r fsl_package::AdmittedPackageRead<'_>,
         domain_packages: &'r ModelPackageInput,
         selections: &'r [fsl_package_base::TemporalClockSelection],
+        authored_induction_handoff: Option<AuthoredInductionHandoff<'r>>,
     ) -> Self {
         Self {
             read: fsl_package::SourceRead::new(read, domain_packages, selections),
             emitted: read.emission().package(),
+            authored_induction_handoff,
         }
     }
 }
@@ -4152,6 +4171,12 @@ pub(crate) fn settle_items(
             dependencies,
             package: bytes,
             checked,
+            authored_induction_handoff: match package {
+                WorkPackage::Admitted(admitted) => Some(admitted.handoff),
+                WorkPackage::Checked(_) => first
+                    .shared
+                    .and_then(|shared| shared.authored_induction_handoff),
+            },
             graph: &graph,
             items: routed,
             targets,

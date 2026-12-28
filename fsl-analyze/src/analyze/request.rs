@@ -686,6 +686,7 @@ pub fn analyze(
             cancel,
             certification: request.certification,
             source_read: None,
+            source_catalog: None,
             checkpoint: &|_| None,
         },
     );
@@ -762,7 +763,7 @@ pub(crate) fn analyze_bound<'a>(
         requested,
         components,
         execution,
-        |_, _, execute| execute(),
+        |_, _, _, execute| execute(),
     )?
 }
 
@@ -781,6 +782,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     execution: AnalyzeExecution<'_>,
     visit: impl FnOnce(
         Option<&fsl_package::AdmittedPackageRead<'_>>,
+        Option<crate::provider::AuthoredInductionHandoff<'_>>,
         fsl_eval::simulation::model::ModelCheckInput<'a>,
         Box<
             dyn FnOnce() -> Result<
@@ -796,6 +798,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         cancel,
         certification,
         source_read,
+        source_catalog,
         checkpoint,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
@@ -885,9 +888,75 @@ pub(crate) fn with_analyze_bound<'a, R>(
     admission.map_err(binding_stage)?;
     check_provision(package, provision)
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Provision(failure)))?;
-    let shared = read
-        .as_ref()
-        .map(|read| crate::provider::Shared::of(read, binding.packages, &selections));
+    let exact_source = read.as_ref().zip(source_catalog).filter(|_| {
+        requested.iter().any(|item| {
+            let item = &item.item;
+            let graph = package.checker_record();
+            if !super::document::induction::applies(package, item) {
+                return false;
+            }
+            let Some(function) = super::document::induction::clause_owner(package, &item.claim)
+                .and_then(|name| graph.checked().functions().callable(name))
+                .and_then(|callable| {
+                    graph
+                        .checked()
+                        .functions()
+                        .function_by_identity(callable.identity())
+                })
+            else {
+                return false;
+            };
+            match function.parameters() {
+                [(_, filament_exact::ValueType::Rational(_))] => true,
+                [(_, filament_exact::ValueType::Decimal(domain))] => {
+                    domain.rounding() == filament_exact::RoundingMode::Exact
+                }
+                _ => false,
+            }
+        })
+    });
+    let original_sidecars = if let Some((read, catalog)) = exact_source {
+        let storage = limits.read.native_join_owner();
+        let supply = fsl_package::source_supply(read, exec.bounds(), &storage)
+            .map_err(authored_supply_failure)?;
+        let equality = supply
+            .equality_bytes(read, exec.bounds(), &storage)
+            .map_err(authored_supply_failure)?;
+        Some((read, catalog, storage, supply, equality))
+    } else {
+        None
+    };
+    let bare = if let Some((read, _, storage, supply, _)) = &original_sidecars {
+        Some(
+            supply
+                .bare(read, exec.bounds(), storage)
+                .map_err(authored_join_failure)?
+                .with_canonical_bytes(read.canonical_bytes()),
+        )
+    } else {
+        None
+    };
+    let authored_induction_handoff = bare.as_ref().zip(original_sidecars.as_ref()).map(
+        |(bare, (_, catalog, _, supply, equality))| {
+            (
+                bare,
+                fsl_replay::HandoffSupply {
+                    dependencies: supply.dependencies(),
+                    identities: supply.identity_bytes(),
+                    equality: Some(equality),
+                    definition_catalog: catalog,
+                },
+            )
+        },
+    );
+    let shared = read.as_ref().map(|read| {
+        crate::provider::Shared::of(
+            read,
+            binding.packages,
+            &selections,
+            authored_induction_handoff,
+        )
+    });
     let read_graph = |bytes: &[u8]| {
         use fsl_package_base::wire_id::BoundedWireGraphError;
         match super::DocumentGraphs::of_bytes(
@@ -1112,7 +1181,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
             output_admission: std::cell::RefCell::new(output_admission),
         }))
     });
-    Ok(visit(read.as_ref(), source_input, execute))
+    Ok(visit(
+        read.as_ref(),
+        authored_induction_handoff,
+        source_input,
+        execute,
+    ))
 }
 
 #[implements("FR-620-AC-21", "FR-620-AC-19", "FR-620-AC-22")]
@@ -1158,6 +1232,54 @@ pub(crate) struct AnalyzeExecution<'a> {
         Result<fsl_package::AdmittedPackageRead<'a>, crate::provider::NotAdmitted>,
         Option<fsl_package_base::EmissionGraph>,
     )>,
+    /// The original source request's definition catalog, when supplied.
+    pub(crate) source_catalog: Option<&'a fsl_semantics::library::bundle::DefinitionCatalog>,
+}
+
+fn authored_supply_failure(
+    failure: fsl_package::SourceSupplyRefusal,
+) -> fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal> {
+    match failure {
+        fsl_package::SourceSupplyRefusal::Native(failure) => {
+            authored_join_failure(fsl_package_base::DependencyJoinRefusal::Native(failure))
+        }
+        fsl_package::SourceSupplyRefusal::Incomplete(_) => authored_package_failure(None, None),
+    }
+}
+
+fn authored_join_failure(
+    failure: fsl_package_base::DependencyJoinRefusal,
+) -> fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal> {
+    match failure {
+        fsl_package_base::DependencyJoinRefusal::Native(failure) => match failure.into_stop() {
+            Ok(stop) => fsl_foundation::diagnostic::StageFailure::Stopped(stop),
+            Err(failure) => authored_package_failure(failure.limit().cloned(), None),
+        },
+        fsl_package_base::DependencyJoinRefusal::Name { package } => {
+            authored_package_failure(None, Some(package))
+        }
+    }
+}
+
+fn authored_package_failure(
+    limit: Option<fsl_foundation::diagnostic::LimitExceeded>,
+    identity: Option<String>,
+) -> fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal> {
+    use fsl_foundation::diagnostic::{Code, StageFailure};
+    StageFailure::Refused(super::AnalyzeRefusal::Package(
+        fsl_package::PackageAdmissionRefusal {
+            code: if limit.is_some() {
+                Code::StageLimitExceeded
+            } else {
+                Code::InvalidPackage
+            },
+            limit: limit.map(Box::new),
+            identity,
+            cause: None,
+            pointer: None,
+            reader_failure: None,
+        },
+    ))
 }
 
 /// The request's failure for a subject admission that did not complete: a stop
