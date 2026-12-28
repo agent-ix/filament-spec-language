@@ -1090,6 +1090,70 @@ function hasTrue using v(items: Bag<Boolean>[0, 3]): Boolean pure { contains(ite
     });
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_collection_conversion_preserves_native_order_and_duplicate_removal() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function unique using v(items: Sequence<Boolean>[0, 3]): OrderedSet<Boolean>[0, 3] pure {
+    convert<OrderedSet<Boolean>[0, 3]>(items)
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+        let input = goal
+            .program()
+            .site_instructions()
+            .find(|instruction| matches!(instruction.operation(), Op::Read))
+            .expect("original checked sequence input");
+        let ValueType::Collection(domain) = input.site().unwrap().read().domain() else {
+            panic!("the checked input must retain its sequence domain");
+        };
+        let target = goal.program().site(goal.site()).unwrap().read().domain();
+        let ValueType::Collection(target) = target else {
+            panic!("the checked result must retain its ordered set domain");
+        };
+        let formed = filament_exact::form_collection(
+            domain,
+            vec![
+                Value::Boolean(true),
+                Value::Boolean(false),
+                Value::Boolean(true),
+            ],
+            &bounds,
+            &storage,
+        );
+        let filament_exact::Outcome::Completed(Value::Collection(collection)) = formed else {
+            panic!("the fixture's repeated input must form an admitted sequence");
+        };
+        let context =
+            fsl_eval::context::EvalContext::route_root_with_owner(&bounds, storage.clone());
+        let (native, _) =
+            fsl_eval::value::collections::convert(target, &collection, false, &context).unwrap();
+        let Value::Collection(native) = native else {
+            panic!("native conversion must retain a collection");
+        };
+        let argument = Value::Collection(collection);
+        let Eval::Val(GoalValue::Defined(Value::Collection(result)), ()) = goal
+            .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds, &storage).unwrap(), ()))
+            .unwrap()
+        else {
+            panic!("the checked conversion must complete with its collection value");
+        };
+        assert!(matches!(
+            result.elements(),
+            [Value::Boolean(true), Value::Boolean(false)]
+        ));
+        assert_eq!(native.collection_type(), result.collection_type());
+        assert!(matches!(
+            native.elements(),
+            [Value::Boolean(true), Value::Boolean(false)]
+        ));
+    });
+}
+
 #[path = "proof_consumer/chained_conversion.rs"]
 mod chained_conversion;
 #[path = "proof_consumer/lazy.rs"]

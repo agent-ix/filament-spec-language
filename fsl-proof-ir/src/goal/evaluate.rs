@@ -251,7 +251,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                         _ => return Err(invalid().into()),
                     };
                     let cause = |reason| match law.operation().recipe() {
-                        Recipe::Ieee => Cause::Semantic(*law_id, reason),
+                        Recipe::Ieee | Recipe::Collection => Cause::Semantic(*law_id, reason),
                         _ if law.operation() == OperationId::RationalNarrow => {
                             Cause::Semantic(*law_id, reason)
                         }
@@ -277,7 +277,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                                 Eval::Undefined(instruction.site(), cause(reason)),
                             );
                         }
-                        Err(Stop::Semantic(reason @ SemanticStop::Refused(_))) => {
+                        Err(Stop::Semantic(reason)) => {
                             return self.reify(
                                 self.evidence(),
                                 Eval::Refused(instruction.site(), cause(reason)),

@@ -211,6 +211,8 @@ pub(crate) enum ExactApplication {
     RationalNarrow,
     CollectionSize,
     CollectionContains,
+    CollectionConvert,
+    CollectionFlatten,
     Ieee(IeeeConversion),
 }
 
@@ -264,6 +266,23 @@ impl ExactApplication {
                         (operands.next(), operands.next()),
                         (Some(ValueType::Collection(collection)), Some(item))
                         if collection.element() == item
+                    )
+            }
+            Self::CollectionConvert => {
+                operands.len() == 1
+                    && matches!(
+                        (operands.next(), result),
+                        (Some(ValueType::Collection(source)), ValueType::Collection(target))
+                        if source.element() == target.element()
+                    )
+            }
+            Self::CollectionFlatten => {
+                operands.len() == 1
+                    && matches!(
+                        (operands.next(), result),
+                        (Some(ValueType::Collection(outer)), ValueType::Collection(target))
+                        if matches!(outer.element(), ValueType::Collection(inner)
+                            if inner.element() == target.element())
                     )
             }
             Self::Ieee(conversion) => {
@@ -346,6 +365,26 @@ impl ExactApplication {
                 )
                 .map(Some);
             }
+            (Self::CollectionConvert, [Value::Collection(source)]) => {
+                let ValueType::Collection(target) = target else {
+                    return Ok(None);
+                };
+                return fsl_eval_kernel::collections::convert(
+                    target,
+                    source,
+                    false,
+                    &(bounds, storage),
+                )
+                .map(|(value, _)| Some(value));
+            }
+            (Self::CollectionFlatten, [Value::Collection(outer)]) => {
+                use fsl_eval_kernel::collections::{flatten, ValueCollectionHalt};
+                return match flatten(target, outer, &(bounds, storage)) {
+                    Ok(value) => Ok(Some(value)),
+                    Err(ValueCollectionHalt::Stop(stop)) => Err(stop),
+                    Err(_) => Ok(None),
+                };
+            }
             (Self::RationalNarrow, [value @ Value::Rational(_)]) => {
                 let ValueType::Rational(domain) = target else {
                     return Ok(None);
@@ -419,6 +458,14 @@ const STRICT_EXACT: &[(OperationId, ExactApplication)] = &[
     (
         OperationId::CollectionContains,
         ExactApplication::CollectionContains,
+    ),
+    (
+        OperationId::CollectionConvert,
+        ExactApplication::CollectionConvert,
+    ),
+    (
+        OperationId::CollectionFlatten,
+        ExactApplication::CollectionFlatten,
     ),
 ];
 
