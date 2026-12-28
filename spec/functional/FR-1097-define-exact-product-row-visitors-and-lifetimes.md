@@ -78,11 +78,13 @@ match.
 
 `EdgeRange` SHALL expose the complete retained transition sequence for its
 source ProductRow in canonical reference order. Each edge SHALL expose its
-source product ordinal, local edge ordinal, full checked transition
-occurrence identity, label identity when present, destination ProductRow
-identity, and first-parent ordinal. Occurrence identity and label identity
-are separate fields when both exist; neither may be derived from or replace
-the other.
+source product ordinal, local edge ordinal, destination ProductRow identity,
+and first-parent ordinal. Its typed transition identity SHALL distinguish a
+checked transition occurrence from each synthetic terminal-stutter or
+stutter-closure identity. A checked occurrence identity and a label identity
+SHALL each be exposed independently where present; neither may be derived
+from or replace the other. Synthetic identity remains available on edges
+that also carry checked occurrence or label metadata.
 The source product and the EdgeRange owner SHALL remain bound for the full
 visit. The range is complete before it is published; a partial prefix SHALL
 not be presented as a complete range.
@@ -99,24 +101,26 @@ The visitor SHALL distinguish the ordered **raw application enumeration**
 from the **enabled application set**. Raw application enumeration is the
 complete ordered stream of operation/receiver/argument applications before
 effective-precondition evaluation; it preserves candidate positions and each
-application's typed enabledness outcome. For each application, the outcome is
-`Enabled` only when its effective precondition is true, `Disabled` when the
+application's typed precondition outcome. For each application, the outcome
+is `True` only when its effective precondition is true, `False` when the
 effective precondition is false, or `Undecided` when the effective
 precondition is undefined or refused. The latter two outcomes are not members
-of the enabled application set. An undecided outcome retains the exact
+of the precondition-enabled application set. An undecided outcome retains the exact
 FR-120 finding and source identity; a false precondition records no finding.
 Clause order and short-circuit behavior remain those of FR-120.
 
 Consumers that require raw enumeration MAY observe all application attempts,
-including disabled and undecided applications, but SHALL preserve their
-typed distinction and SHALL NOT count them as enabled transitions. The EN-1
-enabled set supplied to liveness, fairness, deadlock, and reduction logic
-contains only applications whose effective precondition is true, under the
-existing FR-120 rules. Postcondition or product-predicate rejection occurs
-after enabledness and SHALL not retroactively mark an application disabled
-or remove it from the enabled set. Conversely, an application with a false
-or undecided effective precondition SHALL NOT be treated as enabled merely
-because it appears in raw enumeration. The existing FR-101 terminal,
+including false and undecided applications, but SHALL preserve their typed
+distinction. The precondition-enabled application set is not itself the
+transition set supplied to EN-1 liveness, fairness, deadlock, or reduction
+logic. Such consumers SHALL use the retained FR-120 successor relation,
+including its postcondition and product-state rules. An application whose
+postcondition or product predicate rejects its candidate remains
+precondition-enabled but contributes no successor edge; it SHALL NOT be
+counted as an enabled transition for fairness or deadlock. Conversely, an
+application with a false or undecided effective precondition SHALL NOT be
+treated as precondition-enabled merely because it appears in raw enumeration.
+The existing FR-101 terminal,
 deadlock, stutter, and fairness rules remain authoritative.
 
 ## Visitor and allocation contract
@@ -209,8 +213,8 @@ profile has separate parity evidence and explicit admission.
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-1097-AC-1 | For fixtures with equal concrete ModelRows but unequal refinement histories, fairness/property obligations, hyper aliases, alignments, joint property-machine states, or quantified witness-set configurations, the visitor and materialized adapters preserve distinct ProductRow identities and produce the same canonical result as the exact generic route. | Test (TC-3319) |
-| FR-1097-AC-2 | For identical complete observation and enabledness contexts, shared raw application enumeration yields the same ordered attempts, typed enabledness outcomes, and retained edges as independent generic expansion. False and undecided preconditions are not enabled; changing any enabledness-relevant context prevents sharing. Postcondition rejection does not remove a true-precondition application from the enabled set. | Test (TC-3319) |
-| FR-1097-AC-3 | EdgeRange preserves canonical order, full checked occurrence identities, label identities where present, duplicate multiplicity, destination identities, and stable first-parent ordinals across worker schedules and compaction. | Test (TC-3319) |
+| FR-1097-AC-2 | For identical complete observation and enabledness contexts, shared raw application enumeration yields the same ordered attempts, typed precondition outcomes, and retained edges as independent generic expansion. False and undecided preconditions are not precondition-enabled; changing any enabledness-relevant context prevents sharing. Postcondition rejection preserves a true-precondition outcome but contributes no FR-120 successor edge, and fairness/deadlock consumers receive the exact retained successor relation. | Test (TC-3319) |
+| FR-1097-AC-3 | EdgeRange preserves canonical order, checked occurrence and label identities independently where present, typed synthetic terminal-stutter and stutter-closure identities, duplicate multiplicity, destination identities, and stable first-parent ordinals across worker schedules and compaction. | Test (TC-3319) |
 | FR-1097-AC-4 | An expansion lease is released after its last visitor completes, including cancellation and visitor failure. A forced allocation failure during row or edge construction leaves no published partial range and releases every acquired lease. Interleaved requests have isolated worker scratch: cancellation or budget exhaustion in one request leaves another request's canonical result and charges equal to its isolated run. | Test (TC-3319) |
 | FR-1097-AC-5 | Structural property views go through the FSL facade and retain checked occurrence, binding order, definedness, and stop behavior. Requests known to be outside the visitor profile before admission take the exact generic fallback and preserve its result, first witness, resource stop, and proof strength. Cancellation, physical allocation failure, and other failures after visitor admission return their typed outcome without retrying generic execution. | Test (TC-3319) |
 | FR-1097-AC-6 | The old materialized adapter and new visitor adapter agree on the canonical ordered stream, diagnostics, findings, stops, and charged limits for every qualified fixture; a visitor borrow cannot escape its owner or mutate owner state. | Test (TC-3319) |

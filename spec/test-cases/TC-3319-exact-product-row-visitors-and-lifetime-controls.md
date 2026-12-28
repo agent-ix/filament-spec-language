@@ -27,18 +27,24 @@ ordering, context sharing, ownership release, property views, and fallback.
    alignment, but different joint property-machine state or quantified
    witness-set configuration. Visit each pair through both adapters.
 2. For identical contexts, enumerate once for multiple eligible consumers
-   and compare the ordered application attempts, typed enabledness outcomes,
-   enabled application set, and retained EdgeRange with independently
+   and compare the ordered application attempts, typed precondition outcomes,
+   precondition-enabled application set, and retained EdgeRange with independently
    expanded exact results. Include true, false, undefined, and refused
    effective preconditions; false and undecided applications must remain
-   outside the enabled set, while undecided outcomes preserve their FR-120
-   finding. Include an enabled application rejected by its postcondition or
-   a product predicate and verify that this does not retroactively change
-   enabledness. Repeat after changing a selected occurrence, binding/alias,
+   outside the precondition-enabled set, while undecided outcomes preserve
+   their FR-120 finding. Include a true-precondition application rejected by
+   its postcondition and another rejected by a product predicate. Verify each
+   remains precondition-enabled but contributes no successor edge, and that
+   fairness/deadlock consumers see the same retained successor relation as
+   FR-120, including the zero-successor case. Repeat after changing a selected occurrence, binding/alias,
    or protocol component that affects enabledness.
 3. Use a graph with equal source/destination edges carrying distinct checked
    occurrence identities and label identities, including cases where both
    identities exist on one edge, plus repeated identical occurrences.
+   Include terminal-stutter and stutter-closure edges with their typed
+   synthetic identities and no fabricated checked occurrence; where checked
+   occurrence or label metadata is present, verify it remains independently
+   available alongside the synthetic identity.
    Partition work differently across workers and compact storage; compare
    canonical edge order, each full occurrence identity, each label identity,
    multiplicity, destination identity, and first-parent ordinal.
@@ -71,11 +77,13 @@ model bytes match. Identical observation and enabledness contexts may share
 raw application enumeration; any changed enabledness-relevant component
 prevents sharing. False and undecided preconditions are not enabled, and
 undecided outcomes retain their FR-120 finding. A postcondition or product
-predicate does not retroactively alter enabledness. Both adapters agree with
-the exact generic route on ordered identities, edges, findings, diagnostics,
+predicate rejection preserves a true precondition outcome but contributes no
+successor edge; fairness and deadlock observe the exact retained FR-120
+successor relation. Both adapters agree with the exact generic route on
+ordered identities, edges, findings, diagnostics,
 stops, and charges. Duplicate labeled edges and first-parent ordinals survive
-scheduling and compaction, preserving full checked occurrence and label
-identities independently. Hyperproduct identity includes the full joint
+scheduling and compaction, preserving checked occurrence, label, and typed
+synthetic identities independently. Hyperproduct identity includes the full joint
 property-machine state and quantified witness-set configuration. All leases
 are released after the last consumer or on every failure path. Unsupported
 requests selected out before admission use exact generic fallback; cancellation
