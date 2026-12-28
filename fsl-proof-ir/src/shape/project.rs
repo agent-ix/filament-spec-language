@@ -305,8 +305,11 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                                 self.position(DomainStep::Alternative(ordinal), self.position)?;
                             let fields = self.fields(arm.fields, Some(position))?;
                             let mut arm = self.builder.arm(ordinal, fields)?;
-                            arm.member =
-                                Some(self.copy_member(&original.members[ordinal as usize].member)?);
+                            arm.member = Some(copy_member(
+                                &original.members[ordinal as usize].member,
+                                self.bounds,
+                                self.storage,
+                            )?);
                             push(&mut arms, arm, &mut self.scratch, self.storage)?;
                         }
                         Shape::Sum {
@@ -542,28 +545,6 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         Err(missing().into())
     }
 
-    fn copy_member(&self, member: &UnionMember) -> Result<'a, UnionMember> {
-        let name = member.identifier();
-        let _scratch = self.storage.reserve(name.len() as u64)?;
-        let mut copy = String::new();
-        copy.try_reserve_exact(name.len()).map_err(|_| {
-            Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: name.len(),
-            })
-        })?;
-        // Poll while copying instead of relying on one potentially large memcpy.
-        for character in name.chars() {
-            self.bounds.poll()?;
-            copy.push(character);
-        }
-        Ok(UnionMember::construct(
-            member.declaration().clone(),
-            copy,
-            self.bounds,
-            self.storage,
-        )?)
-    }
-
     fn sequence(&mut self, scalar: ScalarLaw<'a>, size: Size) -> Result<'a, Shape<'a>> {
         let elem = self.finish(Shape::Scalar(scalar))?;
         Ok(Shape::Seq {
@@ -638,6 +619,27 @@ fn retain<T>(lease: &mut StorageLease, count: usize) -> std::result::Result<(), 
         })
     })?;
     lease.resize(bytes)
+}
+
+pub(crate) fn copy_member(
+    member: &UnionMember,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> std::result::Result<UnionMember, Stop> {
+    let name = member.identifier();
+    let _scratch = storage.reserve(name.len() as u64)?;
+    let mut copy = String::new();
+    copy.try_reserve_exact(name.len()).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: name.len(),
+        })
+    })?;
+    // Poll while copying instead of relying on one potentially large memcpy.
+    for character in name.chars() {
+        bounds.poll()?;
+        copy.push(character);
+    }
+    UnionMember::construct(member.declaration().clone(), copy, bounds, storage)
 }
 
 fn push<T>(

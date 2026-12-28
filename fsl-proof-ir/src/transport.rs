@@ -2,9 +2,9 @@
 //! Transport of admitted Exact observations through a checked semantic shape.
 
 use filament_exact::{
-    Bounds, FieldValue, LimitKind, Needed, NumericMembershipFailure, ObjectReference, Outcome,
-    PhysicalStop, Quantity, QuantityCarrier, Refusal, SemanticStop, Stop, StorageBudget,
-    StorageLease, Value, ValueType,
+    Bounds, CollectionValue, FieldValue, LimitKind, Needed, NumericMembershipFailure,
+    ObjectReference, Outcome, PhysicalStop, Quantity, QuantityCarrier, Refusal, SemanticStop, Stop,
+    StorageBudget, StorageLease, Value, ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -16,6 +16,8 @@ use crate::term::{FieldId, LawId, Program, ShapeId};
 use crate::visit::Edge;
 
 mod json;
+mod reify;
+pub use reify::{reify_node, ActiveElement, ActiveField, ActiveNode, ReifiedValue};
 
 /// Why a candidate could not enter the checked transport.
 #[derive(Debug)]
@@ -34,6 +36,10 @@ pub enum TransportError {
     Cardinality(ShapeId),
     /// An undeclared tag or an illegal field presence was supplied.
     Discriminant(ShapeId),
+    /// A unique collection contains a repeated member.
+    DuplicateMember(ShapeId),
+    /// A collection's supplied members are outside its canonical order.
+    TraversalOrder(ShapeId),
     /// The original caller stopped the operation.
     Stopped(Stop),
 }
@@ -470,6 +476,9 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
                 }
                 let elements = collection.elements();
                 check_count(id, *size, elements.len())?;
+                if self.checking && *order != Order::Sequence {
+                    check_grouping(id, collection, self.bounds, self.storage)?;
+                }
                 visit(Occurrence::Count(elements.len()))?;
                 Children::Sequence(*order, elements.iter().enumerate())
             }
@@ -738,6 +747,57 @@ fn membership_stop(failure: NumericMembershipFailure) -> Stop {
         },
         NumericMembershipFailure::Cancelled(cause) => Stop::Cancelled { cause },
     }
+}
+
+fn check_grouping(
+    shape: ShapeId,
+    supplied: &CollectionValue,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), TransportError> {
+    let elements = supplied.elements();
+    let (mut elements_copy, _held) = funded_vector(elements.len(), storage)?;
+    for element in elements {
+        elements_copy.push(element.checked_copy(bounds, storage)?);
+    }
+    let formed = match exact_result(filament_exact::form(
+        supplied.collection_type(),
+        elements_copy,
+        bounds,
+        storage,
+    )) {
+        Err(TransportError::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::CardinalityOutOfBound { .. },
+        )))) => return Err(TransportError::DuplicateMember(shape)),
+        outcome => outcome?,
+    };
+    let Value::Collection(formed) = formed else {
+        return Err(TransportError::Domain(shape));
+    };
+    if formed.elements().len() != elements.len() {
+        return Err(TransportError::DuplicateMember(shape));
+    }
+    for (left, right) in elements.iter().zip(formed.elements()) {
+        bounds.poll()?;
+        if !exact_result(filament_exact::member_equal(left, right, bounds, storage))? {
+            return Err(TransportError::TraversalOrder(shape));
+        }
+    }
+    Ok(())
+}
+
+fn funded_vector<T>(count: usize, storage: &StorageBudget) -> Result<(Vec<T>, StorageLease), Stop> {
+    let bytes = count
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or_else(capacity)?;
+    let held = storage.reserve(bytes as u64)?;
+    let mut values = Vec::new();
+    values.try_reserve_exact(count).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: bytes,
+        })
+    })?;
+    Ok((values, held))
 }
 
 fn check_count(id: ShapeId, size: Size, count: usize) -> Result<(), TransportError> {

@@ -13,6 +13,7 @@ use crate::inventory::ShapeFamily;
 use crate::term::{Declaration, FieldId, ShapeId};
 
 mod project;
+pub(crate) use project::copy_member;
 pub use project::{Declarations, DeclaredArm, DeclaredField, DomainSite, DomainStep, Nominal};
 
 /// The mathematical integer carrier before physical realization.

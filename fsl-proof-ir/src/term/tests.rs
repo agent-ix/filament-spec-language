@@ -440,7 +440,9 @@ fn recursive_walk_keeps_arm_order_and_original_storage_owner() {
 #[test]
 #[trace("FSpec-FR-840-AC-2", "FSpec-FR-840-AC-5")]
 fn active_transport_preserves_nested_options_and_foreign_shapes_refuse() {
-    use crate::transport::{admit, FieldState, Occurrence as Event, TransportError};
+    use crate::transport::{
+        admit, reify_node, ActiveField, ActiveNode, FieldState, Occurrence as Event, TransportError,
+    };
     use filament_exact::OptionValue;
 
     let package = crate::test_support::checked_package();
@@ -491,6 +493,48 @@ fn active_transport_preserves_nested_options_and_foreign_shapes_refuse() {
         .unwrap();
     assert_eq!(arms, [1, 0]);
     assert_eq!(present, 1);
+
+    let Some(Shape::Sum { arms, .. }) = program.shape(root) else {
+        panic!("the outer option");
+    };
+    let some = &arms[1];
+    let [field] = some.payload() else {
+        panic!("the optional payload");
+    };
+    let Some(Shape::Sum { arms, .. }) = program.shape(field.shape()) else {
+        panic!("the inner option");
+    };
+    let none = reify_node(
+        program,
+        field.shape(),
+        ActiveNode::Arm(arms[0].tag(), &[]),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let restored = reify_node(
+        program,
+        root,
+        ActiveNode::Arm(some.tag(), &[ActiveField::Present(field.name(), &none)]),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    assert!(matches!(
+        restored.exact(),
+        Value::Option(outer)
+            if matches!(outer.payload(), Some(Value::Option(inner)) if inner.payload().is_none())
+    ));
+    assert!(matches!(
+        reify_node(
+            program,
+            root,
+            ActiveNode::Arm(some.tag(), &[ActiveField::Null(field.name())]),
+            &bounds,
+            &storage,
+        ),
+        Err(TransportError::Discriminant(shape)) if shape == root
+    ));
 
     let replacement = Value::Boolean(false);
     assert!(matches!(
@@ -736,5 +780,64 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
     assert!(matches!(
         admit(program, too_many, &handle, &bounds, &storage),
         Err(TransportError::Cardinality(shape)) if shape == too_many
+    ));
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-2")]
+fn transported_set_rejects_duplicate_and_unsorted_supplied_members() {
+    use crate::transport::{admit, TransportError};
+    use filament_exact::{form_grouped, CardinalityBound, CollectionKind, CollectionType};
+
+    let package = crate::test_support::checked_package();
+    let owner = selected(&package);
+    let bounds = exact_fixture::bounds();
+    let storage = exact_fixture::storage();
+    let boolean = ValueType::Boolean;
+    let domain = ValueType::collection(
+        CollectionType::new(
+            CollectionKind::Set,
+            ValueType::Boolean,
+            Some(CardinalityBound::new(2, 3).unwrap()),
+        ),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let ValueType::Collection(collection) = &domain else {
+        panic!("the original set");
+    };
+    let member = Member::inputs(owner, &boolean);
+    let mut draft = Draft::open(&member);
+    let root = draft
+        .builder
+        .project_shape(
+            ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &domain),
+            &NoDeclarations,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+    let prepared = draft.finish();
+    let program = prepared.program();
+    let construct = |left, right| {
+        form_grouped(
+            collection,
+            vec![Value::Boolean(left), Value::Boolean(right)],
+            &bounds,
+            &storage,
+        )
+        .completed()
+        .unwrap()
+    };
+    let canonical = construct(false, true);
+    assert!(admit(program, root, &canonical, &bounds, &storage).is_ok());
+    assert!(matches!(
+        admit(program, root, &construct(true, false), &bounds, &storage),
+        Err(TransportError::TraversalOrder(shape)) if shape == root
+    ));
+    assert!(matches!(
+        admit(program, root, &construct(false, false), &bounds, &storage),
+        Err(TransportError::DuplicateMember(shape)) if shape == root
     ));
 }
