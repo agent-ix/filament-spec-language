@@ -174,8 +174,12 @@ pub fn check_population_snapshot(
             continue;
         };
         let handle = Value::Population((*key).clone());
-        AdmittedValue { program, shape: id, value: &handle }
-            .drive_with_snapshot(Some(snapshot), bounds, storage, true, |_| Ok(()))?;
+        AdmittedValue {
+            program,
+            shape: id,
+            value: &handle,
+        }
+        .drive_with_snapshot(Some(snapshot), bounds, storage, true, |_| Ok(()))?;
     }
     Ok(())
 }
@@ -443,6 +447,9 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
                     }
                     visit(Occurrence::Field(field.name(), state))?;
                     if let FieldValue::Present(value) = slot {
+                        if checking {
+                            value.checked_retained_bytes(bounds, storage)?;
+                        }
                         walk.enter(
                             field.shape(),
                             Some(Position {
@@ -692,6 +699,10 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
             (Shape::Seq { size, .. }, Value::Bytes(bytes))
                 if matches!(domain, Some(ValueType::Bytes)) =>
             {
+                self.bounds.check(
+                    LimitKind::TextInputBytes,
+                    filament_exact::length_amount(bytes.as_slice().len()),
+                )?;
                 check_count(id, *size, bytes.as_slice().len())?;
                 visit(Occurrence::Exact(value))?;
                 visit(Occurrence::Count(bytes.as_slice().len()))?;
