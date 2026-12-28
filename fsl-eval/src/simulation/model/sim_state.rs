@@ -130,6 +130,13 @@ impl ModelSimState {
             .map(|indices| (indices, self.origin_writes.as_ref()))
     }
 
+    /// Whether this state retains the exact reference-origin admission needed
+    /// to preserve field-write provenance when a successor is materialized.
+    #[implements("FR-226-AC-9")]
+    pub fn has_origin_custody(&self) -> bool {
+        self.origin_indices.is_some()
+    }
+
     /// Test-only borrowed view of the original index and write-mask owners.
     #[cfg(feature = "test-support")]
     #[must_use]

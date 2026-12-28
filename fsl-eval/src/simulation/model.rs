@@ -5063,6 +5063,26 @@ impl<'a> ModelSystem<'a> {
         Ok(crate::simulation::StateKey::from_canonical_bytes(bytes))
     }
 
+    /// Restore a successor row emitted by this system's native provider,
+    /// attaching the caller-retained provenance without routing through the
+    /// reference transition walker.
+    #[implements("FR-101-AC-21", "FR-1070-AC-1")]
+    pub fn restore_native_packed_state(
+        &self,
+        bytes: Vec<u8>,
+        provenance: ModelStateProvenance,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ModelSimState, ExpansionFailure> {
+        let layout = self
+            .packed_layout(ctx)?
+            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+        let packed = PackedModelState::from_native_bytes(bytes);
+        let state = layout
+            .unpack(&packed, ctx.bounds(), ctx.builder())?
+            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+        Ok(ModelSimState::from_packed_parts(state, provenance))
+    }
+
     /// The canonical key of a raw model state, its projection bounded by
     /// `ctx` and its bytes by `identity`.
     #[implements("FR-101-AC-2")]

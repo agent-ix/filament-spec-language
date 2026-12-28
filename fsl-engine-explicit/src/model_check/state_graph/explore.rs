@@ -41,10 +41,12 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
 };
+use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError, ModelStateProvenance};
 use fsl_eval::simulation::{
     ConstraintValue, ExpansionFailure, InitialStateRefusal, StateKey, SubjectSystem, SymmetryGroup,
     TransitionSystem,
 };
+use fsl_eval::simulation::{NativeExpansionCandidate, NativeExpansionParent};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::{
@@ -294,6 +296,10 @@ struct Walk {
 
 enum RetainedModelState {
     Packed(fsl_eval::simulation::PackedPayload),
+    NativePacked {
+        bytes: Vec<u8>,
+        provenance: ModelStateProvenance,
+    },
     Original(Box<ModelSimState>),
 }
 
@@ -324,7 +330,31 @@ impl RetainedModelState {
                         "established-invariant-broken",
                     )))
                 }),
+            Self::NativePacked { bytes, provenance } => {
+                system.restore_native_packed_state(bytes, provenance, ctx)
+            }
             Self::Original(state) => Ok(*state),
+        }
+    }
+}
+
+struct NativePackedSuccessor {
+    ordinal: u64,
+    transition_order: std::sync::Arc<[u8]>,
+    key: StateKey,
+    identity: Vec<u8>,
+    transition: ModelTransition,
+    post_state: Vec<u8>,
+}
+
+fn without_effect(provenance: &ModelStateProvenance) -> ModelStateProvenance {
+    match provenance {
+        ModelStateProvenance::Anchored { anchor, .. } => ModelStateProvenance::Anchored {
+            anchor: anchor.clone(),
+            effect: None,
+        },
+        ModelStateProvenance::RestoredFromKey { .. } => {
+            ModelStateProvenance::RestoredFromKey { effect: None }
         }
     }
 }
@@ -748,6 +778,19 @@ impl Exploration<'_, '_, '_> {
                 Err(stop) => return expansion_stop(stop, self.budgets, ctx).map(Err),
             }
         }
+        if self.symmetry.is_trivial() && self.por.is_none() && !state.has_origin_custody() {
+            if let Some(result) = self.visit_native_packed_parent(
+                walk,
+                at,
+                known,
+                accounting.as_deref_mut(),
+                &state,
+                &state_key,
+                ctx,
+            )? {
+                return Ok(result);
+            }
+        }
         let expansion = match self.system.successors(&state, ctx) {
             Ok(expansion) => expansion,
             Err(stop) => return expansion_stop(stop, self.budgets, ctx).map(Err),
@@ -929,7 +972,7 @@ impl Exploration<'_, '_, '_> {
                     )));
                 }
                 CandidateAdmission::New(state) => {
-                    if let Some(halt) = self.retain_successor(key.as_bytes().len(), ctx)? {
+                    if let Some(halt) = self.retain_successor(key.as_bytes().len(), 0, ctx)? {
                         return Ok(Err(halt));
                     }
                     let retained = match RetainedModelState::retain(self.system, state, ctx) {
@@ -982,6 +1025,260 @@ impl Exploration<'_, '_, '_> {
         Ok(Ok(()))
     }
 
+    /// Consume one provider-owned packed parent stream without constructing a
+    /// `ModelSimState` for every candidate. The finite request candidate bound
+    /// bounds this parent's temporary rows; only new graph nodes are retained.
+    #[implements("FR-101-AC-21", "FR-1070-AC-1")]
+    fn visit_native_packed_parent(
+        &self,
+        walk: &mut Walk,
+        at: usize,
+        known: &mut SeenSet,
+        mut accounting: Option<
+            &mut Result<
+                fsl_replay_base::outcome::accounting::ItemAccounting,
+                fsl_replay_base::outcome::accounting::AccountingError,
+            >,
+        >,
+        state: &ModelSimState,
+        state_key: &StateKey,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<Result<(), Halt>>, ModelCheckRefusal> {
+        let mut rows = Vec::new();
+        let mut identity_error = None;
+        let mut transition_error = None;
+        let mut visitor = |candidate: NativeExpansionCandidate<'_>, ctx: &mut EvalContext<'_>| {
+            let operation = candidate
+                .model
+                .operations
+                .get(candidate.operation as usize)
+                .ok_or_else(|| {
+                    ExpansionFailure::fault(CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    ))
+                })?;
+            let (transition, _) = self.system.native_transition_for_candidate(
+                operation,
+                &candidate.model.layout,
+                candidate.receiver,
+                candidate.argument_ranks,
+                ctx,
+            )?;
+            let transition_order = match self.system.shared_transition_key(&transition) {
+                Ok(order) => order,
+                Err(error) => {
+                    transition_error = Some(error);
+                    return Err(ExpansionFailure::fault(CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    )));
+                }
+            };
+            let key = match self.system.native_packed_order_key(
+                &candidate.post_state,
+                self.system.identity_limits(),
+                ctx,
+            ) {
+                Ok(key) => key,
+                Err(error) => {
+                    identity_error = Some(error);
+                    return Err(ExpansionFailure::fault(CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    )));
+                }
+            };
+            rows.try_reserve(1).map_err(|_| {
+                ExpansionFailure::allocation(std::mem::size_of::<NativePackedSuccessor>())
+            })?;
+            let identity = self.record_identity(key.as_bytes(), walk, accounting.as_deref_mut());
+            rows.push(NativePackedSuccessor {
+                ordinal: candidate.ordinal.0,
+                transition_order,
+                key,
+                identity,
+                transition,
+                post_state: candidate.post_state,
+            });
+            Ok(())
+        };
+        let Some(expanded) =
+            self.system
+                .native_expand_live(NativeExpansionParent::State(state), ctx, &mut visitor)
+        else {
+            return Ok(None);
+        };
+        if let Some(error) = transition_error {
+            return Err(ModelCheckRefusal::Encoding(error));
+        }
+        if let Some(error) = identity_error {
+            return match error {
+                ModelKeyExpansionError::Key(ModelKeyError::Encoding(error)) => {
+                    Err(ModelCheckRefusal::Encoding(error))
+                }
+                ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
+                    expansion_stop(ExpansionFailure::Stopped(stop), self.budgets, ctx)
+                        .map(|halt| Some(Err(halt)))
+                }
+                ModelKeyExpansionError::Expansion(stop) => {
+                    expansion_stop(stop, self.budgets, ctx).map(|halt| Some(Err(halt)))
+                }
+                ModelKeyExpansionError::Key(other) => {
+                    Err(ModelCheckRefusal::KeyConstruction(other))
+                }
+            };
+        }
+        if let Err(stop) = expanded {
+            return expansion_stop(stop.failure, self.budgets, ctx).map(|halt| Some(Err(halt)));
+        }
+        rows.sort_unstable_by(|left, right| {
+            left.transition_order
+                .cmp(&right.transition_order)
+                .then_with(|| left.key.as_bytes().cmp(right.key.as_bytes()))
+                .then_with(|| left.ordinal.cmp(&right.ordinal))
+        });
+
+        let pending = self.deadlock_freedom && walk.deadlock.is_none();
+        if rows.is_empty() {
+            let terminal = match self.system.terminal_class(state, false, ctx) {
+                Ok(class) => Some(class),
+                Err(stop) => {
+                    return expansion_stop(stop, self.budgets, ctx).map(|halt| Some(Err(halt)))
+                }
+            };
+            match &terminal {
+                Some(TerminalClass::Undecided { .. }) => {
+                    walk.graph
+                        .open
+                        .insert(StateGraphNodeIndex(at), OpenCause::UndecidedSuccessor);
+                }
+                Some(TerminalClass::Undefined { model, cause }) => {
+                    walk.subject_undefined(
+                        at,
+                        state_key.clone(),
+                        self.system.terminal_locus(model),
+                        None,
+                        cause.clone(),
+                    );
+                }
+                _ => {}
+            }
+            if pending {
+                walk.deadlock = deadlock_event(walk, at, state_key.clone(), None, false, terminal);
+            }
+            return Ok(Some(Ok(())));
+        }
+
+        let depth = self.depth_of(walk, at)?;
+        if self.horizon.is_some_and(|horizon| depth >= horizon) {
+            walk.horizon_cut = true;
+            walk.graph
+                .open
+                .entry(StateGraphNodeIndex(at))
+                .or_insert(OpenCause::MaxDepth);
+            return Ok(Some(Ok(())));
+        }
+        let root = walk.graph.root[at];
+        let provenance = without_effect(state.provenance());
+        for successor in rows {
+            if walk.transitions >= self.limits.limits.max_transitions {
+                return Ok(Some(Err(stopped(
+                    ModelCheckLimit::MaxTransitions,
+                    widen(self.limits.limits.max_transitions),
+                ))));
+            }
+            let edge = walk.transitions;
+            let admission = admit_candidate(
+                known,
+                &successor.identity,
+                walk.graph.nodes.len(),
+                self.limits.limits.max_states,
+                false,
+                || successor.key.clone(),
+            )
+            .map_err(ModelCheckRefusal::SpillStorage)?;
+            let existing_target = match &admission {
+                CandidateAdmission::Existing(node) => Some(*node),
+                CandidateAdmission::New(_)
+                | CandidateAdmission::ExistingAndNew(_, _)
+                | CandidateAdmission::OverLimit => None,
+            };
+            let transition_id = if !walk.path_only || existing_target.is_none() {
+                Some(intern_transition(
+                    walk,
+                    &successor.transition,
+                    &successor.transition_order,
+                ))
+            } else {
+                None
+            };
+            let target = match admission {
+                CandidateAdmission::Existing(node) => node,
+                CandidateAdmission::OverLimit => {
+                    return Ok(Some(Err(stopped(
+                        ModelCheckLimit::MaxStates,
+                        widen(self.limits.limits.max_states),
+                    ))));
+                }
+                CandidateAdmission::New(key) => {
+                    if let Some(halt) = self.retain_successor(
+                        key.as_bytes().len(),
+                        successor.post_state.len(),
+                        ctx,
+                    )? {
+                        return Ok(Some(Err(halt)));
+                    }
+                    let retained = RetainedModelState::NativePacked {
+                        bytes: successor.post_state,
+                        provenance: provenance.clone(),
+                    };
+                    let parent = if walk.path_only {
+                        ParentLink::Path {
+                            source: StateGraphNodeIndex(at),
+                            transition: transition_id.expect("new path node has a transition"),
+                        }
+                    } else {
+                        ParentLink::Edge(edge)
+                    };
+                    let node = walk
+                        .insert(
+                            retained,
+                            key.clone(),
+                            self.fingerprint.map(|_| successor.identity.clone()),
+                            depth.saturating_add(1),
+                            Some(parent),
+                            root,
+                        )
+                        .map_err(ModelCheckRefusal::SpillStorage)?;
+                    known
+                        .insert(
+                            &successor.identity,
+                            node,
+                            self.spill_memory_ceiling_bytes,
+                            &mut walk.scratch,
+                        )
+                        .map_err(ModelCheckRefusal::SpillStorage)?;
+                    node
+                }
+                CandidateAdmission::ExistingAndNew(_, _) => {
+                    return Err(fault("state-graph-does-not-retain-existing-candidates"));
+                }
+            };
+            walk.transitions += 1;
+            if !walk.path_only {
+                walk.graph.edges.push(GraphEdge {
+                    source: StateGraphNodeIndex(at),
+                    transition: transition_id.expect("retained edge has a transition"),
+                    target: StateGraphNodeIndex(target),
+                    permutation: None,
+                });
+                walk.graph.outgoing[at].push(edge);
+            }
+        }
+        Ok(Some(Ok(())))
+    }
+
     #[implements(
         "FR-167-AC-7",
         "FR-168-AC-11",
@@ -1025,15 +1322,16 @@ impl Exploration<'_, '_, '_> {
 
     /// Charge a successor the expansion returned to the run's
     /// `analysis.retained_bytes` allowance before the graph stores it (FR-255
-    /// "Retained bytes"): the fixed entry overhead and its key. The node and
-    /// index share the key's immutable byte allocation.
+    /// "Retained bytes"): the fixed entry overhead, its key, and any additional
+    /// retained payload. The node and index share the key's immutable bytes.
     #[implements("FR-255-AC-44")]
     fn retain_successor(
         &self,
         key_len: usize,
+        payload_len: usize,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<Halt>, ModelCheckRefusal> {
-        let bytes = retained_successor_bytes(key_len);
+        let bytes = retained_successor_bytes(key_len, payload_len);
         Ok(
             match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
                 Ok(()) => None,
@@ -1311,8 +1609,10 @@ fn intern_transition(walk: &mut Walk, transition: &ModelTransition, key: &[u8]) 
     id
 }
 
-fn retained_successor_bytes(key_len: usize) -> u64 {
-    widen(key_len).saturating_add(EN1_STATE_OVERHEAD_BYTES)
+fn retained_successor_bytes(key_len: usize, payload_len: usize) -> u64 {
+    widen(key_len)
+        .saturating_add(widen(payload_len))
+        .saturating_add(EN1_STATE_OVERHEAD_BYTES)
 }
 
 /// The deadlock-freedom item's event at node `at`, if `at` decides it: an
@@ -1456,8 +1756,19 @@ mod tests {
     fn retained_successor_charge_counts_shared_key_bytes_once() {
         let key_len = 1024;
         assert_eq!(
-            retained_successor_bytes(key_len),
+            retained_successor_bytes(key_len, 0),
             EN1_STATE_OVERHEAD_BYTES + key_len as u64
+        );
+    }
+
+    #[test]
+    #[trace("FR-255-AC-44")]
+    fn retained_successor_charge_includes_native_packed_payload_bytes() {
+        let key_len = 1024;
+        let payload_len = 256;
+        assert_eq!(
+            retained_successor_bytes(key_len, payload_len),
+            EN1_STATE_OVERHEAD_BYTES + key_len as u64 + payload_len as u64
         );
     }
 }
