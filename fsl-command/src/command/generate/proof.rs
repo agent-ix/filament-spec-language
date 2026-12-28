@@ -30,6 +30,10 @@ impl GenerateClaimContext {
         &self.occurrence
     }
 
+    pub(super) fn value_function(&self) -> Option<&fsl_package::ValueFunction> {
+        self.function.as_ref()
+    }
+
     pub(super) fn from_occurrence(occurrence: OccurrenceKey) -> Self {
         Self {
             occurrence,

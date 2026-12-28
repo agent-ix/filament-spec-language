@@ -30,16 +30,18 @@ use std::time::Duration;
 
 pub(super) mod api;
 mod proof;
-mod source_handoff;
-mod source_invariant;
 #[cfg(test)]
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod refinement_mapping_fixture;
+mod source_handoff;
+mod source_invariant;
 pub use proof::{GenerateClaimContext, GenerateDispatch, GenerateProofTarget};
 pub use source_handoff::{
     GenerateSourceAcquisitionRefusal, GenerateSourceHandoff, GenerateSourceHandoffRefusal,
 };
-pub use source_invariant::{NativeInvariantMembers, NativeInvariantOperation, SourceInvariantMembers};
+pub use source_invariant::{
+    NativeInvariantMembers, NativeInvariantOperation, SourceInvariantMembers,
+};
 
 const FORMAT: &str = fsl_foundation::wire_format::WireFormat::GenerateRequest.as_str();
 const DEFAULT_OUTPUT_BYTES: u64 = 16_777_216;
@@ -1521,7 +1523,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 == Some(CheckedNodeKind::State(StateForm::StateClause));
             if !state || kind != Capability::OperationContract {
                 return Err(GeneratePackageItemError::AotKindInapplicable {
-                    occurrence: Box::new(context.occurrence),
+                    occurrence: Box::new(context.occurrence().clone()),
                 });
             }
             self.claim_route(name, kind)?;
@@ -1543,10 +1545,9 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 occurrence: Box::new(occurrence),
             });
         }
-        Ok(GenerateClaimContext {
-            occurrence,
-            aot_function: Some(function.node),
-        })
+        let mut context = GenerateClaimContext::from_occurrence(occurrence);
+        context.record_function(function);
+        Ok(context)
     }
 
     /// The occurrence a function claim is carried at: the clause for a form,
@@ -3417,7 +3418,7 @@ fn aot_body_source_map(
 ) -> Result<std::collections::BTreeMap<String, String>, GenerateRunFailure> {
     use filament_contract_model::CheckedBodyLocationCursorError as CursorError;
 
-    let Some(function) = claim.aot_function.as_ref() else {
+    let Some(function) = claim.value_function() else {
         return Ok(std::collections::BTreeMap::new());
     };
     let rows = GeneratePackageRequirementRows::new(package, bounds, storage);
