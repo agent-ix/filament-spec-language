@@ -724,6 +724,12 @@ impl Encoder<'_, '_> {
         Ok(())
     }
 
+    fn shared_expr(&mut self, expression: &str, role: &'static str) -> Encoding<Term> {
+        self.grow_storage(filament_exact::length_amount(expression.len()))?;
+        Term::shared_expr(expression.to_owned())
+            .map_err(|_| InductionEncodingRefusal::Expression(role))
+    }
+
     fn admit_copies<'t>(&mut self, terms: impl IntoIterator<Item = &'t Term>) -> Encoding<()> {
         let mut pending: Vec<_> = terms.into_iter().collect();
         while let Some(term) = pending.pop() {
@@ -888,13 +894,12 @@ impl Encoder<'_, '_> {
                     (Boolean(left), Boolean(right)) => left.equal(right),
                     (Structured(left), Structured(right)) => {
                         let layout = self.structural.as_ref().ok_or_else(fail)?;
-                        Term::shared_expr(layout.equality(
-                            &left,
-                            &right,
-                            self.ctx.bounds(),
-                            self.ctx.builder(),
-                        )?.as_str().to_owned())
-                        .map_err(|_| fail())?
+                        self.shared_expr(
+                            layout
+                                .equality(&left, &right, self.ctx.bounds(), self.ctx.builder())?
+                                .as_str(),
+                            role,
+                        )?
                     }
                     (Structured(prefix), Literal(value)) | (Literal(value), Structured(prefix)) => {
                         let layout = self.structural.as_ref().ok_or_else(fail)?;
@@ -907,7 +912,7 @@ impl Encoder<'_, '_> {
                         else {
                             return Err(fail());
                         };
-                        Term::shared_expr(equality.as_str().to_owned()).map_err(|_| fail())?
+                        self.shared_expr(equality.as_str(), role)?
                     }
                     (Structured(prefix), Boolean(term)) | (Boolean(term), Structured(prefix)) => {
                         let value = match term {
@@ -924,7 +929,7 @@ impl Encoder<'_, '_> {
                         else {
                             return Err(fail());
                         };
-                        Term::shared_expr(equality.as_str().to_owned()).map_err(|_| fail())?
+                        self.shared_expr(equality.as_str(), role)?
                     }
                     (Structured(prefix), Integer(term)) | (Integer(term), Structured(prefix)) => {
                         let Term::Int(literal) = &term else {
@@ -945,7 +950,7 @@ impl Encoder<'_, '_> {
                         else {
                             return Err(fail());
                         };
-                        Term::shared_expr(equality.as_str().to_owned()).map_err(|_| fail())?
+                        self.shared_expr(equality.as_str(), role)?
                     }
                     (Literal(left), Literal(right)) => {
                         match completed(filament_exact::planned_equality(
