@@ -68,13 +68,16 @@ impl Drop for ModelRowId {
             return;
         };
         row.references -= 1;
+        let mut released_lease = None;
         if let Some(group_index) = self.lease_group {
             let Some(group) = row.lease_groups[group_index].as_mut() else {
                 return;
             };
             group.references -= 1;
             if group.references == 0 {
-                row.lease_groups[group_index] = None;
+                released_lease = row.lease_groups[group_index]
+                    .take()
+                    .map(|group| group.lease);
             }
         }
         if row.references != 0 {
@@ -84,6 +87,13 @@ impl Drop for ModelRowId {
             return;
         };
         let hash = row.hash;
+        if let Some(mut lease) = released_lease {
+            let row_bytes = row.bytes.as_ref().map_or(0, |bytes| bytes.capacity());
+            let metadata_bytes =
+                ModelRowArena::one_row_storage_bytes(row_bytes).saturating_sub(row_bytes);
+            let _ = lease.resize(u64::try_from(metadata_bytes).unwrap_or(u64::MAX));
+            row.metadata_lease = Some(lease);
+        }
         row.bytes = None;
         row.lease_groups = Vec::new();
         row.references = 0;
@@ -355,18 +365,7 @@ impl ModelRowArena {
                 if lease.bytes() < backing_bytes {
                     return Err(ModelRowError::InsufficientLease);
                 }
-                if lease.bytes() > backing_bytes {
-                    let row_lease = lease
-                        .split(backing_bytes)
-                        .ok_or(ModelRowError::InsufficientLease)?;
-                    if lease.bytes() > 0 {
-                        slot.metadata_lease = Some(lease);
-                    }
-                    Some(attach_lease_group(&mut slot.lease_groups, row_lease)?)
-                } else {
-                    let _ = lease.resize(backing_bytes);
-                    Some(attach_lease_group(&mut slot.lease_groups, lease)?)
-                }
+                Some(attach_lease_group(&mut slot.lease_groups, lease)?)
             } else {
                 None
             };
@@ -477,28 +476,12 @@ impl ModelRowArena {
                 return Err(ModelRowError::Allocation);
             }
         }
-        let mut metadata_lease = if reused.is_some() {
-            data.rows[index_usize]
-                .as_mut()
-                .and_then(|slot| slot.metadata_lease.take())
-        } else {
-            None
-        };
-        let row_lease = if let Some(mut lease) = lease.take() {
-            if lease.bytes() > row_bytes {
-                let row_lease = lease
-                    .split(row_bytes)
-                    .ok_or(ModelRowError::InsufficientLease)?;
-                if lease.bytes() > 0 {
-                    metadata_lease = Some(lease);
-                }
-                Some(row_lease)
-            } else {
-                Some(lease)
+        if reused.is_some() {
+            if let Some(slot) = data.rows[index_usize].as_mut() {
+                drop(slot.metadata_lease.take());
             }
-        } else {
-            None
-        };
+        }
+        let row_lease = lease.take();
         if reused.is_some() {
             let popped = data.free_indices.pop();
             debug_assert_eq!(popped, reused);
@@ -513,7 +496,7 @@ impl ModelRowArena {
             bytes: Some(bytes),
             references: 1,
             hash,
-            metadata_lease,
+            metadata_lease: None,
             lease_groups,
         };
         if index_usize == data.rows.len() {
@@ -970,7 +953,7 @@ mod tests {
 
     #[trace("FR-418-AC-15", "FR-101-AC-21")]
     #[test]
-    fn duplicate_row_transfers_stable_metadata_to_the_new_budget() {
+    fn duplicate_row_keeps_a_full_lease_per_storage_owner() {
         let row_charge = u64::try_from(ModelRowArena::one_row_storage_bytes(b"same row".len()))
             .expect("row charge fits");
         let first_budget = StorageBudget::new(StorageClass::Workspace, row_charge);
@@ -993,14 +976,14 @@ mod tests {
             )
             .expect("second owner shares the exact row");
         assert_eq!(first, second);
-        assert_eq!(first_budget.live(), b"same row".len() as u64);
+        assert_eq!(first_budget.live(), row_charge);
         assert_eq!(second_budget.live(), row_charge);
 
         drop(first);
         assert_eq!(
             first_budget.live(),
             0,
-            "the prior owner releases its metadata and row charge"
+            "the prior owner's lease follows its last handle"
         );
         assert_eq!(second_budget.live(), row_charge);
         assert_eq!(
@@ -1010,6 +993,41 @@ mod tests {
 
         drop(second);
         assert_eq!(second_budget.live(), 0);
+    }
+
+    #[trace("FR-418-AC-15", "FR-101-AC-21")]
+    #[test]
+    fn newer_duplicate_can_drop_before_the_original_owner() {
+        let row_charge = u64::try_from(ModelRowArena::one_row_storage_bytes(b"same row".len()))
+            .expect("row charge fits");
+        let first_budget = StorageBudget::new(StorageClass::Workspace, row_charge);
+        let second_budget = StorageBudget::new(StorageClass::Workspace, row_charge);
+        let arena = ModelRowArena::new();
+        let first = arena
+            .intern_owned_leased(
+                b"same row".to_vec(),
+                first_budget.reserve(row_charge).expect("first row charge"),
+            )
+            .expect("first row");
+        let second = arena
+            .intern_owned_leased(
+                b"same row".to_vec(),
+                second_budget
+                    .reserve(row_charge)
+                    .expect("second row charge"),
+            )
+            .expect("duplicate row");
+
+        drop(second);
+        assert_eq!(second_budget.live(), 0);
+        assert_eq!(first_budget.live(), row_charge);
+        assert_eq!(
+            arena.with_row(&first, |bytes| bytes.to_vec()),
+            Ok(b"same row".to_vec())
+        );
+
+        drop(first);
+        assert_eq!(first_budget.live(), 0);
     }
 
     #[trace("FR-418-AC-15", "FR-101-AC-21")]
