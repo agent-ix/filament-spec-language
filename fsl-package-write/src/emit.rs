@@ -20,8 +20,9 @@ use std::{
 
 use filament_contract_model::{
     encode_checked_package_v2_with_protocol_requirement_occurrences, ApplicationOperator,
-    CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionIdentity,
-    CheckedAbstractionObject, CheckedAbstractionParameter, CheckedAbstractionPopulation,
+    CheckedAbstractionField, CheckedAbstractionFieldSelector, CheckedAbstractionFrame,
+    CheckedAbstractionIdentity, CheckedAbstractionObject, CheckedAbstractionParameter,
+    CheckedAbstractionPopulation,
     CheckedAbstractionRelationship, CheckedArtifactRef,
     CheckedCapability, CheckedCapabilityDisposition, CheckedComponentClause,
     CheckedCompositionComponent, CheckedCompositionPremise, CheckedDeclaration,
@@ -2224,6 +2225,7 @@ fn abstraction_term(
                 identity: object.identity().map(|field| CheckedAbstractionIdentity {
                     field: field.into(),
                 }),
+                constructor: None,
                 fields: object
                     .fields()
                     .map(|(name, rust_field)| {
@@ -2239,7 +2241,8 @@ fn abstraction_term(
                             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
                         Ok(CheckedAbstractionField {
                             name: name.into(),
-                            field_ident: rust_field.into(),
+                            selector: CheckedAbstractionFieldSelector::Field(rust_field.into()),
+                            conversion: None,
                             view,
                         })
                     })
@@ -2325,6 +2328,10 @@ fn abstraction_term(
                             .map_err(|_| EmitRefusal::SourceMapInvariant)
                     })
                     .transpose()?,
+                outcomes: None,
+                type_arguments: None,
+                effects: None,
+                executor: None,
             })
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
