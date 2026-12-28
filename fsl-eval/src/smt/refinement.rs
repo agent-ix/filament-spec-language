@@ -497,7 +497,7 @@ fn field_terms(
             representation: None,
             parts: Vec::new(),
         }),
-        Sym::Object(_) | Sym::String(_) | Sym::Exact(_, _) => None,
+        Sym::Object(_) | Sym::String(_) => None,
         Sym::Structured(_, terms) if !optional => Some(terms.checked_copy(bounds, storage)?),
         Sym::Structured(_, terms) => {
             let mut terms = terms.checked_copy(bounds, storage)?;

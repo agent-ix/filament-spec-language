@@ -1086,7 +1086,6 @@ impl<'q> Product<'q, '_> {
         };
         for position in 0..=depth {
             for variable in 0..variables {
-                let copy = self.copy(position, variable);
                 self.layout(variable)?.declare(
                     &self.copy(position, variable),
                     &mut script,
