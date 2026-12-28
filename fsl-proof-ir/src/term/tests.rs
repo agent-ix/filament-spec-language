@@ -687,7 +687,7 @@ fn active_transport_preserves_nested_options_and_foreign_shapes_refuse() {
     assert_eq!(program.read_site_ids().len(), 1);
     for (id, site) in program.indexed_sites() {
         assert_eq!(id, program.read_site_ids()[0]);
-        assert!(std::ptr::eq(site, program.site(id).unwrap()));
+        assert!(std::ptr::eq(site.value().unwrap(), program.site(id).unwrap()));
         assert!(foreign.program().site(id).is_none());
     }
 }
