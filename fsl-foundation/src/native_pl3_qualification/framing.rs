@@ -20,6 +20,8 @@ use ix_trace_rs::implements;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize, Serializer};
 
+use super::ContentDigest;
+
 const PROTOCOL: &str = "filament.aot-call/v1";
 const HEADER_BYTES: u64 = 8;
 const MAX_SAFE_INDEX: u64 = 9_007_199_254_740_991;
@@ -61,8 +63,8 @@ pub struct Binding {
 impl Binding {
     /// Bind the current plan to the exact admitted package and selected occurrence.
     pub fn new(
-        package: impl std::fmt::Display,
-        plan: impl std::fmt::Display,
+        package: ContentDigest,
+        plan: ContentDigest,
         occurrence: &OccurrenceKey,
         limits: &WireLimits<'_>,
     ) -> Result<Self, ValueWireError> {

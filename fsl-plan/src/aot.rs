@@ -6,7 +6,6 @@ mod call;
 mod embedded;
 mod evaluation;
 mod execution;
-pub mod framing;
 mod operands;
 mod operations;
 mod reader;
@@ -23,7 +22,6 @@ use fsl_foundation::runtime_value_path_wire::OccurrenceWire;
 use fsl_foundation::value_wire::ValueWireError;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::{CallKind, Function, FunctionId, OpId, Plan, Terminator};
 
@@ -39,58 +37,8 @@ pub use self::runtime::RuntimePlan;
 pub use crate::executor::Executor as RuntimeState;
 
 const VERSION: &str = "filament.aot-plan/v1";
-
-/// A validated package or plan digest with canonical lower-case spelling.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContentDigest([u8; 32]);
-
-impl ContentDigest {
-    /// The digest of the exact admitted package bytes.
-    #[must_use]
-    pub fn package(bytes: &[u8]) -> Self {
-        Self(Sha256::digest(bytes).into())
-    }
-
-    /// The version-domain digest of the exact encoded projection bytes.
-    #[must_use]
-    pub fn plan(bytes: &[u8]) -> Self {
-        let mut hash = Sha256::new();
-        hash.update(VERSION.as_bytes());
-        hash.update([0]);
-        hash.update(bytes);
-        Self(hash.finalize().into())
-    }
-}
-
-impl std::fmt::Display for ContentDigest {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for byte in self.0 {
-            write!(out, "{byte:02x}")?;
-        }
-        Ok(())
-    }
-}
-
-impl std::str::FromStr for ContentDigest {
-    type Err = ProjectionError;
-
-    fn from_str(spelling: &str) -> Result<Self, Self::Err> {
-        let bytes = spelling.as_bytes();
-        if bytes.len() != 64 {
-            return Err(ProjectionError::Binding);
-        }
-        let mut digest = [0; 32];
-        for (pair, byte) in bytes.chunks_exact(2).zip(&mut digest) {
-            let nibble = |digit| match digit {
-                b'0'..=b'9' => Ok(digit - b'0'),
-                b'a'..=b'f' => Ok(digit - b'a' + 10),
-                _ => Err(ProjectionError::Binding),
-            };
-            *byte = (nibble(pair[0])? << 4) | nibble(pair[1])?;
-        }
-        Ok(Self(digest))
-    }
-}
+pub use fsl_foundation::native_pl3::framing;
+pub use fsl_foundation::native_pl3::ContentDigest;
 
 /// A plan-projection refusal or validation failure.
 #[derive(Debug, thiserror::Error)]

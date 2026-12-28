@@ -17,13 +17,10 @@ use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::trace;
 use rustix::time::{clock_gettime, ClockId};
 
-#[path = "../src/native_pl3_qualification/framing.rs"]
-#[allow(dead_code)]
-mod framing;
+use fsl_foundation::native_pl3::framing;
 #[path = "../src/native_pl3_qualification/gateway_fixture.rs"]
 mod gateway_fixture;
-#[path = "../src/native_pl3_qualification/native_call.rs"]
-mod native_call;
+use fsl_foundation::native_pl3::native_call;
 #[path = "../src/native_pl3_qualification/native_parent.rs"]
 mod native_parent;
 #[path = "../src/native_pl3_qualification/process_fixture.rs"]

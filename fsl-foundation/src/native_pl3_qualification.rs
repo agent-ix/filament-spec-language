@@ -2,6 +2,7 @@
 //! Funded native PL-3 transport and its owning result codec.
 
 use sha2::{Digest, Sha256};
+use thiserror::Error;
 
 pub mod framing;
 pub mod native_call;
@@ -36,5 +37,31 @@ impl std::fmt::Display for ContentDigest {
             write!(out, "{byte:02x}")?;
         }
         Ok(())
+    }
+}
+
+/// A malformed lower-case content digest.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+#[error("content digest must be 64 lower-case hexadecimal characters")]
+pub struct DigestError;
+
+impl std::str::FromStr for ContentDigest {
+    type Err = DigestError;
+
+    fn from_str(spelling: &str) -> Result<Self, Self::Err> {
+        let bytes = spelling.as_bytes();
+        if bytes.len() != 64 {
+            return Err(DigestError);
+        }
+        let mut digest = [0; 32];
+        for (pair, byte) in bytes.chunks_exact(2).zip(&mut digest) {
+            let nibble = |digit| match digit {
+                b'0'..=b'9' => Ok(digit - b'0'),
+                b'a'..=b'f' => Ok(digit - b'a' + 10),
+                _ => Err(DigestError),
+            };
+            *byte = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+        }
+        Ok(Self(digest))
     }
 }
