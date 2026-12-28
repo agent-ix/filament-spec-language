@@ -1,0 +1,918 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Checked registry for family-owned leaves in an AOT result.
+//!
+//! Eval deliberately erases family cause types behind public semantic traits.
+//! The registry is the inverse authority for those traits: both result
+//! directions share the same checked definitions, and an unregistered family
+//! or field schema fails closed.
+
+use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
+
+use filament_canonical::{Limits, Node, NodeRef, Sink, Writer};
+use filament_exact::{Bounds, StorageBudget, StorageLease};
+use filament_semantic_value::{
+    catalog::{
+        projection::{self, ProjectedFields, ProjectedUndefinedRecord},
+        CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
+    },
+    incomplete::IncompleteCoded,
+    value_path::RuntimeValuePath,
+};
+
+use crate::identity_text::WireLimits;
+
+impl filament_canonical::FixedShape for crate::runtime_value_path_wire::RuntimeValuePathWire {
+    // The path's repeated member is a flat step list; schema nesting depth is fixed.
+    const DEPTH: usize = 8;
+}
+
+/// A statically registered family result identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FamilyResultDefinition {
+    /// The result category.
+    pub category: FamilyResultCategory,
+    /// The exact public catalog identity. For undefined results, `code` is
+    /// the `UndefinedCoded::catalog_code()` spelling and `cause` is the
+    /// `UndefinedReason::as_str()` spelling.
+    pub code: &'static str,
+    /// The catalog cause, or undefined reason spelling.
+    pub cause: &'static str,
+    /// The producer prefix, when one is part of its public identity.
+    pub prefix: Option<&'static str>,
+    /// Exact catalog field names, in their registered order.
+    pub fields: &'static [&'static str],
+}
+
+/// The public semantic family-result category.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FamilyResultCategory {
+    /// A refusal.
+    Refused,
+    /// An undefined result.
+    Undefined,
+    /// A semantically incomplete result.
+    Incomplete,
+}
+
+/// A validated set of family-result identities shared by the writer and reader.
+#[derive(Clone, Copy, Debug)]
+pub struct FamilyResultRegistry<'a> {
+    definitions: &'a [FamilyResultDefinition],
+}
+
+impl<'a> FamilyResultRegistry<'a> {
+    /// Validate one definition set for use by both sides of the result codec.
+    pub fn new(definitions: &'a [FamilyResultDefinition]) -> Result<Self, FamilyRegistryError> {
+        for (index, definition) in definitions.iter().enumerate() {
+            if definition.code.is_empty() || definition.cause.is_empty() {
+                return Err(FamilyRegistryError::EmptyIdentity);
+            }
+            if definition.category == FamilyResultCategory::Undefined
+                && (undefined_reason(definition.cause).is_none()
+                    || definition.code
+                        != match definition.prefix {
+                            Some(prefix) => {
+                                // The definition is static. Validate the exact
+                                // public spelling without allocating a second catalog.
+                                if definition.code.len()
+                                    == prefix.len() + 1 + definition.cause.len()
+                                    && definition.code.starts_with(prefix)
+                                    && definition.code.as_bytes().get(prefix.len()) == Some(&b'/')
+                                    && &definition.code[prefix.len() + 1..] == definition.cause
+                                {
+                                    definition.code
+                                } else {
+                                    ""
+                                }
+                            }
+                            None => definition.cause,
+                        })
+            {
+                return Err(FamilyRegistryError::InvalidFields);
+            }
+            if definitions[..index].iter().any(|prior| {
+                prior.category == definition.category
+                    && prior.code == definition.code
+                    && prior.cause == definition.cause
+                    && prior.prefix == definition.prefix
+            }) {
+                return Err(FamilyRegistryError::DuplicateIdentity);
+            }
+            for (field_index, field) in definition.fields.iter().enumerate() {
+                if field.is_empty() || definition.fields[..field_index].contains(field) {
+                    return Err(FamilyRegistryError::InvalidFields);
+                }
+            }
+        }
+        Ok(Self { definitions })
+    }
+
+    /// The exact definitions used by the writer and reader.
+    pub fn definitions(&self) -> &'a [FamilyResultDefinition] {
+        self.definitions
+    }
+
+    fn find(
+        &self,
+        category: FamilyResultCategory,
+        code: &str,
+        cause: &str,
+        prefix: Option<&str>,
+    ) -> Option<&'a FamilyResultDefinition> {
+        self.definitions.iter().find(|definition| {
+            definition.category == category
+                && definition.code == code
+                && definition.cause == cause
+                && definition.prefix == prefix
+        })
+    }
+}
+
+/// A malformed or ambiguous family-result registry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum FamilyRegistryError {
+    /// A registered catalog identity has an empty code or cause.
+    #[error("family result identity is empty")]
+    EmptyIdentity,
+    /// The same category/code/cause was registered more than once.
+    #[error("family result identity is duplicated")]
+    DuplicateIdentity,
+    /// A field name is empty or repeated in one definition.
+    #[error("family result field set is invalid")]
+    InvalidFields,
+}
+
+/// Owner for typed Eval family results over native PL-3.
+///
+/// Construct one instance from the exact family definitions admitted for the
+/// call. Reuse that instance for the parent encoder and child decoder. Decoded
+/// family causes preserve each public semantic view (identity, category,
+/// fields, occurrence and value path) behind FSL-owned proxy types.
+pub struct FamilyResultOwner<'a> {
+    registry: FamilyResultRegistry<'a>,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    types: &'a filament_semantic_value::declaration::TypeEnvironment,
+}
+
+/// The exact, location, and native failure leaves admitted by one runtime.
+///
+/// Implementations are constructed from the same checked type, identity,
+/// invariant, and supplied-value definitions that produce the leaves. The
+/// family-result registry is kept separate because its dynamic producer types
+/// are erased behind semantic traits.
+pub trait NativeResultLeafAuthorities: filament_eval::result_wire::ResultLeaf<filament_exact::Value>
+    + filament_eval::result_wire::ResultLeaf<filament_semantic_value::loss::ValueLoss>
+    + filament_eval::result_wire::ResultLeaf<filament_semantic_value::location::ExpressionLocation>
+    + filament_eval::result_wire::ResultLeaf<filament_exact::Location>
+    + filament_eval::result_wire::ResultLeaf<filament_exact::NodeKey>
+    + filament_eval::result_wire::ResultLeaf<filament_exact::Stop>
+    + filament_eval::result_wire::ResultLeaf<filament_exact::StopRecord>
+    + filament_eval::result_wire::ResultLeaf<filament_exact::CheckedInvariantCause>
+    + filament_eval::result_wire::ResultLeaf<filament_semantic_value::call::InputRefusal>
+    + filament_eval::result_wire::ResultLeaf<filament_eval::CallAdmissionFailure>
+    + filament_eval::result_wire::ResultLeaf<filament_semantic_value::declaration::EnvironmentFailure>
+    + filament_eval::result_wire::ResultLeaf<filament_semantic_value::supplied_stop::SuppliedStop>
+    + filament_eval::result_wire::ResultLeaf<
+        filament_semantic_value::supplied_stop::UnsupportedHelperStop,
+    > + filament_eval::result_wire::ResultLeaf<filament_eval::UnsupportedEntry>
+{
+    /// Resolve one registered invariant's exact wire identity.
+    fn fault_identity(
+        &self,
+        stage: &str,
+        invariant: &str,
+    ) -> Option<filament_eval::result_wire::FaultIdentity>;
+}
+
+/// The single `ResultOwners` adapter shared by native call encoding and decoding.
+pub struct NativeResultOwners<'a, L> {
+    leaves: L,
+    family: FamilyResultOwner<'a>,
+}
+
+impl<'a, L> NativeResultOwners<'a, L> {
+    /// Bind one leaf authority set and one exact family registry.
+    pub const fn new(leaves: L, family: FamilyResultOwner<'a>) -> Self {
+        Self { leaves, family }
+    }
+
+    /// Borrow the admitted non-family leaf authorities.
+    pub const fn leaves(&self) -> &L {
+        &self.leaves
+    }
+
+    /// Borrow the exact family registry used by both codec directions.
+    pub const fn family(&self) -> &FamilyResultOwner<'a> {
+        &self.family
+    }
+}
+
+impl<L: NativeResultLeafAuthorities>
+    filament_eval::result_wire::ResultLeaf<filament_eval::FamilyResult>
+    for NativeResultOwners<'_, L>
+{
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_eval::FamilyResult,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        filament_eval::result_wire::ResultLeaf::write(&self.family, value, writer)
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_eval::FamilyResult, filament_eval::result_wire::ResultWireError> {
+        filament_eval::result_wire::ResultLeaf::read(&self.family, value, scope)
+    }
+}
+
+macro_rules! forward_leaf {
+    ($($leaf:ty),+ $(,)?) => {
+        $(impl<L: NativeResultLeafAuthorities> filament_eval::result_wire::ResultLeaf<$leaf>
+            for NativeResultOwners<'_, L>
+        {
+            fn write<S: Sink + ?Sized>(
+                &self,
+                value: &$leaf,
+                writer: &mut Writer<'_, S>,
+            ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+                filament_eval::result_wire::ResultLeaf::write(&self.leaves, value, writer)
+            }
+
+            fn read(
+                &self,
+                value: NodeRef<'_>,
+                scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+            ) -> Result<$leaf, filament_eval::result_wire::ResultWireError> {
+                filament_eval::result_wire::ResultLeaf::read(&self.leaves, value, scope)
+            }
+        })+
+    };
+}
+
+forward_leaf!(
+    filament_exact::Value,
+    filament_semantic_value::loss::ValueLoss,
+    filament_semantic_value::location::ExpressionLocation,
+    filament_exact::Location,
+    filament_exact::NodeKey,
+    filament_exact::Stop,
+    filament_exact::StopRecord,
+    filament_exact::CheckedInvariantCause,
+    filament_semantic_value::call::InputRefusal,
+    filament_eval::CallAdmissionFailure,
+    filament_semantic_value::declaration::EnvironmentFailure,
+    filament_semantic_value::supplied_stop::SuppliedStop,
+    filament_semantic_value::supplied_stop::UnsupportedHelperStop,
+    filament_eval::UnsupportedEntry,
+);
+
+impl<L: NativeResultLeafAuthorities> filament_eval::result_wire::ResultOwners
+    for NativeResultOwners<'_, L>
+{
+    fn fault_identity(
+        &self,
+        stage: &str,
+        invariant: &str,
+    ) -> Option<filament_eval::result_wire::FaultIdentity> {
+        self.leaves.fault_identity(stage, invariant)
+    }
+}
+
+impl<'a> FamilyResultOwner<'a> {
+    /// Bind one checked family registry to the call's wire authority.
+    pub const fn new(
+        registry: FamilyResultRegistry<'a>,
+        bounds: &'a Bounds,
+        storage: &'a StorageBudget,
+        types: &'a filament_semantic_value::declaration::TypeEnvironment,
+    ) -> Self {
+        Self {
+            registry,
+            bounds,
+            storage,
+            types,
+        }
+    }
+
+    /// The registry shared by both result directions.
+    pub const fn registry(&self) -> FamilyResultRegistry<'a> {
+        self.registry
+    }
+
+    fn registered(
+        &self,
+        category: FamilyResultCategory,
+        code: &str,
+        cause: &str,
+        prefix: Option<&str>,
+    ) -> Result<&FamilyResultDefinition, filament_eval::result_wire::ResultWireError> {
+        self.registry
+            .find(category, code, cause, prefix)
+            .ok_or(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
+    }
+}
+
+#[derive(Debug)]
+struct WireRefusal {
+    code: CatalogCode,
+    fields: BTreeMap<&'static str, String>,
+}
+
+impl CatalogCoded for WireRefusal {
+    fn catalog_code(&self) -> CatalogCode {
+        self.code
+    }
+
+    fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
+        Some(self.fields.clone())
+    }
+
+    fn project_catalog_fields(
+        &self,
+        output: &mut projection::FieldFormatter<'_>,
+    ) -> Result<Option<()>, projection::ProjectionFailure> {
+        for (name, value) in &self.fields {
+            output.text(name, value)?;
+        }
+        Ok(Some(()))
+    }
+}
+
+#[derive(Debug)]
+struct WireUndefined {
+    record: UndefinedRecord,
+    prefix: Option<&'static str>,
+}
+
+impl UndefinedCoded for WireUndefined {
+    fn undefined_record(&self) -> UndefinedRecord {
+        self.record.clone()
+    }
+
+    fn catalog_prefix(&self) -> Option<&'static str> {
+        self.prefix
+    }
+
+    fn project_undefined_record(
+        &self,
+        output: &mut projection::FieldFormatter<'_>,
+    ) -> Result<UndefinedReason, projection::ProjectionFailure> {
+        for (name, value) in &self.record.fields {
+            output.text(name, value)?;
+        }
+        Ok(self.record.reason)
+    }
+}
+
+#[derive(Debug)]
+struct WireIncomplete {
+    code: CatalogCode,
+    fields: BTreeMap<&'static str, String>,
+    occurrence_index: Option<usize>,
+    value_path: Option<RuntimeValuePath>,
+}
+
+impl IncompleteCoded for WireIncomplete {
+    fn catalog_code(&self) -> CatalogCode {
+        self.code
+    }
+
+    fn value_path(&self) -> Option<&RuntimeValuePath> {
+        self.value_path.as_ref()
+    }
+
+    fn occurrence_index(&self) -> Option<usize> {
+        self.occurrence_index
+    }
+
+    fn project_incomplete_fields(
+        &self,
+        output: &mut projection::FieldFormatter<'_>,
+    ) -> Result<Option<()>, projection::ProjectionFailure> {
+        for (name, value) in &self.fields {
+            output.text(name, value)?;
+        }
+        Ok(Some(()))
+    }
+}
+
+impl filament_eval::result_wire::ResultLeaf<filament_eval::FamilyResult> for FamilyResultOwner<'_> {
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &filament_eval::FamilyResult,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_eval::result_wire::ResultWireError> {
+        let mut leases = Vec::<StorageLease>::new();
+        let (category, definition, fields, extra) = match value {
+            filament_eval::FamilyResult::Refused(cause) => {
+                let code = cause.catalog_code();
+                let definition = self.registered(
+                    FamilyResultCategory::Refused,
+                    code.code(),
+                    code.cause(),
+                    code.prefix(),
+                )?;
+                let projected = project_fields(definition, || {
+                    projection::catalog_fields(
+                        cause.as_ref(),
+                        self.bounds,
+                        self.storage,
+                        &mut |bytes| retain_projection_bytes(bytes, &mut leases, self.storage),
+                    )
+                })?;
+                (
+                    FamilyResultCategory::Refused,
+                    definition,
+                    FamilyFields::Projected(projected),
+                    FamilyExtra::None,
+                )
+            }
+            filament_eval::FamilyResult::Undefined(cause) => {
+                let code = cause.catalog_code();
+                let definition = self
+                    .registry
+                    .definitions
+                    .iter()
+                    .find(|definition| {
+                        definition.category == FamilyResultCategory::Undefined
+                            && definition.code == code
+                            && definition.prefix == cause.catalog_prefix()
+                    })
+                    .ok_or(filament_eval::result_wire::ResultWireError::UnsupportedOwner)?;
+                let (fields, reason) = project_undefined_fields(definition, || {
+                    projection::undefined_record(
+                        cause.as_ref(),
+                        self.bounds,
+                        self.storage,
+                        &mut |bytes| retain_projection_bytes(bytes, &mut leases, self.storage),
+                    )
+                })?;
+                (
+                    FamilyResultCategory::Undefined,
+                    definition,
+                    FamilyFields::Projected(fields),
+                    FamilyExtra::Undefined(reason),
+                )
+            }
+            filament_eval::FamilyResult::Incomplete(cause) => {
+                let code = cause.catalog_code();
+                let definition = self.registered(
+                    FamilyResultCategory::Incomplete,
+                    code.code(),
+                    code.cause(),
+                    code.prefix(),
+                )?;
+                let projected = project_fields(definition, || {
+                    projection::incomplete_fields(
+                        cause.as_ref(),
+                        self.bounds,
+                        self.storage,
+                        &mut |bytes| retain_projection_bytes(bytes, &mut leases, self.storage),
+                    )
+                })?;
+                let path = cause
+                    .value_path()
+                    .map(|path| {
+                        crate::runtime_value_path_wire::RuntimeValuePathWire::of(
+                            path,
+                            &WireLimits::new(self.bounds, self.storage),
+                        )
+                        .map_err(value_wire_error)
+                    })
+                    .transpose()?;
+                (
+                    FamilyResultCategory::Incomplete,
+                    definition,
+                    FamilyFields::Projected(projected),
+                    FamilyExtra::Incomplete(cause.occurrence_index(), path),
+                )
+            }
+        };
+
+        writer.begin_array()?;
+        writer.string(category.as_str())?;
+        writer.string(definition.code)?;
+        writer.string(definition.cause)?;
+        match definition.prefix {
+            Some(prefix) => writer.string(prefix)?,
+            None => writer.null()?,
+        }
+        match &fields {
+            FamilyFields::Projected(fields) => write_fields(fields.iter(), definition, writer)?,
+        }
+        match extra {
+            FamilyExtra::None => writer.null()?,
+            FamilyExtra::Undefined(reason) => writer.string(reason.as_str())?,
+            FamilyExtra::Incomplete(index, path) => {
+                writer.begin_array()?;
+                write_optional_index(index, writer)?;
+                if let Some(path) = path {
+                    writer.serialize(&path)?;
+                } else {
+                    writer.null()?;
+                }
+                writer.end_array()?;
+            }
+        }
+        writer.end_array()?;
+        Ok(())
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<filament_eval::FamilyResult, filament_eval::result_wire::ResultWireError> {
+        use filament_eval::result_wire::ResultWireError;
+        let Node::Array(mut members) = value.node() else {
+            return Err(ResultWireError::Invalid);
+        };
+        let (
+            Some(category),
+            Some(code),
+            Some(cause),
+            Some(prefix),
+            Some(fields),
+            Some(extra),
+            None,
+        ) = (
+            members.next(),
+            members.next(),
+            members.next(),
+            members.next(),
+            members.next(),
+            members.next(),
+            members.next(),
+        )
+        else {
+            return Err(ResultWireError::Invalid);
+        };
+        let category = FamilyResultCategory::parse(node_text(category)?)?;
+        let code = node_text(code)?;
+        let cause = node_text(cause)?;
+        let prefix = match prefix.node() {
+            Node::Null => None,
+            Node::String(value) => Some(value),
+            _ => return Err(ResultWireError::Invalid),
+        };
+        let definition = self.registered(category, code, cause, prefix)?;
+        let fields = read_fields(fields, definition, scope)?;
+        match category {
+            FamilyResultCategory::Refused => {
+                if !matches!(extra.node(), Node::Null) {
+                    return Err(ResultWireError::Invalid);
+                }
+                Ok(filament_eval::FamilyResult::Refused(retain_box(
+                    scope,
+                    WireRefusal {
+                        code: catalog_code(definition),
+                        fields,
+                    },
+                )?))
+            }
+            FamilyResultCategory::Undefined => {
+                let reason = undefined_reason(cause).ok_or(ResultWireError::Invalid)?;
+                if node_text(extra)? != reason.as_str() {
+                    return Err(ResultWireError::Invalid);
+                }
+                Ok(filament_eval::FamilyResult::Undefined(retain_box(
+                    scope,
+                    WireUndefined {
+                        record: UndefinedRecord { reason, fields },
+                        prefix: definition.prefix,
+                    },
+                )?))
+            }
+            FamilyResultCategory::Incomplete => {
+                let (occurrence_index, value_path) = self.read_incomplete_extra(extra, scope)?;
+                Ok(filament_eval::FamilyResult::Incomplete(retain_box(
+                    scope,
+                    WireIncomplete {
+                        code: catalog_code(definition),
+                        fields,
+                        occurrence_index,
+                        value_path,
+                    },
+                )?))
+            }
+        }
+    }
+}
+
+impl FamilyResultOwner<'_> {
+    fn read_incomplete_extra(
+        &self,
+        node: NodeRef<'_>,
+        scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    ) -> Result<
+        (Option<usize>, Option<RuntimeValuePath>),
+        filament_eval::result_wire::ResultWireError,
+    > {
+        use filament_eval::result_wire::ResultWireError;
+        let Node::Array(mut items) = node.node() else {
+            return Err(ResultWireError::Invalid);
+        };
+        let (Some(index), Some(path), None) = (items.next(), items.next(), items.next()) else {
+            return Err(ResultWireError::Invalid);
+        };
+        let occurrence_index = read_optional_index(index)?;
+        let value_path = if matches!(path.node(), Node::Null) {
+            None
+        } else {
+            let bytes = filament_canonical::to_vec(
+                &path,
+                Limits::new(self.bounds.limits().text_input_bytes),
+            )
+            .map_err(ResultWireError::Canonical)?;
+            scope.retain_bytes(bytes.len())?;
+            let wire: crate::runtime_value_path_wire::RuntimeValuePathWire =
+                serde_json::from_slice(&bytes).map_err(|_| ResultWireError::Invalid)?;
+            Some(
+                wire.read(crate::value_wire::ValueWireContext::new(
+                    self.types,
+                    WireLimits::new(scope.bounds(), scope.storage()),
+                ))
+                .map_err(|error| match error {
+                    crate::value_wire::ValueWireError::Stopped(stop) => {
+                        ResultWireError::Stopped(stop)
+                    }
+                    _ => ResultWireError::Invalid,
+                })?,
+            )
+        };
+        Ok((occurrence_index, value_path))
+    }
+}
+
+enum FamilyExtra {
+    None,
+    Undefined(UndefinedReason),
+    Incomplete(
+        Option<usize>,
+        Option<crate::runtime_value_path_wire::RuntimeValuePathWire>,
+    ),
+}
+
+enum FamilyFields {
+    Projected(ProjectedFields),
+}
+
+impl FamilyResultCategory {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Refused => "refused",
+            Self::Undefined => "undefined",
+            Self::Incomplete => "incomplete",
+        }
+    }
+
+    fn parse(value: &str) -> Result<Self, filament_eval::result_wire::ResultWireError> {
+        match value {
+            "refused" => Ok(Self::Refused),
+            "undefined" => Ok(Self::Undefined),
+            "incomplete" => Ok(Self::Incomplete),
+            _ => Err(filament_eval::result_wire::ResultWireError::Invalid),
+        }
+    }
+}
+
+fn catalog_code(definition: &FamilyResultDefinition) -> CatalogCode {
+    match definition.prefix {
+        Some(prefix) => CatalogCode::new(definition.code, definition.cause).with_prefix(prefix),
+        None => CatalogCode::new(definition.code, definition.cause),
+    }
+}
+
+fn undefined_reason(value: &str) -> Option<UndefinedReason> {
+    [
+        UndefinedReason::PreconditionFalse,
+        UndefinedReason::AbsentKey,
+        UndefinedReason::IncompleteClosure,
+        UndefinedReason::OnlyNotOne,
+    ]
+    .into_iter()
+    .find(|reason| reason.as_str() == value)
+}
+
+fn project_fields(
+    definition: &FamilyResultDefinition,
+    projection: impl FnOnce() -> Result<
+        Result<Option<ProjectedFields>, projection::ProjectionUnavailable>,
+        projection::ProjectionError<filament_exact::Stop>,
+    >,
+) -> Result<ProjectedFields, filament_eval::result_wire::ResultWireError> {
+    let result = projection().map_err(|error| match error {
+        projection::ProjectionError::Stopped(stop) | projection::ProjectionError::Caller(stop) => {
+            filament_eval::result_wire::ResultWireError::Stopped(stop)
+        }
+    })?;
+    let fields = match result {
+        Ok(Some(fields)) => fields,
+        Ok(None) | Err(_) => {
+            return Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
+        }
+    };
+    if fields.len() != definition.fields.len()
+        || definition
+            .fields
+            .iter()
+            .any(|name| fields.get(name).is_none())
+    {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    }
+    Ok(fields)
+}
+
+fn project_undefined_fields(
+    definition: &FamilyResultDefinition,
+    projection: impl FnOnce() -> Result<
+        Result<ProjectedUndefinedRecord, projection::ProjectionUnavailable>,
+        projection::ProjectionError<filament_exact::Stop>,
+    >,
+) -> Result<(ProjectedFields, UndefinedReason), filament_eval::result_wire::ResultWireError> {
+    let result = projection().map_err(|error| match error {
+        projection::ProjectionError::Stopped(stop) | projection::ProjectionError::Caller(stop) => {
+            filament_eval::result_wire::ResultWireError::Stopped(stop)
+        }
+    })?;
+    let record = match result {
+        Ok(record) => record,
+        Err(_) => return Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner),
+    };
+    if record.reason.as_str() != definition.cause
+        || record.fields.len() != definition.fields.len()
+        || definition
+            .fields
+            .iter()
+            .any(|name| record.fields.get(name).is_none())
+    {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    }
+    Ok((record.fields, record.reason))
+}
+
+fn retain_projection_bytes(
+    bytes: usize,
+    leases: &mut Vec<StorageLease>,
+    storage: &StorageBudget,
+) -> Result<(), filament_exact::Stop> {
+    leases.try_reserve(1).map_err(|_| {
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: core::mem::size_of::<StorageLease>(),
+        })
+    })?;
+    leases.push(storage.reserve(filament_exact::length_amount(bytes))?);
+    Ok(())
+}
+
+fn checked_fields<'a>(
+    fields: impl Iterator<Item = (&'static str, &'a str)>,
+    definition: &FamilyResultDefinition,
+) -> Result<Vec<(&'static str, &'a str)>, filament_eval::result_wire::ResultWireError> {
+    let fields = fields.collect::<Vec<_>>();
+    if fields.len() != definition.fields.len()
+        || definition
+            .fields
+            .iter()
+            .any(|name| !fields.iter().any(|(actual, _)| actual == name))
+    {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    }
+    Ok(fields)
+}
+
+fn write_fields<'a, S: Sink + ?Sized>(
+    fields: impl Iterator<Item = (&'static str, &'a str)>,
+    definition: &FamilyResultDefinition,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    let fields = checked_fields(fields, definition)?;
+    writer.begin_array()?;
+    for name in definition.fields {
+        let value = fields
+            .iter()
+            .find_map(|(actual, value)| (*actual == *name).then_some(*value))
+            .ok_or(filament_eval::result_wire::ResultWireError::Invalid)?;
+        writer.begin_array()?;
+        writer.string(name)?;
+        writer.string(value)?;
+        writer.end_array()?;
+    }
+    writer.end_array()?;
+    Ok(())
+}
+
+fn read_fields(
+    node: NodeRef<'_>,
+    definition: &FamilyResultDefinition,
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+) -> Result<BTreeMap<&'static str, String>, filament_eval::result_wire::ResultWireError> {
+    use filament_eval::result_wire::ResultWireError;
+    let Node::Array(mut entries) = node.node() else {
+        return Err(ResultWireError::Invalid);
+    };
+    if entries.len() != definition.fields.len() {
+        return Err(ResultWireError::Invalid);
+    }
+    let mut fields = BTreeMap::new();
+    scope.retain_bytes(core::mem::size_of::<(&'static str, String)>() * definition.fields.len())?;
+    for expected in definition.fields {
+        scope.bounds().poll()?;
+        let Some(entry) = entries.next() else {
+            return Err(ResultWireError::Invalid);
+        };
+        let Node::Array(mut pair) = entry.node() else {
+            return Err(ResultWireError::Invalid);
+        };
+        let (Some(name), Some(value), None) = (pair.next(), pair.next(), pair.next()) else {
+            return Err(ResultWireError::Invalid);
+        };
+        if node_text(name)? != *expected {
+            return Err(ResultWireError::Invalid);
+        }
+        fields.insert(*expected, retain_text(scope, node_text(value)?)?);
+    }
+    Ok(fields)
+}
+
+fn node_text(node: NodeRef<'_>) -> Result<&str, filament_eval::result_wire::ResultWireError> {
+    match node.node() {
+        Node::String(text) => Ok(text),
+        _ => Err(filament_eval::result_wire::ResultWireError::Invalid),
+    }
+}
+
+fn write_optional_index<S: Sink + ?Sized>(
+    index: Option<usize>,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), filament_eval::result_wire::ResultWireError> {
+    if let Some(index) = index {
+        writer.string(&index.to_string())?;
+    } else {
+        writer.null()?;
+    }
+    Ok(())
+}
+
+fn read_optional_index(
+    node: NodeRef<'_>,
+) -> Result<Option<usize>, filament_eval::result_wire::ResultWireError> {
+    match node.node() {
+        Node::Null => Ok(None),
+        Node::String(text)
+            if !text.is_empty()
+                && (text == "0" || !text.starts_with('0'))
+                && text.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            text.parse()
+                .map(Some)
+                .map_err(|_| filament_eval::result_wire::ResultWireError::Invalid)
+        }
+        _ => Err(filament_eval::result_wire::ResultWireError::Invalid),
+    }
+}
+
+fn value_wire_error(
+    error: crate::value_wire::ValueWireError,
+) -> filament_eval::result_wire::ResultWireError {
+    match error {
+        crate::value_wire::ValueWireError::Stopped(stop) => {
+            filament_eval::result_wire::ResultWireError::Stopped(stop)
+        }
+        _ => filament_eval::result_wire::ResultWireError::Invalid,
+    }
+}
+
+fn retain_text(
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    value: &str,
+) -> Result<String, filament_eval::result_wire::ResultWireError> {
+    use filament_eval::result_wire::ResultWireError;
+    scope.bounds().check(
+        filament_exact::LimitKind::TextInputBytes,
+        filament_exact::length_amount(value.len()),
+    )?;
+    scope.retain_bytes(value.len())?;
+    let mut retained = String::new();
+    retained.try_reserve_exact(value.len()).map_err(|_| {
+        ResultWireError::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: value.len(),
+            },
+        ))
+    })?;
+    retained.push_str(value);
+    Ok(retained)
+}
+
+fn retain_box<T>(
+    scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
+    value: T,
+) -> Result<Box<T>, filament_eval::result_wire::ResultWireError> {
+    scope.retain_bytes(core::mem::size_of::<T>())?;
+    Ok(Box::new(value))
+}
