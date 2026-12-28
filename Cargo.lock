@@ -1883,6 +1883,7 @@ version = "0.1.0"
 dependencies = [
  "allocation-counter",
  "filament-canonical",
+ "filament-eval",
  "filament-exact",
  "filament-semantic-value",
  "filament-walk",
@@ -1894,6 +1895,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
  "toml",
 ]
