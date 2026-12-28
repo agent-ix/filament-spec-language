@@ -339,8 +339,9 @@ impl PackedLayout {
                     requested_bytes: usize::MAX,
                 })
             })?;
+        let lease_bytes = ModelRowArena::one_row_storage_bytes(byte_len);
         bounds.poll()?;
-        let lease = storage.reserve(u64::try_from(byte_len).unwrap_or(u64::MAX))?;
+        let lease = storage.reserve(u64::try_from(lease_bytes).unwrap_or(u64::MAX))?;
         let mut writer = BitWriter::with_capacity(byte_len).map_err(|()| {
             Stop::Physical(filament_exact::PhysicalStop::Allocation {
                 requested_bytes: byte_len,
@@ -424,7 +425,7 @@ impl PackedLayout {
             Ok(id) => id,
             Err(ModelRowError::Allocation) => {
                 return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                    requested_bytes: byte_len,
+                    requested_bytes: lease_bytes,
                 }));
             }
             Err(
@@ -1201,6 +1202,82 @@ mod tests {
         &state.populations[&declaration("population")]["member"].fields[&declaration("field")]
     }
 
+    fn assert_typed_round_trip(value_type: ValueType, value: Value) {
+        let layout = layout(value_type);
+        let original = state_with_value(value);
+        let packed = pack(&layout, &original).expect("bounded value packs");
+        let restored = unpack(&layout, &packed).expect("bounded value restores");
+        assert_eq!(
+            pack(&layout, &restored),
+            Some(packed),
+            "restored value preserves its exact packed identity"
+        );
+    }
+
+    #[trace("TC-1417", "FR-101-AC-21")]
+    #[test]
+    fn bounded_sequence_set_bag_and_map_round_trip() {
+        roomy(|bounds, storage| {
+            let range = || {
+                ValueType::Int(
+                    filament_exact::IntegerInterval::construct(
+                        Integer::from(0),
+                        Integer::from(7),
+                        bounds,
+                        storage,
+                    )
+                    .expect("nonempty integer range"),
+                )
+            };
+            let bound = Some(filament_exact::CardinalityBound::new(0, 3).expect("valid bound"));
+            for kind in [
+                CollectionKind::Sequence,
+                CollectionKind::Set,
+                CollectionKind::Bag,
+                CollectionKind::OrderedSet,
+            ] {
+                let collection_type = CollectionType::new(kind, range(), bound);
+                let value = completed(form_collection(
+                    &collection_type,
+                    vec![
+                        Value::Integer(Integer::from(3)),
+                        Value::Integer(Integer::from(1)),
+                    ],
+                    bounds,
+                    storage,
+                ))
+                .expect("valid bounded collection");
+                let value_type = ValueType::Collection(admitted(
+                    collection_type
+                        .checked_copy(bounds, storage)
+                        .expect("type descriptor copy"),
+                ));
+                assert_typed_round_trip(value_type, value);
+            }
+
+            let map_type = MapType::new(range(), range(), bound).expect("leaf map key type");
+            let map_value = from_admitted_map(
+                map_type
+                    .checked_copy(bounds, storage)
+                    .expect("map type copy"),
+                vec![
+                    (
+                        Value::Integer(Integer::from(2)),
+                        Value::Integer(Integer::from(5)),
+                    ),
+                    (
+                        Value::Integer(Integer::from(1)),
+                        Value::Integer(Integer::from(4)),
+                    ),
+                ],
+                bounds,
+                storage,
+            )
+            .expect("valid bounded map");
+            assert_typed_round_trip(ValueType::Map(admitted(map_type)), map_value);
+        });
+    }
+
     fn layout(value_type: ValueType) -> PackedLayout {
         layout_with_references(value_type, &BTreeMap::new())
     }
@@ -1270,6 +1347,28 @@ mod tests {
             }
         }
         assert!(pack(&layout, &state(101)).is_none());
+    }
+
+    #[trace("TC-1417", "FR-101-AC-21")]
+    #[test]
+    fn packed_rows_compare_across_equivalent_owners_but_not_unequal_layouts() {
+        let first_layout = layout(ValueType::Boolean);
+        let equivalent_layout = layout(ValueType::Boolean);
+        let first =
+            pack(&first_layout, &state_with_value(Value::Boolean(true))).expect("boolean packs");
+        let equivalent = pack(&equivalent_layout, &state_with_value(Value::Boolean(true)))
+            .expect("same checked state packs under another owner");
+        assert_eq!(
+            first, equivalent,
+            "layout identity is structural across owners"
+        );
+
+        let integer_layout = layout(integer_type(0, 1));
+        let same_bits = pack(&integer_layout, &state(1)).expect("integer packs");
+        assert_ne!(
+            first, same_bits,
+            "equal bits under unequal schemas are not equal states"
+        );
     }
 
     #[trace("TC-1417", "FR-101-AC-21")]

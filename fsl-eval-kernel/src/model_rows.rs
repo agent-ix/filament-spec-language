@@ -69,6 +69,13 @@ impl Drop for ModelRowId {
             }
         }
         data.free_indices.push(self.index);
+        if data.buckets.is_empty() {
+            data.rows.clear();
+            data.rows.shrink_to_fit();
+            data.free_indices.clear();
+            data.free_indices.shrink_to_fit();
+            data.buckets.shrink_to_fit();
+        }
     }
 }
 
