@@ -745,9 +745,6 @@ impl ExactApplication<'_> {
         storage: &StorageBudget,
     ) -> Result<Option<Value>, Stop> {
         bounds.poll()?;
-        if let (Self::BytesConcat, [Value::Bytes(left), Value::Bytes(right)]) = (self, operands) {
-            return Value::concat_bytes(left, right, bounds, storage).map(Some);
-        }
         let arithmetic = match (self, operands) {
             (Self::IntegerOrder(operator), [Value::Integer(left), Value::Integer(right)]) => {
                 return match order_numbers(
@@ -855,6 +852,9 @@ impl ExactApplication<'_> {
             (Self::CollectionSize, [Value::Map(map)]) => {
                 let size = fsl_eval_kernel::collections::map_size(map);
                 return Ok(Some(Value::Integer(size)));
+            }
+            (Self::BytesConcat, [Value::Bytes(left), Value::Bytes(right)]) => {
+                return Value::concat_bytes(left, right, bounds, storage).map(Some);
             }
             (Self::CollectionContains, [Value::Map(map), key]) => {
                 return fsl_eval_kernel::collections::map_contains(map, key, bounds, storage)
@@ -1161,7 +1161,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-093-AC-78")]
+    #[trace("FSpec-FR-322-AC-103", "FR-049-AC-6")]
     fn bytes_concat_uses_the_bounded_exact_operation() {
         use filament_exact::{Cancel, LimitKind, Needed, StorageClass, ValueLimits};
 
@@ -1185,6 +1185,14 @@ mod tests {
         assert!(ExactApplication::BytesConcat
             .admits_domains(
                 [&ValueType::Bytes, &ValueType::Bytes].into_iter(),
+                &ValueType::Bytes,
+                &bounds,
+                &storage,
+            )
+            .unwrap());
+        assert!(!ExactApplication::BytesConcat
+            .admits_domains(
+                [&ValueType::Bytes, &ValueType::JsonObject].into_iter(),
                 &ValueType::Bytes,
                 &bounds,
                 &storage,

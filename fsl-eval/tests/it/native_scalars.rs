@@ -10,7 +10,8 @@
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    FieldValue, Integer, JsonObject, Outcome, TextPayload, TextProfile, TextType, Uuid, Value,
+    FieldValue, Integer, JsonObject, LimitKind, Needed, Outcome, Stop, TextPayload, TextProfile,
+    TextType, Uuid, Value, ValueLimits,
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -357,6 +358,26 @@ fn bytes_equality_length_concat_and_literals() {
             "{outcome:?}"
         );
     }
+    let narrow = route::bounds_of(ValueLimits {
+        text_input_bytes: 2,
+        ..route::LIMITS
+    });
+    let denied = package
+        .call(
+            &QualifiedName::unqualified("catb", &bounds(), &storage()).unwrap(),
+            vec![bytes(&[0, 255]), bytes(&[16])],
+            &ObjectEnvironment::default(),
+            &mut route::root(&narrow),
+        )
+        .expect("both input byte sequences are admitted");
+    assert!(matches!(
+        denied.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::TextInputBytes,
+            bound: 2,
+            needed: Needed::Exact(3),
+        }))
+    ));
     assert!(truth(&package, "lit", vec![]));
 }
 

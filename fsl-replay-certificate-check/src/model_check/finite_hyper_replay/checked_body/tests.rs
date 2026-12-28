@@ -185,7 +185,7 @@ fn finite_body_foreign_graph_refuses_before_any_evaluation() {
             if record.record.catalog == filament_semantic_value::catalog::CatalogCode::new("invalid_runtime_input","foreign-checked-expression"))));
 }
 
-#[trace("FR-093-AC-78")]
+#[trace("FR-049-AC-6")]
 #[test]
 fn finite_body_bytes_concat_propagates_the_original_result_bound_stop() {
     let checked = checked("", "length(concat(Bytes(\"00\"), Bytes(\"ff\"))) = 2");
@@ -217,27 +217,20 @@ fn finite_body_bytes_concat_propagates_the_original_result_bound_stop() {
         &cancel,
     );
     let mut context = root.ctx();
-    let expression = package
-        .checker_record()
-        .finite_hyper_expression("Det", context.bounds(), context.builder())
-        .expect("expression lookup is bounded")
-        .expect("actual checked body");
     let result = super::evaluate(
         package,
-        &expression,
+        &full_expression,
         arguments(0),
         &ObjectEnvironment::default(),
         context.exec_mut(),
-    );
+    )
+    .expect("the admitted body returns its evaluation outcome");
     assert!(matches!(
-        result,
-        Err(CallFailure::Storage {
-            stop: Stop::ValueLimit {
-                limit: LimitKind::TextInputBytes,
-                bound: 1,
-                needed: Needed::Exact(2),
-            },
-            ..
-        })
+        result.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::TextInputBytes,
+            bound: 1,
+            needed: Needed::Exact(2),
+        }))
     ));
 }
