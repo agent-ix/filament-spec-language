@@ -228,10 +228,12 @@ impl ExactApplication {
         self,
         mut operands: impl ExactSizeIterator<Item = &'a ValueType>,
         result: &ValueType,
-    ) -> bool {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
         let is_integer =
             |operand: &ValueType| matches!(operand, ValueType::Integer | ValueType::Int(_));
-        match self {
+        Ok(match self {
             Self::IntegerOrder(_) => {
                 result == &ValueType::Boolean && operands.len() == 2 && operands.all(is_integer)
             }
@@ -259,39 +261,41 @@ impl ExactApplication {
                     && operands.len() == 1
                     && matches!(operands.next(), Some(ValueType::Collection(_)))
             }
-            Self::CollectionContains => {
-                result == &ValueType::Boolean
-                    && operands.len() == 2
-                    && matches!(
-                        (operands.next(), operands.next()),
-                        (Some(ValueType::Collection(collection)), Some(item))
-                        if collection.element() == item
-                    )
+            Self::CollectionContains if result == &ValueType::Boolean && operands.len() == 2 => {
+                match (operands.next(), operands.next()) {
+                    (Some(ValueType::Collection(collection)), Some(item)) => {
+                        collection.element().try_eq_bounded(item, bounds, storage)?
+                    }
+                    _ => false,
+                }
             }
-            Self::CollectionConvert => {
-                operands.len() == 1
-                    && matches!(
-                        (operands.next(), result),
-                        (Some(ValueType::Collection(source)), ValueType::Collection(target))
-                        if source.element() == target.element()
-                    )
-            }
-            Self::CollectionFlatten => {
-                operands.len() == 1
-                    && matches!(
-                        (operands.next(), result),
-                        (Some(ValueType::Collection(outer)), ValueType::Collection(target))
-                        if matches!(outer.element(), ValueType::Collection(inner)
-                            if inner.element() == target.element())
-                    )
-            }
+            Self::CollectionConvert if operands.len() == 1 => match (operands.next(), result) {
+                (Some(ValueType::Collection(source)), ValueType::Collection(target)) => source
+                    .element()
+                    .try_eq_bounded(target.element(), bounds, storage)?,
+                _ => false,
+            },
+            Self::CollectionFlatten if operands.len() == 1 => match (operands.next(), result) {
+                (Some(ValueType::Collection(outer)), ValueType::Collection(target)) => {
+                    match outer.element() {
+                        ValueType::Collection(inner) => {
+                            inner
+                                .element()
+                                .try_eq_bounded(target.element(), bounds, storage)?
+                        }
+                        _ => false,
+                    }
+                }
+                _ => false,
+            },
+            Self::CollectionContains | Self::CollectionConvert | Self::CollectionFlatten => false,
             Self::Ieee(conversion) => {
                 operands.len() == 1
                     && operands
                         .next()
                         .is_some_and(|source| conversion.admits(source, result))
             }
-        }
+        })
     }
 
     pub(crate) fn evaluate(

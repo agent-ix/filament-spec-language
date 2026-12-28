@@ -247,7 +247,11 @@ fn record_result<'a, Job: MemberSource<'a, S, A>, S, A>(
     };
     let projected = project(result.type_subject())?;
     if let Some(binding) = result.binding() {
-        if project(binding)?.value_type() != projected.value_type() {
+        if !project(binding)?.value_type().try_eq_bounded(
+            projected.value_type(),
+            bounds,
+            storage,
+        )? {
             return Err(invalid().into());
         }
     }
@@ -255,7 +259,7 @@ fn record_result<'a, Job: MemberSource<'a, S, A>, S, A>(
         .call_result_domain(result)
         .or_else(|| lower::canonical_scalar_domain(projected.value_type()))
         .ok_or_else(missing)?;
-    if domain != projected.value_type() {
+    if !domain.try_eq_bounded(projected.value_type(), bounds, storage)? {
         return Err(invalid().into());
     }
     let read = ReadSite::for_call_result(result, domain);

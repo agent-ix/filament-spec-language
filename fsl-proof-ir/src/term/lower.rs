@@ -452,27 +452,31 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             Placement::Inferred => None,
         };
         if let Some(target) = expected {
-            if projected.value_type() != target.2 {
+            if !projected
+                .value_type()
+                .try_eq_bounded(target.2, self.bounds, self.storage)?
+            {
                 return Err(self.invalid());
             }
             return Ok(target);
         }
         let projected = projected.value_type();
         let original = self.original.occurrence();
-        let domain = if projected == self.original.domain() {
-            self.original.domain()
-        } else if let Some(domain) = canonical_scalar_domain(projected) {
-            domain
-        } else {
-            let domain = self
-                .declarations
-                .inferred_type(original.package(), type_id)
-                .ok_or_else(|| self.missing())?;
-            if domain != projected {
-                return Err(self.invalid());
-            }
-            domain
-        };
+        let domain =
+            if projected.try_eq_bounded(self.original.domain(), self.bounds, self.storage)? {
+                self.original.domain()
+            } else if let Some(domain) = canonical_scalar_domain(projected) {
+                domain
+            } else {
+                let domain = self
+                    .declarations
+                    .inferred_type(original.package(), type_id)
+                    .ok_or_else(|| self.missing())?;
+                if !domain.try_eq_bounded(projected, self.bounds, self.storage)? {
+                    return Err(self.invalid());
+                }
+                domain
+            };
         let read = ReadSite::project(
             self.original.occurrence(),
             self.original.phase(),
@@ -534,7 +538,12 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
     ) -> Result<(), ProofRefusal<'a>> {
         let operands = &self.operands[first..];
         let exact = law.exact_application().ok_or_else(|| self.missing())?;
-        if !exact.admits_domains(operands.iter().map(|operand| operand.domain), target.2) {
+        if !exact.admits_domains(
+            operands.iter().map(|operand| operand.domain),
+            target.2,
+            self.bounds,
+            self.storage,
+        )? {
             return Err(self.invalid());
         }
         let CheckedTerm::Application {

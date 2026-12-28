@@ -426,7 +426,7 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
                 })?;
             exact_type.value_type()
         };
-        if original_domain != read.domain() {
+        if !original_domain.try_eq_bounded(read.domain(), bounds, storage)? {
             return Err(invalid().into());
         }
         let shape = builder.project_shape(*read, declarations, bounds, storage)?;

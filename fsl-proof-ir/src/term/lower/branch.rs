@@ -152,7 +152,10 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         let [output] = &self.operands[arm.first..] else {
             return Err(self.invalid());
         };
-        if output.domain != arm.result.2 {
+        if !output
+            .domain
+            .try_eq_bounded(arm.result.2, self.bounds, self.storage)?
+        {
             return Err(self.invalid());
         }
         let inputs = memory::boxed(std::iter::once(output.slot), self.retained, self.storage)?;

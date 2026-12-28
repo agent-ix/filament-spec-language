@@ -56,7 +56,11 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         };
         // The current lowering uses the original initializer's type loan.
         // An annotation requiring another domain needs that typed loan first.
-        if self.project_type(binder)?.value_type() != initializer.domain {
+        if !self.project_type(binder)?.value_type().try_eq_bounded(
+            initializer.domain,
+            self.bounds,
+            self.storage,
+        )? {
             return Err(self.missing());
         }
         let initializer = *initializer;
