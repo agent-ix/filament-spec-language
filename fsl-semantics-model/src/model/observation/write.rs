@@ -8,7 +8,9 @@ use filament_canonical::{
 };
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Bounds, Needed, PhysicalStop, Stop, StorageBudget, StorageLease};
+use ix_trace_rs::implements;
 
+use super::field_wire::{FieldFailure, FieldWire};
 use super::{fault, input_bytes_exceeded, AdmissionFailure, SnapshotValue};
 use crate::model::key::PopulationKey;
 
@@ -102,6 +104,7 @@ pub fn write_environment_document(
         &model.identity,
         populations,
         &[],
+        None,
     );
     let result = filament_canonical::to_vec(&document, Limits::new(u64::MAX));
     if let Some(failure) = document.failure.into_inner() {
@@ -113,13 +116,31 @@ pub fn write_environment_document(
 /// A candidate document backed by its original output reservation.
 #[derive(Debug)]
 pub struct EnvironmentDocument {
+    encoded: Encoded,
+}
+
+#[derive(Debug)]
+pub(super) struct Encoded {
     bytes: Vec<u8>,
-    _storage: StorageLease,
+    _storage: Option<StorageLease>,
 }
 
 impl EnvironmentDocument {
     /// Borrow the canonical bytes without releasing the original reservation.
     pub fn bytes(&self) -> &[u8] {
+        self.encoded.bytes()
+    }
+}
+
+impl Encoded {
+    pub(super) fn unfunded(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            _storage: None,
+        }
+    }
+
+    pub(super) fn bytes(&self) -> &[u8] {
         &self.bytes
     }
 }
@@ -129,6 +150,7 @@ impl EnvironmentDocument {
 /// The byte ceiling is the original snapshot reader's document-byte ceiling.
 /// This operation owns its canonical writer scratch and result buffer under
 /// the supplied storage budget. The document is published only on success.
+#[implements("FSpec-FR-840-AC-6")]
 pub fn write_environment_candidate(
     identity: &super::DocumentRef,
     model: &filament_checked::model::domain_package::DomainPackageRef,
@@ -138,14 +160,43 @@ pub fn write_environment_candidate(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<EnvironmentDocument, AdmissionFailure> {
-    bounds.poll()?;
+    let funding = Funding {
+        byte_limit,
+        bounds,
+        storage,
+    };
     let document = Document::new(
         &identity.authority,
         &identity.identity,
         &model.identity,
         populations,
         relationships,
+        Some(funding),
     );
+    let result = encode_funded(&document, funding);
+    if let Some(failure) = document.failure.into_inner() {
+        return Err(failure);
+    }
+    result.map(|encoded| EnvironmentDocument { encoded })
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Funding<'a> {
+    byte_limit: u64,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+}
+
+pub(super) fn encode_funded(
+    value: &impl Encode,
+    funding: Funding<'_>,
+) -> Result<Encoded, AdmissionFailure> {
+    let Funding {
+        byte_limit,
+        bounds,
+        storage,
+    } = funding;
+    bounds.poll()?;
     let mut scratch = CanonicalScratch {
         bounds,
         storage: storage.reserve(0)?,
@@ -159,20 +210,17 @@ pub fn write_environment_candidate(
     };
     let result = filament_canonical::encode_with_reservation(
         &mut output,
-        &document,
+        value,
         Limits::new(byte_limit),
         &mut scratch,
     );
     if let Some(stop) = scratch.stop.or(output.stop) {
         return Err(stop.into());
     }
-    if let Some(failure) = document.failure.into_inner() {
-        return Err(failure);
-    }
     match result {
-        Ok(_) => Ok(EnvironmentDocument {
+        Ok(_) => Ok(Encoded {
             bytes: output.bytes,
-            _storage: output.storage,
+            _storage: Some(output.storage),
         }),
         Err(Error::Limit(limit)) => Err(input_bytes_exceeded(
             limit.bound,
@@ -196,6 +244,7 @@ struct Document<'a> {
     model: &'a str,
     populations: &'a [EnvironmentPopulation],
     relationships: &'a [EnvironmentRelationship<'a>],
+    funding: Option<Funding<'a>>,
     failure: RefCell<Option<AdmissionFailure>>,
 }
 
@@ -206,6 +255,7 @@ impl<'a> Document<'a> {
         model: &'a str,
         populations: &'a [EnvironmentPopulation],
         relationships: &'a [EnvironmentRelationship<'a>],
+        funding: Option<Funding<'a>>,
     ) -> Self {
         Self {
             authority,
@@ -213,6 +263,7 @@ impl<'a> Document<'a> {
             model,
             populations,
             relationships,
+            funding,
             failure: RefCell::new(None),
         }
     }
@@ -239,15 +290,20 @@ impl<'a> Document<'a> {
             writer.begin_object()?;
             for (name, field) in &object.fields {
                 writer.name(name)?;
-                let field = field.to_json().map_err(|failure| {
-                    self.failure.replace(Some(failure));
-                    Error::Internal {
-                        invariant: "snapshot value has a canonical form",
+                let field = FieldWire {
+                    value: field,
+                    funding: self.funding,
+                };
+                match field.write(writer) {
+                    Ok(()) => {}
+                    Err(FieldFailure::Canonical(error)) => return Err(error),
+                    Err(FieldFailure::Admission(failure)) => {
+                        self.failure.replace(Some(failure));
+                        return Err(Error::Internal {
+                            invariant: "snapshot field funding preserves the admission stop",
+                        });
                     }
-                })?;
-                let result = field.encode_into(writer);
-                fsl_foundation::node_wire::discard_node_json(field);
-                result?;
+                }
             }
             writer.end_object()?;
             writer.end_object()?;
@@ -505,5 +561,66 @@ mod tests {
         assert_eq!(storage.live(), document.bytes().len() as u64);
         drop(document);
         assert_eq!(storage.live(), 0);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-840-AC-6", "FR-106-AC-53", "FR-106-AC-55")]
+    fn nested_candidate_fields_keep_wire_order_and_stop_on_storage_denial() {
+        use filament_exact::CollectionKind;
+
+        let bounds = Bounds::new(crate::value::limits::VALUE_LIMITS_UNLIMITED, Cancel::new());
+        let identity = super::super::DocumentRef {
+            authority: "unit".to_owned(),
+            identity: "nested".to_owned(),
+        };
+        let model = DomainPackageRef {
+            identity: "model".to_owned(),
+        };
+        let value = SnapshotValue::collection(
+            CollectionKind::Bag,
+            vec![SnapshotValue::integer("2"), SnapshotValue::integer("1")],
+        );
+        let depth = 256;
+        let value = (0..depth).fold(value, |held, _| SnapshotValue::sequence(vec![held]));
+        let populations = [EnvironmentPopulation {
+            population: PopulationKey::decode("items".to_owned()),
+            complete: true,
+            objects: vec![EnvironmentObject {
+                key: "item".to_owned(),
+                type_identity: DeclarationKey {
+                    package: "model".to_owned(),
+                    node: "type".to_owned(),
+                },
+                fields: vec![("nested".to_owned(), value)],
+            }],
+        }];
+
+        let run = |storage| {
+            write_environment_candidate(
+                &identity,
+                &model,
+                &populations,
+                &[],
+                1 << 16,
+                &bounds,
+                storage,
+            )
+        };
+        let tight = StorageBudget::new(StorageClass::Workspace, 2048);
+        assert!(matches!(run(&tight), Err(AdmissionFailure::Stopped(_))));
+        assert_eq!(tight.live(), 0);
+
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 23);
+        let output = run(&storage).unwrap();
+        let wire = fsl_foundation::unique_json::read(output.bytes()).unwrap();
+        let occurrence = (0..depth).fold(
+            &wire["populations"][0]["objects"][0]["fields"]["nested"],
+            |held, _| &held["sequence"][0],
+        );
+        assert_eq!(
+            occurrence,
+            &json!({"bag": [{"integer": "1"}, {"integer": "2"}]})
+        );
+        assert_eq!(storage.live(), output.bytes().len() as u64);
     }
 }

@@ -3770,6 +3770,7 @@ mod encode;
 mod extents;
 pub(crate) mod failure;
 pub use failure::observation_admission;
+mod field_wire;
 mod frame;
 mod initial;
 mod preparation;
