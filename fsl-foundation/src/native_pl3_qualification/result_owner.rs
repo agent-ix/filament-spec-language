@@ -955,6 +955,14 @@ fn value_wire_error(
         crate::value_wire::ValueWireError::Stopped(stop) => {
             filament_eval::result_wire::ResultWireError::Stopped(stop)
         }
+        crate::value_wire::ValueWireError::Canonical(
+            filament_canonical::Error::Allocation { requested }
+            | filament_canonical::Error::ReservationDenied { requested },
+        ) => filament_eval::result_wire::ResultWireError::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: requested,
+            },
+        )),
         _ => filament_eval::result_wire::ResultWireError::Invalid,
     }
 }
