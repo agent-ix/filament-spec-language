@@ -836,7 +836,7 @@ impl PackedValueType {
                     .checked_mul(std::mem::size_of::<usize>())
                     .ok_or_else(|| {
                         Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                            requested_bytes: u64::MAX,
+                            requested_bytes: usize::MAX,
                         })
                     })?;
                 let _order_lease = storage.reserve(filament_exact::length_amount(order_bytes))?;
@@ -993,7 +993,7 @@ impl PackedValueType {
                     .checked_mul(std::mem::size_of::<Value>())
                     .ok_or_else(|| {
                         Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                            requested_bytes: u64::MAX,
+                            requested_bytes: usize::MAX,
                         })
                     })?;
                 let _scratch_lease =
@@ -1051,7 +1051,7 @@ impl PackedValueType {
                     .checked_mul(std::mem::size_of::<(Value, Value)>())
                     .ok_or_else(|| {
                         Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                            requested_bytes: u64::MAX,
+                            requested_bytes: usize::MAX,
                         })
                     })?;
                 let _scratch_lease =
@@ -1463,6 +1463,26 @@ mod tests {
             }
         }
         assert!(pack(&layout, &state(101)).is_none());
+    }
+
+    #[trace("FR-101-AC-21")]
+    #[test]
+    fn equivalent_layout_owners_compare_rows_by_exact_schema_and_bytes() {
+        let left = layout(integer_type(0, 7));
+        let right = layout(integer_type(0, 7));
+        let left_row = pack(&left, &state(3)).expect("left layout packs");
+        let right_row = pack(&right, &state(3)).expect("right layout packs");
+        assert_eq!(
+            left_row, right_row,
+            "equivalent layouts compare across owners"
+        );
+
+        let unequal = layout(integer_type(10, 17));
+        let unequal_row = pack(&unequal, &state(13)).expect("same rank packs");
+        assert_ne!(
+            left_row, unequal_row,
+            "schema identity distinguishes equal bits"
+        );
     }
 
     #[trace("TC-1417", "FR-101-AC-21")]
