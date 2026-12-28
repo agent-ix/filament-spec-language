@@ -3282,7 +3282,7 @@ impl ProviderWork<'_> {
             || self.routed.is_none()
             || engine.provider().is_none()
             || descriptor.party() != ProviderParty::FirstParty
-            || descriptor.origin() != ProviderOrigin::Linked
+            || descriptor.origin() != fsl_route::ProviderOrigin::Linked
             || !descriptor.supports_induction()
         {
             return false;
