@@ -434,9 +434,13 @@ mod tests {
         let mut bytes: serde_json::Value =
             serde_json::from_slice(emission.package().bytes()).expect("emission is JSON");
         mutate(&mut bytes);
-        let emission = std::sync::Arc::new(
-            emission.with_package_bytes(serde_json::to_vec(&bytes).expect("mutated JSON encodes")),
-        );
+        let emission = match std::sync::Arc::try_unwrap(emission) {
+            Ok(emission) => std::sync::Arc::new(
+                emission
+                    .with_package_bytes(serde_json::to_vec(&bytes).expect("mutated JSON encodes")),
+            ),
+            Err(_) => panic!("new emission has one owner before mutation"),
+        };
         let identity = fsl_semantics::library::LibraryName::new("mutations")
             .expect("the library name is valid");
         let error = match crate::source_read::read_evaluation_emission(
