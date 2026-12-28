@@ -379,13 +379,11 @@ mod tests {
         )
         .unwrap_or_else(|_| panic!("capture package checks"));
         let package = fsl_package_base::CheckedPackage::link(graph);
-        let emission = std::sync::Arc::new(
-            fsl_package_write::emit(
-                &package,
-                &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 30)),
-            )
-            .unwrap_or_else(|_| panic!("capture package emits")),
-        );
+        let emission = fsl_package_write::emit(
+            &package,
+            &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 30)),
+        )
+        .unwrap_or_else(|_| panic!("capture package emits"));
         (package, emission)
     }
 
