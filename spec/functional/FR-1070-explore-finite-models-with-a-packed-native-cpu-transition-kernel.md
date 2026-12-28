@@ -231,17 +231,30 @@ pub enum NativeExecutionFailureV1 {
 ```
 
 Each member limits the maximum simultaneously resident resource named by its
-field, independently of the other members. A zero or insufficient capacity
+field, independently of the other members. `candidate_tile_bytes` bounds the
+sum across all simultaneously resident tiles and includes every immutable
+packed parent byte pinned by those tiles, candidate rows, variable state keys,
+diagnostic payloads, and candidate event payloads. `staged_output_bytes`
+bounds the sum of staged successors, keys, findings, and diagnostic payloads.
+`merge_workspace_bytes` bounds merge runs and all continuation ownership and
+replay bookkeeping retained across tile boundaries. These bytes are charged
+to exactly one owner while resident, including shared immutable parent backing;
+they are not omitted or double-counted.
+`parent_task_descriptors` separately bounds the count of outstanding parent
+and task descriptors.
+
+A zero or insufficient capacity
 returns an incomplete outcome with the corresponding capacity identity, bound,
 and needed value before the denied resource is retained or the next logical
 candidate is evaluated. A capacity stop is not an enumeration charge. The
-FR-286 `StopRecord.setting` is the FR-255 name bound to the field: `candidate_tile_rows`
-uses `model_check.native_candidate_tile_rows`, `candidate_tile_bytes` uses
-`model_check.native_candidate_tile_bytes`, `staged_output_slots` uses
-`model_check.native_staged_output_slots`, `staged_output_bytes` uses
-`model_check.native_staged_output_bytes`, `merge_workspace_bytes` uses
-`model_check.native_merge_workspace_bytes`, and `parent_task_descriptors` uses
-`model_check.native_parent_task_descriptors`. These six setting names and
+FR-286 `StopRecord.setting` is the FR-255 name bound to the field:
+`candidate_tile_rows` uses `model_check.native_execution_candidate_tile_rows`,
+`candidate_tile_bytes` uses `model_check.native_execution_candidate_tile_bytes`,
+`staged_output_slots` uses `model_check.native_execution_staged_output_slots`,
+`staged_output_bytes` uses `model_check.native_execution_staged_output_bytes`,
+`merge_workspace_bytes` uses `model_check.native_execution_merge_workspace_bytes`,
+and `parent_task_descriptors` uses
+`model_check.native_execution_parent_task_descriptors`. These six setting names and
 their field bindings are introduced by this FR-1070 extension. Row, slot, and
 descriptor capacity stops use FR-286's `search-limit` cause and `count` unit;
 byte capacity stops use its `storage-limit` cause and `bytes` unit. `Exact`,
@@ -354,6 +367,19 @@ relation. A segment split SHALL neither omit nor duplicate an event. EN-1's
 `SearchPolicy` owns edge admission and settlement; kernel expansion SHALL not
 commit edges or choose a verdict.
 
+`CandidatePosV1` is the identity and order of one logical candidate evaluation
+in the native relation. FR-1070 defines it for this contract; it is not an
+edge ordinal. `EdgePosV1` is the position of a distinct, fully prepared graph
+edge after canonical ordering and coalescing. Its total order is FIFO parent
+ordinal, unsigned-lexicographic transition-identity bytes, post-state key
+bytes, then source-candidate occurrence in `CandidatePosV1` order. The
+occurrence is the final tie-break only after parent, transition, and post-key
+comparison; it does not replace any earlier key. The consumer SHALL retain
+both positions where an event produces an admitted edge and SHALL never use
+candidate order as a substitute for the preceding edge-order keys. When equal
+transition identity/post-key pairs coalesce, the earliest candidate occurrence
+in `CandidatePosV1` order supplies the retained origin provenance.
+
 The runner SHALL keep each parent's output staged until its complete candidate
 expansion is validated. A chunk ending inside a parent is continuation data,
 not a committed prefix. The runner SHALL discard staged successors and
@@ -420,7 +446,7 @@ serial contract and exact route parity are demonstrated.
 
 ## Bounded parent preparation and ordered commit
 
-The consumer SHALL preserve FR-181 `CandidatePosV1` order and FR-390's
+The consumer SHALL preserve FR-1070 `CandidatePosV1` order and FR-390's
 full-parent preparation barrier while bounding resident work independently of
 parent fanout and breadth-first level width. A candidate range is a tile of
 one parent's logical candidate stream; ending a tile neither settles nor
@@ -430,7 +456,11 @@ bytes, and outstanding parent/task descriptors. Every bound is caller-visible
 through a distinct request field and typed capacity stop. No configured resident
 bound may be derived from total parent fanout, one parent's total candidate
 count, or level width. An implementation SHALL make progress when it can
-process one tile and its minimum merge workspace. It SHALL stream empty
+process one tile and its minimum merge workspace. The scheduler SHALL reserve
+the required tile window, output slot, merge workspace, and one descriptor for
+the earliest unfinished canonical parent/tile before later parents consume
+remaining capacity. Later completed parents SHALL NOT occupy these reserved
+progress resources or block that earliest tile. It SHALL stream empty
 parents without retaining a descriptor for each one, and SHALL NOT require all
 successor rows for a parent or level to be resident simultaneously.
 
@@ -449,6 +479,20 @@ failure, not a revised logical outcome. Telemetry and qualification evidence
 SHALL report physical tile evaluations, repeated candidate evaluations, key
 encodes, merge comparisons, and high-water marks separately from logical
 charges and output counts, so regeneration and moved work are visible.
+
+One stop arbiter SHALL choose the authoritative stop for the EN-1 search.
+It SHALL map native capacity stops, existing candidate/charge failures, and
+cancellation to the existing serial candidate and charge order, then apply
+FR-101-AC-18's same-logical-allowance and canonical-head-denial precedence and
+FR-101-AC-19's cancellation checkpoint parity and FR-1071-AC-5's earlier
+canonical finding/stop/failure precedence. FR-1070 adds no tie priority among
+those stop sources: at the same canonical logical position, the existing
+FR-101 rules are authoritative, and the stop outcome SHALL retain
+their original selected cause and position instead of using tile completion
+order. The arbiter SHALL freeze new authoritative evaluation once it selects
+the stop. Work already in flight may finish privately as speculation, but its
+events, charges, findings, edges, and discoveries SHALL not be published or
+settled after the stop; no new candidate evaluation may begin after selection.
 
 Backpressure SHALL suspend a producer before it exceeds any tile, output,
 merge, or descriptor bound. Suspension while bounded space is in use is not a
@@ -564,7 +608,8 @@ common stop record and the setting name listed above.
 | FR-1070-AC-11 | A segment receipt and every referenced versioned word span are checked for version, range, length, initialized extent, index, discriminant, count, counter, and transfer consistency before use; malformed admitted output is an operational failure and cannot produce a verdict or retry. | Test |
 | FR-1070-AC-12 | Resident advancement returns a versioned receipt with committed ranges, event/post counts, disposition, stop details, and high-water marks; split and unsplit resident runs preserve the same ordered reference result. | Test |
 | FR-1070-AC-13 | Before a route switch, the published restoration matrix demonstrates FR-101 typed-state/key, canonical-byte, identity, order, and provenance restoration, and names the exact CPU/PTX/reference routes and their admission status. | Inspection |
-| FR-1070-AC-14 | Vary one parent's fanout and empty-parent count independently, including a reversed diamond and cancellation inside every candidate tile. Candidate-tile rows/bytes, staged-output slots/bytes, merge workspace, and outstanding parent/task descriptors stay within their independent limits and progress when one tile plus minimum merge workspace fits. Split, regenerated, and unsplit runs preserve the full-parent barrier, FR-181 order, original logical charges, exact stop identity, first parents, frontier, findings, open/closed status, result/evidence/replay/certificate bytes, and publish no duplicate events, findings, output slots, or discoveries; preparation and admission stops follow their distinct discard/prefix rules. Physical reevaluation, key encoding, merge work, and all resource high-water marks are measured separately. | Test |
+| FR-1070-AC-14 | Vary one parent's fanout and empty-parent count independently, including a reversed diamond and cancellation inside every candidate tile. Candidate-tile rows/bytes, staged-output slots/bytes, merge workspace, and outstanding parent/task descriptors stay within their independent limits; the earliest unfinished canonical tile retains its progress resources even when later parents complete first. Split, regenerated, and unsplit runs preserve the full-parent barrier, FR-181 edge order, original logical charges, exact stop identity under the FR-101-AC-18/19 arbiter, first parents, frontier, findings, open/closed status, result/evidence/replay/certificate bytes, and publish no duplicate events, findings, output slots, or discoveries; preparation and admission stops follow their distinct discard/prefix rules. Physical reevaluation, key encoding, merge work, pinned parent/key/diagnostic/continuation bytes, and all resource high-water marks are measured separately. | Test |
+| FR-1070-AC-15 | Force reversed physical completion while later parent output slots are full; the earliest unfinished canonical tile still progresses within its reserved resources and the settled result equals the serial run. Separately cancel at matched canonical logical checkpoints during preparation and admission and compare exact charge deltas, authoritative stop record, frontier, graph evidence, and prefix. Run same-budget parity separately from subminimum-capacity cases; only the latter may produce a capacity stop. Private work already in flight at the selected stop cannot publish effects, and no new evaluation starts after stop selection. | Test |
 
 ## Dependencies
 

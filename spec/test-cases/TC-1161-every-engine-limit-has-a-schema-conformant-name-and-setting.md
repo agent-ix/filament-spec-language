@@ -49,6 +49,16 @@ Scope: FR-255-AC-12, FR-255-AC-13, FR-255-AC-83.
    of step 3 with the operand `explore.states=3` only.
 5. Run FR-126-AC-6's `max_automaton_states` 50 check and FR-254-AC-3's
    `max_sample_steps` 1 run.
+6. For each of FR-1070's six `model_check.native_execution_*` rows, give the
+   settings operation a valid value and verify that only the matching
+   `NativeExecutionLimitsV1` field changes. Then run a fixture whose measured
+   requirement equals the configured count/byte value, and repeat at one below
+   the measured need. Read each returned stop through
+   FR-286 and compare setting, cause, unit, bound, needed amount, and canonical
+   logical position. Run the identical fixture at equal capacities with
+   bounded output that fills, drains, and resumes; it must complete without a
+   capacity stop or repeated logical charge. Submit each of the six settings
+   to `replay` and require operation-unavailable refusal before replay work.
 
 Tag the tests `#[trace("TC-1161", "<criterion>")]`.
 
@@ -69,6 +79,10 @@ Tag the tests `#[trace("TC-1161", "<criterion>")]`.
 - Step 5: `model_check.max_automaton_states` and
   `statistical.max_sample_steps` are named.
 - FR-255-AC-83: all six `NativeExecutionLimitsV1` fields have distinct
-  setting names, the settings operation and applicable caller-limit paths
-  change only the matching field, and row, slot, descriptor, and byte causes
-  use the matching FR-286 units.
+  `model_check.native_execution_*` setting names. Each exact-need run
+  completes; one below need stops with the matching FR-286 cause/unit and
+  strict read-back preserves setting, bound, needed amount and position.
+  Applicable `analyze`/`monitor` caller-limit paths change only the matching
+  field; `replay` refuses each setting before work. A fill/drain/resume case
+  under sufficient limits completes without a stop or repeated logical
+  charge.
