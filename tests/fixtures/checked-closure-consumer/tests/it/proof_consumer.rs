@@ -1188,6 +1188,8 @@ mod chained_conversion;
 mod collections;
 #[path = "proof_consumer/conversion_domains.rs"]
 mod conversion_domains;
+#[path = "proof_consumer/decimal.rs"]
+mod decimal;
 #[path = "proof_consumer/flat_map.rs"]
 mod flat_map;
 #[path = "proof_consumer/lazy.rs"]

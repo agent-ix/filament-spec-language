@@ -15,9 +15,11 @@ pub use fsl_eval_kernel::collections::Visit as CollectionVisit;
 
 use crate::term::{Instantiation, Occurrence, Profile, ShapeId};
 
+mod decimal;
 mod ieee;
 mod quantity;
 mod rational;
+use decimal::DecimalApplication;
 use ieee::IeeeConversion;
 use quantity::{QuantityApplication, QuantitySource};
 use rational::RationalApplication;
@@ -415,7 +417,8 @@ impl<'a> CatalogLaw<'a> {
                 .map(|(_, evaluator)| *evaluator)
                 .or_else(|| {
                     RationalApplication::from_operation(operation).map(ExactApplication::Rational)
-                }),
+                })
+                .or_else(|| DecimalApplication::from_checked(self).map(ExactApplication::Decimal)),
         }
     }
 }
@@ -431,6 +434,7 @@ pub(crate) enum ExactApplication<'a> {
     BooleanNot,
     Rational(RationalApplication),
     RationalNarrow,
+    Decimal(DecimalApplication),
     QuantityConvert(QuantityApplication<'a>),
     ReferenceUpcast,
     CollectionLiteral(CollectionKind),
@@ -479,6 +483,9 @@ impl ExactApplication<'_> {
                     && operands.next() == Some(&ValueType::Boolean)
             }
             Self::Rational(application) => application.admits(operands, result),
+            Self::Decimal(application) => {
+                return application.admits(operands, result, bounds, storage);
+            }
             Self::RationalNarrow => {
                 matches!(result, ValueType::Rational(_))
                     && operands.len() == 1
@@ -617,6 +624,9 @@ impl ExactApplication<'_> {
                 };
             }
             _ => {}
+        }
+        if let Self::Decimal(application) = self {
+            return application.evaluate(operands, target, bounds, storage);
         }
         if let Self::QuantityConvert(conversion) = self {
             let [operand] = operands else {

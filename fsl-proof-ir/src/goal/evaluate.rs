@@ -459,11 +459,16 @@ impl<'program, 'source> Goal<'program, 'source> {
                             evaluator.evaluate(&operands, domain, bounds, storage)
                         }
                     };
-                    let cause = |reason| match law.operation().recipe() {
-                        Recipe::Ieee | Recipe::Quantity | Recipe::Collection | Recipe::Fraction => {
-                            Cause::Semantic(*law_id, reason)
-                        }
-                        _ if law.operation() == OperationId::RationalNarrow => {
+                    let cause = |reason| match (law.operation().recipe(), law.operation()) {
+                        (
+                            Recipe::Ieee
+                            | Recipe::Quantity
+                            | Recipe::Collection
+                            | Recipe::Fraction
+                            | Recipe::Decimal,
+                            _,
+                        )
+                        | (_, OperationId::RationalNarrow | OperationId::NumericConvertRounding) => {
                             Cause::Semantic(*law_id, reason)
                         }
                         _ => Cause::Domain(*law_id),
