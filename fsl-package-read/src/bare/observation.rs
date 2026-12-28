@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_contract_model::{
-    CheckedOccurrenceRole, CheckedPackageV2, RequirementItemRow, RequirementRecord,
+    CheckedNodeOwner, CheckedOccurrenceRole, CheckedPackageV2, RequirementItemRow, RequirementRecord,
     SelectedExactIdentities, SelectedExactIdentity,
 };
 use filament_exact::{
@@ -949,18 +949,28 @@ impl<'a, D: Declarations<'a>> ObservedDeclarations<'a, D> {
             self.bounds.poll()?;
             if matches!(&row.exact_identity, SelectedExactIdentity::Object(candidate) if candidate == identity)
             {
-                original = Some(&row.structural_node);
+                original = Some(row);
                 break;
             }
         }
         let original = original.ok_or_else(missing)?;
         for node in &package.resolved_graph().nodes {
             self.bounds.poll()?;
-            if package.structural_key(&node.node_id) == Some(original) {
+            if package.structural_key(&node.node_id) == Some(&original.structural_node) {
+                let role = match &node.owner {
+                    Some(CheckedNodeOwner::Model { identity, node })
+                        if identity == &original.selected_document
+                            && node == &original.original_identity =>
+                    {
+                        CheckedOccurrenceRole::Generated
+                    }
+                    Some(CheckedNodeOwner::Source { .. }) => CheckedOccurrenceRole::Declaration,
+                    _ => return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, selected).into()),
+                };
                 let mut declarations = node
                     .occurrences
                     .iter()
-                    .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Declaration);
+                    .filter(|occurrence| occurrence.role == role);
                 let declaration = declarations.next().ok_or_else(missing)?;
                 if declarations.next().is_some() {
                     return Err(Diagnostic::at(DiagnosticCode::DuplicateMember, selected).into());

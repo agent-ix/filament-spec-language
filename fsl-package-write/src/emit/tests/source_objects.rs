@@ -2670,9 +2670,7 @@ fn shared_union_transport_keeps_clock_declarations_separate_from_active_data() {
         fn invocation(&self) -> &Invocation<'a, (), ()> { &Invocation::InputsOnly }
     }
 
-    let source = CLOCK_ENTRIES
-        .replace("armed(Clock)", "armed(Clock, Integer)")
-        .replace(" u: U;", "");
+    let source = CLOCK_ENTRIES.replace("armed(Clock), idle", "armed(Clock), data(Integer), idle");
     let (_, package, bytes) = admitted_identity_file(&source);
     let (bounds, storage) = crate::emit::tests::execution();
     let rows = crate::ReadIdentityRows::read(&bytes, &package, &bounds, &storage).unwrap();
@@ -2687,13 +2685,16 @@ fn shared_union_transport_keeps_clock_declarations_separate_from_active_data() {
     let site = union_node.occurrences.iter()
         .find(|site| site.role == CheckedOccurrenceRole::Declaration).unwrap();
     let union_declaration = Occurrence::from_checked(&package, &union_node.node_id, site).unwrap();
-    let [armed, idle] = union.members.as_slice() else { panic!("the two authored arms"); };
+    let [armed, data, idle] = union.members.as_slice() else { panic!("the three authored arms"); };
     assert_eq!(armed.member.identifier(), "armed");
     let [clock] = armed.clock_payload.as_slice() else { panic!("one declaration-only clock"); };
     assert_eq!(clock.ordinal, 0);
     assert_eq!(clock.member_type.as_ref(), "ix://filament/native/Clock");
-    assert_eq!(armed.payload.len(), 1);
-    assert!(matches!(armed.payload.first(), Some(ValueType::Integer)));
+    assert!(armed.payload.is_empty());
+    assert_eq!(data.member.identifier(), "data");
+    assert!(data.clock_payload.is_empty());
+    assert_eq!(data.payload.len(), 1);
+    assert!(matches!(data.payload.first(), Some(ValueType::Integer)));
     assert_eq!(idle.member.identifier(), "idle");
     assert!(idle.clock_payload.is_empty() && idle.payload.is_empty());
     let fields: Vec<Vec<_>> = union.members.iter()
@@ -2723,7 +2724,7 @@ fn shared_union_transport_keeps_clock_declarations_separate_from_active_data() {
     ProgramBuilder::new(&source)
         .unwrap()
         .project_shape(read, &source, &bounds, &storage)
-        .expect("the shared projection admits the authored mixed declaration");
+        .expect("the shared projection admits the authored clock and data alternatives");
 }
 
 #[trace("FR-531-AC-34", "TC-1331")]
