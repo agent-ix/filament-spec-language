@@ -159,7 +159,7 @@ fn function_body_occurrence<'a>(
 fn checked_no_call_member_uses_ordered_original_reads_and_rejects_mutations() {
     let domain = fixture::lineage_document();
     let source = package_in_domain(
-        "predicate Guarded using v(x: Int[0, 9], p: Boolean): Boolean { x >= 0 }\n",
+        "predicate Guarded using v(x: Int[0, 9], p: Boolean): Boolean { true }\n",
         &domain,
     );
     let (emission, _evidence, checked) = emit_checked(&source, &domain);
