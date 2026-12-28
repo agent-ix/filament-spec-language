@@ -178,10 +178,15 @@ impl Deref for SharedTerm {
 }
 
 /// An integer payload held under the term's storage budget.
-#[derive(Debug)]
 pub struct StoredInteger {
     value: Integer,
     _payload: StorageLease,
+}
+
+impl fmt::Debug for StoredInteger {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.value.fmt(f)
+    }
 }
 
 impl PartialEq for StoredInteger {
@@ -213,10 +218,15 @@ impl Deref for StoredInteger {
 }
 
 /// A constant symbol held under the term's storage budget.
-#[derive(Debug)]
 pub struct StoredText {
     value: String,
     _payload: StorageLease,
+}
+
+impl fmt::Debug for StoredText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.value.fmt(f)
+    }
 }
 
 /// Canonically printed term text held under the storage budget that admitted
@@ -1798,6 +1808,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     mod stack_tests;
+
+    pub(super) use crate::test_support::roomy;
 
     fn text(term: &Term) -> ChargedText {
         let (bounds, storage) = crate::test_support::context();

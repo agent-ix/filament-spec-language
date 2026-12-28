@@ -431,9 +431,11 @@ fn term_deep_mixed_owners_clone_compare_format_and_drop_on_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
-            let (bounds, storage) = crate::test_support::context();
+            let (bounds, storage) = super::roomy();
             let term = mixed(DEPTH, &bounds, &storage);
-            let mut copy = copy(&term);
+            let mut copy = term
+                .checked_copy(&bounds, &storage)
+                .expect("the deep fixture copies");
             assert_eq!(term, copy);
             let text = format!("{term:?}");
             assert_eq!(text.matches("Const(\"deep-target\")").count(), 1);
