@@ -1535,7 +1535,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                     Machine::Subtract => self.builder.ins().isub(a, b),
                     Machine::Multiply => self.builder.ins().imul(a, b),
                     Machine::Negate => self.builder.ins().ineg(a),
-                    Machine::Remainder(law) => self.remainder(law, a, b),
+                    Machine::Remainder(law) => self.remainder(*law, a, b),
                     Machine::Modulo => self.remainder(DivisionProfile::Euclidean, a, b),
                 };
                 (*dst, value)
