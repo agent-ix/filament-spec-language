@@ -754,15 +754,34 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
     ));
     let checked = checked.clone();
     drop(proof);
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use fsl_foundation::stop_record::{StopCause, StopUnit};
+    let bound = limits.projected_nodes;
+    let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: bound });
+    owner.admit_projected_nodes(bound).unwrap();
+    let refused = owner.admit_projected_nodes(1).unwrap_err();
+    assert!(matches!(
+        accepted.projection_stop(command::ProofProjectionLimit::ProjectedNodes {
+            bound: bound - 1,
+            consumed: bound - 1,
+            requested: 1,
+        }),
+        Err(command::RecoveryRefusal::Association)
+    ));
+    let stop = accepted.projection_stop(refused.into()).unwrap();
+    assert_eq!(stop.cause, StopCause::SearchLimit);
+    assert_eq!(stop.setting, Some("output.projected_nodes"));
+    assert_eq!(stop.bound, Some(bound));
+    assert_eq!(stop.needed.as_ref().unwrap().unit, StopUnit::Count);
     let recovered = accepted
-        .settle(
-            fsl_foundation::stop_record::StopRecord::interruption(
-                filament_exact::CancelCause::Requested,
-            ),
-            &exec,
-        )
-        .expect("the checked pre-engine row survives the worker's stop");
-    assert_eq!(recovered.outcome().items()[2], checked);
+        .settle(stop, &exec)
+        .expect("the checked pre-engine row survives the registered projection stop");
+    let [open, _, retained] = recovered.outcome().items() else {
+        panic!("recovery must retain the complete acknowledged roster");
+    };
+    assert_eq!(open["record"]["result"], "incomplete");
+    assert_eq!(open["record"]["cause"]["setting"], "output.projected_nodes");
+    assert_eq!(*retained, checked);
 }
 
 #[test]

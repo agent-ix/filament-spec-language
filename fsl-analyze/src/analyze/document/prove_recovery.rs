@@ -7,7 +7,8 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::canonical_json;
 use fsl_foundation::identity_text::WireLimits;
-use fsl_foundation::stop_record::{StopCause, StopRecord};
+use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
+use fsl_foundation::Setting;
 use fsl_replay::{
     Certification, CertificationPolicy, Operation, OutcomeDocument, OutcomeDocumentRead,
     OutcomeItem, OutcomeStage,
@@ -84,6 +85,36 @@ pub struct RecoveryLimits {
     pub workspace_bytes: u64,
 }
 
+/// Measured denial from an original registered proof-result limit.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum ProofProjectionLimit {
+    ProjectedNodes {
+        bound: u64,
+        consumed: u64,
+        requested: u64,
+    },
+    ReplayBytes {
+        bound: u64,
+        needed: u64,
+    },
+}
+
+impl From<fsl_foundation::budget::OutputAdmissionFailure> for ProofProjectionLimit {
+    fn from(failure: fsl_foundation::budget::OutputAdmissionFailure) -> Self {
+        let fsl_foundation::budget::OutputAdmissionFailure::ProjectedNodes {
+            limit,
+            consumed,
+            requested,
+        } = failure;
+        Self::ProjectedNodes {
+            bound: limit,
+            consumed,
+            requested,
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum RecoveryRefusal {
     #[error("the native prove admission has no complete recovery inventory")]
@@ -100,6 +131,8 @@ pub enum RecoveryRefusal {
     CanonicalMeaning(#[source] filament_canonical::Error),
     #[error("the private proof recovery receipt exceeds its authorized bound")]
     Limit,
+    #[error("the native proof result reached its registered projection limit: {0:?}")]
+    ChargedProjection(ProofProjectionLimit),
     #[error("the private proof recovery receipt is malformed")]
     Malformed,
     #[error("proof recovery storage or execution stopped: {0:?}")]
@@ -122,6 +155,8 @@ struct WireReceipt {
     canonical_request_sha256: [u8; 32],
     projected_nodes: u64,
     replay_bytes: u64,
+    configured_projected_nodes: u64,
+    configured_replay_bytes: u64,
     require_certified: bool,
     registry: Vec<Value>,
     explicit_members: usize,
@@ -533,6 +568,8 @@ impl SettledLedger {
             canonical_request_sha256,
             projected_nodes,
             replay_bytes: bytes,
+            configured_projected_nodes: limits.subject.emit.projected_nodes,
+            configured_replay_bytes: limits.replay.input_bytes,
             require_certified: selection.certification == CertificationPolicy::RequireCertified,
             registry: registry.iter().map(RegistryEntry::wire).collect(),
             explicit_members,
@@ -677,6 +714,46 @@ impl AdmittedRecovery {
 }
 
 impl AcknowledgedRecovery {
+    /// Validate an authenticated denial against the original registered proof limits.
+    pub fn projection_stop(&self, limit: ProofProjectionLimit) -> Result<StopRecord, RecoveryRefusal> {
+        let wire = &self.0.wire;
+        let (cause, setting, bound, amount, unit) = match limit {
+            ProofProjectionLimit::ProjectedNodes {
+                bound,
+                consumed,
+                requested,
+            }
+                if bound == wire.configured_projected_nodes
+                    && consumed <= bound
+                    && u128::from(consumed) + u128::from(requested) > u128::from(bound) =>
+            {
+                (
+                    StopCause::SearchLimit,
+                    Setting::OutputProjectedNodes,
+                    bound,
+                    consumed.checked_add(requested).map_or(Needed::Unrepresentable, Needed::Exact),
+                    StopUnit::Count,
+                )
+            }
+            ProofProjectionLimit::ReplayBytes { bound, needed }
+                if bound == wire.configured_replay_bytes && needed > bound =>
+            {
+                (StopCause::InputLimit, Setting::ReplayInputBytes, bound, Needed::AtLeast(needed), StopUnit::Bytes)
+            }
+            _ => return Err(RecoveryRefusal::Association),
+        };
+        Ok(StopRecord {
+            cause,
+            setting: Some(setting.name()),
+            bound: Some(bound),
+            needed: Some(StopNeeded { amount, unit }),
+            location: None,
+            call_stack: Vec::new(),
+            position: None,
+            steps: None,
+        })
+    }
+
     /// The expected commitment must come from the FSL-owned terminal of the
     /// authenticated worker, following the ACK of this exact admission.
     pub fn verify_native_worker(
@@ -686,8 +763,7 @@ impl AcknowledgedRecovery {
         expected: NativeTerminalCommitment,
         exec: &EvalContext<'_>,
     ) -> Result<VerifiedProof<'_>, RecoveryRefusal> {
-        if byte_count(bytes)? > self.0.wire.replay_bytes
-            || byte_count(render)? > self.0.wire.replay_bytes
+        if byte_count(bytes)? > self.0.limits.bytes || byte_count(render)? > self.0.wire.replay_bytes
         {
             return Err(RecoveryRefusal::Limit);
         }
@@ -770,6 +846,12 @@ impl AcknowledgedRecovery {
         let size = byte_count(bytes)?;
         let limit = admitted.wire.replay_bytes.min(admitted.limits.bytes);
         if size > limit {
+            let bound = admitted.wire.configured_replay_bytes;
+            if contextual && size > bound {
+                return Err(RecoveryRefusal::ChargedProjection(ProofProjectionLimit::ReplayBytes {
+                    bound, needed: size,
+                }));
+            }
             return Err(RecoveryRefusal::Limit);
         }
         let storage = reserve_terminal_read(
@@ -793,10 +875,20 @@ impl AcknowledgedRecovery {
         stop: StopRecord,
         exec: &EvalContext<'_>,
     ) -> Result<RecoveredProof, RecoveryRefusal> {
-        if !matches!(
+        let projected = match (stop.cause, stop.setting, stop.bound, stop.needed.as_ref().map(|needed| (needed.unit, needed.amount))) {
+            (StopCause::SearchLimit, Some(setting), Some(bound), Some((StopUnit::Count, amount)))
+                if setting == Setting::OutputProjectedNodes.name() && bound == self.0.wire.configured_projected_nodes =>
+            {
+                matches!(amount, Needed::Exact(count) if count > bound) || amount == Needed::Unrepresentable
+            }
+            (StopCause::InputLimit, Some(setting), Some(bound), Some((StopUnit::Bytes, Needed::AtLeast(needed))))
+                if setting == Setting::ReplayInputBytes.name() && bound == self.0.wire.configured_replay_bytes => needed > bound,
+            _ => false,
+        };
+        if (!projected && !matches!(
             stop.cause,
             StopCause::Cancelled | StopCause::Deadline | StopCause::StorageLimit
-        ) || stop.location.is_some()
+        )) || stop.location.is_some()
             || !stop.call_stack.is_empty()
             || stop.position.is_some()
         {
@@ -1466,6 +1558,8 @@ fn read_receipt(
     if wire.members.is_empty()
         || wire.replay_bytes > ceiling.bytes
         || wire.projected_nodes > ceiling.projected_nodes
+        || wire.replay_bytes > wire.configured_replay_bytes
+        || wire.projected_nodes > wire.configured_projected_nodes
         || size > wire.replay_bytes
     {
         return Err(RecoveryRefusal::Limit);

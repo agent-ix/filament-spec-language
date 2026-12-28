@@ -69,7 +69,7 @@ impl OpenedProve {
         exec: &EvalContext<'_>,
     ) -> Result<NativeProofTerminal, NativeProofError> {
         let mut accepted = None;
-        let (run, sources) = self.settle_run(
+        let run = self.settle_run(
             caller,
             negotiate,
             providers,
@@ -90,7 +90,19 @@ impl OpenedProve {
                 accepted = Some(commitment);
                 true
             },
-        )?;
+        );
+        let (run, sources) = run.map_err(|error| {
+            if accepted.is_some() {
+                if let Some(failure) = error
+                    .cause
+                    .codec_failure()
+                    .and_then(fsl_replay::CauseCodecError::output_admission_failure)
+                {
+                    return NativeProofError::Recovery(RecoveryRefusal::ChargedProjection((*failure).into()));
+                }
+            }
+            NativeProofError::Run(error)
+        })?;
         let accepted = accepted.ok_or(RecoveryRefusal::Association)?;
         for item in &run.items {
             let index = item["request_index"].as_u64();
@@ -137,8 +149,19 @@ impl OpenedProve {
             }
         }
         let storage = reserve_native_terminal(&run.document, limits, exec)?;
-        let outcome = canonical_json::encode_value_with_limit(&run.document, limits.bytes)
-            .map_err(|_| RecoveryRefusal::Limit)?;
+        let replay_bytes = run.replay_input_bytes();
+        let outcome = canonical_json::encode_value_with_limit(&run.document, limits.bytes.min(replay_bytes))
+            .map_err(|error| match error {
+                canonical_json::CanonicalJsonError::Encode(filament_canonical::Error::Limit(limit))
+                    if limit.kind == filament_canonical::LimitKind::CanonicalBytes && limit.bound == replay_bytes =>
+                {
+                    RecoveryRefusal::ChargedProjection(ProofProjectionLimit::ReplayBytes {
+                        bound: replay_bytes, needed: limit.required,
+                    })
+                }
+                canonical_json::CanonicalJsonError::Encode(filament_canonical::Error::Limit(_)) => RecoveryRefusal::Limit,
+                _ => RecoveryRefusal::Malformed,
+            })?;
         let verified = read_prove_outcome(&run, &outcome, sources.clone())?;
         let mut render_storage = exec.builder().reserve(0).map_err(RecoveryRefusal::Stopped)?;
         let operations = sources.counterexample_operations();

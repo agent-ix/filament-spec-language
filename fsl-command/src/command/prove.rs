@@ -22,7 +22,7 @@ use ix_trace_rs::implements;
 use super::{CommandLimits, RunError, RunLimits};
 
 mod terminal;
-pub use fsl_analyze::analyze::document::prove_recovery::NativeTerminalCommitment;
+pub use fsl_analyze::analyze::document::prove_recovery::{NativeTerminalCommitment, ProofProjectionLimit};
 pub use terminal::{
     verify_native_prove_terminal, NativeProofError, NativeProofTerminal, VerifiedNativeProof,
 };

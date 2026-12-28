@@ -5988,6 +5988,12 @@ pub struct SettledRun {
 }
 
 impl SettledRun {
+    /// The effective replay input ceiling for this native outcome.
+    #[doc(hidden)]
+    pub fn replay_input_bytes(&self) -> u64 {
+        self.replay.input_bytes
+    }
+
     /// Strict-read this run's outcome bytes under its original replay limits.
     ///
     /// # Errors
