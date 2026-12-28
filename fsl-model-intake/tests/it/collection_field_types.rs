@@ -267,7 +267,7 @@ object Ring {
     let bounded = types
         .iter()
         .find(|node| {
-            node["kind"] == "value_type"
+            node["kind"]["name"] == "value_type"
                 && node["scalar"] == "integer"
                 && node["constraints"].as_array().is_some_and(|constraints| {
                     constraints.iter().any(|constraint| {
@@ -342,7 +342,7 @@ fn record_and_interface_collection_fields_use_shared_element_lowering() {
 
 #[trace("FR-710-AC-24", "TC-1942")]
 #[test]
-fn shared_field_reader_refuses_event_and_process_second_suffixes() {
+fn shared_field_reader_refuses_event_machine_and_process_second_suffixes() {
     for (declaration, field) in [
         (
             "event Notice { items: Sequence<Boolean>? [0,3]; timestamp: Timestamp; occurs timestamp; }",
@@ -350,6 +350,10 @@ fn shared_field_reader_refuses_event_and_process_second_suffixes() {
         ),
         (
             "process Flow { items: Sequence<Boolean>? [0,3]; step start: begin; }",
+            "items: Sequence<Boolean>? [0,3];",
+        ),
+        (
+            "machine Controller { items: Sequence<Boolean>? [0,3]; states (Ready); transition Ready -> Ready on start; }",
             "items: Sequence<Boolean>? [0,3];",
         ),
     ] {
