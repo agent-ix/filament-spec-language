@@ -1493,6 +1493,53 @@ mod tests {
             .is_none());
     }
 
+    #[trace("FR-101-AC-21")]
+    #[test]
+    fn snapshot_restore_preserves_origin_and_key_memo_custody() {
+        let layout = Arc::new(layout(ValueType::Boolean));
+        let anchor = fsl_semantics::model::observation::SelectedAnchor {
+            kind: fsl_semantics::model::observation::AnchorKind::Initialization,
+            name: "packed-snapshot".to_owned(),
+        };
+        let mut original = ModelSimState::anchored_admitted(
+            state_with_value(Value::Boolean(false)),
+            anchor,
+            fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+        );
+        original
+            .write_field(
+                &declaration("population"),
+                "member",
+                &declaration("field"),
+                Some(admitted(Value::Boolean(true))),
+            )
+            .expect("native write records origin shadowing");
+        let (original_indices, Some(original_writes)) = original
+            .origin_custody()
+            .expect("admitted origin indices stay attached")
+        else {
+            panic!("native write mask is recorded");
+        };
+
+        let (bounds, storage) = crate::test_support::context();
+        let snapshot = PackedModelSnapshot::pack(Arc::clone(&layout), &original, &bounds, &storage)
+            .expect("snapshot pack succeeds")
+            .expect("state fits the checked layout");
+        let restored = snapshot
+            .unpack(&bounds, &storage)
+            .expect("snapshot restore succeeds")
+            .expect("packed state is valid");
+        let (restored_indices, Some(restored_writes)) = restored
+            .origin_custody()
+            .expect("restored origin indices stay attached")
+        else {
+            panic!("restored write mask is retained");
+        };
+        assert!(original_indices.shares_storage_with(restored_indices));
+        assert!(Arc::ptr_eq(original_writes, restored_writes));
+        assert!(original.shares_key_memo(&restored));
+    }
+
     #[trace("TC-1417", "FR-101-AC-21")]
     #[test]
     fn packed_rows_compare_across_equivalent_owners_but_not_unequal_layouts() {
