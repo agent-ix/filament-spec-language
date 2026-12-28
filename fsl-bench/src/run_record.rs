@@ -158,6 +158,8 @@ pub struct WorkCounters {
     pub edges: Metric<u64>,
     /// Distinct states or products retained by the engine.
     pub distinct_states: Metric<u64>,
+    /// States retained in a temporal or compositional product.
+    pub product_states: Metric<u64>,
     /// Duplicate candidate or edge count.
     pub duplicates: Metric<u64>,
     /// Candidate-count histogram by expansion width.
@@ -178,6 +180,45 @@ pub struct WorkCounters {
     pub stored_state_bytes: Metric<u64>,
     /// Encoded witness or certificate evidence bytes.
     pub evidence_bytes: Metric<u64>,
+}
+
+impl WorkCounters {
+    /// Adapt the explicit engine's existing probe without adding another
+    /// counter path. Fields that probe does not expose stay explicitly absent.
+    #[cfg(feature = "engine-probe")]
+    pub fn from_explicit_engine_probe(
+        snapshot: fsl_engine_explicit::model_check::ModelCheckProbeSnapshot,
+    ) -> Self {
+        let unavailable = |reason: &str| Metric::NotMeasured {
+            reason: reason.to_owned(),
+        };
+        Self {
+            candidates: Metric::Observed {
+                value: snapshot.generated_successors,
+            },
+            edges: unavailable("the explicit probe does not count accepted unique edges"),
+            distinct_states: Metric::Observed {
+                value: snapshot.distinct_model_keys,
+            },
+            product_states: Metric::Observed {
+                value: snapshot.product_states,
+            },
+            duplicates: unavailable("the explicit probe does not expose a duplicate count"),
+            width_histogram: unavailable("the explicit probe does not expose expansion widths"),
+            materializations: unavailable("the explicit probe does not expose materializations"),
+            logical_charges: Metric::Observed {
+                value: snapshot.stored_state_bytes,
+            },
+            workers_used: unavailable("the probe snapshot has no worker receipt"),
+            allocation_requests: unavailable("allocation instrumentation is separate"),
+            peak_live_allocation_bytes: unavailable("allocation instrumentation is separate"),
+            process_peak_rss_bytes: unavailable("process RSS is sampled separately"),
+            stored_state_bytes: Metric::Observed {
+                value: snapshot.stored_state_bytes,
+            },
+            evidence_bytes: unavailable("the model-check probe has no evidence writer count"),
+        }
+    }
 }
 
 /// Outcome and first refusal from one request observation.
@@ -355,6 +396,7 @@ mod tests {
             candidates: Metric::Observed { value: 10 },
             edges: Metric::Observed { value: 8 },
             distinct_states: Metric::Observed { value: 5 },
+            product_states: Metric::Observed { value: 0 },
             duplicates: Metric::Observed { value: 2 },
             width_histogram: Metric::NotMeasured {
                 reason: "this route exposes no frontier histogram".to_owned(),
