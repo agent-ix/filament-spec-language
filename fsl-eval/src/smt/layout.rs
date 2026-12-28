@@ -3737,7 +3737,7 @@ mod optional_structured_range_tests {
 
     /// An absent optional exact-size map does not have to satisfy the
     /// payload's length or distinct-key constraints.
-    #[trace("TC-900", "FR-315-AC-4")]
+    #[trace("FSpec-FR-837-AC-1")]
     #[test]
     fn absent_optional_exact_map_is_not_constrained_by_payload_ranges() {
         let (bounds, storage) = crate::test_support::context();

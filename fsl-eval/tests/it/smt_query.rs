@@ -751,7 +751,7 @@ fn exact_model_preserves_decimal_payloads_through_a_native_step() {
                 (format!("h{position}"), ExactModelValue::Bool(false)),
                 (format!("s{position}.c.value"), integer(position)),
                 (format!("s{position}.c.rate"), ExactModelValue::Real(real())),
-                (format!("s{position}.c.rate.repr"), integer(0_i64)),
+                (format!("s{position}.c.rate.repr"), integer(1_i64)),
             ]
         })
         .collect();
