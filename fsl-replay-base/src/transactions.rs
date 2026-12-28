@@ -61,6 +61,20 @@ fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), JournalError
         })
 }
 
+fn reserve_geometric<T>(values: &mut Vec<T>, additional: usize) -> Result<(), JournalError> {
+    let requested_bytes = values
+        .len()
+        .checked_add(additional)
+        .and_then(|length| length.checked_mul(std::mem::size_of::<T>()))
+        .unwrap_or(usize::MAX);
+    values
+        .try_reserve(additional)
+        .map_err(|source| JournalError::Allocation {
+            requested_bytes,
+            source,
+        })
+}
+
 impl<T> VecJournal<T> {
     /// Start a transaction over `values` without copying its rows.
     pub fn new(values: &[T]) -> Self {
@@ -83,7 +97,7 @@ impl<T> VecJournal<T> {
         values: &mut Vec<T>,
         additional: usize,
     ) -> Result<(), JournalError> {
-        reserve(values, additional)
+        reserve_geometric(values, additional)
     }
 
     /// Replace one row, retaining its prior value for rollback.
@@ -178,28 +192,55 @@ impl<T> VecJournal<T> {
         {
             return Err(JournalError::InvalidRange);
         }
-        let sort_len = sort_range.len();
         let mut order = Vec::new();
-        reserve(&mut order, sort_len)?;
-        order.extend(0..sort_len);
+        reserve(&mut order, values.len())?;
+        order.extend(0..values.len());
+        order[sort_range.clone()].sort_unstable_by(|left, right| {
+            compare(&values[*left], &values[*right]).then_with(|| left.cmp(right))
+        });
+        self.permute_then_remove(values, sort_range, &order, remove_range)
+    }
+
+    /// Apply an already-computed new-position-to-old-position permutation to
+    /// `sort_range`, then remove `remove_range`, recording both edits for
+    /// rollback. `order` must describe the whole vector and leave every index
+    /// in the sorted range within that range.
+    #[implements("FR-643-AC-29")]
+    pub fn permute_then_remove(
+        &mut self,
+        values: &mut Vec<T>,
+        sort_range: Range<usize>,
+        order: &[usize],
+        remove_range: Range<usize>,
+    ) -> Result<(), JournalError> {
+        if sort_range.start > sort_range.end
+            || sort_range.end > values.len()
+            || order.len() != values.len()
+            || remove_range.start > remove_range.end
+            || remove_range.end > values.len()
+        {
+            return Err(JournalError::InvalidRange);
+        }
+        let sort_len = sort_range.len();
         let mut inverse = Vec::new();
         reserve(&mut inverse, sort_len)?;
-        inverse.resize(sort_len, 0);
+        inverse.resize(sort_len, usize::MAX);
         let mut swaps = Vec::new();
         reserve(&mut swaps, sort_len)?;
         let mut removed = Vec::new();
         reserve(&mut removed, remove_range.len())?;
         reserve(&mut self.undo, 2)?;
-
-        order.sort_unstable_by(|left, right| {
-            compare(
-                &values[sort_range.start + *left],
-                &values[sort_range.start + *right],
-            )
-            .then_with(|| left.cmp(right))
-        });
-        for (new_position, old_position) in order.into_iter().enumerate() {
-            inverse[old_position] = new_position;
+        for (new_position, old_position) in order[sort_range.clone()].iter().copied().enumerate() {
+            let Some(old_offset) = old_position.checked_sub(sort_range.start) else {
+                return Err(JournalError::InvalidRange);
+            };
+            let Some(slot) = inverse.get_mut(old_offset) else {
+                return Err(JournalError::InvalidRange);
+            };
+            if *slot != usize::MAX {
+                return Err(JournalError::InvalidRange);
+            }
+            *slot = new_position;
         }
         for at in 0..sort_len {
             while inverse[at] != at {
@@ -284,10 +325,8 @@ mod tests {
         let mut journal = VecJournal::new(&values);
 
         journal
-            .sort_by(&mut values, 0..3, |left, right| left.0.cmp(&right.0))
+            .permute_then_remove(&mut values, 0..3, &[1, 2, 0], 0..1)
             .unwrap();
-        assert_eq!(values, [(0, 'b'), (1, 'c'), (2, 'a')]);
-        journal.remove(&mut values, 0..1).unwrap();
         assert_eq!(values, [(1, 'c'), (2, 'a')]);
 
         journal.rollback(&mut values);

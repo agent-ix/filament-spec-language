@@ -321,7 +321,7 @@ fn canonical_order(left: &Seen, right: &Seen) -> std::cmp::Ordering {
     let key = |seen: &Seen| {
         seen.order_key
             .as_ref()
-            .map(|order| (order.authority.clone(), order.key))
+            .map(|order| (order.authority.as_str(), order.key))
     };
     left.stamp
         .cmp(&right.stamp)

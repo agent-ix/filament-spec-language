@@ -2050,6 +2050,147 @@ fn later_clause_progress_limit_rolls_back_an_earlier_settlement() {
     );
 }
 
+#[test]
+#[trace("FR-643-AC-29")]
+fn later_timestamped_progress_refusal_rolls_back_sorted_and_drained_prefix() {
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal First using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) when (q.level = 1) {{ eventually[0,5] holds(r.level = 2) }}\n\
+         temporal Second using w over (r: Reading) clock \"plant-ms\" on origin {{ eventually[0,5] holds(r.level = 9) }}"
+    ));
+    let names = ["First", "Second"];
+    let cancel = Cancel::new();
+    let base = limits(DEFAULT_RETAINED_POSITIONS);
+    let bounded = MonitorLimits {
+        clause: fsl_replay::spine::CarriedClauseLimits {
+            covered_positions: 5,
+            ..base.clause
+        },
+        ..base
+    };
+    let open = || {
+        MonitorSession::open(
+            world.unit.package(),
+            MonitorOpen {
+                clauses: clauses(&names),
+                kind: MonitorTraceKind::Timestamped,
+                lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+                binding: Some(stamped_binding()),
+                cover: None,
+                ledger: None,
+                packages: &world.packages,
+                sources: &world.sources,
+                temporal_selections: &world.selections,
+            },
+            &bounded,
+            &cancel,
+        )
+        .expect("opens")
+    };
+    let zero = text(0);
+    let one = text(1);
+    let two = text(2);
+    let three = text(3);
+    let four = text(4);
+    let five = text(5);
+    let at = |sample: &str, stamp: u64, key: i64| MonitorObservation {
+        order_key: Some(spine::TimestampedOrderKey {
+            authority: "fixture".into(),
+            key,
+        }),
+        ..stamped(sample, stamp)
+    };
+    let mut failed = open();
+    let mut uninterrupted = open();
+    for session in [&mut failed, &mut uninterrupted] {
+        let first = session.step(at(&zero, 0, 0), &cancel).unwrap();
+        assert!(first.statuses.iter().all(|(_, status)| !status.is_settled()));
+        session.assert_progress(progress(0), &cancel).unwrap();
+        let triggered = session.step(at(&one, 2, 0), &cancel).unwrap();
+        assert!(!triggered.statuses[0].1.is_settled());
+        assert!(!triggered.statuses[1].1.is_settled());
+        session.step(at(&three, 3, 0), &cancel).unwrap();
+        session.assert_progress(progress(2), &cancel).unwrap();
+        session.step(at(&four, 4, 9), &cancel).unwrap();
+        session.step(at(&five, 3, 1), &cancel).unwrap();
+        let settled = session.step(at(&two, 4, 0), &cancel).unwrap();
+        assert!(settled.statuses[0].1.is_settled());
+        assert!(!settled.statuses[1].1.is_settled());
+    }
+    let before = failed.checkpoint().unwrap();
+    assert_eq!(before.as_bytes(), uninterrupted.checkpoint().unwrap().as_bytes());
+
+    let Err(StageFailure::Limit(limit)) = failed.assert_progress(progress(4), &cancel) else {
+        panic!("the later clause's prior covered row pushes it over the ledger limit");
+    };
+    assert_eq!(limit.setting(), fsl_foundation::Setting::ProgressCoveredPositions);
+    assert_eq!(limit.configured_bound(), 5);
+    assert_eq!(limit.actual(), 6);
+    assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
+
+    // The accepted lower watermark leaves only the tied suffix. Its stored
+    // order proves the earlier slot sorted and drained before the refusal.
+    let recovered = failed.assert_progress(progress(3), &cancel).unwrap();
+    let control = uninterrupted.assert_progress(progress(3), &cancel).unwrap();
+    assert_eq!(
+        recovered
+            .statuses
+            .iter()
+            .map(|(name, status)| (name, status.record().verdict))
+            .collect::<Vec<_>>(),
+        control
+            .statuses
+            .iter()
+            .map(|(name, status)| (name, status.record().verdict))
+            .collect::<Vec<_>>()
+    );
+    let checkpoint = failed.checkpoint().unwrap();
+    assert_eq!(checkpoint.as_bytes(), uninterrupted.checkpoint().unwrap().as_bytes());
+    let state: serde_json::Value = serde_json::from_slice(checkpoint.as_bytes()).unwrap();
+    let progress_state: serde_json::Value = serde_json::from_str(
+        state["clauses"][0]["progress_state"]
+            .as_str()
+            .expect("settled timestamped clause retains progress metadata"),
+    )
+    .unwrap();
+    let retained = progress_state["positions"].as_array().unwrap();
+    assert_eq!(retained.len(), 2);
+    assert_eq!(retained[0]["stamp"], 4);
+    assert_eq!(retained[0]["order"]["key"], 0);
+    assert_eq!(retained[1]["stamp"], 4);
+    assert_eq!(retained[1]["order"]["key"], 9);
+
+    let next_failed = failed.step(at(&zero, 5, 0), &cancel).unwrap();
+    let next_control = uninterrupted.step(at(&zero, 5, 0), &cancel).unwrap();
+    assert_eq!(
+        next_failed
+            .statuses
+            .iter()
+            .map(|(name, status)| (name, status.record().verdict))
+            .collect::<Vec<_>>(),
+        next_control
+            .statuses
+            .iter()
+            .map(|(name, status)| (name, status.record().verdict))
+            .collect::<Vec<_>>()
+    );
+    let failed_outcome = failed.finish(&cancel).unwrap();
+    let control_outcome = uninterrupted.finish(&cancel).unwrap();
+    assert_eq!(
+        failed_outcome
+            .records
+            .iter()
+            .map(|record| (&record.clause, record.verdict))
+            .collect::<Vec<_>>(),
+        control_outcome
+            .records
+            .iter()
+            .map(|record| (&record.clause, record.verdict))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(failed_outcome.settlements.len(), control_outcome.settlements.len());
+}
+
 fn refusal(failure: StageFailure<MonitorRefusal>) -> MonitorRefusal {
     match failure {
         StageFailure::Refused(refusal) => refusal,

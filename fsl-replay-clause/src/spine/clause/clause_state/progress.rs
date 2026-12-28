@@ -350,8 +350,9 @@ impl ClauseProgress {
         })?;
         order.extend(0..self.positions.len());
         if self.timestamped {
-            order[self.fixed..].sort_by(|left, right| {
+            order[self.fixed..].sort_unstable_by(|left, right| {
                 canonical_order(&self.positions[*left], &self.positions[*right])
+                    .then_with(|| left.cmp(right))
             });
         }
         let mut observed = Vec::new();
@@ -411,11 +412,11 @@ impl ClauseProgress {
         if self.timestamped {
             let end = self.positions.len();
             mark.positions
-                .sort_then_remove_by(
+                .permute_then_remove(
                     &mut self.positions,
                     self.fixed..end,
+                    &order,
                     0..covered,
-                    canonical_order,
                 )
                 .map_err(journal_failure)?;
         } else {
