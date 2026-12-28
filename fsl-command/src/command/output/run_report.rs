@@ -106,9 +106,18 @@ pub(super) fn spine_run_document(
                 location: location.as_ref().map(spine_location),
             }
         }
-        CallOutcome::Undefined { reason, detail, .. } => {
-            types::SpineOutcome::Undefined { reason, detail }
-        }
+        CallOutcome::Undefined {
+            reason,
+            detail,
+            location,
+        } => types::SpineOutcome::Undefined {
+            reason,
+            detail,
+            location: location
+                .as_ref()
+                .filter(|_| detail.is_some())
+                .map(spine_location),
+        },
         // The stop's cause, configured bound and raising setting, as the
         // lifecycle document's `ResultLimit` reports them.
         CallOutcome::Incomplete(incomplete) => types::SpineOutcome::Incomplete {
@@ -184,4 +193,117 @@ pub(super) fn spine_run_document(
         requirements: results,
         sources: crate::Sources::default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-478-AC-13", "FR-286-AC-4")]
+    fn outcome_reader_requires_a_text_reason_at_each_undefined_boundary() {
+        use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+        use fsl_foundation::canonical_json::encode_value;
+        use fsl_foundation::RequestIndex;
+        use fsl_replay::spine::CallOutcome;
+        use fsl_replay::{
+            read_outcome_document, Operation, OutcomeDocument, OutcomeItem, OutcomeReadError,
+            OutcomeStage,
+        };
+        use fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail;
+        use fsl_replay_base::test_support::FixtureContext;
+        use serde_json::{json, Value};
+
+        let location = ExpressionLocation::at(
+            ExpressionOwner::Body {
+                function: "convert_value".to_owned(),
+                index: 1,
+            },
+            &[2, 4],
+        );
+        let fixture = FixtureContext::new();
+        let run = spine_run_document(
+            &fixture.exec(),
+            RunEcho::Package(&json!("checked-program")),
+            "convert_value",
+            CallOutcome::Undefined {
+                reason: "malformed-number",
+                detail: MalformedNumberDetail::from_kernel(
+                    &filament_exact::Undefined::MalformedNumber { scalar_index: 3 },
+                ),
+                location: Some(location),
+            },
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(run.exit_code, 10);
+        assert_eq!(
+            run.value.as_value()["outcome"],
+            json!({
+                "kind": "undefined", "reason": "malformed-number",
+                "detail": {"scalar_index": "3"},
+                "location": {
+                    "origin": {"kind": "body", "function": "convert_value", "index": 1},
+                    "path": [2, 4]
+                }
+            })
+        );
+        let execute = run.outcome.unwrap();
+        assert_eq!(
+            serde_json::to_value(execute.result_data()).unwrap(),
+            json!({
+                "kind": "undefined",
+                "reason": "malformed-number",
+                "detail": {"scalar_index": "3"},
+                "location": {
+                    "declaration": {"kind": "body", "function": "convert_value", "index": 1},
+                    "path": [2, 4]
+                }
+            })
+        );
+        let analyze = OutcomeDocument::settled(
+            Operation::Analyze,
+            Some(OutcomeStage::S6c),
+            vec![OutcomeItem::undefined_evaluation(
+                RequestIndex::new(0),
+                "position 1",
+                "division-by-zero",
+            )],
+        )
+        .with_empty_analyze_members();
+
+        for (document, object, member, pointer) in [
+            (execute, "/result", "reason", "/result/reason"),
+            (analyze, "/items/0/cause", "cause", "/items/0/cause/cause"),
+        ] {
+            let wire = crate::outcome_format::outcome_document_value(&document).unwrap();
+            read_outcome_document(&encode_value(&wire).unwrap())
+                .expect("the standard writer's original document is readable");
+            for supplied in [None, Some(Value::Bool(false))] {
+                let mut mutated = wire.clone();
+                let record = mutated
+                    .pointer_mut(object)
+                    .unwrap()
+                    .as_object_mut()
+                    .unwrap();
+                match supplied {
+                    None => {
+                        record.remove(member);
+                    }
+                    Some(supplied) => {
+                        record.insert(member.to_owned(), supplied);
+                    }
+                }
+                let error = read_outcome_document(&encode_value(&mutated).unwrap())
+                    .expect_err("the undefined record requires its textual reason");
+                assert!(
+                    matches!(error, OutcomeReadError::Schema(ref located) if located.at == pointer),
+                    "{error}"
+                );
+            }
+        }
+    }
 }

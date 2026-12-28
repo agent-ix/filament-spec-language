@@ -192,8 +192,8 @@ pub(super) struct SpineLocus {
     pub span: LocatedSpan,
 }
 
-/// FR-096/FR-100: the declaration and child-index path a `refused` outcome
-/// arose at (`Evaluation.location`).
+/// FR-096/FR-100: a located outcome's declaration and child-index path
+/// (`Evaluation.location`).
 #[derive(Serialize)]
 pub(super) struct SpineLocation {
     pub origin: SpineOrigin,
@@ -259,6 +259,8 @@ pub(super) enum SpineOutcome {
         reason: &'static str,
         #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        location: Option<SpineLocation>,
     },
     /// A stop at a limit `setting` raises, with its configured bound.
     Incomplete {

@@ -30,6 +30,7 @@ use self::locus::{OutcomeLocus, WireLocus, WireNode};
 use self::statistical_wire::statistical_verdict_wire;
 use self::wire_values::StateGraphInstance;
 use fsl_foundation::budget::{DiagnosticReadContext, OutputAdmission};
+use fsl_foundation::expression_location_wire::ExpressionLocationWire;
 use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::node_wire::OwnedJson;
 use fsl_replay_base::bounds::ReplayLimits;
@@ -5325,6 +5326,9 @@ pub enum ExecuteResult {
         /// Required malformed-number diagnostic detail.
         #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<MalformedNumberDetail>,
+        /// The original reached expression for an indexed malformed number.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        location: Option<ExpressionLocationWire>,
     },
     /// An accounting limit stopped the call.
     Incomplete {
@@ -6042,17 +6046,30 @@ fn read_outcome_document_owned_in_context(
         .get("items")
         .and_then(serde_json::Value::as_array)
         .expect("the schema requires items");
-    let check_undefined_detail = |record: &serde_json::Value, reason: &str, path: String| {
+    let check_undefined_detail = |record: &serde_json::Value, reason_member: &str, path: &str| {
+        let reason = record
+            .get(reason_member)
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                OutcomeReadError::Schema(LocatedReason::new(
+                    format!("{path}/{reason_member}"),
+                    "undefined outcome requires a textual reason",
+                ))
+            })?;
         let detail = record.get("detail");
         if !undefined_detail_matches(reason, detail.is_some()) {
             return Err(OutcomeReadError::Schema(LocatedReason::new(
-                path,
+                format!("{path}/detail"),
                 "only malformed-number carries required scalar index detail",
             )));
         }
         if let Some(detail) = detail {
-            serde_json::from_value::<MalformedNumberDetail>(detail.clone())
-                .map_err(|source| OutcomeReadError::Member { path, source })?;
+            serde_json::from_value::<MalformedNumberDetail>(detail.clone()).map_err(|source| {
+                OutcomeReadError::Member {
+                    path: format!("{path}/detail"),
+                    source,
+                }
+            })?;
         }
         Ok(())
     };
@@ -6060,18 +6077,14 @@ fn read_outcome_document_owned_in_context(
         .get("result")
         .filter(|result| result["kind"] == "undefined")
     {
-        if let Some(reason) = result["reason"].as_str() {
-            check_undefined_detail(result, reason, "/result/detail".to_owned())?;
-        }
+        check_undefined_detail(result, "reason", "/result")?;
     }
     for (position, item) in items.iter().enumerate() {
         if let Some(cause) = item
             .get("cause")
             .filter(|cause| cause["kind"] == "undefined-evaluation")
         {
-            if let Some(reason) = cause["cause"].as_str() {
-                check_undefined_detail(cause, reason, format!("/items/{position}/cause/detail"))?;
-            }
+            check_undefined_detail(cause, "cause", &format!("/items/{position}/cause"))?;
         }
     }
     // Current item writers put the diagnostic stream beside `record`. The
@@ -7216,10 +7229,18 @@ impl OutcomeDocument {
                     value: ResultValue(OwnedJson::new(form)),
                 }));
             }
-            CallOutcome::Undefined { reason, detail, .. } => {
+            CallOutcome::Undefined {
+                reason,
+                detail,
+                location,
+            } => {
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::Undefined {
                     reason,
                     detail: *detail,
+                    location: location
+                        .as_ref()
+                        .filter(|_| detail.is_some())
+                        .map(ExpressionLocationWire::of),
                 }));
             }
             CallOutcome::Incomplete(incomplete) => {
