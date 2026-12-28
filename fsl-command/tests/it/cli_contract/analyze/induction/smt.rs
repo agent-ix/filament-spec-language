@@ -211,40 +211,51 @@ impl ExternalProvider for ExactCertificateRefusal {
 #[trace("FR-621-AC-51")]
 fn exact_induction_keeps_unchecked_proof_refused_in_source_and_package() {
     let solver = PathBuf::from(std::env::var_os("QSL_4480_CVC5").unwrap());
-    let source = r#"
+    for (domain, zero, middle) in [
+        ("Rational[0, 1; 1, 2]", "rational(0, 1)", "rational(1, 2)"),
+        (
+            "Decimal[0, 2; 1, 1; exact]",
+            "decimal(0, 1)",
+            "decimal(1, 1)",
+        ),
+    ] {
+        let source = format!(
+            r#"
 language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
-predicate P using v(x: Rational[0, 1; 1, 2]): Boolean { x = x }
-predicate B using v(x: Rational[0, 1; 1, 2]): Boolean { true }
-predicate S using v(x: Rational[0, 1; 1, 2], y: Rational[0, 1; 1, 2]): Boolean {
-    y = x + rational(0, 1) and x = rational(0, 1) and x = rational(1, 2)
-}
-function O using v(x: Rational[0, 1; 1, 2]): Integer pure {
-    if x = rational(0, 1) then 0 else if x = rational(1, 2) then 1 else 2
-}
-induction I of P { base B; step S; order O; }
-"#;
-    let mut input = request(json!([{"claim":"P","kind":"value-validity","backend":BACKEND}]));
-    let provision = input["request"].as_object_mut().unwrap();
-    provision.insert("models".to_owned(), json!([]));
-    provision.remove("documents");
-    let (case, inputs) = checked_source_and_package(source, input);
-    for input in &inputs {
-        let engine = exact_induction_engine(Box::new(ExactCertificateRefusal {
-            solver: solver.clone(),
-            adverse_document: None,
-        }));
-        let document = prove(&case, input, vec![engine]);
-        let item = &document["items"][0];
-        assert_eq!(item["record"]["result"], "incomplete", "{item}");
-        assert_eq!(
-            item["record"]["cause"],
-            json!({"kind":"bounded-search-incomplete","reason":"certificate-unchecked"}),
-            "{item}"
+predicate P using v(x: {domain}): Boolean {{ x = x }}
+predicate B using v(x: {domain}): Boolean {{ true }}
+predicate S using v(x: {domain}, y: {domain}): Boolean {{
+    y = x + {zero} and x = {zero} and x = {middle}
+}}
+function O using v(x: {domain}): Integer pure {{
+    if x = {zero} then 0 else if x = {middle} then 1 else 2
+}}
+induction I of P {{ base B; step S; order O; }}
+"#
         );
-        assert!(item.get("certificate").is_none(), "{item}");
+        let mut input = request(json!([{"claim":"P","kind":"value-validity","backend":BACKEND}]));
+        let provision = input["request"].as_object_mut().unwrap();
+        provision.insert("models".to_owned(), json!([]));
+        provision.remove("documents");
+        let (case, inputs) = checked_source_and_package(&source, input);
+        for input in &inputs {
+            let engine = exact_induction_engine(Box::new(ExactCertificateRefusal {
+                solver: solver.clone(),
+                adverse_document: None,
+            }));
+            let document = prove(&case, input, vec![engine]);
+            let item = &document["items"][0];
+            assert_eq!(item["record"]["result"], "incomplete", "{domain}: {item}");
+            assert_eq!(
+                item["record"]["cause"],
+                json!({"kind":"bounded-search-incomplete","reason":"certificate-unchecked"}),
+                "{domain}: {item}"
+            );
+            assert!(item.get("certificate").is_none(), "{domain}: {item}");
+        }
+        check_exact_cold_package_refusals(&case, &inputs[1], solver.clone());
     }
-    check_exact_cold_package_refusals(&case, &inputs[1], solver);
 }
 
 fn exact_induction_engine(provider: Box<dyn ExternalProvider>) -> Engine {
