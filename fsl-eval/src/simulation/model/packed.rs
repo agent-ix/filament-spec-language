@@ -803,6 +803,14 @@ impl PackedValueType {
                         return Ok(None);
                     }
                 }
+                let Some(padding) = usize::try_from(*maximum)
+                    .ok()
+                    .and_then(|maximum| maximum.checked_sub(value.elements().len()))
+                    .and_then(|unused| unused.checked_mul(element.bit_len()?))
+                else {
+                    return Ok(None);
+                };
+                writer.write_zeroes(padding);
             }
             (
                 Self::Map {
@@ -829,6 +837,18 @@ impl PackedValueType {
                         return Ok(None);
                     }
                 }
+                let Some(padding) = usize::try_from(*maximum)
+                    .ok()
+                    .and_then(|maximum| maximum.checked_sub(value.entries().len()))
+                    .and_then(|unused| {
+                        key.bit_len()?
+                            .checked_add(item_type.bit_len()?)?
+                            .checked_mul(unused)
+                    })
+                else {
+                    return Ok(None);
+                };
+                writer.write_zeroes(padding);
             }
             _ => return Ok(None),
         }
