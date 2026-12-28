@@ -9,7 +9,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::proof::{Occurrence, ProofJob, ProofSelectionRefusal, ProofTarget};
 use fsl_package::{
-    BarePackage, BareSupply, DependencyArtifact, ReadEqualityRows, ReadIdentityRows,
+    BarePackage, BareSupply, DependencyArtifact, IdentityFileRefusal, ReadEqualityRows,
+    ReadIdentityRows,
 };
 use std::sync::Arc;
 
@@ -251,13 +252,36 @@ impl<'a> GenerateDispatch<'a> {
         match source {
             GenerateProofAcquisition::Source(handoff) => {
                 let unit = handoff.source_unit();
-                fsl_package::SourceSupply::with_import_reads(
+                fsl_package::SourceSupply::with_import_artifacts(
                     unit.package(),
-                    package,
-                    handoff.emitted().emission(),
                     unit.admitted_libraries(),
-                    (bounds, storage),
-                    |reader| with_joined_proof_reader(reader, read),
+                    bounds,
+                    storage,
+                    |imports| {
+                        let emission = handoff.emitted().emission();
+                        let identities =
+                            fsl_package::identity_rows(emission, package, bounds, storage)
+                                .map_err(|failure| match failure {
+                                    IdentityFileRefusal::Stopped(stop) => {
+                                        ProofSelectionRefusal::Stopped(stop)
+                                    }
+                                    IdentityFileRefusal::Rows(rows) => {
+                                        proof_join_refusal(rows.into())
+                                    }
+                                    IdentityFileRefusal::Native(failure) => {
+                                        proof_join_refusal((*failure).into())
+                                    }
+                                    _ => ProofSelectionRefusal::ForeignPackage,
+                                })?;
+                        let equality =
+                            fsl_package::equality_witness(emission, package, bounds, storage)
+                                .map_err(|rows| proof_join_refusal(rows.into()))?;
+                        let supply = BareSupply {
+                            identities: &identities,
+                            equality: Some(&equality),
+                        };
+                        join_proof_reader(package, supply, imports, (bounds, storage)).map(read)
+                    },
                 )
                 .map_err(|failure| match failure {
                     fsl_package::SourceSupplyRefusal::Native(failure) => {
@@ -269,19 +293,7 @@ impl<'a> GenerateDispatch<'a> {
                 })?
             }
             GenerateProofAcquisition::Package(supply, dependencies) => {
-                let reader = BarePackage::new(package)
-                    .with_dependency_artifacts(dependencies, bounds, storage)
-                    .map_err(|failure| match failure {
-                        fsl_package_base::DependencyJoinRefusal::Native(failure) => {
-                            proof_join_refusal(failure)
-                        }
-                        fsl_package_base::DependencyJoinRefusal::Name { .. } => {
-                            ProofSelectionRefusal::ForeignPackage
-                        }
-                    })?
-                    .with_supply(supply, bounds, storage)
-                    .map_err(proof_join_refusal)?;
-                with_joined_proof_reader(reader, read)
+                join_proof_reader(package, supply, dependencies, (bounds, storage)).map(read)
             }
         }
     }
@@ -297,14 +309,26 @@ impl<'a> GenerateDispatch<'a> {
     }
 }
 
-fn with_joined_proof_reader<'a, T>(
-    reader: BarePackage<'a>,
-    read: impl FnOnce(BarePackage<'a>) -> T,
-) -> Result<T, ProofSelectionRefusal> {
+fn join_proof_reader<'a>(
+    package: &'a filament_contract_model::CheckedPackageV2,
+    supply: BareSupply<'a>,
+    dependencies: &'a [DependencyArtifact],
+    (bounds, storage): (&Bounds, &StorageBudget),
+) -> Result<BarePackage<'a>, ProofSelectionRefusal> {
+    let reader = BarePackage::new(package)
+        .with_dependency_artifacts(dependencies, bounds, storage)
+        .map_err(|failure| match failure {
+            fsl_package_base::DependencyJoinRefusal::Native(failure) => proof_join_refusal(failure),
+            fsl_package_base::DependencyJoinRefusal::Name { .. } => {
+                ProofSelectionRefusal::ForeignPackage
+            }
+        })?
+        .with_supply(supply, bounds, storage)
+        .map_err(proof_join_refusal)?;
     if reader.identities().is_none() {
         return Err(ProofSelectionRefusal::ForeignPackage);
     }
-    Ok(read(reader))
+    Ok(reader)
 }
 
 fn proof_join_refusal(failure: fsl_package_base::NativeJoinFailure) -> ProofSelectionRefusal {
