@@ -9,15 +9,53 @@ use fsl_foundation::RequestIndex;
 use fsl_package::proof::{Occurrence, ProofJob, ProofSelectionRefusal, ProofTarget};
 
 use super::{
-    capability_from_row, GenerateAdmittedInputs, GenerateClaimContext,
-    GeneratePackageRequirementRows, GeneratePrepared, GenerateRequestItem,
+    capability_from_row, source_invariant, GenerateAdmittedInputs, GenerateClaimContext,
+    GeneratePackageRequirementRows, GeneratePrepared, GenerateRequestItem, NativeInvariantMembers,
 };
 
+/// The single proof target prepared for the selected Generate request item.
+#[non_exhaustive]
+pub enum GenerateProofTarget<'a> {
+    /// The target and members retained by the strict checked package.
+    Checked(ProofTarget<'a>),
+    /// The native invariant with its original ordered preservation census.
+    NativeInvariant(NativeInvariantMembers<'a>),
+}
+
 impl GenerateAdmittedInputs {
+    /// Keep the original parsed document available after preparation takes the parse.
+    pub(super) fn proof_document(&self) -> Option<fsl_foundation::Source> {
+        match self {
+            Self::Source(source) => source
+                .parsed_program()
+                .and_then(Result::ok)
+                .map(|parsed| parsed.source().clone()),
+            Self::Package(_) => None,
+        }
+    }
+
+    pub(super) fn prepare_proof_target<'a>(
+        &self,
+        document: Option<&fsl_foundation::Source>,
+        prepared: &'a impl GeneratePrepared,
+        job: &ProofJob<'a>,
+        claim: &GenerateClaimContext,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<GenerateProofTarget<'a>, ProofSelectionRefusal> {
+        match source_invariant::select(self, document, prepared, job, claim, bounds, storage)? {
+            Some(members) => Ok(GenerateProofTarget::NativeInvariant(members)),
+            None => job
+                .target(bounds, storage)
+                .map(GenerateProofTarget::Checked),
+        }
+    }
+
     /// Ensure the optional source loan belongs to the original native request.
     #[implements("FSpec-FR-840-AC-6")]
     pub(super) fn proof_source<'a>(
         &self,
+        original: Option<&fsl_foundation::Source>,
         prepared: &'a impl GeneratePrepared,
         bounds: &Bounds,
     ) -> Result<Option<&'a fsl_replay_spine::spine::CheckedUnit>, ProofSelectionRefusal> {
@@ -27,24 +65,11 @@ impl GenerateAdmittedInputs {
         let Self::Source(inputs) = self else {
             return Err(ProofSelectionRefusal::ForeignPackage);
         };
-        let source = unit.source();
-        let original = inputs.program.source();
-        if source.identity() != original.identity()
-            || source.path() != original.path()
-            || source.text().len() != original.text().len()
+        let original = original.ok_or(ProofSelectionRefusal::ForeignPackage)?;
+        if !unit.source().shares_document(original)
+            || prepared.checked_package().name() != inputs.package_name()
         {
             return Err(ProofSelectionRefusal::ForeignPackage);
-        }
-        for (actual, original) in source
-            .text()
-            .as_bytes()
-            .chunks(64 * 1024)
-            .zip(original.text().as_bytes().chunks(64 * 1024))
-        {
-            bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
-            if actual != original {
-                return Err(ProofSelectionRefusal::ForeignPackage);
-            }
         }
         for imported in prepared.checked_package().direct_dependencies() {
             bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
@@ -54,7 +79,7 @@ impl GenerateAdmittedInputs {
                 .admitted_libraries()
                 .shared_package(&identity)
                 .ok_or(ProofSelectionRefusal::ForeignPackage)?;
-            if imported != original.as_ref() {
+            if !std::ptr::eq(imported, original.as_ref()) {
                 return Err(ProofSelectionRefusal::ForeignPackage);
             }
         }
@@ -78,7 +103,7 @@ pub struct GenerateDispatch<'a> {
     pub(super) backend: &'a str,
     pub(super) claim: &'a GenerateClaimContext,
     pub(super) proof: Option<ProofJob<'a>>,
-    pub(super) proof_target: Option<ProofTarget<'a>>,
+    pub(super) proof_target: Option<GenerateProofTarget<'a>>,
     pub(super) bounds: &'a Bounds,
     pub(super) storage: &'a StorageBudget,
     pub(super) limits: Option<&'a crate::command::limits::CommandLimits>,
@@ -110,8 +135,8 @@ impl<'a> GenerateDispatch<'a> {
         self.proof.as_ref()
     }
 
-    /// The target and complete member census selected from the original source.
-    pub const fn proof_target(&self) -> Option<&ProofTarget<'a>> {
+    /// The proof target selected from the original admitted package.
+    pub const fn proof_target(&self) -> Option<&GenerateProofTarget<'a>> {
         self.proof_target.as_ref()
     }
 

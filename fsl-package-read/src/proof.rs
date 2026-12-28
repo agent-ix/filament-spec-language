@@ -9,13 +9,13 @@ use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
 use fsl_proof_ir::term::{invariant_members, DiagnosticCode, ProofRefusal};
-pub use fsl_proof_ir::term::{InvariantProofMember, InvariantProofMembers, Occurrence};
+pub use fsl_proof_ir::term::{
+    checked_operation, CheckedOperation, InvariantProofMember, InvariantProofMembers, Occurrence,
+};
 
 mod protocol_targets;
-mod source_invariant;
 mod target;
 pub use protocol_targets::{ProtocolCall, ProtocolVisit};
-pub use source_invariant::{NativeInvariantMembers, NativeInvariantOperation};
 pub use target::{CheckedInvocation, ProofSubject, ProofTarget};
 
 /// The authenticated checked subject of a proof. The request owner lends
@@ -170,7 +170,7 @@ impl<'a> ProofJob<'a> {
 
 fn local_node<'a>(
     package: &'a CheckedPackageV2,
-    key: &filament_contract_model::CheckedNodeId,
+    key: &CheckedNodeId,
     bounds: &Bounds,
 ) -> Result<Option<&'a CheckedSemanticNodeV2>, ProofSelectionRefusal> {
     let Some(key) = package.structural_key(key) else {

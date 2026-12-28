@@ -58,10 +58,12 @@ pub use generate::{
     GenerateDispatch, GenerateDispositionDiagnostic, GenerateDispositionError, GenerateExecution,
     GenerateExecutor, GenerateItemResult, GenerateKaniContext, GenerateLibrarySource,
     GenerateLimits, GenerateModelSource, GeneratePackageInputs, GeneratePackageItemError,
-    GeneratePackageRequirementRows, GeneratePreparation, GeneratePrepared, GenerateRegistryEntry,
+    GeneratePackageRequirementRows, GeneratePreparation, GeneratePrepared, GenerateProofTarget,
+    GenerateRegistryEntry,
     GenerateRequest, GenerateRequestItem, GenerateResult, GenerateRouteInputs, GenerateRunFailure,
     GenerateSelection, GenerateSettlement, GenerateSettlementError, GenerateSourceInputs,
     GenerateSourceMapEntry, GenerateTarget, GenerateTerminal, GenerateValueValidityRecord,
+    NativeInvariantMembers, NativeInvariantOperation,
 };
 pub use limits::{
     CommandLimits, LimitedOperation, MonitorPreparationLimits, OperationMismatch, PreparationBound,

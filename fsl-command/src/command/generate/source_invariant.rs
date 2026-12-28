@@ -3,16 +3,22 @@
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::operation::OperationDeclaration;
-use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2};
+use filament_contract_model::{
+    ApplicationOperator, CapabilityKind, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
+    CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, StateClauseKind, StateForm,
+};
 use filament_exact::{Bounds, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::eval_storage::LeasedVec;
 use fsl_foundation::exec::StorageOwner;
+use fsl_foundation::Source;
+use fsl_package::proof::{
+    checked_operation, CheckedOperation, Occurrence, ProofJob, ProofSelectionRefusal, ProofSource,
+};
 use fsl_package_base::wire_id::{try_structural_id_bounded, BoundedStructuralIdError};
-use fsl_proof_ir::term::{checked_operation, CheckedOperation};
 use ix_trace_rs::implements;
 
-use super::{local_node, Occurrence, ProofSelectionRefusal};
+use super::{GenerateAdmittedInputs, GenerateClaimContext, GeneratePrepared};
 
 /// The original source invariant and its checked effective operations.
 pub struct NativeInvariantMembers<'a> {
@@ -64,10 +70,75 @@ impl<'a> NativeInvariantOperation<'a> {
 
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
-pub(super) fn borrow_members<'a>(
+pub(super) fn select<'a>(
+    inputs: &GenerateAdmittedInputs,
+    original_document: Option<&Source>,
+    prepared: &'a impl GeneratePrepared,
+    job: &ProofJob<'a>,
+    claim: &GenerateClaimContext,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<NativeInvariantMembers<'a>>, ProofSelectionRefusal> {
+    let original = job.original();
+    let Some(context) = native_context(job, bounds)? else {
+        return Ok(None);
+    };
+    if !std::ptr::eq(original.package(), prepared.checked_package()) {
+        return Err(ProofSelectionRefusal::ForeignPackage);
+    }
+    let source = inputs
+        .proof_source(original_document, prepared, bounds)?
+        .ok_or(ProofSelectionRefusal::Target)?;
+    lend_members(
+        original,
+        context,
+        source.package(),
+        claim.occurrence(),
+        bounds,
+        storage,
+    )
+    .map(Some)
+}
+
+fn native_context<'a>(
+    job: &ProofJob<'a>,
+    bounds: &Bounds,
+) -> Result<Option<&'a CheckedNodeId>, ProofSelectionRefusal> {
+    let original = job.original();
+    let package = original.package();
+    if !matches!(job.source(), ProofSource::Requirement(row) if row.kind == CapabilityKind::OperationContract)
+        || package.node_kind(original.node())
+            != Some(CheckedNodeKind::State(StateForm::StateClause))
+    {
+        return Ok(None);
+    }
+    let CheckedTerm::Application {
+        operator: ApplicationOperator::StateClause,
+        operation,
+        arguments,
+        ..
+    } = &original.original().body
+    else {
+        return Ok(None);
+    };
+    if operation.state_clause_kind().ok().flatten() != Some(StateClauseKind::Invariant) {
+        return Ok(None);
+    }
+    let [_, CheckedTerm::Reference { target }, _] = arguments.as_slice() else {
+        return Ok(None);
+    };
+    Ok(matches!(
+        local_node(package, target, bounds)?.and_then(|node| node.owner.as_ref()),
+        Some(CheckedNodeOwner::Source { .. })
+    )
+    .then_some(target))
+}
+
+#[ix_trace_rs::string_edge]
+fn lend_members<'a>(
     original: Occurrence<'a>,
     context: &CheckedNodeId,
-    source: &'a crate::CheckedPackage,
+    source: &'a fsl_package::CheckedPackage,
     claim: &OccurrenceKey,
     bounds: &Bounds,
     storage: &StorageBudget,
@@ -90,7 +161,7 @@ pub(super) fn borrow_members<'a>(
     {
         return Err(foreign());
     }
-    let key = crate::BarePackage::new(package)
+    let key = fsl_package::BarePackage::new(package)
         .node_key(context, bounds, storage)
         .map_err(stopped)?
         .ok_or_else(target)?;
@@ -149,6 +220,27 @@ pub(super) fn borrow_members<'a>(
         initial: original,
         operations,
     })
+}
+
+fn local_node<'a>(
+    package: &'a CheckedPackageV2,
+    id: &CheckedNodeId,
+    bounds: &Bounds,
+) -> Result<Option<&'a CheckedSemanticNodeV2>, ProofSelectionRefusal> {
+    let Some(key) = package.structural_key(id) else {
+        return Ok(None);
+    };
+    for (candidate, node) in package
+        .structural_keys()
+        .iter()
+        .zip(&package.resolved_graph().nodes)
+    {
+        bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+        if std::ptr::eq(candidate.as_ref(), key) {
+            return Ok(Some(node));
+        }
+    }
+    Ok(None)
 }
 
 fn key_refusal(error: BoundedStructuralIdError) -> ProofSelectionRefusal {

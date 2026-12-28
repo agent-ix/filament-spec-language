@@ -499,6 +499,11 @@ impl Source {
     pub fn text(&self) -> &str {
         &self.0.text
     }
+
+    /// Whether both handles retain the same admitted source document.
+    pub fn shares_document(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
     /// Whether two handles share the same admitted document allocation.
     /// This is a fast path only; callers that accept equal independently
     /// read documents must still compare their labels, path and bytes.

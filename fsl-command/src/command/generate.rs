@@ -29,10 +29,12 @@ use super::RunLimits;
 use std::time::Duration;
 
 mod proof;
+mod source_invariant;
 #[cfg(test)]
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod refinement_mapping_fixture;
-pub use proof::GenerateDispatch;
+pub use proof::{GenerateDispatch, GenerateProofTarget};
+pub use source_invariant::{NativeInvariantMembers, NativeInvariantOperation};
 
 const FORMAT: &str = fsl_foundation::wire_format::WireFormat::GenerateRequest.as_str();
 const DEFAULT_OUTPUT_BYTES: u64 = 16_777_216;
@@ -3386,6 +3388,7 @@ fn generate_admitted<E: GenerateExecutor>(
             }
         }
     }
+    let source_document = inputs.proof_document();
     let preparation = executor.prepare(&mut inputs, &request.items, cancel);
     let (prepared, mut selections, registry) = match (preparation, poll()) {
         (Ok(prepared), Ok(())) => prepared,
@@ -3490,14 +3493,9 @@ fn generate_admitted<E: GenerateExecutor>(
                     };
                     let proof_target = proof
                         .as_ref()
-                        .map(|job| {
-                            let source = inputs.proof_source(&prepared, bounds)?;
-                            job.target_with_source(
-                                source.map(|unit| (unit.package(), claim.occurrence())),
-                                bounds,
-                                storage,
-                            )
-                        })
+                        .map(|job| inputs.prepare_proof_target(
+                            source_document.as_ref(), &prepared, job, claim, bounds, storage,
+                        ))
                         .transpose()?;
                     let dispatch = GenerateDispatch {
                         request: fsl_foundation::RequestIndex::new(index),
