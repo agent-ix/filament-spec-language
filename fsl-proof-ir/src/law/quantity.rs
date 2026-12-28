@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Quantity conversions over the original checked unit definitions.
 
-use filament_contract_model::OperationModeKind;
 use filament_exact::{
     Bounds, QuantityCarrier, RoundingMode, Stop, StorageBudget, Value, ValueType,
 };
@@ -12,6 +11,14 @@ use filament_semantic_value::{
 use fsl_eval_kernel::quantity_conversion::{convert, QuantityConversionError};
 
 use super::{CatalogLaw, ScalarEvaluation};
+
+pub(super) fn carrier_rounding(carrier: &QuantityCarrier) -> RoundingMode {
+    match carrier {
+        QuantityCarrier::Integer { rounding, .. } => *rounding,
+        QuantityCarrier::Decimal(target) => target.rounding(),
+        QuantityCarrier::Rational(_) => RoundingMode::Exact,
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct QuantitySource<'a> {
@@ -27,12 +34,8 @@ pub(crate) struct QuantityApplication<'a> {
 
 impl<'a> QuantityApplication<'a> {
     pub(super) fn from_checked(law: &CatalogLaw<'a>) -> Option<Self> {
-        let mode = law.checked().read().ok()?.mode?;
-        if mode.kind != OperationModeKind::Rounding {
-            return None;
-        }
         Some(Self {
-            mode: RoundingMode::from_code(mode.value)?,
+            mode: law.rounding_mode()?,
             source: law.quantity,
         })
     }
@@ -40,11 +43,7 @@ impl<'a> QuantityApplication<'a> {
     pub(super) fn admits(self, source: &ValueType, target: &ValueType) -> bool {
         let rounding = match target {
             ValueType::Quantity(_) => RoundingMode::Exact,
-            ValueType::CarriedQuantity(target) => match target.carrier() {
-                QuantityCarrier::Integer { rounding, .. } => *rounding,
-                QuantityCarrier::Decimal(target) => target.rounding(),
-                QuantityCarrier::Rational(_) => RoundingMode::Exact,
-            },
+            ValueType::CarriedQuantity(target) => carrier_rounding(target.carrier()),
             _ => return false,
         };
         rounding == self.mode

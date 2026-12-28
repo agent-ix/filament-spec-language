@@ -1,7 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed kernel stops and the occurrence admission shared by collection builders.
 
-use filament_exact::{Bounds, LimitKind, Needed, Outcome, Refusal, SemanticStop, Stop, Undefined};
+use filament_exact::{
+    Bounds, LimitKind, Needed, NumericMembershipFailure, Outcome, Refusal, SemanticStop, Stop,
+    Undefined,
+};
+
+/// Preserve the caller's bounded numeric-membership stop.
+pub fn membership_stop(failure: NumericMembershipFailure) -> Stop {
+    match failure {
+        NumericMembershipFailure::UnsupportedSize {
+            measured_bits,
+            limit_bits,
+            ..
+        } => Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: limit_bits,
+            needed: Needed::Exact(measured_bits),
+        },
+        NumericMembershipFailure::Cancelled(cause) => Stop::Cancelled { cause },
+    }
+}
 
 /// The `Result` form of an [`Outcome`].
 ///

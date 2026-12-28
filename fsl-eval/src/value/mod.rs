@@ -21,10 +21,7 @@ pub use population_column::{IntegerColumn, IntegerSubtotal};
 pub mod stop;
 pub use expression::{admitted_attribute_slot, AdmittedAttributeSlotError};
 
-use filament_exact::{
-    Bounds, Integer, IntegerInterval, MapValue, NumericMembershipFailure, PhysicalStop, Stop,
-    StorageBudget, Value,
-};
+use filament_exact::{Bounds, Integer, IntegerInterval, MapValue, PhysicalStop, Stop, StorageBudget, Value};
 
 pub(crate) use expression::call_prepared_package_function;
 pub use expression::call_prepared_package_function_with_run;
@@ -138,21 +135,7 @@ pub(crate) fn interval_contains(
 }
 
 /// The stop a bounded membership test reports instead of an answer.
-pub(crate) fn membership_stop(failure: NumericMembershipFailure) -> Stop {
-    use filament_exact::{LimitKind, Needed};
-    match failure {
-        NumericMembershipFailure::UnsupportedSize {
-            measured_bits,
-            limit_bits,
-            ..
-        } => Stop::ValueLimit {
-            limit: LimitKind::IntegerBits,
-            bound: limit_bits,
-            needed: Needed::Exact(measured_bits),
-        },
-        NumericMembershipFailure::Cancelled(cause) => Stop::Cancelled { cause },
-    }
-}
+pub(crate) use fsl_eval_kernel::value_stop::membership_stop;
 
 // `CheckedPackageEvaluation` is the trait that carries `call` and `evaluate`
 // over the foreign-to-`value` `CheckedPackage` typestate, since an inherent

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked IEEE conversions through the Exact owner.
 
-use filament_contract_model::{LawRole, OperationModeKind};
+use filament_contract_model::LawRole;
 use filament_exact::{
     convert_ieee_width, exact_to_ieee, ieee_to_exact, Bounds, ExactScalar, FloatType, IeeeFlags,
     IeeeWidth, Outcome, RoundingMode, Stop, StorageBudget, Value, ValueType, IEEE_DEFINITION,
@@ -21,13 +21,6 @@ pub(super) fn has_checked_profile(law: &CatalogLaw<'_>) -> bool {
         && profile.definition.identity.as_ref() == IEEE_DEFINITION
 }
 
-pub(super) fn checked_rounding(law: &CatalogLaw<'_>) -> Option<RoundingMode> {
-    let mode = law.checked().read().ok()?.mode?;
-    (mode.kind == OperationModeKind::Rounding)
-        .then(|| RoundingMode::from_code(mode.value))
-        .flatten()
-}
-
 #[derive(Clone, Copy)]
 pub(crate) enum IeeeConversion {
     Narrow(RoundingMode),
@@ -42,7 +35,7 @@ impl IeeeConversion {
         if !has_checked_profile(law) {
             return None;
         }
-        let rounding = || checked_rounding(law);
+        let rounding = || law.rounding_mode();
         match law.operation() {
             OperationId::IeeeToFloat32 => rounding().map(Self::Narrow),
             OperationId::IeeeToFloat64 if checked.mode.is_none() => Some(Self::Widen),

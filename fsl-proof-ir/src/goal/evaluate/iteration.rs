@@ -6,6 +6,7 @@ use filament_exact::{
     ValueArc, ValueType,
 };
 use filament_semantic_value::loss::ValueLoss;
+use filament_semantic_value::quantity::UnitScope;
 use fsl_eval_kernel::collections::{
     flatten, sum_step, Absorbed, Finished, Flow, Iteration, Shape, Spec, ValueCollectionHalt,
 };
@@ -18,6 +19,7 @@ pub(super) struct State<'program, 'source> {
     pub(super) law: LawId,
     spec: Spec<'source>,
     ieee_sum_profile: bool,
+    units: Option<UnitScope<'source>>,
     native: Iteration,
     flat_map: Option<(&'source CollectionType, &'source ValueType)>,
     kept: StorageLease,
@@ -46,6 +48,7 @@ impl<'program, 'source> State<'program, 'source> {
             law,
             spec,
             ieee_sum_profile: catalog.has_ieee_sum_profile(),
+            units: catalog.sum_units(),
             native: Iteration::start(&spec, source, seed, reduce, &scope)?,
             flat_map,
             kept: scope.1.reserve(0)?,
@@ -78,6 +81,7 @@ impl<'program, 'source> State<'program, 'source> {
                     total,
                     summand,
                     self.ieee_sum_profile,
+                    self.units.as_mut(),
                     &scope,
                 )?;
                 observation = loss;

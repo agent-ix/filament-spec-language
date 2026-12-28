@@ -1194,10 +1194,14 @@ mod flat_map;
 mod lazy;
 #[path = "proof_consumer/linked_result.rs"]
 mod linked_result;
+#[path = "proof_consumer/map_ops.rs"]
+mod map_ops;
 #[path = "proof_consumer/model_union.rs"]
 mod model_union;
 #[path = "proof_consumer/quantity.rs"]
 mod quantity;
+#[path = "proof_consumer/quantity_sum.rs"]
+mod quantity_sum;
 #[path = "proof_consumer/sum.rs"]
 mod sum;
 #[path = "proof_consumer/union_constructor.rs"]

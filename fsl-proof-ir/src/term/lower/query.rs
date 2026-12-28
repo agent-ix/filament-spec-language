@@ -68,7 +68,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
     pub(super) fn begin_query(
         &mut self,
         term: &'a CheckedTerm,
-        law: CatalogLaw<'a>,
+        mut law: CatalogLaw<'a>,
         target: Target<'a>,
         first: usize,
     ) -> Result<(), ProofRefusal<'a>> {
@@ -179,10 +179,21 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 } else {
                     self.result_site(body, subject, Placement::Inferred)?
                 };
+                if law.quantity_sum() {
+                    let original = self.original.occurrence();
+                    let units = self
+                        .declarations
+                        .quantity_scope(original.package())
+                        .ok_or_else(|| self.missing())?;
+                    if !units.belongs_to(original.package()) {
+                        return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original).into());
+                    }
+                    law.bind_quantity(result.2, units);
+                }
                 let valid = if flat_map {
                     law.admits_flat_map(source_type, result.2, target.2, self.bounds, self.storage)?
                 } else {
-                    law.admits_sum(result.2, target.2)
+                    law.admits_sum(result.2, target.2, self.bounds, self.storage)?
                 };
                 if !valid {
                     return Err(self.invalid());

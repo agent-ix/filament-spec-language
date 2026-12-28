@@ -20,7 +20,6 @@ use filament_exact::{
 use crate::value_stop::{admit_occurrences, into_stop, refused, undefined};
 
 mod sum;
-use sum::scalar_sum_zero;
 pub use sum::{is_scalar_sum, sum_step};
 
 /// The original value bounds and builder owner for a collection operation.
@@ -756,8 +755,8 @@ impl Iteration {
                     // (FR-145).
                     let total = match self.accumulator {
                         None => {
-                            let zero = scalar_sum_zero(spec.value_type, ctx)?;
-                            if !spec.value_type.admits(&zero, bounds, storage)? {
+                            let zero = sum::zero(spec.value_type, ctx)?;
+                            if !sum::admits(spec.value_type, &zero, ctx)? {
                                 return Err(undefined(Undefined::SumOutOfDomain).into());
                             }
                             zero

@@ -837,42 +837,6 @@ fn is_named<'a, N: NodeSource<'a>>(node: N) -> bool {
     matches!(node.kind(), NodeKind::NamedPopulation { .. })
 }
 
-/// The empty sum of the numeric family of `N`: its additive zero (FR-145).
-fn sum_zero(value_type: &ValueType, ctx: &EvalContext<'_>) -> Result<Value, Halt> {
-    let zero_rational = || {
-        Rational::from_parts(
-            &Integer::zero(),
-            &Integer::one(),
-            ctx.bounds(),
-            ctx.builder(),
-        )
-    };
-    Ok(match value_type {
-        ValueType::Quantity(unit) => Value::Quantity(filament_exact::Quantity::new(
-            zero_rational()?,
-            unit.clone(),
-        )),
-        // Zero is not a member of every carrier; the caller decides that.
-        ValueType::CarriedQuantity(carried) => Value::Quantity(filament_exact::Quantity::new(
-            zero_rational()?,
-            carried.unit().clone(),
-        )),
-        _ => return Err(invariant("sum-family-invalid")),
-    })
-}
-
-/// Whether `value` is a member of the total type `N` of a `sum<N>`: a carried
-/// quantity is a quantity of its unit inside its carrier (FR-142 "Carried
-/// quantity sum"), which the kernel's `admits` does not decide.
-fn sum_admits(value_type: &ValueType, value: &Value, ctx: &EvalContext<'_>) -> Result<bool, Stop> {
-    match (value_type, value) {
-        (ValueType::CarriedQuantity(carried), Value::Quantity(quantity)) => Ok(quantity.unit()
-            == carried.unit()
-            && carried_sum::carrier_admits(carried, quantity.magnitude(), ctx)?),
-        _ => value_type.admits(value, ctx.bounds(), ctx.builder()),
-    }
-}
-
 /// The same immutable sparse authority retained by model admission.
 pub(super) use fsl_semantics::model::object_environment::ReferenceOrigins;
 
@@ -3322,61 +3286,22 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         total: Option<Value>,
         summand: Value,
     ) -> Result<Value, Halt> {
-        let value_type = node.value_type();
-        if collections::is_scalar_sum(value_type) {
-            let stepped = collections::sum_step(
-                value_type,
-                total,
-                summand,
-                self.world.has_ieee_profile(),
-                self.ctx,
-            );
-            let (value, loss) = stepped.map_err(|halt| match halt {
-                collections::ValueCollectionHalt::SumSeedOutOfDomain => self.sum_seed_stop(body),
-                other => lift(other),
-            })?;
-            if let Some(loss) = loss {
-                self.record(node, || loss)?;
-            }
-            return Ok(value);
+        let stepped = collections::sum_step(
+            node.value_type(),
+            total,
+            summand,
+            self.world.has_ieee_profile(),
+            Some(&mut self.units),
+            self.ctx,
+        );
+        let (value, loss) = stepped.map_err(|halt| match halt {
+            collections::ValueCollectionHalt::SumSeedOutOfDomain => self.sum_seed_stop(body),
+            other => lift(other),
+        })?;
+        if let Some(loss) = loss {
+            self.record(node, || loss)?;
         }
-        let Some(total) = total else {
-            if !sum_admits(value_type, &summand, self.ctx)? {
-                return Err(self.sum_seed_stop(body));
-            }
-            return Ok(summand);
-        };
-        match (value_type, total, summand) {
-            (ValueType::Quantity(_), Value::Quantity(total), Value::Quantity(summand)) => {
-                let (Some(left), Some(right)) =
-                    (self.units.resolve(&total), self.units.resolve(&summand))
-                else {
-                    return Err(unresolved_unit());
-                };
-                let (quantity, unit) = into_stop(
-                    evaluate_quantity_unit(
-                        QuantityOperation::Add(left, right),
-                        IDENTITY_LIMITS,
-                        self.ctx.bounds(),
-                        self.ctx.builder(),
-                    )
-                    .map_err(|_| invariant("quantity-operation-rejected"))?,
-                )?;
-                self.form_unit(unit)?;
-                Ok(Value::Quantity(quantity))
-            }
-            (
-                ValueType::CarriedQuantity(carried),
-                Value::Quantity(total),
-                Value::Quantity(summand),
-            ) => {
-                // FR-142: no unit edge, no rounding and no loss record; the
-                // bound is decided after every addition.
-                let quantity = carried_sum::add(carried, &total, &summand, self.ctx)?;
-                Ok(Value::Quantity(quantity))
-            }
-            _ => Err(invariant("sum-accumulator-value-invalid")),
-        }
+        Ok(value)
     }
 
     /// Evaluate a decimal operation into `target`, recording its loss.
@@ -7945,18 +7870,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         self.iterations = self.iterations.saturating_sub(1);
         let node = iteration.node;
         let spec = Self::iteration_spec(node)?;
-        let mut state = iteration.state;
-        // A quantity's empty sum takes the zero of its original unit (FR-145).
-        if spec.shape() == Shape::Query(Visit::Sum)
-            && state.accumulator.is_none()
-            && !collections::is_scalar_sum(spec.value_type())
-        {
-            let zero = sum_zero(spec.value_type(), self.ctx)?;
-            if !sum_admits(spec.value_type(), &zero, self.ctx)? {
-                return Err(undefined(Undefined::SumOutOfDomain).into());
-            }
-            state.accumulator = Some(zero);
-        }
+        let state = iteration.state;
         let source = ValueArc::clone(&state.source);
         let keep = self.on_claim_level();
         let finished = state.finish(&spec, keep, self.ctx).map_err(lift)?;
@@ -7987,7 +7901,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     }
 }
 
-mod carried_sum;
 mod named_sum;
 pub use named_sum::{NamedSumObserver, NamedSumSite};
 pub(super) use named_sum::NamedSumObservation;

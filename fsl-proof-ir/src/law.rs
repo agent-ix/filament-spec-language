@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The immutable law of a checked application or structural operation.
 
-use filament_contract_model::{CheckedApplicationOperation, LawRole};
+use filament_contract_model::{CheckedApplicationOperation, LawRole, OperationModeKind};
 use filament_exact::{
     divide, evaluate_integer_arithmetic, modulo, order_numbers, Bounds, CollectionKind,
     DivisionMember, DivisionProfile, IeeeExactLoss, IeeeFlags, IntegerArithmetic, IntegerDomain,
     OrderedOperands, OrderingOperator, Outcome, Refusal, SemanticStop, Stop, StorageBox,
     StorageBudget, Value, ValueType,
 };
+use filament_semantic_value::quantity::UnitScope;
 use ix_trace_rs::implements;
 
 pub use fsl_eval_kernel::collections::Visit as CollectionVisit;
@@ -231,7 +232,9 @@ impl<'a> CatalogLaw<'a> {
             | OperationId::CollectionSumRational
             | OperationId::CollectionSumDecimal
             | OperationId::CollectionSumFloat32
-            | OperationId::CollectionSumFloat64 => Some(CollectionVisit::Sum),
+            | OperationId::CollectionSumFloat64
+            | OperationId::CollectionSumQuantity
+            | OperationId::CollectionSumCarriedQuantity => Some(CollectionVisit::Sum),
             _ => None,
         }
     }
@@ -260,8 +263,14 @@ impl<'a> CatalogLaw<'a> {
                 .try_eq_bounded(result.element(), bounds, storage)?)
     }
 
-    pub(crate) fn admits_sum(&self, summand: &ValueType, total: &ValueType) -> bool {
-        match self.operation {
+    pub(crate) fn admits_sum(
+        &self,
+        summand: &ValueType,
+        total: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        Ok(match self.operation {
             OperationId::CollectionSumInteger => matches!(
                 (summand, total),
                 (
@@ -278,12 +287,13 @@ impl<'a> CatalogLaw<'a> {
             OperationId::CollectionSumDecimal => {
                 matches!(
                     (summand, total),
-                    (ValueType::Decimal(_), ValueType::Decimal(_))
+                    (ValueType::Decimal(_), ValueType::Decimal(total))
+                        if self.rounding_mode() == Some(total.rounding())
                 )
             }
             OperationId::CollectionSumFloat32 | OperationId::CollectionSumFloat64 => {
                 let (ValueType::Float(summand), ValueType::Float(total)) = (summand, total) else {
-                    return false;
+                    return Ok(false);
                 };
                 let width = if self.operation == OperationId::CollectionSumFloat32 {
                     filament_exact::IeeeWidth::Binary32
@@ -293,10 +303,48 @@ impl<'a> CatalogLaw<'a> {
                 summand == total
                     && total.width() == width
                     && self.has_ieee_sum_profile()
-                    && ieee::checked_rounding(self) == Some(total.rounding())
+                    && self.rounding_mode() == Some(total.rounding())
+            }
+            OperationId::CollectionSumQuantity | OperationId::CollectionSumCarriedQuantity => {
+                let Some(source) = self.quantity else {
+                    return Ok(false);
+                };
+                let rounding = match (self.operation, total) {
+                    (OperationId::CollectionSumQuantity, ValueType::Quantity(_)) => {
+                        filament_exact::RoundingMode::Exact
+                    }
+                    (
+                        OperationId::CollectionSumCarriedQuantity,
+                        ValueType::CarriedQuantity(target),
+                    ) => quantity::carrier_rounding(target.carrier()),
+                    _ => return Ok(false),
+                };
+                self.rounding_mode() == Some(rounding)
+                    && source.domain.try_eq_bounded(summand, bounds, storage)?
+                    && summand.try_eq_bounded(total, bounds, storage)?
             }
             _ => false,
-        }
+        })
+    }
+
+    pub(crate) fn quantity_sum(&self) -> bool {
+        matches!(
+            self.operation,
+            OperationId::CollectionSumQuantity | OperationId::CollectionSumCarriedQuantity
+        )
+    }
+
+    pub(crate) fn sum_units(&self) -> Option<UnitScope<'a>> {
+        let source = self.quantity?;
+        (self.operation == OperationId::CollectionSumQuantity)
+            .then(|| UnitScope::new(source.units.table()))
+    }
+
+    fn rounding_mode(&self) -> Option<filament_exact::RoundingMode> {
+        let mode = self.checked().read().ok()?.mode?;
+        (mode.kind == OperationModeKind::Rounding)
+            .then(|| filament_exact::RoundingMode::from_code(mode.value))
+            .flatten()
     }
 
     pub(crate) fn has_ieee_sum_profile(&self) -> bool {

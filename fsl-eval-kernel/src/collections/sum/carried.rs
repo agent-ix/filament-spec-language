@@ -8,10 +8,8 @@
 //! decided against `C`. A total outside `C` is the located undefined outcome
 //! of FR-145, never the carrier's membership refusal.
 
-use super::{invariant, Halt};
-use crate::context::EvalContext;
-use crate::value::membership_stop;
-use crate::value::stop::{into_stop, undefined};
+use super::{Scope, ValueCollectionHalt};
+use crate::value_stop::{into_stop, membership_stop, undefined};
 use filament_exact::{
     evaluate_decimal, evaluate_quantity_arithmetic, CarriedQuantityType, Decimal, DecimalOperation,
     DecimalResult, DecimalType, Integer, Quantity, QuantityArithmetic, QuantityCarrier, Rational,
@@ -49,7 +47,7 @@ fn place(
 pub(super) fn carrier_admits(
     carried: &CarriedQuantityType,
     magnitude: &Rational,
-    ctx: &EvalContext<'_>,
+    ctx: &impl Scope,
 ) -> Result<bool, Stop> {
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let ceiling = bounds.limits().integer_bits;
@@ -74,8 +72,8 @@ pub(super) fn carrier_admits(
 }
 
 /// The undefined outcome of a total outside its carrier.
-fn out_of_domain() -> Halt {
-    Halt::from(undefined(Undefined::SumOutOfDomain))
+fn out_of_domain() -> ValueCollectionHalt {
+    undefined(Undefined::SumOutOfDomain).into()
 }
 
 /// One addition of the fold: the exact sum of the magnitudes, decided against
@@ -84,13 +82,13 @@ pub(super) fn add(
     carried: &CarriedQuantityType,
     total: &Quantity,
     summand: &Quantity,
-    ctx: &EvalContext<'_>,
-) -> Result<Quantity, Halt> {
+    ctx: &impl Scope,
+) -> Result<Quantity, ValueCollectionHalt> {
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let ceiling = bounds.limits().integer_bits;
     let exact =
         evaluate_quantity_arithmetic(QuantityArithmetic::Add(total, summand), bounds, storage)
-            .map_err(|_| invariant("carried-sum-summand-unit-differs"))?;
+            .map_err(|_| ValueCollectionHalt::Fault("carried-sum-summand-unit-differs"))?;
     let exact = into_stop(exact)?;
     match carried.carrier() {
         QuantityCarrier::Integer { domain, .. } => {
@@ -134,36 +132,53 @@ pub(super) fn add(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::StorageSettings;
-    use filament_eval::StorageLimits;
-    use filament_exact::{Cancel, IntegerInterval, RationalDomain, RoundingMode, UnitId};
+    use filament_exact::{
+        Cancel, IntegerInterval, NodeKey, PathSegment, RationalDomain, RoundingMode, StorageClass,
+        UnitId, ValueLimits,
+    };
     use ix_trace_rs::trace;
 
-    const SETTINGS: StorageSettings = StorageSettings {
-        builder: "storage.builder_bytes",
-        pending: "storage.session_bytes",
-    };
+    fn context() -> (Bounds, StorageBudget) {
+        (
+            Bounds::new(
+                ValueLimits {
+                    integer_bits: 65_536,
+                    decimal_digits: 65_536,
+                    scale_expansion: 65_536,
+                    text_input_bytes: 1_048_576,
+                    text_scalars: 1_048_576,
+                    normalized_scalars: 18_874_368,
+                    unit_edges: 65_536,
+                    value_occurrences: 1_000_000,
+                },
+                Cancel::new(),
+            ),
+            StorageBudget::new(StorageClass::Builder, 1 << 20),
+        )
+    }
 
     /// Run `check` under a route context with the shared fixture limits.
-    fn with_context<T>(check: impl FnOnce(&EvalContext<'_>) -> T) -> T {
-        let bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
-        let ctx = EvalContext::route_root(
-            &bounds,
-            StorageLimits {
-                pending_bytes: 1 << 20,
-                builder_bytes: 1 << 20,
-            },
-            SETTINGS,
-        );
-        check(&ctx)
+    fn with_context<T>(check: impl FnOnce(&(&Bounds, &StorageBudget)) -> T) -> T {
+        let (bounds, storage) = context();
+        check(&(&bounds, &storage))
     }
 
     fn unit() -> UnitId {
-        UnitId::Declared(crate::test_ids::node_key("metre"))
+        let (bounds, storage) = context();
+        UnitId::Declared(
+            NodeKey::construct(
+                "fixture".to_owned(),
+                vec![PathSegment::Text("metre".to_owned())],
+                0,
+                &bounds,
+                &storage,
+            )
+            .expect("an original unit identity"),
+        )
     }
 
     fn interval(lower: i64, upper: i64) -> IntegerInterval {
-        let (bounds, storage) = crate::test_support::context();
+        let (bounds, storage) = context();
         IntegerInterval::construct(
             Integer::from(lower),
             Integer::from(upper),
@@ -174,7 +189,7 @@ mod tests {
     }
 
     fn metres(numerator: i64, denominator: i64) -> Quantity {
-        let (bounds, storage) = crate::test_support::context();
+        let (bounds, storage) = context();
         let value = Rational::from_parts(
             &Integer::from(numerator),
             &Integer::from(denominator),
@@ -196,7 +211,7 @@ mod tests {
     }
 
     fn decimal_carrier(rounding: RoundingMode) -> CarriedQuantityType {
-        let (bounds, storage) = crate::test_support::context();
+        let (bounds, storage) = context();
         let decimal = DecimalType::from_bounds(
             Integer::from(-500_i64),
             Integer::from(500_i64),
@@ -218,12 +233,12 @@ mod tests {
         CarriedQuantityType::new(unit(), QuantityCarrier::Rational(domain))
     }
 
-    fn undefined(result: Result<Quantity, Halt>) -> bool {
+    fn undefined(result: Result<Quantity, ValueCollectionHalt>) -> bool {
         matches!(
             result,
-            Err(Halt::Stop(Stop::Semantic(SemanticStop::Undefined(
-                Undefined::SumOutOfDomain
-            ))))
+            Err(ValueCollectionHalt::Stop(Stop::Semantic(
+                SemanticStop::Undefined(Undefined::SumOutOfDomain)
+            )))
         )
     }
 
@@ -261,7 +276,7 @@ mod tests {
     #[test]
     fn zero_is_a_member_only_of_a_carrier_that_holds_it() {
         with_context(|ctx| {
-            let (bounds, storage) = crate::test_support::context();
+            let (bounds, storage) = context();
             let zero = Rational::from_parts(&Integer::zero(), &Integer::one(), &bounds, &storage)
                 .expect("zero");
             assert!(carrier_admits(&integer_carrier(), &zero, ctx).expect("decided"));
