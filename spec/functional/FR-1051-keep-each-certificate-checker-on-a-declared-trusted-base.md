@@ -313,11 +313,11 @@ tests (AC-8).
 | B-15 | Shared task-transition data (narrows B-1) | `fsl_foundation::task_transition` | type items |
 | B-16 | Temporal profile vocabulary (B-12 exact item) | `fsl_replay_engine::source_finite_subject` | the items the check's data records |
 | B-17 | Route context and stop vocabulary | `fsl_eval::context`, `fsl_eval::value::stop` | the items the check's data records |
-| B-18 | Checked proof intermediate representation | `fsl_proof_ir` | whole crate |
+| B-18 | Checked proof intermediate representation reads | `fsl_proof_ir::term` | the items the check's data records |
 
-B-18 records the owner-bound checked proof interface shared by producer and
-checker code. The crate's constructors retain checked-package ownership and
-exact evidence identity at the proof boundary.
+B-18 records only the checked operation and function projections used by the
+shared package readers. Proof-member preparation and result conversion remain
+outside this row.
 
 B-11's recorded `request::decoder::decode_model_subject` admits the
 same request members as the source/package request readers and checks only
@@ -644,6 +644,21 @@ between its forms. None derives a member value or a verdict.
 - `fsl_eval::value::stop::refused` — wraps a supplied refusal as a stop.
 - `fsl_eval::value::stop::undefined` — wraps a supplied undefined cause as a stop.
 - `fsl_eval::value::stop::admit_occurrences` — polls, then compares a supplied count with the value-occurrence bound.
+
+#### Checked proof intermediate representation reads (B-18)
+
+The package reader shares only checked operation and function projections.
+
+Type items:
+
+- `fsl_proof_ir::term::producer::CheckedOperation`
+
+Recorded items:
+
+- `fsl_proof_ir::term::producer::CheckedOperation::context`
+- `fsl_proof_ir::term::producer::CheckedOperation::operation`
+- `fsl_proof_ir::term::producer::checked_function_parts`
+- `fsl_proof_ir::term::producer::checked_operation`
 
 #### Temporal profile vocabulary (B-16)
 

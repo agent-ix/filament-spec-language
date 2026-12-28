@@ -750,7 +750,15 @@ const BASE: &[BaseRow] = &[
         recorded: lists::B17,
         type_items: lists::B17_TYPE_ITEMS,
     },
-    whole("B-18", &["fsl_proof_ir"]),
+    BaseRow {
+        id: "B-18",
+        modules: &["fsl_proof_ir::term"],
+        prefix: "",
+        extent: Extent::Recorded,
+        except: &[],
+        recorded: lists::B18,
+        type_items: lists::B18_TYPE_ITEMS,
+    },
 ];
 
 const fn row(
