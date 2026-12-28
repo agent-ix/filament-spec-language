@@ -1154,6 +1154,80 @@ function unique using v(items: Sequence<Boolean>[0, 3]): OrderedSet<Boolean>[0, 
     });
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_collection_flatten_matches_the_native_nested_domain() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function joinItems using v(items: Sequence<Sequence<Boolean>[0, 3]>[0, 3]): Sequence<Boolean>[0, 9] pure {
+    flatten(items)
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+        let input = goal
+            .program()
+            .site_instructions()
+            .find(|instruction| matches!(instruction.operation(), Op::Read))
+            .expect("original checked sequence input");
+        let ValueType::Collection(outer) = input.site().unwrap().read().domain() else {
+            panic!("the checked input must retain its outer sequence domain");
+        };
+        let ValueType::Collection(inner) = outer.element() else {
+            panic!("the checked input must retain its inner sequence domain");
+        };
+        let form = |domain: &filament_exact::CollectionType, items| {
+            let filament_exact::Outcome::Completed(value) =
+                filament_exact::form_collection(domain, items, &bounds, &storage)
+            else {
+                panic!("every fixture collection must admit at its checked type");
+            };
+            value
+        };
+        let argument = form(
+            outer,
+            vec![
+                form(inner, vec![Value::Boolean(true), Value::Boolean(false)]),
+                form(inner, Vec::new()),
+                form(inner, vec![Value::Boolean(true)]),
+            ],
+        );
+        let Value::Collection(input) = &argument else {
+            panic!("the formed argument must be a collection");
+        };
+        let target = goal.program().site(goal.site()).unwrap().read().domain();
+        let context =
+            fsl_eval::context::EvalContext::route_root_with_owner(&bounds, storage.clone());
+        let native = fsl_eval::value::collections::flatten(target, input, &context).unwrap();
+        let Value::Collection(native) = native else {
+            panic!("native flatten must retain a collection");
+        };
+        let Eval::Val(GoalValue::Defined(Value::Collection(result)), ()) = goal
+            .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds, &storage).unwrap(), ()))
+            .unwrap()
+        else {
+            panic!("the checked flatten must complete with its collection value");
+        };
+        let values = |collection: &filament_exact::CollectionValue| {
+            collection
+                .elements()
+                .iter()
+                .map(|item| match item {
+                    Value::Boolean(value) => *value,
+                    other => {
+                        panic!("the checked inner domain must retain Boolean values: {other:?}")
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(values(&result), [true, false, true]);
+        assert_eq!(values(&result), values(&native));
+        assert_eq!(result.collection_type(), native.collection_type());
+    });
+}
+
 #[path = "proof_consumer/chained_conversion.rs"]
 mod chained_conversion;
 #[path = "proof_consumer/lazy.rs"]
