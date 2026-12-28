@@ -159,6 +159,7 @@ const CLASSES: Classes = Classes {
         "instance_records/record.rs",
         "execute/recompile/preparation.rs",
         "spine/lifecycle/prepared_position.rs",
+        "spine/lifecycle/emitted_dependencies.rs",
         "spine/clause/package_frame.rs",
         "compile_entry/frame_selection.rs",
         "run_binding.rs",

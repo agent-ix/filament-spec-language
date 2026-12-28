@@ -137,18 +137,20 @@ impl ProbabilityDocumentLimits {
     /// The setting that raises `for_interval`'s scalar bound, with its value:
     /// `max_precision_bits` when its widened term is the binding one,
     /// otherwise `max_rational_bits` (FR-255).
-    pub fn interval_scalar_setting(limits: &ExactProbLimits) -> (ModelCheckLimit, u64) {
+    pub fn interval_scalar_setting(limits: &ExactProbLimits) -> (ModelCheckLimit, u64, u64) {
         let widened =
             INTERVAL_BITS_PER_PRECISION_BIT.saturating_mul(u64::from(limits.max_precision_bits));
         if widened > limits.max_rational_bits {
             (
                 ModelCheckLimit::ExactProbMaxPrecisionBits,
                 u64::from(limits.max_precision_bits),
+                INTERVAL_BITS_PER_PRECISION_BIT,
             )
         } else {
             (
                 ModelCheckLimit::ExactProbMaxRationalBits,
                 limits.max_rational_bits,
+                INTERVAL_BITS_PER_PRECISION_BIT,
             )
         }
     }

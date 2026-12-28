@@ -211,7 +211,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-149-AC-11")]
+    #[trace("FR-149-AC-10")]
     fn stopped_preserves_preparation_stop() {
         let refusal = stopped(Stop::Cancelled {
             cause: CancelCause::Deadline,

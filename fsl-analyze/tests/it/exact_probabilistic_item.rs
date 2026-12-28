@@ -2336,25 +2336,25 @@ fn only_an_interval_documents_scalar_bound_widens_and_names_its_own_setting() {
             4,
             4096,
             65_536,
-            (ModelCheckLimit::ExactProbMaxPrecisionBits, 4096),
+            (ModelCheckLimit::ExactProbMaxPrecisionBits, 4096, 16),
         ),
         (
             1024,
             64,
             1024,
-            (ModelCheckLimit::ExactProbMaxRationalBits, 1024),
+            (ModelCheckLimit::ExactProbMaxRationalBits, 1024, 16),
         ),
         (
             1024,
             128,
             2048,
-            (ModelCheckLimit::ExactProbMaxPrecisionBits, 128),
+            (ModelCheckLimit::ExactProbMaxPrecisionBits, 128, 16),
         ),
         (
             65_536,
             4096,
             65_536,
-            (ModelCheckLimit::ExactProbMaxRationalBits, 65_536),
+            (ModelCheckLimit::ExactProbMaxRationalBits, 65_536, 16),
         ),
     ] {
         let request = limits(rational, precision);

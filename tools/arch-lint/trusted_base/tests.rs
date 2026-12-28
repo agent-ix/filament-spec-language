@@ -939,35 +939,35 @@ fn wire_projections_are_exact_codec_items_not_module_wide_behavior() {
         "fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog",
         "fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes",
         "fsl_replay_base::shared_wire::rational::whole_rational",
-        "fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::interval_scalar_needed",
     ];
-    const DENIED: &str = "fsl_replay_base::shared_wire::diagnostic::decide_verdict";
+    const DENIED: &[&str] = &[
+        "fsl_replay_base::shared_wire::diagnostic::decide_verdict",
+        "fsl_analyze::interval_scalar_needed",
+    ];
     let fixture = Fixture::new();
     fixture.write(
         "Cargo.toml",
-        "[workspace]\nmembers = [\"fsl-replay\", \"fsl-replay-base\"]\nresolver = \"2\"\n",
+        "[workspace]\nmembers = [\"fsl-replay\", \"fsl-replay-base\", \"fsl-analyze\"]\nresolver = \"2\"\n",
     );
     fixture.package("fsl-replay-base", "");
     fixture.package(
         "fsl-replay",
-        "fsl-replay-base = { path = \"../fsl-replay-base\" }\n",
+        "fsl-replay-base = { path = \"../fsl-replay-base\" }\nfsl-analyze = { path = \"../fsl-analyze\" }\n",
     );
+    fixture.package("fsl-analyze", "");
     fixture
         .write(
             "fsl-replay-base/src/lib.rs",
-            "pub mod shared_wire; pub mod probability_certificate;\n",
+            "pub mod shared_wire;\n",
         )
         .write(
             "fsl-replay-base/src/shared_wire.rs",
             "pub mod diagnostic { pub fn stop_record_catalog() {} pub fn stop_catalog() {} pub fn kernel_stop_catalog() {} pub fn stop_allocation_bytes() {} pub fn decide_verdict() {} } pub mod rational { pub fn whole_rational() {} }\n",
         )
-        .write(
-            "fsl-replay-base/src/probability_certificate.rs",
-            "pub mod document { pub mod vocabulary { pub struct ProbabilityDocumentLimits; impl ProbabilityDocumentLimits { pub fn interval_scalar_needed() {} } } }\n",
-        )
+        .write("fsl-analyze/src/lib.rs", "pub fn interval_scalar_needed() {}\n")
         .write(
             "fsl-replay/src/lib.rs",
-            "pub fn check() { use fsl_replay_base::shared_wire::{diagnostic, rational}; diagnostic::stop_record_catalog(); diagnostic::stop_catalog(); diagnostic::kernel_stop_catalog(); diagnostic::stop_allocation_bytes(); rational::whole_rational(); fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::interval_scalar_needed(); diagnostic::decide_verdict(); }\n",
+            "pub fn check() { use fsl_replay_base::shared_wire::{diagnostic, rational}; diagnostic::stop_record_catalog(); diagnostic::stop_catalog(); diagnostic::kernel_stop_catalog(); diagnostic::stop_allocation_bytes(); rational::whole_rational(); diagnostic::decide_verdict(); fsl_analyze::interval_scalar_needed(); }\n",
         );
     let policy = Policy {
         classes: Classes {
@@ -980,7 +980,6 @@ fn wire_projections_are_exact_codec_items_not_module_wide_behavior() {
             id: "B-12",
             modules: &[
                 "fsl_replay_base::shared_wire",
-                "fsl_replay_base::probability_certificate::document",
             ],
             prefix: "",
             extent: Extent::TypeItems,
@@ -992,8 +991,14 @@ fn wire_projections_are_exact_codec_items_not_module_wide_behavior() {
     };
     let outcome = fixture.run(&policy);
     assert!(outcome.errors.is_empty(), "{}", outcome.report());
-    assert_eq!(outcome.findings.len(), 1, "{}", outcome.report());
-    assert!(outcome.findings[0].contains(DENIED), "{}", outcome.report());
+    assert_eq!(outcome.findings.len(), DENIED.len(), "{}", outcome.report());
+    for denied in DENIED {
+        assert!(
+            outcome.findings.iter().any(|finding| finding.contains(denied)),
+            "{}",
+            outcome.report()
+        );
+    }
 }
 
 #[trace("FR-1051-AC-1", "FR-1051-AC-8")]
