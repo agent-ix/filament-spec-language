@@ -28,25 +28,35 @@ pub enum ScalarObservation {
     DecimalLoss(filament_exact::DecimalLoss),
 }
 
-pub(crate) enum ScalarEvaluation<'scope> {
+pub(crate) enum ScalarEvaluation {
     Value(Value, Option<ScalarObservation>),
-    Quantity(fsl_eval_kernel::quantity_conversion::QuantityConversion<'scope>),
+    Quantity(fsl_eval_kernel::quantity_conversion::QuantityConversion),
 }
 
-impl ScalarEvaluation<'_> {
-    pub(crate) fn take_observation(&mut self) -> Result<Option<ScalarObservation>, Stop> {
+impl ScalarEvaluation {
+    pub(crate) fn take_observation(
+        &mut self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<ScalarObservation>, Stop> {
         match self {
             Self::Value(_, event) => Ok(event.take()),
-            Self::Quantity(conversion) => {
-                Ok(conversion.copy_loss()?.map(ScalarObservation::DecimalLoss))
-            }
+            Self::Quantity(conversion) => Ok(conversion
+                .copy_loss(bounds, storage)?
+                .map(ScalarObservation::DecimalLoss)),
         }
     }
 
-    pub(crate) fn into_value(self) -> Result<Value, Stop> {
+    pub(crate) fn into_value(
+        self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Value, Stop> {
         match self {
             Self::Value(value, _) => Ok(value),
-            Self::Quantity(conversion) => conversion.into_quantity().map(Value::Quantity),
+            Self::Quantity(conversion) => conversion
+                .into_quantity(bounds, storage)
+                .map(Value::Quantity),
         }
     }
 }
@@ -375,13 +385,13 @@ impl ExactApplication<'_> {
         })
     }
 
-    pub(crate) fn evaluate<'scope>(
+    pub(crate) fn evaluate(
         self,
         operands: &[&Value],
         target: &ValueType,
-        bounds: &'scope Bounds,
-        storage: &'scope StorageBudget,
-    ) -> Result<Option<ScalarEvaluation<'scope>>, Stop> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<ScalarEvaluation>, Stop> {
         if let Self::QuantityConvert(conversion) = self {
             let [operand] = operands else {
                 return Ok(None);

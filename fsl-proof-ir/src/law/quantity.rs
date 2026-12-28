@@ -56,13 +56,13 @@ impl<'a> QuantityApplication<'a> {
             }
     }
 
-    pub(super) fn evaluate<'scope>(
+    pub(super) fn evaluate(
         self,
         value: &Value,
         target: &ValueType,
-        bounds: &'scope Bounds,
-        storage: &'scope StorageBudget,
-    ) -> Result<Option<ScalarEvaluation<'scope>>, Stop> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<ScalarEvaluation>, Stop> {
         let Some(source) = self.source else {
             return Ok(None);
         };
