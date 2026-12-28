@@ -1,33 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Project the structure of Exact's admitted canonical JSON spelling.
+//! Bind Exact's active JSON events to the original checked shape edges.
 
-use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
+use filament_exact::{
+    Bounds, CheckedInvariantCause, JsonEvent, JsonObject, Refusal, SemanticStop, Stop,
+    StorageBudget, StorageLease,
+};
 
-use super::{capacity, Emit, Occurrence, Position, TransportError};
+use super::{capacity, Emit, FieldState, Occurrence, Position, TransportError};
 use crate::shape::{Shape, SumDeclaration};
 use crate::term::{Program, ShapeId};
 use crate::visit::Edge;
 
-#[derive(Clone, Copy)]
-enum Container {
-    Array(ShapeId),
-    Object { key: ShapeId, value: ShapeId },
-}
-
-struct Frame {
-    owner: ShapeId,
-    payload: ShapeId,
-    contents: Container,
-    count: usize,
-    root: bool,
-}
-
-/// This cursor consumes a value already parsed and canonicalized by Exact.
-/// Bytes borrowed for numbers retain their original JCS representation.
 pub(super) fn walk<'value>(
     program: &Program<'_>,
     root: ShapeId,
-    canonical: &'value str,
+    json: &'value JsonObject,
     bounds: &Bounds,
     storage: &StorageBudget,
     visit: &mut Emit<'_, 'value>,
@@ -35,248 +22,289 @@ pub(super) fn walk<'value>(
     let mut tree = Tree {
         program,
         root,
-        bounds,
         storage,
-        frames: Vec::new(),
+        containers: Vec::new(),
         held: storage.reserve(0)?,
-        tail: canonical,
+        string: None,
     };
-    tree.start(root, None, visit)?;
-    while let Some(frame) = tree.frames.last() {
-        bounds.poll()?;
-        let index = frame.count;
-        let close = match frame.contents {
-            Container::Array(_) => b']',
-            Container::Object { .. } => b'}',
-        };
-        if tree.tail.as_bytes().first() == Some(&close) {
-            tree.tail = &tree.tail[1..];
-            let frame = tree.frames.pop().expect("current JSON frame");
-            visit(Occurrence::Count(frame.count))?;
-            visit(Occurrence::Exit(frame.payload))?;
-            if !frame.root {
-                visit(Occurrence::Exit(frame.owner))?;
-            }
-            continue;
-        }
-        let contents = frame.contents;
-        if index != 0 {
-            tree.take(",")?;
-        }
-        let frame = tree.frames.last_mut().expect("current JSON frame");
-        frame.count = index.checked_add(1).ok_or_else(capacity)?;
-        match contents {
-            Container::Array(elem) => tree.start(
-                elem,
-                Some(Position {
-                    edge: Edge::Element,
-                    index,
-                }),
-                visit,
-            )?,
-            Container::Object { key, value } => {
-                tree.string(
-                    key,
-                    Position {
-                        edge: Edge::Key,
-                        index,
+    let mut failure = None;
+    let result = json.walk_canonical(bounds, storage, |event| {
+        match tree.event(event, visit) {
+            Ok(()) => Ok(()),
+            Err(TransportError::Stopped(stop)) => Err(stop),
+            Err(error) => {
+                failure = Some(error);
+                // End the Exact walk immediately. The caller receives the
+                // original shape error from this layer below.
+                Err(Stop::Semantic(SemanticStop::Refused(
+                    Refusal::CheckedInvariant {
+                        cause: CheckedInvariantCause::ValueKindMismatch,
                     },
-                    visit,
-                )?;
-                tree.take(":")?;
-                tree.start(
-                    value,
-                    Some(Position {
-                        edge: Edge::Value,
-                        index,
-                    }),
-                    visit,
-                )?;
+                )))
             }
         }
+    });
+    if let Some(error) = failure {
+        return Err(error);
     }
-    if !tree.tail.is_empty() {
-        return Err(TransportError::Domain(root));
-    }
+    result?;
     Ok(())
 }
 
-struct Tree<'program, 'source, 'value> {
+struct Tree<'program, 'source> {
     program: &'program Program<'source>,
     root: ShapeId,
-    bounds: &'program Bounds,
     storage: &'program StorageBudget,
-    frames: Vec<Frame>,
+    containers: Vec<Container>,
     held: StorageLease,
-    tail: &'value str,
+    string: Option<StringFrame>,
 }
 
-impl<'value> Tree<'_, '_, 'value> {
-    fn start(
+#[derive(Clone, Copy)]
+struct Sum {
+    shape: ShapeId,
+    top: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Payload {
+    shape: ShapeId,
+    sum: Sum,
+}
+
+struct Container {
+    payload: Payload,
+    children: Contents,
+    next: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Contents {
+    Array(ShapeId),
+    Object { key: ShapeId, value: ShapeId },
+}
+
+struct StringFrame {
+    shape: ShapeId,
+    elem: ShapeId,
+    sum: Option<Sum>,
+    next: usize,
+}
+
+impl Tree<'_, '_> {
+    fn event<'value>(
         &mut self,
-        shape: ShapeId,
-        position: Option<Position>,
+        event: JsonEvent<'value>,
         visit: &mut Emit<'_, 'value>,
     ) -> Result<(), TransportError> {
-        let invalid = || TransportError::Domain(shape);
-        let root = position.is_none();
+        match event {
+            JsonEvent::Null => {
+                let (sum, _) = self.begin(0, visit)?;
+                self.complete(sum, visit)?;
+            }
+            JsonEvent::Boolean(value) => {
+                let payload = self.payload(1, visit)?;
+                visit(Occurrence::JsonBoolean(value))?;
+                self.leave(payload, visit)?;
+            }
+            JsonEvent::Number(value) => {
+                let payload = self.payload(2, visit)?;
+                visit(Occurrence::JsonNumber(value))?;
+                self.leave(payload, visit)?;
+            }
+            JsonEvent::StringStart => {
+                let payload = self.payload(3, visit)?;
+                self.start_string(payload.shape, Some(payload.sum))?;
+            }
+            JsonEvent::KeyStart => {
+                let Some(Container {
+                    children: Contents::Object { key, .. },
+                    next,
+                    ..
+                }) = self.containers.last()
+                else {
+                    return Err(self.invalid());
+                };
+                let shape = *key;
+                let position = Position {
+                    edge: Edge::Key,
+                    index: *next,
+                };
+                visit(Occurrence::Enter(shape, Some(position)))?;
+                self.start_string(shape, None)?;
+            }
+            JsonEvent::Scalar(character) => {
+                let invalid = self.invalid();
+                let frame = self.string.as_mut().ok_or(invalid)?;
+                let position = Position {
+                    edge: Edge::Element,
+                    index: frame.next,
+                };
+                frame.next += 1;
+                visit(Occurrence::Enter(frame.elem, Some(position)))?;
+                visit(Occurrence::Unicode(character))?;
+                visit(Occurrence::Exit(frame.elem))?;
+            }
+            JsonEvent::StringEnd(count) => {
+                let frame = self.string.take().ok_or_else(|| self.invalid())?;
+                if frame.next != count {
+                    return Err(TransportError::Cardinality(frame.shape));
+                }
+                visit(Occurrence::Count(count))?;
+                visit(Occurrence::Exit(frame.shape))?;
+                if let Some(sum) = frame.sum {
+                    self.complete(sum, visit)?;
+                }
+            }
+            JsonEvent::ArrayStart | JsonEvent::ObjectStart => self.open(event, visit)?,
+            JsonEvent::ArrayEnd(count) | JsonEvent::ObjectEnd(count) => {
+                let frame = self.containers.pop().ok_or_else(|| self.invalid())?;
+                let object = matches!(event, JsonEvent::ObjectEnd(_));
+                if matches!(frame.children, Contents::Object { .. }) != object {
+                    return Err(TransportError::Domain(frame.payload.shape));
+                }
+                if frame.next != count {
+                    return Err(TransportError::Cardinality(frame.payload.shape));
+                }
+                visit(Occurrence::Count(count))?;
+                self.leave(frame.payload, visit)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn invalid(&self) -> TransportError {
+        TransportError::Domain(self.root)
+    }
+
+    fn begin<'value>(
+        &self,
+        ordinal: usize,
+        visit: &mut Emit<'_, 'value>,
+    ) -> Result<(Sum, Option<ShapeId>), TransportError> {
+        let child = self.containers.last().map(|container| {
+            let (shape, edge) = match container.children {
+                Contents::Array(elem) => (elem, Edge::Element),
+                Contents::Object { value, .. } => (value, Edge::Value),
+            };
+            (
+                shape,
+                Position {
+                    edge,
+                    index: container.next,
+                },
+            )
+        });
+        let shape = child.map_or(self.root, |(shape, _)| shape);
         let Some(Shape::Sum {
             declaration: SumDeclaration::Json,
             arms,
         }) = self.program.shape(shape)
         else {
-            return Err(invalid());
+            return Err(TransportError::Domain(shape));
         };
-        let first = *self.tail.as_bytes().first().ok_or_else(invalid)?;
-        let ordinal = match first {
-            b'n' => 0,
-            b'f' | b't' => 1,
-            b'-' | b'0'..=b'9' => 2,
-            b'"' => 3,
-            b'[' => 4,
-            b'{' => 5,
-            _ => return Err(invalid()),
-        };
-        let arm = arms.get(ordinal).ok_or_else(invalid)?;
-        if position.is_some() {
-            visit(Occurrence::Enter(shape, position))?;
+        let arm = arms
+            .get(ordinal)
+            .ok_or(TransportError::Discriminant(shape))?;
+        if let Some((_, position)) = child {
+            visit(Occurrence::Enter(shape, Some(position)))?;
         }
         visit(Occurrence::Arm(arm.tag()))?;
-        if ordinal == 0 {
-            self.take("null")?;
-        } else {
-            let [field] = arm.payload() else {
-                return Err(invalid());
-            };
-            let payload = field.shape();
-            let position = Position {
-                edge: Edge::Payload(arm.tag(), field.name()),
-                index: 0,
-            };
-            visit(Occurrence::Field(field.name(), super::FieldState::Present))?;
-            match ordinal {
-                1 => {
-                    let boolean = first == b't';
-                    self.take(if boolean { "true" } else { "false" })?;
-                    visit(Occurrence::Enter(payload, Some(position)))?;
-                    visit(Occurrence::JsonBoolean(boolean))?;
-                    visit(Occurrence::Exit(payload))?;
-                }
-                2 => {
-                    let mut len = 0;
-                    for byte in self.tail.bytes() {
-                        self.bounds.poll()?;
-                        if !matches!(byte, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e') {
-                            break;
-                        }
-                        len += 1;
-                    }
-                    let (number, tail) = self.tail.split_at(len);
-                    self.tail = tail;
-                    visit(Occurrence::Enter(payload, Some(position)))?;
-                    visit(Occurrence::JsonNumber(number))?;
-                    visit(Occurrence::Exit(payload))?;
-                }
-                3 => self.string(payload, position, visit)?,
-                4 | 5 => {
-                    let contents = match self.program.shape(payload) {
-                        Some(Shape::Seq { elem, .. }) if ordinal == 4 => Container::Array(*elem),
-                        Some(Shape::Map { key, val, .. }) if ordinal == 5 => Container::Object {
-                            key: *key,
-                            value: *val,
-                        },
-                        _ => return Err(invalid()),
-                    };
-                    self.tail = &self.tail[1..];
-                    visit(Occurrence::Enter(payload, Some(position)))?;
-                    self.push(Frame {
-                        owner: shape,
-                        payload,
-                        contents,
-                        count: 0,
-                        root,
-                    })?;
-                    return Ok(());
-                }
-                _ => return Err(invalid()),
+        let payload = match arm.payload() {
+            [] => None,
+            [field] => {
+                visit(Occurrence::Field(field.name(), FieldState::Present))?;
+                visit(Occurrence::Enter(
+                    field.shape(),
+                    Some(Position {
+                        edge: Edge::Payload(arm.tag(), field.name()),
+                        index: 0,
+                    }),
+                ))?;
+                Some(field.shape())
             }
-        }
-        if position.is_some() {
-            visit(Occurrence::Exit(shape))?;
-        }
-        Ok(())
+            _ => return Err(TransportError::Discriminant(shape)),
+        };
+        Ok((
+            Sum {
+                shape,
+                top: child.is_none(),
+            },
+            payload,
+        ))
     }
 
-    fn string(
+    fn payload<'value>(
+        &self,
+        ordinal: usize,
+        visit: &mut Emit<'_, 'value>,
+    ) -> Result<Payload, TransportError> {
+        let (sum, shape) = self.begin(ordinal, visit)?;
+        let shape = shape.ok_or(TransportError::Discriminant(sum.shape))?;
+        Ok(Payload { shape, sum })
+    }
+
+    fn open<'value>(
         &mut self,
-        shape: ShapeId,
-        position: Position,
+        event: JsonEvent<'value>,
         visit: &mut Emit<'_, 'value>,
     ) -> Result<(), TransportError> {
-        let invalid = || TransportError::Domain(shape);
-        let Some(Shape::Seq { elem, .. }) = self.program.shape(shape) else {
-            return Err(invalid());
+        let object = matches!(event, JsonEvent::ObjectStart);
+        let payload = self.payload(if object { 5 } else { 4 }, visit)?;
+        let children = match self.program.shape(payload.shape) {
+            Some(Shape::Seq { elem, .. }) if !object => Contents::Array(*elem),
+            Some(Shape::Map { key, val, .. }) if object => Contents::Object {
+                key: *key,
+                value: *val,
+            },
+            _ => return Err(TransportError::Domain(payload.shape)),
         };
-        self.take("\"")?;
-        visit(Occurrence::Enter(shape, Some(position)))?;
-        let mut index = 0;
-        loop {
-            self.bounds.poll()?;
-            let character = self.tail.chars().next().ok_or_else(invalid)?;
-            self.tail = &self.tail[character.len_utf8()..];
-            let character = match character {
-                '"' => break,
-                '\\' => self.escape(shape)?,
-                other => other,
-            };
-            visit(Occurrence::Enter(
-                *elem,
-                Some(Position {
-                    edge: Edge::Element,
-                    index,
-                }),
-            ))?;
-            visit(Occurrence::Unicode(character))?;
-            visit(Occurrence::Exit(*elem))?;
-            index += 1;
+        super::push(
+            &mut self.containers,
+            &mut self.held,
+            self.storage,
+            Container {
+                payload,
+                children,
+                next: 0,
+            },
+        )?;
+        Ok(())
+    }
+
+    fn start_string(&mut self, shape: ShapeId, sum: Option<Sum>) -> Result<(), TransportError> {
+        let Some(Shape::Seq { elem, .. }) = self.program.shape(shape) else {
+            return Err(TransportError::Domain(shape));
+        };
+        self.string = Some(StringFrame {
+            shape,
+            elem: *elem,
+            sum,
+            next: 0,
+        });
+        Ok(())
+    }
+
+    fn leave<'value>(
+        &mut self,
+        payload: Payload,
+        visit: &mut Emit<'_, 'value>,
+    ) -> Result<(), TransportError> {
+        visit(Occurrence::Exit(payload.shape))?;
+        self.complete(payload.sum, visit)
+    }
+
+    fn complete<'value>(
+        &mut self,
+        sum: Sum,
+        visit: &mut Emit<'_, 'value>,
+    ) -> Result<(), TransportError> {
+        if !sum.top {
+            visit(Occurrence::Exit(sum.shape))?;
         }
-        visit(Occurrence::Count(index))?;
-        visit(Occurrence::Exit(shape))?;
+        if let Some(parent) = self.containers.last_mut() {
+            parent.next = parent.next.checked_add(1).ok_or_else(capacity)?;
+        }
         Ok(())
-    }
-
-    fn escape(&mut self, shape: ShapeId) -> Result<char, TransportError> {
-        let invalid = || TransportError::Domain(shape);
-        let byte = *self.tail.as_bytes().first().ok_or_else(invalid)?;
-        self.tail = self.tail.get(1..).ok_or_else(invalid)?;
-        Ok(match byte {
-            b'"' => '"',
-            b'\\' => '\\',
-            b'b' => '\u{0008}',
-            b'f' => '\u{000c}',
-            b'n' => '\n',
-            b'r' => '\r',
-            b't' => '\t',
-            b'u' => {
-                // Canonical JCS escapes only control characters this way.
-                let hex = self.tail.get(..4).ok_or_else(invalid)?;
-                let value = u32::from_str_radix(hex, 16).map_err(|_| invalid())?;
-                self.tail = &self.tail[4..];
-                char::from_u32(value).ok_or_else(invalid)?
-            }
-            _ => return Err(invalid()),
-        })
-    }
-
-    fn take(&mut self, prefix: &str) -> Result<(), TransportError> {
-        self.tail = self
-            .tail
-            .strip_prefix(prefix)
-            .ok_or(TransportError::Domain(self.root))?;
-        Ok(())
-    }
-
-    fn push(&mut self, frame: Frame) -> Result<(), Stop> {
-        super::push(&mut self.frames, &mut self.held, self.storage, frame)
     }
 }

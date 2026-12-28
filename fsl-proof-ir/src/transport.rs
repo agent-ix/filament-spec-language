@@ -515,14 +515,7 @@ impl<'program, 'value> Walk<'program, '_, 'value> {
                 Value::JsonObject(json),
             ) => {
                 visit(Occurrence::Exact(value))?;
-                json::walk(
-                    self.program,
-                    id,
-                    json.canonical_text(),
-                    self.bounds,
-                    self.storage,
-                    visit,
-                )?;
+                json::walk(self.program, id, json, self.bounds, self.storage, visit)?;
                 Children::None
             }
             // An unavailable marker is admitted only by the sequence edge below.
