@@ -9,12 +9,14 @@ use super::{
 };
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
-    model::{ModelFinding, ModelSimState, ModelSystem},
-    Expansion, ExpansionFailure, NativeCandidatePhase, NativeCandidatePhaseDisposition,
+    model::{ModelSimState, ModelSystem},
+    ExpansionFailure, NativeCandidatePhase, NativeCandidatePhaseDisposition,
     NativeCandidatePhaseOutcome, NativeCandidatePhaseReply, NativeCandidatePhaseStop,
-    NativeCandidatePhaseVerifier, NativeClause, NativeInvariantOutcome, NativeKernelCompileError,
-    NativeKernelCompiler, NativeKernelPreparationMeter, NativeModelIr, NativeOperation,
-    NativePostconditionBatch, NativePreparedCandidateRow, NativeRowOrdinal, NativeSuccessorKernel,
+    NativeCandidatePhaseVerifier, NativeClause, NativeExpansionCandidate, NativeExpansionOrdinal,
+    NativeExpansionParent, NativeExpansionStop, NativeExpansionVisitor, NativeInvariantOutcome,
+    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter, NativeModelIr,
+    NativeOperation, NativePostconditionBatch, NativePreparedCandidateRow, NativeRowOrdinal,
+    NativeSuccessorKernel,
 };
 use ix_trace_rs::implements;
 use std::num::NonZeroUsize;
@@ -69,27 +71,51 @@ impl NativeSuccessorKernel for NativeKernel {
         Some(self.prepare_postcondition_batch_inner(system, state, start, row_limit, ctx))
     }
 
-    fn successors(
+    #[implements("FR-1070-AC-1", "FR-120-AC-29")]
+    fn expand_live(
         &self,
         system: &ModelSystem<'_>,
-        state: &ModelSimState,
+        parent: NativeExpansionParent<'_>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<
-        Expansion<
-            filament_semantic_value::model_transition::ModelTransition,
-            ModelSimState,
-            ModelFinding,
-        >,
-        ExpansionFailure,
-    > {
-        let packed = system
-            .pack_state(state, ctx)
-            .map_err(|error| error)?
-            .ok_or_else(broken)?;
-        let predecessor = packed.native_bytes();
+        visit: &mut NativeExpansionVisitor<'_>,
+    ) -> Option<Result<u64, NativeExpansionStop>> {
+        let mut ordinal = NativeExpansionOrdinal(0);
+        let result = self.visit_live_candidates(system, parent, ctx, visit, &mut ordinal);
+        Some(
+            result
+                .map(|()| ordinal.0)
+                .map_err(|failure| NativeExpansionStop { ordinal, failure }),
+        )
+    }
+}
+
+impl NativeKernel {
+    fn visit_live_candidates(
+        &self,
+        system: &ModelSystem<'_>,
+        parent: NativeExpansionParent<'_>,
+        ctx: &mut EvalContext<'_>,
+        visit: &mut NativeExpansionVisitor<'_>,
+        ordinal: &mut NativeExpansionOrdinal,
+    ) -> Result<(), ExpansionFailure> {
+        let packed;
+        let predecessor = match parent {
+            NativeExpansionParent::State(state) => {
+                packed = system.pack_state(state, ctx)?.ok_or_else(broken)?;
+                packed.native_bytes()
+            }
+            NativeExpansionParent::Packed(bytes) => {
+                let bits = self.ir.layout.bit_len;
+                let tail = bits % 8;
+                if bytes.len() != bits.div_ceil(8)
+                    || (tail != 0 && bytes.last().is_some_and(|byte| byte >> tail != 0))
+                {
+                    return Err(broken());
+                }
+                bytes
+            }
+        };
         let mut meter = system.native_candidate_meter();
-        let mut successors = Vec::new();
-        let mut findings = Vec::new();
         for (operation_index, operation) in self.ir.operations.iter().enumerate() {
             // FR-101 visits each operation's receivers in canonical reference
             // order before advancing its argument odometer. The packed object
@@ -114,13 +140,16 @@ impl NativeSuccessorKernel for NativeKernel {
                     continue;
                 }
                 let receiver = u64::try_from(receiver_index).map_err(|_| broken())?;
-                if !self.preconditions_hold(
+                meter.charge(ctx)?;
+                let enabled = self.preconditions_hold(
                     operation_index,
                     operation,
                     predecessor,
                     &parameter_values,
                     receiver,
-                )? {
+                )?;
+                *ordinal = NativeExpansionOrdinal(meter.used());
+                if !enabled {
                     continue;
                 }
                 for_each_candidate(
@@ -132,70 +161,45 @@ impl NativeSuccessorKernel for NativeKernel {
                     receiver,
                     &parameter_values,
                     &mut meter,
+                    Some(ordinal),
                     ctx,
                     |locals, post, writes, charged_candidates, ctx| {
-                        if !self.postconditions_hold(
+                        if self.postconditions_hold(
                             operation_index,
                             operation,
                             predecessor,
-                            post,
+                            &post,
                             locals,
                             receiver,
                         )? {
-                            return Ok(());
+                            let invariants = self.invariant_outcomes(&post)?;
+                            visit(
+                                NativeExpansionCandidate {
+                                    ordinal: NativeExpansionOrdinal(
+                                        charged_candidates.checked_sub(1).ok_or_else(broken)?,
+                                    ),
+                                    model: &self.ir,
+                                    operation: u32::try_from(operation_index)
+                                        .map_err(|_| broken())?,
+                                    receiver: u32::try_from(receiver_index)
+                                        .map_err(|_| broken())?,
+                                    argument_ranks: &parameter_values,
+                                    predecessor,
+                                    post_state: post,
+                                    writes,
+                                    invariants,
+                                },
+                                ctx,
+                            )?;
                         }
-                        let invariant_outcomes = self.invariant_outcomes(post)?;
-                        let finding_outcomes = invariant_outcomes.clone();
-                        let (transition, arguments) = system.native_transition_for_candidate(
-                            operation,
-                            &self.ir.layout,
-                            u32::try_from(receiver_index).map_err(|_| broken())?,
-                            &parameter_values,
-                            ctx,
-                        )?;
-                        let (created, deleted) = membership_delta(&self.ir, predecessor, post)?;
-                        let result = fsl_eval::simulation::NativeCandidateResult {
-                            operation: u32::try_from(operation_index).map_err(|_| broken())?,
-                            operation_text: operation.operation_text.clone(),
-                            transition,
-                            receiver: u32::try_from(receiver_index).map_err(|_| broken())?,
-                            arguments,
-                            result: None,
-                            post_state: post.to_vec(),
-                            writes: writes.to_vec(),
-                            created,
-                            deleted,
-                            invariants: invariant_outcomes,
-                            charged_candidates,
-                        };
-                        let (transition, reached) = system.native_materialize_candidate(
-                            state,
-                            &self.ir.layout,
-                            result,
-                            ctx,
-                        )?;
-                        let candidate_findings = system.native_materialize_invariant_findings(
-                            &reached,
-                            &self.ir.layout,
-                            &self.ir.invariants,
-                            &finding_outcomes,
-                            ctx,
-                        )?;
-                        successors.push((transition, reached));
-                        findings.extend(candidate_findings);
                         Ok(())
                     },
                 )?;
             }
         }
-        Ok(Expansion {
-            successors,
-            findings,
-        })
+        Ok(())
     }
-}
 
-impl NativeKernel {
     #[implements("FR-1070-AC-5")]
     fn prepare_postcondition_batch_inner(
         &self,
@@ -276,6 +280,7 @@ impl NativeKernel {
                     receiver,
                     &parameter_values,
                     &mut meter,
+                    None,
                     ctx,
                     |locals, post, _writes, _charged, _ctx| {
                         for postcondition_index in 0..operation.postconditions.len() {
@@ -311,7 +316,7 @@ impl NativeKernel {
                                 failure
                             })?;
                             let candidate_row =
-                                padded_row(&packed_view, post).map_err(|failure| {
+                                padded_row(&packed_view, &post).map_err(|failure| {
                                     failure_ordinal = Some(current);
                                     failure
                                 })?;
@@ -740,26 +745,6 @@ fn object_is_operation_receiver(
         .variants
         .get(tag)
         .is_some_and(|variant| variant.declaration == operation.receiver_variant))
-}
-
-fn membership_delta(
-    ir: &NativeModelIr,
-    predecessor: &[u8],
-    post: &[u8],
-) -> Result<(Vec<u32>, Vec<u32>), ExpansionFailure> {
-    let mut created = Vec::new();
-    let mut deleted = Vec::new();
-    for (index, object) in ir.layout.objects.iter().enumerate() {
-        let before = read_bits(predecessor, object.presence_bit, 1)? != 0;
-        let after = read_bits(post, object.presence_bit, 1)? != 0;
-        if !before && after {
-            created.push(u32::try_from(index).map_err(|_| broken())?);
-        }
-        if before && !after {
-            deleted.push(u32::try_from(index).map_err(|_| broken())?);
-        }
-    }
-    Ok((created, deleted))
 }
 
 fn read_bits(bytes: &[u8], offset: usize, width: usize) -> Result<u64, ExpansionFailure> {

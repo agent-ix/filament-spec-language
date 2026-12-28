@@ -30,6 +30,10 @@ mod frontier;
 mod key;
 pub use key::{IdentityMap, IdentitySet, StateKeyMap, StateKeySet};
 pub mod model;
+pub use model::native_expansion::{
+    NativeExpansionCandidate, NativeExpansionOrdinal, NativeExpansionParent, NativeExpansionStop,
+    NativeExpansionVisitor,
+};
 pub use model::native_ir::{
     NativeCandidateBatchError, NativeCandidatePhase, NativeCandidatePhaseDisposition,
     NativeCandidatePhaseOutcome, NativeCandidatePhaseReply, NativeCandidatePhaseStop,

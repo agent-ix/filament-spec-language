@@ -5,8 +5,8 @@ use super::odometer::{cardinality, Odometer};
 use super::{compile::CompiledFrames, CompileError};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
-    NativeCandidateMeter, NativeCandidateWrite, NativeFrameAction, NativeFrameObject,
-    NativeModelIr, NativeOperation, NativeValueDomain,
+    NativeCandidateMeter, NativeCandidateWrite, NativeExpansionOrdinal, NativeFrameAction,
+    NativeFrameObject, NativeModelIr, NativeOperation, NativeValueDomain,
 };
 
 #[derive(Clone)]
@@ -17,6 +17,9 @@ struct Dimension {
 
 /// Enumerate one operation's membership choices followed by its dynamically
 /// ordered final-state field dimensions. The frame itself is emitted by JIT.
+/// The live caller provides its next charge position to account for the
+/// trial before constructing the candidate. Diagnostic phase rows preserve
+/// their existing accounting after the frame has produced bytes.
 pub(super) fn for_each_candidate(
     ir: &NativeModelIr,
     operation_index: usize,
@@ -26,11 +29,12 @@ pub(super) fn for_each_candidate(
     receiver: u64,
     parameter_values: &[u64],
     meter: &mut NativeCandidateMeter,
+    mut next_charge: Option<&mut NativeExpansionOrdinal>,
     ctx: &mut EvalContext<'_>,
     mut visit: impl FnMut(
         &[u64],
-        &[u8],
-        &[NativeCandidateWrite],
+        Vec<u8>,
+        Vec<NativeCandidateWrite>,
         u64,
         &mut EvalContext<'_>,
     ) -> Result<(), fsl_eval::simulation::ExpansionFailure>,
@@ -84,18 +88,25 @@ pub(super) fn for_each_candidate(
             for ((dimension, _), digit) in fields.iter().zip(digits) {
                 locals[dimension.slot as usize] = *digit as u64;
             }
-            let Some(post) = frames
+            if next_charge.is_some() {
+                meter.charge(ctx)?;
+            }
+            if let Some(post) = frames
                 .apply(operation_index, predecessor, &locals, receiver)
                 .map_err(compile_failure)?
-            else {
-                continue;
-            };
-            meter.charge(ctx)?;
-            let writes = fields
-                .iter()
-                .map(|(_, write)| write.clone())
-                .collect::<Vec<_>>();
-            visit(&locals, &post, &writes, meter.used(), ctx)?;
+            {
+                if next_charge.is_none() {
+                    meter.charge(ctx)?;
+                }
+                let writes = fields
+                    .iter()
+                    .map(|(_, write)| write.clone())
+                    .collect::<Vec<_>>();
+                visit(&locals, post, writes, meter.used(), ctx)?;
+            }
+            if let Some(position) = next_charge.as_deref_mut() {
+                *position = NativeExpansionOrdinal(meter.used());
+            }
         }
     }
     Ok(())

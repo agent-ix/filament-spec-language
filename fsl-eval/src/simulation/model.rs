@@ -55,6 +55,7 @@ pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
 mod initial_domain;
 mod input;
+pub(super) mod native_expansion;
 pub mod native_ir;
 mod nested_shape;
 use native_ir::{
@@ -1711,7 +1712,23 @@ pub trait NativeSuccessorKernel: Send + Sync {
         system: &ModelSystem<'_>,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionFailure>;
+    ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionFailure> {
+        native_expansion::collect(self, system, state, ctx)
+    }
+
+    /// Visit accepted packed successors in one expansion of the parent.
+    /// The provider charges each invocation and frame candidate once,
+    /// including rejects. The visitor runs before the next candidate and may
+    /// stop the expansion. `None` marks a provider without this capability.
+    fn expand_live(
+        &self,
+        _system: &ModelSystem<'_>,
+        _parent: native_expansion::NativeExpansionParent<'_>,
+        _ctx: &mut EvalContext<'_>,
+        _visit: &mut native_expansion::NativeExpansionVisitor<'_>,
+    ) -> Option<Result<u64, native_expansion::NativeExpansionStop>> {
+        None
+    }
 
     /// Optional object-safe capability for bounded CPU-prepared postcondition
     /// checks. Providers without this capability refuse by default; it grants

@@ -8,9 +8,10 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::{
     model::{ModelSimState, ModelSystem},
-    ExplorationLimits, NativeCandidatePhaseDisposition, NativeCandidatePhaseOutcome,
-    NativeExpression, NativeLiteral, NativePostconditionBatch, NativePostconditionIdentity,
-    NativePreparedCandidateRow,
+    ExpansionFailure, ExplorationLimits, NativeCandidatePhaseDisposition,
+    NativeCandidatePhaseOutcome, NativeExpansionOrdinal, NativeExpansionParent, NativeExpression,
+    NativeLiteral, NativePostconditionBatch, NativePostconditionIdentity,
+    NativePreparedCandidateRow, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
@@ -51,6 +52,7 @@ impl ModelLetters for CounterZeroLetters<'_> {
 
 struct NativeFlagLetters<'a> {
     world: &'a crate::graph_world::World,
+    flag_value: bool,
 }
 
 impl ModelLetters for NativeFlagLetters<'_> {
@@ -63,11 +65,13 @@ impl ModelLetters for NativeFlagLetters<'_> {
         state: &ModelSimState,
         _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        Ok(if self.world.boolean(state, &instance.key, "flag") {
-            AtomReading::True
-        } else {
-            AtomReading::False
-        })
+        Ok(
+            if self.world.boolean(state, &instance.key, "flag") == self.flag_value {
+                AtomReading::True
+            } else {
+                AtomReading::False
+            },
+        )
     }
 
     fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::letters::Reads {
@@ -211,7 +215,10 @@ fn compiled_postcondition_verifier_returns_same_input_results_with_original_ordi
     let cell: [crate::graph_world::Object<'_>; 1] = [("x", &[("flag", 0)])];
     let world = crate::graph_world::World::with_profiles(model, profile, &body, &[&cell]);
     let subject = world.subject(&["x"]);
-    let letters = NativeFlagLetters { world: &world };
+    let letters = NativeFlagLetters {
+        world: &world,
+        flag_value: false,
+    };
     let request = ModelCheckRequest {
         native_prepare_limits: Default::default(),
         fingerprint: None,
@@ -318,7 +325,10 @@ fn cpu_provider_prepares_bounded_postcondition_batch_for_same_input_verifier() {
     let cell: [crate::graph_world::Object<'_>; 1] = [("x", &[("flag", 0)])];
     let world = crate::graph_world::World::with_profiles(model, profile, body, &[&cell]);
     let subject = world.subject(&["x"]);
-    let letters = NativeFlagLetters { world: &world };
+    let letters = NativeFlagLetters {
+        world: &world,
+        flag_value: false,
+    };
     let request = ModelCheckRequest {
         native_prepare_limits: Default::default(),
         fingerprint: None,
@@ -345,11 +355,10 @@ fn cpu_provider_prepares_bounded_postcondition_batch_for_same_input_verifier() {
             .expect("native preparation returns a route"),
         NativePreparationRoute::Native
     );
-    let state = system
-        .initial_states(&ctx)
-        .expect("the initial state is admitted")
-        .first()
-        .expect("the fixture has one initial state");
+    let initial = system
+        .try_initial(&mut ctx)
+        .expect("the initial state is admitted");
+    let state = initial.first().expect("the fixture has one initial state");
     let batch = system
         .native_prepare_postcondition_batch(
             state,
@@ -376,6 +385,199 @@ fn cpu_provider_prepares_bounded_postcondition_batch_for_same_input_verifier() {
     batch
         .validate_reply(&reply)
         .expect("the CPU reply preserves row identity and order");
+}
+
+#[test]
+#[trace("FR-1070-AC-1")]
+fn live_packed_expansion_preserves_writes_order_and_adjacent_candidate_limits() {
+    let model = crate::graph_world::Model {
+        package: "test/native-live-expansion",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![crate::graph_world::Field {
+            name: "flag",
+            range: None,
+            boolean: true,
+        }],
+        operations: vec![
+            crate::graph_world::Operation {
+                name: "advance",
+                modifies: &["flag"],
+            },
+            crate::graph_world::Operation {
+                name: "write",
+                modifies: &["flag"],
+            },
+        ],
+    };
+    let body = "pre CanAdvance using v on M::Cell::advance { self.flag = false }\n\
+        post First using v on M::Cell::advance { self.flag = true or pre(self.flag) = true }\n\
+        post Second using v on M::Cell::advance { self.flag != false or pre(self.flag) = true }\n\
+        temporal NativeOracle using t over (c: M::Cell) on origin { always holds(c.flag = false) }\n";
+    let profile = "profile t = \"filament.temporal.infinite-trace/v1\";\n";
+    let cell: [crate::graph_world::Object<'_>; 1] = [("x", &[("flag", 0)])];
+    let world = crate::graph_world::World::with_profiles(model, profile, body, &[&cell]);
+    let letters = NativeFlagLetters {
+        world: &world,
+        flag_value: false,
+    };
+    let request = |limit, reference| {
+        let mut subject = world.subject(&["x"]);
+        subject.simulation.limits.expansion.max_candidates = limit;
+        if reference {
+            subject.simulation.input = subject
+                .simulation
+                .input
+                .with_reference_successors_for_test();
+        }
+        ModelCheckRequest {
+            native_prepare_limits: Default::default(),
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            item: ModelCheckItem::Clause {
+                clause: world.package.checked().temporal_clauses()[0].clause(),
+                letters: &letters,
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        }
+    };
+    let root = TestRoot::new();
+    for limit in [5, 6] {
+        let native_request = request(limit, false);
+        let mut ctx = root.exec();
+        let system = ModelSystem::new(native_request.subject.simulation.clone(), &mut ctx)
+            .expect("the finite model is admitted");
+        assert_eq!(
+            prepare_native_successors(&native_request, &system, &mut ctx)
+                .expect("native preparation"),
+            NativePreparationRoute::Native
+        );
+        let initial = system
+            .try_initial(&mut ctx)
+            .expect("the initial state is admitted");
+        let mut accepted = Vec::new();
+        let result = system
+            .native_expand_live(
+                NativeExpansionParent::State(&initial[0]),
+                &mut ctx,
+                &mut |candidate, _ctx| {
+                    let operation = &candidate.model.operations[candidate.operation as usize];
+                    assert_eq!(candidate.writes.len(), 1, "the explicit write survives");
+                    accepted.push((
+                        candidate.ordinal.0,
+                        operation.postconditions.len(),
+                        candidate.post_state,
+                    ));
+                    Ok(())
+                },
+            )
+            .expect("the checked native kernel has a live packed route");
+
+        if limit == 5 {
+            let stop = result.expect_err("the sixth charge is denied");
+            assert_eq!(stop.ordinal, NativeExpansionOrdinal(5));
+            let ExpansionFailure::Stopped(record) = stop.failure else {
+                panic!(
+                    "expected the original candidate stop, got {:?}",
+                    stop.failure
+                );
+            };
+            assert_eq!(record.setting, Some("expansion.max_candidates"));
+            assert_eq!(record.bound, Some(5));
+        } else {
+            assert_eq!(result, Ok(6), "two invocations and four frame trials");
+            assert_eq!(
+                accepted[1].2,
+                system
+                    .pack_state(&initial[0], &ctx)
+                    .expect("pack the original state")
+                    .expect("finite layout")
+                    .native_bytes()
+            );
+            let mut next = Vec::new();
+            let count = system
+                .native_expand_live(
+                    NativeExpansionParent::Packed(&accepted[0].2),
+                    &mut ctx,
+                    &mut |candidate, _ctx| {
+                        next.push(candidate.ordinal.0);
+                        assert!(candidate.model.operations[candidate.operation as usize]
+                            .postconditions
+                            .is_empty());
+                        Ok(())
+                    },
+                )
+                .expect("the checked provider accepts its packed successor");
+            assert_eq!(count, Ok(4));
+            assert_eq!(
+                next,
+                [2, 3],
+                "the changed flag disables advance after its invocation charge"
+            );
+            let visitor_failure = ExpansionFailure::allocation(23);
+            let mut visited = Vec::new();
+            let stop = system
+                .native_expand_live(
+                    NativeExpansionParent::State(&initial[0]),
+                    &mut ctx,
+                    &mut |candidate, _ctx| {
+                        visited.push(candidate.ordinal.0);
+                        if candidate.ordinal.0 == 4 {
+                            Err(visitor_failure.clone())
+                        } else {
+                            Ok(())
+                        }
+                    },
+                )
+                .expect("live packed expansion")
+                .expect_err("the visitor stops while owning row 4");
+            assert_eq!(stop.ordinal, NativeExpansionOrdinal(4));
+            assert_eq!(stop.failure, visitor_failure);
+            assert_eq!(visited, [2, 4]);
+        }
+        let expected = if limit == 5 {
+            &[(2, 2), (4, 0)][..]
+        } else {
+            &[(2, 2), (4, 0), (5, 0)][..]
+        };
+        assert_eq!(
+            accepted
+                .iter()
+                .map(|(ordinal, clauses, _)| (*ordinal, *clauses))
+                .collect::<Vec<_>>(),
+            expected
+        );
+
+        let native =
+            check_model(native_request, &mut root.exec()).expect("native safety search settles");
+        let exact = check_model(request(limit, true), &mut root.exec())
+            .expect("reference safety search settles");
+        if limit == 5 {
+            assert!(matches!(
+                &exact,
+                fsl_replay::ModelCheckOutcome::Stopped { .. }
+            ));
+        } else {
+            assert!(matches!(
+                &exact,
+                fsl_replay::ModelCheckOutcome::Violated { .. }
+            ));
+        }
+        assert_eq!(
+            format!("{native:?}"),
+            format!("{exact:?}"),
+            "safety parity at {limit} candidates"
+        );
+    }
 }
 
 #[test]
@@ -410,7 +612,10 @@ fn finite_integer_literal_outside_field_interval_folds_comparison_exactly() {
     let cell: [crate::graph_world::Object<'_>; 1] = [("x", &[("count", -2), ("flag", 1)])];
     let world = crate::graph_world::World::with_profiles(model, profile, body, &[&cell]);
     let subject = world.subject(&["x"]);
-    let letters = NativeFlagLetters { world: &world };
+    let letters = NativeFlagLetters {
+        world: &world,
+        flag_value: true,
+    };
     let request = ModelCheckRequest {
         native_prepare_limits: Default::default(),
         fingerprint: None,
