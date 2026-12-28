@@ -24,7 +24,7 @@ fn authored_quantity_conversion_distinguishes_the_wrong_addend() {
         ("wrong_addend.native", mutant, false),
     ] {
         let fixture = FixtureContext::new();
-        let mut exec = fixture.exec();
+        let exec = fixture.exec();
         let acquired = acquire_checked_closure(
             CompileUnit {
                 source: SourceIdentity::new("a", "quantity-source"),
@@ -98,9 +98,13 @@ fn authored_quantity_conversion_distinguishes_the_wrong_addend() {
             Value::Quantity(Quantity::new(fixture_rational(1, 1), left.clone())),
             Value::Quantity(Quantity::new(fixture_rational(2, 1), right.clone())),
         ];
+        let mut route = fsl_eval::context::EvalContext::route_root_with_owner(
+            fixture.bounds(),
+            fixture.storage().clone(),
+        );
         let evaluation = handle
             .registry()
-            .begin_call_default(&callable, arguments, &environment, &mut exec)
+            .begin_call_default(&callable, arguments, &environment, route.exec_mut())
             .expect("the exact inputs in the declared unit are admitted")
             .run()
             .expect("the checked function runs");
