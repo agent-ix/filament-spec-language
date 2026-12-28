@@ -398,18 +398,13 @@ pub fn compile_model_unit_with_causes(
         validate_declaration_inheritance_syntax(&tokens, index, parsed)?;
         match tokens.get(index).map(|token| token.text.as_str()) {
             Some("object") => {
-                if let Some(span) = collection_field_second_multiplicity(&tokens, index) {
-                    return Err(vec![diagnostic(
-                        parsed,
-                        CompleteCode::InvalidModelBinding,
-                        CompleteCause::UnpreservedModelMeaning,
-                        span,
-                        "a collection type bound and a separate field multiplicity cannot both be preserved by one admitted field multiplicity",
-                    )]
-                    .into());
-                }
-                let Some((mut object, next)) = read_object(&tokens, index, &identity, parsed)
+                let mut refusal = None;
+                let Some((mut object, next)) =
+                    read_object(&tokens, index, &identity, parsed, &mut refusal)
                 else {
+                    if let Some(span) = refusal {
+                        return Err(vec![collection_suffix_refusal(parsed, span)].into());
+                    }
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -541,7 +536,13 @@ pub fn compile_model_unit_with_causes(
                 index = next;
             }
             Some("event") => {
-                let Some((event, next)) = read_event_type(&tokens, index, &identity, parsed) else {
+                let mut refusal = None;
+                let Some((event, next)) =
+                    read_event_type(&tokens, index, &identity, parsed, &mut refusal)
+                else {
+                    if let Some(span) = refusal {
+                        return Err(vec![collection_suffix_refusal(parsed, span)].into());
+                    }
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -749,8 +750,13 @@ pub fn compile_model_unit_with_causes(
                 index = next;
             }
             Some("machine") => {
-                let Some((machine, next)) = read_state_machine(&tokens, index, &identity, parsed)
+                let mut refusal = None;
+                let Some((machine, next)) =
+                    read_state_machine(&tokens, index, &identity, parsed, &mut refusal)
                 else {
+                    if let Some(span) = refusal {
+                        return Err(vec![collection_suffix_refusal(parsed, span)].into());
+                    }
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -781,7 +787,13 @@ pub fn compile_model_unit_with_causes(
                 index = next;
             }
             Some("process") => {
-                let Some((process, next)) = read_process(&tokens, index, &identity, parsed) else {
+                let mut refusal = None;
+                let Some((process, next)) =
+                    read_process(&tokens, index, &identity, parsed, &mut refusal)
+                else {
+                    if let Some(span) = refusal {
+                        return Err(vec![collection_suffix_refusal(parsed, span)].into());
+                    }
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -825,7 +837,13 @@ pub fn compile_model_unit_with_causes(
                 index = next;
             }
             Some("store") => {
-                let Some((store, next)) = read_store(&tokens, index, &identity, parsed) else {
+                let mut refusal = None;
+                let Some((store, next)) =
+                    read_store(&tokens, index, &identity, parsed, &mut refusal)
+                else {
+                    if let Some(span) = refusal {
+                        return Err(vec![collection_suffix_refusal(parsed, span)].into());
+                    }
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -974,8 +992,13 @@ pub fn compile_model_unit_with_causes(
                     )]
                     .into());
                 }
-                let Some((mut record, next)) = read_object(&tokens, index, &identity, parsed)
+                let mut refusal = None;
+                let Some((mut record, next)) =
+                    read_object(&tokens, index, &identity, parsed, &mut refusal)
                 else {
+                    if let Some(span) = refusal {
+                        return Err(vec![collection_suffix_refusal(parsed, span)].into());
+                    }
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -1775,7 +1798,12 @@ fn read_object(
     mut index: usize,
     package: &str,
     parsed: &FormsSource,
+    refusal: &mut Option<Span>,
 ) -> Option<(ObjectRead, usize)> {
+    *refusal = collection_field_second_multiplicity(tokens, index);
+    if refusal.is_some() {
+        return None;
+    }
     let start = tokens.get(index)?.span.start;
     index += 1;
     let name_span = tokens.get(index)?.span;
@@ -1939,6 +1967,7 @@ fn read_object(
                         package,
                         parsed,
                         &mut additional_types,
+                        &mut inline_integers,
                         ordered,
                         unique,
                     )?;
@@ -2457,6 +2486,7 @@ fn read_event_type(
     index: usize,
     package: &str,
     parsed: &FormsSource,
+    refusal: &mut Option<Span>,
 ) -> Option<(ObjectRead, usize)> {
     let occurs_index = (index..tokens.len()).find(|candidate| {
         tokens[*candidate].text == "occurs"
@@ -2465,7 +2495,7 @@ fn read_event_type(
                 .any(|token| token.text == "{")
     })?;
     let occurrence = tokens.get(occurs_index + 1)?.text.clone();
-    let (mut event, next) = read_object(tokens, index, package, parsed)?;
+    let (mut event, next) = read_object(tokens, index, package, parsed, refusal)?;
     let event_name = event.name.clone();
     event.wire["kind"]["name"] = json!("event_type");
     event.wire["supertypes"] = json!([]);
@@ -2554,8 +2584,9 @@ fn read_state_machine(
     index: usize,
     package: &str,
     parsed: &FormsSource,
+    refusal: &mut Option<Span>,
 ) -> Option<(ObjectRead, usize)> {
-    let (mut machine, next) = read_object(tokens, index, package, parsed)?;
+    let (mut machine, next) = read_object(tokens, index, package, parsed, refusal)?;
     let name = machine.name.clone();
     let states_index = (index..next).find(|candidate| tokens[*candidate].text == "states")?;
     let mut cursor = states_index + 2;
@@ -2637,8 +2668,9 @@ fn read_process(
     index: usize,
     package: &str,
     parsed: &FormsSource,
+    refusal: &mut Option<Span>,
 ) -> Option<(ObjectRead, usize)> {
-    let (mut process, next) = read_object(tokens, index, package, parsed)?;
+    let (mut process, next) = read_object(tokens, index, package, parsed, refusal)?;
     let name = process.name.clone();
     let mut steps = Vec::new();
     let mut cursor = index;
@@ -2720,8 +2752,9 @@ fn read_store(
     index: usize,
     package: &str,
     parsed: &FormsSource,
+    refusal: &mut Option<Span>,
 ) -> Option<(ObjectRead, usize)> {
-    let (mut store, next) = read_object(tokens, index, package, parsed)?;
+    let (mut store, next) = read_object(tokens, index, package, parsed, refusal)?;
     let mut cursor = index + 2;
     if tokens.get(cursor)?.text != "persists" {
         return None;
@@ -3013,6 +3046,7 @@ fn read_collection_field_type(
     package: &str,
     parsed: &FormsSource,
     additional_types: &mut Vec<Value>,
+    inline_integers: &mut Vec<(String, Span)>,
     ordered: bool,
     unique: bool,
 ) -> Option<CollectionFieldType> {
@@ -3023,9 +3057,12 @@ fn read_collection_field_type(
     let (type_reference, element_end) = read_collection_element_type(
         tokens,
         element_start,
+        owner,
+        field,
         package,
         parsed,
         additional_types,
+        inline_integers,
         format!("Option_{owner}_{field}"),
     )?;
     if tokens.get(element_end)?.text != ">" {
@@ -3056,9 +3093,12 @@ fn read_collection_field_type(
 fn read_collection_element_type(
     tokens: &[Token],
     start: usize,
+    owner: &str,
+    field: &str,
     package: &str,
     parsed: &FormsSource,
     additional_types: &mut Vec<Value>,
+    inline_integers: &mut Vec<(String, Span)>,
     option_identity: String,
 ) -> Option<(String, usize)> {
     let type_name = tokens.get(start)?.text.as_str();
@@ -3070,9 +3110,12 @@ fn read_collection_element_type(
         let (inner, inner_end) = read_collection_element_type(
             tokens,
             inner_start,
+            owner,
+            field,
             package,
             parsed,
             additional_types,
+            inline_integers,
             format!("{option_identity}_inner"),
         )?;
         if tokens.get(inner_end)?.text != ">" {
@@ -3098,12 +3141,28 @@ fn read_collection_element_type(
     if collection_flags(type_name).is_some() {
         return None;
     }
+    if type_name == "Int" && tokens.get(start + 1)?.text == "[" {
+        let (org, package_name) = package.split_once('/')?;
+        let identities = PackageIdentity::new(org, package_name);
+        let identity = identities.alias_identity(owner, field).ok()?;
+        let (definition, inline, next) = read_inline_integer(
+            tokens,
+            start + 1,
+            tokens.get(start)?.span.start,
+            package,
+            &identity,
+            parsed,
+        )?;
+        additional_types.push(definition);
+        inline_integers.push(inline);
+        return Some((identity, next));
+    }
     Some((type_ref(type_name, package), start + 1))
 }
 
 #[ix_trace_rs::string_edge]
 fn type_name_for_display(tokens: &[Token], start: usize, end: usize) -> String {
-    tokens[start..=end]
+    tokens[start..end]
         .iter()
         .map(|token| token.text.as_str())
         .collect::<Vec<_>>()
@@ -3252,20 +3311,25 @@ fn read_operation(
     let returns = if tokens.get(index).is_some_and(|token| token.text == ":") {
         index += 1;
         let type_name = tokens.get(index)?.text.clone();
-        let reference = if type_name == "Int" {
+        let (reference, next) = if type_name == "Option" {
+            read_collection_element_type(
+                tokens,
+                index,
+                owner,
+                &format!("{name}_result"),
+                package,
+                parsed,
+                &mut additional_types,
+                &mut inline_integers,
+                format!("Option_{owner}_{name}_result"),
+            )?
+        } else if type_name == "Int" {
             let (reference, next) = read_type(index, None)?;
-            index = next;
-            reference
+            (reference, next)
         } else {
-            index += 1;
-            if tokens.get(index).is_some_and(|token| token.text == "[") {
-                while tokens.get(index)?.text != "]" {
-                    index += 1;
-                }
-                index += 1;
-            }
-            type_ref(&type_name, package)
+            (type_ref(&type_name, package), index + 1)
         };
+        index = next;
         Some(json!({
             "typeRef": reference,
             "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
@@ -3629,6 +3693,16 @@ fn source_span(parsed: &FormsSource, span: Span) -> Value {
         "path": source_path(source), "startLine": line, "startColumn": column,
         "endLine": end_line, "endColumn": end_column,
     })
+}
+
+fn collection_suffix_refusal(parsed: &FormsSource, span: Span) -> CompleteDiagnostic {
+    diagnostic(
+        parsed,
+        CompleteCode::InvalidModelBinding,
+        CompleteCause::UnpreservedModelMeaning,
+        span,
+        "a collection type bound and a separate field multiplicity cannot both be preserved by one admitted field multiplicity",
+    )
 }
 
 fn diagnostic(

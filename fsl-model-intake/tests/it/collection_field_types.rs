@@ -198,3 +198,115 @@ fn a_separate_field_multiplicity_on_a_collection_field_is_refused() {
             .contains("one admitted field multiplicity"));
     }
 }
+
+#[trace("FR-710-AC-24", "TC-1942")]
+#[test]
+fn bounded_integer_elements_and_option_operation_results_are_admitted() {
+    let source = r#"language "ix:native" edition "1-draft";
+domain "example/w01";
+object Ring {
+  slots: Sequence<Int[0,9]>[2,2];
+  operation dequeue(): Option<Boolean>;
+}
+"#;
+    let parsed = fsl_forms::cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:w01-option-result"),
+        "ring.fsl",
+        source.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .expect("W01-shaped model parses");
+    let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default())
+        .expect("bounded collection element and Option result compile");
+    let packages = package_input([compiled.bytes()]).expect("document is package input");
+    let (selection, document) = admit(
+        "example/w01",
+        &packages,
+        ModelNormalizationLimits::default().intake,
+    )
+    .expect("FR-154 admits collection element and Option result");
+    let domain = read_domain_package(selection, &document).expect("admitted records are readable");
+
+    let wire: serde_json::Value = serde_json::from_slice(compiled.bytes()).unwrap();
+    let types = wire["types"].as_array().unwrap();
+    let option = types
+        .iter()
+        .find(|node| node["kind"] == "option" && node["displayName"] == "Option<Boolean>")
+        .expect("operation result Option has exact display name");
+    assert_eq!(option["inner"], "ix://filament/native/Boolean");
+    assert_eq!(option["displayName"], "Option<Boolean>");
+    assert!(domain.records.iter().any(|record| matches!(
+        record,
+        DomainPackageRecord::OptionType(found)
+            if found.key.node == option["identity"].as_str().unwrap()
+                && found.inner == ValueTypeRef::Native(NativeValueType::Boolean)
+    )));
+    let bounded = types
+        .iter()
+        .find(|node| {
+            node["kind"] == "value_type"
+                && node["scalar"] == "integer"
+                && node["constraints"].as_array().is_some_and(|constraints| {
+                    constraints.iter().any(|constraint| {
+                        constraint["keyword"] == "min" && constraint["operands"]["value"] == "0"
+                    }) && constraints.iter().any(|constraint| {
+                        constraint["keyword"] == "max" && constraint["operands"]["value"] == "9"
+                    })
+                })
+        })
+        .expect("bounded integer element emits its scalar alias and exact constraints");
+    let bounded_identity = bounded["identity"].as_str().unwrap();
+    assert_eq!(
+        bounded["origin"]["source"]["sourceIdentity"],
+        "ix://agent-ix/test:w01-option-result"
+    );
+    assert_eq!(bounded["origin"]["source"]["startLine"], 4);
+    assert!(domain.records.iter().any(|record| matches!(
+        record,
+        DomainPackageRecord::FieldMember(field)
+            if field.key.node == "ix://example/w01/Ring/slots"
+                && field.multiplicity.lower == 2
+                && field.multiplicity.upper == Some(2)
+                && matches!(&field.value_type, ValueTypeRef::Package(key) if key.node == bounded_identity)
+    )));
+}
+
+#[trace("FR-710-AC-24", "TC-1942")]
+#[test]
+fn shared_field_reader_refuses_event_and_process_second_suffixes() {
+    for (declaration, field) in [
+        (
+            "event Notice { items: Sequence<Boolean>? [0,3]; timestamp: Timestamp; occurs timestamp; }",
+            "items: Sequence<Boolean>? [0,3];",
+        ),
+        (
+            "process Flow { items: Sequence<Boolean>? [0,3]; step start: begin; }",
+            "items: Sequence<Boolean>? [0,3];",
+        ),
+    ] {
+        let source = format!(
+            "language \"ix:native\" edition \"1-draft\";\ndomain \"example/routes\";\n{declaration}\n"
+        );
+        let parsed = fsl_forms::cst::parse(
+            &fsl_cst::ParserContext::new(),
+            fsl_foundation::SourceIdentity::new("agent-ix", "test:shared-field-route"),
+            "route.fsl",
+            source.as_bytes(),
+            fsl_cst::SyntaxLimits::default(),
+        )
+        .expect("route fixture parses");
+        let diagnostics = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
+            .expect_err("second collection multiplicity is unpreserved");
+        assert_eq!(diagnostics.len(), 1);
+        let diagnostic = &diagnostics[0];
+        assert_eq!(diagnostic.code, fsl_foundation::Code::InvalidModelBinding);
+        assert_eq!(diagnostic.cause().as_str(), "unpreserved-model-meaning");
+        let span = diagnostic.byte_span().expect("refusal is located");
+        let field_start = source.find(field).unwrap();
+        let suffix = source[field_start..].find("[0,3]").unwrap() + field_start;
+        assert_eq!(span.start, suffix);
+        assert_eq!(&source.as_bytes()[span.start..span.end], b"[");
+        assert!(diagnostic.message.contains("one admitted field multiplicity"));
+    }
+}
