@@ -1286,6 +1286,47 @@ fn clock_map_slots_admit_unary_size() {
 }
 
 #[test]
+#[trace("FSpec-FR-610-AC-10", "FSpec-FR-154-AC-48")]
+fn a_source_result_keeps_its_selected_clock_map_key_and_bounds() {
+    let (bounds, storage) = execution();
+    let document = clock_map_document(&timer_document(), "Bytes");
+    let (_, graph) = checked(
+        &document,
+        "object Report {
+             operation timers(): Config::ClockMap;
+         }",
+    );
+    let emission = emit_checked(&CheckedPackage::link(graph.expect("the source result checks")))
+        .expect("the selected clock map emits");
+    let wire = wire(&emission);
+    let admitted = read_presence_package(&document, emission.package().bytes(), &wire).unwrap();
+    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &bounds, &storage)
+        .expect("the selected model's map rendering joins the strict admission");
+    let bytes = rows.to_bytes(&admitted, &bounds, &storage).unwrap();
+    let read = crate::ReadIdentityRows::read(&bytes, &admitted, &bounds, &storage).unwrap();
+    let report = read
+        .source_objects()
+        .iter()
+        .find(|row| row.source_identity.as_ref() == "Report")
+        .unwrap();
+    let [operation] = report.operations.as_slice() else {
+        panic!("Report owns one operation");
+    };
+    let Some(Some(result)) = operation.result.as_ref() else {
+        panic!("the explicitly declared result survives the identity-file join");
+    };
+    assert_eq!(result.member_type.as_deref(), Some("Map<Bytes, ix://filament/native/Clock>"));
+    assert!(result.type_node.is_none());
+    let [layer] = result.collections.as_slice() else {
+        panic!("the map is one collection layer");
+    };
+    assert_eq!(
+        (layer.kind.as_ref(), layer.minimum.as_ref(), layer.maximum.as_ref()),
+        ("map", "0", "2")
+    );
+}
+
+#[test]
 #[trace("FR-230-AC-79", "FSpec-FR-154-AC-48", "FSpec-FR-772-AC-4")]
 fn clock_map_bytes_slots_are_written_and_strictly_read() {
     let (bounds, storage) = crate::emit::tests::execution();

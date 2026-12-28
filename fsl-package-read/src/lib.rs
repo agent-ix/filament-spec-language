@@ -197,6 +197,10 @@ pub mod source_enum_catalog;
 #[doc(hidden)]
 pub mod source_read;
 
+/// Borrowed proof selections over one admitted package.
+#[cfg(feature = "std")]
+pub mod proof;
+
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod protocol_selection;

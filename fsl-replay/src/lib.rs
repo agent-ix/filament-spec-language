@@ -855,6 +855,9 @@ pub mod spine {
     #[doc(hidden)]
     pub use fsl_replay_spine::spine::lifecycle::UNIT_FINISHES as POSITION_UNIT_FINISHES;
     #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub use fsl_replay_certificate_check::execute::compilation::compile_request_count;
+    #[cfg(feature = "test-support")]
     pub use fsl_replay_spine::spine::package_with_temporal_selections_and_probe;
     pub use fsl_replay_spine::spine::{
         admit_canonical_value_form, admit_parsed_unit_list, canonical_function_arguments,

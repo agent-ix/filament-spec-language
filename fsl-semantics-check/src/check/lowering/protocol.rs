@@ -2416,7 +2416,7 @@ impl Lowering<'_> {
         &mut self,
         node: CheckedNode<'_>,
         protocol: usize,
-    ) -> Result<LeafTerm, SemanticCheckRefusal> {
+    ) -> Result<super::CapturedLeaf, SemanticCheckRefusal> {
         let target = self.protocol_target(protocol, node.location())?;
         let semantic_type = self.type_node(&ValueType::Boolean, node.location())?;
         let key = self.insert_node(
@@ -2431,12 +2431,13 @@ impl Lowering<'_> {
                 body: BodyTerm::Leaf(LeafTerm::reference_node(target)),
             },
         )?;
-        self.record(
-            key.clone(),
-            OccurrenceRole::Expression,
-            node.location().clone(),
-        )?;
-        Ok(LeafTerm::reference_node(key))
+        let record =
+            self.selected_record(key.clone(), OccurrenceRole::Expression, node.location())?;
+        let edge = self.captured_edge(Some(record), Vec::new(), Vec::new(), node.location())?;
+        Ok(super::CapturedLeaf {
+            term: LeafTerm::reference_node(key),
+            edge: Some(edge),
+        })
     }
 
     /// The carrier of a read of `field` at the `step`-th control node of the
@@ -2876,9 +2877,7 @@ mod requirement_key_tests {
 mod stack_safe_protocol_object_type_tests {
     use super::object_type;
     use crate::small_stack::on_small_stack;
-    use filament_exact::{
-        CollectionKind, CollectionType, EffectiveId, ValueType,
-    };
+    use filament_exact::{CollectionKind, CollectionType, EffectiveId, ValueType};
     use ix_trace_rs::trace;
 
     /// The old recursive `object_type`.

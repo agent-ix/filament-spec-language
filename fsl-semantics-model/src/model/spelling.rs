@@ -44,6 +44,17 @@ pub struct AliasTree {
     pub nodes: Vec<AliasNode>,
 }
 
+/// A checked clock member's FR-789 rendering and outermost-first collection layers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceClockEntry {
+    /// The rendered member type, including any optional shape.
+    pub member_type: String,
+    /// Whether the member itself is optional.
+    pub optional: bool,
+    /// Each collection layer's kind, minimum and maximum.
+    pub collections: Vec<(String, String, String)>,
+}
+
 /// The names needed to spell a source model's checked types. These maps are
 /// diagnostic context; they do not contribute to model or type identities.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -52,6 +63,7 @@ pub struct SourceSpellings {
     objects: BTreeMap<EffectiveId, String>,
     units: BTreeMap<NodeKey, String>,
     aliases: BTreeMap<MemberSlot, AliasTree>,
+    clock_results: BTreeMap<DeclarationKey, SourceClockEntry>,
 }
 
 impl SourceSpellings {
@@ -84,6 +96,15 @@ impl SourceSpellings {
         if tree.nodes.iter().any(|node| node.alias.is_some()) {
             self.aliases.insert(slot, tree);
         }
+    }
+    /// Retain the checked clock result of an original operation declaration.
+    pub fn add_clock_result(&mut self, operation: DeclarationKey, clock: SourceClockEntry) {
+        self.clock_results.insert(operation, clock);
+    }
+
+    /// The source-owned clock results, by their exact operation declaration keys.
+    pub fn clock_results(&self) -> impl Iterator<Item = (&DeclarationKey, &SourceClockEntry)> {
+        self.clock_results.iter()
     }
     /// Name composite or enum owners, or the object type of a reference.
     pub fn name_type(&mut self, value_type: &ValueType, name: &str) {

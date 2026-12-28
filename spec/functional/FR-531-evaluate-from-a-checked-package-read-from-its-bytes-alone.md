@@ -310,10 +310,18 @@ S4 SHALL therefore write, for every term of every such body it emits, one
 FSpec FR-322 `checked_term_data` `body_locations` row carrying the checker's
 location of that term, its origin `{kind: "function_body", function, name,
 index}` holding the function node and the `Body` owner's `function` and
-`index`, keyed as FR-383 "Protocol term locations" keys a protocol slot's
-rows, over the walk FSpec FR-322 defines on the wire (FR-383's slot walk,
-with the body's root in place of the slot's root, is the same walk over the
-checked tree). A term S4 cannot key to a `source_map` occurrence is
+`index`, over the function-body walk FSpec FR-322 defines. For application
+terms, S4 uses FR-383 "Protocol term locations" to pair the checked-tree
+visits with their emitted application occurrences. For each eligible
+protocol-reference visit, S4 SHALL capture that visit's original expression
+occurrence and semantic path from the checked tree. It SHALL write the
+carrier under the existing `application` member and assign its function-body
+`term_ordinal` across all visits to that carrier in full function
+structural-key order and then each body's visit order. Existing consuming
+expression slots capture protocol-reference visits under their exact
+`root` and `visit` using FSpec FR-322's consuming-use rule. Protocol slots
+use FR-383's application term set. A term S4 cannot key to a `source_map`
+occurrence is
 `EmitRefusal::UnlocatedOccurrence` with no bytes, never an omitted row. Each row's
 location SHALL be FSpec FR-322's relative form `{origin, up, down}`: the
 checker's path of the term written against the path of the term the walk
@@ -1450,6 +1458,8 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-82 | For AC81's count clause with threshold 4, over the same events with watermark 19 and completeness `{"complete": {"through": 9}}`, a window that is not yet complete settles `pending-window` with deadline 300000 on the source route and on the package route, with the same report including `input_identity` and `result_identity`; it is never `violated`. With completeness through 300000 the same run settles on both routes as AC81 states. | Test |
 | FR-531-AC-83 | For AC81's `quantile 0.95` clause over the 20 events with the event stamped 18 ms holding no `latency` valuation, complete through 300000 with watermark 300000, the package route reads the absent member as `Missing`: the run reports `indeterminate`, exit 11, with `MissingValuation` at position 18, equal to the source route's report; the quantile is never taken over the remaining values and the refusal is never `invalid-value`. | Test |
 | FR-531-AC-84 | A checked handoff writes identities/8 with the root unit's authored aliases and their canonical model roots in declaration order, including an empty table for a unit with no alias. The strict handoff reader rejects identities/7, an omitted table, an invalid or repeated alias, an unknown entry member, and an alias target outside the admitted model roots. | Test |
+| FR-531-AC-85 | For the function-body visits in FSpec FR-322-AC-684, including interleaved shared-subgraph visits, the source producer writes the original full function handle, carrier, expression occurrence, carrier rank and semantic path. For the consuming expression slot in that criterion, it writes the original root, visit, carrier, expression occurrence, root-local term ordinal, source region and semantic path. The strict package readers lend each visit in the order and at the occurrence captured by the checker. A missing captured source occurrence refuses emission with `UnlocatedOccurrence`. | Test |
+| FR-531-AC-86 | An admitted call into the dependency of FSpec FR-322-AC-686 prepares both original carrier visits from the exact selected callee body. The proof adapter reads each visit's local target and refuses a swapped visit or dependency instance before backend projection. | Test |
 
 ## Dependencies
 

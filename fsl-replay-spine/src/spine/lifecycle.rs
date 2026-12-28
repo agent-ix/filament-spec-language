@@ -35,6 +35,7 @@ use fsl_replay_base::outcome::front_end_refusal::CompileRefusalExt as _;
 use fsl_replay_base::outcome::front_end_values::ParseReportExt as _;
 use fsl_semantics::check::{capability_wire, AuthoringObservation};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::SourceWriter;
@@ -79,6 +80,8 @@ use super::{
 use super::{BuildProvenance, CheckRefusals, StaticSubject, SubjectUnavailable};
 
 mod prepared_position;
+mod emitted_dependencies;
+pub use emitted_dependencies::EmittedDependencyRefusal;
 pub use prepared_position::{PositionCheckOptions, PreparedPositionInputs};
 
 /// What a front-end operation returns when it produces no output: the
@@ -846,7 +849,7 @@ fn assembly_error_source<'a>(
 pub struct AdmittedModels {
     pub(super) limits: ModelNormalizationLimits,
     models: SelectedModels,
-    packages: fsl_semantics::model::intake::ModelPackageInput,
+    packages: Arc<fsl_semantics::model::intake::ModelPackageInput>,
 }
 
 impl AdmittedModels {
@@ -880,13 +883,14 @@ impl AdmittedModelsExt for AdmittedModels {
 #[derive(Debug)]
 pub struct CheckedUnit {
     package: Arc<pkg::CheckedPackage>,
+    model_packages: Arc<fsl_semantics::model::intake::ModelPackageInput>,
     source: Source,
     sources: Vec<Source>,
     type_report: TypeReport,
     pub(crate) protocol_check_sites: Vec<ProtocolCheckSite>,
     libraries: Vec<Source>,
-    /// The library identity of each entry of `libraries`, in the same order.
-    library_names: Vec<LibraryName>,
+    /// The complete source range of each original resolved library.
+    library_source_ranges: Arc<BTreeMap<LibraryName, Range<usize>>>,
     /// The v2 bytes each resolved library was admitted from, emitted once
     /// during S4 for its import view and retained here by library identity.
     library_packages: Arc<BTreeMap<LibraryName, pkg::EmittedPackage>>,
@@ -920,6 +924,11 @@ impl CheckedUnit {
     /// The S4 in-process package.
     pub fn package(&self) -> &pkg::CheckedPackage {
         self.package.as_ref()
+    }
+
+    /// Model documents retained by the original I1 admission.
+    pub fn model_packages(&self) -> &fsl_semantics::model::intake::ModelPackageInput {
+        &self.model_packages
     }
 
     /// Per-protocol results through S3, retained even when a sibling refused.
@@ -998,10 +1007,8 @@ impl CheckedUnitExt for CheckedUnit {
         &self.library_packages
     }
     fn library_source(&self, identity: &LibraryName) -> Option<&Source> {
-        self.library_names
-            .iter()
-            .position(|name| name == identity)
-            .and_then(|index| self.libraries.get(index))
+        let sources = self.library_source_ranges.get(identity)?;
+        self.libraries.get(sources.clone())?.first()
     }
 }
 
@@ -1361,13 +1368,22 @@ fn protocol_check_sites(
 #[derive(Clone, Debug)]
 pub struct EmittedUnit<C = ()> {
     emission: Arc<pkg::Emission>,
+    checked_owner: std::sync::Weak<pkg::CheckedPackage>,
     sources: Vec<Source>,
+    library_source_ranges: Arc<BTreeMap<LibraryName, Range<usize>>>,
+    library_source_start: usize,
+    library_admissions: Arc<AdmittedPackages>,
     static_subject: Result<StaticSubject, SubjectUnavailable>,
     build_provenance: BuildProvenance,
     admitted_context: C,
 }
 
 impl<C> EmittedUnit<C> {
+    /// Whether this E4 output was produced by the given checked package owner.
+    pub fn is_emission_of(&self, checked: &CheckedUnit) -> bool {
+        std::ptr::eq(self.checked_owner.as_ptr(), Arc::as_ptr(&checked.package))
+    }
+
     /// The v2 wire bytes for the compiled package.
     pub fn package(&self) -> &pkg::EmittedPackage {
         self.emission.package()
@@ -1391,8 +1407,8 @@ impl<C> EmittedUnit<C> {
         &self.sources
     }
 
-    /// The evidence Contract IR's reader needs to read [`Self::package`]'s
-    /// bytes back.
+    /// The evidence retained by the package emitter. The source acquisition's
+    /// selected imports are available through [`Self::supply_admitted_dependencies`].
     pub fn evidence(&self) -> &filament_contract_model::CheckedPackageEvidence {
         self.emission.evidence()
     }
@@ -1425,14 +1441,22 @@ impl EmittedUnitExt for EmittedUnit<()> {
     fn with_context<C>(self, context: C) -> EmittedUnit<C> {
         let Self {
             emission,
+            checked_owner,
             sources,
+            library_source_ranges,
+            library_source_start,
+            library_admissions,
             static_subject,
             build_provenance,
             ..
         } = self;
         EmittedUnit {
             emission,
+            checked_owner,
             sources,
+            library_source_ranges,
+            library_source_start,
+            library_admissions,
             static_subject,
             build_provenance,
             admitted_context: context,
@@ -1450,7 +1474,11 @@ impl<C> EmittedUnit<C> {
     pub(crate) fn into_context_parts(self) -> (EmittedUnit<()>, C) {
         let Self {
             emission,
+            checked_owner,
             sources,
+            library_source_ranges,
+            library_source_start,
+            library_admissions,
             static_subject,
             build_provenance,
             admitted_context,
@@ -1458,7 +1486,11 @@ impl<C> EmittedUnit<C> {
         (
             EmittedUnit {
                 emission,
+                checked_owner,
                 sources,
+                library_source_ranges,
+                library_source_start,
+                library_admissions,
                 static_subject,
                 build_provenance,
                 admitted_context: (),
@@ -1747,7 +1779,7 @@ pub fn select(
         Ok::<_, Box<CompileRefusal>>(AdmittedModels {
             limits,
             models,
-            packages: packages.clone(),
+            packages: Arc::new(packages.clone()),
         })
     })
 }
@@ -1796,7 +1828,7 @@ pub(super) fn select_inventory_clause(
                 .map(|models| AdmittedModels {
                     limits,
                     models,
-                    packages: packages.clone(),
+                    packages: Arc::new(packages.clone()),
                 }),
         )
     })
@@ -1854,7 +1886,7 @@ pub fn select_units(
         Ok::<_, Box<CompileRefusal>>(AdmittedModels {
             limits,
             models,
-            packages: packages.clone(),
+            packages: Arc::new(packages.clone()),
         })
     })
 }
@@ -2175,13 +2207,15 @@ pub fn check_units_controlled<W: SourceWriter>(
             .map(|unit| resolved_libraries_for_unit(unit, &resolution.compiled))
             .collect();
         let mut library_packages = BTreeMap::new();
-        let mut library_names = Vec::with_capacity(resolution.compiled.len());
+        let mut library_source_ranges = BTreeMap::new();
         let mut libraries = Vec::new();
         for (name, library) in resolution.compiled {
             library_packages.insert(name.clone(), library.emitted.clone());
-            library_names.push(name);
+            let start = libraries.len();
             libraries.extend(library.sources.iter().cloned());
+            library_source_ranges.insert(name, start..libraries.len());
         }
+        let library_source_ranges = Arc::new(library_source_ranges);
         let library_admissions = Arc::new(resolution.admitted);
         let mut checked_units = Vec::with_capacity(sources.len());
         for ((parsed, source), (resolved_libraries, subject_libraries)) in admitted
@@ -2231,12 +2265,13 @@ pub fn check_units_controlled<W: SourceWriter>(
                 protocol_check_sites(parsed, package.checker_record(), &type_report);
             checked_units.push(CheckedUnit {
                 package: Arc::clone(&package),
+                model_packages: Arc::clone(&models.packages),
                 type_report,
                 protocol_check_sites,
                 source,
                 sources: sources.clone(),
                 libraries: libraries.clone(),
-                library_names: library_names.clone(),
+                library_source_ranges: Arc::clone(&library_source_ranges),
                 library_packages: Arc::new(library_packages.clone()),
                 library_admissions: Arc::clone(&library_admissions),
                 protocol_results,
@@ -2384,12 +2419,13 @@ fn check_observed<W: SourceWriter>(
             return Err(attach_protocol_results(parsed, refusal, &source_len));
         }
         let mut library_packages = BTreeMap::new();
-        let mut library_names = Vec::with_capacity(resolution.compiled.len());
+        let mut library_source_ranges = BTreeMap::new();
         let mut libraries = Vec::new();
         for (name, library) in resolution.compiled {
             library_packages.insert(name.clone(), library.emitted.clone());
-            library_names.push(name);
+            let start = libraries.len();
             libraries.extend(library.sources.iter().cloned());
+            library_source_ranges.insert(name, start..libraries.len());
         }
         let (protocol_results, protocol_failure) =
             protocol_check_outcome(parsed, package.checker_record());
@@ -2408,8 +2444,8 @@ fn check_observed<W: SourceWriter>(
             bounds,
             storage,
         )?;
-        let resolved_libraries: Vec<_> = library_names
-            .iter()
+        let resolved_libraries: Vec<_> = library_source_ranges
+            .keys()
             .map(|identity| identity.as_str().to_owned())
             .collect();
         let has_protocol_refusal = protocol_failure.is_some()
@@ -2442,12 +2478,13 @@ fn check_observed<W: SourceWriter>(
             protocol_check_sites(parsed, package.checker_record(), &type_report);
         let checked = CheckedUnit {
             package,
+            model_packages: Arc::clone(&models.packages),
             source: parsed.source().clone(),
             sources: vec![parsed.source().clone()],
             type_report,
             protocol_check_sites,
             libraries,
-            library_names,
+            library_source_ranges: Arc::new(library_source_ranges),
             library_packages: Arc::new(library_packages),
             library_admissions: Arc::new(resolution.admitted),
             protocol_results,
@@ -2670,7 +2707,11 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
                 .collect();
             Ok(EmittedUnit {
                 emission,
+                checked_owner: Arc::downgrade(&checked.package),
                 sources,
+                library_source_ranges: Arc::clone(&checked.library_source_ranges),
+                library_source_start: checked.sources.len(),
+                library_admissions: Arc::clone(&checked.library_admissions),
                 static_subject: checked.static_subject.clone(),
                 build_provenance: checked.build_provenance,
                 admitted_context: (),
