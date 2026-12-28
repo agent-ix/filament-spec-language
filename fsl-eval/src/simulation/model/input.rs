@@ -3045,6 +3045,17 @@ const PACKAGE_FORM: InternalFault = InternalFault::new("FR-940", "package-form-o
 /// route, the package route through [`CheckedPackageEvaluation`] over the
 /// package's forms.
 pub trait ModelEvaluator: sealed::Sealed + Sync {
+    /// Build exact shared-read classes for the checked `holds` nodes of one
+    /// package temporal clause. Formula position remains the class for every
+    /// non-`holds` node and every distinct checked condition.
+    fn temporal_atom_classes(
+        &self,
+        clause: &CheckedTemporalClause,
+        key: &NodeKey,
+        claim: Option<&OccurrenceKey>,
+        ctx: &mut EvalContext<'_>,
+    ) -> crate::temporal::AtomClasses;
+
     /// Check the exact temporal clause's authored bounds against one live observation.
     ///
     /// # Errors
@@ -4171,6 +4182,36 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
 }
 
 impl ModelEvaluator for CheckedPackage {
+    fn temporal_atom_classes(
+        &self,
+        clause: &CheckedTemporalClause,
+        key: &NodeKey,
+        claim: Option<&OccurrenceKey>,
+        ctx: &mut EvalContext<'_>,
+    ) -> crate::temporal::AtomClasses {
+        let node = self.checked().temporal_clauses().iter().find(|node| {
+            node.identity() == key
+                && claim.is_none_or(|claim| claim.node() == key && node.claim() == claim.origin())
+        });
+        match node {
+            Some(node) if node.clause().name() == clause.name() => {
+                crate::temporal::checked_atom_classes_from_ids(
+                    clause.formula().nodes(),
+                    node.formula_nodes().iter(),
+                    ctx,
+                )
+            }
+            _ => crate::temporal::AtomClasses {
+                values: Vec::new(),
+                lease: None,
+                stop: Some(crate::temporal::LetterStop::Fault(InternalFault::new(
+                    "temporal.observed",
+                    "package-source-clause-identity-matches",
+                ))),
+            },
+        }
+    }
+
     fn temporal_population_refusal(
         &self,
         _clause: &CheckedTemporalClause,
@@ -5159,6 +5200,93 @@ fn collect_bare_temporal_literals(
 }
 
 impl ModelEvaluator for BarePackage<'_> {
+    fn temporal_atom_classes(
+        &self,
+        clause: &CheckedTemporalClause,
+        key: &NodeKey,
+        claim: Option<&OccurrenceKey>,
+        ctx: &mut EvalContext<'_>,
+    ) -> crate::temporal::AtomClasses {
+        if claim.is_some_and(|claim| claim.node() != key) {
+            return crate::temporal::AtomClasses {
+                values: Vec::new(),
+                lease: None,
+                stop: Some(crate::temporal::LetterStop::Fault(InternalFault::new(
+                    "temporal.observed",
+                    "package-claim-names-temporal-node",
+                ))),
+            };
+        }
+        let node = match self.temporal_clause_node(key, ctx.bounds(), ctx.builder()) {
+            Ok(node) => node,
+            Err(_) => {
+                return crate::temporal::AtomClasses {
+                    values: Vec::new(),
+                    lease: None,
+                    stop: Some(crate::temporal::LetterStop::Fault(InternalFault::new(
+                        "temporal.observed",
+                        "package-temporal-node-admitted",
+                    ))),
+                };
+            }
+        };
+        let subject = match fsl_package_read::checked_views::temporal_subject(
+            self.package(),
+            node,
+            ctx.bounds(),
+            ctx.builder(),
+        ) {
+            Ok(Ok(subject)) => subject,
+            Ok(Err(_)) => {
+                return crate::temporal::AtomClasses {
+                    values: Vec::new(),
+                    lease: None,
+                    stop: Some(crate::temporal::LetterStop::Fault(InternalFault::new(
+                        "temporal.observed",
+                        "package-temporal-subject-view-admitted",
+                    ))),
+                };
+            }
+            Err(stop) => {
+                let stop = match crate::temporal::portable(ctx, stop) {
+                    Ok(record) => crate::temporal::LetterStop::Incomplete(record),
+                    Err(filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::Allocation { requested_bytes },
+                    )) => crate::temporal::LetterStop::Encoding(
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                            requested: requested_bytes,
+                        },
+                    ),
+                    Err(_) => crate::temporal::LetterStop::Fault(InternalFault::new(
+                        "temporal.observed",
+                        "package-temporal-subject-view-stop",
+                    )),
+                };
+                return crate::temporal::AtomClasses {
+                    values: Vec::new(),
+                    lease: None,
+                    stop: Some(stop),
+                };
+            }
+        };
+        let mut predicate_leaves = subject.predicate_leaves().iter();
+        let checked_ids = subject.formula_graph().iter().map(|entry| {
+            if matches!(
+                entry.kind(),
+                Some(fsl_package_read::checked_views::FormulaOperation::Holds)
+            ) {
+                predicate_leaves.next()
+            } else {
+                Some(entry.node)
+            }
+        });
+        crate::temporal::checked_atom_classes_from_checked_ids(
+            clause.formula().nodes(),
+            checked_ids,
+            ctx,
+        )
+    }
+
     fn temporal_population_refusal(
         &self,
         clause: &CheckedTemporalClause,

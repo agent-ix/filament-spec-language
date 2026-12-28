@@ -53,7 +53,17 @@ fn evaluate_package_timed_with_context(
     context: Option<PackageUseContext<'_>>,
 ) -> ObservedRun {
     let shape = timed_shape(stamps.len(), loop_start.as_ref());
+    let classes = super::package_atom_classes(
+        evaluator,
+        clause,
+        key,
+        context.map(|context| context.claim),
+        ctx,
+    );
     let mut letters = PackageLetters {
+        classes: classes.values,
+        _classes_lease: classes.lease,
+        classes_stop: classes.stop,
         aggregates: None,
         context,
         evaluator,
@@ -71,7 +81,13 @@ fn evaluate_package_timed_with_context(
         active: None,
     };
     let closed = loop_start.is_some() || through.is_some();
-    let result = timed_result(clause, &mut letters, (stamps, loop_start, through), ctx, None);
+    let result = timed_result(
+        clause,
+        &mut letters,
+        (stamps, loop_start, through),
+        ctx,
+        None,
+    );
     let stopped = match (letters.stopped, &result) {
         (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
         (stopped, _) => stopped,
@@ -124,6 +140,9 @@ fn package_reading(
 }
 
 struct PackageLetters<'a> {
+    classes: Vec<usize>,
+    _classes_lease: Option<filament_exact::StorageLease>,
+    classes_stop: Option<LetterStop>,
     aggregates: Option<(
         &'a BTreeMap<usize, filament_checked::model::temporal::CheckedAggregate>,
         u64,
@@ -173,17 +192,15 @@ impl PackageLetters<'_> {
         let (objects, over) = self.subject(position, &*ctx)?;
         let captures = self.active_captures()?;
         let evaluated = match self.context {
-            Some(context) => {
-                self.evaluator.evaluate_aggregate_component(
-                    self.key,
-                    &slot,
-                    over,
-                    captures,
-                    objects,
-                    ctx,
-                    Some(context.claim),
-                )
-            }
+            Some(context) => self.evaluator.evaluate_aggregate_component(
+                self.key,
+                &slot,
+                over,
+                captures,
+                objects,
+                ctx,
+                Some(context.claim),
+            ),
             None => self
                 .evaluator
                 .evaluate_aggregate_component(self.key, &slot, over, captures, objects, ctx, None),
@@ -460,6 +477,9 @@ impl TemporalLetters for PackageLetters<'_> {
         position: TemporalPosition,
         ctx: &EvalContext<'_>,
     ) -> Result<(), LetterStop> {
+        if let Some(stop) = self.classes_stop.take() {
+            return Err(stop);
+        }
         let PackagePositions::Objects { environments, .. } = self.positions else {
             return Ok(());
         };
@@ -560,13 +580,10 @@ impl TemporalLetters for PackageLetters<'_> {
         let (objects, over) = self.subject(position, &*ctx)?;
         let consuming_slot = filament_contract_model::CheckedUseLocationSlot::ActivationGuard;
         let evaluation = if let Some(context) = self.context {
-            match self.evaluator.evaluate_guard_for_use(
-                self.key,
-                over,
-                objects,
-                ctx,
-                context.claim,
-            ) {
+            match self
+                .evaluator
+                .evaluate_guard_for_use(self.key, over, objects, ctx, context.claim)
+            {
                 Ok(evaluation) => Ok(evaluation),
                 Err(crate::value::TemporalUseFailure::Call(failure)) => Err(failure),
                 Err(crate::value::TemporalUseFailure::Use(failure)) => {
@@ -601,6 +618,13 @@ impl TemporalLetters for PackageLetters<'_> {
         }
         self.activated |= matches!(reading, AtomReading::True);
         Ok(reading)
+    }
+
+    fn atom_class(&self, atom: FormulaNodeId) -> usize {
+        self.classes
+            .get(atom.index())
+            .copied()
+            .unwrap_or(atom.index())
     }
 
     fn captures(

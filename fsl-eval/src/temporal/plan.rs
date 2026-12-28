@@ -37,7 +37,7 @@ pub(super) enum Direction {
 
 /// The four scan families; each has a dual that negates its operands and
 /// its result.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) enum Base {
     /// `eventually`; dual `always`.
     Eventually,
@@ -59,7 +59,7 @@ impl Base {
 }
 
 /// An operator's offsets.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) enum Window {
     /// `[lower, upper]`, both inclusive.
     Closed { lower: u64, upper: u64 },

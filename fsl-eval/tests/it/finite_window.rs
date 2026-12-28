@@ -1825,12 +1825,12 @@ fn a_correlated_atom_lifts_over_its_one_valuation() {
     };
 }
 
-/// Trace: FR-501-AC-4, FR-501-AC-23.
+/// Trace: FR-501-AC-35.
 /// Provenance: QSL-5065.
 ///
 /// The closed 12-cell control and the 13-cell boundary both have only exact
 /// common completions: every missing value is shared by `p` and `not p`.
-#[trace("TC-1295", "FR-501-AC-4", "FR-501-AC-23")]
+#[trace("TC-1295", "FR-501-AC-35")]
 #[test]
 fn correlated_missing_cell_tautologies_remain_exact_at_thirteen_cells() {
     for cells in [12_u64, 13] {

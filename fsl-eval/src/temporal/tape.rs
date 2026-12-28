@@ -321,8 +321,13 @@ fn read_letter(
     positions: ObservedPositions<'_>,
     ctx: &mut EvalContext<'_>,
 ) -> Option<TapeLetter> {
-    let mut letters =
-        ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len: 1 });
+    let mut letters = ObservedLetters::over(
+        package,
+        clause,
+        positions,
+        TemporalTrace::Finite { len: 1 },
+        ctx,
+    );
     let at = TemporalPosition::new(0);
     super::letters::enter_position(&mut letters, at, ctx).ok()?;
     let checked = clause.clause();

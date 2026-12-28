@@ -85,6 +85,114 @@ fn temporal_holds_runs_the_selected_foreign_guard() {
     });
 }
 
+/// Trace: FR-328-AC-1.
+/// Provenance: QSL-5065.
+///
+/// The admitted source route correlates repeated checked condition identities
+/// even when both reads are at the unobserved next position. The package route
+/// below authenticates the same claim through its own package instance and
+/// runs the native checker directly, with no optional temporal producer.
+#[trace("FR-328-AC-1", "TC-838")]
+#[test]
+fn temporal_observed_route_correlates_repeated_checked_condition_nodes() {
+    let mut unit = Unit::with_profiles(
+        Twin::Model,
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+        "temporal Correlated using inf over (o: M::Order) clock \"model-steps\" on origin {
+            not eventually[1,1] holds(o.size() > 0) or not not eventually[1,1] holds(o.size() > 0)
+        }",
+        crate::TEST_PACKAGE_NAME,
+    );
+    let current = unit.snapshot("current", "current", &POPULATION);
+    let observations = unit.current("V5", &current, "o1").unwrap();
+    let [source] = unit.package.checked().temporal_clauses() else {
+        panic!("one temporal clause")
+    };
+    let environments = [observations.current.unwrap().environment];
+    let result = evaluate_observed(
+        &unit.package,
+        source,
+        &environments,
+        TemporalTrace::Finite { len: 1 },
+        &observations.self_object,
+        &mut route::root(&route::bounds()),
+    );
+    assert!(
+        matches!(result.result, Ok(TemporalOutcome::Holds)),
+        "{:?}",
+        result.result
+    );
+    let key = source.identity();
+    let claim = OccurrenceKey::new(key.clone(), source.claim().clone());
+    reader_dispatch::with_dispatch(&unit, |bare| {
+        let form = bare
+            .temporal_clause_form(
+                &claim,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("the source clause is admitted by its own package instance");
+        let (clause, _) = fsl_semantics::source::package_clause(
+            form,
+            bare.world(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .expect("the package world is admitted")
+                .types(),
+            CheckingLimits::default().nodes(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the package clause is admitted");
+        let run = evaluate_package_positions_decisive(
+            bare,
+            &clause,
+            key,
+            PackagePositions::Objects {
+                environments: &environments,
+                over: &observations.self_object,
+            },
+            TemporalTrace::Finite { len: 1 },
+            &mut route::root(&route::bounds()),
+        );
+        assert!(
+            matches!(run.result, Ok(TemporalOutcome::Holds)),
+            "package-backed repeated reads must preserve their shared identity: {:?}",
+            run.result
+        );
+    });
+}
+
+/// Trace: FR-328-AC-1.
+/// Provenance: QSL-5065.
+///
+/// A checked temporal claim cannot be read through another admitted package
+/// instance, even when the two source bodies have the same shape.
+#[trace("FR-328-AC-1", "TC-838")]
+#[test]
+fn temporal_package_route_rejects_a_foreign_package_instance() {
+    let source_text = "profile inf = \"filament.temporal.infinite-trace/v1\";\n";
+    let body = "temporal SizedNow using inf over (o: M::Order) clock \"model-steps\" on origin {
+        always holds(o.size() > 0)
+    }";
+    let owner = Unit::with_profiles(Twin::Model, source_text, body, crate::TEST_PACKAGE_NAME);
+    let foreign = Unit::with_profiles(Twin::Model, source_text, body, "another-package-instance");
+    let [source] = owner.package.checked().temporal_clauses() else {
+        panic!("one owner temporal clause")
+    };
+    let claim = OccurrenceKey::new(source.identity().clone(), source.claim().clone());
+
+    reader_dispatch::with_dispatch(&foreign, |bare| {
+        let result = bare.temporal_clause_form(
+            &claim,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        );
+        assert!(
+            result.is_err(),
+            "the foreign package instance must not admit the owner's claim"
+        );
+    });
+}
+
 #[test]
 #[trace("FSpec-FR-370-AC-23", "FR-380-AC-7", "FR-940-AC-86", "FR-060-AC-14")]
 fn temporal_context_bound_checks_each_live_position_before_the_letter() {
