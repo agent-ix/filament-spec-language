@@ -8,8 +8,8 @@ license = "AGPL-3.0-or-later"
 description = "Partial Boolean and integer Cranelift backend adapted to the FSL execution seam."
 
 # Layer X, above the core (tools/arch-lint `QSL_ABOVE_CORE`): no core crate
-# depends on this one. Cranelift is pinned here and in Cargo.lock only
-# (ADR-035); the build is Rust-only, with no C or C++ toolchain.
+# depends on this one. Cranelift versions are exact workspace pins; the build
+# is Rust-only, with no C or C++ toolchain.
 [dependencies]
 fsl-eval = { path = "../fsl-eval" }
 fsl-foundation = { path = "../fsl-foundation" }
@@ -21,12 +21,12 @@ filament-checked = { workspace = true }
 filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
-cranelift-codegen = "0.137.1"
-cranelift-control = "0.137.1"
-cranelift-frontend = "0.137.1"
-cranelift-jit = "0.137.1"
-cranelift-module = "0.137.1"
-cranelift-native = "0.137.1"
+cranelift-codegen = { workspace = true }
+cranelift-control = { workspace = true }
+cranelift-frontend = { workspace = true }
+cranelift-jit = { workspace = true }
+cranelift-module = { workspace = true }
+cranelift-native = { workspace = true }
 
 [features]
 # The FR-568 test hooks of `PreparedJit`; no shipped build has them.

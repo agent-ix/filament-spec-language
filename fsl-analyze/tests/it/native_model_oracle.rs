@@ -9,14 +9,13 @@ use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::{
     model::{ModelSimState, ModelSystem},
     ExplorationLimits, NativeCandidatePhaseDisposition, NativeCandidatePhaseOutcome,
-    NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter,
-    NativePostconditionBatch, NativePostconditionIdentity, NativePreparedCandidateRow,
+    NativeExpression, NativeLiteral, NativePostconditionBatch, NativePostconditionIdentity,
+    NativePreparedCandidateRow,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
 use fsl_route::reductions::Reductions;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use ix_trace_rs::trace;
 
 use crate::route::TestRoot;
 use crate::state_space_catalogue::{Case, Family};
@@ -76,21 +75,6 @@ impl ModelLetters for NativeFlagLetters<'_> {
     }
 }
 
-#[derive(Debug)]
-struct CountingNativeCompiler(Arc<AtomicUsize>);
-
-impl NativeKernelCompiler for CountingNativeCompiler {
-    fn compile(
-        &self,
-        ir: fsl_eval::simulation::NativeModelIr,
-        meter: &mut dyn NativeKernelPreparationMeter,
-    ) -> Result<Arc<dyn fsl_eval::simulation::NativeSuccessorKernel>, NativeKernelCompileError>
-    {
-        self.0.fetch_add(1, Ordering::Relaxed);
-        NativeKernelCompiler::compile(&fsl_jit::NativeModelCompiler, ir, meter)
-    }
-}
-
 fn checked_case(case: &Case) -> crate::graph_world::World {
     let world = case.world_with(CLAIM);
     assert_eq!(world.package.checked().temporal_clauses().len(), 1);
@@ -100,20 +84,19 @@ fn checked_case(case: &Case) -> crate::graph_world::World {
 fn outcome(
     case: &Case,
     workers: usize,
-    native: bool,
+    reference: bool,
     max_states: usize,
-) -> (fsl_replay::ModelCheckOutcome, Arc<AtomicUsize>) {
+) -> (fsl_replay::ModelCheckOutcome, NativePreparationRoute) {
     let world = checked_case(case);
     let mut subject = world.subject(&["x"]);
-    let letters = CounterZeroLetters { world: &world };
-    let calls = Arc::new(AtomicUsize::new(0));
-    if native {
+    if reference {
         subject.simulation.input = subject
             .simulation
             .input
             .clone()
-            .with_native_kernel_compiler(Arc::new(CountingNativeCompiler(Arc::clone(&calls))));
+            .with_reference_successors_for_test();
     }
+    let letters = CounterZeroLetters { world: &world };
     let root = TestRoot::new();
     let request = ModelCheckRequest {
         native_prepare_limits: Default::default(),
@@ -138,48 +121,42 @@ fn outcome(
         smt_encoding: Default::default(),
         smt_run: Default::default(),
     };
-    if native {
-        let mut ctx = root.exec();
-        let system = ModelSystem::new(request.subject.simulation.clone(), &mut ctx)
-            .expect("the direct native preparation probe admits the reference system");
-        let route = prepare_native_successors(&request, &system, &mut ctx)
-            .expect("the direct native preparation probe returns a route");
-        assert_eq!(
-            route,
-            NativePreparationRoute::Native,
-            "direct native preparation must admit {}: {route:?}",
-            case.name,
-        );
-        calls.store(0, Ordering::Relaxed);
-    }
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(request.subject.simulation.clone(), &mut ctx)
+        .expect("the direct native preparation probe admits the reference system");
+    let route = prepare_native_successors(&request, &system, &mut ctx)
+        .expect("the direct native preparation probe returns a route");
+    assert_eq!(
+        route,
+        if reference {
+            NativePreparationRoute::Reference
+        } else {
+            NativePreparationRoute::Native
+        },
+        "direct native preparation returned an unexpected route for {}: {route:?}",
+        case.name,
+    );
+    drop(system);
     let result =
         check_model(request, &mut root.exec()).expect("the checked finite model produces a result");
-    (result, calls)
+    (result, route)
 }
 
-fn assert_parity(case: &Case, workers: usize, max_states: usize) {
-    eprintln!("case-start {} workers={workers} route=reference", case.name);
-    let (reference, reference_calls) = outcome(case, workers, false, max_states);
-    assert_eq!(reference_calls.load(Ordering::Relaxed), 0);
-    eprintln!(
-        "case-finish {} workers={workers} route=reference",
-        case.name
-    );
-    eprintln!("case-start {} workers={workers} route=native", case.name);
-    let (native, native_calls) = outcome(case, workers, true, max_states);
-    assert_eq!(
-        native_calls.load(Ordering::Relaxed),
-        1,
-        "the production check path must invoke the native compiler for {} at {workers} workers",
-        case.name,
-    );
-    assert_eq!(
+fn assert_worker_parity(case: &Case, max_states: usize) {
+    for workers in [1, 2, 4] {
+        eprintln!("case-start {} workers={workers} route=reference", case.name);
+        let (reference, _) = outcome(case, workers, true, max_states);
+        eprintln!("case-start {} workers={workers} route=native", case.name);
+        let (native, route) = outcome(case, workers, false, max_states);
+        assert_eq!(
         format!("{native:?}"),
         format!("{reference:?}"),
-        "result, ordered counterexample, or budget stop differs for {} at {workers} workers with max_states={max_states}",
+        "result, ordered counterexample, or budget stop varies for {} at {workers} workers with max_states={max_states}",
         case.name,
     );
-    eprintln!("case-finish {} workers={workers} route=native", case.name);
+        assert_eq!(route, NativePreparationRoute::Native);
+        eprintln!("case-finish {} workers={workers} route=native", case.name);
+    }
 }
 
 fn assert_family(family: Family) {
@@ -192,9 +169,7 @@ fn assert_family(family: Family) {
         "the family must be present in the catalogue"
     );
     for case in cases {
-        for workers in [1, 2, 4] {
-            assert_parity(&case, workers, usize::MAX);
-        }
+        assert_worker_parity(&case, usize::MAX);
     }
 }
 
@@ -204,7 +179,7 @@ fn native_smallest_counter_grid_matches_reference_at_one_worker() {
         .into_iter()
         .find(|case| case.name == "counter grid n=1,m=5")
         .expect("the smallest counter-grid case exists");
-    assert_parity(&case, 1, usize::MAX);
+    assert_worker_parity(&case, usize::MAX);
 }
 
 #[test]
@@ -235,13 +210,7 @@ fn compiled_postcondition_verifier_returns_same_input_results_with_original_ordi
     let profile = "profile t = \"filament.temporal.infinite-trace/v1\";\n";
     let cell: [crate::graph_world::Object<'_>; 1] = [("x", &[("flag", 0)])];
     let world = crate::graph_world::World::with_profiles(model, profile, &body, &[&cell]);
-    let mut subject = world.subject(&["x"]);
-    let calls = Arc::new(AtomicUsize::new(0));
-    subject.simulation.input = subject
-        .simulation
-        .input
-        .clone()
-        .with_native_kernel_compiler(Arc::new(CountingNativeCompiler(Arc::clone(&calls))));
+    let subject = world.subject(&["x"]);
     let letters = NativeFlagLetters { world: &world };
     let request = ModelCheckRequest {
         native_prepare_limits: Default::default(),
@@ -269,7 +238,6 @@ fn compiled_postcondition_verifier_returns_same_input_results_with_original_ordi
             .expect("native preparation returns a route"),
         NativePreparationRoute::Native
     );
-    assert_eq!(calls.load(Ordering::Relaxed), 1, "native compiler ran");
     let verifier = system
         .native_candidate_phase_verifier()
         .expect("the compiled CPU provider exposes its optional postcondition seam");
@@ -324,6 +292,162 @@ fn compiled_postcondition_verifier_returns_same_input_results_with_original_ordi
     );
 }
 
+#[test]
+#[trace("FR-1070-AC-5")]
+fn cpu_provider_prepares_bounded_postcondition_batch_for_same_input_verifier() {
+    let model = crate::graph_world::Model {
+        package: "test/native-candidate-batch-source",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![crate::graph_world::Field {
+            name: "flag",
+            range: None,
+            boolean: true,
+        }],
+        operations: vec![crate::graph_world::Operation {
+            name: "select",
+            modifies: &["flag"],
+        }],
+    };
+    let body = "pre CanSelect using v on M::Cell::select { self.flag = false }\n\
+        post Selected using v on M::Cell::select { self.flag = true }\n\
+        temporal NativeOracle using t over (c: M::Cell) on origin { always holds(c.flag = false) }\n";
+    let profile = "profile t = \"filament.temporal.infinite-trace/v1\";\n";
+    let cell: [crate::graph_world::Object<'_>; 1] = [("x", &[("flag", 0)])];
+    let world = crate::graph_world::World::with_profiles(model, profile, body, &[&cell]);
+    let subject = world.subject(&["x"]);
+    let letters = NativeFlagLetters { world: &world };
+    let request = ModelCheckRequest {
+        native_prepare_limits: Default::default(),
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        subject,
+        workers: 1,
+        temporal_clock_selections: &[],
+        item: ModelCheckItem::Clause {
+            clause: world.package.checked().temporal_clauses()[0].clause(),
+            letters: &letters,
+        },
+        max_depth: None,
+        limits: ModelCheckLimits::default(),
+        reductions: Reductions::default(),
+        smt_encoding: Default::default(),
+        smt_run: Default::default(),
+    };
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(request.subject.simulation.clone(), &mut ctx)
+        .expect("the finite model admits a reference system");
+    assert_eq!(
+        prepare_native_successors(&request, &system, &mut ctx)
+            .expect("native preparation returns a route"),
+        NativePreparationRoute::Native
+    );
+    let state = system
+        .initial_states(&ctx)
+        .expect("the initial state is admitted")
+        .first()
+        .expect("the fixture has one initial state");
+    let batch = system
+        .native_prepare_postcondition_batch(
+            state,
+            fsl_eval::simulation::NativeRowOrdinal(0),
+            std::num::NonZeroUsize::new(2).expect("batch limit is nonzero"),
+            &mut ctx,
+        )
+        .expect("the native CPU provider publishes its bounded batch source")
+        .expect("the finite candidate stream can be prepared");
+    assert!(!batch.rows().is_empty());
+    assert!(batch.rows().len() <= 2);
+    assert!(batch.rows().iter().all(|row| {
+        row.postcondition.is_some() && row.candidate_state.is_some() && !row.bound_locals.is_empty()
+    }));
+    assert!(batch
+        .rows()
+        .windows(2)
+        .all(|pair| pair[0].ordinal < pair[1].ordinal));
+    let reply = system
+        .native_candidate_phase_verifier()
+        .expect("the compiled CPU provider exposes the same-input verifier")
+        .verify(&batch)
+        .expect("the verifier evaluates the exact CPU-prepared rows");
+    batch
+        .validate_reply(&reply)
+        .expect("the CPU reply preserves row identity and order");
+}
+
+#[test]
+fn finite_integer_literal_outside_field_interval_folds_comparison_exactly() {
+    let model = crate::graph_world::Model {
+        package: "test/native-out-of-domain-literal",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![
+            crate::graph_world::Field {
+                name: "count",
+                range: Some((-2, -1)),
+                boolean: false,
+            },
+            crate::graph_world::Field {
+                name: "flag",
+                range: None,
+                boolean: true,
+            },
+        ],
+        operations: vec![crate::graph_world::Operation {
+            name: "step",
+            modifies: &["count"],
+        }],
+    };
+    let body = "pre CanStep using v on M::Cell::step { self.count < 0 }\n\
+        post Step using v on M::Cell::step { self.count = pre(self.count) and pre(self.count) < 0 }\n\
+        temporal NativeOracle using t over (c: M::Cell) on origin { always holds(c.flag = true) }\n";
+    let profile = "profile t = \"filament.temporal.infinite-trace/v1\";\n";
+    let cell: [crate::graph_world::Object<'_>; 1] = [("x", &[("count", -2), ("flag", 1)])];
+    let world = crate::graph_world::World::with_profiles(model, profile, body, &[&cell]);
+    let subject = world.subject(&["x"]);
+    let letters = NativeFlagLetters { world: &world };
+    let request = ModelCheckRequest {
+        native_prepare_limits: Default::default(),
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        subject,
+        workers: 1,
+        temporal_clock_selections: &[],
+        item: ModelCheckItem::Clause {
+            clause: world.package.checked().temporal_clauses()[0].clause(),
+            letters: &letters,
+        },
+        max_depth: None,
+        limits: ModelCheckLimits::default(),
+        reductions: Reductions::default(),
+        smt_encoding: Default::default(),
+        smt_run: Default::default(),
+    };
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(request.subject.simulation.clone(), &mut ctx)
+        .expect("the finite integer field admits a reference system");
+    assert_eq!(
+        prepare_native_successors(&request, &system, &mut ctx)
+            .expect("the finite literal route is classified"),
+        NativePreparationRoute::Native
+    );
+    let ir = system
+        .native_model_ir(&ctx, &mut || Ok::<(), ()>(()))
+        .expect("the checked finite IR exports")
+        .expect("the model has a packed layout");
+    let precondition = &ir.operations[0].preconditions[0];
+    assert_eq!(
+        precondition.nodes[precondition.root].expression,
+        NativeExpression::Literal(NativeLiteral::Boolean(true))
+    );
+}
+
 fn pack_single_counter_row(
     view: &fsl_eval::simulation::NativePackedLayoutView,
     value: u64,
@@ -346,62 +470,60 @@ fn pack_single_counter_row(
 }
 
 #[test]
-fn native_counter_grid_matches_reference_at_worker_counts() {
+fn native_counter_grid_is_stable_at_worker_counts() {
     assert_family(Family::CounterGrid);
 }
 
 #[test]
-fn native_wrapping_counter_matches_reference_at_worker_counts() {
+fn native_wrapping_counter_is_stable_at_worker_counts() {
     assert_family(Family::WrappingCounter);
 }
 
 #[test]
-fn native_token_ring_matches_reference_at_worker_counts() {
+fn native_token_ring_is_stable_at_worker_counts() {
     assert_family(Family::TokenRing);
 }
 
 #[test]
-fn native_buffer_matches_reference_at_worker_counts() {
+fn native_buffer_is_stable_at_worker_counts() {
     assert_family(Family::Buffer);
 }
 
 #[test]
-fn native_peterson_mutex_matches_reference_at_worker_counts() {
+fn native_peterson_mutex_is_stable_at_worker_counts() {
     assert_family(Family::Peterson);
 }
 
 #[test]
-fn native_flag_mutex_matches_reference_at_worker_counts() {
+fn native_flag_mutex_is_stable_at_worker_counts() {
     assert_family(Family::FlagMutex);
 }
 
 #[test]
-fn native_test_and_set_mutex_matches_reference_at_worker_counts() {
+fn native_test_and_set_mutex_is_stable_at_worker_counts() {
     assert_family(Family::TestAndSet);
 }
 
 #[test]
-fn native_no_lock_matches_reference_at_worker_counts() {
+fn native_no_lock_is_stable_at_worker_counts() {
     assert_family(Family::NoLock);
 }
 
 #[test]
-fn native_two_phase_commit_matches_reference_at_worker_counts() {
+fn native_two_phase_commit_is_stable_at_worker_counts() {
     assert_family(Family::TwoPhaseCommit);
 }
 
 #[test]
-fn native_dining_matches_reference_at_worker_counts() {
+fn native_dining_is_stable_at_worker_counts() {
     assert_family(Family::Dining);
 }
 
 #[test]
-fn native_budget_stop_matches_reference_at_worker_counts() {
+fn native_budget_stop_is_stable_at_worker_counts() {
     let case = Case::catalogue()
         .into_iter()
         .find(|case| case.family == Family::CounterGrid && case.initial.len() == 2)
         .expect("the small two-dimensional counter case exists");
-    for workers in [1, 2, 4] {
-        assert_parity(&case, workers, 1);
-    }
+    assert_worker_parity(&case, 1);
 }

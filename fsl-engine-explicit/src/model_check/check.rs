@@ -355,9 +355,10 @@ pub fn prepare_native_successors<'a>(
     system: &ModelSystem<'a>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<NativePreparationRoute, ModelCheckRefusal> {
-    let Some(compiler) = system.input().native_kernel_compiler() else {
+    #[cfg(feature = "test-support")]
+    if system.input().reference_successors_for_test() {
         return Ok(NativePreparationRoute::Reference);
-    };
+    }
     if request.fingerprint.is_some() {
         return Ok(NativePreparationRoute::ReferenceRefused(
             NativePreparationRefusal::request_member(
@@ -476,6 +477,12 @@ pub fn prepare_native_successors<'a>(
         }
         Err(_) => return Err(native_route_fault()),
     };
+    let default_compiler = fsl_native_model::NativeModelCompiler;
+    let compiler: &dyn fsl_eval::simulation::NativeKernelCompiler = system
+        .input()
+        .native_kernel_compiler()
+        .map(std::sync::Arc::as_ref)
+        .unwrap_or(&default_compiler);
     let kernel = match compiler.compile(prepared_ir, &mut budget) {
         Ok(kernel) => kernel,
         Err(fsl_eval::simulation::NativeKernelCompileError::PreparationStopped) => {

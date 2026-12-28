@@ -6,16 +6,13 @@ use crate::route::TestRoot;
 use crate::shared_world::ModelDocuments;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+use fsl_engine_explicit::model_check::{prepare_native_successors, NativePreparationRoute};
 use fsl_eval::simulation::{
-    model::ModelSystem, ExplorationLimits, InitialStream, NativeKernelCompileError,
-    NativeKernelCompiler, NativeKernelPreparationMeter, NativeKernelPreparationStopped,
-    TransitionSystem,
+    model::ModelSystem, ExplorationLimits, InitialStream, TransitionSystem,
 };
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
 use fsl_route::reductions::Reductions;
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
 
 use crate::state_space_catalogue::{Case, Family};
 use crate::state_space_oracle_support::{enumerate, Counts};
@@ -52,105 +49,75 @@ fn engine_counts(case: &Case) -> Counts {
     }
 }
 
-#[derive(Debug)]
-struct CountingNativeCompiler(Arc<AtomicUsize>);
-
-impl fsl_eval::simulation::NativeKernelCompiler for CountingNativeCompiler {
-    fn compile(
-        &self,
-        ir: fsl_eval::simulation::NativeModelIr,
-        meter: &mut dyn fsl_eval::simulation::NativeKernelPreparationMeter,
-    ) -> Result<
-        Arc<dyn fsl_eval::simulation::NativeSuccessorKernel>,
-        fsl_eval::simulation::NativeKernelCompileError,
-    > {
-        self.0.fetch_add(1, Ordering::Relaxed);
-        fsl_eval::simulation::NativeKernelCompiler::compile(
-            &fsl_jit::NativeModelCompiler,
-            ir,
-            meter,
-        )
-    }
-}
-
 fn check_case(
     case: &Case,
     workers: usize,
-    native: bool,
+    reference: bool,
     max_states: usize,
-) -> (fsl_replay::ModelCheckOutcome, Arc<AtomicUsize>) {
+) -> (fsl_replay::ModelCheckOutcome, NativePreparationRoute) {
     let world = case.world();
+    let root = TestRoot::new();
     let mut subject = world.subject(&["x"]);
-    let compiler_calls = Arc::new(AtomicUsize::new(0));
-    if native {
+    if reference {
         subject.simulation.input = subject
             .simulation
             .input
             .clone()
-            .with_native_kernel_compiler(Arc::new(CountingNativeCompiler(Arc::clone(
-                &compiler_calls,
-            ))));
+            .with_reference_successors_for_test();
     }
-    let root = TestRoot::new();
-    let outcome = check_model(
-        ModelCheckRequest {
-            native_prepare_limits: Default::default(),
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
-            subject,
-            workers,
-            temporal_clock_selections: &[],
-            item: ModelCheckItem::DeadlockFreedom,
-            max_depth: None,
-            limits: ModelCheckLimits {
-                limits: ExplorationLimits {
-                    max_states,
-                    ..ExplorationLimits::default()
-                },
-                ..ModelCheckLimits::default()
+    let request = ModelCheckRequest {
+        native_prepare_limits: Default::default(),
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        subject,
+        workers,
+        temporal_clock_selections: &[],
+        item: ModelCheckItem::DeadlockFreedom,
+        max_depth: None,
+        limits: ModelCheckLimits {
+            limits: ExplorationLimits {
+                max_states,
+                ..ExplorationLimits::default()
             },
-            reductions: Reductions::default(),
-            smt_encoding: Default::default(),
-            smt_run: Default::default(),
+            ..ModelCheckLimits::default()
         },
-        &mut root.exec(),
-    )
-    .expect("the model-check outcome is produced");
-    (outcome, compiler_calls)
+        reductions: Reductions::default(),
+        smt_encoding: Default::default(),
+        smt_run: Default::default(),
+    };
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(request.subject.simulation.clone(), &mut ctx)
+        .expect("the finite case admits a reference system");
+    let route =
+        prepare_native_successors(&request, &system, &mut ctx).expect("route is classified");
+    if reference {
+        assert_eq!(route, NativePreparationRoute::Reference);
+    } else {
+        assert_eq!(route, NativePreparationRoute::Native);
+    }
+    drop(system);
+    let outcome = check_model(request, &mut ctx).expect("the model-check outcome is produced");
+    (outcome, route)
 }
 
 #[test]
-fn compiled_native_expansion_matches_reference_for_workers_and_limit_stops() {
+fn native_outcomes_match_reference_for_workers_and_limit_stops() {
     let case = Case::catalogue()
         .into_iter()
         .find(|case| case.family == Family::CounterGrid && case.initial.len() == 2)
         .expect("the small two-dimensional counter case exists");
 
     for max_states in [usize::MAX, 1] {
-        let (reference, reference_calls) = check_case(&case, 1, false, max_states);
-        assert_eq!(reference_calls.load(Ordering::Relaxed), 0);
         for workers in [1, 4] {
-            let (native, native_calls) = check_case(&case, workers, true, max_states);
-            assert_eq!(native_calls.load(Ordering::Relaxed), 1);
+            let (reference, _) = check_case(&case, workers, true, max_states);
+            let (native, route) = check_case(&case, workers, false, max_states);
             assert_eq!(
                 format!("{native:?}"),
                 format!("{reference:?}"),
                 "native worker count {workers} and max_states {max_states}"
             );
+            assert_eq!(route, NativePreparationRoute::Native);
         }
-    }
-}
-
-#[derive(Debug, Default)]
-struct UnlimitedNativePreparation;
-
-impl NativeKernelPreparationMeter for UnlimitedNativePreparation {
-    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
-        Ok(())
-    }
-
-    fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-        Ok(())
     }
 }
 
@@ -163,29 +130,34 @@ fn actual_model_successor_order_matches_native_for_two_receivers_and_parameter_v
     let mut documents = ModelDocuments::new(document);
     let initial = vec![documents.start("initial", &[("a", 0), ("b", 1)])];
     let subject = counter::subject(&package, &documents, initial, &["a", "b"]);
-    let reference_request = subject.simulation.clone();
-    let mut native_request = subject.simulation;
-    native_request.input = native_request
-        .input
-        .clone()
-        .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+    let native_request = ModelCheckRequest {
+        native_prepare_limits: Default::default(),
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        subject,
+        workers: 1,
+        temporal_clock_selections: &[],
+        item: ModelCheckItem::DeadlockFreedom,
+        max_depth: None,
+        limits: ModelCheckLimits::default(),
+        reductions: Reductions::default(),
+        smt_encoding: Default::default(),
+        smt_run: Default::default(),
+    };
+    let reference_request = native_request.subject.simulation.clone();
+    let native_input = native_request.subject.simulation.clone();
 
     let root = TestRoot::new();
     let mut ctx = root.exec();
     let reference = ModelSystem::new(reference_request, &mut ctx)
         .expect("reference ModelSystem admits the finite two-object model");
-    let native = ModelSystem::new(native_request, &mut ctx)
+    let native = ModelSystem::new(native_input, &mut ctx)
         .expect("native ModelSystem admits the same checked model");
-    let mut meter = UnlimitedNativePreparation;
-    let ir = native
-        .native_model_ir(&ctx, &mut || Ok::<(), ()>(()))
-        .expect("the complete checked model exports")
-        .expect("the finite model has a packed layout");
-    let kernel = NativeKernelCompiler::compile(&fsl_jit::NativeModelCompiler, ir, &mut meter)
-        .expect("the safe native provider compiles the complete model");
-    native
-        .install_native_successors(kernel)
-        .unwrap_or_else(|_| panic!("the provider installs once on this ModelSystem"));
+    assert_eq!(
+        prepare_native_successors(&native_request, &native, &mut ctx)
+            .expect("the default EN-1 provider route is classified"),
+        fsl_engine_explicit::model_check::NativePreparationRoute::Native
+    );
 
     let initial_state = reference
         .initial_iter()

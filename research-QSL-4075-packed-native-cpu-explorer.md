@@ -88,7 +88,11 @@ settlement.
 - The provider may use Cranelift directly to compile its finite transition
   IR; it must not call or depend on `fsl-jit`. Such a direct dependency needs
   its own pinned workspace dependency evidence and is justified only by the
-  state-transition ABI and preparation budget owned here.
+  state-transition ABI and preparation budget owned here. QSL-5063 places
+  this generator in `fsl-native-model`, consumed by `fsl-engine-explicit`,
+  and exact-pins all six Cranelift components to `=0.137.3` in the workspace.
+  The scalar backend uses the same version pins but remains in `fsl-jit`;
+  there is no generator dependency on `fsl-jit` or `fsl-analyze`.
 - FR-1070's native preparation limits are operational caller bounds, excluded
   from `ModelCheckRequestIdentity`. They may turn execution into a named
   incomplete stop, but do not change the semantic request identity or a

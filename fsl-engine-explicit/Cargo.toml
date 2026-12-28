@@ -21,6 +21,7 @@ fsl-eval = { path = "../fsl-eval" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-package-base = { path = "../fsl-package-base" }
 fsl-package = { path = "../fsl-package" }
+fsl-native-model = { path = "../fsl-native-model" }
 fsl-replay-base = { workspace = true }
 fsl-route = { path = "../fsl-route" }
 fsl-semantics = { path = "../fsl-semantics" }

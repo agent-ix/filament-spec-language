@@ -1720,6 +1720,22 @@ pub trait NativeSuccessorKernel: Send + Sync {
     fn candidate_phase_verifier(&self) -> Option<&dyn native_ir::NativeCandidatePhaseVerifier> {
         None
     }
+
+    /// Prepare the first bounded batch of ordered postcondition occurrences
+    /// for a CPU-owned predecessor. Candidate enumeration and frame writes
+    /// remain in the provider; the returned rows are inputs to an optional
+    /// phase verifier only.
+    fn prepare_postcondition_batch(
+        &self,
+        _system: &ModelSystem<'_>,
+        _state: &ModelSimState,
+        _start: native_ir::NativeRowOrdinal,
+        _row_limit: std::num::NonZeroUsize,
+        _ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<native_ir::NativePostconditionBatch, native_ir::NativeCandidatePhaseStop>>
+    {
+        None
+    }
 }
 
 /// A safe compiler for a completely admitted native finite-model profile.
@@ -4058,6 +4074,17 @@ impl<'a> ModelSystem<'a> {
                 })
                 .map(|candidate| candidate.index)
         };
+        let mut field_domain = |field: &filament_semantic_value::declaration::FieldRef| {
+            layout
+                .objects
+                .iter()
+                .flat_map(|object| &object.variants)
+                .flat_map(|variant| &variant.fields)
+                .find(|candidate| {
+                    candidate.owner.as_ref() == Some(&field.owner) && candidate.name == field.name
+                })
+                .map(|candidate| candidate.domain.clone())
+        };
         let mut reference_index = |object_type: &EffectiveId, key: &[u8]| {
             layout
                 .references
@@ -4099,6 +4126,7 @@ impl<'a> ModelSystem<'a> {
                 None,
                 None,
                 &mut field_index,
+                &mut field_domain,
                 &mut reference_index,
                 &mut reference_value_index,
                 value_domain,
@@ -4115,6 +4143,7 @@ impl<'a> ModelSystem<'a> {
                 None,
                 None,
                 &mut field_index,
+                &mut field_domain,
                 &mut reference_index,
                 &mut reference_value_index,
                 value_domain,
@@ -4459,6 +4488,24 @@ impl<'a> ModelSystem<'a> {
         self.native_successors
             .get()
             .and_then(|kernel| kernel.candidate_phase_verifier())
+    }
+
+    /// Ask the installed native provider for a bounded, CPU-enumerated batch
+    /// of postcondition inputs beginning at `start`. Pass the previous batch's
+    /// `next_row` to continue the canonical stream. `None` means that provider
+    /// does not publish this optional diagnostic seam.
+    #[implements("FR-1070-AC-5")]
+    pub fn native_prepare_postcondition_batch(
+        &self,
+        state: &ModelSimState,
+        start: native_ir::NativeRowOrdinal,
+        row_limit: std::num::NonZeroUsize,
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<Result<native_ir::NativePostconditionBatch, native_ir::NativeCandidatePhaseStop>>
+    {
+        self.native_successors.get().and_then(|kernel| {
+            kernel.prepare_postcondition_batch(self, state, start, row_limit, ctx)
+        })
     }
 
     /// Materialize one fully evaluated native candidate. This path only

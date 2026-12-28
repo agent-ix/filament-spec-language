@@ -342,6 +342,9 @@ pub struct ModelCheckInput<'a> {
     /// The safe native-model compiler injected by the caller's composition
     /// root, when this run is linked with one.
     native_kernel_compiler: Option<std::sync::Arc<dyn super::NativeKernelCompiler>>,
+    /// Test-only switch for the exact reference-vs-native corpus oracle.
+    #[cfg(feature = "test-support")]
+    reference_successors_for_test: bool,
     /// The request's live-evaluation ceiling for model-check state clauses.
     pub(crate) session_limits: filament_eval::SessionLimits,
     /// The expansions the claims of one request keep for each other, shared by
@@ -395,6 +398,22 @@ pub type ReferenceBudget = (
 );
 
 impl<'a> ModelCheckInput<'a> {
+    /// Keep the exact reference successor interpreter selected in a test
+    /// build, without adding a production routing option.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn with_reference_successors_for_test(mut self) -> Self {
+        self.reference_successors_for_test = true;
+        self
+    }
+
+    /// Whether a test explicitly requested the reference successor route.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub const fn reference_successors_for_test(&self) -> bool {
+        self.reference_successors_for_test
+    }
+
     /// Inject the safe compiler used by automatic EN-1 native routing.
     #[must_use]
     pub fn with_native_kernel_compiler(
@@ -576,6 +595,8 @@ impl<'a> ModelCheckInput<'a> {
             package_owner: None,
             cache: fsl_foundation::cache::default_cache_owner(),
             native_kernel_compiler: None,
+            #[cfg(feature = "test-support")]
+            reference_successors_for_test: false,
             session_limits: filament_eval::SessionLimits::default(),
             claim_expansions: None,
             #[cfg(feature = "engine-probe")]
@@ -3045,6 +3066,8 @@ impl<'p> PackageModelInput<'p> {
             package_owner: Some(self),
             cache: fsl_foundation::cache::default_cache_owner(),
             native_kernel_compiler: None,
+            #[cfg(feature = "test-support")]
+            reference_successors_for_test: false,
             session_limits: filament_eval::SessionLimits::default(),
             claim_expansions: self.claim_expansions.clone(),
             #[cfg(feature = "engine-probe")]
