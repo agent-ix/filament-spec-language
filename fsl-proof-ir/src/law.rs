@@ -5,7 +5,8 @@ use filament_contract_model::{CheckedApplicationOperation, LawRole};
 use filament_exact::{
     divide, evaluate_integer_arithmetic, modulo, order_numbers, Bounds, DivisionMember,
     DivisionProfile, IeeeExactLoss, IeeeFlags, IntegerArithmetic, IntegerDomain, OrderedOperands,
-    OrderingOperator, Outcome, Stop, StorageBudget, Value, ValueType,
+    OrderingOperator, Outcome, Refusal, SemanticStop, Stop, StorageBox, StorageBudget, Value,
+    ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -207,6 +208,7 @@ pub(crate) enum ExactApplication {
     IntegerDivision(DivisionProfile, DivisionMember),
     IntegerModulus,
     BooleanNot,
+    RationalNarrow,
     Ieee(IeeeConversion),
 }
 
@@ -242,6 +244,11 @@ impl ExactApplication {
                 result == &ValueType::Boolean
                     && operands.len() == 1
                     && operands.next() == Some(&ValueType::Boolean)
+            }
+            Self::RationalNarrow => {
+                matches!(result, ValueType::Rational(_))
+                    && operands.len() == 1
+                    && matches!(operands.next(), Some(ValueType::Rational(_)))
             }
             Self::Ieee(conversion) => {
                 operands.len() == 1
@@ -311,6 +318,19 @@ impl ExactApplication {
                 };
             }
             (Self::BooleanNot, [Value::Boolean(value)]) => return Ok(Some(Value::Boolean(!value))),
+            (Self::RationalNarrow, [value @ Value::Rational(_)]) => {
+                let ValueType::Rational(domain) = target else {
+                    return Ok(None);
+                };
+                if target.admits(value, bounds, storage)? {
+                    return Ok(Some(value.checked_copy(bounds, storage)?));
+                }
+                let target =
+                    StorageBox::admitted(domain.checked_copy(bounds, storage)?, bounds, storage)?;
+                return Err(Stop::Semantic(SemanticStop::Refused(
+                    Refusal::RationalOutOfDomain { target },
+                )));
+            }
             (Self::IntegerNegate, [Value::Integer(operand)]) => IntegerArithmetic::Negate(operand),
             (Self::IntegerBinary(operator), [Value::Integer(left), Value::Integer(right)]) => {
                 match operator {
@@ -360,6 +380,7 @@ const STRICT_EXACT: &[(OperationId, ExactApplication)] = &[
     ),
     (OperationId::BooleanNot, ExactApplication::BooleanNot),
     (OperationId::IntegerMod, ExactApplication::IntegerModulus),
+    (OperationId::RationalNarrow, ExactApplication::RationalNarrow),
 ];
 
 /// A law referenced by one typed instruction.
@@ -427,6 +448,56 @@ mod tests {
             168..=175 | 197 => Recipe::Invocation,
             176..=196 | 198 => Recipe::Temporal,
             _ => panic!("no ADR-005 recipe for row {ordinal}"),
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-840-AC-1")]
+    fn rational_narrow_preserves_reduced_members_and_named_target_refusals() {
+        use filament_exact::{
+            Cancel, Integer, IntegerInterval, Rational, RationalDomain, StorageClass, ValueLimits,
+        };
+
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 128,
+                decimal_digits: 128,
+                scale_expansion: 128,
+                text_input_bytes: 128,
+                text_scalars: 128,
+                normalized_scalars: 128,
+                unit_edges: 128,
+                value_occurrences: 128,
+            },
+            Cancel::new(),
+        );
+        let storage = StorageBudget::new(StorageClass::Workspace, 1_000_000);
+        let interval = |lower: i64, upper: i64| {
+            IntegerInterval::construct(lower.into(), upper.into(), &bounds, &storage).unwrap()
+        };
+        let domain = RationalDomain::construct(interval(0, 3), interval(1, 3), &bounds, &storage)
+            .unwrap();
+        let target = ValueType::Rational(domain);
+        let exact = |n: i64, d: i64| {
+            filament_exact::Value::Rational(
+                Rational::from_parts(&Integer::from(n), &Integer::from(d), &bounds, &storage)
+                    .unwrap(),
+            )
+        };
+        let evaluate = |value: &filament_exact::Value| {
+            ExactApplication::RationalNarrow.evaluate(&[value], &target, &bounds, &storage)
+        };
+        let reduced = exact(6, 4);
+        let (result, observation) = evaluate(&reduced).unwrap().unwrap();
+        assert_eq!(result, reduced);
+        assert!(observation.is_none());
+        for outside in [exact(4, 1), exact(3, 4)] {
+            assert!(matches!(
+                evaluate(&outside),
+                Err(Stop::Semantic(SemanticStop::Refused(Refusal::RationalOutOfDomain {
+                    target: refused
+                }))) if matches!(&target, ValueType::Rational(domain) if &*refused == domain)
+            ));
         }
     }
 

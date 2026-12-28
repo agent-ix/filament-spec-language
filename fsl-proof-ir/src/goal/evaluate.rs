@@ -252,6 +252,9 @@ impl<'program, 'source> Goal<'program, 'source> {
                     };
                     let cause = |reason| match law.operation().recipe() {
                         Recipe::Ieee => Cause::Semantic(*law_id, reason),
+                        _ if law.operation() == OperationId::RationalNarrow => {
+                            Cause::Semantic(*law_id, reason)
+                        }
                         _ => Cause::Domain(*law_id),
                     };
                     match value {
