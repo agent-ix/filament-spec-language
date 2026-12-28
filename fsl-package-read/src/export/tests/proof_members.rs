@@ -407,7 +407,7 @@ fn invariant_proof_members_keep_initialization_then_the_checked_operation_order(
 fn postcondition_member_joins_the_original_linked_frame() {
     let domain = fixture::document();
     let source = super::package(
-        "post Updated using v on M::ConfigVersion::attemptUpdate { result == true }\n\
+        "post Updated using v on M::ConfigVersion::attemptUpdate { result = true }\n\
          abstraction A using v {\n\
            operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"store\" (n to \"count\" means Integer, m to \"limit\" means Integer) result means Boolean;\n\
          }\n",
