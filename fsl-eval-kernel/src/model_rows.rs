@@ -843,7 +843,7 @@ mod tests {
         drop(second);
         assert_eq!(
             budget.live(),
-            CHARGE - first_payload + replacement_payload,
+            CHARGE * 2 - first_payload - second_payload + replacement_payload,
             "the other row's released slot metadata remains charged"
         );
         drop(replacement);
