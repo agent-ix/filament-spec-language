@@ -568,9 +568,10 @@ pub fn verdict_wire(
                 None,
             )),
         ),
-        TemporalVerdict::Incomplete(incomplete) => {
-            (TemporalWire::Incomplete, Some(Outcome::stopped(incomplete, &w)?))
-        }
+        TemporalVerdict::Incomplete(incomplete) => (
+            TemporalWire::Incomplete,
+            Some(Outcome::stopped(incomplete, &w)?),
+        ),
         TemporalVerdict::FamilyIncomplete(cause) => (
             TemporalWire::FamilyIncomplete {
                 code: cause.code.clone(),
@@ -653,9 +654,10 @@ pub fn verdict_wire(
         // the `incomplete` row, its outcome naming the limit (the candidate
         // bound `max_candidates`, or the `accounting.*` counter), its value
         // and its setting.
-        TemporalVerdict::ExpansionLimitReached(reached) => {
-            (TemporalWire::Incomplete, Some(Outcome::stopped(reached, &w)?))
-        }
+        TemporalVerdict::ExpansionLimitReached(reached) => (
+            TemporalWire::Incomplete,
+            Some(Outcome::stopped(reached, &w)?),
+        ),
     })
 }
 
@@ -2378,5 +2380,35 @@ mod shared_family_projection_tests {
                 CauseCodecError::IncompleteProjection(IncompleteProjectionState::Unavailable)
             ))
         ));
+    }
+
+    #[test]
+    #[trace("FSpec-FR-478-AC-13", "FSpec-FR-331-AC-87")]
+    fn owned_temporal_counterexample_keeps_index_in_the_outer_outcome() {
+        use fsl_eval::temporal::{TemporalPosition, UndefinedCause, UndefinedEvaluation};
+
+        let (bounds, storage) = resources();
+        let evaluated = TemporalOutcome::Undefined(UndefinedEvaluation {
+            at: TemporalPosition::new(1),
+            cause: UndefinedCause::Kernel(filament_exact::Undefined::MalformedNumber {
+                scalar_index: 3,
+            }),
+        });
+        let counterexample = serde_json::json!({
+            "kind": {
+                "type": "undefined-evaluation",
+                "cause": "malformed-number",
+                "detail": { "scalar_index": "3" },
+            }
+        });
+        let result = crate::spine::temporal_disposition_json(
+            Ok(evaluated),
+            Some(&counterexample),
+            &mut owner(1_000_000),
+            fsl_foundation::identity_text::WireLimits::new(&bounds, &storage),
+        )
+        .unwrap();
+        assert_eq!(result["outcome"]["detail"]["scalar_index"], "3");
+        assert_eq!(result["temporal"]["counterexample"], counterexample);
     }
 }
