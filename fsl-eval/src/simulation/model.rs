@@ -6723,7 +6723,7 @@ impl TransitionSystem for ModelSystem<'_> {
         let snapshot = payload.downcast_ref::<CanonicalModelSnapshot>()?;
         Some(
             self.restore_state_key_for_reconstruction(snapshot.key(), identity_limits(), ctx)
-                .map(|state| snapshot.restore(state))
+                .map(|state| snapshot.restore(&state))
                 .map_err(restore_stop),
         )
     }

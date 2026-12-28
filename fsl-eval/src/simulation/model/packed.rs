@@ -86,12 +86,20 @@ impl Eq for PackedModelSnapshot {}
 
 /// Canonical-byte fallback retained when the checked model has no finite
 /// packed layout or a particular state falls outside that layout.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct CanonicalModelSnapshot {
     key: Vec<u8>,
     provenance: ModelStateProvenance,
     metadata: PackedStateMetadata,
 }
+
+impl PartialEq for CanonicalModelSnapshot {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key && self.provenance == other.provenance
+    }
+}
+
+impl Eq for CanonicalModelSnapshot {}
 
 impl CanonicalModelSnapshot {
     pub(crate) fn new(
@@ -114,9 +122,9 @@ impl CanonicalModelSnapshot {
         &self.provenance
     }
 
-    pub(crate) fn restore(&self, state: ModelState) -> ModelSimState {
+    pub(crate) fn restore(&self, state: &ModelSimState) -> ModelSimState {
         ModelSimState::from_packed_parts_with_metadata(
-            state,
+            state.state().clone(),
             self.provenance.clone(),
             self.metadata.clone(),
         )
@@ -1600,7 +1608,7 @@ mod tests {
             original.provenance().clone(),
             original.packed_metadata(),
         );
-        let restored = snapshot.restore(original.state().clone());
+        let restored = snapshot.restore(&original);
         let (restored_indices, Some(restored_writes)) =
             restored.origin_custody().expect("restored origin indices")
         else {
