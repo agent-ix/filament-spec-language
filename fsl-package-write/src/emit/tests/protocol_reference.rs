@@ -714,6 +714,111 @@ fn repeated_references_share_one_carrier_and_retain_both_occurrences() {
     );
 }
 
+#[trace("FR-531-AC-85", "FSpec-FR-322-AC-684")]
+#[test]
+fn protocol_carrier_consuming_slot_keeps_source_visits_and_refuses_unlocated_second() {
+    use filament_contract_model::{CheckedOccurrenceRole, CheckedUseLocationSlot};
+    use fsl_semantics::check::NodeTag;
+
+    let text = selecting(&format!(
+        "object Meter {{ level: Int[0, 9]; }}\n\
+         invariant Holds using v on Meter at current {{ (protocol Fill) and (protocol Fill) }}\n{}",
+        protocol("Fill"),
+    ));
+    let (_, _, admitted) = emit_model_unit(&text, None);
+    let Read::Verified { admitted, .. } = admitted else {
+        panic!("the original consuming expression admits")
+    };
+    let use_rows = admitted
+        .checked_term_data()
+        .unwrap()
+        .use_locations
+        .as_ref()
+        .unwrap();
+    let carrier = admitted
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| {
+            node.node_tag.as_ref() == "protocol"
+                && node.semantic_form.as_ref() == "protocol_reference"
+        })
+        .unwrap();
+    let root = &use_rows
+        .iter()
+        .find(|row| row.application == carrier.node_id)
+        .unwrap()
+        .root;
+    assert_eq!(root.slot, CheckedUseLocationSlot::StateCondition);
+    let (bounds, storage) = execution();
+    let mut cursor = admitted
+        .use_locations_bounded(root, &bounds, &storage)
+        .unwrap();
+    let mut visits = Vec::new();
+    while let Some(view) = cursor.next_location().unwrap() {
+        if view.row.application == carrier.node_id {
+            let region = &view.row.region;
+            let written = &text[region.start as usize..region.end as usize];
+            assert_eq!(written, "protocol Fill");
+            assert_eq!(view.row.term_ordinal, 0);
+            visits.push((
+                view.row.visit,
+                view.row.occurrence.ordinal,
+                view.path.to_vec(),
+            ));
+        }
+    }
+    let [first, second] = visits.as_slice() else {
+        panic!("both visits must be retained: {visits:?}")
+    };
+    assert!(first.0 < second.0);
+    assert_eq!([first.1, second.1], [0, 1]);
+    assert_ne!(first.2, second.2);
+
+    let packages = crate::emit::tests::model_input([SPINE_MODEL_DOCUMENT]).unwrap();
+    let declarations = assemble_with_models(text.as_bytes(), &packages).unwrap();
+    let regions = declarations.regions();
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap();
+    let key = graph
+        .semantic_graph()
+        .nodes()
+        .find(|node| {
+            node.node_tag() == NodeTag::Protocol && node.semantic_form() == "protocol_reference"
+        })
+        .unwrap()
+        .key();
+    let (_, _, missing) = graph
+        .occurrences(&bounds, &storage)
+        .unwrap()
+        .find(|(candidate, origin, _)| {
+            candidate == &key && origin.role().as_str() == "expression" && origin.ordinal() == 1
+        })
+        .unwrap();
+    let missing = missing.clone();
+    let package = CheckedPackage::link(graph);
+    let refusal = emit_package(&package, |location| {
+        if location == &missing {
+            None
+        } else {
+            regions.region(location)
+        }
+    })
+    .expect_err("the second occurrence lacks source capture");
+    assert!(
+        matches!(
+            refusal,
+            EmitRefusal::UnlocatedOccurrence { ref node, role: CheckedOccurrenceRole::Expression, ordinal: 1 } if node == &key
+        ),
+        "{refusal:?}"
+    );
+}
+
 /// FR-092-AC-17: changing only the referenced protocol changes the
 /// structural carrier identity and its target dependency.
 #[trace("FR-092-AC-17", "TC-1021")]

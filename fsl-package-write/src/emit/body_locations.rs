@@ -244,9 +244,6 @@ pub(super) fn checked_body_locations(
             while let Some(node) = walk.pop() {
                 let carrier = is_carrier(node);
                 let capture = if carrier {
-                    let (_, carrier_key) = nodes
-                        .get(&node.node_id)
-                        .ok_or(EmitRefusal::SourceMapInvariant)?;
                     let cursor = match &mut captures {
                         Some(cursor) => cursor,
                         empty @ None => empty.insert(
@@ -255,10 +252,16 @@ pub(super) fn checked_body_locations(
                                 .map_err(super::source_use_refusal)?,
                         ),
                     };
-                    let original = next_carrier(graph, cursor, budget)?
-                        .ok_or_else(|| unlocated_carrier(node, carrier_key))?;
+                    let original = next_carrier(graph, cursor, budget)?.ok_or(
+                        EmitRefusal::UseLocationInvariant {
+                            locus: Some(SourceUseLocus::Root(*index)),
+                        },
+                    )?;
                     if emitted_node_ids.get(original.application) != Some(&node.node_id) {
-                        return Err(unlocated_carrier(node, carrier_key));
+                        return Err(missing_region(
+                            original.application,
+                            original.occurrence.ordinal(),
+                        ));
                     }
                     let occurrence =
                         super::checked_occurrence(original.occurrence).ok_or_else(|| {
@@ -374,7 +377,7 @@ fn next_carrier<'g>(
 ) -> Result<Option<fsl_semantics::check::SourceUseLocation<'g>>, EmitRefusal> {
     while let Some(capture) = cursor
         .next_location(budget)
-        .map_err(super::source_use_refusal)?
+        .map_err(|error| carrier_capture_refusal(graph, error))?
     {
         if is_carrier_key(graph, capture.application) {
             return Ok(Some(capture));
@@ -393,13 +396,18 @@ pub(super) fn is_carrier_key(graph: &SourceCheckedGraph, key: &NodeKey) -> bool 
 }
 
 #[implements("FR-531-AC-85")]
-fn unlocated_carrier(node: &CheckedSemanticNodeV2, key: &NodeKey) -> EmitRefusal {
-    node.occurrences
-        .iter()
-        .find(|occurrence| occurrence.role == CheckedOccurrenceRole::Expression)
-        .map_or(EmitRefusal::SourceMapInvariant, |site| {
-            missing_region(key, site.ordinal)
-        })
+pub(super) fn carrier_capture_refusal(
+    graph: &SourceCheckedGraph,
+    error: fsl_semantics::check::SourceUseRefusal<EmitRefusal>,
+) -> EmitRefusal {
+    match error {
+        fsl_semantics::check::SourceUseRefusal::UnlocatedOccurrence { node, ordinal, .. }
+            if is_carrier_key(graph, &node) =>
+        {
+            missing_region(&node, ordinal)
+        }
+        other => super::source_use_refusal(other),
+    }
 }
 
 #[implements("FR-531-AC-85")]
@@ -488,6 +496,83 @@ mod tests {
     use filament_contract_model::{read_checked_package, CheckedPackageDispatchResult};
     use filament_semantic_value::location::ExpressionLocation as Location;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-531-AC-85", "FSpec-FR-322-AC-684")]
+    fn carrier_ranks_keep_interleaved_captured_source_ordinals_in_walk_order() {
+        use crate::emit::use_budget::UseEmissionBudget;
+        use filament_contract_model::CheckedOccurrence;
+        use filament_exact::{Cancel, PathSegment};
+
+        let owner_key =
+            crate::emit::tests::node_key("pkg", vec![PathSegment::Text("f".to_owned())], 0);
+        let node = |name: &str| {
+            serde_json::from_value::<CheckedNodeId>(
+                serde_json::json!({"package":"pkg","path":[name],"ordinal":0}),
+            )
+            .unwrap()
+        };
+        let cancel = Cancel::new();
+        let mut budget = UseEmissionBudget::new(crate::EmitLimits::fixture(), &cancel);
+        let locus = SourceUseLocus::Root(0);
+        let mut owners = SourceUseKeyOrder::new();
+        let class = owners.class(&owner_key, &mut budget, locus).unwrap();
+        let carrier = node("carrier");
+        let function = node("f");
+        let mut paths = Paths::default();
+        let mut previous = 0;
+        let captures = [(0, 2), (1, 4), (0, 2)]
+            .into_iter()
+            .enumerate()
+            .map(|(visit, (ordinal, component))| {
+                let path = Location::at(Origin::Expression, &[component]);
+                let current = paths.intern(&path);
+                let (up, down) = paths.delta(previous, current).unwrap();
+                previous = current;
+                CarrierRow {
+                    class,
+                    visit,
+                    locus,
+                    row: CheckedBodySemanticLocation {
+                        application: carrier.clone(),
+                        occurrence: CheckedOccurrence {
+                            role: CheckedOccurrenceRole::Expression,
+                            ordinal,
+                        },
+                        term_ordinal: 0,
+                        location: CheckedBodyLocation {
+                            origin: CheckedBodyLocationOrigin::FunctionBody {
+                                function: function.clone(),
+                                name: "f".into(),
+                                index: 0,
+                            },
+                            up,
+                            down,
+                        },
+                    },
+                }
+            })
+            .collect();
+        let mut rows = Vec::new();
+        append_carriers(&mut rows, captures, &mut owners, &mut budget).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| (row.occurrence.ordinal, row.term_ordinal))
+                .collect::<Vec<_>>(),
+            [(0, 0), (0, 2), (1, 1)]
+        );
+        rows.sort_by_key(|row| row.term_ordinal);
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.location.down.as_slice())
+                .collect::<Vec<_>>(),
+            [
+                &[CheckedKeyOrdinal::Safe(2)][..],
+                &[CheckedKeyOrdinal::Safe(4)][..],
+                &[CheckedKeyOrdinal::Safe(2)][..],
+            ],
+        );
+    }
 
     #[ix_trace_rs::trace("FSpec-FR-322-AC-510")]
     #[test]

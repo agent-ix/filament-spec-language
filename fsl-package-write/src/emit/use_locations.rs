@@ -171,11 +171,11 @@ pub(super) fn checked_use_locations(
         let mut visit = 0;
         while let Some(selected) = locations
             .next_location(budget)
-            .map_err(super::source_use_refusal)?
+            .map_err(|error| super::body_locations::carrier_capture_refusal(graph, error))?
         {
             let locus = selected.locus;
             budget.visit(1, locus)?;
-            let selected_region = regions(selected.location).ok_or_else(|| {
+            let missing_location = || {
                 if super::body_locations::is_carrier_key(graph, selected.application) {
                     super::body_locations::missing_region(
                         selected.application,
@@ -184,7 +184,8 @@ pub(super) fn checked_use_locations(
                 } else {
                     EmitRefusal::SourceMapInvariant
                 }
-            })?;
+            };
+            let selected_region = regions(selected.location).ok_or_else(missing_location)?;
             admit_text(budget, selected_region.source().authority())?;
             admit_text(budget, selected_region.source().identity())?;
             let region = CheckedSourceRegion {
@@ -227,8 +228,7 @@ pub(super) fn checked_use_locations(
                     }
                 }
             }
-            let source_entry =
-                source_entry.ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+            let source_entry = source_entry.ok_or_else(missing_location)?;
             // This callback is the original source provenance selector. Its
             // result is checked against the occurrence's complete region set;
             // array position and declaration containment select nothing.
@@ -274,7 +274,7 @@ pub(super) fn checked_use_locations(
                     same_source && candidate.start == region.start && candidate.end == region.end;
             }
             if !member {
-                return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
+                return Err(missing_location());
             }
             let current = paths.intern_using(selected.location, budget, locus)?;
             let (up, down) = paths
