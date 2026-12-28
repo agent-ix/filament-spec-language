@@ -394,10 +394,15 @@ impl World {
             "complete": true,
             "objects": [{ "key": key, "type": self.extra.model.ident(self.extra.model.object), "fields": fields }],
         });
+        self.add_initial_populations(vec![population]);
+    }
+
+    /// Add a snapshot whose explicit populations can include empty extents.
+    pub(crate) fn add_initial_populations(&mut self, populations: Vec<Json>) {
         let name = format!("s{}", self.initial.len());
         self.initial.push(
             self.documents
-                .write(&name, self.extra.model.package, vec![population]),
+                .write(&name, self.extra.model.package, populations),
         );
     }
 

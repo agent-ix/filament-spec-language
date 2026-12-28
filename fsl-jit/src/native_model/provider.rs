@@ -4,7 +4,7 @@
 use super::frame_candidates::{for_each_candidate, FrameTrial};
 use super::odometer::{cardinality, Odometer};
 use super::{
-    compile::{CompiledClauses, CompiledFrames},
+    compile::{meter_nested, CompiledClauses, CompiledFrames},
     CompileError,
 };
 use fsl_eval::context::EvalContext;
@@ -36,12 +36,13 @@ impl NativeKernel {
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<Self, CompileError> {
         let clauses = CompiledClauses::compile(&ir, meter)?;
-        let frames = CompiledFrames::compile(&ir, meter)?;
         let receiver_orders = ir
             .operations
             .iter()
             .map(|operation| receiver_order(&ir, operation))
-            .collect();
+            .collect::<Vec<_>>();
+        meter_nested(meter, &receiver_orders)?;
+        let frames = CompiledFrames::compile(&ir, meter)?;
         Ok(Self {
             ir,
             clauses,

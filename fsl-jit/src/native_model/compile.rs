@@ -5,7 +5,7 @@
 //! The operation/frame emitter builds on the same value and packed-bit ABI.
 
 use super::{frame_candidates::reference_codes, relation::RelationClause, CompileError};
-use crate::exec::PackedModule;
+use crate::exec::{PackedCode, PackedModule};
 use cranelift_codegen::ir::{
     condcodes::{FloatCC, IntCC},
     types, AbiParam, InstBuilder, MemFlagsData, Value,
@@ -19,6 +19,8 @@ use fsl_eval::simulation::{
     NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeModelIr, NativeObservation,
     NativeValueDomain,
 };
+use ix_trace_rs::implements;
+use std::collections::BTreeMap;
 
 type ClauseEntry = usize;
 type FrameEntry = usize;
@@ -53,7 +55,7 @@ impl CompiledClauses {
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<Self, CompileError> {
         let jit = JITBuilder::new(default_libcall_names()).map_err(|_| CompileError::Target)?;
-        let mut module = JITModule::new(jit);
+        let mut module = PackedCode::new(JITModule::new(jit));
         let pointer = module.target_config().pointer_type();
         let mut signature = module.make_signature();
         signature.params.extend([
@@ -118,25 +120,30 @@ impl CompiledClauses {
                     .map_err(|_| CompileError::Declare)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let state_bytes = packed_state_bytes(ir)?;
+        let local_slots = clauses
+            .iter()
+            .map(|job| clause_local_slots(job.clause))
+            .collect::<Result<Vec<_>, _>>()?;
+        let result_slots = clauses
+            .iter()
+            .map(|job| job.roots.len())
+            .collect::<Vec<_>>();
+        meter_table::<FuncId>(meter, ids.capacity())?;
+        meter_table::<usize>(meter, local_slots.capacity())?;
+        meter_table::<usize>(meter, result_slots.capacity())?;
+        meter_table::<usize>(meter, invariants.capacity())?;
+        meter_nested(meter, &preconditions)?;
+        meter_nested(meter, &postconditions)?;
+        meter_nested(meter, &relations)?;
         for (id, job) in ids.iter().zip(&clauses) {
             emit_clause(&mut module, *id, &signature, job, ir, meter)?;
         }
         module
             .finalize_definitions()
             .map_err(|_| CompileError::Finalize)?;
-        let state_bytes = packed_state_bytes(ir)?;
-        let local_slots = clauses
-            .iter()
-            .map(|job| clause_local_slots(job.clause))
-            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
-            code: PackedModule::new(
-                module,
-                ids,
-                state_bytes,
-                local_slots,
-                Some(clauses.iter().map(|job| job.roots.len()).collect()),
-            ),
+            code: PackedModule::new(module, ids, state_bytes, local_slots, Some(result_slots)),
             invariants,
             preconditions,
             postconditions,
@@ -206,7 +213,7 @@ impl CompiledFrames {
         meter: &mut dyn NativeKernelPreparationMeter,
     ) -> Result<Self, CompileError> {
         let jit = JITBuilder::new(default_libcall_names()).map_err(|_| CompileError::Target)?;
-        let mut module = JITModule::new(jit);
+        let mut module = PackedCode::new(JITModule::new(jit));
         let pointer = module.target_config().pointer_type();
         let mut signature = module.make_signature();
         signature.params.extend([
@@ -226,18 +233,20 @@ impl CompiledFrames {
                     .map_err(|_| CompileError::Declare)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        for (id, operation) in ids.iter().zip(&ir.operations) {
-            emit_frame(&mut module, *id, &signature, operation, ir, meter)?;
-        }
-        module
-            .finalize_definitions()
-            .map_err(|_| CompileError::Finalize)?;
         let state_bytes = packed_state_bytes(ir)?;
         let local_slots = ir
             .operations
             .iter()
             .map(operation_local_slots)
             .collect::<Result<Vec<_>, _>>()?;
+        meter_table::<FuncId>(meter, ids.capacity())?;
+        meter_table::<usize>(meter, local_slots.capacity())?;
+        for (id, operation) in ids.iter().zip(&ir.operations) {
+            emit_frame(&mut module, *id, &signature, operation, ir, meter)?;
+        }
+        module
+            .finalize_definitions()
+            .map_err(|_| CompileError::Finalize)?;
         Ok(Self {
             code: PackedModule::new(module, ids, state_bytes, local_slots, None),
         })
@@ -268,6 +277,34 @@ impl CompiledFrames {
             .ok_or(CompileError::MalformedIr)?;
         Ok((accepted != 0).then_some(output))
     }
+}
+
+#[implements("FR-1070-AC-7")]
+pub(super) fn meter_table<T>(
+    meter: &mut dyn NativeKernelPreparationMeter,
+    capacity: usize,
+) -> Result<(), CompileError> {
+    let bytes = capacity
+        .checked_mul(std::mem::size_of::<T>())
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or(CompileError::Allocation)?;
+    if bytes != 0 {
+        meter
+            .retain_code(bytes)
+            .map_err(|_| CompileError::PreparationStopped)?;
+    }
+    Ok(())
+}
+
+pub(super) fn meter_nested<T>(
+    meter: &mut dyn NativeKernelPreparationMeter,
+    tables: &Vec<Vec<T>>,
+) -> Result<(), CompileError> {
+    meter_table::<Vec<T>>(meter, tables.capacity())?;
+    for table in tables {
+        meter_table::<T>(meter, table.capacity())?;
+    }
+    Ok(())
 }
 
 fn packed_state_bytes(ir: &NativeModelIr) -> Result<usize, CompileError> {
@@ -1012,23 +1049,25 @@ fn lower_expression(
                     NativeObservation::Pre => *pre,
                 }
             };
-            let selected = if let Some(object) = object {
-                let value = prior_value(*object)?;
-                builder.ins().ireduce(types::I64, value)
-            } else {
-                *receiver
+            let reference = object.filter(|index| {
+                let Some(NativeExpression::Local(slot)) =
+                    clause.nodes.get(*index).map(|node| &node.expression)
+                else {
+                    return true;
+                };
+                !clause.parameters.iter().any(|parameter| {
+                    parameter.slot == *slot && parameter.name.as_deref() == Some("self")
+                })
+            });
+            let (selected, selected_domain) = match reference {
+                Some(index) => {
+                    let value = prior_value(index)?;
+                    let node = clause.nodes.get(index).ok_or(CompileError::MalformedIr)?;
+                    (builder.ins().ireduce(types::I64, value), Some(&node.domain))
+                }
+                None => (*receiver, None),
             };
-            let selected_domain =
-                object.and_then(|index| clause.nodes.get(index).map(|node| &node.domain));
-            lower_field(
-                builder,
-                state,
-                selected,
-                selected_domain,
-                *field,
-                clause,
-                ir,
-            )?
+            lower_field(builder, state, selected, selected_domain, *field, ir)?
         }
         NativeExpression::Not(value) => {
             let value = prior_value(*value)?;
@@ -1349,38 +1388,46 @@ fn add_magnitude(left: &[u8], right: &[u8]) -> Option<Vec<u8>> {
 fn lower_field(
     builder: &mut FunctionBuilder<'_>,
     state: Value,
-    selected_reference: Value,
+    selected: Value,
     selected_domain: Option<&NativeValueDomain>,
     field_index: u32,
-    clause: &NativeClause,
     ir: &NativeModelIr,
 ) -> Result<Value, CompileError> {
-    let mut output = wide_constant(builder, 0);
-    for reference in &ir.layout.references {
-        let Some(object_index) = ir
-            .layout
-            .objects
-            .iter()
-            .position(|object| object.contains_reference(reference))
-        else {
-            continue;
-        };
-        let ref_index = match selected_domain {
-            Some(NativeValueDomain::Reference { identities, .. }) => identities
+    let ranks = match selected_domain {
+        Some(NativeValueDomain::Reference { identities, .. }) => Some(
+            identities
                 .iter()
-                .position(|candidate| candidate == reference),
-            None => Some(object_index),
-            _ => None,
-        };
-        let Some(ref_index) = ref_index else { continue };
-        let condition = builder.ins().icmp_imm(
-            cranelift_codegen::ir::condcodes::IntCC::Equal,
-            selected_reference,
-            i64::try_from(ref_index).map_err(|_| CompileError::MalformedIr)?,
-        );
-        let object = &ir.layout.objects[object_index];
+                .enumerate()
+                .map(|(rank, reference)| {
+                    let reference = &reference.reference;
+                    (
+                        (
+                            reference.object_type(),
+                            reference.object().as_str().as_bytes(),
+                        ),
+                        rank,
+                    )
+                })
+                .collect::<BTreeMap<_, _>>(),
+        ),
+        None => None,
+        _ => return Err(CompileError::MalformedIr),
+    };
+    let mut slots = ir.layout.objects.iter().enumerate().collect::<Vec<_>>();
+    // Each matching live slot overrides the later slots in canonical order.
+    // An absent earlier slot never suppresses a live reference in another
+    // population. For self, the receiver is already the exact physical slot.
+    slots.sort_by(|(_, left), (_, right)| right.identity.cmp(&left.identity));
+    let mut output = wide_constant(builder, 0);
+    for (slot, object) in slots {
         let presence = read_bits(builder, state, object.presence_bit, 1)?;
-        let mut value = wide_constant(builder, 0);
+        let present = builder.ins().icmp_imm_u(IntCC::NotEqual, presence, 0);
+        let tag = read_bits(
+            builder,
+            state,
+            object.variant_bit,
+            usize::from(object.variant_width),
+        )?;
         for (variant_index, variant) in object.variants.iter().enumerate() {
             let Some(field) = variant
                 .fields
@@ -1389,25 +1436,34 @@ fn lower_field(
             else {
                 continue;
             };
-            let variant_tag = read_bits(
-                builder,
-                state,
-                object.variant_bit,
-                usize::from(object.variant_width),
-            )?;
-            let active = builder.ins().icmp_imm(
-                cranelift_codegen::ir::condcodes::IntCC::Equal,
-                variant_tag,
-                i64::try_from(variant_index).map_err(|_| CompileError::MalformedIr)?,
+            let rank = if let Some(ranks) = &ranks {
+                let Some(effective) = &variant.effective else {
+                    continue;
+                };
+                let Some(rank) = ranks.get(&(effective, object.identity.key.as_slice())) else {
+                    continue;
+                };
+                *rank
+            } else {
+                slot
+            };
+            let same = builder.ins().icmp_imm_u(
+                IntCC::Equal,
+                selected,
+                u64::try_from(rank).map_err(|_| CompileError::MalformedIr)?,
             );
-            let present = builder.ins().icmp_imm(
-                cranelift_codegen::ir::condcodes::IntCC::NotEqual,
-                presence,
-                0,
+            let active_variant = builder.ins().icmp_imm_u(
+                IntCC::Equal,
+                tag,
+                u64::try_from(variant_index).map_err(|_| CompileError::MalformedIr)?,
             );
-            let active = builder.ins().band(present, active);
+            let active = builder.ins().band(present, active_variant);
+            let active = builder.ins().band(active, same);
             let options = field_option_depth(field);
-            let start = field.bit_offset + options;
+            let start = field
+                .bit_offset
+                .checked_add(options)
+                .ok_or(CompileError::MalformedIr)?;
             let width = usize::from(field.bit_width)
                 .checked_sub(options)
                 .ok_or(CompileError::MalformedIr)?;
@@ -1417,15 +1473,13 @@ fn lower_field(
             let one = wide_constant(builder, 1);
             for layer in (0..options).rev() {
                 let tag = read_bits(builder, state, field.bit_offset + layer, 1)?;
-                let present = builder.ins().icmp_imm(IntCC::NotEqual, tag, 0);
+                let present = builder.ins().icmp_imm_u(IntCC::NotEqual, tag, 0);
                 let payload = builder.ins().iadd(encoded, one);
                 encoded = builder.ins().select(present, payload, zero);
             }
-            value = builder.ins().select(active, encoded, value);
+            output = builder.ins().select(active, encoded, output);
         }
-        output = builder.ins().select(condition, value, output);
     }
-    let _ = clause;
     Ok(output)
 }
 

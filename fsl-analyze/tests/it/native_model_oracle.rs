@@ -359,7 +359,7 @@ fn compiled_postcondition_verifier_returns_same_input_results_with_original_ordi
 }
 
 #[test]
-#[trace("FR-1070-AC-5", "FR-1070-AC-1")]
+#[trace("FR-1070-AC-2", "FR-1070-AC-5", "FR-1070-AC-1")]
 fn compiled_postcondition_refuses_a_read_that_can_lose_its_receiver() {
     let model = live_fixture_model("test/native-deleted-receiver", &["erase"]);
     let mut document: serde_json::Value = serde_json::from_slice(&model.document()).unwrap();
@@ -369,28 +369,62 @@ fn compiled_postcondition_refuses_a_read_that_can_lose_its_receiver() {
         model,
         serde_json::to_vec(&document).unwrap(),
         LIVE_FIXTURE_PROFILE,
-        "post A using v on M::Cell::erase { self.flag implies true }\n",
+        "post A using v on M::Cell::erase { self.flag implies true }\n\
+         temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = false) }\n",
         &[&cells],
         filament_semantic_value::checking::CheckMode::Linked,
     );
     let root = TestRoot::new();
     let mut ctx = root.exec();
-    let system = ModelSystem::new(world.subject(&["x"]).simulation, &mut ctx).unwrap();
-    let refusal = system.native_model_ir(&ctx, &mut || Ok::<_, ()>(()));
+    let mut subject = world.subject(&["x"]);
+    subject.simulation.input = fsl_eval::simulation::model::ModelCheckInput::source(&world.package);
+    let system = ModelSystem::new(subject.simulation.clone(), &mut ctx).unwrap();
+    let letters = NativeFlagLetters {
+        world: &world,
+        flag_value: false,
+    };
+    let request = ModelCheckRequest {
+        native_prepare_limits: Default::default(),
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        subject,
+        workers: 1,
+        temporal_clock_selections: &[],
+        item: ModelCheckItem::Clause {
+            clause: world.package.checked().temporal_clauses()[0].clause(),
+            letters: &letters,
+        },
+        max_depth: None,
+        limits: ModelCheckLimits::default(),
+        reductions: Reductions::default(),
+        smt_encoding: Default::default(),
+        smt_run: Default::default(),
+    };
+    let Err(NativeIrExportError::Unsupported {
+        kind: NativeIrUnsupported::Expression,
+        locus,
+    }) = system.native_model_ir(&ctx, &mut || Ok::<_, ()>(()))
+    else {
+        panic!("export must refuse the potentially dead receiver's field read");
+    };
     assert!(matches!(
-        refusal,
-        Err(NativeIrExportError::Unsupported {
-            kind: NativeIrUnsupported::Expression,
-            locus: fsl_eval::simulation::NativeSourceLocus {
-                node: fsl_eval::simulation::NativeIrNodeIdentity::Expression { .. },
-                ..
-            },
-        })
+        &locus.node,
+        fsl_eval::simulation::NativeIrNodeIdentity::Expression { .. }
     ));
+    assert_eq!(
+        prepare_native_successors(&request, &system, &mut ctx).unwrap(),
+        NativePreparationRoute::ReferenceRefused(
+            fsl_engine_explicit::model_check::NativePreparationRefusal::from_export(
+                NativeIrUnsupported::Expression,
+                locus,
+            ),
+        ),
+        "direct admission preserves the checked locus without an injected compiler",
+    );
 }
 
 #[test]
-#[trace("FR-1070-AC-6", "FR-1070-AC-8")]
+#[trace("FR-1070-AC-6", "FR-1070-AC-7", "FR-1070-AC-8")]
 fn compiled_postcondition_meters_relation_nodes_before_retaining_code() {
     use fsl_eval::simulation::{
         NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter,
@@ -400,12 +434,15 @@ fn compiled_postcondition_meters_relation_nodes_before_retaining_code() {
     struct Deny {
         visits: usize,
         bytes: u64,
+        work_limit: usize,
+        byte_limit: u64,
+        chunks: Vec<u64>,
     }
 
     impl NativeKernelPreparationMeter for Deny {
         fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
             self.visits += 1;
-            if self.visits == 4 {
+            if self.visits > self.work_limit {
                 Err(NativeKernelPreparationStopped)
             } else {
                 Ok(())
@@ -413,7 +450,15 @@ fn compiled_postcondition_meters_relation_nodes_before_retaining_code() {
         }
 
         fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
-            self.bytes += bytes;
+            self.chunks.push(bytes);
+            let needed = self
+                .bytes
+                .checked_add(bytes)
+                .ok_or(NativeKernelPreparationStopped)?;
+            if needed > self.byte_limit {
+                return Err(NativeKernelPreparationStopped);
+            }
+            self.bytes = needed;
             Ok(())
         }
     }
@@ -434,16 +479,53 @@ fn compiled_postcondition_meters_relation_nodes_before_retaining_code() {
         .native_model_ir(&ctx, &mut || Ok::<_, ()>(()))
         .unwrap()
         .unwrap();
-    let mut meter = Deny {
+    let budget = |work_limit, byte_limit| Deny {
         visits: 0,
         bytes: 0,
+        work_limit,
+        byte_limit,
+        chunks: Vec::new(),
     };
-    let result = fsl_jit::NativeModelCompiler.compile(ir, &mut meter);
+    let mut meter = budget(3, u64::MAX);
+    let result = fsl_jit::NativeModelCompiler.compile(ir.clone(), &mut meter);
     assert_eq!(
         result.err(),
         Some(NativeKernelCompileError::PreparationStopped)
     );
     assert_eq!((meter.visits, meter.bytes), (4, 0));
+
+    let node_index = std::mem::size_of::<(usize, usize)>() as u64;
+    let classifications = ir.operations[0].postconditions[0].nodes.len() as u64;
+    let mut table_limit = budget(usize::MAX, node_index + classifications - 1);
+    assert_eq!(
+        fsl_jit::NativeModelCompiler
+            .compile(ir.clone(), &mut table_limit)
+            .err(),
+        Some(NativeKernelCompileError::PreparationStopped),
+    );
+    assert_eq!(table_limit.chunks, [node_index, classifications]);
+    assert_eq!(
+        table_limit.bytes, node_index,
+        "the denied table contributed no retained bytes"
+    );
+
+    let mut measured = budget(usize::MAX, u64::MAX);
+    assert!(fsl_jit::NativeModelCompiler
+        .compile(ir.clone(), &mut measured)
+        .is_ok());
+    assert!(
+        measured.bytes > node_index + classifications,
+        "call tables and executable code are charged"
+    );
+    let mut exact = budget(usize::MAX, measured.bytes);
+    assert!(fsl_jit::NativeModelCompiler
+        .compile(ir.clone(), &mut exact)
+        .is_ok());
+    let mut below = budget(usize::MAX, measured.bytes - 1);
+    assert_eq!(
+        fsl_jit::NativeModelCompiler.compile(ir, &mut below).err(),
+        Some(NativeKernelCompileError::PreparationStopped),
+    );
 }
 
 #[test]
@@ -1104,11 +1186,19 @@ fn prepare_live_fixture<'a>(
     limit: u64,
     ctx: &mut EvalContext<'_>,
 ) -> (ModelSystem<'a>, ModelSystem<'a>) {
+    prepare_live_subject(world, world.subject(keys), limit, ctx)
+}
+
+fn prepare_live_subject<'a>(
+    world: &'a crate::graph_world::World,
+    mut subject: fsl_eval::model_subject::ModelSubject<'a>,
+    limit: u64,
+    ctx: &mut EvalContext<'_>,
+) -> (ModelSystem<'a>, ModelSystem<'a>) {
     let letters = NativeFlagLetters {
         world,
         flag_value: true,
     };
-    let mut subject = world.subject(keys);
     subject.simulation.limits.expansion.max_candidates = limit;
     let reference =
         ModelSystem::new(subject.simulation.clone(), ctx).expect("the reference model is admitted");
@@ -1142,10 +1232,20 @@ const LIVE_FIXTURE_PROFILE: &str = "profile t = \"filament.temporal.infinite-tra
 
 fn live_reference_model() -> (crate::graph_world::Model, serde_json::Value) {
     let model = live_fixture_model("test/native-live-reference", &["keep"]);
+    let document = live_reference_document(&model);
+    (model, document)
+}
+
+fn live_reference_document(model: &crate::graph_world::Model) -> serde_json::Value {
     let mut document: serde_json::Value = serde_json::from_slice(&model.document()).unwrap();
-    let cell_type = "ix://test/native-live-reference/Cell";
-    let parameter = "ix://test/native-live-reference/Cell/keep/argument";
-    document["types"][0]["operations"][0]["params"] = serde_json::json!([{
+    let cell_type = format!("ix://{}/Cell", model.package);
+    let parameter = format!("{cell_type}/keep/argument");
+    let cell = document["types"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    cell["operations"][0]["params"] = serde_json::json!([{
         "identity": parameter,
         "name": "argument",
         "typeRef": cell_type,
@@ -1154,7 +1254,143 @@ fn live_reference_model() -> (crate::graph_world::Model, serde_json::Value) {
         "origin": {"generated": {"generatorIdentity": parameter, "generatorVersion": "1.0.0",
             "inputIdentities": [cell_type]}},
     }]);
-    (model, document)
+    document
+}
+
+#[test]
+#[trace("FR-851-AC-9", "FR-1070-AC-1")]
+fn compiled_postcondition_right_guard_preserves_defined_argument_prefix() {
+    for x in [0_i64, 1] {
+        let mut model = live_fixture_model("test/native-argument-defined-prefix", &["keep"]);
+        model.fields.push(crate::graph_world::Field {
+            name: "x",
+            range: Some((0, 4095)),
+            boolean: false,
+        });
+        model.operations[0].modifies = &["x"];
+        let document = live_reference_document(&model);
+        let fields = [("flag", 1), ("x", x)];
+        let cells = [("cell", fields.as_slice())];
+        let world = crate::graph_world::World::from_model_document(
+            model, serde_json::to_vec(&document).unwrap(), LIVE_FIXTURE_PROFILE,
+            "post Keep using v on M::Cell::keep {\n+                 (argument.flag = pre(argument.flag) or pre(self.x) = 0) and self.x <= pre(self.x)\n+             }\n+             temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }\n",
+            &[&cells],
+            filament_semantic_value::checking::CheckMode::Linked,
+        );
+        let root = TestRoot::new();
+        let exact_charges = x as u64 + 2;
+        for limit in [exact_charges - 1, exact_charges] {
+            let mut ctx = root.exec();
+            let (reference, native) = prepare_live_fixture(&world, &["cell"], limit, &mut ctx);
+            let initial = native.try_initial(&mut ctx).unwrap();
+            let expected = reference.successors(&initial[0], &mut ctx);
+            let mut rows = Vec::new();
+            let actual = native
+                .native_expand_live(
+                    NativeExpansionParent::State(&initial[0]),
+                    &mut ctx,
+                    &mut |candidate, _| {
+                        rows.push(candidate.post_state);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            if limit < exact_charges {
+                let stop = actual.unwrap_err();
+                assert_eq!(stop.ordinal, NativeExpansionOrdinal(limit));
+                assert_eq!(stop.failure, expected.unwrap_err());
+            } else {
+                assert_eq!(
+                    actual,
+                    Ok(exact_charges),
+                    "the prefix admits the following integer bound"
+                );
+                let reference_rows = expected
+                    .unwrap()
+                    .successors
+                    .into_iter()
+                    .map(|(_, state)| {
+                        reference
+                            .pack_state(&state, &ctx)
+                            .unwrap()
+                            .unwrap()
+                            .native_bytes()
+                            .to_vec()
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(reference_rows.len(), x as usize + 1);
+                assert_eq!(rows, reference_rows);
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("FR-1070-AC-1")]
+fn compiled_postcondition_reads_the_live_slot_of_a_repeated_population_key() {
+    let (model, mut document) = live_reference_model();
+    let primary = "ix://test/native-live-reference/Cells";
+    let secondary = "ix://test/native-live-reference/Cells2";
+    let cell_type = "ix://test/native-live-reference/Cell";
+    let mut population = document["populations"][0].clone();
+    population["identity"] = serde_json::json!(secondary);
+    population["displayName"] = serde_json::json!(secondary);
+    population["origin"]["generated"]["generatorIdentity"] = serde_json::json!(secondary);
+    document["populations"]
+        .as_array_mut()
+        .unwrap()
+        .push(population);
+    let mut world = crate::graph_world::World::from_model_document(
+        model, serde_json::to_vec(&document).unwrap(), LIVE_FIXTURE_PROFILE,
+        "pre Live using v on M::Cell::keep { self.flag and argument.flag }\n+         post Keep using v on M::Cell::keep { self.flag and argument.flag }\n+         temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }\n",
+        &[],
+        filament_semantic_value::checking::CheckMode::Linked,
+    );
+    world.add_initial_populations(vec![
+        serde_json::json!({"population": primary, "complete": true, "objects": []}),
+        serde_json::json!({"population": secondary, "complete": true, "objects": [
+            {"key": "x", "type": cell_type, "fields": {"flag": {"boolean": true}}},
+        ]}),
+    ]);
+    let mut subject = world.subject(&["x"]);
+    subject
+        .simulation
+        .universes
+        .push(fsl_eval::simulation::model::PopulationUniverse {
+            population: filament_checked::key::DeclarationKey {
+                package: "test/native-live-reference".to_owned(),
+                node: secondary.to_owned(),
+            },
+            keys: vec!["x".to_owned()],
+        });
+
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let (reference, native) = prepare_live_subject(&world, subject, 2, &mut ctx);
+    let initial = native.try_initial(&mut ctx).unwrap();
+    let mut rows = Vec::new();
+    let actual = native
+        .native_expand_live(
+            NativeExpansionParent::State(&initial[0]),
+            &mut ctx,
+            &mut |candidate, _| {
+                rows.push(candidate.post_state);
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(actual, Ok(2), "both guards read the one live object");
+    let expected = reference.successors(&initial[0], &mut ctx).unwrap();
+    assert_eq!(expected.successors.len(), 1);
+    assert_eq!(
+        rows,
+        [reference
+            .pack_state(&expected.successors[0].1, &ctx)
+            .unwrap()
+            .unwrap()
+            .native_bytes()
+            .to_vec()],
+    );
 }
 
 #[test]

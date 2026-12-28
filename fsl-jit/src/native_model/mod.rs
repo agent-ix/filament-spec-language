@@ -85,6 +85,9 @@ mod tests {
         }
 
         fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+            if self.visits == 0 {
+                return Ok(());
+            }
             self.charged_bytes += bytes;
             Err(NativeKernelPreparationStopped)
         }

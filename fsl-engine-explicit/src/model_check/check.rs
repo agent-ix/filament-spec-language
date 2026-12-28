@@ -349,8 +349,9 @@ fn read_system<'a>(
 /// Classify and, only for a complete admitted profile, prepare/install the
 /// native EN-1 successor provider. This direct preparation API returns a
 /// typed refusal with the checked locus when the reference route is selected
-/// for an unsupported model. Once a complete IR is admitted, compiler stops
-/// and failures are returned directly and never trigger reference fallback.
+/// for an unsupported model, even when a caller supplies no compiler. An
+/// admitted model without a compiler returns the ordinary reference route.
+/// Compiler stops and failures are returned directly.
 pub fn prepare_native_successors<'a>(
     request: &ModelCheckRequest<'_>,
     system: &ModelSystem<'a>,
@@ -448,9 +449,6 @@ pub fn prepare_native_successors<'a>(
         }
     }
 
-    let Some(compiler) = system.input().native_kernel_compiler() else {
-        return Ok(NativePreparationRoute::Reference);
-    };
     let mut budget =
         NativePreparationBudget::with_bounds(request.native_prepare_limits, ctx.bounds());
     let prepared_ir = match system.native_model_ir(ctx, &mut || budget.visit()) {
@@ -480,6 +478,9 @@ pub fn prepare_native_successors<'a>(
             return Err(ModelCheckRefusal::StateUnobservable(error));
         }
         Err(_) => return Err(native_route_fault()),
+    };
+    let Some(compiler) = system.input().native_kernel_compiler() else {
+        return Ok(NativePreparationRoute::Reference);
     };
     let kernel = match compiler.compile(prepared_ir, &mut budget) {
         Ok(kernel) => kernel,
@@ -1540,8 +1541,8 @@ fn check_safety<'a>(
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
     let system = read_system(request, ctx)?;
-    let native =
-        prepare_native_successors(request, &system, ctx)? == NativePreparationRoute::Native;
+    let native = system.input().native_kernel_compiler().is_some()
+        && prepare_native_successors(request, &system, ctx)? == NativePreparationRoute::Native;
     let outcome = (|| {
         check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
         // A loop-proof item is decided over a protocol subject only; a stated

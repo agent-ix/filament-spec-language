@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-120 assignments and FR-851 bounds over admitted packed scalar clauses.
 
-use super::compile::{decimal_cmp, decimal_distance, CompiledClauses};
+use super::compile::{decimal_cmp, decimal_distance, meter_table, CompiledClauses};
 use super::provider::{bind_clause_locals, broken, compile_failure, read_bits};
 use super::CompileError;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
-    ExpansionFailure, NativeClause, NativeExpression as Expr, NativeFrameAction, NativeFrameObject,
-    NativeKernelPreparationMeter, NativeModelIr, NativeObservation, NativeOperation,
-    NativeValueDomain as Domain,
+    ExpansionFailure, NativeClause, NativeExpression as Expr, NativeFieldLayout, NativeFrameAction,
+    NativeFrameObject, NativeKernelPreparationMeter, NativeModelIr, NativeObservation,
+    NativeOperation, NativeValueDomain as Domain,
 };
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,7 +120,7 @@ fn post_field(clause: &NativeClause, mut index: usize) -> Option<(TargetObject, 
 fn pre_only(
     clause: &NativeClause,
     meter: &mut dyn NativeKernelPreparationMeter,
-) -> Result<Vec<[bool; 2]>, CompileError> {
+) -> Result<Vec<bool>, CompileError> {
     let mut output = Vec::<[bool; 2]>::with_capacity(clause.nodes.len());
     for node in &clause.nodes {
         meter
@@ -166,10 +166,10 @@ fn pre_only(
         };
         output.push([classify(false), classify(true)]);
     }
-    Ok(output)
+    Ok(output.into_iter().map(|entry| entry[0]).collect())
 }
 
-fn target(clause: &NativeClause, index: usize, pre: &[[bool; 2]]) -> Option<Target> {
+fn target(clause: &NativeClause, index: usize, pre: &[bool]) -> Option<Target> {
     let boolean = |operand, value| {
         let (object, field) = post_field(clause, operand)?;
         (matches!(object, TargetObject::Receiver)
@@ -195,7 +195,7 @@ fn target(clause: &NativeClause, index: usize, pre: &[[bool; 2]]) -> Option<Targ
     let oriented = |left: usize, right: usize, comparison: Comparison| {
         let (object, field) = post_field(clause, left)?;
         let is_argument = matches!(object, TargetObject::Argument(_));
-        if !pre.get(right)?[0] || (is_argument && !matches!(comparison, Comparison::Equal)) {
+        if !*pre.get(right)? || (is_argument && !matches!(comparison, Comparison::Equal)) {
             return None;
         }
         Some(Target {
@@ -244,8 +244,8 @@ fn plain(clause: &NativeClause, mut index: usize) -> bool {
 
 pub(super) struct RelationClause {
     entry: usize,
-    nodes: BTreeMap<usize, usize>,
-    pre: Vec<[bool; 2]>,
+    nodes: Box<[(usize, usize)]>,
+    pre: Box<[bool]>,
 }
 
 impl RelationClause {
@@ -277,11 +277,11 @@ impl RelationClause {
             }
             match clause.nodes[index].expression {
                 Expr::And(left, right) => pending.extend([right, left]),
-                Expr::Or(left, right) | Expr::Implies(left, right) if pre[left][0] => {
+                Expr::Or(left, right) | Expr::Implies(left, right) if pre[left] => {
                     retain(left);
                     pending.push(right);
                 }
-                Expr::Or(left, right) if pre[right][0] => {
+                Expr::Or(left, right) if pre[right] => {
                     retain(right);
                     pending.push(left);
                 }
@@ -296,7 +296,16 @@ impl RelationClause {
                 }
             }
         }
-        Ok((Self { entry, nodes, pre }, roots))
+        meter_table::<(usize, usize)>(meter, nodes.len())?;
+        meter_table::<bool>(meter, pre.len())?;
+        Ok((
+            Self {
+                entry,
+                nodes: nodes.into_iter().collect(),
+                pre: pre.into_boxed_slice(),
+            },
+            roots,
+        ))
     }
 }
 
@@ -318,6 +327,13 @@ pub(super) fn application_ranges(
     let mut assignments = BTreeSet::new();
     for (plan, clause) in plans.iter().zip(&operation.postconditions) {
         let locals = bind_clause_locals(clause, Some(operation), arguments, ir, receiver)?;
+        let binding = Binding {
+            ir,
+            clause,
+            pre,
+            locals: &locals,
+            receiver,
+        };
         let mut ranks = Vec::new();
         ranks.try_reserve_exact(plan.nodes.len()).map_err(|_| {
             ExpansionFailure::allocation(
@@ -331,8 +347,11 @@ pub(super) fn application_ranges(
                 .map_err(compile_failure)?;
         }
         let value = |index| {
-            let index = *plan.nodes.get(&index).ok_or_else(broken)?;
-            ranks.get(index).copied().ok_or_else(broken)
+            let slot = plan
+                .nodes
+                .binary_search_by_key(&index, |(node, _)| *node)
+                .map_err(|_| broken())?;
+            ranks.get(plan.nodes[slot].1).copied().ok_or_else(broken)
         };
         let mut pending = vec![clause.root];
         while let Some(index) = pending.pop() {
@@ -342,17 +361,17 @@ pub(super) fn application_ranges(
                     pending.extend([right, left]);
                     continue;
                 }
-                Expr::Or(left, right) | Expr::Implies(left, right) if plan.pre[left][0] => {
+                Expr::Or(left, right) | Expr::Implies(left, right) if plan.pre[left] => {
                     let implies = matches!(clause.nodes[index].expression, Expr::Implies(..));
                     if (value(left)? != 0) == implies {
                         pending.push(right);
                     }
                     continue;
                 }
-                Expr::Or(left, right) if plan.pre[right][0] => {
+                Expr::Or(left, right) if plan.pre[right] => {
                     if value(right)? == 0 {
                         pending.push(left);
-                    } else if !defined_tree(clause, plan, left) {
+                    } else if !defined_tree(&binding, plan, left, ctx)? {
                         break;
                     }
                     continue;
@@ -365,31 +384,11 @@ pub(super) fn application_ranges(
                 }
                 break;
             };
-            let Some(slot) = target_slot(ir, clause, pre, &locals, receiver, target.object)? else {
-                break;
-            };
-            let object = &ir.layout.objects[slot];
-            let variant = usize::try_from(read_bits(
-                pre,
-                object.variant_bit,
-                usize::from(object.variant_width),
-            )?)
-            .map_err(|_| broken())?;
-            let Some(field) = object
-                .variants
-                .get(variant)
-                .ok_or_else(broken)?
-                .fields
-                .iter()
-                .find(|field| field.index == target.field)
-            else {
+            let Some((slot, field)) = binding.target_field(&target)? else {
                 break;
             };
             let is_equation =
                 matches!(target.comparison, Comparison::Equal | Comparison::IeeeEqual);
-            if field.optional || !supported(&field.domain, target.object, is_equation) {
-                break;
-            }
             let key = (slot, target.field);
             let writable = operation.frame.iter().any(|action| match action {
                 NativeFrameAction::WriteField { object, field, .. } if *field == target.field => {
@@ -424,19 +423,88 @@ pub(super) fn application_ranges(
     Ok(ranges)
 }
 
-fn defined_tree(clause: &NativeClause, plan: &RelationClause, root: usize) -> bool {
+/// A right-hand true guard cannot skip a possibly undefined left operand.
+/// A checked, live argument equation extends the prefix, even when the
+/// already-deciding guard means its equation must not narrow a field.
+#[implements("FR-851-AC-9")]
+fn defined_tree(
+    binding: &Binding<'_>,
+    plan: &RelationClause,
+    root: usize,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, ExpansionFailure> {
+    let clause = binding.clause;
     let mut pending = vec![root];
+    let mut visited = BTreeSet::new();
     while let Some(index) = pending.pop() {
+        ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+        if !visited.insert(index) {
+            continue;
+        }
         match clause.nodes[index].expression {
             Expr::And(left, right) | Expr::Or(left, right) | Expr::Implies(left, right) => {
                 pending.extend([left, right]);
             }
             Expr::Not(child) => pending.push(child),
-            _ if plan.pre[index][0] || plain(clause, index) => {}
-            _ => return false,
+            _ if plan.pre[index] || plain(clause, index) => {}
+            _ => {
+                let Some(candidate) = target(clause, index, &plan.pre) else {
+                    return Ok(false);
+                };
+                if binding.target_field(&candidate)?.is_none() {
+                    return Ok(false);
+                }
+            }
         }
     }
-    true
+    Ok(true)
+}
+
+struct Binding<'a> {
+    ir: &'a NativeModelIr,
+    clause: &'a NativeClause,
+    pre: &'a [u8],
+    locals: &'a [u128],
+    receiver: u64,
+}
+
+impl Binding<'_> {
+    fn target_field(
+        &self,
+        target: &Target,
+    ) -> Result<Option<(usize, &NativeFieldLayout)>, ExpansionFailure> {
+        let Some(slot) = target_slot(
+            self.ir,
+            self.clause,
+            self.pre,
+            self.locals,
+            self.receiver,
+            target.object,
+        )?
+        else {
+            return Ok(None);
+        };
+        let object = self.ir.layout.objects.get(slot).ok_or_else(broken)?;
+        let variant = usize::try_from(read_bits(
+            self.pre,
+            object.variant_bit,
+            usize::from(object.variant_width),
+        )?)
+        .map_err(|_| broken())?;
+        let is_equation = matches!(target.comparison, Comparison::Equal | Comparison::IeeeEqual);
+        Ok(object
+            .variants
+            .get(variant)
+            .ok_or_else(broken)?
+            .fields
+            .iter()
+            .find(|field| {
+                field.index == target.field
+                    && !field.optional
+                    && supported(&field.domain, target.object, is_equation)
+            })
+            .map(|field| (slot, field)))
+    }
 }
 
 fn supported(domain: &Domain, object: TargetObject, equation: bool) -> bool {
@@ -475,6 +543,7 @@ fn target_slot(
     let rank =
         usize::try_from(*locals.get(slot as usize).ok_or_else(broken)?).map_err(|_| broken())?;
     let reference = identities.get(rank).ok_or_else(broken)?;
+    let mut selected: Option<(usize, &fsl_eval::simulation::NativeObjectLayout)> = None;
     for (index, object) in ir.layout.objects.iter().enumerate() {
         if !object.contains_reference(reference) || read_bits(pre, object.presence_bit, 1)? == 0 {
             continue;
@@ -484,10 +553,12 @@ fn target_slot(
         if object.variants.get(variant).is_some_and(|variant| {
             variant.effective.as_ref() == Some(reference.reference.object_type())
         }) {
-            return Ok(Some(index));
+            if selected.is_none_or(|(_, current)| object.identity < current.identity) {
+                selected = Some((index, object));
+            }
         }
     }
-    Ok(None)
+    Ok(selected.map(|(index, _)| index))
 }
 
 enum Position {

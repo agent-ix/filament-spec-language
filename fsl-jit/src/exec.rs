@@ -553,24 +553,58 @@ impl Entry {
 /// One finalized packed-kernel module. Raw function-address casts and calls
 /// for the native model provider live here, preserving ADR-035's boundary.
 pub(crate) struct PackedModule {
-    module: Mutex<Option<JITModule>>,
+    module: Mutex<PackedCode>,
     functions: Vec<FuncId>,
     state_bytes: usize,
     local_slots: Vec<usize>,
     result_slots: Option<Vec<usize>>,
 }
 
+/// Owns executable memory separately from the published entry table. A
+/// preparation that stops midway releases the earlier code it generated.
+pub(crate) struct PackedCode(Option<JITModule>);
+
+impl PackedCode {
+    pub(crate) fn new(module: JITModule) -> Self {
+        Self(Some(module))
+    }
+}
+
+impl std::ops::Deref for PackedCode {
+    type Target = JITModule;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().expect("the module is present until drop")
+    }
+}
+
+impl std::ops::DerefMut for PackedCode {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.as_mut().expect("the module is present until drop")
+    }
+}
+
+impl Drop for PackedCode {
+    fn drop(&mut self) {
+        if let Some(module) = self.0.take() {
+            // SAFETY: preparation has no published entries. Published entries
+            // are called through a borrow of PackedModule, which prevents drop.
+            unsafe { module.free_memory() };
+        }
+    }
+}
+
 impl PackedModule {
     /// Keep finalized executable memory and its function IDs together.
     pub(crate) fn new(
-        module: JITModule,
+        module: PackedCode,
         functions: Vec<FuncId>,
         state_bytes: usize,
         local_slots: Vec<usize>,
         result_slots: Option<Vec<usize>>,
     ) -> Self {
         Self {
-            module: Mutex::new(Some(module)),
+            module: Mutex::new(module),
             functions,
             state_bytes,
             local_slots,
@@ -600,9 +634,8 @@ impl PackedModule {
             return None;
         }
         let guard = self.module.lock().ok()?;
-        let module = guard.as_ref()?;
         let function = *self.functions.get(index)?;
-        let address = module.get_finalized_function(function);
+        let address = guard.get_finalized_function(function);
         // SAFETY: the entry is declared with the packed-clause ABI below;
         // the lock keeps executable memory alive through the call.
         let entry = unsafe {
@@ -643,9 +676,8 @@ impl PackedModule {
             return None;
         }
         let guard = self.module.lock().ok()?;
-        let module = guard.as_ref()?;
         let function = *self.functions.get(index)?;
-        let address = module.get_finalized_function(function);
+        let address = guard.get_finalized_function(function);
         // SAFETY: the entry is declared with the packed-frame ABI below;
         // the lock keeps executable memory alive through the call.
         let entry = unsafe {
@@ -656,18 +688,6 @@ impl PackedModule {
         };
         // SAFETY: these slices satisfy the declared ABI and live for the call.
         Some(unsafe { entry(pre.as_ptr(), post.as_mut_ptr(), locals.as_ptr(), receiver) })
-    }
-}
-
-impl Drop for PackedModule {
-    fn drop(&mut self) {
-        if let Ok(module) = self.module.get_mut() {
-            if let Some(module) = module.take() {
-                // SAFETY: exclusive access prevents concurrent calls; the
-                // private owner cannot invoke entries after this drop.
-                unsafe { module.free_memory() };
-            }
-        }
     }
 }
 
