@@ -212,9 +212,16 @@ fn pinned_prot_019_package_vectors_are_strictly_admitted() {
         let run = analyze(&workspace.path("package/analyze.json"));
         assert_eq!(run.exit, expected_exit, "{case}: {}", run.document());
         assert_eq!(run.document()["items"].as_array().map(Vec::len), Some(1));
-        let obligation = &run.document()["items"][0]["obligations"][0];
+        let document = run.document();
+        let obligation = document["items"][0]["obligations"]
+            .as_array()
+            .expect("the result records obligations")
+            .iter()
+            .find(|row| row["obligation"]["kind"] == "window")
+            .expect("PROT-019 records its window obligation");
         assert_eq!(obligation["verdict"], expected_verdict, "{case}");
         assert_eq!(obligation["cause"].as_str(), expected_cause, "{case}");
+        assert_eq!(obligation["witness"], serde_json::json!([1]), "{case}");
     }
 }
 
