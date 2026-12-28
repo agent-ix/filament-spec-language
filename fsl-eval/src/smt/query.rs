@@ -17,7 +17,6 @@
 //! terminal copy, and every atom reads false there.
 
 use std::collections::HashSet;
-use std::ops::Not;
 
 use filament_checked::model::observation::Observation;
 use filament_checked::model::temporal::Activation;
@@ -47,7 +46,7 @@ use crate::smt::relation::{
     applications, check_domains, conforming_objects, count_applications, Application, CopyFacts,
     StepRelation,
 };
-use crate::smt::script::{Script, Sort, Term};
+use crate::smt::script::{ChargedText, Script, Sort, Term};
 use crate::smt::SmtEncodingLimits;
 use crate::smt::{Measure, Refusal, SmtEncodingRefusal, SmtQueryKind};
 
@@ -61,16 +60,27 @@ fn terminal_conjunction(
     let mut defined = Vec::new();
     let mut false_objects = Vec::new();
     for (value, definition) in readings {
-        false_objects.push(Term::all([
-            definition.checked_copy(bounds, storage)?,
-            value.checked_copy(bounds, storage)?.not(),
-        ]));
+        false_objects.push(Term::all(
+            [
+                definition.checked_copy(bounds, storage)?,
+                Term::not(value.checked_copy(bounds, storage)?, bounds, storage)?,
+            ],
+            bounds,
+            storage,
+        )?);
         holds.push(value);
         defined.push(definition);
     }
     Ok((
-        Term::all(holds),
-        Term::any([Term::any(false_objects), Term::all(defined)]),
+        Term::all(holds, bounds, storage)?,
+        Term::any(
+            [
+                Term::any(false_objects, bounds, storage)?,
+                Term::all(defined, bounds, storage)?,
+            ],
+            bounds,
+            storage,
+        )?,
     ))
 }
 
@@ -249,12 +259,16 @@ pub(super) fn script_bytes(value: u64, limit: u64) -> SmtEncodingRefusal {
     too_large(Measure::ScriptBytes, value, limit)
 }
 
-pub(super) fn monitor_constant(position: u64) -> Term {
-    Term::constant(format!("m{position}"))
+pub(super) fn monitor_constant(
+    position: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Term, Stop> {
+    Term::constant(format!("m{position}"), bounds, storage)
 }
 
-fn ended_constant(position: u64) -> Term {
-    Term::constant(format!("h{position}"))
+fn ended_constant(position: u64, bounds: &Bounds, storage: &StorageBudget) -> Result<Term, Stop> {
+    Term::constant(format!("h{position}"), bounds, storage)
 }
 
 /// The literals of `letter` over `terms`: each atom's term when its bit is
@@ -270,17 +284,17 @@ pub(super) fn letter_term(
         literals.push(if letter >> index & 1 == 1 {
             term
         } else {
-            term.not()
+            Term::not(term, bounds, storage)?
         });
     }
-    Ok(Term::all(literals))
+    Term::all(literals, bounds, storage)
 }
 
 /// The printed disjuncts of one disjunction, each equal to an earlier one
 /// printed once, stopping at the first byte past the script limit. Both
 /// copies of each text are reserved from the caller's storage.
 pub(super) struct Disjuncts<'r> {
-    pub(super) parts: Vec<String>,
+    pub(super) parts: Vec<ChargedText>,
     seen: HashSet<String>,
     bytes: usize,
     max_bytes: u64,
@@ -317,15 +331,15 @@ impl<'r> Disjuncts<'r> {
         if term.is_truth(false) {
             return Ok(());
         }
-        let (text, _temporary) = if self.exact {
+        let text = if self.exact {
             let (text, held) = term
                 .bounded_text(self.max_bytes, self.bounds, self.storage)?
                 .ok_or_else(|| script_bytes(self.max_bytes.saturating_add(1), self.max_bytes))?;
-            (text, Some(held))
+            ChargedText::from_parts(text, held)
         } else {
-            (term.text(self.bounds, self.storage)?, None)
+            term.text(self.bounds, self.storage)?
         };
-        if self.seen.contains(&text) {
+        if self.seen.contains(text.as_str()) {
             return Ok(());
         }
         self.bytes = self.bytes.saturating_add(text.len() + 1);
@@ -337,7 +351,7 @@ impl<'r> Disjuncts<'r> {
         }
         self.held
             .resize(length_amount(self.bytes).saturating_mul(2))?;
-        self.seen.insert(text.clone());
+        self.seen.insert(text.to_string());
         self.parts.push(text);
         Ok(())
     }
@@ -814,8 +828,12 @@ impl<'q> Query<'q, '_> {
         }
     }
 
-    fn monitor_value_for(&self, position: u64, instance: usize) -> Term {
-        Term::constant(self.monitor_symbol_for(position, instance))
+    fn monitor_value_for(&self, position: u64, instance: usize) -> Result<Term, Stop> {
+        Term::constant(
+            self.monitor_symbol_for(position, instance),
+            self.bounds,
+            self.storage,
+        )
     }
 
     fn monitor_count(&self) -> usize {
@@ -850,16 +868,24 @@ impl<'q> Query<'q, '_> {
     }
 
     /// The flag that marks `position` as past the end of a finite behaviour.
-    fn ended(&self, position: u64) -> Option<Term> {
-        (!self.infinite).then(|| ended_constant(position))
+    fn ended(&self, position: u64) -> Result<Option<Term>, Stop> {
+        if self.infinite {
+            Ok(None)
+        } else {
+            ended_constant(position, self.bounds, self.storage).map(Some)
+        }
     }
 
     /// A failure `failure` at `position`, which needs the copy to be live:
     /// `(and (not h<p>) F)` under false-extension.
-    fn live(&self, position: u64, failure: Term) -> Term {
-        match self.ended(position) {
-            Some(ended) => Term::all([ended.not(), failure]),
-            None => failure,
+    fn live(&self, position: u64, failure: Term) -> Result<Term, Stop> {
+        match self.ended(position)? {
+            Some(ended) => Term::all(
+                [Term::not(ended, self.bounds, self.storage)?, failure],
+                self.bounds,
+                self.storage,
+            ),
+            None => Ok(failure),
         }
     }
 
@@ -962,7 +988,7 @@ impl<'q> Query<'q, '_> {
         };
         for position in 0..=depth {
             let copy = StateCopy::at(position);
-            self.layout.declare(&copy, &mut script)?;
+            self.layout.declare(&copy, &mut script, bounds, storage)?;
             if self.monitor().is_some() {
                 for instance in 0..self.monitor_count() {
                     script.declare(&self.monitor_symbol_for(position, instance), Sort::Int)?;
@@ -990,7 +1016,7 @@ impl<'q> Query<'q, '_> {
             }
             if let Some(table) = self.monitor() {
                 for instance in 0..self.monitor_count() {
-                    let range = self.monitor_value_for(position, instance).within(
+                    let range = self.monitor_value_for(position, instance)?.within(
                         &Integer::zero(),
                         &Integer::from(table.states().saturating_sub(1)),
                         bounds,
@@ -1006,8 +1032,8 @@ impl<'q> Query<'q, '_> {
                 .layout
                 .initial(&StateCopy::at(0), self.subject, bounds, storage)?;
             script.assert(&initial, bounds, storage)?;
-            if let Some(ended) = self.ended(0) {
-                script.assert(&ended.not(), bounds, storage)?;
+            if let Some(ended) = self.ended(0)? {
+                script.assert(&Term::not(ended, bounds, storage)?, bounds, storage)?;
             }
         }
         if depth > 0 && matches!(self.kind, SmtQueryKind::InductionStep { .. }) {
@@ -1037,10 +1063,13 @@ impl<'q> Query<'q, '_> {
             )?;
             let mut assertion = self.step(step, &relation)?;
             if exact_fields {
-                let frames = self
-                    .layout
-                    .exact_frames(&StateCopy::at(step + 1), &StateCopy::at(step));
-                assertion = Term::all(std::iter::once(assertion).chain(frames));
+                let frames = self.layout.exact_frames(
+                    &StateCopy::at(step + 1),
+                    &StateCopy::at(step),
+                    bounds,
+                    storage,
+                )?;
+                assertion = Term::all(std::iter::once(assertion).chain(frames), bounds, storage)?;
             }
             script.assert(&assertion, bounds, storage)?;
             self.check_size(&script)?;
@@ -1055,7 +1084,7 @@ impl<'q> Query<'q, '_> {
                 let mut parts = Disjuncts::new(self.limits.max_script_bytes, self.route())?;
                 for disjunct in self.disjuncts_at(position, &facts)? {
                     if !disjunct.is_truth(false) {
-                        parts.push(&disjunct.not())?;
+                        parts.push(&Term::not(disjunct, bounds, storage)?)?;
                     }
                 }
                 script.assert_joined("and", &parts.parts, "true")?;
@@ -1128,16 +1157,30 @@ impl<'q> Query<'q, '_> {
         if self.infinite {
             return Ok(relation.transition(bounds, storage)?);
         }
-        let (was, is) = (ended_constant(step), ended_constant(step + 1));
+        let (was, is) = (
+            ended_constant(step, bounds, storage)?,
+            ended_constant(step + 1, bounds, storage)?,
+        );
         let terminal = self
             .facts(step)?
             .terminal(bounds, storage)?
             .ok_or_else(|| SmtEncodingRefusal::fault("a terminal read that was not asked for"))?;
-        Ok(Term::all([
-            is.checked_copy(bounds, storage)?
-                .equal(Term::any([was, terminal])),
-            Term::any([is, relation.operation_step(bounds, storage)?]),
-        ]))
+        Ok(Term::all(
+            [
+                is.checked_copy(bounds, storage)?.equal(
+                    Term::any([was, terminal], bounds, storage)?,
+                    bounds,
+                    storage,
+                )?,
+                Term::any(
+                    [is, relation.operation_step(bounds, storage)?],
+                    bounds,
+                    storage,
+                )?,
+            ],
+            bounds,
+            storage,
+        )?)
     }
 
     /// The monitor's implications, position by position.
@@ -1162,31 +1205,46 @@ impl<'q> Query<'q, '_> {
                 }
                 for step in table.moves() {
                     let reads = if table.end_letter() == Some(step.letter) {
-                        self.ended(position).ok_or_else(|| {
+                        self.ended(position)?.ok_or_else(|| {
                             SmtEncodingRefusal::fault("an end letter without a finite trace")
                         })?
                     } else {
                         letter_term(step.letter, &letter, self.route())?
                     };
-                    let reached = self
-                        .monitor_value_for(position, instance)
-                        .equal(Term::int(i64::try_from(step.to).map_err(|_| {
-                            SmtEncodingRefusal::fault("a monitor state index")
-                        })?));
+                    let reached = self.monitor_value_for(position, instance)?.equal(
+                        Term::int(
+                            i64::try_from(step.to)
+                                .map_err(|_| SmtEncodingRefusal::fault("a monitor state index"))?,
+                            self.bounds,
+                            self.storage,
+                        )?,
+                        self.bounds,
+                        self.storage,
+                    )?;
                     let condition = if position == 0 {
                         if !self.kind.starts_initial() || step.from != table.initial() {
                             continue;
                         }
                         reads
                     } else {
-                        let before =
-                            self.monitor_value_for(position - 1, instance)
-                                .equal(Term::int(i64::try_from(step.from).map_err(|_| {
+                        let before = self.monitor_value_for(position - 1, instance)?.equal(
+                            Term::int(
+                                i64::try_from(step.from).map_err(|_| {
                                     SmtEncodingRefusal::fault("a monitor state index")
-                                })?));
-                        Term::all([before, reads])
+                                })?,
+                                self.bounds,
+                                self.storage,
+                            )?,
+                            self.bounds,
+                            self.storage,
+                        )?;
+                        Term::all([before, reads], self.bounds, self.storage)?
                     };
-                    script.assert(&condition.implies(reached), self.bounds, self.storage)?;
+                    script.assert(
+                        &condition.implies(reached, self.bounds, self.storage)?,
+                        self.bounds,
+                        self.storage,
+                    )?;
                 }
             }
             self.check_size(script)?;
@@ -1202,26 +1260,49 @@ impl<'q> Query<'q, '_> {
         self.check_pairs(depth)?;
         for left in 0..=depth {
             for right in left + 1..=depth {
-                let mut agreements = self
-                    .layout
-                    .agreements(&StateCopy::at(right), &StateCopy::at(left));
+                let mut agreements = self.layout.agreements(
+                    &StateCopy::at(right),
+                    &StateCopy::at(left),
+                    self.bounds,
+                    self.storage,
+                )?;
                 if !self.infinite {
-                    let later_ended = ended_constant(right);
-                    agreements.insert(0, ended_constant(right).equal(ended_constant(left)));
+                    agreements.insert(
+                        0,
+                        ended_constant(right, self.bounds, self.storage)?.equal(
+                            ended_constant(left, self.bounds, self.storage)?,
+                            self.bounds,
+                            self.storage,
+                        )?,
+                    );
+                    let later_ended = ended_constant(right, self.bounds, self.storage)?;
                     for agreement in &mut agreements[1..] {
-                        *agreement = Term::any([
-                            later_ended.checked_copy(self.bounds, self.storage)?,
-                            agreement.take(),
-                        ]);
+                        *agreement = Term::any(
+                            [
+                                later_ended.checked_copy(self.bounds, self.storage)?,
+                                agreement.take(),
+                            ],
+                            self.bounds,
+                            self.storage,
+                        )?;
                     }
                 }
                 for instance in 0..self.monitor_count() {
-                    agreements.push(
-                        self.monitor_value_for(right, instance)
-                            .equal(self.monitor_value_for(left, instance)),
-                    );
+                    agreements.push(self.monitor_value_for(right, instance)?.equal(
+                        self.monitor_value_for(left, instance)?,
+                        self.bounds,
+                        self.storage,
+                    )?);
                 }
-                script.assert(&Term::all(agreements).not(), self.bounds, self.storage)?;
+                script.assert(
+                    &Term::not(
+                        Term::all(agreements, self.bounds, self.storage)?,
+                        self.bounds,
+                        self.storage,
+                    )?,
+                    self.bounds,
+                    self.storage,
+                )?;
                 self.check_size(script)?;
             }
         }
@@ -1243,22 +1324,30 @@ impl<'q> Query<'q, '_> {
                 if matches!(&self.property, Property::Bounded(_, upper, _) if position > *upper) {
                     return Ok(violations);
                 }
-                violations.extend(self.ended(position));
+                violations.extend(self.ended(position)?);
                 for instance in 0..self.instances() {
-                    violations.push(self.atom(*atom, instance, position)?.0.not());
+                    violations.push(Term::not(
+                        self.atom(*atom, instance, position)?.0,
+                        self.bounds,
+                        self.storage,
+                    )?);
                 }
             }
             Property::Bounded(BoundedKind::Eventually, ..) => {}
             Property::Monitor { table, .. } => {
                 if let Some(rejecting) = table.rejecting() {
                     for instance in 0..self.monitor_count() {
-                        violations.push(self.monitor_value_for(position, instance).equal(
+                        violations.push(self.monitor_value_for(position, instance)?.equal(
                             Term::int(
                                 i64::try_from(rejecting).map_err(|_| {
                                     SmtEncodingRefusal::fault("a monitor state index")
                                 })?,
-                            ),
-                        ));
+                                self.bounds,
+                                self.storage,
+                            )?,
+                            self.bounds,
+                            self.storage,
+                        )?);
                     }
                 }
             }
@@ -1267,7 +1356,11 @@ impl<'q> Query<'q, '_> {
                     SmtEncodingRefusal::fault("a terminal read that was not asked for")
                 })?;
                 let (intended, _) = self.intended(position)?;
-                violations.push(Term::all([terminal, intended.not()]));
+                violations.push(Term::all(
+                    [terminal, Term::not(intended, self.bounds, self.storage)?],
+                    self.bounds,
+                    self.storage,
+                )?);
             }
         }
         Ok(violations)
@@ -1319,13 +1412,24 @@ impl<'q> Query<'q, '_> {
             // An undefined `P` fails only where no earlier declaration
             // already intended the state.
             let (bounds, storage) = self.route();
-            failure.push(Term::all([
-                Term::any(Term::copies(&value, bounds, storage)?).not(),
-                defined.checked_copy(bounds, storage)?.not(),
-            ]));
-            value.push(Term::all([defined, holds]));
+            failure.push(Term::all(
+                [
+                    Term::not(
+                        Term::any(Term::copies(&value, bounds, storage)?, bounds, storage)?,
+                        bounds,
+                        storage,
+                    )?,
+                    Term::not(defined.checked_copy(bounds, storage)?, bounds, storage)?,
+                ],
+                bounds,
+                storage,
+            )?);
+            value.push(Term::all([defined, holds], bounds, storage)?);
         }
-        Ok((Term::any(value), Term::any(failure)))
+        Ok((
+            Term::any(value, self.bounds, self.storage)?,
+            Term::any(failure, self.bounds, self.storage)?,
+        ))
     }
 
     /// The disjuncts of the negated property at `position`, in FR-315's
@@ -1342,26 +1446,37 @@ impl<'q> Query<'q, '_> {
             match &self.property {
                 Property::Invariant(atom) | Property::Bounded(_, _, atom) => {
                     for instance in 0..self.instances() {
-                        let failure = self.atom(*atom, instance, position)?.1.not();
-                        disjuncts.push(self.live(position, failure));
+                        let failure = Term::not(
+                            self.atom(*atom, instance, position)?.1,
+                            self.bounds,
+                            self.storage,
+                        )?;
+                        disjuncts.push(self.live(position, failure)?);
                     }
                 }
                 Property::Monitor { table, .. } => {
                     for instance in 0..self.monitor_count() {
                         if table.has_when() {
                             let defined = self.guard(instance, position)?.1;
-                            disjuncts.push(self.live(position, defined.not()));
+                            disjuncts.push(
+                                self.live(
+                                    position,
+                                    Term::not(defined, self.bounds, self.storage)?,
+                                )?,
+                            );
                         }
                         for atom in table.atoms() {
-                            let failure = self
-                                .atom(
+                            let failure = Term::not(
+                                self.atom(
                                     FormulaNodeId::from_arena_index(atom.index()),
                                     instance,
                                     position,
                                 )?
-                                .1
-                                .not();
-                            disjuncts.push(self.live(position, failure));
+                                .1,
+                                self.bounds,
+                                self.storage,
+                            )?;
+                            disjuncts.push(self.live(position, failure)?);
                         }
                     }
                 }
@@ -1374,13 +1489,17 @@ impl<'q> Query<'q, '_> {
             .chain(facts.postcondition_failures())
         {
             let failure = failure.checked_copy(self.bounds, self.storage)?;
-            disjuncts.push(self.live(position, failure));
+            disjuncts.push(self.live(position, failure)?);
         }
         if matches!(self.property, Property::Deadlock) {
             let terminal = facts.terminal(self.bounds, self.storage)?.ok_or_else(|| {
                 SmtEncodingRefusal::fault("a terminal read that was not asked for")
             })?;
-            disjuncts.push(Term::all([terminal, self.intended(position)?.1]));
+            disjuncts.push(Term::all(
+                [terminal, self.intended(position)?.1],
+                self.bounds,
+                self.storage,
+            )?);
         }
         Ok(disjuncts)
     }
@@ -1402,10 +1521,18 @@ impl<'q> Query<'q, '_> {
             for instance in 0..self.instances() {
                 let mut every = Vec::new();
                 for position in 0..=self.horizon() {
-                    let missed = self.atom(*atom, instance, position)?.0.not();
-                    every.push(Term::any(self.ended(position).into_iter().chain([missed])));
+                    let missed = Term::not(
+                        self.atom(*atom, instance, position)?.0,
+                        self.bounds,
+                        self.storage,
+                    )?;
+                    every.push(Term::any(
+                        self.ended(position)?.into_iter().chain([missed]),
+                        self.bounds,
+                        self.storage,
+                    )?);
                 }
-                parts.push(&Term::all(every))?;
+                parts.push(&Term::all(every, self.bounds, self.storage)?)?;
             }
         }
         for position in positions {

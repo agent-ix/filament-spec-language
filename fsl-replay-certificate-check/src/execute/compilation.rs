@@ -2,12 +2,24 @@
 //! B-11 compilation of supplied replay request units.
 use crate::execute::recompile::{compile_unit, request_limits, Recompiled, SpineUnit, UnitInputs};
 use crate::execute::ReplayRefusal;
+use crate::limits::spine_limits::StageLimits;
 use crate::spine::compile::{CompileRequest, CompileUnit};
 use crate::spine::{self, EmittedUnit};
 use fsl_foundation::exec::Exec;
 use fsl_replay_spine::spine::DependencyInputExt as _;
 use fsl_replay_spine::spine::SourceWriter;
 use fsl_semantics::library::LibraryName;
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static COMPILE_REQUESTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Read the number of compile requests submitted on this test thread, including early refusals.
+#[cfg(feature = "test-support")]
+pub fn compile_request_count() -> u64 {
+    COMPILE_REQUESTS.with(std::cell::Cell::get)
+}
 
 /// Compile the supplied unit through the spine's parse, select, check and
 /// emit stages that the replay facade recompiles through,
@@ -24,7 +36,7 @@ pub fn compile_package<W: SourceWriter>(
     request: CompileRequest<'_>,
     exec: &Exec<'_>,
 ) -> Result<EmittedUnit, ReplayRefusal> {
-    Ok(recompile_request::<W>(request, exec)?.emitted)
+    Ok(recompile_request::<W>(request, exec)?.0.emitted)
 }
 
 /// The one compile [`compile_package`] and the admission facade both
@@ -33,7 +45,9 @@ pub fn compile_package<W: SourceWriter>(
 pub fn recompile_request<W: SourceWriter>(
     request: CompileRequest<'_>,
     exec: &Exec<'_>,
-) -> Result<Recompiled, ReplayRefusal> {
+) -> Result<(Recompiled, StageLimits), ReplayRefusal> {
+    #[cfg(feature = "test-support")]
+    COMPILE_REQUESTS.with(|requests| requests.set(requests.get().saturating_add(1)));
     with_inputs(request, *exec.bounds().limits(), |inputs| {
         compile_unit(
             inputs,
@@ -48,7 +62,7 @@ fn with_inputs(
     request: CompileRequest<'_>,
     value: filament_exact::ValueLimits,
     compile: impl FnOnce(UnitInputs<'_>) -> Result<Recompiled, ReplayRefusal>,
-) -> Result<Recompiled, ReplayRefusal> {
+) -> Result<(Recompiled, StageLimits), ReplayRefusal> {
     let CompileRequest {
         unit:
             CompileUnit {
@@ -65,13 +79,13 @@ fn with_inputs(
         limits,
         replay_limits,
     } = request;
-    let limits = request_limits(&limits, value, replay_limits)?;
+    let admitted = request_limits(&limits, value, replay_limits)?;
     dependencies
         .check_unit_owner(&source)
         .map_err(ReplayRefusal::DependencyInput)?;
     let package = LibraryName::new(package_name).map_err(ReplayRefusal::InvalidPackageName)?;
     let no_points = spine::StateClauseExecutionPoints::new();
-    compile(UnitInputs {
+    let compiled = compile(UnitInputs {
         unit: SpineUnit {
             identity: &source,
             package: &package,
@@ -83,8 +97,9 @@ fn with_inputs(
         execution_points: execution_points.unwrap_or(&no_points),
         temporal_selections,
         integer_division: integer_division.copied(),
-        limits: limits.spine,
-    })
+        limits: admitted.spine,
+    })?;
+    Ok((compiled, limits))
 }
 
 #[cfg(test)]
@@ -98,6 +113,7 @@ pub(crate) mod fixtures {
         with_inputs(request, *exec.bounds().limits(), |inputs| {
             compile_unit(inputs, fixture_continuation, fixture_package, &exec)
         })
+        .map(|(compiled, _)| compiled)
     }
 
     pub(crate) fn compile_package(

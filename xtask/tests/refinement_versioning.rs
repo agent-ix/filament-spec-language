@@ -528,7 +528,14 @@ fn a_stated_budget_reaches_both_runs_and_a_stated_nothing_uses_defaults() {
     );
     let entry = &listed(&report)[0];
     assert_eq!(entry["prior"]["class"], "incomplete");
+    assert_eq!(entry["prior"]["stage"], "admit");
+    assert_eq!(entry["prior"]["codes"][0]["code"], "resource_exhausted");
     assert_eq!(entry["superseding"]["class"], "incomplete");
+    assert_eq!(entry["superseding"]["stage"], "admit");
+    assert_eq!(
+        entry["superseding"]["codes"][0]["code"],
+        "resource_exhausted"
+    );
     assert_eq!(
         entry["limits"],
         json!([
@@ -799,12 +806,12 @@ fn an_unsupported_compile_on_either_side_is_unresolved() {
     }
 }
 
-/// FR-343-AC-5 (incomplete half) and FR-344-AC-4: a budget the prior run fits
+/// FR-343-AC-5 (incomplete half): a budget the prior run fits
 /// and the superseding run exceeds is `unresolved (incomplete)` naming the
 /// superseding run's `integer_bits`; a budget the prior run exceeds is
 /// `unresolved (incomplete)`, not `not applicable`.
 #[test]
-#[trace("TC-865", "FR-343-AC-5", "FR-344-AC-4")]
+#[trace("TC-865", "FR-343-AC-5")]
 fn an_exhausted_budget_is_unresolved_and_names_its_limit() {
     let run = |budget: u64| {
         let case = with(
@@ -837,6 +844,8 @@ fn an_exhausted_budget_is_unresolved_and_names_its_limit() {
     );
     let below = run(fits - 1);
     assert_eq!(below["prior"]["class"], "incomplete");
+    assert_eq!(below["prior"]["stage"], "admit");
+    assert_eq!(below["prior"]["codes"][0]["code"], "resource_exhausted");
     assert_eq!(below["result"], "unresolved (incomplete)");
 }
 

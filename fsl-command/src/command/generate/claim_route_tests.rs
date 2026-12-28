@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 use super::*;
 use crate::command::wire::{AnalyzeRequest, GenerateItemWire, GenerateRequestWire};
 
+mod invariant_results;
+
 const SMALL: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
     function Small using v(n: Int[0, 9]): Boolean pure { n <= 9 }\n";
@@ -30,7 +32,7 @@ const FUNCTIONS: &str = "language \"ix:native\" edition \"1-draft\";\n\
 const KANI: &str =
     r#"{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","unwind":1}"#;
 
-struct Prepared(filament_contract_model::CheckedPackageV2);
+struct Prepared(std::sync::Arc<filament_contract_model::CheckedPackageV2>);
 
 impl GeneratePrepared for Prepared {
     fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2 {
@@ -45,6 +47,8 @@ struct Recorder {
     parts: Vec<fsl_route::request::RequirementItemParts>,
     clocks: Option<Option<bool>>,
     settle_all: bool,
+    caller_limits: Option<*const crate::command::CommandLimits>,
+    bare_operations: Vec<(usize, String)>,
 }
 
 impl GenerateExecutor for Recorder {
@@ -118,7 +122,7 @@ impl GenerateExecutor for Recorder {
             });
         }
         Ok((
-            Prepared(package.package().clone()),
+            Prepared(std::sync::Arc::clone(package.shared_package())),
             selections,
             vec![GenerateRegistryEntry {
                 backend: fsl_foundation::BackendId::new("kani"),
@@ -129,12 +133,51 @@ impl GenerateExecutor for Recorder {
 
     fn generate_item(
         &mut self,
-        _prepared: &mut Self::Prepared,
-        request_index: usize,
-        _item: &GenerateRequestItem,
-        backend: &str,
-        claim: &GenerateClaimContext,
+        prepared: &Self::Prepared,
+        dispatch: &GenerateDispatch<'_>,
     ) -> GenerateExecution {
+        let request_index = dispatch.request().get();
+        let backend = dispatch.backend();
+        let claim = dispatch.claim();
+        if dispatch.item().target == GenerateTarget::ProofHarness {
+            let job = dispatch
+                .proof()
+                .expect("a selected proof harness lends its job");
+            assert!(std::ptr::eq(
+                job.original().package(),
+                prepared.checked_package()
+            ));
+            assert_eq!(
+                job.original().site().ordinal,
+                claim.occurrence().origin().ordinal()
+            );
+            assert_eq!(
+                job.original().site().role.as_wire(),
+                claim.occurrence().origin().role().as_str()
+            );
+            if dispatch.item().claim == "Small" {
+                assert!(matches!(
+                    job.source(),
+                    fsl_package::proof::ProofSource::Function(_)
+                ));
+            }
+            if let Some(GenerateProofTarget::NativeInvariant(members)) = dispatch.proof_target() {
+                assert!(std::ptr::eq(members.initial().site(), job.original().site()));
+                let NativeInvariantMembers::Package(members) = members else {
+                    panic!("the package request borrows the original bare census");
+                };
+                for member in members.operations() {
+                    assert!(std::ptr::eq(member.package(), prepared.checked_package()));
+                    assert!(matches!(
+                        member.result(),
+                        fsl_package::proof::ReadOperationResult::Declared(_)
+                    ));
+                    self.bare_operations
+                        .push((member.ordinal(), member.name().to_owned()));
+                }
+            }
+        }
+        self.caller_limits = dispatch.limits().map(std::ptr::from_ref);
         let context = FixtureContext::new();
         self.claims
             .push((request_index, claim.occurrence().clone()));
@@ -193,16 +236,121 @@ fn write_request(directory: &Path, request: Value) -> PathBuf {
     path
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-6")]
+fn proof_dispatch_refuses_a_package_swapped_during_nested_preparation() {
+    struct SwapInputs<'a>(&'a mut GenerateAdmittedInputs);
+
+    impl GenerateExecutor for SwapInputs<'_> {
+        type Prepared = Prepared;
+
+        fn prepare(
+            &mut self,
+            inputs: &mut GenerateAdmittedInputs,
+            items: &[GenerateRequestItem],
+            cancel: &Cancel,
+        ) -> GeneratePreparation<Self::Prepared> {
+            let nested = Recorder {
+                settle_all: true,
+                ..Recorder::default()
+            }
+            .prepare(inputs, items, cancel)?;
+            std::mem::swap(self.0, inputs);
+            Ok(nested)
+        }
+
+        fn generate_item(
+            &mut self,
+            _: &Self::Prepared,
+            _: &GenerateDispatch<'_>,
+        ) -> GenerateExecution {
+            panic!("the nested acquisition only prepares its checked package")
+        }
+    }
+
+    struct Outer<'a>(&'a Path);
+
+    impl GenerateExecutor for Outer<'_> {
+        type Prepared = Prepared;
+
+        fn prepare(
+            &mut self,
+            inputs: &mut GenerateAdmittedInputs,
+            items: &[GenerateRequestItem],
+            cancel: &Cancel,
+        ) -> GeneratePreparation<Self::Prepared> {
+            generate_from_path(
+                self.0,
+                None,
+                &mut SwapInputs(inputs),
+                &crate::command::CommandLimits::generate(),
+                crate::command::RunLimits::default(),
+                cancel,
+            )
+            .unwrap();
+            Recorder::default().prepare(inputs, items, cancel)
+        }
+
+        fn generate_item(
+            &mut self,
+            _: &Self::Prepared,
+            _: &GenerateDispatch<'_>,
+        ) -> GenerateExecution {
+            panic!("a swapped proof package must refuse before dispatch")
+        }
+    }
+
+    let original = tempfile::tempdir().unwrap();
+    let foreign = tempfile::tempdir().unwrap();
+    compile(original.path(), SMALL, json!({}));
+    compile(
+        foreign.path(),
+        &SMALL.replace("n <= 9", "n <= 8"),
+        json!({}),
+    );
+    let original = write_request(original.path(), package_items(json!([item("Small")])));
+    let foreign = write_request(foreign.path(), package_items(json!([item("Small")])));
+    let mut control = Recorder::default();
+    run(&original, &mut control);
+    assert_eq!(control.claims.len(), 1, "the original package dispatches");
+    let refusal = generate_from_path(
+        &original,
+        None,
+        &mut Outer(&foreign),
+        &crate::command::CommandLimits::generate(),
+        crate::command::RunLimits::default(),
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(
+            refusal,
+            Err(GenerateRunFailure::ProofSelection(
+                fsl_package::proof::ProofSelectionRefusal::ForeignPackage
+            ))
+        ),
+        "{refusal:?}"
+    );
+}
+
 fn run(path: &Path, executor: &mut Recorder) -> GenerateResult {
-    generate_from_path(
+    let limits = crate::command::limits::CommandLimits::generate();
+    executor.caller_limits = None;
+    let result = generate_from_path(
         path,
         None,
         executor,
-        &crate::command::limits::CommandLimits::generate(),
+        &limits,
         crate::command::RunLimits::default(),
         &Cancel::new(),
     )
-    .expect("a typed outcome")
+    .expect("a typed outcome");
+    if let Some(held) = executor.caller_limits {
+        assert!(
+            std::ptr::eq(held, &limits),
+            "retain the provided settings owner"
+        );
+    }
+    result
 }
 
 /// The request refuses at admission, naming the missing `file` member.
@@ -263,11 +411,8 @@ fn with_inputs<R>(
         }
         fn generate_item(
             &mut self,
-            _: &mut Self::Prepared,
-            _: usize,
-            _: &GenerateRequestItem,
-            _: &str,
-            _: &GenerateClaimContext,
+            _: &Self::Prepared,
+            _dispatch: &GenerateDispatch<'_>,
         ) -> GenerateExecution {
             unreachable!()
         }
@@ -949,7 +1094,7 @@ fn bare_with_supply(inputs: &mut GeneratePackageInputs) -> fsl_package::BarePack
         .with_supply(
             fsl_package::BareSupply {
                 identities: &inputs.identity_rows,
-                equality: inputs.equality_rows.as_ref(),
+                equality: inputs.equality_rows(),
             },
             &inputs.bounds,
             &inputs.storage,

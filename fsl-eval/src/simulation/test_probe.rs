@@ -38,6 +38,27 @@ thread_local! {
         Cell::new(SeenSetProbe { hash: None, packing: Packing::Auto })
     };
     static RETENTION: Cell<Option<RetentionCounts>> = const { Cell::new(None) };
+    static UNCACHED_SAMPLED_MODEL_RUNS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Run the ordinary Analyze simulation path without ordered-walk memoization.
+///
+/// This is a scoped test control for comparing the complete serialized result
+/// against the memoized path while keeping the production writer unchanged.
+pub fn with_uncached_sampled_model_runs<R>(run: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            UNCACHED_SAMPLED_MODEL_RUNS.set(self.0);
+        }
+    }
+
+    let _restore = Restore(UNCACHED_SAMPLED_MODEL_RUNS.replace(true));
+    run()
+}
+
+pub(super) fn sampled_model_runs_are_uncached() -> bool {
+    UNCACHED_SAMPLED_MODEL_RUNS.get()
 }
 
 /// Use the probe through the ordinary entries for the duration of `run`.

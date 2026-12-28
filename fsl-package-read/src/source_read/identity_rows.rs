@@ -347,7 +347,9 @@ fn copy_source_object(
     for member in row.members.iter().chain(
         row.operations
             .iter()
-            .flat_map(|operation| &operation.parameters),
+            .flat_map(|operation| {
+                operation.parameters.iter().chain(operation.result.iter().flatten())
+            }),
     ) {
         charge::poll(budget, locus)?;
         charge::text(budget, locus, &member.name)?;

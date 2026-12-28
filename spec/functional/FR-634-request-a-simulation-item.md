@@ -9,6 +9,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-120
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-101
+    type: depends_on
   - target: ix://agent-ix/filament-specification/FR-181
     type: depends_on
 ---
@@ -116,6 +118,22 @@ reader; refusing to report it would hide a real violating run.
   is complete.
 - **Cancellation** returns `incomplete` with cause `cancelled` and the
   frontier at the time of cancellation.
+- **Sampled expansion reuse.** When coverage needs an expansion already
+  produced while drawing traces in the same sampled Analyze request, the
+  request SHALL reuse that complete ordered expansion when it is retained.
+  The memo is fresh for that request and bound to its subject and evaluation
+  context. An entry is identified by the canonical state key, anchor and all
+  expansion-relevant state payload. Only complete expansions with stable
+  findings are retained; undefined findings, refusals and incomplete
+  expansions use the native evaluator. The default retained-byte bound is
+  64 MiB. Retention is measured with the native state retention estimator,
+  including successor states and their origin custody. An entry that cannot
+  be measured or admitted, or a full cache, falls back to native expansion;
+  retained entries remain until the request ends. Cancellation is polled on
+  cache hits, and cache reuse preserves ordered successor ordinals and
+  replays the same route-owned dispatch charges as the native expansion.
+  Requests with injected stop-at-step dispatches use native expansion so a
+  cache hit cannot move the stop. Independent replay SHALL NOT use this memo.
 
 ### Invariant findings
 
@@ -159,6 +177,8 @@ reader; refusing to report it would hide a real violating run.
 | FR-634-AC-8 | A `sample` run over the Counter subject with `expansion.max_candidates` 1 is `incomplete` (exit 22) with cause `{"kind": "limit-reached", "limit": "max_candidates", "setting": "expansion.max_candidates", "value": 1}`, `coverage.states` 1 and `coverage.transitions` 0. | Test |
 | FR-634-AC-9 | An `enumerate` run of the same request settles the same category, exit, cause and coverage, with the initial state in `frontier`. | Test |
 | FR-634-AC-10 | A `sample` run and an `enumerate` run of the same request with `value.integer_bits` 1, where an expansion's evaluation exhausts that counter, are `incomplete` with cause `{"kind": "limit-reached", "limit": "integer_bits", "setting": "value.integer_bits", "value": 1}`, naming the counter and not `max_candidates`. | Test |
+| FR-634-AC-11 | Enabling sampled expansion reuse does not change trace order, duplicate successor ordinals, findings, coverage, route-owned dispatch charges or resource stops versus the uncached route for repeated-key, distinct-payload, undefined, exhausted-budget, cancellation and horizon-choice cases. Cache hits replay the native charge count; requests with injected stop-at-step dispatches use native expansion. | Test |
+| FR-634-AC-12 | A sampled request's cache is limited to 64 MiB by default, retains only complete stable expansions keyed by subject, canonical key, anchor and expansion-relevant payload, and never serves independent replay; oversized or refused admissions fall back to native expansion, and a full cache declines later admissions without eviction. | Analysis |
 
 ## Dependencies
 

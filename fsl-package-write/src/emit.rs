@@ -20,19 +20,21 @@ use std::{
 
 use filament_contract_model::{
     encode_checked_package_v2_with_protocol_requirement_occurrences, ApplicationOperator,
-    CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionIdentity,
-    CheckedAbstractionObject, CheckedAbstractionParameter, CheckedAbstractionPopulation,
-    CheckedAbstractionRelationship, CheckedArtifactRef,
-    CheckedCapability, CheckedCapabilityDisposition, CheckedComponentClause,
-    CheckedCompositionComponent, CheckedCompositionPremise, CheckedDeclaration,
-    CheckedDeclaredNodeId, CheckedDependencyClockSelection, CheckedDependencyOperand,
-    CheckedDependencySelection, CheckedDiagnosticsV2, CheckedDimensionOperand, CheckedEffectiveId,
-    CheckedEnvironmentEntry, CheckedEnvironmentSupplies, CheckedFairnessGranularity,
-    CheckedFairnessKind, CheckedFairnessSupply, CheckedFieldScope, CheckedFrameModification,
-    CheckedGuaranteeMeasure, CheckedGuaranteeProgress, CheckedJson, CheckedNodeId, CheckedNodeKind,
-    CheckedNodeOwner, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole,
-    CheckedOperandEntry, CheckedOperationAnchorBody, CheckedOriginalDeclarationId,
-    CheckedPackageEvidence, CheckedPackageLockV2, CheckedPackageNodeRef, CheckedPackageSidecarsRef,
+    CheckedAbstractionConstructor, CheckedAbstractionConversion, CheckedAbstractionField,
+    CheckedAbstractionFieldSelector, CheckedAbstractionFrame, CheckedAbstractionIdentity,
+    CheckedAbstractionObject,
+    CheckedAbstractionOutcome, CheckedAbstractionParameter, CheckedAbstractionPopulation,
+    CheckedAbstractionRelationship, CheckedArtifactRef, CheckedCapability,
+    CheckedCapabilityDisposition, CheckedComponentClause, CheckedCompositionComponent,
+    CheckedCompositionPremise, CheckedDeclaration, CheckedDeclaredNodeId,
+    CheckedDependencyClockSelection, CheckedDependencyOperand, CheckedDependencySelection,
+    CheckedDiagnosticsV2, CheckedDimensionOperand, CheckedEffectiveId, CheckedEnvironmentEntry,
+    CheckedEnvironmentSupplies, CheckedFairnessGranularity, CheckedFairnessKind,
+    CheckedFairnessSupply, CheckedFieldScope, CheckedFrameModification, CheckedGuaranteeMeasure,
+    CheckedGuaranteeProgress, CheckedJson, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
+    CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole, CheckedOperandEntry,
+    CheckedOperationAnchorBody, CheckedOriginalDeclarationId, CheckedPackageEvidence,
+    CheckedPackageLockV2, CheckedPackageNodeRef, CheckedPackageSidecarsRef,
     CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedRational,
     CheckedRefinementStepRowRegion, CheckedScopedDeletion, CheckedSelection, CheckedSelectionRole,
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
@@ -78,7 +80,9 @@ use ix_trace_rs::string_edge;
 pub(crate) use super::TemporalClockSelection;
 use super::CheckedPackage;
 use crate::checked::Import;
-use crate::operation_rows::{operation_body_rows, operation_effect_rows};
+use crate::operation_rows::{
+    collection_layers, operation_body_rows, operation_effect_rows, source_operation_declaration_row,
+};
 use crate::read::{
     AdmittedPackages, CheckedConstraintTarget, CheckedGuardPart,
     CheckedResetTarget, ClockComparison, ClockConstraintNode, ClockGuardNode, ClockResetNode,
@@ -345,6 +349,14 @@ impl<T: EmitProbe + ?Sized> EmitProbe for &mut T {
     }
     fn repeated_compile_index_rewrites(&self) -> bool {
         (**self).repeated_compile_index_rewrites()
+    }
+    #[cfg(test)]
+    fn override_consuming_source_map(
+        &mut self,
+        keys: &[NodeKey],
+        rows: &[CheckedSourceMapEntry],
+    ) -> Option<Vec<CheckedSourceMapEntry>> {
+        (**self).override_consuming_source_map(keys, rows)
     }
     fn event(&mut self, event: EmitProbeEvent<'_>) {
         (**self).event(event);
@@ -2204,6 +2216,10 @@ fn frame_term(ids: &StructuralIds, frame: &FrameTerm) -> Result<CheckedTerm, Emi
     })
 }
 
+fn adapter_path(path: &fsl_semantics::check::RustPath) -> Vec<Box<str>> {
+    path.as_str().split("::").map(Into::into).collect()
+}
+
 fn abstraction_term(
     ids: &StructuralIds,
     abstraction: &fsl_semantics::check::AbstractionTerm,
@@ -2224,9 +2240,31 @@ fn abstraction_term(
                 identity: object.identity().map(|field| CheckedAbstractionIdentity {
                     field: field.into(),
                 }),
+                constructor: object
+                    .adapters()
+                    .constructor
+                    .as_ref()
+                    .map(|(path, arguments)| CheckedAbstractionConstructor {
+                        path: adapter_path(path),
+                        arguments: arguments.iter().map(|arg| arg.as_str().into()).collect(),
+                    }),
                 fields: object
-                    .fields()
+                    .field_names()
                     .map(|(name, rust_field)| {
+                        let getter = object
+                            .adapters()
+                            .getters
+                            .iter()
+                            .find(|(field, _)| field.as_str() == name);
+                        let selector = match (rust_field, getter) {
+                            (Some(field), None) => {
+                                CheckedAbstractionFieldSelector::Field(field.into())
+                            }
+                            (None, Some((_, getter))) => {
+                                CheckedAbstractionFieldSelector::Getter(adapter_path(getter))
+                            }
+                            _ => return Err(EmitRefusal::SourceMapInvariant),
+                        };
                         let view_data = wire_value_view(
                             ids,
                             object
@@ -2239,7 +2277,16 @@ fn abstraction_term(
                             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
                         Ok(CheckedAbstractionField {
                             name: name.into(),
-                            field_ident: rust_field.into(),
+                            selector,
+                            conversion: object
+                                .adapters()
+                                .conversions
+                                .iter()
+                                .find(|(field, _)| field.as_str() == name)
+                                .map(|(_, [forward, inverse])| CheckedAbstractionConversion {
+                                    forward: adapter_path(forward),
+                                    inverse: adapter_path(inverse),
+                                }),
                             view,
                         })
                     })
@@ -2292,6 +2339,27 @@ fn abstraction_term(
                     .map(|part| part.as_str().into())
                     .collect(),
                 receiver: frame.receiver().into(),
+                outcomes: frame.adapters().outcomes.as_ref().map(|outcomes| {
+                    outcomes
+                        .iter()
+                        .map(|(path, tag)| CheckedAbstractionOutcome {
+                            path: path.iter().map(|segment| segment.as_str().into()).collect(),
+                            tag: tag.as_str().into(),
+                        })
+                        .collect()
+                }),
+                type_arguments: frame
+                    .adapters()
+                    .type_arguments
+                    .as_ref()
+                    .map(|paths| paths.iter().map(adapter_path).collect()),
+                effects: frame.adapters().effects.as_ref().map(|effects| {
+                    effects
+                        .iter()
+                        .map(|effect| effect.as_str().into())
+                        .collect()
+                }),
+                executor: frame.adapters().executor.as_ref().map(adapter_path),
                 parameters: frame
                     .parameters()
                     .map(|(name, rust_parameter)| {
@@ -4664,8 +4732,8 @@ fn checked_term_data(
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
     meter: &mut OutputSteps,
     use_budget: &mut impl use_locations::UseProducerBudget,
-    bounds: &Bounds,
-    storage: &StorageBudget,
+    Admission { bounds, storage }: Admission<'_>,
+    _probe: &mut dyn EmitProbe,
 ) -> Result<Option<filament_contract_model::CheckedTermDataV2>, EmitRefusal> {
     let mut term_data = checked_equality_term_data(
         graph,
@@ -4692,9 +4760,11 @@ fn checked_term_data(
         graph,
         producer_node_ids,
         nodes,
+        canonical_keys,
         &term_data.dispatch_tables,
         source_keys,
         meter,
+        use_budget,
         Admission { bounds, storage },
     )?;
     term_data.body_locations = locations;
@@ -4712,6 +4782,10 @@ fn checked_term_data(
     )?;
     meter.charge(&term_data.clause_population_bounds)?;
     meter.charge(&term_data.clause_population_domains)?;
+    #[cfg(test)]
+    let override_rows = _probe.override_consuming_source_map(use_source_keys, source_map);
+    #[cfg(test)]
+    let source_map = override_rows.as_deref().unwrap_or(source_map);
     term_data.use_locations = Some(use_locations::checked_use_locations(
         graph,
         use_locations::UseGraph {
@@ -9256,8 +9330,8 @@ fn emit_package_nodes_with(
         &regions,
         &mut meter,
         &mut use_budget,
-        bounds,
-        storage,
+        Admission { bounds, storage },
+        probe,
     )?;
     drop(omitted_use_keys);
     if value_validity.renumbering.renumbers() {
@@ -11188,102 +11262,11 @@ fn source_object_rows(
             if operation.owner != object.key {
                 continue;
             }
-            let name = operation
-                .key
-                .node
-                .strip_prefix(&format!("{}/", operation.owner.node))
-                .filter(|name| !name.is_empty() && !name.contains('/'))
-                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-            let operation_name = name;
-            let identity: Box<str> = format!("{}::{name}", source_identity.as_str()).into();
-            let query = operation.result.is_some() && operation.effect.is_empty();
-            let parameter_prefix = format!("{}/", operation.key.node);
-            let clock_parameters = operation
-                .parameters
-                .iter()
-                .filter(|parameter| {
-                    parameter.value_type
-                        == fsl_semantics::model::domain_package::ValueTypeRef::Clock
-                })
-                .map(|parameter| {
-                    parameter
-                        .key
-                        .node
-                        .strip_prefix(&parameter_prefix)
-                        .filter(|name| !name.is_empty() && !name.contains('/'))
-                        .map(Box::<str>::from)
-                        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            // FSpec FR-610 "Identity rows": a data entry for a parameter whose
-            // type has a node, a clock entry (the type's rendering) for one
-            // whose type has none.
-            let parameters = operation
-                .parameters
-                .iter()
-                .map(|parameter| {
-                    let name = parameter
-                        .key
-                        .node
-                        .strip_prefix(&parameter_prefix)
-                        .filter(|name| !name.is_empty() && !name.contains('/'))
-                        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-                    let declared = graph
-                        .source_parameter_node(&node.key(), operation_name, name)
-                        .and_then(|key| emitted.get(key));
-                    let node = match (declared, parameter.value_type.as_package()) {
-                        (Some(node), _) => Some(node),
-                        (None, Some(key)) => emitted.get(
-                            &fsl_semantics::model::key::object_type_node_key(key, bounds, storage)?,
-                        ),
-                        (None, None) => None,
-                    };
-                    Ok(match node {
-                        Some(node) => SelectedSourceObjectMember::data(
-                            name,
-                            node.clone(),
-                            parameter.presence == filament_exact::Presence::Optional,
-                        ),
-                        None => {
-                            let collections = collection_layers(&parameter.multiplicity);
-                            let element = parameter.value_type.identity(bounds, storage)?;
-                            let rendering = match collections.first() {
-                                Some(layer) => {
-                                    let wrapper =
-                                        crate::read::source_model_read::collection_wrapper(
-                                            &layer.kind,
-                                        )
-                                        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-                                    // The wrapper encloses the element's spelling, and the
-                                    // `resolved:` marker leads the whole rendering.
-                                    match element.strip_prefix("resolved:") {
-                                        Some(element) => {
-                                            format!("resolved:{wrapper}<{element}>")
-                                        }
-                                        None => format!("{wrapper}<{element}>"),
-                                    }
-                                }
-                                None => element,
-                            };
-                            let mut member = SelectedSourceObjectMember::clock(name, rendering);
-                            member.collections = collections;
-                            member
-                        }
-                    })
-                })
-                .collect::<Result<Vec<_>, EmitRefusal>>()?;
-            operations.push(
-                fsl_package_base::internal::source_object_operation_facts_row(
-                    identity.clone(),
-                    query,
-                ),
-            );
-            row_operations.push(filament_contract_model::SelectedSourceObjectOperation {
-                identity,
-                query,
-                clock_parameters,
-                parameters,
-            });
+            let row = source_operation_declaration_row(
+                graph, emitted, &node.key(), source_identity.as_str(), operation, bounds, storage,
+            )?;
+            operations.push(fsl_package_base::internal::source_object_operation_facts_row(row.identity.clone(), row.query));
+            row_operations.push(row);
         }
         rows.push((
             filament_contract_model::SelectedSourceObjectRow {
@@ -14758,32 +14741,6 @@ mod protocol_requirements;
 mod time_source_lookup;
 mod time_source_nodes;
 mod timed_order;
-
-/// The collection layer of a source operation parameter whose multiplicity is
-/// not exactly one value (FR-789 "Rendering"): the kind its ordering and
-/// uniqueness spell and its bounds, so a reader rebuilds the multiplicity the
-/// rendering of the element type does not carry. A single-valued parameter has
-/// no layer.
-fn collection_layers(
-    multiplicity: &fsl_semantics::model::domain_package::Multiplicity,
-) -> Vec<filament_contract_model::SelectedClockCollectionLayer> {
-    if multiplicity.lower == 1 && multiplicity.upper == Some(1) {
-        return Vec::new();
-    }
-    let kind = match (multiplicity.ordered, multiplicity.unique) {
-        (true, false) => "sequence",
-        (false, true) => "set",
-        (true, true) => "ordered_set",
-        (false, false) => "bag",
-    };
-    vec![filament_contract_model::SelectedClockCollectionLayer {
-        kind: kind.into(),
-        minimum: multiplicity.lower.to_string().into(),
-        maximum: multiplicity
-            .upper
-            .map_or_else(|| "unbounded".into(), |upper| upper.to_string().into()),
-    }]
-}
 
 /// FSpec FR-322 "Timed-model nodes" and "Every node has one or more exact
 /// source occurrences": derived timed nodes of equal content are one node, so

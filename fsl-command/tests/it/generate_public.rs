@@ -35,3 +35,6 @@ fn generate_executor_support_types_have_public_construction_paths() {
         serde_json::json!({"name":"fixture", "version":"1"})
     );
 }
+
+#[path = "generate_source_handoff.rs"]
+mod source_handoff;

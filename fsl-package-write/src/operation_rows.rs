@@ -16,6 +16,177 @@ use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{FrameDeclaredIn, FrameWrite, OperationFrameFact};
 use ix_trace_rs::implements;
 
+/// The source-object identity row for an operation this type declares itself.
+#[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-610-AC-10", "FSpec-FR-322-AC-687")]
+pub(crate) fn source_operation_declaration_row(
+    graph: &SourceCheckedGraph,
+    emitted: &HashMap<NodeKey, CheckedNodeId>,
+    declaring: &NodeKey,
+    source_identity: &str,
+    operation: &fsl_semantics::model::domain_package::OperationMemberRecord,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_contract_model::SelectedSourceObjectOperation, fsl_package_base::EmitRefusal> {
+    use filament_contract_model::SelectedSourceObjectMember;
+    use fsl_package_base::EmitRefusal;
+    let operation_name = operation
+        .key
+        .node
+        .strip_prefix(&format!("{}/", operation.owner.node))
+        .filter(|name| !name.is_empty() && !name.contains('/'))
+        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+    let identity: Box<str> = format!("{source_identity}::{operation_name}").into();
+    let query = operation.result.is_some() && operation.effect.is_empty();
+    let parameter_prefix = format!("{}/", operation.key.node);
+    let clock_parameters = operation
+        .parameters
+        .iter()
+        .filter(|parameter| {
+            parameter.value_type == fsl_semantics::model::domain_package::ValueTypeRef::Clock
+        })
+        .map(|parameter| {
+            parameter
+                .key
+                .node
+                .strip_prefix(&parameter_prefix)
+                .filter(|name| !name.is_empty() && !name.contains('/'))
+                .map(Box::<str>::from)
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    // FSpec FR-610 "Identity rows": a data entry for a parameter whose
+    // type has a node, a clock entry (the type's rendering) for one
+    // whose type has none.
+    let parameters = operation
+        .parameters
+        .iter()
+        .map(|parameter| {
+            let name = parameter
+                .key
+                .node
+                .strip_prefix(&parameter_prefix)
+                .filter(|name| !name.is_empty() && !name.contains('/'))
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+            let declared = graph
+                .source_parameter_node(declaring, operation_name, name)
+                .and_then(|key| emitted.get(key));
+            let node = match (declared, parameter.value_type.as_package()) {
+                (Some(node), _) => Some(node),
+                (None, Some(key)) => emitted.get(&fsl_semantics::model::key::object_type_node_key(
+                    key, bounds, storage,
+                )?),
+                (None, None) => None,
+            };
+            Ok(match node {
+                Some(node) => SelectedSourceObjectMember::data(
+                    name,
+                    node.clone(),
+                    parameter.presence == filament_exact::Presence::Optional,
+                ),
+                None => {
+                    let collections = collection_layers(&parameter.multiplicity);
+                    let element = parameter.value_type.identity(bounds, storage)?;
+                    let rendering = match collections.first() {
+                        Some(layer) => {
+                            let wrapper =
+                                crate::read::source_model_read::collection_wrapper(&layer.kind)
+                                    .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+                            // The wrapper encloses the element's spelling, and the
+                            // `resolved:` marker leads the whole rendering.
+                            match element.strip_prefix("resolved:") {
+                                Some(element) => {
+                                    format!("resolved:{wrapper}<{element}>")
+                                }
+                                None => format!("{wrapper}<{element}>"),
+                            }
+                        }
+                        None => element,
+                    };
+                    let mut member = SelectedSourceObjectMember::clock(name, rendering);
+                    member.collections = collections;
+                    member
+                }
+            })
+        })
+        .collect::<Result<Vec<_>, EmitRefusal>>()?;
+    Ok(filament_contract_model::SelectedSourceObjectOperation {
+        identity,
+        query,
+        clock_parameters,
+        parameters,
+        result: Some(
+            operation
+                .result
+                .as_ref()
+                .map(|_| {
+                    source_operation_result(graph, emitted, declaring, operation_name, operation)
+                })
+                .transpose()?,
+        ),
+    })
+}
+
+#[implements("FSpec-FR-610-AC-10", "FSpec-FR-322-AC-687")]
+fn source_operation_result(
+    graph: &SourceCheckedGraph,
+    emitted: &HashMap<NodeKey, CheckedNodeId>,
+    declaring: &NodeKey,
+    name: &str,
+    operation: &fsl_semantics::model::domain_package::OperationMemberRecord,
+) -> Result<filament_contract_model::SelectedSourceObjectMember, fsl_package_base::EmitRefusal> {
+    use filament_contract_model::{SelectedClockCollectionLayer, SelectedSourceObjectMember};
+    if let Some(clock) = graph.source_operation_clock_result(&operation.key) {
+        let mut member = SelectedSourceObjectMember::clock("result", clock.member_type.as_str());
+        member.optional = clock.optional;
+        member.collections = clock
+            .collections
+            .iter()
+            .map(|(kind, min, max)| SelectedClockCollectionLayer {
+                kind: kind.as_str().into(),
+                minimum: min.as_str().into(),
+                maximum: max.as_str().into(),
+            })
+            .collect();
+        return Ok(member);
+    }
+    let node = graph
+        .source_result_node(declaring, name)
+        .and_then(|node| emitted.get(node))
+        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+    Ok(SelectedSourceObjectMember::data(
+        "result",
+        node.clone(),
+        false,
+    ))
+}
+
+/// The collection layer of a source operation parameter whose multiplicity is
+/// not exactly one value (FR-789 "Rendering"): the kind its ordering and
+/// uniqueness spell and its bounds, so a reader rebuilds the multiplicity the
+/// rendering of the element type does not carry. A single-valued parameter has
+/// no layer.
+pub(crate) fn collection_layers(
+    multiplicity: &fsl_semantics::model::domain_package::Multiplicity,
+) -> Vec<filament_contract_model::SelectedClockCollectionLayer> {
+    if multiplicity.lower == 1 && multiplicity.upper == Some(1) {
+        return Vec::new();
+    }
+    let kind = match (multiplicity.ordered, multiplicity.unique) {
+        (true, false) => "sequence",
+        (false, true) => "set",
+        (true, true) => "ordered_set",
+        (false, false) => "bag",
+    };
+    vec![filament_contract_model::SelectedClockCollectionLayer {
+        kind: kind.into(),
+        minimum: multiplicity.lower.to_string().into(),
+        maximum: multiplicity
+            .upper
+            .map_or_else(|| "unbounded".into(), |upper| upper.to_string().into()),
+    }]
+}
+
 /// The `operation_effects` member for `frames`, or `None` when a node a row
 /// names is not a node of the package. An omitted node (an unsupported form,
 /// or a node naming one) makes the effect unavailable, and a present member

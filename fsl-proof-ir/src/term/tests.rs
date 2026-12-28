@@ -310,6 +310,10 @@ fn lowering_retains_the_first_call_when_the_source_switches_its_projection() {
         receiver: "Test".into(),
         parameters: Vec::new(),
         result_view: None,
+        outcomes: None,
+        type_arguments: None,
+        effects: None,
+        executor: None,
     };
     let abi = ();
     let call = |snapshot, closure| {

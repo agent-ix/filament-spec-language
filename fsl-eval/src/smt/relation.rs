@@ -16,7 +16,6 @@
 //! when a query needs it, whether the copy is terminal, by FR-120's candidate
 //! post-states expanded as literals.
 
-use std::ops::Not;
 use std::rc::Rc;
 
 use filament_checked::model::state_clause::CheckedStateClause;
@@ -26,8 +25,8 @@ use ix_trace_rs::implements;
 
 use crate::simulation::model::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 use crate::smt::expression::{Reader, Sym, Views};
-use crate::smt::layout::{value_term, FieldSort, FieldTerms, StateCopy, StateLayout, StateRef};
-use crate::smt::script::Term;
+use crate::smt::layout::{dummy_terms, value_terms, FieldTerms, StateCopy, StateLayout, StateRef};
+use crate::smt::script::{ChargedTerms, Term};
 use crate::smt::{Measure, Refusal, SmtEncodingRefusal};
 
 /// One application: a receiver, an operation of it and an argument vector.
@@ -235,7 +234,15 @@ impl StepRelation {
                 route,
             )?);
         }
-        let stutter = stutter.then(|| Term::all(layout.agreements(to, from)));
+        let stutter = stutter
+            .then(|| {
+                Term::all(
+                    layout.agreements(to, from, route.0, route.1)?,
+                    route.0,
+                    route.1,
+                )
+            })
+            .transpose()?;
         Ok(Self {
             operations,
             stutter,
@@ -257,7 +264,11 @@ impl StepRelation {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Term, Stop> {
-        Ok(Term::any(Term::copies(&self.operations, bounds, storage)?))
+        Term::any(
+            Term::copies(&self.operations, bounds, storage)?,
+            bounds,
+            storage,
+        )
     }
 
     /// The transition assertion: some disjunct holds, the disjuncts copied
@@ -270,7 +281,11 @@ impl StepRelation {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Term, Stop> {
-        Ok(Term::any(Term::copies(self.disjuncts(), bounds, storage)?))
+        Term::any(
+            Term::copies(self.disjuncts(), bounds, storage)?,
+            bounds,
+            storage,
+        )
     }
 }
 
@@ -278,8 +293,8 @@ impl StepRelation {
 /// copy is terminal.
 #[derive(Debug)]
 pub(crate) struct CopyFacts {
-    precondition_failures: Vec<Term>,
-    postcondition_failures: Vec<Term>,
+    precondition_failures: ChargedTerms,
+    postcondition_failures: ChargedTerms,
     terminal: Option<Term>,
 }
 
@@ -349,8 +364,8 @@ impl CopyFacts {
         best: &mut Option<SmtEncodingRefusal>,
     ) -> Result<Self, SmtEncodingRefusal> {
         let before = Views::of(StateRef::Copy(copy.clone()));
-        let mut precondition_failures = Vec::new();
-        let mut postcondition_failures = Vec::new();
+        let mut precondition_failures = ChargedTerms::new(route.1)?;
+        let mut postcondition_failures = ChargedTerms::new(route.1)?;
         let mut enabled = Vec::new();
         for application in applications {
             match Self::read_application(
@@ -361,15 +376,17 @@ impl CopyFacts {
                 route,
             ) {
                 Ok((pre, post, enable)) => {
-                    precondition_failures.push(pre);
-                    postcondition_failures.push(post);
+                    precondition_failures.push(pre)?;
+                    postcondition_failures.push(post)?;
                     enabled.extend(enable);
                 }
                 Err(stop @ SmtEncodingRefusal::Stopped(_)) => return Err(stop),
                 Err(refusal) => keep(best, refusal),
             }
         }
-        let terminal = terminal.then(|| Term::any(enabled).not());
+        let terminal = terminal
+            .then(|| Term::not(Term::any(enabled, route.0, route.1)?, route.0, route.1))
+            .transpose()?;
         Ok(Self {
             precondition_failures,
             postcondition_failures,
@@ -393,11 +410,15 @@ impl CopyFacts {
             let (value, defined) =
                 application.read((subject, layout), clause, before, None, route)?;
             let mut failure = Term::copies(&earlier, bounds, storage)?;
-            failure.push(defined.checked_copy(bounds, storage)?.not());
-            failures.push(Term::all(failure));
-            earlier.push(Term::all([defined, value]));
+            failure.push(Term::not(
+                defined.checked_copy(bounds, storage)?,
+                bounds,
+                storage,
+            )?)?;
+            failures.push(Term::all(failure, bounds, storage)?);
+            earlier.push(Term::all([defined, value], bounds, storage)?);
         }
-        let precondition_failure = Term::any(failures);
+        let precondition_failure = Term::any(failures, bounds, storage)?;
         let results = application.results(route)?;
 
         // A postcondition read on the copy itself shows whether any of its
@@ -440,36 +461,58 @@ impl CopyFacts {
                         result.as_ref(),
                         route,
                     )?;
-                    holds_all.push(Term::all([
-                        defined.checked_copy(bounds, storage)?,
-                        value.checked_copy(bounds, storage)?,
-                    ]));
-                    kept.push(defined.checked_copy(bounds, storage)?.implies(value));
-                    undefined.push(defined.not());
+                    holds_all.push(Term::all(
+                        [
+                            defined.checked_copy(bounds, storage)?,
+                            value.checked_copy(bounds, storage)?,
+                        ],
+                        bounds,
+                        storage,
+                    )?);
+                    kept.push(
+                        defined
+                            .checked_copy(bounds, storage)?
+                            .implies(value, bounds, storage)?,
+                    );
+                    undefined.push(Term::not(defined, bounds, storage)?);
                 }
-                let holds_here = Term::all(holds_all);
+                let holds_here = Term::all(holds_all, bounds, storage)?;
                 // FR-120 stops at the first result the postcondition
                 // accepts, so a later result's failure needs every earlier
                 // one rejected.
-                let mut failure: Vec<Term> = Term::copies(&accepted, bounds, storage)?
-                    .into_iter()
-                    .map(Not::not)
-                    .collect();
-                failure.push(Term::all([Term::all(kept), Term::any(undefined)]));
-                broken.push(Term::all(failure));
+                let mut failure = Term::copies(&accepted, bounds, storage)?;
+                for term in &mut failure[..] {
+                    *term =
+                        Term::not(std::mem::replace(term, Term::truth(false)), bounds, storage)?;
+                }
+                failure.push(Term::all(
+                    [
+                        Term::all(kept, bounds, storage)?,
+                        Term::any(undefined, bounds, storage)?,
+                    ],
+                    bounds,
+                    storage,
+                )?)?;
+                broken.push(Term::all(failure, bounds, storage)?);
                 ready.push(holds_here.checked_copy(bounds, storage)?);
                 accepted.push(holds_here);
             }
         }
         let enabled = if terminal {
             let mut enabled = Term::copies(&earlier, bounds, storage)?;
-            enabled.push(Term::any(ready));
-            Some(Term::all(enabled))
+            enabled.push(Term::any(ready, bounds, storage)?)?;
+            Some(Term::all(enabled, bounds, storage)?)
         } else {
             None
         };
         let postcondition_failure = if partial {
-            Term::all(earlier.into_iter().chain([Term::any(broken)]))
+            Term::all(
+                earlier
+                    .into_iter()
+                    .chain([Term::any(broken, bounds, storage)?]),
+                bounds,
+                storage,
+            )?
         } else {
             Term::truth(false)
         };
@@ -571,9 +614,12 @@ impl<'s, 'a> Application<'s, 'a> {
         views: (&Views, &Views),
         route: (&Bounds, &StorageBudget),
     ) -> Result<Term, SmtEncodingRefusal> {
+        let (bounds, storage) = route;
         Ok(Term::all(
             self.conjuncts(subject, layout, copies, views, route)?,
-        ))
+            bounds,
+            storage,
+        )?)
     }
 
     /// The conjuncts of the application's step disjunct between `from` and `to`: its
@@ -591,12 +637,12 @@ impl<'s, 'a> Application<'s, 'a> {
         let mut conjuncts = Vec::new();
         for clause in &self.operation.preconditions {
             let (value, defined) = self.read((subject, layout), clause, before, None, route)?;
-            conjuncts.push(Term::all([defined, value]));
+            conjuncts.push(Term::all([defined, value], route.0, route.1)?);
         }
         if matches!(self.operation.result, ResultValues::None) {
             for clause in &self.operation.postconditions {
                 let (value, defined) = self.read((subject, layout), clause, across, None, route)?;
-                conjuncts.push(Term::all([defined, value]));
+                conjuncts.push(Term::all([defined, value], route.0, route.1)?);
             }
         } else {
             let mut alternatives = Vec::new();
@@ -605,13 +651,13 @@ impl<'s, 'a> Application<'s, 'a> {
                 for clause in &self.operation.postconditions {
                     let (value, defined) =
                         self.read((subject, layout), clause, across, result.as_ref(), route)?;
-                    clauses.push(Term::all([defined, value]));
+                    clauses.push(Term::all([defined, value], route.0, route.1)?);
                 }
-                alternatives.push(Term::all(clauses));
+                alternatives.push(Term::all(clauses, route.0, route.1)?);
             }
-            conjuncts.push(Term::any(alternatives));
+            conjuncts.push(Term::any(alternatives, route.0, route.1)?);
         }
-        conjuncts.extend(self.frame(subject, layout, from, to));
+        conjuncts.extend(self.frame(subject, layout, from, to, route)?);
         Ok(conjuncts)
     }
 }
@@ -746,16 +792,17 @@ impl<'a> Application<'_, 'a> {
         layout: &StateLayout,
         from: &StateCopy,
         to: &StateCopy,
-    ) -> Vec<Term> {
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> Result<Vec<Term>, Stop> {
         let mut frame = Vec::new();
         for (index, object) in subject.objects.iter().enumerate() {
             for field in 0..object.fields.len() {
                 if !self.writes(subject, index, field) {
-                    frame.extend(layout.unchanged(to, from, index, field));
+                    frame.extend(layout.unchanged(to, from, index, field, bounds, storage)?);
                 }
             }
         }
-        frame
+        Ok(frame)
     }
 
     /// The candidate post-states over `base`, in FR-120's order: objects in
@@ -776,13 +823,7 @@ impl<'a> Application<'_, 'a> {
     ) -> Result<Vec<StateRef>, SmtEncodingRefusal> {
         for (index, object) in subject.objects.iter().enumerate() {
             for (field, symbolic) in object.fields.iter().enumerate() {
-                if self.writes(subject, index, field)
-                    && (symbolic.domain_len.is_none()
-                        || matches!(
-                            layout.objects()[index].fields()[field].sort(),
-                            FieldSort::Exact(_)
-                        ))
-                {
+                if self.writes(subject, index, field) && symbolic.domain_len.is_none() {
                     return Err(Refusal::FieldDomain {
                         object: object.key.clone(),
                         field: symbolic.name.clone(),
@@ -817,28 +858,17 @@ impl<'a> Application<'_, 'a> {
                     .into());
                 }
                 let sort = layout.objects()[index].fields()[field].sort();
-                let zero = match sort {
-                    FieldSort::Bool => Term::literal(false),
-                    FieldSort::Int(_) => Term::int(0),
-                    FieldSort::Exact(_) => {
-                        return Err(SmtEncodingRefusal::fault(
-                            "a candidate writes an exact field",
-                        ))
-                    }
-                };
                 let mut options = Vec::new();
                 if symbolic.optional {
-                    options.push(FieldTerms {
-                        value: zero,
-                        present: Some(Term::literal(false)),
-                    });
+                    let mut absent = dummy_terms(sort, bounds, storage)?;
+                    absent.present = Some(Term::literal(false));
+                    options.push(absent);
                 }
                 for value in &symbolic.values {
-                    options.push(FieldTerms {
-                        value: value_term(value, bounds, storage)?
-                            .ok_or_else(|| SmtEncodingRefusal::fault("candidate-value-sort"))?,
-                        present: symbolic.optional.then(|| Term::literal(true)),
-                    });
+                    let mut terms = value_terms(sort, value, bounds, storage)?
+                        .ok_or_else(|| SmtEncodingRefusal::fault("candidate-value-sort"))?;
+                    terms.present = symbolic.optional.then(|| Term::literal(true));
+                    options.push(terms);
                 }
                 dimensions.push(((index, field), options));
             }
@@ -888,8 +918,16 @@ pub(crate) fn symbol_of(
 ) -> Result<Option<Sym>, Stop> {
     Ok(match value {
         Value::Boolean(value) => Some(Sym::Bool(Term::literal(*value))),
-        Value::Integer(value) => Some(Sym::Int(Term::Int(value.checked_copy(bounds, storage)?))),
-        Value::Enum(member) => Some(Sym::Int(Term::int(i64::from(member.rank())))),
+        Value::Integer(value) => Some(Sym::Int(Term::integer(
+            value.checked_copy(bounds, storage)?,
+            bounds,
+            storage,
+        )?)),
+        Value::Enum(member) => Some(Sym::Int(Term::int(
+            i64::from(member.rank()),
+            bounds,
+            storage,
+        )?)),
         Value::Reference(reference) => subject
             .objects
             .iter()

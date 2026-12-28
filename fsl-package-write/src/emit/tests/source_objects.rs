@@ -2441,38 +2441,6 @@ fn a_forged_source_operation_body_row_refuses() {
     }
 }
 
-/// The emitted wire, the strictly read package and the `identities.json` bytes
-/// S4 writes for `unit`.
-fn admitted_identity_file(unit: &str) -> (Value, CheckedPackageV2, Vec<u8>) {
-    let (bounds, storage) = crate::emit::tests::execution();
-    let text = format!("{HEADER}{unit}");
-    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
-    let declarations =
-        assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
-    let graph = declarations
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("{refusals:?}"));
-    let emission = emit_checked(&CheckedPackage::link(graph)).expect("S4 emits the unit");
-    assert_published_checked_package_schema(emission.package().bytes());
-    let wire = wire(&emission);
-    let package = strict_read(emission.package().bytes(), &wire);
-    let rows = crate::emit::identity_rows::identity_rows(
-        &emission,
-        &package,
-        &bounds,
-        &storage,
-    )
-    .expect("source identity rows join");
-    let bytes = rows
-        .to_bytes(&package, &bounds, &storage)
-        .expect("identity rows encode");
-    (wire, package, bytes)
-}
-
 /// The published checked-package-v2 schema admits raw writer output.
 pub(super) fn assert_published_checked_package_schema(bytes: &[u8]) {
     let package_schema: serde_json::Value = serde_json::from_slice(
@@ -2802,6 +2770,10 @@ fn the_identity_file_carries_data_and_clock_member_entries() {
         );
     }
 }
+
+#[path = "operation_result_rows.rs"]
+mod operation_result_rows;
+use operation_result_rows::admitted_identity_file;
 
 #[trace("FR-996-AC-3", "TC-2999", "FSpec-FR-789-AC-3", "FSpec-TC-2023")]
 #[test]

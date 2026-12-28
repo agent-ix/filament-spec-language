@@ -322,8 +322,14 @@ productions! {
     AbstractionDeclaration,
     #[doc = "`type <type-name> to <string> [{ <field-binding>+ }] ;`: one object type's Rust type and fields."]
     ObjectBinding,
+    #[doc = "`construct <string> ( <member>,+ )`: the Rust object constructor and its argument order."]
+    BindingConstructor,
     #[doc = "`<member> to <string> ;`: one object field's Rust field."]
     FieldBinding,
+    #[doc = "`get <string>`: a field observation through a Rust getter."]
+    BindingGetter,
+    #[doc = "`via <string> inverse <string>`: both directions of a field conversion."]
+    BindingConversion,
     #[doc = "`population <model-name> to <string> ;`: one population's Rust collection."]
     PopulationBinding,
     #[doc = "`relationship <model-name> to <string> { source field <string>; target field <string>; ... }`: one relationship extent's Rust collection and endpoint fields."]
@@ -340,6 +346,16 @@ productions! {
     ValueViewMember,
     #[doc = "`result means <type-reference> ...`: an operation result's value view."]
     ResultView,
+    #[doc = "`cases { <binding-outcome>+ }`: the Rust constructor paths for a result union."]
+    BindingOutcomes,
+    #[doc = "`<string> as <member> ;`: one Rust constructor and its model outcome."]
+    BindingOutcome,
+    #[doc = "`types ( <string>,+ )`: Rust type arguments in declaration order."]
+    BindingTypeArguments,
+    #[doc = "`effects ( <member>,* )`: the allowed model writes."]
+    BindingEffects,
+    #[doc = "`executor <string>`: the controlled executor for an asynchronous operation."]
+    BindingExecutor,
     #[doc = "`guarantee <identifier> of <identifier> using <identifier> { <guarantee-initial> <guarantee-member>* }`: an implementation guarantee declaration (FSpec FR-490); `guarantee` is a keyword only as a declaration's first token."]
     GuaranteeDeclaration,
     #[doc = "`initial to <string> ;`: the Rust function whose result is an implementation initial state."]

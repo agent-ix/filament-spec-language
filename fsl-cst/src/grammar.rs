@@ -3640,7 +3640,7 @@ fn probabilistic(g: &mut Grammar) {
 /// strings, so a Rust spelling never meets this edition's lexical contract;
 /// `population`, `operation`, `receiver`, `field`, `source`, `target`,
 /// `source_position` and `target_position` are contextual words.
-#[implements("FSpec-FR-450-AC-8")]
+#[implements("FSpec-FR-450-AC-8", "FSpec-FR-450-AC-13")]
 fn abstraction(g: &mut Grammar) {
     g.insert(
         P::AbstractionDeclaration,
@@ -3667,8 +3667,19 @@ fn abstraction(g: &mut Grammar) {
             x("to"),
             text(),
             opt(s(vec![x("identity"), contextual("field"), text()])),
+            opt(r(P::BindingConstructor)),
             opt(s(vec![x("{"), plus(r(P::FieldBinding)), x("}")])),
             x(";"),
+        ]),
+    );
+    g.insert(
+        P::BindingConstructor,
+        s(vec![
+            contextual("construct"),
+            text(),
+            x("("),
+            list(member),
+            x(")"),
         ]),
     );
     g.insert(
@@ -3676,9 +3687,20 @@ fn abstraction(g: &mut Grammar) {
         s(vec![
             member(),
             x("to"),
-            text(),
+            c(vec![text(), r(P::BindingGetter)]),
+            opt(r(P::BindingConversion)),
             opt(r(P::ValueView)),
             x(";"),
+        ]),
+    );
+    g.insert(P::BindingGetter, s(vec![contextual("get"), text()]));
+    g.insert(
+        P::BindingConversion,
+        s(vec![
+            contextual("via"),
+            text(),
+            contextual("inverse"),
+            text(),
         ]),
     );
     g.insert(
@@ -3729,9 +3751,40 @@ fn abstraction(g: &mut Grammar) {
             opt(list(|| r(P::ParameterBinding))),
             x(")"),
             opt(r(P::ResultView)),
+            opt(r(P::BindingOutcomes)),
+            opt(r(P::BindingTypeArguments)),
+            opt(r(P::BindingEffects)),
+            opt(r(P::BindingExecutor)),
             x(";"),
         ]),
     );
+    g.insert(
+        P::BindingOutcomes,
+        s(vec![
+            contextual("cases"),
+            x("{"),
+            plus(r(P::BindingOutcome)),
+            x("}"),
+        ]),
+    );
+    g.insert(
+        P::BindingOutcome,
+        s(vec![text(), contextual("as"), member(), x(";")]),
+    );
+    g.insert(
+        P::BindingTypeArguments,
+        s(vec![contextual("types"), x("("), list(text), x(")")]),
+    );
+    g.insert(
+        P::BindingEffects,
+        s(vec![
+            contextual("effects"),
+            x("("),
+            opt(list(member)),
+            x(")"),
+        ]),
+    );
+    g.insert(P::BindingExecutor, s(vec![contextual("executor"), text()]));
     g.insert(
         P::ParameterBinding,
         s(vec![member(), x("to"), text(), opt(r(P::ValueView))]),

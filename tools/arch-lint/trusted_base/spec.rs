@@ -175,6 +175,11 @@ fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) 
             "#### Route context types (B-17)",
             "B-17 route context type items",
         ),
+        (
+            "B-18",
+            "#### Checked proof intermediate representation types (B-18)",
+            "B-18 checked proof intermediate representation type items",
+        ),
     ] {
         let types = policy
             .base
@@ -220,6 +225,11 @@ fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) 
             "B-17",
             "#### Route context and stop operations (B-17)",
             "B-17 route context and stop operations",
+        ),
+        (
+            "B-18",
+            "#### Checked proof intermediate representation reads (B-18)",
+            "B-18 checked proof intermediate representation function items",
         ),
     ] {
         let items = policy

@@ -5,10 +5,12 @@ use filament_checked::model::timed::ClockPlaceStep;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{CollectionKind, NodeKey, Stop, ValueType};
-use fsl_forms::{BuiltinType, DeclarationForm, TypeForm, TypeFormHead};
+use fsl_forms::{BuiltinType, DeclarationForm, NameForm, TypeForm, TypeFormHead};
+use ix_trace_rs::implements;
 
 use crate::check::lowering::{
-    clock_type_identity, SourceClockEntry, SourceClockLayout, SourceClockMembers, SourceClockPlace,
+    clock_map_shape, clock_type_identity, collection_kind, write_clock_map_prefix, SourceClockEntry,
+    SourceClockLayout, SourceClockMembers, SourceClockPlace,
 };
 use crate::check::type_form::TypeNames;
 use crate::model::domain_package::{DomainPackage, DomainPackageRecord, ValueTypeRef};
@@ -87,13 +89,10 @@ struct Pending<'a> {
     visiting: Vec<&'a str>,
 }
 
-pub(in crate::check::assemble) fn source_places(
+pub(in crate::check::assemble) fn type_declarations(
     forms: &[DeclarationForm],
-    names: &impl TypeNames,
-    inherited: &BTreeMap<NodeKey, SourceClockLayout>,
-    needed: &BTreeSet<NodeKey>,
-) -> Result<BTreeMap<NodeKey, SourceClockLayout>, filament_exact::Stop> {
-    let declarations: BTreeMap<&str, &DeclarationForm> = forms
+) -> BTreeMap<&str, &DeclarationForm> {
+    forms
         .iter()
         .filter_map(|form| {
             let name = match form {
@@ -105,7 +104,16 @@ pub(in crate::check::assemble) fn source_places(
             };
             Some((name.as_str(), form))
         })
-        .collect();
+        .collect()
+}
+
+pub(in crate::check::assemble) fn source_places(
+    forms: &[DeclarationForm],
+    names: &impl TypeNames,
+    inherited: &BTreeMap<NodeKey, SourceClockLayout>,
+    needed: &BTreeSet<NodeKey>,
+) -> Result<BTreeMap<NodeKey, SourceClockLayout>, filament_exact::Stop> {
+    let declarations = type_declarations(forms);
     let mut result = inherited.clone();
     let render =
         |form: &TypeForm| type_identity(form, names, inherited, &declarations, names.exact());
@@ -280,6 +288,171 @@ fn clock_entry(
                 Some(DeclarationForm::Alias(alias)) => current = &alias.target,
                 _ => return Ok(None),
             },
+            _ => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
+pub(in crate::check::assemble) fn clock_result(
+    form: &TypeForm,
+    declarations: &BTreeMap<&str, &DeclarationForm>,
+    names: &impl TypeNames,
+    selected: impl Fn(&NameForm) -> Result<Option<SourceClockEntry>, Stop>,
+) -> Result<Option<SourceClockEntry>, Stop> {
+    let mut form = form;
+    let mut wrappers = 0;
+    let mut aliases = 0;
+    let mut member_type = String::new();
+    let mut collections = Vec::new();
+    loop {
+        names.exact().bounds().poll()?;
+        match &form.head {
+            TypeFormHead::Builtin(BuiltinType::Clock) => {
+                member_type.push_str("ix://filament/native/Clock");
+                break;
+            }
+            TypeFormHead::Builtin(BuiltinType::Option) => {
+                member_type.push_str("Option<");
+            }
+            TypeFormHead::Collection(kind) => {
+                let (rendering, kind) = match kind {
+                    CollectionKind::Sequence => ("Sequence<", "sequence"),
+                    CollectionKind::Set => ("Set<", "set"),
+                    CollectionKind::Bag => ("Bag<", "bag"),
+                    CollectionKind::OrderedSet => ("OrderedSet<", "ordered_set"),
+                };
+                let (minimum, maximum) = match form.bounds.as_slice() {
+                    [] => ("0".into(), "unbounded".into()),
+                    [min, max] => (min.clone(), max.clone()),
+                    _ => return Ok(None),
+                };
+                member_type.push_str(rendering);
+                collections.push((kind.into(), minimum, maximum));
+            }
+            TypeFormHead::Name(name) => {
+                if let Some(DeclarationForm::Alias(alias)) = declarations.get(name.name.as_str()) {
+                    aliases += 1;
+                    if aliases > declarations.len() {
+                        return Ok(None);
+                    }
+                    form = &alias.target;
+                    continue;
+                }
+                let Some(result) = selected(name)? else {
+                    return Ok(None);
+                };
+                member_type.push_str(&result.member_type);
+                collections.extend(result.collections);
+                break;
+            }
+            _ => return Ok(None),
+        }
+        let [inner] = form.arguments.as_slice() else {
+            return Ok(None);
+        };
+        form = inner;
+        wrappers += 1;
+    }
+    member_type.extend(std::iter::repeat_n('>', wrappers));
+    Ok(Some(SourceClockEntry {
+        member_type,
+        optional: false,
+        collections,
+    }))
+}
+
+/// Resolve the selected package member once, then follow its typed declaration links.
+#[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-610-AC-10")]
+pub(in crate::check::assemble) fn selected_clock_result(
+    records: &[DomainPackageRecord],
+    name: &str,
+    exact: crate::check::exact_ops::Exact<'_>,
+) -> Result<Option<SourceClockEntry>, Stop> {
+    use crate::model::intake::type_identity_segment;
+    let mut selected = None;
+    for record in records {
+        exact.bounds().poll()?;
+        let key = record.key();
+        if matches!(
+            record,
+            DomainPackageRecord::AliasType(_)
+                | DomainPackageRecord::OptionType(_)
+                | DomainPackageRecord::SequenceType(_)
+                | DomainPackageRecord::MapType(_)
+        ) && type_identity_segment(&key.package, &key.node) == Some(name)
+        {
+            if selected.replace(record).is_some() {
+                return Ok(None);
+            }
+        }
+    }
+    let Some(mut record) = selected else {
+        return Ok(None);
+    };
+    let lookup = |key: &filament_checked::key::DeclarationKey| -> Result<_, Stop> {
+        for record in records {
+            exact.bounds().poll()?;
+            if record.key() == key {
+                return Ok(Some(record));
+            }
+        }
+        Ok(None)
+    };
+    let mut member_type = String::new();
+    let mut collections = Vec::new();
+    let mut wrappers = 0;
+    for _ in 0..records.len() {
+        exact.bounds().poll()?;
+        let next = match record {
+            DomainPackageRecord::AliasType(alias) => &alias.target,
+            DomainPackageRecord::OptionType(option) => {
+                member_type.push_str("Option<");
+                wrappers += 1;
+                &option.inner
+            }
+            DomainPackageRecord::SequenceType(sequence) => {
+                member_type.push_str("Sequence<");
+                collections.push(("sequence".into(), "0".into(), "unbounded".into()));
+                wrappers += 1;
+                &sequence.items
+            }
+            DomainPackageRecord::MapType(map) => {
+                let keys = match &map.keys {
+                    ValueTypeRef::Package(key) => lookup(key)?,
+                    _ => None,
+                };
+                if !write_clock_map_prefix(&mut member_type, |_| keys, &map.keys) {
+                    return Ok(None);
+                }
+                let shape = clock_map_shape(map);
+                collections.push((
+                    collection_kind(shape).into(),
+                    shape.min().to_string(),
+                    shape.max().map_or_else(|| "unbounded".into(), |value| value.to_string()),
+                ));
+                wrappers += 1;
+                &map.values
+            }
+            _ => return Ok(None),
+        };
+        match next {
+            ValueTypeRef::Clock => {
+                member_type.push_str("ix://filament/native/Clock");
+                member_type.extend(std::iter::repeat_n('>', wrappers));
+                return Ok(Some(SourceClockEntry {
+                    member_type,
+                    optional: false,
+                    collections,
+                }));
+            }
+            ValueTypeRef::Package(key) => {
+                let Some(next) = lookup(key)? else {
+                    return Ok(None);
+                };
+                record = next;
+            }
             _ => return Ok(None),
         }
     }

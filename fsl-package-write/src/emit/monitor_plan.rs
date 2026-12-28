@@ -915,6 +915,20 @@ impl Rekey<'_> {
     }
 }
 
+fn rekey_source_object(row: &mut filament_contract_model::SelectedSourceObjectRow, rekey: &Rekey<'_>) {
+    rekey.id(&mut row.structural_node);
+    for node in &mut row.supertypes {
+        rekey.id(node);
+    }
+    for member in row.members.iter_mut().chain(row.operations.iter_mut().flat_map(
+        |operation| operation.parameters.iter_mut().chain(operation.result.iter_mut().flatten()),
+    )) {
+        if let Some(node) = member.type_node.as_mut() {
+            rekey.id(node);
+        }
+    }
+}
+
 /// The retained rows of `retained` with every node id they hold re-keyed
 /// through `changes` (the writer's renames). No row is written anew.
 pub(super) fn carry_rows(
@@ -1069,19 +1083,7 @@ pub(super) fn carry_rows(
     let mut source_objects =
         fsl_package_base::Emission::selected_source_object_rows(retained).to_vec();
     for row in &mut source_objects {
-        rekey.id(&mut row.structural_node);
-        for node in &mut row.supertypes {
-            rekey.id(node);
-        }
-        for member in row.members.iter_mut().chain(
-            row.operations
-                .iter_mut()
-                .flat_map(|operation| operation.parameters.iter_mut()),
-        ) {
-            if let Some(node) = member.type_node.as_mut() {
-                rekey.id(node);
-            }
-        }
+        rekey_source_object(row, &rekey);
     }
     let mut source_operations =
         fsl_package_base::Emission::selected_source_operation_rows(retained).to_vec();

@@ -12,10 +12,8 @@ mod refinement;
 mod relation;
 mod script;
 
-#[cfg(feature = "test-support")]
-pub(crate) use authored_induction::encode_exact_authored_queries;
 pub(crate) use authored_induction::{
-    encode_authored_queries, AuthoredQueries, AuthoredQueryFailure,
+    encode_authored_queries, encode_exact_authored_queries, AuthoredQueries, AuthoredQueryFailure,
 };
 pub(crate) use query::encode_smt_query;
 pub(crate) use refinement::encode_refinement_query;

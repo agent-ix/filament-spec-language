@@ -158,3 +158,52 @@ fn abstraction_selector_words_are_identifiers_outside_their_bindings() {
         assert!(parsed.is_admissible(), "{text}: {:?}", parsed.diagnostics());
     }
 }
+
+#[trace("FSpec-FR-450-AC-13", "FSpec-FR-450-AC-14")]
+#[test]
+fn abstraction_adapter_suffixes_are_located_and_required_parts_cannot_be_omitted() {
+    let declaration = r#"abstraction Link using Complete {
+        type M::Wallet to "Wallet" construct "Wallet::new"(amount) {
+            amount to get "Wallet::amount" via "to_model" inverse "from_model";
+        };
+        operation M::Wallet::update to "Wallet::update" receiver "self" ()
+            result means M::Outcome cases { "Err::Short" as short; "Ok" as success; }
+            types ("Currency") effects () executor "run";
+    }"#;
+    let text = source(declaration);
+    let parsed = parse(&text);
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    for (production, expected) in [
+        (
+            Production::BindingConstructor,
+            r#"construct "Wallet::new"(amount)"#,
+        ),
+        (Production::BindingGetter, r#"get "Wallet::amount""#),
+        (
+            Production::BindingConversion,
+            r#"via "to_model" inverse "from_model""#,
+        ),
+        (
+            Production::BindingOutcomes,
+            r#"cases { "Err::Short" as short; "Ok" as success; }"#,
+        ),
+        (Production::BindingTypeArguments, r#"types ("Currency")"#),
+        (Production::BindingEffects, "effects ()"),
+        (Production::BindingExecutor, r#"executor "run""#),
+    ] {
+        let spans = spans_of(&parsed, production);
+        assert_eq!(spans.len(), 1);
+        assert_eq!(slice(&text, spans[0]), expected);
+    }
+    let outcomes = spans_of(&parsed, Production::BindingOutcome);
+    assert_eq!(outcomes.len(), 2);
+    assert_eq!(slice(&text, outcomes[0]), r#""Err::Short" as short;"#);
+    for (before, after) in [
+        ("(amount)", "()"),
+        (r#" inverse "from_model""#, ""),
+        (r#"types ("Currency")"#, "types ()"),
+    ] {
+        let changed = source(&declaration.replace(before, after));
+        assert!(!parse(&changed).is_admissible(), "{changed}");
+    }
+}
