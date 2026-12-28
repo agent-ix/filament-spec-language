@@ -290,6 +290,7 @@ pub fn compile_model_unit(
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4", "FR-710-AC-13")]
 #[implements("FR-710-AC-15")]
+#[implements("FR-710-AC-22", "FR-710-AC-24")]
 pub fn compile_model_unit_with_causes(
     parsed: &FormsSource,
     limits: ModelNormalizationLimits,
@@ -601,9 +602,17 @@ pub fn compile_model_unit_with_causes(
                 index = next;
             }
             Some("interface") => {
-                let Some((interface, next)) =
-                    systems::read_systems_interface(&tokens, index, &identity, parsed)
-                else {
+                let mut refusal = None;
+                let Some((interface, next)) = systems::read_systems_interface(
+                    &tokens,
+                    index,
+                    &identity,
+                    parsed,
+                    &mut refusal,
+                ) else {
+                    if let Some(span) = refusal {
+                        return Err(vec![collection_suffix_refusal(parsed, span)].into());
+                    }
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -1793,6 +1802,7 @@ struct MemberTarget {
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4")]
 #[implements("FR-710-AC-15")]
+#[implements("FR-710-AC-21", "FR-710-AC-22", "FR-710-AC-23", "FR-710-AC-24")]
 fn read_object(
     tokens: &[Token],
     mut index: usize,
@@ -2481,6 +2491,7 @@ fn read_map_type(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-24")]
 fn read_event_type(
     tokens: &[Token],
     index: usize,
@@ -2579,6 +2590,7 @@ fn read_namespace(
     ))
 }
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-24")]
 fn read_state_machine(
     tokens: &[Token],
     index: usize,
@@ -2663,6 +2675,7 @@ fn read_state_machine(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4")]
+#[implements("FR-710-AC-24")]
 fn read_process(
     tokens: &[Token],
     index: usize,
@@ -2931,6 +2944,7 @@ fn read_tuple_type(
 
 /// A relationship end's multiplicity; an unbounded `upper` is left out, as
 /// the Semantic IR schema admits no `null` bound.
+#[implements("FR-710-AC-21", "FR-710-AC-23", "FR-710-AC-24")]
 fn end_multiplicity(lower: u64, upper: Option<u64>, ordered: bool, unique: bool) -> Value {
     let mut multiplicity = json!({"lower": lower, "ordered": ordered, "unique": unique});
     if let Some(upper) = upper {
@@ -2950,6 +2964,7 @@ struct CollectionFieldType {
 
 /// The admitted field multiplicity flags for one outer collection wrapper.
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-23", "FR-710-AC-24")]
 fn collection_flags(kind: &str) -> Option<(bool, bool)> {
     match kind {
         "Sequence" => Some((true, false)),
@@ -2963,6 +2978,7 @@ fn collection_flags(kind: &str) -> Option<(bool, bool)> {
 /// Find a collection field whose type-reference bounds are followed by the
 /// separate field-multiplicity suffix allowed by `DomainField` grammar.
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-22", "FR-710-AC-24")]
 fn collection_field_second_multiplicity(tokens: &[Token], object_start: usize) -> Option<Span> {
     let mut index = object_start;
     while tokens.get(index)?.text != "{" {
@@ -3038,6 +3054,7 @@ fn skip_object_member(tokens: &[Token], mut index: usize) -> Option<usize> {
 /// Lower a top-level collection wrapper to the field's element type and
 /// multiplicity. The collection itself is not emitted as a value-type node.
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-21", "FR-710-AC-23", "FR-710-AC-24")]
 fn read_collection_field_type(
     tokens: &[Token],
     start: usize,
@@ -3090,6 +3107,7 @@ fn read_collection_field_type(
 /// or package types as the terminal value type. Nested collection wrappers
 /// are outside this field lowering contract.
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-24")]
 fn read_collection_element_type(
     tokens: &[Token],
     start: usize,
@@ -3161,6 +3179,7 @@ fn read_collection_element_type(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-24")]
 fn type_name_for_display(tokens: &[Token], start: usize, end: usize) -> String {
     tokens[start..end]
         .iter()
@@ -3234,6 +3253,7 @@ fn read_multiplicity(
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4")]
 #[implements("FR-710-AC-15")]
+#[implements("FR-710-AC-24")]
 fn read_operation(
     tokens: &[Token],
     mut index: usize,
@@ -3321,7 +3341,7 @@ fn read_operation(
                 parsed,
                 &mut additional_types,
                 &mut inline_integers,
-                format!("Option_{owner}_{name}_result"),
+                format!("Option_operation_{owner}_{name}_result"),
             )?
         } else if type_name == "Int" {
             let (reference, next) = read_type(index, None)?;
@@ -3695,6 +3715,7 @@ fn source_span(parsed: &FormsSource, span: Span) -> Value {
     })
 }
 
+#[implements("FR-710-AC-22", "FR-710-AC-24")]
 fn collection_suffix_refusal(parsed: &FormsSource, span: Span) -> CompleteDiagnostic {
     diagnostic(
         parsed,

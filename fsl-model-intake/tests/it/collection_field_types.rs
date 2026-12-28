@@ -23,7 +23,7 @@ object Ring {
 }
 "#;
 
-#[trace("FR-710-AC-21", "TC-1942")]
+#[trace("FR-710-AC-21", "FR-710-AC-23", "TC-1942")]
 #[test]
 fn outer_collection_wrappers_lower_to_field_multiplicity_and_element_type() {
     let context = fsl_cst::ParserContext::new();
@@ -157,7 +157,7 @@ fn outer_collection_wrappers_lower_to_field_multiplicity_and_element_type() {
     assert_eq!(option["inner"], "ix://filament/native/Boolean");
 }
 
-#[trace("FR-710-AC-22", "TC-1942")]
+#[trace("FR-710-AC-22", "FR-710-AC-24", "TC-1942")]
 #[test]
 fn a_separate_field_multiplicity_on_a_collection_field_is_refused() {
     let context = fsl_cst::ParserContext::new();
@@ -234,6 +234,7 @@ object Ring {
         .iter()
         .find(|node| node["kind"] == "option" && node["displayName"] == "Option<Boolean>")
         .expect("operation result Option has exact display name");
+    let option_identity = option["identity"].as_str().unwrap();
     assert_eq!(option["inner"], "ix://filament/native/Boolean");
     assert_eq!(option["displayName"], "Option<Boolean>");
     assert!(domain.records.iter().any(|record| matches!(
@@ -242,6 +243,27 @@ object Ring {
             if found.key.node == option["identity"].as_str().unwrap()
                 && found.inner == ValueTypeRef::Native(NativeValueType::Boolean)
     )));
+    let ring = types
+        .iter()
+        .find(|node| node["identity"] == "ix://example/w01/Ring")
+        .expect("Ring object is emitted");
+    let dequeue = ring["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|operation| operation["name"] == "dequeue")
+        .expect("dequeue operation is emitted");
+    assert_eq!(dequeue["returns"]["typeRef"], option_identity);
+    assert!(
+        domain.records.iter().any(|record| matches!(
+            record,
+            DomainPackageRecord::OperationMember(operation)
+                if operation.key.node == "ix://example/w01/Ring/dequeue"
+                    && matches!(operation.result.as_ref().map(|result| &result.value_type),
+                        Some(ValueTypeRef::Package(key)) if key.node == option_identity)
+        )),
+        "the admitted operation result resolves to the same Option node"
+    );
     let bounded = types
         .iter()
         .find(|node| {
@@ -270,6 +292,52 @@ object Ring {
                 && field.multiplicity.upper == Some(2)
                 && matches!(&field.value_type, ValueTypeRef::Package(key) if key.node == bounded_identity)
     )));
+}
+
+#[trace("FR-710-AC-24", "TC-1942")]
+#[test]
+fn record_and_interface_collection_fields_use_shared_element_lowering() {
+    for (declaration, owner) in [
+        ("record Row { members: Sequence<Boolean>[2,2]; }", "Row"),
+        (
+            "interface Ports { members: Sequence<Boolean>[2,2]; }",
+            "Ports",
+        ),
+    ] {
+        let source = format!(
+            "language \"ix:native\" edition \"1-draft\";\ndomain \"example/interface\";\n{declaration}\n"
+        );
+        let parsed = fsl_forms::cst::parse(
+            &fsl_cst::ParserContext::new(),
+            fsl_foundation::SourceIdentity::new("agent-ix", "test:shared-collection-field"),
+            "collection-field.fsl",
+            source.as_bytes(),
+            fsl_cst::SyntaxLimits::default(),
+        )
+        .expect("record or interface collection fixture parses");
+        let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default())
+            .expect("record or interface collection field compiles");
+        let packages = package_input([compiled.bytes()]).expect("document is package input");
+        let (selection, document) = admit(
+            "example/interface",
+            &packages,
+            ModelNormalizationLimits::default().intake,
+        )
+        .expect("FR-154 admits record or interface collection field");
+        let domain =
+            read_domain_package(selection, &document).expect("admitted records are readable");
+        let field_identity = format!("ix://example/interface/{owner}/members");
+        assert!(domain.records.iter().any(|record| matches!(
+            record,
+            DomainPackageRecord::FieldMember(field)
+                if field.key.node == field_identity
+                    && field.value_type == ValueTypeRef::Native(NativeValueType::Boolean)
+                    && field.multiplicity.lower == 2
+                    && field.multiplicity.upper == Some(2)
+                    && field.multiplicity.ordered
+                    && !field.multiplicity.unique
+        )));
+    }
 }
 
 #[trace("FR-710-AC-24", "TC-1942")]

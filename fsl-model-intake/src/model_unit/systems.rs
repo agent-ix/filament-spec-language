@@ -4,13 +4,15 @@
 use super::*;
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-24")]
 pub(super) fn read_systems_interface(
     tokens: &[Token],
     index: usize,
     package: &str,
     parsed: &FormsSource,
+    refusal: &mut Option<Span>,
 ) -> Option<(ObjectRead, usize)> {
-    let (mut interface, next) = read_object(tokens, index, package, parsed)?;
+    let (mut interface, next) = read_object(tokens, index, package, parsed, refusal)?;
     interface.wire["kind"]["name"] = json!("interface");
     if let Some(fields) = interface.wire["fields"].as_array_mut() {
         for field in fields {
