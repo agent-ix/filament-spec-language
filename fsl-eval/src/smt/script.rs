@@ -165,6 +165,7 @@ impl SharedTerm {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn get_mut(&mut self) -> Option<&mut Term> {
         Arc::get_mut(self.0.as_mut()?)?.term.as_mut()
     }
@@ -366,6 +367,7 @@ impl SharedTerms {
         self.0.take()
     }
 
+    #[cfg(test)]
     pub(crate) fn get_mut(&mut self) -> Option<&mut [SharedTerm]> {
         let terms = Arc::get_mut(self.0.as_mut()?)?;
         Some(&mut terms.value.as_mut()?.children)
