@@ -1384,12 +1384,7 @@ mod tests {
             let reversed = pack(&layout, &state_with_value(reversed)).expect("reversed map packs");
             assert_eq!(packed, reversed, "map rows use canonical key order");
             let restored = unpack(&layout, &packed).expect("map restores");
-            assert_typed_round_trip(
-                ValueType::Map(admitted(
-                    MapType::new(range(), range(), bound).expect("map type"),
-                )),
-                (*field_value(&restored)).clone(),
-            );
+            assert_eq!(pack(&layout, &restored), Some(packed));
         });
     }
 
