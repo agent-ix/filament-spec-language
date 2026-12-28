@@ -2012,6 +2012,11 @@ mod tests {
     /// string came from; `fsl_replay::spine::call::convert_outcome`'s own
     /// tests cover that distinction.
     fn assert_undefined_renders(reason: &'static str) {
+        let detail = (reason == "malformed-number").then_some(
+            fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail {
+                scalar_index: fsl_foundation::scalar_wire::U64String(3),
+            },
+        );
         let source = formal_source();
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let route_ctx = test_route_context(&fixture);
@@ -2021,6 +2026,7 @@ mod tests {
             "seven",
             CallOutcome::Undefined {
                 reason,
+                detail,
                 location: None,
             },
             Some(filament_eval::ExecutionBackendChoice::Interpreter),
@@ -2029,6 +2035,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.exit_code, 10, "{reason}");
+        let mut outcome = serde_json::json!({"kind": "undefined", "reason": reason});
+        if reason == "malformed-number" {
+            outcome["detail"] = serde_json::json!({"scalar_index": "3"});
+        }
         assert_eq!(
             result.value.as_value(),
             &serde_json::json!({
@@ -2040,7 +2050,7 @@ mod tests {
                 },
                 "function": "seven",
                 "backend": "interpreter",
-                "outcome": {"kind": "undefined", "reason": reason},
+                "outcome": outcome,
             }),
             "{reason}"
         );
@@ -2059,6 +2069,7 @@ mod tests {
             "empty-reduction",
             "none-value",
             "sum-out-of-domain",
+            "malformed-number",
         ] {
             assert_undefined_renders(reason);
         }

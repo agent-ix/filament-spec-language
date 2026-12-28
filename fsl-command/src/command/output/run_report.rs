@@ -106,7 +106,9 @@ pub(super) fn spine_run_document(
                 location: location.as_ref().map(spine_location),
             }
         }
-        CallOutcome::Undefined { reason, .. } => types::SpineOutcome::Undefined { reason },
+        CallOutcome::Undefined { reason, detail, .. } => {
+            types::SpineOutcome::Undefined { reason, detail }
+        }
         // The stop's cause, configured bound and raising setting, as the
         // lifecycle document's `ResultLimit` reports them.
         CallOutcome::Incomplete(incomplete) => types::SpineOutcome::Incomplete {

@@ -238,6 +238,8 @@ pub enum CallOutcome {
     Undefined {
         /// The reason's tabled spelling.
         reason: &'static str,
+        /// The native diagnostic detail required for a malformed number.
+        detail: Option<fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail>,
         /// The expression location retained by the evaluator, when present.
         location: Option<Location>,
     },
@@ -3162,6 +3164,7 @@ pub fn convert_outcome_resolving(
         FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => {
             Ok(CallOutcome::Undefined {
                 reason: cause.undefined_record().reason.as_str(),
+                detail: None,
                 location,
             })
         }
@@ -3203,6 +3206,9 @@ fn convert_stop(
             record, None, location, sources,
         )?)),
         Stop::Semantic(SemanticStop::Undefined(reason)) => Ok(CallOutcome::Undefined {
+            detail: fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail::from_kernel(
+                &reason,
+            ),
             reason: kernel_undefined_reason(reason),
             location,
         }),

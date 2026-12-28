@@ -454,6 +454,7 @@ fn text_outcome_renders_execute_results_and_indeterminate_exit_code() {
     let undefined = OutcomeDocument::from_call(
         &mut CallOutcome::Undefined {
             reason: "sum-out-of-domain",
+            detail: None,
             location: None,
         },
         None,

@@ -257,6 +257,8 @@ pub(super) enum SpineOutcome {
     },
     Undefined {
         reason: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail>,
     },
     /// A stop at a limit `setting` raises, with its configured bound.
     Incomplete {

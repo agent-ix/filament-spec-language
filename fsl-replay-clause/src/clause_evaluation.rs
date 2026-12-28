@@ -589,6 +589,7 @@ mod tests {
     #[test]
     fn an_undefined_evaluation_settles_as_undefined() {
         let undefined = settle(ClauseDisposition::Evaluate(CallOutcome::Undefined {
+            detail: None,
             reason: "division-by-zero",
             location: None,
         }));

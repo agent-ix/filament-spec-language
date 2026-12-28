@@ -192,7 +192,9 @@ fn classify_clause_outcome(
             CallOutcome::FamilyIncomplete(_)
             | CallOutcome::RelationshipIncomplete(_)
             | CallOutcome::RelationshipLimit(_) => Err(DerivationRefusal::Exhausted),
-            CallOutcome::Undefined { reason, location } => location.map_or_else(
+            CallOutcome::Undefined {
+                reason, location, ..
+            } => location.map_or_else(
                 || {
                     Err(DerivationRefusal::Fault(InternalFault::new(
                         "replay",
@@ -335,6 +337,7 @@ mod tests {
         let error = classify_clause_outcome(
             ClauseDisposition::Evaluate(CallOutcome::Undefined {
                 reason: "division-by-zero",
+                detail: None,
                 location: Some(location.clone()),
             }),
             None,
@@ -373,6 +376,7 @@ mod tests {
         let error = classify_clause_outcome(
             ClauseDisposition::Evaluate(CallOutcome::Undefined {
                 reason: "division-by-zero",
+                detail: None,
                 location: Some(inner),
             }),
             None,

@@ -602,7 +602,10 @@ impl ClauseRunRecord {
                     locus: locus.as_ref(),
                     location: location.as_deref(),
                 },
-                Outcome::Undefined { reason } => NativeRunOutcome::Undefined(reason),
+                Outcome::Undefined { reason, detail } => NativeRunOutcome::Undefined {
+                    reason,
+                    detail: *detail,
+                },
                 Outcome::Stopped { .. } => return None,
                 Outcome::Incomplete {
                     limit,
@@ -657,7 +660,12 @@ pub enum NativeRunOutcome<'a> {
         location: Option<&'a CallLocation>,
     },
     /// The claim was undefined for this reason.
-    Undefined(&'a str),
+    Undefined {
+        /// The tabled reason.
+        reason: &'a str,
+        /// The required detail of a malformed number.
+        detail: Option<fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail>,
+    },
     /// A validated execution stop with its original typed occurrence and frames.
     Stopped(&'a fsl_foundation::stop_record::StopRecord),
     /// A stage-local limit or typed relationship admission reason.
@@ -950,6 +958,14 @@ fn validate_evaluation_incomplete(value: &Disposition) -> Result<(), NativeRunRe
 #[ix_trace_rs::string_edge]
 #[implements("FR-941-AC-8")]
 fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
+    if let Some(Outcome::Undefined { reason, detail }) = &value.outcome {
+        if (reason == "malformed-number") != detail.is_some() {
+            return Err(NativeRunReadError::invalid(
+                "disposition.outcome.detail",
+                "malformed-number requires scalar index detail",
+            ));
+        }
+    }
     let invalid = |member, reason| NativeRunReadError::invalid(member, reason);
     temporal::refuse_temporal_only_outcome(value.outcome.as_ref())?;
     if let Some(refusal) = &value.refusal {
@@ -2798,12 +2814,15 @@ pub fn item_run_disposition_value(
 /// serialization error.
 #[implements("FR-941-AC-8", "FR-100-AC-8")]
 pub fn undefined_item_disposition_value(
-    reason: &str,
+    cause: &fsl_eval::temporal::UndefinedCause,
 ) -> Result<serde_json::Value, NativeRunResultError> {
     let mut disposition =
         Disposition::new(super::ClauseRunStage::Evaluate, Category::Violation, None);
     disposition.truth = Some(false);
-    disposition.outcome = Some(Outcome::undefined(reason));
+    disposition.outcome = Some(Outcome::undefined_with_detail(
+        crate::undefined_reason(cause),
+        fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail::from_cause(cause),
+    ));
     validate_disposition(&disposition)?;
     let mut value = serde_json::to_value(disposition)?;
     value["basis"] = serde_json::to_value(SettlementBasis::DecisiveCounterexample)?;
