@@ -3,8 +3,8 @@
 
 use filament_exact::{
     BoundedQuantityType, Bounds, CardinalityBound, CarriedQuantityType, CollectionKind,
-    CollectionType, DecimalType, EffectiveId, EnumShape, FloatType, IntegerInterval, MapType,
-    NodeKey, ObjectReference, PopulationId, RationalDomain, Stop, StorageBudget, TextType,
+    CollectionType, DecimalType, EffectiveId, EnumShape, FieldValue, FloatType, IntegerInterval,
+    MapType, NodeKey, ObjectReference, PopulationId, RationalDomain, Stop, StorageBudget, TextType,
     UnionMember, UnitId, UniverseId, ValueType,
 };
 use ix_trace_rs::implements;
@@ -137,6 +137,15 @@ pub enum FieldInput<'a> {
         /// The original declared position.
         position: u32,
     },
+    /// An original object attribute in its effective slot order.
+    ObjectAttribute {
+        /// The checked declaration that owns the actual attribute.
+        declaration: Declaration<'a>,
+        /// The field's original name.
+        name: &'a str,
+        /// The attribute slot on the effective object type.
+        position: u32,
+    },
     /// A position in a built-in option or JSON payload.
     BuiltinPayload(u32),
 }
@@ -251,16 +260,43 @@ pub trait ReferenceTypeCatalog: Sync {
 }
 
 /// The live key census borrowed from the admitted original snapshot.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct PopulationObservation<'a> {
     members: &'a [ObjectReference],
     complete: bool,
+    values: Option<&'a dyn PopulationValues>,
+}
+
+impl std::fmt::Debug for PopulationObservation<'_> {
+    fn fmt(&self, printer: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        printer
+            .debug_struct("PopulationObservation")
+            .field("members", &self.members)
+            .field("complete", &self.complete)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Borrow live slots from the original admitted model snapshot.
+pub trait PopulationValues: Sync {
+    /// Return an object's original attribute at its effective slot position.
+    fn field(&self, object: &ObjectReference, position: usize) -> Option<(&str, &FieldValue)>;
 }
 
 impl<'a> PopulationObservation<'a> {
     /// Borrow the source's live keys in the snapshot's admitted order.
     pub const fn project(members: &'a [ObjectReference], complete: bool) -> Self {
-        Self { members, complete }
+        Self {
+            members,
+            complete,
+            values: None,
+        }
+    }
+
+    /// Join this census to its original snapshot's live field owner.
+    pub const fn with_values(mut self, values: &'a dyn PopulationValues) -> Self {
+        self.values = Some(values);
+        self
     }
 
     /// Live identity slots of this population, in its original order.
@@ -271,6 +307,29 @@ impl<'a> PopulationObservation<'a> {
     /// Whether the snapshot supplies a complete census for this population.
     pub const fn complete(&self) -> bool {
         self.complete
+    }
+
+    pub(crate) const fn values(&self) -> Option<&'a dyn PopulationValues> {
+        self.values
+    }
+}
+
+/// The checked field layout for one concrete population object type.
+#[derive(Clone, Debug)]
+pub struct PopulationObject<'a> {
+    pub(crate) concrete: &'a EffectiveId,
+    pub(crate) fields: Box<[Field]>,
+}
+
+impl<'a> PopulationObject<'a> {
+    /// The original effective object type.
+    pub const fn concrete(&self) -> &'a EffectiveId {
+        self.concrete
+    }
+
+    /// Every field in that type's effective declaration order.
+    pub fn fields(&self) -> &[Field] {
+        &self.fields
     }
 }
 
@@ -397,6 +456,8 @@ pub enum Shape<'a> {
         key: &'a PopulationId,
         /// The original observed live keys, independently of the population ID.
         observation: Option<PopulationObservation<'a>>,
+        /// Field layouts of the concrete object types admitted for the population.
+        objects: Box<[PopulationObject<'a>]>,
     },
 }
 

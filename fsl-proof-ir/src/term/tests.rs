@@ -713,11 +713,14 @@ fn ieee_observation_retains_signed_zero_separately_from_expression_equality() {
 #[test]
 #[trace("FSpec-FR-840-AC-2", "FSpec-FR-840-AC-5")]
 fn population_transport_retains_snapshot_order_and_distinguishes_empty_completeness() {
-    use crate::shape::{PopulationObservation, ReferenceDomain, ReferenceTypeCatalog};
+    use crate::shape::{
+        PopulationObject, PopulationObservation, PopulationValues, ReferenceDomain,
+        ReferenceTypeCatalog,
+    };
     use crate::transport::{admit, Occurrence as Event, TransportError};
     use filament_exact::{
-        CardinalityBound, EffectiveId, ObjectId, ObjectReference, PathSegment, PopulationId,
-        UniverseId,
+        CardinalityBound, EffectiveId, FieldValue, ObjectId, ObjectReference, PathSegment,
+        PopulationId, UniverseId,
     };
 
     struct Model;
@@ -731,6 +734,12 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
         ) -> Result<bool, Stop> {
             bounds.poll()?;
             Ok(actual == expected)
+        }
+    }
+    struct ObservedFields(FieldValue);
+    impl PopulationValues for ObservedFields {
+        fn field(&self, _: &ObjectReference, position: usize) -> Option<(&str, &FieldValue)> {
+            (position == 0).then_some(("enabled", &self.0))
         }
     }
 
@@ -757,6 +766,7 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
     let members = [reference("first"), reference("second")];
     let original_types = [(effective.clone(), universe.clone())];
     let model = Model;
+    let fields = ObservedFields(FieldValue::Present(Value::Boolean(false)));
     let boolean = ValueType::Boolean;
     let member = Member::inputs(owner, &boolean);
     let mut draft = Draft::open(&member);
@@ -773,12 +783,27 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
             )),
         )
         .unwrap();
+    let enabled = draft
+        .builder
+        .field(
+            FieldInput::ObjectAttribute {
+                declaration: owner,
+                name: "enabled",
+                position: 0,
+            },
+            draft.boolean,
+            Presence::Required,
+        )
+        .unwrap();
+    let with_live = PopulationObservation::project(&members, true).with_values(&fields);
+    let with_partial = PopulationObservation::project(&[], false).with_values(&fields);
+    let with_empty = PopulationObservation::project(&[], true).with_values(&fields);
     let [live, incomplete, complete, missing, too_many] = [
-        (Some(PopulationObservation::project(&members, true)), 2),
-        (Some(PopulationObservation::project(&[], false)), 2),
-        (Some(PopulationObservation::project(&[], true)), 2),
+        (Some(with_live), 2),
+        (Some(with_partial), 2),
+        (Some(with_empty), 2),
         (None, 2),
-        (Some(PopulationObservation::project(&members, true)), 1),
+        (Some(with_live), 1),
     ]
     .map(|(observation, max)| {
         let shape = draft.builder.reserve_shape().unwrap();
@@ -791,6 +816,10 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
                     cap: Size::Finite(CardinalityBound::at_most(max)),
                     key: &key,
                     observation,
+                    objects: Box::new([PopulationObject {
+                        concrete: &effective,
+                        fields: Box::new([enabled.clone()]),
+                    }]),
                 },
             )
             .unwrap();
@@ -807,17 +836,20 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
         let admitted = admit(program, shape, &handle, &bounds, &storage).unwrap();
         let mut census = Vec::new();
         let mut completeness = None;
+        let mut observations = 0;
         admitted
             .walk(&bounds, &storage, |event| {
                 match event {
                     Event::PopulationComplete(complete) => completeness = Some(complete),
                     Event::PopulationMember(member) => census.push(member),
+                    Event::Exact(Value::Boolean(false)) => observations += 1,
                     _ => {}
                 }
                 Ok(())
             })
             .unwrap();
         assert_eq!(completeness, Some(distinct_complete));
+        assert_eq!(observations, expected.len());
         assert!(census.into_iter().eq(expected));
     }
     assert!(matches!(

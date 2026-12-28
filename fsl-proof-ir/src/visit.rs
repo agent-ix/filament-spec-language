@@ -23,6 +23,8 @@ pub enum Edge {
     Value,
     /// An object of the original population.
     PopulationObject,
+    /// A field of an allowed concrete population object.
+    PopulationField(FieldId),
 }
 
 /// An event from the ordered shape walk.
@@ -79,8 +81,26 @@ impl Edges {
             Shape::Map { key, val, .. } => [(Edge::Key, Some(*key)), (Edge::Value, Some(*val))]
                 .get(position)
                 .copied()?,
-            Shape::Population { object, .. } => {
-                (position == 0).then_some((Edge::PopulationObject, Some(*object)))?
+            Shape::Population {
+                object, objects, ..
+            } => {
+                if position == 0 {
+                    (Edge::PopulationObject, Some(*object))
+                } else {
+                    loop {
+                        let object = objects.get(self.position - 1)?;
+                        let field = self.payload.unwrap_or_default();
+                        if let Some(member) = object.fields().get(field) {
+                            self.payload = Some(field + 1);
+                            return Some((
+                                Edge::PopulationField(member.name()),
+                                Some(member.shape()),
+                            ));
+                        }
+                        self.position += 1;
+                        self.payload = None;
+                    }
+                }
             }
         };
         self.position += 1;

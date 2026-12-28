@@ -1454,7 +1454,9 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     ) -> Result<Field, Diagnostic<'a>> {
         self.require(shape.arena, shape.index, self.shapes.len())?;
         match original {
-            FieldInput::Named { declaration, .. } | FieldInput::Position { declaration, .. } => {
+            FieldInput::Named { declaration, .. }
+            | FieldInput::Position { declaration, .. }
+            | FieldInput::ObjectAttribute { declaration, .. } => {
                 self.require_origin(declaration)?;
             }
             FieldInput::BuiltinPayload(_) => {}

@@ -10,7 +10,8 @@ use ix_trace_rs::implements;
 
 use crate::law::Law;
 use crate::shape::{
-    Field, Order, Presence, QuantityDomain, ScalarLaw, Shape, Size, SumDeclaration, Tag,
+    Field, FieldInput, Order, PopulationValues, Presence, QuantityDomain, ScalarLaw, Shape, Size,
+    SumDeclaration, Tag,
 };
 use crate::term::{FieldId, LawId, Program, ShapeId};
 use crate::visit::Edge;
@@ -364,10 +365,47 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
                 Some(Child::PopulationMember(index, member)) => {
                     let child = child_shape(self.program, shape, Edge::PopulationObject)?;
                     walk.population_member(child, index, member, &mut visit)?;
+                    walk.population_fields(shape, member)?;
+                }
+                Some(Child::PopulationField(index, field, slot)) => {
+                    let (name, slot) = slot.ok_or(TransportError::MissingObservation(shape))?;
+                    if !matches!(
+                        self.program.field_identity(field.name()),
+                        Some(FieldInput::ObjectAttribute {
+                            name: original,
+                            position,
+                            ..
+                        }) if original == name && position as usize == index
+                    ) {
+                        return Err(TransportError::Domain(shape));
+                    }
+                    let state = match slot {
+                        FieldValue::Present(_) => FieldState::Present,
+                        FieldValue::Absent => FieldState::Absent,
+                        FieldValue::Null => FieldState::Null,
+                    };
+                    if checking && !permits(field.presence(), state) {
+                        return Err(TransportError::Discriminant(shape));
+                    }
+                    visit(Occurrence::Field(field.name(), state))?;
+                    if let FieldValue::Present(value) = slot {
+                        walk.enter(
+                            field.shape(),
+                            Some(Position {
+                                edge: Edge::PopulationField(field.name()),
+                                index,
+                            }),
+                            value,
+                            &mut visit,
+                        )?;
+                    }
                 }
                 None => {
+                    let entered = frame.entered;
                     walk.frames.pop();
-                    visit(Occurrence::Exit(shape))?;
+                    if entered {
+                        visit(Occurrence::Exit(shape))?;
+                    }
                 }
             }
         }
@@ -397,6 +435,7 @@ struct Walk<'program, 'source, 'value> {
 
 struct Frame<'program, 'value> {
     shape: ShapeId,
+    entered: bool,
     children: Children<'program, 'value>,
 }
 
@@ -427,6 +466,7 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
         }
         self.push(Frame {
             shape: id,
+            entered: true,
             children,
         })?;
         Ok(())
@@ -742,6 +782,42 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
         Ok(())
     }
 
+    fn population_fields(
+        &mut self,
+        id: ShapeId,
+        member: &'value ObjectReference,
+    ) -> Result<(), TransportError> {
+        let Some(Shape::Population {
+            objects,
+            observation,
+            ..
+        }) = self.program.shape(id)
+        else {
+            return Err(TransportError::Domain(id));
+        };
+        let records = observation.and_then(|original| original.values());
+        if records.is_none() && objects.is_empty() {
+            return Ok(());
+        }
+        let records = records.ok_or(TransportError::MissingObservation(id))?;
+        for original in objects {
+            self.bounds.poll()?;
+            if original.concrete() == member.object_type() {
+                self.push(Frame {
+                    shape: id,
+                    entered: false,
+                    children: Children::PopulationFields {
+                        fields: original.fields().iter().enumerate(),
+                        records,
+                        member,
+                    },
+                })?;
+                return Ok(());
+            }
+        }
+        Err(TransportError::Domain(id))
+    }
+
     fn push(&mut self, frame: Frame<'program, 'value>) -> Result<(), Stop> {
         push(&mut self.frames, &mut self.occupied, self.storage, frame)
     }
@@ -918,6 +994,11 @@ enum Children<'program, 'value> {
     Text(std::iter::Enumerate<std::str::Chars<'value>>),
     Bytes(Indexed<'value, u8>),
     Population(Indexed<'value, ObjectReference>),
+    PopulationFields {
+        fields: Indexed<'program, Field>,
+        records: &'value dyn PopulationValues,
+        member: &'value ObjectReference,
+    },
 }
 
 enum Child<'program, 'value> {
@@ -927,6 +1008,11 @@ enum Child<'program, 'value> {
     Unicode(usize, char),
     Octet(usize, u8),
     PopulationMember(usize, &'value ObjectReference),
+    PopulationField(
+        usize,
+        &'program Field,
+        Option<(&'value str, &'value FieldValue)>,
+    ),
 }
 
 impl<'program, 'value> Children<'program, 'value> {
@@ -994,6 +1080,14 @@ impl<'program, 'value> Children<'program, 'value> {
             Self::Population(members) => {
                 let (index, member) = members.next()?;
                 Child::PopulationMember(index, member)
+            }
+            Self::PopulationFields {
+                fields,
+                records,
+                member,
+            } => {
+                let (index, field) = fields.next()?;
+                Child::PopulationField(index, field, records.field(member, index))
             }
         };
         Some(child)

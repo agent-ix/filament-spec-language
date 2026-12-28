@@ -6,12 +6,12 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_contract_model::{
-    CheckedPackageV2, RequirementItemRow, RequirementRecord, SelectedExactIdentities,
-    SelectedExactIdentity,
+    CheckedOccurrenceRole, CheckedPackageV2, RequirementItemRow, RequirementRecord,
+    SelectedExactIdentities, SelectedExactIdentity,
 };
 use filament_exact::{
-    Bounds, CardinalityBound, CollectionKind, CollectionType, EffectiveId, Integer,
-    IntegerInterval, Stop, StorageBudget, ValueType,
+    Bounds, CardinalityBound, CollectionKind, CollectionType, EffectiveId, FieldValue, Integer,
+    IntegerInterval, ObjectReference, PopulationId, Stop, StorageBudget, ValueType,
 };
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
@@ -31,7 +31,8 @@ use ix_trace_rs::implements;
 use super::BarePackage;
 use crate::AdmittedProtocolObservation;
 use fsl_proof_ir::shape::{
-    Declarations, DomainSite, Nominal, PopulationObservation, ReferenceDomain, ReferenceTypeCatalog,
+    Declarations, DeclaredField, DomainSite, FieldInput, Nominal, PopulationObservation,
+    PopulationValues, Presence, ReferenceDomain, ReferenceTypeCatalog,
 };
 use fsl_proof_ir::term::{
     prepare_member, Bounds as ProofBounds, Diagnostic, DiagnosticCode, Invocation, MemberOrigin,
@@ -356,10 +357,130 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         let environment = self.original.observation.environment();
         let binding = environment.population_provenance(identity.node())?;
         let key = binding.declaration().node.as_str();
-        Some(PopulationObservation::project(
-            environment.population_members_by_declaration(key)?,
-            environment.population_completeness().get(key).copied()?,
-        ))
+        Some(
+            PopulationObservation::project(
+                environment.population_members_by_declaration(key)?,
+                environment.population_completeness().get(key).copied()?,
+            )
+            .with_values(self.original.observation),
+        )
+    }
+
+    fn population_objects(
+        &self,
+        selected: Occurrence<'a>,
+        population: &PopulationId,
+        target: &EffectiveId,
+        visit: &mut dyn FnMut(
+            &'a EffectiveId,
+            &mut dyn Iterator<Item = Result<DeclaredField<'a>, ProofRefusal<'a>>>,
+        ) -> Result<(), ProofRefusal<'a>>,
+    ) -> Result<(), ProofRefusal<'a>> {
+        if !std::ptr::eq(selected.package(), self.original.package) {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, selected).into());
+        }
+        let missing = || Diagnostic::at(DiagnosticCode::MissingMember, selected);
+        let environment = self.original.observation.environment();
+        let population = environment
+            .population_provenance(population.node())
+            .ok_or_else(missing)?;
+        let model = self.original.prepared.model();
+        let types = model.type_environment();
+        for object in types.object_types() {
+            self.bounds.poll()?;
+            let concrete = object.key_ref();
+            if !types.conforms(concrete, target, self.bounds, self.storage)? {
+                continue;
+            }
+            let original = model
+                .declaration_key_with_work(concrete, &mut |_| self.bounds.poll())?
+                .ok_or_else(missing)?;
+            if model.is_abstract(original) {
+                continue;
+            }
+            let mut within = false;
+            for (declared, _) in population.member_types() {
+                self.bounds.poll()?;
+                if types.conforms(concrete, declared, self.bounds, self.storage)? {
+                    within = true;
+                    break;
+                }
+            }
+            if !within {
+                continue;
+            }
+            let attributes = types
+                .attributes(concrete.checked_copy(self.bounds, self.storage)?)
+                .ok_or_else(missing)?;
+            let mut fields = attributes.iter().enumerate().map(|(position, attribute)| {
+                self.bounds.poll()?;
+                let owner = self.original_object_declaration(&attribute.owner(), selected)?;
+                let field = attribute.field();
+                let presence = match field.presence() {
+                    filament_exact::Presence::Required => Presence::Required,
+                    filament_exact::Presence::Optional => Presence::OptionalNullable,
+                };
+                Ok(DeclaredField {
+                    identity: FieldInput::ObjectAttribute {
+                        declaration: owner,
+                        name: field.name(),
+                        position: u32::try_from(position)
+                            .map_err(|_| Diagnostic::at(DiagnosticCode::Capacity, selected))?,
+                    },
+                    ty: field.value_type(),
+                    presence,
+                })
+            });
+            visit(concrete, &mut fields)?;
+        }
+        Ok(())
+    }
+}
+
+impl<'a, D: Declarations<'a>> ObservedDeclarations<'a, D> {
+    fn original_object_declaration(
+        &self,
+        identity: &EffectiveId,
+        selected: Occurrence<'a>,
+    ) -> Result<Occurrence<'a>, ProofRefusal<'a>> {
+        let package = self.original.package;
+        let missing = || Diagnostic::at(DiagnosticCode::MissingMember, selected);
+        let mut original = None;
+        for row in self.exact_identities().declaration_rows() {
+            self.bounds.poll()?;
+            if matches!(&row.exact_identity, SelectedExactIdentity::Object(candidate) if candidate == identity)
+            {
+                original = Some(&row.structural_node);
+                break;
+            }
+        }
+        let original = original.ok_or_else(missing)?;
+        for node in &package.resolved_graph().nodes {
+            self.bounds.poll()?;
+            if package.structural_key(&node.node_id) == Some(original) {
+                let mut declarations = node
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Declaration);
+                let declaration = declarations.next().ok_or_else(missing)?;
+                if declarations.next().is_some() {
+                    return Err(Diagnostic::at(DiagnosticCode::DuplicateMember, selected).into());
+                }
+                return Occurrence::from_checked(package, &node.node_id, declaration)
+                    .ok_or_else(|| missing().into());
+            }
+        }
+        Err(missing().into())
+    }
+}
+
+impl PopulationValues for AdmittedProtocolObservation<'static> {
+    fn field(&self, object: &ObjectReference, position: usize) -> Option<(&str, &FieldValue)> {
+        self.environment()
+            .objects()
+            .object(object)?
+            .iter()
+            .nth(position)
     }
 }
 

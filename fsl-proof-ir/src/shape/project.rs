@@ -6,16 +6,19 @@ use filament_contract_model::{
     SelectedExactIdentity, SelectedSourceUnionRow,
 };
 use filament_exact::{
-    Bounds, CardinalityBound, Needed, NodeKey, PhysicalStop, PopulationId, Stop, StorageBudget,
-    StorageLease, UnionMember, ValueType,
+    Bounds, CardinalityBound, EffectiveId, Needed, NodeKey, PhysicalStop, PopulationId, Stop,
+    StorageBudget, StorageLease, UnionMember, ValueType,
 };
 use ix_trace_rs::implements;
 
 use super::{
-    Field, FieldInput, Order, PopulationObservation, Presence, ProductDeclaration, ReferenceDomain,
-    ScalarLaw, Shape, ShapeInput, Size, SumDeclaration, UnicodeProfile,
+    Field, FieldInput, Order, PopulationObject, PopulationObservation, Presence,
+    ProductDeclaration, ReferenceDomain, ScalarLaw, Shape, ShapeInput, Size, SumDeclaration,
+    UnicodeProfile,
 };
-use crate::term::{Diagnostic, DiagnosticCode, ProgramBuilder, ProofRefusal, ReadSite, ShapeId};
+use crate::term::{
+    Diagnostic, DiagnosticCode, Occurrence, ProgramBuilder, ProofRefusal, ReadSite, ShapeId,
+};
 
 /// One original declared field, including its Exact positional type.
 #[derive(Clone, Copy, Debug)]
@@ -61,6 +64,8 @@ pub enum DomainStep<'a> {
     Value,
     /// A population member.
     PopulationObject,
+    /// The fields of one admitted concrete object in the population.
+    ConcreteObject(&'a EffectiveId),
 }
 
 #[derive(Clone, Copy)]
@@ -115,6 +120,23 @@ pub trait Declarations<'a> {
     /// The original observed live keys for this exact population identity.
     fn population_observation(&self, _: &PopulationId) -> Option<PopulationObservation<'a>> {
         None
+    }
+
+    /// Visit the effective fields of every allowed concrete population type.
+    ///
+    /// The declaration owner keeps the original slots and types borrowed for
+    /// the checked shape arena. The live census does not select the types.
+    fn population_objects(
+        &self,
+        _: Occurrence<'a>,
+        _: &PopulationId,
+        _: &EffectiveId,
+        _: &mut dyn FnMut(
+            &'a EffectiveId,
+            &mut dyn Iterator<Item = Result<'a, DeclaredField<'a>>>,
+        ) -> Result<'a, ()>,
+    ) -> Result<'a, ()> {
+        Ok(())
     }
 }
 
@@ -253,10 +275,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         retain::<FieldInput<'_>>(&mut self.retained, fields.len())?;
         let mut projected = Vec::new();
         for field in fields {
-            self.bounds.poll()?;
-            let position = self.position(DomainStep::Field(field.identity), parent)?;
-            let shape = self.enqueue(field.ty, Some(position))?;
-            let projected_field = self.builder.field(field.identity, shape, field.presence)?;
+            let projected_field = self.field(*field, parent)?;
             push(
                 &mut projected,
                 projected_field,
@@ -265,6 +284,13 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             )?;
         }
         Ok(projected.into_boxed_slice())
+    }
+
+    fn field(&mut self, field: DeclaredField<'a>, parent: Option<usize>) -> Result<'a, Field> {
+        self.bounds.poll()?;
+        let position = self.position(DomainStep::Field(field.identity), parent)?;
+        let shape = self.enqueue(field.ty, Some(position))?;
+        Ok(self.builder.field(field.identity, shape, field.presence)?)
     }
 
     fn shape(&mut self, ty: &'a ValueType) -> Result<'a, Shape<'a>> {
@@ -354,6 +380,10 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     .declarations
                     .population(self.site(ty))?
                     .ok_or_else(missing)?;
+                let ValueType::Reference(target) = object else {
+                    return Err(missing().into());
+                };
+                let objects = self.population_objects(key, target)?;
                 Shape::Population {
                     object: self.child(object, DomainStep::PopulationObject)?,
                     cap: size(cap.map(|max| {
@@ -361,9 +391,49 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     })),
                     key,
                     observation: self.declarations.population_observation(key),
+                    objects,
                 }
             }
         })
+    }
+
+    fn population_objects(
+        &mut self,
+        key: &PopulationId,
+        target: &EffectiveId,
+    ) -> Result<'a, Box<[PopulationObject<'a>]>> {
+        let declarations = self.declarations;
+        let mut objects = Vec::new();
+        let population = self.position(DomainStep::PopulationObject, self.position)?;
+        declarations.population_objects(
+            self.read.occurrence(),
+            key,
+            target,
+            &mut |concrete, fields| {
+                self.bounds.poll()?;
+                let position =
+                    self.position(DomainStep::ConcreteObject(concrete), Some(population))?;
+                let mut projected = Vec::new();
+                for field in fields {
+                    retain::<Field>(&mut self.retained, 1)?;
+                    retain::<FieldInput<'_>>(&mut self.retained, 1)?;
+                    let field = self.field(field?, Some(position))?;
+                    push(&mut projected, field, &mut self.scratch, self.storage)?;
+                }
+                retain::<PopulationObject<'_>>(&mut self.retained, 1)?;
+                push(
+                    &mut objects,
+                    PopulationObject {
+                        concrete,
+                        fields: projected.into_boxed_slice(),
+                    },
+                    &mut self.scratch,
+                    self.storage,
+                )?;
+                Ok(())
+            },
+        )?;
+        Ok(objects.into_boxed_slice())
     }
 
     fn nominal<'id>(
