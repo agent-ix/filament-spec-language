@@ -7,6 +7,8 @@ use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
 use filament_exact::{Bounds, StorageBudget};
 use fsl_foundation::RequestIndex;
 use fsl_package::proof::{Occurrence, ProofJob, ProofSelectionRefusal, ProofTarget};
+use fsl_package::{BareSupply, ReadEqualityRows, ReadIdentityRows};
+use std::sync::Arc;
 
 use super::{
     capability_from_row, source_invariant, GenerateAdmittedInputs, GenerateClaimContext,
@@ -25,7 +27,17 @@ pub enum GenerateProofTarget<'a> {
 
 pub(super) enum GenerateProofAuthority {
     Source(Option<fsl_foundation::Source>),
-    Package(std::sync::Arc<filament_contract_model::CheckedPackageV2>),
+    Package {
+        checked: Arc<filament_contract_model::CheckedPackageV2>,
+        identities: Arc<ReadIdentityRows>,
+        equality: Option<Arc<ReadEqualityRows>>,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum GenerateProofAcquisition<'a> {
+    Source(&'a super::GenerateSourceHandoff),
+    Package(BareSupply<'a>),
 }
 
 impl GenerateProofAuthority {
@@ -38,21 +50,23 @@ impl GenerateProofAuthority {
                     .and_then(Result::ok)
                     .map(|parsed| parsed.source().clone()),
             ),
-            GenerateAdmittedInputs::Package(package) => {
-                Self::Package(std::sync::Arc::clone(package.shared_package()))
-            }
+            GenerateAdmittedInputs::Package(package) => Self::Package {
+                checked: Arc::clone(package.shared_package()),
+                identities: Arc::clone(&package.identity_rows),
+                equality: package.equality_rows.clone(),
+            },
         }
     }
 
     /// Authenticate the checked package before resolving the selected proof items.
     #[implements("FSpec-FR-840-AC-6")]
     pub(super) fn proof_source<'a>(
-        &self,
+        &'a self,
         prepared: &'a impl GeneratePrepared,
         selected: &filament_contract_model::CheckedPackageV2,
         items: &[GenerateRequestItem],
         selections: &[GenerateSelection],
-    ) -> Result<Option<&'a super::GenerateSourceHandoff>, ProofSelectionRefusal> {
+    ) -> Result<Option<GenerateProofAcquisition<'a>>, ProofSelectionRefusal> {
         if !items.iter().zip(selections).any(|(item, selection)| {
             item.target == GenerateTarget::ProofHarness
                 && matches!(selection, GenerateSelection::Selected { .. })
@@ -65,10 +79,20 @@ impl GenerateProofAuthority {
                 if handoff.source_unit().source().same_document(original)
                     && std::ptr::eq(handoff.checked_package().as_ref(), selected) =>
             {
-                Ok(Some(handoff))
+                Ok(Some(GenerateProofAcquisition::Source(handoff)))
             }
-            (Self::Package(original), None) if std::ptr::eq(original.as_ref(), selected) => {
-                Ok(None)
+            (
+                Self::Package {
+                    checked,
+                    identities,
+                    equality,
+                },
+                None,
+            ) if std::ptr::eq(checked.as_ref(), selected) => {
+                Ok(Some(GenerateProofAcquisition::Package(BareSupply {
+                    identities,
+                    equality: equality.as_deref(),
+                })))
             }
             _ => Err(ProofSelectionRefusal::ForeignPackage),
         }
@@ -76,7 +100,7 @@ impl GenerateProofAuthority {
 }
 
 pub(super) fn prepare_proof_target<'a>(
-    source: Option<&'a super::GenerateSourceHandoff>,
+    source: Option<GenerateProofAcquisition<'a>>,
     job: &ProofJob<'a>,
     bounds: &Bounds,
     storage: &StorageBudget,

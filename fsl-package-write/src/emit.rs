@@ -78,7 +78,9 @@ use ix_trace_rs::string_edge;
 pub(crate) use super::TemporalClockSelection;
 use super::CheckedPackage;
 use crate::checked::Import;
-use crate::operation_rows::{operation_body_rows, operation_effect_rows};
+use crate::operation_rows::{
+    collection_layers, operation_body_rows, operation_effect_rows, source_operation_declaration_row,
+};
 use crate::read::{
     AdmittedPackages, CheckedConstraintTarget, CheckedGuardPart,
     CheckedResetTarget, ClockComparison, ClockConstraintNode, ClockGuardNode, ClockResetNode,
@@ -11204,102 +11206,11 @@ fn source_object_rows(
             if operation.owner != object.key {
                 continue;
             }
-            let name = operation
-                .key
-                .node
-                .strip_prefix(&format!("{}/", operation.owner.node))
-                .filter(|name| !name.is_empty() && !name.contains('/'))
-                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-            let operation_name = name;
-            let identity: Box<str> = format!("{}::{name}", source_identity.as_str()).into();
-            let query = operation.result.is_some() && operation.effect.is_empty();
-            let parameter_prefix = format!("{}/", operation.key.node);
-            let clock_parameters = operation
-                .parameters
-                .iter()
-                .filter(|parameter| {
-                    parameter.value_type
-                        == fsl_semantics::model::domain_package::ValueTypeRef::Clock
-                })
-                .map(|parameter| {
-                    parameter
-                        .key
-                        .node
-                        .strip_prefix(&parameter_prefix)
-                        .filter(|name| !name.is_empty() && !name.contains('/'))
-                        .map(Box::<str>::from)
-                        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            // FSpec FR-610 "Identity rows": a data entry for a parameter whose
-            // type has a node, a clock entry (the type's rendering) for one
-            // whose type has none.
-            let parameters = operation
-                .parameters
-                .iter()
-                .map(|parameter| {
-                    let name = parameter
-                        .key
-                        .node
-                        .strip_prefix(&parameter_prefix)
-                        .filter(|name| !name.is_empty() && !name.contains('/'))
-                        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-                    let declared = graph
-                        .source_parameter_node(&node.key(), operation_name, name)
-                        .and_then(|key| emitted.get(key));
-                    let node = match (declared, parameter.value_type.as_package()) {
-                        (Some(node), _) => Some(node),
-                        (None, Some(key)) => emitted.get(
-                            &fsl_semantics::model::key::object_type_node_key(key, bounds, storage)?,
-                        ),
-                        (None, None) => None,
-                    };
-                    Ok(match node {
-                        Some(node) => SelectedSourceObjectMember::data(
-                            name,
-                            node.clone(),
-                            parameter.presence == filament_exact::Presence::Optional,
-                        ),
-                        None => {
-                            let collections = collection_layers(&parameter.multiplicity);
-                            let element = parameter.value_type.identity(bounds, storage)?;
-                            let rendering = match collections.first() {
-                                Some(layer) => {
-                                    let wrapper =
-                                        crate::read::source_model_read::collection_wrapper(
-                                            &layer.kind,
-                                        )
-                                        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-                                    // The wrapper encloses the element's spelling, and the
-                                    // `resolved:` marker leads the whole rendering.
-                                    match element.strip_prefix("resolved:") {
-                                        Some(element) => {
-                                            format!("resolved:{wrapper}<{element}>")
-                                        }
-                                        None => format!("{wrapper}<{element}>"),
-                                    }
-                                }
-                                None => element,
-                            };
-                            let mut member = SelectedSourceObjectMember::clock(name, rendering);
-                            member.collections = collections;
-                            member
-                        }
-                    })
-                })
-                .collect::<Result<Vec<_>, EmitRefusal>>()?;
-            operations.push(
-                fsl_package_base::internal::source_object_operation_facts_row(
-                    identity.clone(),
-                    query,
-                ),
-            );
-            row_operations.push(filament_contract_model::SelectedSourceObjectOperation {
-                identity,
-                query,
-                clock_parameters,
-                parameters,
-            });
+            let row = source_operation_declaration_row(
+                graph, emitted, &node.key(), source_identity.as_str(), operation, bounds, storage,
+            )?;
+            operations.push(fsl_package_base::internal::source_object_operation_facts_row(row.identity.clone(), row.query));
+            row_operations.push(row);
         }
         rows.push((
             filament_contract_model::SelectedSourceObjectRow {
@@ -14774,32 +14685,6 @@ mod protocol_requirements;
 mod time_source_lookup;
 mod time_source_nodes;
 mod timed_order;
-
-/// The collection layer of a source operation parameter whose multiplicity is
-/// not exactly one value (FR-789 "Rendering"): the kind its ordering and
-/// uniqueness spell and its bounds, so a reader rebuilds the multiplicity the
-/// rendering of the element type does not carry. A single-valued parameter has
-/// no layer.
-fn collection_layers(
-    multiplicity: &fsl_semantics::model::domain_package::Multiplicity,
-) -> Vec<filament_contract_model::SelectedClockCollectionLayer> {
-    if multiplicity.lower == 1 && multiplicity.upper == Some(1) {
-        return Vec::new();
-    }
-    let kind = match (multiplicity.ordered, multiplicity.unique) {
-        (true, false) => "sequence",
-        (false, true) => "set",
-        (true, true) => "ordered_set",
-        (false, false) => "bag",
-    };
-    vec![filament_contract_model::SelectedClockCollectionLayer {
-        kind: kind.into(),
-        minimum: multiplicity.lower.to_string().into(),
-        maximum: multiplicity
-            .upper
-            .map_or_else(|| "unbounded".into(), |upper| upper.to_string().into()),
-    }]
-}
 
 /// FSpec FR-322 "Timed-model nodes" and "Every node has one or more exact
 /// source occurrences": derived timed nodes of equal content are one node, so

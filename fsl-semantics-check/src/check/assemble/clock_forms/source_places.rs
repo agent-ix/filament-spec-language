@@ -87,13 +87,10 @@ struct Pending<'a> {
     visiting: Vec<&'a str>,
 }
 
-pub(in crate::check::assemble) fn source_places(
+pub(in crate::check::assemble) fn type_declarations(
     forms: &[DeclarationForm],
-    names: &impl TypeNames,
-    inherited: &BTreeMap<NodeKey, SourceClockLayout>,
-    needed: &BTreeSet<NodeKey>,
-) -> Result<BTreeMap<NodeKey, SourceClockLayout>, filament_exact::Stop> {
-    let declarations: BTreeMap<&str, &DeclarationForm> = forms
+) -> BTreeMap<&str, &DeclarationForm> {
+    forms
         .iter()
         .filter_map(|form| {
             let name = match form {
@@ -105,7 +102,16 @@ pub(in crate::check::assemble) fn source_places(
             };
             Some((name.as_str(), form))
         })
-        .collect();
+        .collect()
+}
+
+pub(in crate::check::assemble) fn source_places(
+    forms: &[DeclarationForm],
+    names: &impl TypeNames,
+    inherited: &BTreeMap<NodeKey, SourceClockLayout>,
+    needed: &BTreeSet<NodeKey>,
+) -> Result<BTreeMap<NodeKey, SourceClockLayout>, filament_exact::Stop> {
+    let declarations = type_declarations(forms);
     let mut result = inherited.clone();
     let render =
         |form: &TypeForm| type_identity(form, names, inherited, &declarations, names.exact());
@@ -284,6 +290,17 @@ fn clock_entry(
         }
     }
     Ok(None)
+}
+
+pub(in crate::check::assemble) fn clock_result(
+    form: &TypeForm,
+    declarations: &BTreeMap<&str, &DeclarationForm>,
+    names: &impl TypeNames,
+) -> Result<Option<SourceClockEntry>, Stop> {
+    let inherited = BTreeMap::new();
+    clock_entry(form, false, declarations, &|form| {
+        type_identity(form, names, &inherited, declarations, names.exact())
+    })
 }
 
 /// The authored members of `declaration` when one of them is a clock.

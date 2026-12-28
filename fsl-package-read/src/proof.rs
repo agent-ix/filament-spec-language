@@ -14,8 +14,12 @@ pub use fsl_proof_ir::term::{
 };
 
 mod protocol_targets;
+mod source_invariant;
 mod target;
 pub use protocol_targets::{ProtocolCall, ProtocolVisit};
+pub use source_invariant::{
+    BareInvariantMembers, BareInvariantOperation, ReadOperationResult, SourceInvariantSelection,
+};
 pub use target::{CheckedInvocation, ProofSubject, ProofTarget};
 
 /// The authenticated checked subject of a proof. The request owner lends

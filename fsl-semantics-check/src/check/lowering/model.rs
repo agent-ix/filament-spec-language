@@ -98,19 +98,7 @@ pub(crate) struct PackagePlace {
     pub(crate) source: bool,
 }
 
-/// One clock member of a source record, tuple or union payload, as FSpec
-/// FR-367 "Member entries" writes it: the FSpec FR-789 rendering of its type
-/// and its collection layers, outermost first.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SourceClockEntry {
-    /// The rendered type, as the member's `resolved_path` row spells it.
-    pub member_type: String,
-    /// Whether the member is optional.
-    pub optional: bool,
-    /// Each collection layer's kind, minimum and maximum (`unbounded` with
-    /// none).
-    pub collections: Vec<(String, String, String)>,
-}
+pub use crate::model::spelling::SourceClockEntry;
 
 /// The authored members of a source record, tuple or union that holds a
 /// clock directly, in declaration order: `None` for a data member, which has

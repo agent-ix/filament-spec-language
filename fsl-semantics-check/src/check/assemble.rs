@@ -3936,6 +3936,8 @@ fn resolve_source_object_members(
     } = context;
     let mut normalized_fields = BTreeMap::new();
     let mut normalized_operations = BTreeMap::new();
+    let mut clock_results = BTreeMap::new();
+    let clock_declarations = clock_forms::type_declarations(&unit.source_types);
     let mut operation_spans = BTreeMap::new();
     let reference_models = models
         .iter()
@@ -4098,24 +4100,22 @@ fn resolve_source_object_members(
                     Err(error) => errors.push(resolution_error(unit, error)),
                 }
             }
-            let (result, clock_result) = match &operation.result {
-                Some(form) if matches!(&form.head, TypeFormHead::Builtin(BuiltinType::Clock)) => {
-                    (None, true)
+            let (result, clock_entry) = match source_spellings::operation_result(
+                operation.result.as_ref(),
+                &clock_declarations,
+                &object_names,
+                unit,
+            ) {
+                Ok(result) => result,
+                Err(error) => {
+                    errors.push(error);
+                    (None, None)
                 }
-                Some(form) => match resolve_form(&object_names, form) {
-                    Ok(value_type) => (Some(value_type), false),
-                    Err(error) => {
-                        errors.push(resolution_error(unit, error));
-                        (None, false)
-                    }
-                },
-                None => (None, false),
             };
+            let clock_result = clock_entry.is_some();
             if let Some(owner) = &owner_key {
                 let normalized_result = match &operation.result {
-                    Some(form)
-                        if matches!(&form.head, TypeFormHead::Builtin(BuiltinType::Clock)) =>
-                    {
+                    Some(_) if clock_result => {
                         Some((ValueTypeRef::Clock, Multiplicity::one()))
                     }
                     Some(_) => match result
@@ -4135,6 +4135,9 @@ fn resolve_source_object_members(
                     None => None,
                 };
                 let member = source_member_declaration_key(owner, &operation.name.name);
+                if let Some(clock) = clock_entry {
+                    clock_results.insert(member.clone(), clock);
+                }
                 operation_spans.insert(
                     member.clone(),
                     (
@@ -4172,27 +4175,9 @@ fn resolve_source_object_members(
             construct::declare_operations(operations, key, resolved_operations);
         }
     }
-    let source_spellings: Result<
-        BTreeMap<String, Arc<crate::model::spelling::SourceSpellings>>,
-        Stop,
-    > = models
-        .iter()
-        .filter(|model| model.alias.is_empty())
-        .map(|model| {
-            Ok((
-                model.view.domain_package().model_selection.identity.clone(),
-                Arc::new(source_spellings::build(
-                    unit,
-                    names,
-                    spellings,
-                    source_owners,
-                    model,
-                    models,
-                    exact,
-                )?),
-            ))
-        })
-        .collect();
+    let source_spellings = source_spellings::build_for_models(
+        unit, names, spellings, source_owners, models, &clock_results, exact,
+    );
     let source_spellings = match source_spellings {
         Ok(source_spellings) => source_spellings,
         Err(stop) => {

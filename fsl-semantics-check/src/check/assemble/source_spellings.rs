@@ -2,28 +2,92 @@
 //! Retain the names discarded when source member types are resolved.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
+use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, OriginalDeclarationKey, Stop, ValueType};
-use fsl_forms::{BuiltinType, ObjectMemberForm, TypeForm, TypeFormHead};
+use fsl_forms::{BuiltinType, DeclarationForm, ObjectMemberForm, TypeForm, TypeFormHead};
 use ix_trace_rs::implements;
 
 use super::{
-    source_member_declaration_key, ModelSpellings, Names, RawSourceRef, SelectedModel, Unit,
+    clock_forms, resolution_error, source_member_declaration_key, AssemblyCause, AssemblyError,
+    ModelSpellings, Names, RawSourceRef, SelectedModel, Unit,
 };
 use crate::check::exact_ops::Exact;
 use crate::check::type_form::{resolve_form, TypeNames};
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::type_identity_segment;
-use crate::model::spelling::{AliasNode, AliasTree, MemberSlot, SourceSpellings, TypeView};
+use crate::model::spelling::{
+    AliasNode, AliasTree, MemberSlot, SourceClockEntry, SourceSpellings, TypeView,
+};
+
+pub(super) fn build_for_models(
+    unit: &Unit,
+    names: &Names,
+    spellings: &ModelSpellings,
+    source_owners: &BTreeMap<String, RawSourceRef>,
+    models: &[SelectedModel],
+    clock_results: &BTreeMap<DeclarationKey, SourceClockEntry>,
+    exact: Exact<'_>,
+) -> Result<BTreeMap<String, Arc<SourceSpellings>>, Stop> {
+    models
+        .iter()
+        .filter(|model| model.alias.is_empty())
+        .map(|model| {
+            Ok((
+                model.view.domain_package().model_selection.identity.clone(),
+                Arc::new(build(
+                    unit,
+                    names,
+                    spellings,
+                    source_owners,
+                    model,
+                    models,
+                    clock_results,
+                    exact,
+                )?),
+            ))
+        })
+        .collect()
+}
+
+pub(super) fn operation_result(
+    form: Option<&TypeForm>,
+    declarations: &BTreeMap<&str, &DeclarationForm>,
+    names: &impl TypeNames,
+    unit: &Unit,
+) -> Result<
+    (
+        Option<ValueType>,
+        Option<crate::model::spelling::SourceClockEntry>,
+    ),
+    AssemblyError,
+> {
+    let Some(form) = form else {
+        return Ok((None, None));
+    };
+    let clock =
+        clock_forms::clock_result(form, declarations, names).map_err(|stop| AssemblyError {
+            cause: AssemblyCause::Stopped(stop),
+            span: form.span,
+        })?;
+    if let Some(clock) = clock {
+        return Ok((None, Some(clock)));
+    }
+    resolve_form(names, form)
+        .map(|value| (Some(value), None))
+        .map_err(|error| resolution_error(unit, error))
+}
 
 #[implements("FSpec-FR-450-AC-8")]
-pub(super) fn build(
+fn build(
     unit: &Unit,
     all_names: &Names,
     spellings: &ModelSpellings,
     owners: &BTreeMap<String, RawSourceRef>,
     source: &SelectedModel,
     models: &[SelectedModel],
+    clock_results: &BTreeMap<DeclarationKey, SourceClockEntry>,
     exact: Exact<'_>,
 ) -> Result<SourceSpellings, Stop> {
     let owner_key = |name: &str| {
@@ -169,7 +233,11 @@ pub(super) fn build(
                         }
                     }
                     if let Some(form) = &operation.result {
-                        if let Some(tree) = member_tree(form, &names, &aliases, &model_aliases) {
+                        if let Some(clock) = clock_results.get(&key) {
+                            result.add_clock_result(key, clock.clone());
+                        } else if let Some(tree) =
+                            member_tree(form, &names, &aliases, &model_aliases)
+                        {
                             result.aliases(MemberSlot::Result(key), tree);
                         }
                     }

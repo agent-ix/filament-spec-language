@@ -31,7 +31,7 @@ use fsl_forms::{ExprNode, Expression, ExpressionSpans};
 use super::signature_type_forms;
 
 mod source_places;
-pub(super) use source_places::{needed_types, source_places};
+pub(super) use source_places::{clock_result, needed_types, source_places, type_declarations};
 
 /// Where a `Clock` type form is written (FR-230 "Timed facet gate").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -163,7 +163,7 @@ pub(in crate::check) fn assemble(
             &stop,
         )]
     })?;
-    let source_clock_members = source_clock_members(&environment.models);
+    let (source_clock_members, source_clock_results) = source_clock_facts(&environment.models);
     let (checked_task_sets, task_set_facts) = task_sets.publish();
     let mut refinements = Vec::with_capacity(protocols.refinements.len());
     let mut refinement_facts = Vec::with_capacity(protocols.refinements.len());
@@ -380,6 +380,7 @@ pub(in crate::check) fn assemble(
         type_invariant_facts: std::sync::Arc::new(type_invariant_facts),
         timed_model_facts: std::sync::Arc::new(timed_facts),
         source_clock_members,
+        source_clock_results,
         source_parameter_nodes: lowered.source_parameter_nodes,
         source_value_member_nodes: lowered.source_value_member_nodes,
         source_result_nodes: lowered.source_result_nodes,
@@ -567,15 +568,24 @@ fn checked_functions(
     Ok(CheckedFunctions::new(functions))
 }
 
-/// The clock members of every admitted model, by clock.
-fn source_clock_members(
+/// The clock members and authored operation results of the admitted models.
+fn source_clock_facts(
     models: &[AdmittedModel],
-) -> BTreeMap<filament_exact::NodeKey, SourceClockMembers> {
-    models
+) -> (
+    BTreeMap<filament_exact::NodeKey, SourceClockMembers>,
+    BTreeMap<filament_checked::key::DeclarationKey, crate::model::spelling::SourceClockEntry>,
+) {
+    let members = models
         .iter()
         .flat_map(AdmittedModel::source_clock_members)
         .map(|(key, members)| (key.clone(), members.clone()))
-        .collect()
+        .collect();
+    let results = models
+        .iter()
+        .flat_map(|model| model.source_spellings().clock_results())
+        .map(|(operation, clock)| (operation.clone(), clock.clone()))
+        .collect();
+    (members, results)
 }
 
 /// Each type invariant published, with its FSL facts by its key.

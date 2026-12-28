@@ -64,7 +64,7 @@ pub use generate::{
     GenerateSelection, GenerateSettlement, GenerateSettlementError, GenerateSourceAcquisitionRefusal,
     GenerateSourceHandoff, GenerateSourceHandoffRefusal, GenerateSourceInputs,
     GenerateSourceMapEntry, GenerateTarget, GenerateTerminal, GenerateValueValidityRecord,
-    NativeInvariantMembers, NativeInvariantOperation,
+    NativeInvariantMembers, NativeInvariantOperation, SourceInvariantMembers,
 };
 pub use limits::{
     CommandLimits, LimitedOperation, MonitorPreparationLimits, OperationMismatch, PreparationBound,

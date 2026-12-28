@@ -38,7 +38,7 @@ pub use proof::{GenerateDispatch, GenerateProofTarget};
 pub use source_handoff::{
     GenerateSourceAcquisitionRefusal, GenerateSourceHandoff, GenerateSourceHandoffRefusal,
 };
-pub use source_invariant::{NativeInvariantMembers, NativeInvariantOperation};
+pub use source_invariant::{NativeInvariantMembers, NativeInvariantOperation, SourceInvariantMembers};
 
 const FORMAT: &str = fsl_foundation::wire_format::WireFormat::GenerateRequest.as_str();
 const DEFAULT_OUTPUT_BYTES: u64 = 16_777_216;
@@ -211,8 +211,8 @@ pub struct GeneratePackageInputs {
     pub(crate) storage: filament_exact::StorageBudget,
     pub(crate) package: std::sync::Arc<filament_contract_model::CheckedPackageV2>,
     pub(crate) package_bytes: Vec<u8>,
-    pub(crate) identity_rows: fsl_package::ReadIdentityRows,
-    pub(crate) equality_rows: Option<fsl_package::ReadEqualityRows>,
+    pub(crate) identity_rows: std::sync::Arc<fsl_package::ReadIdentityRows>,
+    pub(crate) equality_rows: Option<std::sync::Arc<fsl_package::ReadEqualityRows>>,
     pub(crate) dependencies: Vec<fsl_package::DependencyArtifact>,
     pub(crate) package_input: fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) hybrid_read: Option<fsl_package::HybridRead>,
@@ -410,7 +410,7 @@ impl GeneratePackageInputs {
         GeneratePackageRequirementRows::with_supply(
             &self.package,
             &self.identity_rows,
-            self.equality_rows.as_ref(),
+            self.equality_rows.as_deref(),
             bounds,
             storage,
         )
@@ -474,7 +474,7 @@ impl GeneratePackageInputs {
         let rows = GeneratePackageRequirementRows::with_supply(
             &self.package,
             &self.identity_rows,
-            self.equality_rows.as_ref(),
+            self.equality_rows.as_deref(),
             bounds,
             storage,
         );
@@ -519,7 +519,7 @@ impl GeneratePackageInputs {
             ClaimRoute::FunctionClause(claim) => GeneratePackageRequirementRows::with_supply(
                 &self.package,
                 &self.identity_rows,
-                self.equality_rows.as_ref(),
+                self.equality_rows.as_deref(),
                 bounds,
                 storage,
             )
@@ -552,7 +552,7 @@ impl GeneratePackageInputs {
     }
     /// The optional strict equality rows joined to the package.
     pub fn equality_rows(&self) -> Option<&fsl_package::ReadEqualityRows> {
-        self.equality_rows.as_ref()
+        self.equality_rows.as_deref()
     }
     /// Dependency artifacts admitted with the package.
     pub fn dependencies(&self) -> &[fsl_package::DependencyArtifact] {

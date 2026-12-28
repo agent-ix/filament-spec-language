@@ -13,7 +13,8 @@ use fsl_command::command::{
     generate_from_path, CommandLimits, GenerateAdmittedInputs, GenerateDispatch, GenerateExecution,
     GenerateExecutor, GeneratePreparation, GeneratePrepared, GenerateProofTarget,
     GenerateRegistryEntry, GenerateRequestItem, GenerateResult, GenerateRunFailure,
-    GenerateSelection, GenerateSettlement, GenerateSourceHandoff, GenerateSourceInputs, RunLimits,
+    GenerateSelection, GenerateSettlement, GenerateSourceHandoff, GenerateSourceInputs,
+    NativeInvariantMembers, RunLimits,
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package::proof::ProofSelectionRefusal;
@@ -241,6 +242,9 @@ impl GenerateExecutor for Executor {
             members.initial().site(),
             dispatch.proof().unwrap().original().site()
         ));
+        let NativeInvariantMembers::Source(members) = members else {
+            panic!("expected the original checked source census");
+        };
         let imports: Vec<_> = prepared
             .checked_package()
             .direct_dependencies()

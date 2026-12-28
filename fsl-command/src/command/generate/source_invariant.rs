@@ -2,26 +2,45 @@
 //! Effective operations retained by the original native source checker.
 
 use filament_checked::model::operation::OperationDeclaration;
-use filament_contract_model::{
-    ApplicationOperator, CapabilityKind, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
-    CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, StateClauseKind, StateForm,
-};
+use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2};
 use filament_exact::{Bounds, StorageBudget};
 use fsl_foundation::eval_storage::LeasedVec;
 use fsl_foundation::exec::StorageOwner;
 use fsl_package::proof::{
-    checked_operation, CheckedOperation, Occurrence, ProofJob, ProofSelectionRefusal, ProofSource,
+    checked_operation, BareInvariantMembers, CheckedOperation, Occurrence, ProofJob,
+    ProofSelectionRefusal,
 };
 use fsl_package_base::wire_id::{try_structural_id_bounded, BoundedStructuralIdError};
 use ix_trace_rs::implements;
 
+use super::proof::GenerateProofAcquisition;
+
+/// The source-owned invariant census carried by the existing Generate proof target.
+#[non_exhaustive]
+pub enum NativeInvariantMembers<'a> {
+    /// The existing checked source's exact operation declarations.
+    Source(SourceInvariantMembers<'a>),
+    /// The package's original joined source-object operations.
+    Package(BareInvariantMembers<'a>),
+}
+
+impl<'a> NativeInvariantMembers<'a> {
+    /// The selected invariant's initialization premise, at ordinal zero.
+    pub const fn initial(&self) -> Occurrence<'a> {
+        match self {
+            Self::Source(members) => members.initial(),
+            Self::Package(members) => members.initial(),
+        }
+    }
+}
+
 /// The original source invariant and its checked effective operations.
-pub struct NativeInvariantMembers<'a> {
+pub struct SourceInvariantMembers<'a> {
     initial: Occurrence<'a>,
     operations: LeasedVec<NativeInvariantOperation<'a>>,
 }
 
-impl<'a> NativeInvariantMembers<'a> {
+impl<'a> SourceInvariantMembers<'a> {
     /// The original initialization premise, at ordinal zero.
     pub const fn initial(&self) -> Occurrence<'a> {
         self.initial
@@ -38,6 +57,7 @@ pub struct NativeInvariantOperation<'a> {
     ordinal: usize,
     declaring: &'a CheckedSemanticNodeV2,
     operation: &'a OperationDeclaration,
+    clock_result: Option<&'a fsl_semantics::model::spelling::SourceClockEntry>,
     anchor: Option<CheckedOperation<'a>>,
 }
 
@@ -57,6 +77,13 @@ impl<'a> NativeInvariantOperation<'a> {
         self.operation
     }
 
+    /// The original checked non-value result shape of a clock operation.
+    pub const fn clock_result(
+        &self,
+    ) -> Option<&'a fsl_semantics::model::spelling::SourceClockEntry> {
+        self.clock_result
+    }
+
     /// The checked anchor when a contract clause or attempt supplied one.
     pub const fn anchor(&self) -> Option<CheckedOperation<'a>> {
         self.anchor
@@ -66,51 +93,28 @@ impl<'a> NativeInvariantOperation<'a> {
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 pub(super) fn select<'a>(
-    source: Option<&'a super::GenerateSourceHandoff>,
+    source: Option<GenerateProofAcquisition<'a>>,
     job: &ProofJob<'a>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Option<NativeInvariantMembers<'a>>, ProofSelectionRefusal> {
-    let original = job.original();
-    let Some(context) = native_context(job, bounds)? else {
+    let Some(selected) = job.source_invariant(bounds)? else {
         return Ok(None);
     };
-    let source = source.ok_or(ProofSelectionRefusal::Target)?;
-    lend_members(original, context, source, bounds, storage).map(Some)
-}
-
-fn native_context<'a>(
-    job: &ProofJob<'a>,
-    bounds: &Bounds,
-) -> Result<Option<&'a CheckedNodeId>, ProofSelectionRefusal> {
-    let original = job.original();
-    let package = original.package();
-    if !matches!(job.source(), ProofSource::Requirement(row) if row.kind == CapabilityKind::OperationContract)
-        || package.node_kind(original.node())
-            != Some(CheckedNodeKind::State(StateForm::StateClause))
-    {
-        return Ok(None);
+    match source.ok_or(ProofSelectionRefusal::Target)? {
+        GenerateProofAcquisition::Source(handoff) => lend_members(
+            selected.original(),
+            selected.context(),
+            handoff,
+            bounds,
+            storage,
+        )
+        .map(NativeInvariantMembers::Source),
+        GenerateProofAcquisition::Package(supply) => selected
+            .bare_members(supply, bounds, storage)
+            .map(NativeInvariantMembers::Package),
     }
-    let CheckedTerm::Application {
-        operator: ApplicationOperator::StateClause,
-        operation,
-        arguments,
-        ..
-    } = &original.original().body
-    else {
-        return Ok(None);
-    };
-    if operation.state_clause_kind().ok().flatten() != Some(StateClauseKind::Invariant) {
-        return Ok(None);
-    }
-    let [_, CheckedTerm::Reference { target }, _] = arguments.as_slice() else {
-        return Ok(None);
-    };
-    Ok(matches!(
-        local_node(package, target, bounds)?.and_then(|node| node.owner.as_ref()),
-        Some(CheckedNodeOwner::Source { .. })
-    )
-    .then_some(target))
+    .map(Some)
 }
 
 #[ix_trace_rs::string_edge]
@@ -120,7 +124,7 @@ fn lend_members<'a>(
     handoff: &'a super::GenerateSourceHandoff,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<NativeInvariantMembers<'a>, ProofSelectionRefusal> {
+) -> Result<SourceInvariantMembers<'a>, ProofSelectionRefusal> {
     let foreign = || ProofSelectionRefusal::ForeignPackage;
     let stopped = ProofSelectionRefusal::Stopped;
     let target = || ProofSelectionRefusal::Target;
@@ -149,11 +153,14 @@ fn lend_members<'a>(
         for (declaration, effective) in checked.object_types() {
             bounds.poll().map_err(stopped)?;
             if effective == &declaring {
-                declaring_node = checked.object_nodes().get(declaration);
+                declaring_node = checked
+                    .object_nodes()
+                    .get(declaration)
+                    .map(|node| (declaration, node));
                 break;
             }
         }
-        let declaring_node = declaring_node.ok_or_else(target)?;
+        let (declaration, declaring_node) = declaring_node.ok_or_else(target)?;
         let key =
             try_structural_id_bounded(declaring_node, bounds, storage).map_err(key_refusal)?;
         let declaring_node = local_node(package, &key, bounds)?.ok_or_else(foreign)?;
@@ -169,16 +176,25 @@ fn lend_members<'a>(
         } else {
             None
         };
+        let clock_result = if operation.clock_result() {
+            source.source_operation_clock_result(&filament_checked::key::DeclarationKey {
+                package: declaration.package.clone(),
+                node: format!("{}/{}", declaration.node, operation.name()),
+            })
+        } else {
+            None
+        };
         operations
             .push(NativeInvariantOperation {
                 ordinal: index + 1,
                 declaring: declaring_node,
                 operation,
+                clock_result,
                 anchor,
             })
             .map_err(stopped)?;
     }
-    Ok(NativeInvariantMembers {
+    Ok(SourceInvariantMembers {
         initial: original,
         operations,
     })

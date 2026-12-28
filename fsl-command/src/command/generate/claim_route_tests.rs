@@ -46,6 +46,7 @@ struct Recorder {
     clocks: Option<Option<bool>>,
     settle_all: bool,
     caller_limits: Option<*const crate::command::CommandLimits>,
+    bare_operations: Vec<(usize, String)>,
 }
 
 impl GenerateExecutor for Recorder {
@@ -157,6 +158,21 @@ impl GenerateExecutor for Recorder {
                     job.source(),
                     fsl_package::proof::ProofSource::Function(_)
                 ));
+            }
+            if let Some(GenerateProofTarget::NativeInvariant(members)) = dispatch.proof_target() {
+                assert!(std::ptr::eq(members.initial().site(), job.original().site()));
+                let NativeInvariantMembers::Package(members) = members else {
+                    panic!("the package request borrows the original bare census");
+                };
+                for member in members.operations() {
+                    assert!(std::ptr::eq(member.package(), prepared.checked_package()));
+                    assert!(matches!(
+                        member.result(),
+                        fsl_package::proof::ReadOperationResult::Declared(_)
+                    ));
+                    self.bare_operations
+                        .push((member.ordinal(), member.name().to_owned()));
+                }
             }
         }
         self.caller_limits = dispatch.limits().map(std::ptr::from_ref);
@@ -358,6 +374,38 @@ fn package_items(items: Value) -> Value {
 
 fn item(claim: &str) -> Value {
     json!({"claim":claim,"kind":"value-validity","backend":"kani","target":"proof-harness"})
+}
+
+#[test]
+#[trace("FSpec-FR-610-AC-10", "FSpec-FR-840-AC-6")]
+fn prepared_bare_invariant_lends_the_original_effective_census() {
+    let directory = tempfile::tempdir().unwrap();
+    compile(
+        directory.path(),
+        "language \"ix:native\" edition \"1-draft\";
+         profile v = \"filament.model.complete/v1\";
+         object Order {
+             total: Int[0, 9];
+             operation measure(n: Integer): Integer;
+             operation tally(): Integer;
+         }
+         object Sub extends Order {
+             operation measure(m: Integer): Integer redefines Order::measure;
+         }
+         body B using v on Sub::measure(m) { m }
+         body C using v on Order::measure(n) { n }
+         invariant J using v on Sub at current { self.total >= 0 }",
+        json!({}),
+    );
+    let mut invariant = item("J");
+    invariant["kind"] = json!("operation-contract");
+    let path = write_request(directory.path(), package_items(json!([invariant])));
+    let mut executor = Recorder::default();
+    run(&path, &mut executor);
+    assert_eq!(
+        executor.bare_operations,
+        [(1, "measure".to_owned()), (2, "tally".to_owned())]
+    );
 }
 
 /// Runs `f` over the package route's admitted inputs of the handoff in
@@ -1076,7 +1124,7 @@ fn bare_with_supply(inputs: &mut GeneratePackageInputs) -> fsl_package::BarePack
         .with_supply(
             fsl_package::BareSupply {
                 identities: &inputs.identity_rows,
-                equality: inputs.equality_rows.as_ref(),
+                equality: inputs.equality_rows(),
             },
             &inputs.bounds,
             &inputs.storage,

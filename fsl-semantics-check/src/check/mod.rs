@@ -406,6 +406,7 @@ pub(crate) mod node_walk;
 mod settings;
 pub(crate) mod source_facts;
 mod source_model;
+mod source_result;
 pub(crate) mod stage_exec;
 pub use source_model::{
     package_of_source_rows, package_of_source_rows_with_funding, source_identity,
@@ -1308,6 +1309,10 @@ pub struct SourceCheckedGraph {
     /// FR-367 "Member entries": the authored members of each source record,
     /// tuple and union that holds a clock directly.
     source_clock_members: BTreeMap<filament_exact::NodeKey, SourceClockMembers>,
+    source_clock_results: BTreeMap<
+        filament_checked::key::DeclarationKey,
+        crate::model::spelling::SourceClockEntry,
+    >,
     /// FR-569: each data parameter of each source object operation, by the
     /// object's node, the operation name and the parameter name: its
     /// type's node.
@@ -1488,6 +1493,7 @@ impl DebugWith for SourceCheckedGraph {
             type_invariant_facts: _,
             timed_model_facts: _,
             source_clock_members,
+            source_clock_results,
             source_parameter_nodes,
             source_value_member_nodes,
             source_result_nodes,
@@ -1614,6 +1620,7 @@ impl DebugWith for SourceCheckedGraph {
                     .map(|key| NodeKeyDebug(key, table))
                     .collect::<Vec<_>>(),
             )
+            .field("source_clock_results", &source_clock_results)
             .field("clock_declaration_table", clock_declaration_table)
             .field("abstractions", &abstractions)
             .field("model_names", &model_names)
@@ -2665,6 +2672,7 @@ impl SourceCheckedGraph {
             type_invariant_facts: self.type_invariant_facts.clone(),
             timed_model_facts: self.timed_model_facts.clone(),
             source_clock_members: self.source_clock_members.clone(),
+            source_clock_results: self.source_clock_results.clone(),
             source_parameter_nodes: self.source_parameter_nodes.clone(),
             source_value_member_nodes: self.source_value_member_nodes.clone(),
             source_result_nodes: self.source_result_nodes.clone(),
@@ -4335,16 +4343,6 @@ impl SourceCheckedGraph {
             .map(|((_, name), node)| (name.clone(), node.clone()))
             .collect::<Vec<_>>();
         (!members.is_empty()).then_some(members)
-    }
-
-    /// FR-451: the checked type node of a non-unit source operation result.
-    pub fn source_result_node(
-        &self,
-        object: &filament_exact::NodeKey,
-        operation: &str,
-    ) -> Option<&filament_exact::NodeKey> {
-        self.source_result_nodes
-            .get(&(object.clone(), operation.to_owned()))
     }
 
     /// FR-367 "Member entries": the authored members of the source record,
