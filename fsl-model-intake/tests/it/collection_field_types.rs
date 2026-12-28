@@ -231,7 +231,7 @@ object Ring {
 
     let wire: serde_json::Value = serde_json::from_slice(compiled.bytes()).unwrap();
     let types = wire["types"].as_array().unwrap();
-    let expected_option_identity = "ix://example/w01/operation-result-option/Ring/dequeue";
+    let expected_option_identity = "ix://example/w01/OperationOptionResult_4_Ring_7_dequeue";
     let option = types
         .iter()
         .find(|node| node["identity"] == expected_option_identity)
@@ -239,7 +239,7 @@ object Ring {
     let option_identity = option["identity"].as_str().unwrap();
     assert_eq!(
         option_identity,
-        "ix://example/w01/operation-result-option/Ring/dequeue"
+        "ix://example/w01/OperationOptionResult_4_Ring_7_dequeue"
     );
     assert_eq!(option["inner"], "ix://filament/native/Boolean");
     assert_eq!(option["displayName"], "Option<Boolean>");
@@ -396,12 +396,12 @@ object Ring { operation A_pop(): Option<Boolean>; }
         (
             "Ring_A",
             "pop",
-            "ix://example/option-identities/operation-result-option/Ring_A/pop",
+            "ix://example/option-identities/OperationOptionResult_6_Ring_A_3_pop",
         ),
         (
             "Ring",
             "A_pop",
-            "ix://example/option-identities/operation-result-option/Ring/A_pop",
+            "ix://example/option-identities/OperationOptionResult_4_Ring_5_A_pop",
         ),
     ];
     for (owner, operation_name, identity) in expected {

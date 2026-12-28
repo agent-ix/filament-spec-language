@@ -3345,7 +3345,13 @@ fn read_operation(
                 parsed,
                 &mut additional_types,
                 &mut inline_integers,
-                format!("operation-result-option/{owner}/{name}"),
+                format!(
+                    "OperationOptionResult_{}_{}_{}_{}",
+                    owner.len(),
+                    owner,
+                    name.len(),
+                    name
+                ),
             )?
         } else if type_name == "Int" {
             let (reference, next) = read_type(index, None)?;
