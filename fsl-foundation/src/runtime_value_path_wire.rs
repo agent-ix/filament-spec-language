@@ -227,8 +227,8 @@ impl RuntimeValuePathWire {
         }
         let [observation, subject] = path_object_fields(root, ["observation", "subject"])?;
         let [authority, identity] = path_object_fields(observation, ["authority", "identity"])?;
-        let authority = path_owned_text(authority, before)?;
-        let identity = path_owned_text(identity, before)?;
+        let authority = path_owned_text(authority, limits, before)?;
+        let identity = path_owned_text(identity, limits, before)?;
         let subject = path_read_subject(subject, keys, before)?;
         let Node::Array(mut step_nodes) = steps.node() else {
             return Err(ValueWireError::Shape("path steps").into());
@@ -722,11 +722,28 @@ fn path_field<'a>(node: NodeRef<'a>, name: &str) -> Result<NodeRef<'a>, ValueWir
 
 fn path_owned_text<E>(
     node: NodeRef<'_>,
+    limits: WireLimits<'_>,
     before: &mut impl FnMut(usize) -> Result<(), E>,
 ) -> Result<String, PathProjectionError<E>> {
     let text = path_node_text(node)?;
+    limits
+        .bounds
+        .check(
+            filament_exact::LimitKind::TextInputBytes,
+            filament_exact::length_amount(text.len()),
+        )
+        .map_err(ValueWireError::from)?;
     before(text.len()).map_err(PathProjectionError::Admission)?;
-    Ok(text.to_owned())
+    let mut retained = String::new();
+    retained.try_reserve_exact(text.len()).map_err(|_| {
+        ValueWireError::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: text.len(),
+            },
+        ))
+    })?;
+    retained.push_str(text);
+    Ok(retained)
 }
 
 fn path_read_subject<E>(
@@ -743,7 +760,7 @@ fn path_read_subject<E>(
                 keys,
                 path_node_text(path_field(node, "universe")?)?,
                 path_node_text(path_field(node, "type")?)?,
-                path_owned_text(path_field(node, "object_identity")?, before)?,
+                path_owned_text(path_field(node, "object_identity")?, w, before)?,
             )?;
             Ok(ValuePathSubject::Object(reference))
         }
@@ -762,8 +779,8 @@ fn path_read_subject<E>(
             let occurrence = path_field(node, "occurrence")?;
             path_validate_fields(occurrence, &["node_id", "ordinal", "role"])?;
             let occurrence = OccurrenceWire {
-                node_id: path_owned_text(path_field(occurrence, "node_id")?, before)?,
-                role: path_owned_text(path_field(occurrence, "role")?, before)?,
+                node_id: path_owned_text(path_field(occurrence, "node_id")?, w, before)?,
+                role: path_owned_text(path_field(occurrence, "role")?, w, before)?,
                 ordinal: path_runtime_index(path_field(occurrence, "ordinal")?)?,
             };
             Ok(ValuePathSubject::Built(occurrence.read(&w)?))
@@ -780,7 +797,7 @@ fn path_read_subject<E>(
                 node.get("parameter"),
             ) {
                 ("parameter", Some(parameter)) => {
-                    InvocationBinding::Parameter(path_owned_text(parameter, before)?)
+                    InvocationBinding::Parameter(path_owned_text(parameter, w, before)?)
                 }
                 ("result", None) => InvocationBinding::Result,
                 ("receiver", None) => InvocationBinding::Receiver,
@@ -793,16 +810,16 @@ fn path_read_subject<E>(
                     &["authority", "identity", "revision", "revision_namespace"],
                 )?;
                 InvocationIdentity::Document(InvocationDocumentRef {
-                    authority: path_owned_text(path_field(invocation, "authority")?, before)?,
-                    identity: path_owned_text(path_field(invocation, "identity")?, before)?,
-                    revision_namespace: path_owned_text(namespace, before)?,
-                    revision: path_owned_text(path_field(invocation, "revision")?, before)?,
+                    authority: path_owned_text(path_field(invocation, "authority")?, w, before)?,
+                    identity: path_owned_text(path_field(invocation, "identity")?, w, before)?,
+                    revision_namespace: path_owned_text(namespace, w, before)?,
+                    revision: path_owned_text(path_field(invocation, "revision")?, w, before)?,
                 })
             } else {
                 path_validate_fields(invocation, &["authority", "identity"])?;
                 InvocationIdentity::Observation(ObservationIdentity {
-                    authority: path_owned_text(path_field(invocation, "authority")?, before)?,
-                    identity: path_owned_text(path_field(invocation, "identity")?, before)?,
+                    authority: path_owned_text(path_field(invocation, "authority")?, w, before)?,
+                    identity: path_owned_text(path_field(invocation, "identity")?, w, before)?,
                 })
             };
             Ok(ValuePathSubject::Invocation {
@@ -819,12 +836,14 @@ fn path_read_step<E>(
     keys: ValueWireContext<'_>,
     before: &mut impl FnMut(usize) -> Result<(), E>,
 ) -> Result<ValuePathStep, PathProjectionError<E>> {
+    let w = keys.limits();
     let tag = path_node_text(path_field(node, "tag")?)?;
     match tag {
         "field" => {
             path_validate_fields(node, &["name", "tag"])?;
             Ok(ValuePathStep::Field(path_owned_text(
                 path_field(node, "name")?,
+                w,
                 before,
             )?))
         }
@@ -832,6 +851,7 @@ fn path_read_step<E>(
             path_validate_fields(node, &["name", "tag"])?;
             Ok(ValuePathStep::Member(path_owned_text(
                 path_field(node, "name")?,
+                w,
                 before,
             )?))
         }
@@ -860,7 +880,7 @@ fn path_read_step<E>(
                 keys,
                 path_node_text(path_field(object, "universe")?)?,
                 path_node_text(path_field(object, "type")?)?,
-                path_owned_text(path_field(object, "object_identity")?, before)?,
+                path_owned_text(path_field(object, "object_identity")?, w, before)?,
             )?))
         }
         _ => Err(ValueWireError::Shape("path step tag").into()),
