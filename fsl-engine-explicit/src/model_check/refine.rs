@@ -557,7 +557,9 @@ fn check_opened(
         )),
     };
     let first = states.next(ctx);
-    let safety = if let Some(first) = first {
+    let mut certificate_positions = None;
+    let mut certificate_stats = None;
+    let mut safety = if let Some(first) = first {
         let explored = match request.spill_memory_ceiling_bytes {
             Some(bytes) if !Resident::fits(&run.resident, 0) => {
                 Err(Run::stopped(ModelCheckLimit::SpillMemoryBytes, bytes))
@@ -621,11 +623,12 @@ fn check_opened(
                 },
             },
             Ok(()) if run.fingerprint.is_some() => run.fingerprint_complete(),
-            Ok(()) => match run.certificate(ctx) {
-                Ok(certificate) => SafetyOutcome::Holds {
-                    certificate: Box::new(certificate),
-                    stats: run.stats(),
-                },
+            Ok(()) => match run.certificate_positions(ctx) {
+                Ok(positions) => {
+                    certificate_stats = Some(run.stats());
+                    certificate_positions = Some(positions);
+                    SafetyOutcome::HoldsUncertified { stats: run.stats() }
+                }
                 Err(end) => run.ended(end)?,
             },
             Err(End::Refusal(refusal)) => return Err(refusal),
@@ -662,6 +665,12 @@ fn check_opened(
     } else {
         None
     };
+    if let Some(positions) = certificate_positions {
+        safety = SafetyOutcome::Holds {
+            certificate: Box::new(run.certificate(positions)),
+            stats: certificate_stats.expect("certificate positions retain their run statistics"),
+        };
+    }
     Ok(RefinementOutcome { safety, liveness })
 }
 
@@ -3155,12 +3164,11 @@ impl Run<'_, '_> {
         Ok(at)
     }
 
-    /// FR-149's certificate of the finished run: every stored product state
-    /// as the state keys of its states, each initial state's position and each
-    /// state's edges.
+    /// FR-149's fallible certificate work: every stored product state as the
+    /// state keys of its states, in original node order.
     #[implements("FR-149-AC-1")]
     #[implements("FR-141-AC-18")]
-    fn certificate(&self, ctx: &EvalContext<'_>) -> Result<SimulationCertificate, End> {
+    fn certificate_positions(&self, ctx: &EvalContext<'_>) -> Result<Vec<CertifiedPosition>, End> {
         let mut positions = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
             Self::poll(ctx)?;
@@ -3186,12 +3194,24 @@ impl Run<'_, '_> {
                 candidate_clock_blocks: None,
             });
         }
-        Ok(SimulationCertificate {
+        Ok(positions)
+    }
+
+    /// Finish the certificate after all fallible position work and liveness
+    /// checks. Ordered edge vectors transfer from the retained graph directly.
+    #[implements("FR-149-AC-1")]
+    fn certificate(&mut self, positions: Vec<CertifiedPosition>) -> SimulationCertificate {
+        let successors = self
+            .nodes
+            .iter_mut()
+            .map(|node| std::mem::take(&mut node.edges))
+            .collect();
+        SimulationCertificate {
             refinement: self.refinement.name().to_owned(),
             positions,
             initial: self.initial_positions.iter().map(|at| widen(*at)).collect(),
-            successors: self.nodes.iter().map(|node| node.edges.clone()).collect(),
-        })
+            successors,
+        }
     }
 
     /// The canonical counterexample: the breadth-first tree path to the
