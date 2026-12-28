@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 use std::cell::Cell;
 use std::path::Path;
 
+use crate::analyze_cli_support::{analyze, Workspace};
+
 /// Extend a closed execution from the original native checkpoint. Keep all
 /// evidence indices fixed, including aliases in the retained-retry fixture.
 fn append_finish(
@@ -169,11 +171,77 @@ fn source_and_package_closed_window_candidates_end_with_a_native_finish() {
     );
 }
 
+#[test]
+#[trace("FR-217-AC-12", "FR-895-AC-52")]
+fn pinned_prot_019_package_vectors_are_strictly_admitted() {
+    const CASES: [(&str, i32, &str, Option<&str>); 2] = [
+        ("V1-PROT-019-positive", 0, "satisfied", None),
+        ("V1-PROT-019-adverse", 10, "violated", Some("unexpected")),
+    ];
+    const MEMBERS: [&str; 11] = [
+        "analyze.json",
+        "model.json",
+        "recording.json",
+        "snapshot-0.json",
+        "handoff/checked-package.json",
+        "handoff/dependencies.json",
+        "handoff/equality.json",
+        "handoff/identities.json",
+        "handoff/inventory.json",
+        "handoff/models/0.json",
+        "handoff/selection.json",
+    ];
+
+    for (case, expected_exit, expected_verdict, expected_cause) in CASES {
+        let prefix = format!("proposals/conformance-corpus-v1/fixtures/inputs/{case}/package/");
+        let workspace = Workspace::new("pinned-prot-019");
+        for member in MEMBERS {
+            let published = format!("{prefix}{member}");
+            let bytes = crate::published_fspec::file(&published);
+            workspace.write(&format!("package/{member}"), bytes);
+        }
+
+        let package: Value = serde_json::from_slice(
+            &std::fs::read(workspace.path("package/handoff/checked-package.json"))
+                .expect("the pinned checked package was copied"),
+        )
+        .expect("the pinned checked package is JSON");
+        assert!(package["checked_term_data"]["clause_population_bounds"].is_array());
+        assert!(package["checked_term_data"]["clause_population_domains"].is_array());
+
+        let run = analyze(&workspace.path("package/analyze.json"));
+        assert_eq!(run.exit, expected_exit, "{case}: {}", run.document());
+        assert_eq!(run.document()["items"].as_array().map(Vec::len), Some(1));
+        let document = run.document();
+        let obligation = document["items"][0]["obligations"]
+            .as_array()
+            .expect("the result records obligations")
+            .iter()
+            .find(|row| row["obligation"]["kind"] == "window")
+            .expect("PROT-019 records its window obligation");
+        assert_eq!(
+            obligation["verdict"], expected_verdict,
+            "{case}: {document}"
+        );
+        assert_eq!(
+            obligation["cause"].as_str(),
+            expected_cause,
+            "{case}: {document}"
+        );
+        assert_eq!(obligation["witness"], serde_json::json!([1]), "{case}");
+    }
+}
+
 fn inactive_replay_checkpoint(system: &super::ProtocolSystem<'_, super::Sc>) -> Value {
     let bounds = super::native_fixture_bounds(system);
     let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
-    let (selector, initial) = system.try_initial(&mut ctx).expect("actual initial states")
-        .into_iter().enumerate().next().expect("actual initial selector");
+    let (selector, initial) = system
+        .try_initial(&mut ctx)
+        .expect("actual initial states")
+        .into_iter()
+        .enumerate()
+        .next()
+        .expect("actual initial selector");
     let (attempt, after_attempt) = super::advance(system, &initial, |step| {
         step.kind() == super::StepKind::Attempt
     });
@@ -255,8 +323,13 @@ fn source_and_package_empty_origin_candidate_uses_actual_initial_selection() {
                 },
         );
         let root = crate::route::TestRoot::with_cancel(cancel);
-        let (selector, initial) = system.try_initial(&mut root.exec()).expect("actual initial states")
-            .into_iter().enumerate().next().expect("actual initial selector");
+        let (selector, initial) = system
+            .try_initial(&mut root.exec())
+            .expect("actual initial states")
+            .into_iter()
+            .enumerate()
+            .next()
+            .expect("actual initial selector");
         let native_instance = system
             .recording_instances(&initial)
             .next()

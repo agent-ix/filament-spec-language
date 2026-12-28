@@ -231,6 +231,11 @@ fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) 
             "#### Checked proof intermediate representation reads (B-18)",
             "B-18 checked proof intermediate representation function items",
         ),
+        (
+            "B-19",
+            "#### Hybrid replay setting names (B-19)",
+            "B-19 hybrid replay setting-name items",
+        ),
     ] {
         let items = policy
             .base
