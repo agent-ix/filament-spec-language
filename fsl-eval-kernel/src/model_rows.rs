@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use filament_exact::StorageLease;
+use ix_trace_rs::implements;
 
 #[derive(Debug)]
 struct OwnerTag;
@@ -84,6 +85,7 @@ impl Default for ModelRowArena {
 impl ModelRowArena {
     /// Create an empty owner-scoped arena.
     #[must_use]
+    #[implements("FR-101-AC-21")]
     pub fn new() -> Self {
         Self::default()
     }
@@ -101,6 +103,7 @@ impl ModelRowArena {
     }
 
     /// Intern one complete row and return its stable owner-scoped ID.
+    #[implements("FR-101-AC-21")]
     pub fn intern(&self, bytes: &[u8]) -> Result<ModelRowId, ModelRowError> {
         let mut owned = Vec::new();
         owned
@@ -111,6 +114,7 @@ impl ModelRowArena {
     }
 
     /// Intern an owned complete row without copying its bytes.
+    #[implements("FR-101-AC-21")]
     pub fn intern_owned(&self, bytes: Vec<u8>) -> Result<ModelRowId, ModelRowError> {
         self.intern_owned_with_lease(bytes, None)
     }
@@ -119,6 +123,7 @@ impl ModelRowArena {
     ///
     /// The lease must cover all row bytes. If the row already exists, the
     /// unused lease is dropped and the existing row remains the sole owner.
+    #[implements("FR-101-AC-21")]
     pub fn intern_owned_leased(
         &self,
         bytes: Vec<u8>,
@@ -181,6 +186,7 @@ impl ModelRowArena {
     }
 
     /// Borrow an exact row through an owner-checked ID.
+    #[implements("FR-101-AC-21")]
     pub fn get(&self, id: &ModelRowId) -> Result<Arc<[u8]>, ModelRowError> {
         if !id.belongs_to(&self.owner) {
             return Err(ModelRowError::WrongOwner);
@@ -196,6 +202,7 @@ impl ModelRowArena {
     }
 
     /// Compare row identity across owners by complete structural bytes.
+    #[implements("FR-101-AC-21")]
     pub fn structurally_eq(
         &self,
         left: &ModelRowId,
@@ -219,6 +226,7 @@ pub struct ProductKey {
 
 impl ProductKey {
     /// Build an ordered product key from rows owned by `arena`.
+    #[implements("FR-101-AC-22")]
     pub fn new(arena: &ModelRowArena, rows: Vec<ModelRowId>) -> Result<Self, ModelRowError> {
         if rows.iter().any(|row| !arena.owns(row)) {
             return Err(ModelRowError::WrongOwner);
@@ -231,11 +239,13 @@ impl ProductKey {
 
     /// The ordered row handles in this product key.
     #[must_use]
+    #[implements("FR-101-AC-22")]
     pub fn rows(&self) -> &[ModelRowId] {
         &self.rows
     }
 
     /// Compare product keys across owners by exact component rows.
+    #[implements("FR-101-AC-22")]
     pub fn structurally_eq(
         &self,
         left_arena: &ModelRowArena,
@@ -271,7 +281,7 @@ mod tests {
     use filament_exact::{StorageBudget, StorageClass};
     use ix_trace_rs::trace;
 
-    #[trace("FR-101-AC-20", "FR-101-AC-21")]
+    #[trace("FR-101-AC-21")]
     #[test]
     fn row_ids_are_owner_scoped_and_collisions_compare_full_rows() {
         let left = ModelRowArena::with_hash(|_| 0);
@@ -293,7 +303,7 @@ mod tests {
         assert_eq!(right.get(&left_a), Err(ModelRowError::WrongOwner));
     }
 
-    #[trace("FR-101-AC-20", "FR-101-AC-21")]
+    #[trace("FR-101-AC-22")]
     #[test]
     fn product_keys_preserve_order_and_compare_rows_across_owners() {
         let left = ModelRowArena::new();
@@ -320,7 +330,7 @@ mod tests {
         assert_eq!(left_key.rows(), &[left_key.rows()[0].clone(), left_b]);
     }
 
-    #[trace("FR-101-AC-20", "FR-101-AC-21")]
+    #[trace("FR-101-AC-21")]
     #[test]
     fn row_lease_is_retained_once_and_released_with_the_arena() {
         let budget = StorageBudget::new(StorageClass::Workspace, 32);

@@ -120,7 +120,7 @@ impl ModelSystem<'_> {
             Some(())
         })?;
         let rows = ModelRowArena::new();
-        let Ok(row) = rows.intern_owned(record.to_vec()) else {
+        let Ok(row) = rows.intern(&record) else {
             return None;
         };
         let Ok(key) = ProductKey::new(&rows, vec![row]) else {

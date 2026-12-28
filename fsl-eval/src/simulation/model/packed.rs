@@ -270,7 +270,7 @@ impl PackedLayout {
     ///
     /// # Errors
     ///
-    /// The kernel stop of the integer offset arithmetic.
+    /// The kernel stop of reserving the packed row or its value representation.
     #[implements("FR-101-AC-21")]
     pub fn pack(
         &self,
@@ -373,7 +373,7 @@ impl PackedLayout {
             Ok(id) => id,
             Err(ModelRowError::Allocation) => {
                 return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                    requested_bytes: 1,
+                    requested_bytes: byte_len,
                 }));
             }
             Err(
