@@ -217,20 +217,24 @@ mod tests {
         }
     }
 
+    fn admitted_location(
+        cache: &mut LocationPathCache<'_>,
+        name: &str,
+        path: &[usize],
+    ) -> Location {
+        match Admission(None).location(&protocol_location(name, path), cache) {
+            Ok(location) => location,
+            Err(_) => panic!("valid test protocol location admits"),
+        }
+    }
+
     #[trace("FR-226-AC-13")]
     #[test]
     fn nonadjacent_protocol_paths_reuse_their_exact_parent_chain() {
-        let admission = Admission(None);
         let mut cache = LocationPathCache::new("Claim");
-        let first = admission
-            .location(&protocol_location("Claim", &[1, 2, 3]), &mut cache)
-            .expect("first path admits");
-        let sibling = admission
-            .location(&protocol_location("Claim", &[1, 2, 4]), &mut cache)
-            .expect("sibling path admits");
-        let repeated = admission
-            .location(&protocol_location("Claim", &[1, 2, 3]), &mut cache)
-            .expect("repeated path admits");
+        let first = admitted_location(&mut cache, "Claim", &[1, 2, 3]);
+        let sibling = admitted_location(&mut cache, "Claim", &[1, 2, 4]);
+        let repeated = admitted_location(&mut cache, "Claim", &[1, 2, 3]);
 
         assert_eq!(first.path(), [1, 2, 3]);
         assert_eq!(sibling.path(), [1, 2, 4]);
@@ -242,17 +246,12 @@ mod tests {
     #[trace("FR-226-AC-13")]
     #[test]
     fn path_cache_roots_remain_separate_for_each_exact_origin() {
-        let admission = Admission(None);
         let row = protocol_location("Claim", &[1, 2]);
         let mut left_cache = LocationPathCache::new("Claim");
         let mut right_cache = LocationPathCache::new("Claim");
 
-        let left = admission
-            .location(&row, &mut left_cache)
-            .expect("left origin admits");
-        let right = admission
-            .location(&row, &mut right_cache)
-            .expect("right origin admits");
+        let left = admitted_location(&mut left_cache, "Claim", &[1, 2]);
+        let right = admitted_location(&mut right_cache, "Claim", &[1, 2]);
 
         assert_eq!(left.path(), right.path());
         assert!(!left.shares_chain_with(&right));
@@ -261,10 +260,9 @@ mod tests {
     #[trace("FR-226-AC-13")]
     #[test]
     fn path_cache_rejects_a_row_from_another_origin() {
-        let admission = Admission(None);
         let mut cache = LocationPathCache::new("Claim");
 
-        assert!(admission
+        assert!(Admission(None)
             .location(&protocol_location("Other", &[1]), &mut cache)
             .is_err());
         assert!(cache.locations.is_empty());
