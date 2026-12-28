@@ -26,6 +26,32 @@ const TEMURIN_IMAGE: &str =
 const SIZES: [usize; 3] = [3, 5, 7];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Variant {
+    Split,
+    FullFrame,
+    NoOp,
+}
+
+impl Variant {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "split" => Some(Self::Split),
+            "full-frame" => Some(Self::FullFrame),
+            "no-op" => Some(Self::NoOp),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Split => "split",
+            Self::FullFrame => "full-frame",
+            Self::NoOp => "no-op",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Family {
     TwoPhaseCommit,
     Mutex,
@@ -99,7 +125,7 @@ impl Measurement {
 fn usage() -> ExitCode {
     eprintln!(
         "usage: fsl-bench-tlc-compare matrix\n\
-         one case: fsl-bench-tlc-compare case <two-phase-commit|mutex> <3|5|7>"
+         one case: fsl-bench-tlc-compare case <two-phase-commit|mutex> <3|5|7> [split|full-frame|no-op]"
     );
     ExitCode::from(2)
 }
@@ -152,11 +178,46 @@ fn run_case(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
     else {
         return usage();
     };
+    let variant = match arguments.next() {
+        Some(value) => match Variant::parse(&value) {
+            Some(variant) => variant,
+            None => return usage(),
+        },
+        None => Variant::Split,
+    };
     if arguments.next().is_some() {
         return usage();
     }
     if !SIZES.contains(&size) {
         return usage();
+    }
+    if variant != Variant::Split {
+        return match check_qsl(family, size, variant) {
+            Ok(measurement) => {
+                println!(
+                    "variant,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_end_to_end_states_s,qsl_peak_rss_kib,qsl_workers"
+                );
+                println!(
+                    "{},{size},{},{},{},{},{:.3},{:.3},{},{}",
+                    variant.label(),
+                    measurement.states,
+                    measurement.edges,
+                    measurement.edges - measurement.no_op_edges,
+                    measurement.no_op_edges,
+                    measurement.elapsed_secs,
+                    measurement.states_per_second(),
+                    measurement
+                        .peak_rss_kib
+                        .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
+                    measurement.workers
+                );
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{} variant failed: {error}", variant.label());
+                ExitCode::FAILURE
+            }
+        };
     }
     let (_jar_directory, jar) = match download_tlc_jar() {
         Ok(download) => download,
@@ -241,10 +302,17 @@ fn run_qsl_child(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
     else {
         return usage();
     };
+    let variant = match arguments.next() {
+        Some(value) => match Variant::parse(&value) {
+            Some(variant) => variant,
+            None => return usage(),
+        },
+        None => Variant::Split,
+    };
     if arguments.next().is_some() || !SIZES.contains(&size) {
         return usage();
     }
-    match check_qsl(family, size) {
+    match check_qsl(family, size, variant) {
         Ok(measurement) => {
             println!(
                 "{} {} {} {} {} {:.9} {} {}",
@@ -293,9 +361,9 @@ fn parse_qsl_measurement(output: &[u8]) -> Result<Measurement, String> {
     })
 }
 
-fn check_qsl(family: Family, size: usize) -> Result<Measurement, String> {
+fn check_qsl(family: Family, size: usize, variant: Variant) -> Result<Measurement, String> {
     let started = Instant::now();
-    let model = fixture(family, size);
+    let model = fixture(family, size, variant);
     let parser = ParserContext::new();
     let world = World::build_with_context(&model, &parser)
         .map_err(|error| format!("QSL fixture: {error}"))?;
@@ -348,7 +416,7 @@ fn check_qsl(family: Family, size: usize) -> Result<Measurement, String> {
     })
 }
 
-fn fixture(family: Family, size: usize) -> Model {
+fn fixture(family: Family, size: usize, variant: Variant) -> Model {
     let package = format!("bench/qsl1907-{}", family.label());
     let mut fields = Vec::<(String, String)>::new();
     let mut initial = Vec::<(String, i64)>::new();
@@ -448,21 +516,42 @@ fn fixture(family: Family, size: usize) -> Model {
             }
         }
     }
-    // Keep each action as a separate operation. A disjunction inside one
-    // operation makes the enumerator form the Cartesian candidate product
-    // before it can reject all but one branch (notably expensive at n=7).
     let mut operations = Vec::with_capacity(transitions.len() + 1);
     let mut clauses = Vec::with_capacity(transitions.len() + 2);
-    for (index, (transition, modifies)) in transitions.into_iter().enumerate() {
-        let name = format!("step{index}");
-        operations.push(Operation {
-            name: name.clone(),
-            parameters: Vec::new(),
-            modifies,
-        });
-        clauses.push(format!(
-            "post Step{index} using v on M::System::{name} {{ {transition} }}"
-        ));
+    let field_names: Vec<String> = fields.iter().map(|(name, _)| name.clone()).collect();
+    match variant {
+        Variant::Split => {
+            // Keep each assignment action separate. A disjunction inside one
+            // operation forms a Cartesian candidate product before it can
+            // reject all but one branch at each state.
+            for (index, (transition, modifies)) in transitions.into_iter().enumerate() {
+                let name = format!("step{index}");
+                operations.push(Operation {
+                    name: name.clone(),
+                    parameters: Vec::new(),
+                    modifies,
+                });
+                clauses.push(format!(
+                    "post Step{index} using v on M::System::{name} {{ {transition} }}"
+                ));
+            }
+        }
+        Variant::FullFrame => {
+            let relation = transitions
+                .iter()
+                .map(|transition| full_frame_action(transition, &field_names))
+                .collect::<Vec<_>>()
+                .join(" or ");
+            operations.push(Operation {
+                name: "step".to_owned(),
+                parameters: Vec::new(),
+                modifies: field_names.clone(),
+            });
+            clauses.push(format!(
+                "post Step using v on M::System::step {{ {relation} }}"
+            ));
+        }
+        Variant::NoOp => {}
     }
     // Keep the historical no-op as its own labeled operation so graph closure
     // and interpreter-order controls can report its contribution separately.
@@ -506,6 +595,16 @@ fn action(preconditions: &[String], changes: &[(&str, i64)]) -> (String, Vec<Str
         format!("({})", terms.join(" and "))
     };
     (expression, modifies)
+}
+
+fn full_frame_action(transition: &(String, Vec<String>), fields: &[String]) -> String {
+    let mut terms = vec![transition.0.clone()];
+    for field in fields {
+        if !transition.1.contains(field) {
+            terms.push(format!("self.{field} = pre(self.{field})"));
+        }
+    }
+    format!("({})", terms.join(" and "))
 }
 
 fn run_tlc(family: Family, size: usize, jar: &Path) -> Result<Measurement, String> {
