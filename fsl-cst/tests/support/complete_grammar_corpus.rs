@@ -51,6 +51,14 @@ pub(super) fn corpus() -> Vec<(&'static str, String)> {
         // right-boundary mutation leaves a string no later quote closes.
         ("abstraction", source("abstraction Link using Complete { type M::Thing to \"store::Thing\" { ready to \"is_ready\"; }; population M::Things to \"things\"; operation M::Thing::act to \"store::act\" receiver \"self\" (amount to \"amount\"); }")),
         ("abstraction_views", source("abstraction Views using Complete { type M::Thing to \"store::Thing\" { ready to \"is_ready\" means M::Ready { flag to \"f\"; 0 to \"first\" means M::Flag; }; }; relationship M::link to \"links\" { source field \"s\"; target_position field \"p\"; }; operation M::Thing::act to \"store::act\" receiver \"self\" (amount to \"amount\" means M::Amount) result means M::Done; }")),
+        ("abstraction_adapters", source(r#"abstraction Adapters using Complete {
+            type M::Wallet to "Wallet" construct "Wallet::new"(amount) {
+                amount to get "Wallet::amount" via "to_model" inverse "from_model";
+            };
+            operation M::Wallet::update to "Wallet::update" receiver "self" ()
+                result means M::Outcome cases { "Err::Short" as short; "Ok" as success; }
+                types ("Currency") effects () executor "run";
+        }"#)),
         ("guarantee", source("guarantee G of P using A { initial to \"f\"; progress M::T::o decreases \"m\"; progress M::T::p bound 3; environment E by \"s\" fair weak each M::T::o; environment N by \"n\" assumes Pred; }")),
         ("induction", source("induction I of P { base B; step S; order O; }")),
         ("composition", source("compose Sys rule assume-guarantee { component A from P using M; component B from Q using M; guarantee A::G; guarantee B::H; rely B::H on A::G; depends B::H on A::G; supplies fair weak each M::T::o; environment E by \"s\" assumes Pred; }")),

@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 
 use filament_contract_model::{
-    CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionIdentity,
-    CheckedAbstractionRelationship, CheckedNodeId, CheckedPackageV2, CheckedTerm,
+    CheckedAbstractionConstructor, CheckedAbstractionField, CheckedAbstractionFrame,
+    CheckedAbstractionIdentity, CheckedAbstractionRelationship, CheckedNodeId, CheckedPackageV2,
+    CheckedTerm,
 };
 use ix_trace_rs::implements;
 
@@ -14,6 +15,7 @@ use ix_trace_rs::implements;
 pub struct PackageAbstractionBindings {
     objects: BTreeMap<CheckedNodeId, BTreeMap<Box<str>, CheckedAbstractionField>>,
     object_identities: BTreeMap<CheckedNodeId, CheckedAbstractionIdentity>,
+    constructors: BTreeMap<CheckedNodeId, CheckedAbstractionConstructor>,
     populations: BTreeMap<CheckedNodeId, Box<str>>,
     relationships: BTreeMap<CheckedNodeId, CheckedAbstractionRelationship>,
     frames: BTreeMap<(CheckedNodeId, Box<str>), CheckedAbstractionFrame>,
@@ -43,6 +45,11 @@ impl PackageAbstractionBindings {
                 ));
             };
             for object in objects {
+                if let Some(constructor) = &object.constructor {
+                    bindings
+                        .constructors
+                        .insert(object.type_id.clone(), constructor.clone());
+                }
                 if let Some(identity) = &object.identity {
                     bindings
                         .object_identities
@@ -93,6 +100,11 @@ impl PackageAbstractionBindings {
     #[implements("FR-940-AC-53", "FSpec-FR-451-AC-11")]
     pub fn object_identity(&self, object: &CheckedNodeId) -> Option<&CheckedAbstractionIdentity> {
         self.object_identities.get(object)
+    }
+
+    /// The admitted constructor and argument order for a bound object type.
+    pub fn constructor(&self, object: &CheckedNodeId) -> Option<&CheckedAbstractionConstructor> {
+        self.constructors.get(object)
     }
 
     /// The relationship extent binding for a selected relationship node.

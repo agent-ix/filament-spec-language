@@ -20,20 +20,21 @@ use std::{
 
 use filament_contract_model::{
     encode_checked_package_v2_with_protocol_requirement_occurrences, ApplicationOperator,
-    CheckedAbstractionField, CheckedAbstractionFieldSelector, CheckedAbstractionFrame,
-    CheckedAbstractionIdentity, CheckedAbstractionObject, CheckedAbstractionParameter,
-    CheckedAbstractionPopulation,
-    CheckedAbstractionRelationship, CheckedArtifactRef,
-    CheckedCapability, CheckedCapabilityDisposition, CheckedComponentClause,
-    CheckedCompositionComponent, CheckedCompositionPremise, CheckedDeclaration,
-    CheckedDeclaredNodeId, CheckedDependencyClockSelection, CheckedDependencyOperand,
-    CheckedDependencySelection, CheckedDiagnosticsV2, CheckedDimensionOperand, CheckedEffectiveId,
-    CheckedEnvironmentEntry, CheckedEnvironmentSupplies, CheckedFairnessGranularity,
-    CheckedFairnessKind, CheckedFairnessSupply, CheckedFieldScope, CheckedFrameModification,
-    CheckedGuaranteeMeasure, CheckedGuaranteeProgress, CheckedJson, CheckedNodeId, CheckedNodeKind,
-    CheckedNodeOwner, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole,
-    CheckedOperandEntry, CheckedOperationAnchorBody, CheckedOriginalDeclarationId,
-    CheckedPackageEvidence, CheckedPackageLockV2, CheckedPackageNodeRef, CheckedPackageSidecarsRef,
+    CheckedAbstractionConstructor, CheckedAbstractionConversion, CheckedAbstractionField,
+    CheckedAbstractionFieldSelector, CheckedAbstractionFrame, CheckedAbstractionIdentity,
+    CheckedAbstractionObject,
+    CheckedAbstractionOutcome, CheckedAbstractionParameter, CheckedAbstractionPopulation,
+    CheckedAbstractionRelationship, CheckedArtifactRef, CheckedCapability,
+    CheckedCapabilityDisposition, CheckedComponentClause, CheckedCompositionComponent,
+    CheckedCompositionPremise, CheckedDeclaration, CheckedDeclaredNodeId,
+    CheckedDependencyClockSelection, CheckedDependencyOperand, CheckedDependencySelection,
+    CheckedDiagnosticsV2, CheckedDimensionOperand, CheckedEffectiveId, CheckedEnvironmentEntry,
+    CheckedEnvironmentSupplies, CheckedFairnessGranularity, CheckedFairnessKind,
+    CheckedFairnessSupply, CheckedFieldScope, CheckedFrameModification, CheckedGuaranteeMeasure,
+    CheckedGuaranteeProgress, CheckedJson, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
+    CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole, CheckedOperandEntry,
+    CheckedOperationAnchorBody, CheckedOriginalDeclarationId, CheckedPackageEvidence,
+    CheckedPackageLockV2, CheckedPackageNodeRef, CheckedPackageSidecarsRef,
     CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedRational,
     CheckedRefinementStepRowRegion, CheckedScopedDeletion, CheckedSelection, CheckedSelectionRole,
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
@@ -2205,6 +2206,10 @@ fn frame_term(ids: &StructuralIds, frame: &FrameTerm) -> Result<CheckedTerm, Emi
     })
 }
 
+fn adapter_path(path: &fsl_semantics::check::RustPath) -> Vec<Box<str>> {
+    path.as_str().split("::").map(Into::into).collect()
+}
+
 fn abstraction_term(
     ids: &StructuralIds,
     abstraction: &fsl_semantics::check::AbstractionTerm,
@@ -2225,10 +2230,31 @@ fn abstraction_term(
                 identity: object.identity().map(|field| CheckedAbstractionIdentity {
                     field: field.into(),
                 }),
-                constructor: None,
+                constructor: object
+                    .adapters()
+                    .constructor
+                    .as_ref()
+                    .map(|(path, arguments)| CheckedAbstractionConstructor {
+                        path: adapter_path(path),
+                        arguments: arguments.iter().map(|arg| arg.as_str().into()).collect(),
+                    }),
                 fields: object
-                    .fields()
+                    .field_names()
                     .map(|(name, rust_field)| {
+                        let getter = object
+                            .adapters()
+                            .getters
+                            .iter()
+                            .find(|(field, _)| field.as_str() == name);
+                        let selector = match (rust_field, getter) {
+                            (Some(field), None) => {
+                                CheckedAbstractionFieldSelector::Field(field.into())
+                            }
+                            (None, Some((_, getter))) => {
+                                CheckedAbstractionFieldSelector::Getter(adapter_path(getter))
+                            }
+                            _ => return Err(EmitRefusal::SourceMapInvariant),
+                        };
                         let view_data = wire_value_view(
                             ids,
                             object
@@ -2241,8 +2267,16 @@ fn abstraction_term(
                             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
                         Ok(CheckedAbstractionField {
                             name: name.into(),
-                            selector: CheckedAbstractionFieldSelector::Field(rust_field.into()),
-                            conversion: None,
+                            selector,
+                            conversion: object
+                                .adapters()
+                                .conversions
+                                .iter()
+                                .find(|(field, _)| field.as_str() == name)
+                                .map(|(_, [forward, inverse])| CheckedAbstractionConversion {
+                                    forward: adapter_path(forward),
+                                    inverse: adapter_path(inverse),
+                                }),
                             view,
                         })
                     })
@@ -2295,6 +2329,27 @@ fn abstraction_term(
                     .map(|part| part.as_str().into())
                     .collect(),
                 receiver: frame.receiver().into(),
+                outcomes: frame.adapters().outcomes.as_ref().map(|outcomes| {
+                    outcomes
+                        .iter()
+                        .map(|(path, tag)| CheckedAbstractionOutcome {
+                            path: path.iter().map(|segment| segment.as_str().into()).collect(),
+                            tag: tag.as_str().into(),
+                        })
+                        .collect()
+                }),
+                type_arguments: frame
+                    .adapters()
+                    .type_arguments
+                    .as_ref()
+                    .map(|paths| paths.iter().map(adapter_path).collect()),
+                effects: frame.adapters().effects.as_ref().map(|effects| {
+                    effects
+                        .iter()
+                        .map(|effect| effect.as_str().into())
+                        .collect()
+                }),
+                executor: frame.adapters().executor.as_ref().map(adapter_path),
                 parameters: frame
                     .parameters()
                     .map(|(name, rust_parameter)| {
@@ -2328,10 +2383,6 @@ fn abstraction_term(
                             .map_err(|_| EmitRefusal::SourceMapInvariant)
                     })
                     .transpose()?,
-                outcomes: None,
-                type_arguments: None,
-                effects: None,
-                executor: None,
             })
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
