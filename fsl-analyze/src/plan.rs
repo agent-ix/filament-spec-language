@@ -1183,6 +1183,7 @@ impl Execution<'_> {
                 cancel,
                 certification: inputs.certification,
                 source_read: None,
+                source_catalog: None,
                 checkpoint: &|_| None,
             },
         ) {

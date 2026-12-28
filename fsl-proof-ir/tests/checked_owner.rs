@@ -108,6 +108,7 @@ impl<'a> Declarations<'a> for CheckedTypes {
 struct Plan<'a> {
     program: &'a Program<'a>,
     tool: ProofTool,
+    encodings: [Encoding<'a, ()>; 1],
 }
 
 impl<'a> PhysicalPlan for Plan<'a> {
@@ -125,7 +126,7 @@ impl<'a> PhysicalPlan for Plan<'a> {
     }
 
     fn encodings(&self) -> &[Encoding<'_, Self::Agreement>] {
-        &[]
+        &self.encodings
     }
     fn layout(&self) -> &[Representation] {
         &[]
@@ -184,13 +185,19 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
         &storage,
     )
     .unwrap();
+    assert!(census.inputs().eq([root]));
     let mut bindings = census.bindings();
     let binding = bindings.next().unwrap();
     assert!(bindings.next().is_none());
     assert_eq!(binding.position(), 0);
     assert!(std::ptr::eq(binding.target(), root));
-    assert!(std::ptr::eq(census.condition().path(), read.path()));
+    assert!(std::ptr::eq(binding.original().site(), original.site()));
     let entry = binding.project(input.value_type()).unwrap();
+    let condition = census.condition();
+    assert!(std::ptr::eq(condition.type_subject(), original.node()));
+    assert!(std::ptr::eq(condition.path(), read.path()));
+    assert_eq!(condition.phase(), read.phase());
+
     let mut member = Member {
         original,
         selected: MemberOrigin::Requirement(requirement),
@@ -216,6 +223,10 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
         program.shape(original_site.shape()),
         Some(Shape::Bool)
     ));
+    let retained = program.reads().next().unwrap().read().binding().unwrap();
+    assert_eq!(retained.position(), 0);
+    assert!(std::ptr::eq(retained.target(), root));
+    assert!(std::ptr::eq(retained.original().site(), original.site()));
 
     let entry_block = &program.blocks()[program.entry().ordinal() as usize];
     let [load, literal, application, assertion] = entry_block.body() else {
@@ -268,7 +279,13 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
     }
 
     for tool in ProofTool::ALL {
-        let material = prepared.material(Plan { program, tool }).unwrap();
+        let material = prepared
+            .material(Plan {
+                program,
+                tool,
+                encodings: [Encoding::Exact],
+            })
+            .unwrap();
         assert!(std::ptr::eq(material.source(), &member));
         assert_eq!(material.plan().backend(), tool);
         assert_eq!(

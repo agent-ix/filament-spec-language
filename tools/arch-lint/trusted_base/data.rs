@@ -707,6 +707,7 @@ const BASE: &[BaseRow] = &[
             "fsl_eval::simulation::model::timed::weighted_plan_regions",
             "fsl_eval::value::collections",
             "fsl_eval::value::expression",
+            "fsl_eval_kernel::collections",
         ],
         prefix: "",
         extent: Extent::Recorded,

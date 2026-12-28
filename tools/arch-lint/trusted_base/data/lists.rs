@@ -299,6 +299,7 @@ pub(super) const B13: &[&str] = &[
     "fsl_eval::automaton::policy_native::retain_policy_trace",
     "fsl_eval::semantic_incomplete::snapshot",
     "fsl_eval::simulation::model::timed::weighted_plan_regions::native_weighted_draw_regions",
+    "fsl_eval_kernel::collections::sum_exact",
     "fsl_eval::value::expression::evaluate_plan_node",
     "fsl_eval::value::expression::evaluate::plan_classification::is_field",
     "fsl_eval::value::expression::evaluate::plan_classification::plan_reads_field",

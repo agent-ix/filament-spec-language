@@ -100,6 +100,7 @@ pub struct InductionQueries {
 
 struct ExactMembers {
     coordinates: Vec<(Term, Value)>,
+    nonlinear_integer: bool,
     _lease: StorageLease,
 }
 
@@ -331,7 +332,9 @@ fn finish_queries(
     use InductionEncodingRefusal as Refusal;
     // Keep one budget for all scripts, including diagnostic searches.
     let mut remaining = limits.max_script_bytes;
-    let nonlinear_integer = exact_members.is_some();
+    let nonlinear_integer = exact_members
+        .as_ref()
+        .is_some_and(|members| members.nonlinear_integer);
     let quantified = structural.is_some();
     let real = structural.as_ref().is_some_and(|binding| {
         binding
@@ -554,6 +557,7 @@ pub fn encode_exact_induction_candidate(
     encode_bounded_numeric_induction_queries(target, limits, owner, ctx)
 }
 
+#[implements("FR-621-AC-51")]
 fn encode_bounded_numeric_induction_queries(
     target: &ValueTarget<'_>,
     limits: &SmtEncodingLimits,
@@ -615,6 +619,9 @@ fn encode_bounded_numeric_induction_queries(
         predecessor_rank: projection.role(&rank, &[x], "order")?,
         next_rank: projection.role(&rank, &[y], "order")?,
     };
+    // The independently checked finite fragment uses QF_LIA. The extended
+    // exact projection needs QF_NIA when it emits products or quotients.
+    let nonlinear_integer = projection.nonlinear_integer;
     let terms = exact::formulae(unary, binary, &mut encoder)?;
     let mut bytes = filament_exact::length_amount(coordinates.capacity())
         .saturating_mul(std::mem::size_of::<(Term, Value)>() as u64);
@@ -631,6 +638,7 @@ fn encode_bounded_numeric_induction_queries(
     }
     let exact_members = Some(Arc::new(ExactMembers {
         coordinates,
+        nonlinear_integer,
         _lease: ctx.builder().reserve(bytes)?,
     }));
     finish_queries(target, limits, owner, ctx, terms, exact_members, None)

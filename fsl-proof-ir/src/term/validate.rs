@@ -265,6 +265,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             invariant_member: self.invariant_member,
             operation: self.operation,
             shapes,
+            shape_domains: self.shape_domains.into_boxed_slice(),
             sites: self.sites.into(),
             reads: self.reads.into(),
             fields: self.fields.into(),

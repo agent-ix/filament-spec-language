@@ -173,8 +173,8 @@ pub(crate) use producer::{admit_requirement, checked_rule};
 #[cfg(test)]
 mod tests;
 pub use producer::{
-    checked_function_parts, checked_operation, original_reads, prepare_member, CallResult,
-    CallSite, CheckedOperation, MemberOrigin, ReadBinding, ReadCensus, ReadCondition,
+    checked_function_parts, checked_operation, original_operation, original_reads, prepare_member,
+    CallResult, CallSite, CheckedOperation, MemberOrigin, ReadBinding, ReadCensus, ReadCondition,
 };
 pub use site_bindings::SiteInstruction;
 
@@ -1014,6 +1014,7 @@ pub struct Program<'a> {
     invariant_member: Option<InvariantProofMember<'a>>,
     operation: Option<CheckedOperation<'a>>,
     shapes: Box<[Shape<'a>]>,
+    shape_domains: Box<[Option<&'a ValueType>]>,
     sites: Box<[SiteEntry<'a>]>,
     reads: Box<[SiteId]>,
     fields: Box<[FieldInput<'a>]>,
@@ -1042,6 +1043,13 @@ impl<'a> Program<'a> {
     /// The original checked occurrence retained by this program.
     pub const fn original(&self) -> Occurrence<'a> {
         self.original
+    }
+
+    /// Check the exact execution owners supplied to program preparation.
+    pub fn uses_execution_scope(&self, bounds: &ExecutionBounds, storage: &StorageBudget) -> bool {
+        self.evaluation.is_some_and(|(held_bounds, held_storage)| {
+            std::ptr::eq(held_bounds, bounds) && std::ptr::eq(held_storage, storage)
+        })
     }
 
     /// The original requirement row, when the program was prepared from one.
@@ -1098,6 +1106,26 @@ impl<'a> Program<'a> {
     pub fn shapes(&self) -> &[Shape<'a>] {
         &self.shapes
     }
+    /// Every original shape together with its sealed arena ID, in order.
+    pub fn indexed_shapes(&self) -> impl ExactSizeIterator<Item = (ShapeId, &Shape<'a>)> + '_ {
+        self.shapes.iter().enumerate().map(|(index, shape)| {
+            (
+                ShapeId {
+                    arena: self.id.arena,
+                    index: index as u32,
+                },
+                shape,
+            )
+        })
+    }
+    /// The original Exact type of a projected shape, when it has one.
+    ///
+    /// Internal children of native Text, Bytes and JSON do not have separate
+    /// Exact value types.
+    pub fn shape_domain(&self, id: ShapeId) -> Option<&'a ValueType> {
+        self.shape(id)?;
+        self.shape_domains[id.index as usize]
+    }
 
     /// Whether physical planning needs the concrete original observation.
     pub fn requires_observation(&self) -> bool {
@@ -1122,6 +1150,10 @@ impl<'a> Program<'a> {
     /// Every typed value site, skipping invocation actions in arena order.
     pub fn sites(&self) -> impl Iterator<Item = &Site<'a>> + '_ {
         self.sites.iter().filter_map(SiteEntry::value)
+    }
+    /// The original read IDs, in checked order.
+    pub fn read_site_ids(&self) -> &[SiteId] {
+        &self.reads
     }
     /// The complete original read census, in checked order.
     pub fn reads(&self) -> impl ExactSizeIterator<Item = &Site<'a>> + '_ {
@@ -1478,6 +1510,7 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     bounds: &'a Bounds,
     kind: RuleKind,
     shapes: Vec<Option<Shape<'a>>>,
+    shape_domains: Vec<Option<&'a ValueType>>,
     sites: Vec<SiteEntry<'a>>,
     reads: Vec<SiteId>,
     expected_reads: &'a [ReadSite<'a>],
@@ -1515,6 +1548,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             kind: member.kind(),
             bounds: member.bounds(),
             shapes: Vec::new(),
+            shape_domains: Vec::new(),
             sites: Vec::new(),
             reads: Vec::new(),
             expected_reads: member.reads(),
@@ -1540,10 +1574,22 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     pub fn reserve_shape(&mut self) -> Result<ShapeId, Diagnostic<'a>> {
         let index = self.next(self.shapes.len())?;
         self.shapes.push(None);
+        self.shape_domains.push(None);
         Ok(ShapeId {
             arena: self.arena,
             index,
         })
+    }
+
+    pub(crate) fn define_projected_shape(
+        &mut self,
+        id: ShapeId,
+        domain: &'a ValueType,
+        shape: Shape<'a>,
+    ) -> Result<(), Diagnostic<'a>> {
+        self.define_shape(id, shape)?;
+        self.shape_domains[id.index as usize] = Some(domain);
+        Ok(())
     }
 
     /// Complete a reserved semantic shape, preserving the original arena topology.
@@ -1555,9 +1601,13 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                 self.require(child.arena, child.index, self.shapes.len())?;
             }
         }
-        if let Shape::Sum { arms, .. } = &shape {
+        if let Shape::Sum { arms, declaration } = &shape {
+            let family = matches!(declaration, crate::shape::SumDeclaration::RecordFamily(_));
+            if family && arms.len() < 2 {
+                return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
+            }
             for (position, arm) in arms.iter().enumerate() {
-                if arm.tag().position() as usize != position {
+                if arm.tag().position() as usize != position || family != arm.record().is_some() {
                     return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
                 }
             }
@@ -1579,7 +1629,9 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     ) -> Result<Field, Diagnostic<'a>> {
         self.require(shape.arena, shape.index, self.shapes.len())?;
         match original {
-            FieldInput::Named { declaration, .. } | FieldInput::Position { declaration, .. } => {
+            FieldInput::Named { declaration, .. }
+            | FieldInput::Position { declaration, .. }
+            | FieldInput::ObjectAttribute { declaration, .. } => {
                 self.require_origin(declaration)?;
             }
             FieldInput::BuiltinPayload(_) => {}
@@ -1608,6 +1660,9 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         Ok(crate::shape::Arm {
             tag: crate::shape::Tag(position),
             payload,
+            member: None,
+            record: None,
+            clock_places: Box::new([]),
         })
     }
 
@@ -1706,7 +1761,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                 }
             }
             Law::Equality(shape) => self.require(shape.arena, shape.index, self.shapes.len())?,
-            Law::Transport(from, to) => {
+            Law::EqualityPair(from, to) | Law::Transport(from, to) => {
                 self.require(from.arena, from.index, self.shapes.len())?;
                 self.require(to.arena, to.index, self.shapes.len())?;
             }

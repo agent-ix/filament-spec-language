@@ -10,14 +10,14 @@
 //! binds the manifest, the observation and the type environment".
 
 use super::{admission_record, AdmissionRecordExt};
-use filament_exact::{Bounds, NodeKey, ObjectReference, Stop, StorageBudget};
+use filament_exact::{Bounds, NodeKey, ObjectReference, Stop, StorageBox, StorageBudget};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::object_closure::ObjectClosure;
 use filament_semantic_value::relationship_extent::{
     ClosedPopulationManifest, EndSide, ExtentRefusal, ExtentState, ManifestFailure,
-    ManifestOutcome, NavigationRelationship, NavigationRelationshipTable, PopulationEntry,
-    PopulationEnumerator, RelationshipExtent, RelationshipExtentStore, Resolution, StopReason,
-    TableRefusal,
+    ManifestOutcome, NavigationRelationship, NavigationRelationshipTable,
+    ObservedRelationshipExtent, PopulationEntry, PopulationEnumerator, RelationshipExtent,
+    RelationshipExtentStore, Resolution, StopReason, TableRefusal,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::eval_storage::{LeasedVec, BUILDER_BYTES_SETTING};
@@ -27,6 +27,7 @@ use ix_trace_rs::implements;
 use std::sync::Arc;
 
 use super::document::ObservationRole;
+use super::relationships::{CheckedExtent, DocumentRelationshipExtent, SnapshotRelationshipRows};
 use super::{fault, refuse, AdmissionFailure, AdmissionRecord, DocumentRef};
 use crate::model::object_environment::ObjectEnvironment;
 use filament_checked::key::DeclarationKey;
@@ -133,6 +134,7 @@ where
 #[derive(Clone, Debug)]
 pub struct RelationshipExtents {
     store: RelationshipExtentStore<DeclarationKey>,
+    document_rows: Option<StorageBox<SnapshotRelationshipRows>>,
     traversal: RetainedTraversal,
     static_rows: Option<Arc<Vec<PopulationEntry<DeclarationKey>>>>,
     complete_populations: Vec<DeclarationKey>,
@@ -179,6 +181,7 @@ impl RelationshipExtents {
         };
         Ok(Self {
             store,
+            document_rows: None,
             traversal: RetainedTraversal {
                 rows: outcome.rows().cloned().collect(),
                 failure,
@@ -222,6 +225,7 @@ impl RelationshipExtents {
         }
         Ok(Self {
             store,
+            document_rows: None,
             traversal: RetainedTraversal {
                 rows: Vec::new(),
                 failure: None,
@@ -235,6 +239,45 @@ impl RelationshipExtents {
     /// The listed state of `relationship`: unlisted, incomplete or complete.
     pub fn state(&self, relationship: &DeclarationKey) -> ExtentState {
         self.store.state(relationship)
+    }
+
+    /// Borrow the original listed links and their positions at both ends.
+    pub fn observed_extent(
+        &self,
+        relationship: &DeclarationKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<ObservedRelationshipExtent<'_>>, Stop> {
+        self.store.observed_extent(relationship, bounds, storage)
+    }
+
+    pub(super) fn with_document_rows(
+        mut self,
+        entries: Vec<CheckedExtent>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, AdmissionFailure> {
+        if !entries.is_empty() {
+            self.document_rows = Some(StorageBox::admitted(
+                SnapshotRelationshipRows::retain(entries, bounds, storage)?,
+                bounds,
+                storage,
+            )?);
+        }
+        Ok(self)
+    }
+
+    /// Borrow a checked document's population-qualified endpoints and
+    /// original link order. Native state extents have no document names.
+    pub fn document_extent(
+        &self,
+        relationship: &DeclarationKey,
+        bounds: &Bounds,
+    ) -> Result<Option<DocumentRelationshipExtent<'_>>, Stop> {
+        match &self.document_rows {
+            Some(rows) => rows.extent(relationship, bounds),
+            None => Ok(None),
+        }
     }
 
     /// FR-364 `complete(R)`: `true` exactly when a complete extent of

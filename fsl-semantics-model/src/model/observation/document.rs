@@ -17,7 +17,7 @@ use filament_exact::{
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
 
-use super::helpers::object_reference;
+use super::helpers::{object_reference, recover_clock_owner};
 use super::tree::{read_raw_value, Json, Object};
 use super::{
     check_document_valid, collection_tag, completed, fault, incomplete, population_universe,
@@ -1651,33 +1651,20 @@ impl<'a> References<'a> {
                     .get(reference.population.as_str())
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                let mut typed = None;
-                for member in members {
-                    let Some(effective) = self
+                let candidates = members.iter().map(|member| {
+                    let effective = self
                         .views
                         .iter()
-                        .find_map(|view| view.view.type_identities().get(member))
-                    else {
-                        continue;
-                    };
-                    match object_reference(
+                        .find_map(|view| view.view.type_identities().get(member))?;
+                    Some(object_reference(
                         self.views,
                         effective.clone(),
                         &identity.owner,
                         bounds,
                         storage,
-                    ) {
-                        Ok(owner) => {
-                            typed = Some(owner);
-                            break;
-                        }
-                        Err(AdmissionFailure::Stopped(stop)) => {
-                            return Err(RecordFailure::Stopped(stop))
-                        }
-                        Err(_) => {}
-                    }
-                }
-                typed.ok_or_else(invalid)?
+                    ))
+                });
+                recover_clock_owner(candidates, bounds)?.ok_or_else(invalid)?
             }
             None => return refused(dangling()),
         };
@@ -5762,6 +5749,16 @@ pub(super) fn finish_populations(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<AdmittedEnvironment, AdmissionFailure> {
+    finish_population_source(types, values, false, bounds, storage)
+}
+
+fn finish_population_source(
+    types: &TypeEnvironment,
+    values: PopulationValues<'_>,
+    retain_document_rows: bool,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<AdmittedEnvironment, AdmissionFailure> {
     // The dangling targets check 8 tolerated: references naming no object
     // of this snapshot, into a population the snapshot lists as incomplete
     // (FR-106 check 7: "skip the dangling check over an incomplete
@@ -5804,6 +5801,11 @@ pub(super) fn finish_populations(
         bounds,
         storage,
     )?;
+    let extents = if retain_document_rows {
+        extents.with_document_rows(values.extents, bounds, storage)?
+    } else {
+        extents
+    };
     let population_sizes = values
         .keys_by_population
         .iter()
@@ -6341,6 +6343,7 @@ pub(super) fn admit_argument_populations(
     arguments: &[ObjectReference],
     named: &[String],
     ancestor_steps: u64,
+    retain_document_rows: bool,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<AdmittedEnvironment, AdmissionFailure> {
@@ -6375,7 +6378,7 @@ pub(super) fn admit_argument_populations(
         &values.extents,
         &values.clock_references,
     )?;
-    finish_populations(types, values, bounds, storage)
+    finish_population_source(types, values, retain_document_rows, bounds, storage)
 }
 
 /// The name of the slot that stands for the declared field `key` of `owner`

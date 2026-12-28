@@ -47,6 +47,7 @@ impl Expression {
 pub(super) struct Projection<'p, 'a, 'e> {
     pub(super) grid: Grid,
     pub(super) encoder: &'p mut Encoder<'a, 'e>,
+    pub(super) nonlinear_integer: bool,
     candidates: u64,
 }
 
@@ -55,6 +56,7 @@ impl<'p, 'a, 'e> Projection<'p, 'a, 'e> {
         Self {
             grid: Grid::new(family),
             encoder,
+            nonlinear_integer: false,
             candidates,
         }
     }
@@ -346,6 +348,7 @@ impl<'p, 'a, 'e> Projection<'p, 'a, 'e> {
                         (left.value.minus(right.value), Term::truth(true))
                     }
                     ArithmeticOperator::Multiply => {
+                        self.nonlinear_integer = true;
                         let product = left.value.clone().product(right.value.clone());
                         let denominator = self.grid.denominator(self.encoder)?;
                         let value = product.clone().integer_quotient(denominator.clone());
@@ -353,6 +356,7 @@ impl<'p, 'a, 'e> Projection<'p, 'a, 'e> {
                         (value, exact)
                     }
                     ArithmeticOperator::Divide => {
+                        self.nonlinear_integer = true;
                         let denominator = self.grid.denominator(self.encoder)?;
                         let numerator = denominator.product(left.value.clone());
                         let zero = Term::Int(IntLiteral::zero());

@@ -62,9 +62,9 @@ pub use crate::model_check::smt::{SolverStatus, TemporalSmtOutcomeEvidence};
 mod admitted;
 mod prove_inventory;
 pub use prove_inventory::ProveMember;
+pub(crate) mod induction;
 #[doc(hidden)]
 pub mod prove_recovery;
-pub(crate) mod induction;
 mod resolve_item;
 use self::resolve_item::{
     resolve_one_at_occurrence, resolve_one_at_occurrence_with_protocol_ordinals,
@@ -6117,9 +6117,10 @@ fn settle_run_for_operation<'a>(
         owner,
         evidence,
         operation,
+        None,
         checkpoint,
         &ledger,
-        |_, _, _, _, _, _, _, execute| execute(None),
+        |_, _, _, _, _, _, _, _, execute| execute(None),
     )
     .and_then(std::convert::identity);
     match settled {
@@ -6173,6 +6174,7 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
         negotiate,
         owner,
         fsl_replay::Operation::Analyze,
+        None,
         checkpoint,
         ledger,
         visit,
@@ -6190,6 +6192,7 @@ pub fn with_admitted_source_and_checkpoint<'a, R>(
     negotiate: &mut dyn Negotiate,
     owner: &mut fsl_eval::context::EvalContext<'_>,
     operation: fsl_replay::Operation,
+    source_catalog: Option<&'a fsl_semantics::library::bundle::DefinitionCatalog>,
     checkpoint: super::ItemCheckpoint<'a>,
     ledger: &'a SettledLedger,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
@@ -6203,13 +6206,23 @@ pub fn with_admitted_source_and_checkpoint<'a, R>(
         owner,
         Vec::new(),
         operation,
+        source_catalog,
         checkpoint,
         ledger,
-        |selected, requests, claim_names, routes, required, source_read, reference_budget, execute| {
+        |selected,
+         requests,
+         claim_names,
+         routes,
+         required,
+         source_read,
+         source_authored_induction_handoff,
+         reference_budget,
+         execute| {
             visit(AdmittedAnalyze::new(
                 AnalyzeSelection {
                     registry,
                     source_read,
+                    source_authored_induction_handoff: Some(source_authored_induction_handoff),
                     selected,
                     requests,
                     claim_names,
@@ -6243,6 +6256,7 @@ fn with_settlement<'a, R>(
     owner: &'a mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
+    source_catalog: Option<&'a fsl_semantics::library::bundle::DefinitionCatalog>,
     checkpoint: super::ItemCheckpoint<'a>,
     ledger: &'a SettledLedger,
     visit: impl FnOnce(
@@ -6252,6 +6266,7 @@ fn with_settlement<'a, R>(
         BTreeMap<RequestIndex, super::ItemRoute>,
         BTreeMap<RequestIndex, bool>,
         Option<&fsl_package::AdmittedPackageRead<'_>>,
+        &dyn crate::provider::SourceAuthoredInductionHandoff,
         fsl_eval::simulation::model::ReferenceBudget,
         admitted::ExecuteAnalyze<'_, AnalyzeDocumentError>,
     ) -> R,
@@ -6481,9 +6496,10 @@ fn with_settlement<'a, R>(
             cancel: &cancel,
             certification,
             source_read: Some(source_read),
+            source_catalog,
             checkpoint,
         },
-        |source_read, source_input, analyze| {
+        |source_read, source_authored_induction_handoff, source_input, analyze| {
             let mut execute_exec = &mut *exec;
             let execution_cancel = cancel.clone();
             let execute: admitted::ExecuteAnalyze<'_, AnalyzeDocumentError> = Box::new(move |mut walk| {
@@ -6937,6 +6953,7 @@ fn with_settlement<'a, R>(
                 admitted_routes,
                 facts.required,
                 source_read,
+                source_authored_induction_handoff,
                 reference_budget,
                 execute,
             )

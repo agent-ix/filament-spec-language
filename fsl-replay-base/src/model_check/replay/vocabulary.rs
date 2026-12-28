@@ -11,6 +11,13 @@ use fsl_eval::simulation::ExpansionFailure;
 use fsl_eval::temporal::TemporalOutcome;
 use ix_trace_rs::implements;
 
+#[path = "authored_induction_sidecars.rs"]
+mod authored_induction_sidecars;
+pub use authored_induction_sidecars::{
+    AuthoredInductionEquality, AuthoredInductionIdentities, AuthoredInductionSidecarRefusal,
+    AuthoredInductionSidecars,
+};
+
 /// Compare canonical step identity and the actor supplied by a typed witness.
 /// Wire replay recovers the role from the matched native transition.
 #[implements("FR-217-AC-13")]

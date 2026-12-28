@@ -9,7 +9,7 @@ use crate::provider::{
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use filament_contract_model::CheckedNodeId;
-use filament_exact::{length_amount, Stop, StorageLease, Value};
+use filament_exact::{length_amount, RoundingMode, Stop, StorageLease, Value, ValueType};
 use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::RequestIndex;
@@ -21,11 +21,15 @@ use fsl_package_base::wire_id::{BoundedWireGraphError, WireGraph};
 use fsl_replay::outcome::accounting::AccountingError;
 use fsl_replay::value_check::ValueTarget;
 use fsl_replay::{
-    check_authored_induction_smt_proof, AuthoredInductionSmtCertificate, CertificateCheckLimits,
-    CertificateRejection, CrossCheckRun, CrossCheckVerdict, RefutedQuery, SmtEncodingLimits,
-    SmtProofCheck, SolverStatus,
+    check_authored_induction_smt_proof, check_exact_authored_induction_smt_proof,
+    AuthoredInductionSmtCertificate, CertificateCheckLimits, CertificateRejection, CrossCheckRun,
+    CrossCheckVerdict, HandoffSupply, RefutedQuery, SmtEncodingLimits, SmtProofCheck, SolverStatus,
 };
 pub use fsl_replay::{InductionEncodingRefusal, InductionQueries, InductionQueryPart};
+use fsl_replay_base::model_check::replay::vocabulary::{
+    AuthoredInductionEquality, AuthoredInductionIdentities, AuthoredInductionSidecarRefusal,
+    AuthoredInductionSidecars,
+};
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -33,6 +37,7 @@ use sha2::{Digest, Sha256};
 use std::num::NonZeroU64;
 
 const FORMAT: &str = "authored-induction-smt/1";
+const EXACT_FORMAT: &str = "authored-induction-smt/2";
 const ENCODING: &str = "alethe";
 
 /// A solver launch tied to one selected role, query and process attempt.
@@ -248,7 +253,7 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
     ///
     /// # Errors
     /// Preserves the checker rejection, original stop, or association refusal.
-    #[implements("FR-621-AC-48")]
+    #[implements("FR-621-AC-48", "FR-621-AC-51")]
     pub fn certified_answer(
         &self,
         queries: &InductionQueries,
@@ -320,13 +325,7 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
                 proof: step_proof.to_vec(),
             },
         };
-        check(
-            request.checked,
-            self.item().occurrence(),
-            &certificate,
-            limits,
-            exec,
-        )?;
+        let sidecars = self.check_certificate(queries, &certificate, limits, exec)?;
         let scope = AuthoredInductionScope::new(
             self.target(),
             self.original_index(),
@@ -339,9 +338,15 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
             exec,
         )?;
         let identity = scope.certificate_identity(self.target())?;
-        let allowance = raw_bytes.checked_mul(2).ok_or(Refusal::Size)?;
+        let sidecar_bytes = sidecars
+            .as_ref()
+            .map_or(0, |sidecars| length_amount(std::mem::size_of_val(sidecars)));
+        let allowance = raw_bytes
+            .checked_mul(2)
+            .and_then(|bytes| bytes.checked_add(sidecar_bytes))
+            .ok_or(Refusal::Size)?;
         let wire_storage = exec.builder().reserve(allowance)?;
-        let document = AuthoredInductionDocument::new(scope, &certificate);
+        let document = AuthoredInductionDocument::new(scope, sidecars, &certificate);
         drop(held);
         exec.bounds().poll()?;
         owner
@@ -354,6 +359,48 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
                 _storage: wire_storage,
             })))?,
         )
+    }
+
+    fn check_certificate(
+        &self,
+        queries: &InductionQueries,
+        certificate: &AuthoredInductionSmtCertificate,
+        limits: &CertificateCheckLimits,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Option<AuthoredInductionSidecars>, InductionEvidenceRefusal> {
+        use InductionEvidenceRefusal as Refusal;
+        let request = self.value.request;
+        let target = self.target().induction().ok_or(Refusal::Scope)?;
+        let occurrence = self.item().occurrence();
+        match (target.domain(), queries.has_exact_coordinates()) {
+            (ValueType::Integer, false) => {
+                require_verified(check_authored_induction_smt_proof(
+                    request.checked,
+                    occurrence,
+                    certificate,
+                    limits,
+                    exec,
+                ))?;
+                Ok(None)
+            }
+            (domain, true) if is_exact_domain(domain) => {
+                let (package, supply) =
+                    request.authored_induction_handoff().ok_or(Refusal::Scope)?;
+                let sidecars = AuthoredInductionSidecars::from_handoff(supply, exec.bounds())
+                    .map_err(sidecar_refusal)?;
+                require_verified(check_exact_authored_induction_smt_proof(
+                    package,
+                    occurrence,
+                    certificate,
+                    limits,
+                    exec,
+                ))?;
+                Ok(Some(sidecars))
+            }
+            _ => Err(Refusal::Unverified(SmtProofCheck::Unencodable {
+                part: fsl_replay::QueryPart::Base,
+            })),
+        }
     }
 
     /// Decode a dedicated search's model against its exact selected role. The
@@ -470,6 +517,7 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
     ///
     /// # Errors
     /// Output admission and accounting errors retain their original owner.
+    #[implements("FR-621-AC-51")]
     pub fn evidence_refusal_answer(
         &self,
         error: InductionEvidenceRefusal,
@@ -490,6 +538,9 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
                 })
             }
             Refusal::Unverified(SmtProofCheck::Stopped(cause)) => TerminalValue::Incomplete(cause),
+            Refusal::Unverified(SmtProofCheck::Unverifiable { .. }) => {
+                TerminalValue::Incomplete(IncompleteCause::CertificateUnchecked)
+            }
             Refusal::Stopped(stop) | Refusal::Encoding(InductionEncodingRefusal::Stopped(stop)) => {
                 return Ok(self.stopped_answer(stop)?);
             }
@@ -781,20 +832,43 @@ fn certificate_byte_limit(bound: u64, bytes: u64) -> InductionEvidenceRefusal {
     ))
 }
 
-fn check(
-    package: &filament_contract_model::CheckedPackageV2,
-    occurrence: &filament_semantic_value::provenance::OccurrenceKey,
-    certificate: &AuthoredInductionSmtCertificate,
-    limits: &CertificateCheckLimits,
-    exec: &mut EvalContext<'_>,
+fn is_exact_domain(domain: &ValueType) -> bool {
+    match domain {
+        ValueType::Rational(_) => true,
+        ValueType::Decimal(decimal) => decimal.rounding() == RoundingMode::Exact,
+        _ => false,
+    }
+}
+
+fn require_verified(
+    result: Result<SmtProofCheck, CertificateRejection>,
 ) -> Result<(), InductionEvidenceRefusal> {
-    match check_authored_induction_smt_proof(package, occurrence, certificate, limits, exec)
-        .map_err(InductionEvidenceRefusal::Rejected)?
-    {
+    match result.map_err(InductionEvidenceRefusal::Rejected)? {
         SmtProofCheck::Verified => Ok(()),
         SmtProofCheck::Kernel(stop) => Err(InductionEvidenceRefusal::Stopped(stop)),
         other => Err(InductionEvidenceRefusal::Unverified(other)),
     }
+}
+
+fn sidecar_refusal(refusal: AuthoredInductionSidecarRefusal) -> InductionEvidenceRefusal {
+    use AuthoredInductionSidecarRefusal::*;
+    match refusal {
+        MissingIdentities | IdentitiesMismatch => {
+            InductionEvidenceRefusal::ScopeMismatch("identities")
+        }
+        MissingEquality | EqualityMismatch => InductionEvidenceRefusal::ScopeMismatch("equality"),
+        Stopped(stop) => InductionEvidenceRefusal::Stopped(stop),
+    }
+}
+
+// The attribute default handles omission. A present field must be a typed
+// identity, even on the legacy format where its presence is later refused.
+fn present_sidecar<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -831,6 +905,18 @@ pub struct AuthoredInductionScope {
     order: CheckedNodeId,
     role: String,
     ordinal: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_sidecar"
+    )]
+    identities: Option<AuthoredInductionIdentities>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_sidecar"
+    )]
+    equality: Option<AuthoredInductionEquality>,
 }
 
 impl AuthoredInductionScope {
@@ -932,6 +1018,8 @@ impl AuthoredInductionScope {
             role: target.claim().origin().role().as_str().to_owned(),
             ordinal: u32::try_from(target.claim().origin().ordinal())
                 .map_err(|_| Refusal::Scope)?,
+            identities: None,
+            equality: None,
         })
     }
 
@@ -1006,14 +1094,35 @@ pub struct AuthoredInductionDocument {
 }
 
 impl AuthoredInductionDocument {
-    fn new(scope: AuthoredInductionScope, certificate: &AuthoredInductionSmtCertificate) -> Self {
+    fn new(
+        mut scope: AuthoredInductionScope,
+        sidecars: Option<AuthoredInductionSidecars>,
+        certificate: &AuthoredInductionSmtCertificate,
+    ) -> Self {
+        let format = if let Some(sidecars) = sidecars {
+            scope.identities = Some(sidecars.identities);
+            scope.equality = Some(sidecars.equality);
+            EXACT_FORMAT
+        } else {
+            FORMAT
+        };
         Self {
-            format: FORMAT.to_owned(),
+            format: format.to_owned(),
             encoding: ENCODING.to_owned(),
             scope,
             base: EncodedPart::new(&certificate.base),
             step: EncodedPart::new(&certificate.step),
         }
+    }
+
+    /// Whether the document names the exact authored numeric certificate format.
+    pub fn is_exact(&self) -> bool {
+        self.format == EXACT_FORMAT
+    }
+
+    /// Whether the document names the authored mathematical integer certificate format.
+    pub fn is_legacy(&self) -> bool {
+        self.format == FORMAT
     }
 
     /// Independently check the persisted parts against freshly selected input.
@@ -1029,12 +1138,88 @@ impl AuthoredInductionDocument {
         limits: &CertificateCheckLimits,
         exec: &mut EvalContext<'_>,
     ) -> Result<(), InductionEvidenceRefusal> {
-        if self.format != FORMAT || self.encoding != ENCODING {
+        if !self.is_legacy() {
+            return Err(InductionEvidenceRefusal::Response);
+        }
+        self.verify_scope(scope)?;
+        if self.scope.identities.is_some() {
+            return Err(InductionEvidenceRefusal::ScopeMismatch("identities"));
+        }
+        if self.scope.equality.is_some() {
+            return Err(InductionEvidenceRefusal::ScopeMismatch("equality"));
+        }
+        let (parts, _held) = self.read_certificate(limits, exec)?;
+        require_verified(check_authored_induction_smt_proof(
+            package, occurrence, &parts, limits, exec,
+        ))
+    }
+
+    /// Independently check the persisted exact parts against the selected domain
+    /// and the strictly admitted original package with its associated handoff.
+    ///
+    /// # Errors
+    /// Refuses an unbound scope, changed original sidecar, original query
+    /// mismatch, or any proof result other than verification.
+    #[implements("FR-621-AC-51")]
+    pub fn verify_exact(
+        &self,
+        scope: &AuthoredInductionScope,
+        original: (&fsl_package::BarePackage<'_>, HandoffSupply<'_>),
+        target: &ValueTarget<'_>,
+        limits: &CertificateCheckLimits,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<(), InductionEvidenceRefusal> {
+        if !self.is_exact() {
+            return Err(InductionEvidenceRefusal::Response);
+        }
+        if !target
+            .induction()
+            .is_some_and(|obligation| is_exact_domain(obligation.domain()))
+        {
+            return Err(InductionEvidenceRefusal::Scope);
+        }
+        self.verify_scope(scope)?;
+        let (package, supply) = original;
+        let sidecars = AuthoredInductionSidecars {
+            identities: self
+                .scope
+                .identities
+                .clone()
+                .ok_or(InductionEvidenceRefusal::ScopeMismatch("identities"))?,
+            equality: self
+                .scope
+                .equality
+                .clone()
+                .ok_or(InductionEvidenceRefusal::ScopeMismatch("equality"))?,
+        };
+        sidecars
+            .check_handoff(supply, exec.bounds())
+            .map_err(sidecar_refusal)?;
+        let (parts, _held) = self.read_certificate(limits, exec)?;
+        require_verified(check_exact_authored_induction_smt_proof(
+            package,
+            target.claim(),
+            &parts,
+            limits,
+            exec,
+        ))
+    }
+
+    fn verify_scope(&self, scope: &AuthoredInductionScope) -> Result<(), InductionEvidenceRefusal> {
+        if self.encoding != ENCODING {
             return Err(InductionEvidenceRefusal::Response);
         }
         if let Some(member) = self.scope.differing_member(scope) {
             return Err(InductionEvidenceRefusal::ScopeMismatch(member));
         }
+        Ok(())
+    }
+
+    fn read_certificate(
+        &self,
+        limits: &CertificateCheckLimits,
+        exec: &EvalContext<'_>,
+    ) -> Result<(AuthoredInductionSmtCertificate, StorageLease), InductionEvidenceRefusal> {
         let lengths = [
             &self.base.query,
             &self.step.query,
@@ -1050,13 +1235,13 @@ impl AuthoredInductionDocument {
         if bytes > limits.max_certificate_bytes {
             return Err(certificate_byte_limit(limits.max_certificate_bytes, bytes));
         }
-        let _held = exec.builder().reserve(bytes)?;
+        let held = exec.builder().reserve(bytes)?;
         exec.bounds().poll()?;
         let parts = AuthoredInductionSmtCertificate {
             base: self.base.read()?,
             step: self.step.read()?,
         };
-        check(package, occurrence, &parts, limits, exec)
+        Ok((parts, held))
     }
 }
 
@@ -1065,4 +1250,64 @@ pub(crate) struct RetainedAuthoredInduction {
     pub(crate) document: AuthoredInductionDocument,
     pub(crate) identity: serde_json::Value,
     _storage: StorageLease,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_contract_model::CheckedNodePathSegment;
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+
+    #[test]
+    #[trace("FR-621-AC-51")]
+    fn authored_induction_document_codec_keeps_legacy_bytes_and_typed_exact_fields() {
+        let id = serde_json::to_string(&CheckedNodeId {
+            package: "example".into(),
+            path: vec![CheckedNodePathSegment::Name("rule".into())],
+            ordinal: 0,
+        })
+        .unwrap();
+        let legacy = format!(
+            concat!(
+                r#"{{"format":"authored-induction-smt/1","encoding":"alethe","scope":{{"#,
+                r#""input":{{"name":"example","sha256":"{digest}"}},"dependencies":[],"request_index":0,"#,
+                r#""induction":{id},"claim":{id},"property":{id},"base":{id},"step":{id},"order":{id},"#,
+                r#""role":"property","ordinal":0}},"base":{{"query":"Yg","proof":"cA"}},"#,
+                r#""step":{{"query":"cw","proof":"cA"}}}}"#,
+            ),
+            digest = "0".repeat(64),
+            id = id,
+        );
+        let old: AuthoredInductionDocument = serde_json::from_str(&legacy).unwrap();
+        let certificate = AuthoredInductionSmtCertificate {
+            base: old.base.read().unwrap(),
+            step: old.step.read().unwrap(),
+        };
+        let written = AuthoredInductionDocument::new(old.scope, None, &certificate);
+        assert!(written.is_legacy());
+        assert_eq!(serde_json::to_string(&written).unwrap(), legacy);
+
+        let sidecars: AuthoredInductionSidecars = serde_json::from_value(json!({
+            "identities": {"name": "identities.json", "sha256": "1".repeat(64)},
+            "equality": {"name": "equality.json", "sha256": "2".repeat(64)},
+        }))
+        .unwrap();
+        let exact = AuthoredInductionDocument::new(written.scope, Some(sidecars), &certificate);
+        let mut wire = serde_json::to_value(&exact).unwrap();
+        assert!(exact.is_exact());
+        assert_eq!(wire["format"], EXACT_FORMAT);
+        assert_eq!(wire["scope"]["identities"]["name"], "identities.json");
+        assert_eq!(wire["scope"]["equality"]["name"], "equality.json");
+        for member in ["identities", "equality"] {
+            let retained = std::mem::replace(&mut wire["scope"][member], Value::Null);
+            assert!(AuthoredInductionDocument::deserialize(&wire).is_err());
+            wire["scope"][member] = retained;
+        }
+        let encoded = serde_json::to_string(&exact).unwrap();
+        let member = format!(r#""equality":{}"#, wire["scope"]["equality"]);
+        let duplicated = encoded.replacen(&member, &format!("{member},{member}"), 1);
+        assert_ne!(encoded, duplicated);
+        assert!(serde_json::from_str::<AuthoredInductionDocument>(&duplicated).is_err());
+    }
 }

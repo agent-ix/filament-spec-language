@@ -2999,7 +2999,8 @@ pub(crate) use observation::observation_stop;
 mod refinement;
 pub use observation::{
     ModelDocuments, ObservedDeclarations, ObservedProofMember, PreparedProtocolModel,
-    ProofObservation, SnapshotProvision,
+    ProofObservation, ProofPopulationField, ProofPopulationScope, ProofPopulationSnapshot,
+    ProofSnapshotCandidate, SnapshotProvision,
 };
 mod state_model;
 pub use state_model::{

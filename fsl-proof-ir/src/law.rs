@@ -480,6 +480,8 @@ pub enum Law<'a> {
     Declaration(Occurrence<'a>, Instantiation<'a>),
     /// Expression equality at the given semantic shape.
     Equality(ShapeId),
+    /// Expression equality between the two original checked operand domains.
+    EqualityPair(ShapeId, ShapeId),
     /// Identity-preserving transport across checked shapes.
     Transport(ShapeId, ShapeId),
 }

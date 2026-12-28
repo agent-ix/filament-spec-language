@@ -2,9 +2,10 @@
 //! Semantic shapes, separate from any tool's physical representation.
 
 use filament_exact::{
-    BoundedQuantityType, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType,
-    DecimalType, EffectiveId, EnumShape, FloatType, IntegerInterval, MapType, NodeKey,
-    PopulationId, RationalDomain, TextType, UnitId, ValueType,
+    BoundedQuantityType, Bounds, CardinalityBound, CarriedQuantityType, CollectionKind,
+    CollectionType, DecimalType, EffectiveId, EnumShape, FieldValue, FloatType, IntegerInterval,
+    MapType, NodeKey, ObjectReference, PopulationId, RationalDomain, Stop, StorageBudget, TextType,
+    UnionMember, UnitId, UniverseId, ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -12,6 +13,7 @@ use crate::inventory::ShapeFamily;
 use crate::term::{Declaration, FieldId, ShapeId};
 
 mod project;
+pub(crate) use project::copy_member;
 pub use project::{Declarations, DeclaredArm, DeclaredField, DomainSite, DomainStep, Nominal};
 
 /// The mathematical integer carrier before physical realization.
@@ -135,6 +137,15 @@ pub enum FieldInput<'a> {
         /// The original declared position.
         position: u32,
     },
+    /// An original object attribute in its effective slot order.
+    ObjectAttribute {
+        /// The checked declaration that owns the actual attribute.
+        declaration: Declaration<'a>,
+        /// The field's original name.
+        name: &'a str,
+        /// The attribute slot on the effective object type.
+        position: u32,
+    },
     /// A position in a built-in option or JSON payload.
     BuiltinPayload(u32),
 }
@@ -167,6 +178,9 @@ impl Field {
 pub struct Arm {
     pub(crate) tag: Tag,
     pub(crate) payload: Box<[Field]>,
+    pub(crate) member: Option<UnionMember>,
+    pub(crate) record: Option<NodeKey>,
+    pub(crate) clock_places: Box<[u64]>,
 }
 
 impl Arm {
@@ -177,6 +191,20 @@ impl Arm {
     /// The ordered payload of this arm.
     pub fn payload(&self) -> &[Field] {
         &self.payload
+    }
+    /// The original admitted member of a nominal union.
+    pub fn member(&self) -> Option<&UnionMember> {
+        self.member.as_ref()
+    }
+
+    /// The original concrete record declaration in a record family arm.
+    pub fn record(&self) -> Option<&NodeKey> {
+        self.record.as_ref()
+    }
+
+    /// Original declared clock-place positions, separate from data payload slots.
+    pub fn clock_places(&self) -> &[u64] {
+        &self.clock_places
     }
 }
 
@@ -207,6 +235,8 @@ pub enum SumDeclaration<'a> {
     Option,
     /// A checked declaration with its original instance.
     Union(Declaration<'a>),
+    /// An ancestor slot with multiple original concrete record declarations.
+    RecordFamily(Declaration<'a>),
     /// The recursive Exact JSON object value.
     Json,
 }
@@ -216,12 +246,264 @@ pub enum SumDeclaration<'a> {
 pub struct ReferenceDomain<'a> {
     pub(crate) target: &'a EffectiveId,
     pub(crate) population: &'a PopulationId,
+    source: Option<ReferenceMembers<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct ReferenceMembers<'a> {
+    declared: &'a [(EffectiveId, UniverseId)],
+    types: &'a dyn ReferenceTypeCatalog,
+}
+
+impl std::fmt::Debug for ReferenceMembers<'_> {
+    fn fmt(&self, printer: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        printer.debug_list().entries(self.declared).finish()
+    }
+}
+
+/// The original model's bounded type conformity relation.
+pub trait ReferenceTypeCatalog: Sync {
+    /// Whether `actual` conforms to `expected`, including identity.
+    fn conforms(
+        &self,
+        actual: &EffectiveId,
+        expected: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop>;
+
+    /// Visit every concrete type in the original finite declaration catalog.
+    ///
+    /// False denotes an owner that cannot supply a complete census.
+    fn visit_concrete_types<'a>(
+        &'a self,
+        _: &Bounds,
+        _: &StorageBudget,
+        _: &mut dyn FnMut(&'a EffectiveId) -> Result<(), Stop>,
+    ) -> Result<bool, Stop> {
+        Ok(false)
+    }
+}
+
+/// The live key census borrowed from the admitted original snapshot.
+#[derive(Clone, Copy)]
+pub struct PopulationObservation<'a> {
+    members: &'a [ObjectReference],
+    complete: bool,
+    values: Option<&'a dyn PopulationValues>,
+}
+
+impl std::fmt::Debug for PopulationObservation<'_> {
+    fn fmt(&self, printer: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        printer
+            .debug_struct("PopulationObservation")
+            .field("members", &self.members)
+            .field("complete", &self.complete)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Borrow live slots from the original admitted model snapshot.
+pub trait PopulationValues: Sync {
+    /// Return an object's original attribute at its effective slot position.
+    fn field(&self, object: &ObjectReference, position: usize) -> Option<(&str, &FieldValue)>;
+}
+
+impl<'a> PopulationObservation<'a> {
+    /// Borrow the source's live keys in the snapshot's admitted order.
+    pub const fn project(members: &'a [ObjectReference], complete: bool) -> Self {
+        Self {
+            members,
+            complete,
+            values: None,
+        }
+    }
+
+    /// Join this census to its original snapshot's live field owner.
+    pub const fn with_values(mut self, values: &'a dyn PopulationValues) -> Self {
+        self.values = Some(values);
+        self
+    }
+
+    /// Live identity slots of this population, in its original order.
+    pub const fn members(&self) -> &'a [ObjectReference] {
+        self.members
+    }
+
+    /// Whether the snapshot supplies a complete census for this population.
+    pub const fn complete(&self) -> bool {
+        self.complete
+    }
+
+    pub(crate) const fn values(&self) -> Option<&'a dyn PopulationValues> {
+        self.values
+    }
+
+    /// Whether these slots are borrowed from the exact supplied snapshot store.
+    pub fn has_field_owner(&self, candidate: &dyn PopulationValues) -> bool {
+        self.values
+            .is_some_and(|original| std::ptr::addr_eq(original, candidate))
+    }
+}
+
+/// The checked field layout for one concrete population object type.
+#[derive(Clone, Debug)]
+pub struct PopulationObject<'a> {
+    pub(crate) concrete: &'a EffectiveId,
+    pub(crate) fields: Box<[Field]>,
+}
+
+/// The traversal direction declared by a model relationship.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RelationshipDirection {
+    /// Navigation from the source to the target.
+    SourceToTarget,
+    /// Navigation from the target to the source.
+    TargetToSource,
+    /// Navigation in both directions.
+    Bidirectional,
+    /// A relationship with no directional distinction.
+    Undirected,
+}
+
+/// The optional declared multiplicity at one relationship end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RelationshipMultiplicity {
+    /// Minimum declared occurrence count.
+    pub minimum: u64,
+    /// Maximum count, when specified.
+    pub maximum: Option<u64>,
+    /// Whether this end preserves an authored position.
+    pub ordered: bool,
+    /// Whether this end excludes duplicate members.
+    pub unique: bool,
+}
+
+/// The binding and multiplicity of a model relationship's end.
+#[derive(Clone, Copy, Debug)]
+pub struct RelationshipEnd<'a> {
+    /// The original declared object type.
+    pub object: &'a EffectiveId,
+    /// The original role name, when present.
+    pub role: Option<&'a str>,
+    /// The declared multiplicity, when present.
+    pub multiplicity: Option<RelationshipMultiplicity>,
+}
+
+/// The original checked model declaration of a relationship.
+#[derive(Clone, Copy, Debug)]
+pub struct RelationshipDeclaration<'a> {
+    /// The declaring model package's identity.
+    pub package: &'a str,
+    /// The exact original declaration key within its package.
+    pub node: &'a str,
+    /// Original source and target ends in that order.
+    pub ends: [RelationshipEnd<'a>; 2],
+    /// The original declared navigation direction.
+    pub direction: RelationshipDirection,
+}
+
+/// One link borrowed from an admitted original extent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RelationshipLink<'a> {
+    /// Whole source and target references in original side order.
+    pub ends: [&'a ObjectReference; 2],
+    /// Original positions at the corresponding ends, preserving gaps.
+    pub positions: [Option<u64>; 2],
+    /// Original population names when this link came from a document.
+    /// The reference supplies each associated object key.
+    pub authored_populations: Option<[&'a str; 2]>,
+}
+
+/// An alternate admitted snapshot for the original program's population shapes.
+/// Its rows remain borrowed for the duration of one transport walk.
+pub trait PopulationSnapshot {
+    /// Resolve the original population key through the supplied snapshot's
+    /// authority. The original census provides the source custody check.
+    fn population<'a>(
+        &'a self,
+        key: &PopulationId,
+        original: PopulationObservation<'_>,
+    ) -> Option<PopulationObservation<'a>>;
+
+    /// Visit a relationship's listed completeness and original link order
+    /// using the declaration selected by the program.
+    fn relationship<'a>(
+        &'a self,
+        declaration: RelationshipDeclaration<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        visit: &mut dyn FnMut(
+            Option<bool>,
+            &mut dyn Iterator<Item = RelationshipLink<'a>>,
+        ) -> Result<(), Stop>,
+    ) -> Result<(), Stop>;
+}
+
+/// An original population relationship and its optional listed observation.
+#[derive(Clone, Debug)]
+pub struct PopulationRelationship<'a> {
+    pub(crate) declaration: RelationshipDeclaration<'a>,
+    pub(crate) complete: Option<bool>,
+    pub(crate) links: Box<[RelationshipLink<'a>]>,
+}
+
+impl<'a> PopulationRelationship<'a> {
+    /// The original declared endpoints and identity.
+    pub const fn declaration(&self) -> RelationshipDeclaration<'a> {
+        self.declaration
+    }
+
+    /// The listed extent's completeness, or None for an unlisted extent.
+    pub const fn complete(&self) -> Option<bool> {
+        self.complete
+    }
+
+    /// The original listed links in the snapshot's retained order.
+    pub fn links(&self) -> &[RelationshipLink<'a>] {
+        &self.links
+    }
+}
+
+impl<'a> PopulationObject<'a> {
+    /// The original effective object type.
+    pub const fn concrete(&self) -> &'a EffectiveId {
+        self.concrete
+    }
+
+    /// Every field in that type's effective declaration order.
+    pub fn fields(&self) -> &[Field] {
+        &self.fields
+    }
 }
 
 impl<'a> ReferenceDomain<'a> {
     /// Borrow the checked target and population from their original admission.
     pub const fn project(target: &'a EffectiveId, population: &'a PopulationId) -> Self {
-        Self { target, population }
+        Self {
+            target,
+            population,
+            source: None,
+        }
+    }
+
+    /// Retain the original model's concrete type and universe witnesses.
+    ///
+    /// The declaration owner supplies the population's existing provenance
+    /// and its original model. This projection does not inspect the current
+    /// live object keys.
+    #[implements("FSpec-FR-840-AC-5")]
+    pub fn project_members(
+        target: &'a EffectiveId,
+        population: &'a PopulationId,
+        declared: &'a [(EffectiveId, UniverseId)],
+        types: &'a dyn ReferenceTypeCatalog,
+    ) -> Self {
+        Self {
+            target,
+            population,
+            source: Some(ReferenceMembers { declared, types }),
+        }
     }
 
     /// The declared target; runtime liveness is a separate observation.
@@ -231,6 +513,90 @@ impl<'a> ReferenceDomain<'a> {
     /// The original population that owns the identity.
     pub const fn population(&self) -> &'a PopulationId {
         self.population
+    }
+
+    /// Original declared member types and universes, including abstract bases.
+    pub fn declared_types(&self) -> Option<&'a [(EffectiveId, UniverseId)]> {
+        self.source.map(|source| source.declared)
+    }
+
+    /// Visit the complete finite concrete type and universe rank domain.
+    ///
+    /// The owner visits the original catalog without consulting live object
+    /// keys. A repeated compatible universe is emitted once for each concrete
+    /// type. False means the declaration owner lacks a complete census.
+    pub fn visit_concrete_members(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        mut receive: impl FnMut(&'a EffectiveId, &'a UniverseId) -> Result<(), Stop>,
+    ) -> Result<bool, Stop> {
+        bounds.poll()?;
+        let Some(source) = self.source else {
+            return Ok(false);
+        };
+        source
+            .types
+            .visit_concrete_types(bounds, storage, &mut |actual| {
+                bounds.poll()?;
+                if !source
+                    .types
+                    .conforms(actual, self.target, bounds, storage)?
+                {
+                    return Ok(());
+                }
+                for (index, (declared, universe)) in source.declared.iter().enumerate() {
+                    bounds.poll()?;
+                    if !source.types.conforms(actual, declared, bounds, storage)? {
+                        continue;
+                    }
+                    let mut already_visited = false;
+                    for (earlier, previous_universe) in &source.declared[..index] {
+                        bounds.poll()?;
+                        if previous_universe == universe
+                            && source.types.conforms(actual, earlier, bounds, storage)?
+                        {
+                            already_visited = true;
+                            break;
+                        }
+                    }
+                    if !already_visited {
+                        receive(actual, universe)?;
+                    }
+                }
+                Ok(())
+            })
+    }
+
+    /// Check the dynamic type and universe independently of object liveness.
+    ///
+    /// A domain with no original population membership loan cannot establish
+    /// validity, even for an equal declared effective type.
+    pub fn admits(
+        &self,
+        value: &ObjectReference,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<bool>, Stop> {
+        let Some(source) = self.source else {
+            return Ok(None);
+        };
+        let actual = value.object_type();
+        if !source
+            .types
+            .conforms(actual, self.target, bounds, storage)?
+        {
+            return Ok(Some(false));
+        }
+        for (member, universe) in source.declared {
+            bounds.poll()?;
+            if universe == value.universe()
+                && source.types.conforms(actual, member, bounds, storage)?
+            {
+                return Ok(Some(true));
+            }
+        }
+        Ok(Some(false))
     }
 }
 
@@ -261,7 +627,7 @@ pub enum Shape<'a> {
     Seq {
         /// The child shape.
         elem: ShapeId,
-        /// The declared cardinality.
+        /// The declared cardinality, in the selected profile's units for Text.
         size: Size,
         /// The order and duplicate semantics.
         order: Order,
@@ -285,6 +651,12 @@ pub enum Shape<'a> {
         cap: Size,
         /// The original population identity.
         key: &'a PopulationId,
+        /// The original observed live keys, independently of the population ID.
+        observation: Option<PopulationObservation<'a>>,
+        /// Field layouts of the concrete object types admitted for the population.
+        objects: Box<[PopulationObject<'a>]>,
+        /// Original declared relationships involving this population.
+        relationships: Box<[PopulationRelationship<'a>]>,
     },
 }
 
@@ -375,6 +747,100 @@ mod tests {
     use filament_contract_model::exact_fixture as fixture;
     use filament_exact::{IeeeWidth, PathSegment, QuantityCarrier, RoundingMode, TextProfile};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-840-AC-2", "FSpec-FR-840-AC-5")]
+    fn reference_admission_checks_concrete_type_and_universe_without_liveness() {
+        use filament_exact::ObjectId;
+
+        struct Model {
+            base: EffectiveId,
+            child: EffectiveId,
+        }
+
+        impl ReferenceTypeCatalog for Model {
+            fn conforms(
+                &self,
+                actual: &EffectiveId,
+                expected: &EffectiveId,
+                bounds: &Bounds,
+                _: &StorageBudget,
+            ) -> Result<bool, Stop> {
+                bounds.poll()?;
+                Ok(actual == expected || (actual == &self.child && expected == &self.base))
+            }
+
+            fn visit_concrete_types<'a>(
+                &'a self,
+                bounds: &Bounds,
+                _: &StorageBudget,
+                visit: &mut dyn FnMut(&'a EffectiveId) -> Result<(), Stop>,
+            ) -> Result<bool, Stop> {
+                bounds.poll()?;
+                visit(&self.base)?;
+                bounds.poll()?;
+                visit(&self.child)?;
+                Ok(true)
+            }
+        }
+
+        let bounds = fixture::bounds();
+        let storage = fixture::storage();
+        let node = |name: &str| {
+            fixture::node_key("proof-shapes", vec![PathSegment::Text(name.into())], 0).unwrap()
+        };
+        let model = Model {
+            base: fixture::effective(None, fixture::original("proof-shapes", "Base")),
+            child: fixture::effective(None, fixture::original("proof-shapes", "Child")),
+        };
+        let population = PopulationId::construct(node("objects"), &bounds, &storage).unwrap();
+        let original = UniverseId::construct(node("original"), &bounds, &storage).unwrap();
+        let foreign = UniverseId::construct(node("foreign"), &bounds, &storage).unwrap();
+        let declared = [
+            (model.base.clone(), original.clone()),
+            (model.child.clone(), original.clone()),
+        ];
+        let make = |universe, dynamic| {
+            ObjectReference::construct(
+                universe,
+                dynamic,
+                ObjectId::construct("unresolved-key".into(), &bounds, &storage).unwrap(),
+                &bounds,
+                &storage,
+            )
+            .unwrap()
+        };
+        let domain = ReferenceDomain::project_members(&model.base, &population, &declared, &model);
+        assert_eq!(domain.declared_types(), Some(declared.as_slice()));
+        let mut ranked = Vec::new();
+        assert!(domain
+            .visit_concrete_members(&bounds, &storage, |concrete, universe| {
+                ranked.push((concrete, universe));
+                Ok(())
+            })
+            .unwrap());
+        assert_eq!(
+            ranked,
+            [(&model.base, &original), (&model.child, &original)]
+        );
+        let absent = make(original, model.child.clone());
+        assert_eq!(
+            domain.admits(&absent, &bounds, &storage).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            domain
+                .admits(&make(foreign, model.child.clone()), &bounds, &storage)
+                .unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            ReferenceDomain::project(&model.base, &population)
+                .admits(&absent, &bounds, &storage)
+                .unwrap(),
+            None
+        );
+    }
 
     #[test]
     #[trace("FSpec-FR-840-AC-5")]

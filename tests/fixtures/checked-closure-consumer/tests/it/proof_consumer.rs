@@ -7,8 +7,8 @@ use filament_contract_model::{
     SelectedExactIdentities,
 };
 use filament_exact::{
-    Cancel, Integer, NodeKey, PopulationId, StorageBudget, StorageClass, Value, ValueLimits,
-    ValueType,
+    form_collection, from_admitted_map, from_admitted_slots, Cancel, FieldValue, Integer, NodeKey,
+    PopulationId, StorageBudget, StorageClass, Value, ValueLimits, ValueType,
 };
 use filament_semantic_value::checking::CheckMode;
 use fsl_proof_ir::goal::{EvidenceIdentity, Goal, GoalKind, GoalValue};
@@ -19,10 +19,13 @@ use fsl_proof_ir::shape::{
     ReferenceDomain, Shape, Size,
 };
 use fsl_proof_ir::term::{
-    checked_function_parts, original_reads, prepare_member, BoundId, Bounds, CheckedOperation,
-    DiagnosticCode, Encoding, Eval, Invocation, MemberOrigin, MemberSource, Occurrence, Op, Phase,
-    PhysicalPlan, Program, ProgramId, ProofRefusal, ReadSite, Receipt, Representation,
-    RepresentationValidity, Resolved,
+    checked_function_parts, original_operation, original_reads, prepare_member, BoundId, Bounds,
+    CheckedOperation, DiagnosticCode, Encoding, Eval, Invocation, MemberOrigin, MemberSource,
+    Occurrence, Op, Phase, PhysicalPlan, Program, ProgramId, ProofRefusal, ReadSite, Receipt,
+    Representation, RepresentationValidity, Resolved,
+};
+use fsl_proof_ir::transport::{
+    admit, decode, FieldState, Occurrence as ValueOccurrence, TransportError,
 };
 use fsl_proof_ir::visit::{walk, Edge, Event};
 use fsl_replay::spine::{self, ParseRequest, SpineLimits, UnitCheckOptions};
@@ -250,7 +253,7 @@ fn read_fixture(
 }
 
 #[test]
-#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+#[trace("FSpec-FR-840-AC-2", "FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     let (bounds, storage) = execution();
     let compilation = compile_fixture(SOURCE, Some(DOMAIN), &bounds, &storage);
@@ -277,6 +280,16 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
             _ => None,
         })
         .expect("original admitted binding");
+    let original_operation = original_operation(
+        MemberOrigin::Requirement(requirement),
+        RuleKind::Postcondition,
+        occurrence,
+        &bounds,
+        &storage,
+    )
+    .expect("checked operation selection")
+    .expect("the selected claim owes an operation");
+    assert!(std::ptr::eq(original_operation.binding().unwrap(), frame));
     let CheckedTerm::Application { arguments, .. } = &occurrence.original().body else {
         panic!("postcondition application")
     };
@@ -518,6 +531,70 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         ["record", "map", "sequence"]
     );
     assert_eq!(nested_material.plan().unwind(), [bound, sequence_bound]);
+    let sequence_value = form_collection(sequence, vec![Value::Boolean(false)], &bounds, &storage)
+        .completed()
+        .unwrap();
+    let flags_value = from_admitted_map(
+        flags.checked_copy(&bounds, &storage).unwrap(),
+        vec![(Value::Boolean(true), sequence_value)],
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let payload = from_admitted_slots(
+        record.record_key.clone(),
+        Box::new([FieldValue::Present(flags_value)]),
+        &bounds,
+        &storage,
+    )
+    .completed()
+    .unwrap();
+    let nested_program = nested_material.program();
+    let input_shape = nested_program.reads().next().unwrap().shape();
+    let payload = decode(nested_program, input_shape, payload, &bounds, &storage).unwrap();
+    let value = admit(nested_program, input_shape, &payload, &bounds, &storage).unwrap();
+    let mut observations = Vec::new();
+    value
+        .walk(&bounds, &storage, |event| {
+            match event {
+                ValueOccurrence::Field(field, FieldState::Present) => {
+                    assert!(matches!(
+                        nested_program.field_identity(field),
+                        Some(FieldInput::Named { name: "flags", .. })
+                    ));
+                    observations.push("flags");
+                }
+                ValueOccurrence::Count(1) => observations.push("one"),
+                ValueOccurrence::Exact(Value::Boolean(true)) => observations.push("true"),
+                ValueOccurrence::Exact(Value::Boolean(false)) => observations.push("false"),
+                _ => {}
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(observations, ["flags", "one", "true", "one", "false"]);
+    let null = from_admitted_slots(
+        record.record_key.clone(),
+        Box::new([FieldValue::Null]),
+        &bounds,
+        &storage,
+    )
+    .completed()
+    .unwrap();
+    assert!(matches!(
+        decode(nested_program, input_shape, null, &bounds, &storage),
+        Err(TransportError::Discriminant(shape)) if shape == input_shape
+    ));
+    assert!(matches!(
+        admit(
+            nested_program,
+            input_shape,
+            &payload,
+            &bounds,
+            &storage.clone()
+        ),
+        Err(TransportError::ForeignScope)
+    ));
     let operation = program.operation().expect("semantic call");
     let resolution = FixtureResolution::admit(operation, snapshot, abi)
         .expect("fixture's registered executable");

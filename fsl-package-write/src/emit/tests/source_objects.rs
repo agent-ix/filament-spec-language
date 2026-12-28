@@ -2581,6 +2581,120 @@ object O { w: W; d: Clock; q: Sequence<Clock>[0, 3]; p: P; u: U; operation arm(x
 time O dense unit ms;
 ";
 
+#[trace("FSpec-FR-840-AC-5", "FR-531-AC-34")]
+#[test]
+fn shared_union_transport_keeps_clock_declarations_separate_from_active_data() {
+    use filament_contract_model::{CheckedOccurrenceRole, SelectedExactIdentities};
+    use filament_exact::{PopulationId, ValueType};
+    use fsl_proof_ir::rule::RuleKind;
+    use fsl_proof_ir::shape::{
+        Declarations, DeclaredArm, DeclaredField, DomainSite, FieldInput, Nominal, Presence,
+        ReferenceDomain, SumDeclaration,
+    };
+    use fsl_proof_ir::term::{
+        Bounds, Invocation, MemberSource, Occurrence, Phase, ProgramBuilder, ProofRefusal, ReadSite,
+    };
+
+    struct Source<'a> {
+        identities: &'a SelectedExactIdentities,
+        union: Occurrence<'a>,
+        key: &'a filament_exact::NodeKey,
+        arms: &'a [DeclaredArm<'a>],
+        bounds: Bounds,
+    }
+
+    impl<'a> Declarations<'a> for Source<'a> {
+        fn exact_identities(&self) -> &SelectedExactIdentities {
+            self.identities
+        }
+
+        fn nominal(&self, key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
+            (key == self.key).then_some(Nominal::Sum(SumDeclaration::Union(self.union), self.arms))
+        }
+
+        fn reference(
+            &self,
+            _: DomainSite<'_, 'a>,
+        ) -> Result<Option<ReferenceDomain<'a>>, ProofRefusal<'a>> {
+            Ok(None)
+        }
+
+        fn population(
+            &self,
+            _: DomainSite<'_, 'a>,
+        ) -> Result<Option<(&'a ValueType, &'a PopulationId)>, ProofRefusal<'a>> {
+            Ok(None)
+        }
+    }
+
+    impl<'a> MemberSource<'a, (), ()> for Source<'a> {
+        type Declarations = Self;
+
+        fn declarations(&self) -> &Self { self }
+        fn original(&self) -> Occurrence<'a> { self.union }
+        fn kind(&self) -> RuleKind { RuleKind::Function }
+        fn bounds(&self) -> &Bounds { &self.bounds }
+        fn reads(&self) -> &[ReadSite<'a>] { &[] }
+        fn invocation(&self) -> &Invocation<'a, (), ()> { &Invocation::InputsOnly }
+    }
+
+    let source = CLOCK_ENTRIES.replace("armed(Clock), idle", "armed(Clock), data(Integer), idle");
+    let (_, package, bytes) = admitted_identity_file(&source);
+    let (bounds, storage) = crate::emit::tests::execution();
+    let rows = crate::ReadIdentityRows::read(&bytes, &package, &bounds, &storage).unwrap();
+    let identities = rows.selected(&package, &bounds, &storage).unwrap();
+    let mut unions = identities.source_union_rows();
+    let union = unions.next().expect("the source's checked clock union");
+    assert!(unions.next().is_none());
+    let union_node = package.resolved_graph().nodes.iter().find(|node| {
+        &node.node_id == &union.structural_node
+            || package.structural_key(&node.node_id) == Some(&union.structural_node)
+        }).unwrap();
+    let site = union_node.occurrences.iter()
+        .find(|site| site.role == CheckedOccurrenceRole::Declaration).unwrap();
+    let union_declaration = Occurrence::from_checked(&package, &union_node.node_id, site).unwrap();
+    let [armed, data, idle] = union.members.as_slice() else { panic!("the three authored arms"); };
+    assert_eq!(armed.member.identifier(), "armed");
+    let [clock] = armed.clock_payload.as_slice() else { panic!("one declaration-only clock"); };
+    assert_eq!(clock.ordinal, 0);
+    assert_eq!(clock.member_type.as_ref(), "ix://filament/native/Clock");
+    assert!(armed.payload.is_empty());
+    assert_eq!(data.member.identifier(), "data");
+    assert!(data.clock_payload.is_empty());
+    assert_eq!(data.payload.len(), 1);
+    assert!(matches!(data.payload.first(), Some(ValueType::Integer)));
+    assert_eq!(idle.member.identifier(), "idle");
+    assert!(idle.clock_payload.is_empty() && idle.payload.is_empty());
+    let fields: Vec<Vec<_>> = union.members.iter()
+        .map(|member| member.payload.iter().enumerate().map(|(position, ty)| DeclaredField {
+            identity: FieldInput::Position {
+                declaration: union_declaration,
+                position: u32::try_from(position).unwrap(),
+            },
+            ty,
+            presence: Presence::Required,
+        }).collect())
+        .collect();
+    let arms: Vec<_> = fields.iter().map(|fields| DeclaredArm { fields }).collect();
+    let domain = package
+        .project_exact_type_bounded(union_declaration.node(), &identities, &bounds, &storage)
+        .unwrap();
+    let source = Source {
+        identities: &identities,
+        union: union_declaration,
+        key: &union.type_handle,
+        arms: &arms,
+        bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
+    };
+    let read = ReadSite::project(
+        union_declaration, Phase::Entry, 0, &union_node.body, domain.value_type(),
+    );
+    ProgramBuilder::new(&source)
+        .unwrap()
+        .project_shape(read, &source, &bounds, &storage)
+        .expect("the shared projection admits the authored clock and data alternatives");
+}
+
 #[trace("FR-531-AC-34", "TC-1331")]
 #[test]
 fn the_identity_file_carries_data_and_clock_member_entries() {
