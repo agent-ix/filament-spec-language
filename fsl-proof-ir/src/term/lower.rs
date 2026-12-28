@@ -6,12 +6,13 @@ use std::borrow::Cow;
 use filament_contract_model::{
     CheckedLiteralValue, CheckedNodeId, CheckedTerm, ExactTypeProjectionBoundedError,
 };
-use filament_exact::{length_amount, Bounds, PhysicalStop, Stop, StorageBudget, StorageLease};
+use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
 
 use crate::law::{exact_application, CatalogLaw, ExactApplication, Law};
 use crate::shape::Declarations;
 
+use super::storage as memory;
 use super::{
     Diagnostic, DiagnosticCode, Instruction, InstructionInput, Occurrence, Op, ProgramBuilder,
     ProofRefusal, ReadSite, ShapeId, SiteId, Slot, Value, ValueType,
@@ -47,7 +48,7 @@ enum Step<'a> {
 pub(super) fn condition<'a, J, S, A>(
     builder: &mut ProgramBuilder<'a, J, S, A>,
     declarations: &impl Declarations<'a>,
-    (bounds, storage): (&Bounds, &StorageBudget),
+    (bounds, storage, retained): (&Bounds, &StorageBudget, &mut StorageLease),
     original: ReadSite<'a>,
     target: (SiteId, ShapeId),
     inputs: &[Input<'a>],
@@ -59,6 +60,7 @@ pub(super) fn condition<'a, J, S, A>(
         declarations,
         bounds,
         storage,
+        retained,
         original,
         target,
         inputs,
@@ -94,6 +96,7 @@ struct Compiler<'a, 'work, J, S, A, D> {
     declarations: &'work D,
     bounds: &'work Bounds,
     storage: &'work StorageBudget,
+    retained: &'work mut StorageLease,
     original: ReadSite<'a>,
     target: (SiteId, ShapeId),
     inputs: &'work [Input<'a>],
@@ -105,7 +108,7 @@ struct Compiler<'a, 'work, J, S, A, D> {
 
 impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
     fn enqueue(&mut self, step: Step<'a>) -> Result<(), Stop> {
-        push(&mut self.pending, step, &mut self.scratch)
+        memory::push(&mut self.pending, step, &mut self.scratch, self.storage)
     }
 
     fn visit(&mut self, path: &'a CheckedTerm, root: bool) -> Result<(), ProofRefusal<'a>> {
@@ -119,7 +122,12 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 if root && operand.domain != self.original.domain() {
                     return Err(self.invalid());
                 }
-                return Ok(push(&mut self.operands, operand, &mut self.scratch)?);
+                return Ok(memory::push(
+                    &mut self.operands,
+                    operand,
+                    &mut self.scratch,
+                    self.storage,
+                )?);
             }
             // A path following only graph references cannot visit more
             // distinct nodes than this admission owns.
@@ -238,6 +246,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         if !target.2.admits(&value, self.bounds, self.storage)? {
             return Err(self.invalid());
         }
+        memory::reserve(&mut self.builder.constants, 1, self.retained, self.storage)?;
         let constant = self.builder.retain_constant(Cow::Owned(value))?;
         self.emit(Op::Const(constant), target, Box::new([]), None)
     }
@@ -282,6 +291,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         let shape =
             self.builder
                 .project_shape(read, self.declarations, self.bounds, self.storage)?;
+        memory::reserve(&mut self.builder.sites, 1, self.retained, self.storage)?;
         let site = self.builder.site(read, shape)?;
         Ok((site, shape, domain))
     }
@@ -309,8 +319,13 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         if !std::ptr::eq(law.checked(), operation) || operands.len() != arguments.len() {
             return Err(self.invalid());
         }
-        let inputs = operands.iter().map(|operand| operand.slot).collect();
+        let inputs = memory::boxed(
+            operands.iter().map(|operand| operand.slot),
+            self.retained,
+            self.storage,
+        )?;
         self.operands.truncate(first);
+        memory::reserve(&mut self.builder.laws, 1, self.retained, self.storage)?;
         let law = self.builder.law(Law::Catalog(law))?;
         self.emit(Op::Apply(law), target, inputs, Some(arguments))
     }
@@ -322,21 +337,24 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         inputs: Box<[Slot]>,
         checked_operands: Option<&'a [CheckedTerm]>,
     ) -> Result<(), ProofRefusal<'a>> {
+        memory::reserve(&mut self.builder.slots, 1, self.retained, self.storage)?;
         let slot = self.builder.slot_at(shape, site)?;
+        let outputs = memory::boxed(std::iter::once((slot, shape)), self.retained, self.storage)?;
         let mut instruction = self.builder.instruction(InstructionInput {
             operation,
             inputs,
-            outputs: Box::new([(slot, shape)]),
+            outputs,
             children: Box::new([]),
             site,
             origin: self.original.occurrence(),
         })?;
         instruction.checked_operands = checked_operands;
-        self.body.push(instruction);
-        Ok(push(
+        memory::push(self.body, instruction, self.retained, self.storage)?;
+        Ok(memory::push(
             &mut self.operands,
             Operand { slot, domain },
             &mut self.scratch,
+            self.storage,
         )?)
     }
 
@@ -347,19 +365,4 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
     fn missing(&self) -> ProofRefusal<'a> {
         Diagnostic::at(DiagnosticCode::MissingMember, self.original.occurrence()).into()
     }
-}
-
-fn push<T>(values: &mut Vec<T>, value: T, storage: &mut StorageLease) -> Result<(), Stop> {
-    if values.len() == values.capacity() {
-        let growth = values.capacity().max(1);
-        let bytes = growth.saturating_mul(std::mem::size_of::<T>());
-        storage.resize(storage.bytes().saturating_add(length_amount(bytes)))?;
-        values.try_reserve_exact(growth).map_err(|_| {
-            Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: bytes,
-            })
-        })?;
-    }
-    values.push(value);
-    Ok(())
 }

@@ -7,10 +7,11 @@ use filament_contract_model::{
     CorrespondenceForm, ExactTypeProjectionBoundedError, FunctionForm, ProtocolForm, RelationForm,
     RequirementItemRow, RequirementRecord, StateClauseKind, StateForm, TemporalForm,
 };
-use filament_exact::{Bounds as ExecutionBounds, Stop, StorageBudget};
+use filament_exact::{Bounds as ExecutionBounds, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
 
 use super::lower;
+use super::storage as memory;
 use super::{
     Diagnostic, DiagnosticCode, Instruction, InstructionInput, Invocation, MemberSource,
     Occurrence, Op, Phase, PreparedMember, ProgramBuilder, SiteId, Slot, ValueType,
@@ -117,6 +118,9 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         storage,
     )?;
     let mut inputs = original_inputs(occurrence, requirement, builder.kind, builder.operation)?;
+    let mut retained = storage.reserve(0)?;
+    let mut scratch = storage.reserve(0)?;
+    memory::reserve(&mut builder.blocks, 1, &mut retained, storage)?;
     let entry = builder.reserve_block()?;
     let mut body = Vec::new();
     let mut arguments = Vec::new();
@@ -165,6 +169,7 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
             return Err(invalid().into());
         }
         let shape = builder.project_shape(*read, declarations, bounds, storage)?;
+        memory::reserve(&mut builder.sites, 1, &mut retained, storage)?;
         let site = builder.site(*read, shape)?;
         if condition {
             if !builder.kind.completion_goal() && !matches!(read.domain(), ValueType::Boolean)
@@ -176,11 +181,12 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
                 return Err(Diagnostic::at(DiagnosticCode::DuplicateMember, occurrence).into());
             }
         } else {
-            let value = record_read(&mut builder, site, shape, *read, &mut body)?;
-            arguments.push(lower::Input {
-                read: *read,
-                slot: value,
-            });
+            let value = record_read(
+                &mut builder, site, shape, *read, &mut body, (&mut retained, storage),
+            )?;
+            memory::push(
+                &mut arguments, lower::Input { read: *read, slot: value }, &mut scratch, storage,
+            )?;
         }
     }
     if inputs.next().is_some() {
@@ -191,44 +197,49 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         if goal_read.phase() == Phase::Entry {
             return Err(missing().into());
         }
+        memory::reserve(&mut builder.calls, 1, &mut retained, storage)?;
         let invocation = builder.call(occurrence)?;
-        let slots: Vec<_> = arguments.iter().map(|argument| argument.slot).collect();
-        body.push(instruction(
-            &builder,
-            Op::Call(invocation),
-            goal_site,
-            &slots,
-        )?);
+        let slots = memory::boxed(arguments.iter().map(|argument| argument.slot), &mut retained, storage)?;
+        let call = instruction(&builder, Op::Call(invocation), goal_site, slots)?;
+        memory::push(&mut body, call, &mut retained, storage)?;
     }
     let condition = if builder.kind == RuleKind::Postcondition
         && observes_result(occurrence, builder.operation, condition_term)
     {
-        record_read(&mut builder, goal_site, goal_shape, goal_read, &mut body)?
+        record_read(
+            &mut builder, goal_site, goal_shape, goal_read, &mut body, (&mut retained, storage),
+        )?
     } else {
         builder.computed_goal = Some(goal_read);
         lower::condition(
             &mut builder,
             declarations,
-            (bounds, storage),
+            (bounds, storage, &mut retained),
             goal_read,
             (goal_site, goal_shape),
             &arguments,
             &mut body,
         )?
     };
+    drop(arguments);
+    drop(scratch);
     let assertion = builder.goal()?;
-    body.push(instruction(
-        &builder,
-        Op::Assert(assertion),
-        goal_site,
-        &[condition],
-    )?);
+    let slots = memory::boxed(std::iter::once(condition), &mut retained, storage)?;
+    let assertion = instruction(&builder, Op::Assert(assertion), goal_site, slots)?;
+    memory::push(&mut body, assertion, &mut retained, storage)?;
     if builder.kind == RuleKind::Precondition {
-        body.push(instruction(&builder, Op::Cover, goal_site, &[condition])?);
+        let slots = memory::boxed(std::iter::once(condition), &mut retained, storage)?;
+        let cover = instruction(&builder, Op::Cover, goal_site, slots)?;
+        memory::push(&mut body, cover, &mut retained, storage)?;
     }
-    let exit = instruction(&builder, Op::Return, goal_site, &[])?;
+    let exit = instruction(&builder, Op::Return, goal_site, Box::new([]))?;
     builder.define_block(entry, Box::new([]), body.into_boxed_slice(), exit)?;
     bounds.poll()?;
+    if let Some(owner) = &mut builder.shape_storage {
+        owner.merge(retained).map_err(|_| Diagnostic::at(DiagnosticCode::ForeignOwner, occurrence))?;
+    } else {
+        builder.shape_storage = Some(retained);
+    }
     let prepared = builder.seal(entry)?;
     if prepared.program().requires_observation() && !prepared.program().original_observation {
         return Err(missing().into());
@@ -276,11 +287,11 @@ fn instruction<'a, Job, S, A>(
     builder: &ProgramBuilder<'a, Job, S, A>,
     operation: Op,
     site: SiteId,
-    inputs: &[Slot],
+    inputs: Box<[Slot]>,
 ) -> Result<Instruction<'a>, Diagnostic<'a>> {
     builder.instruction(InstructionInput {
         operation,
-        inputs: inputs.into(),
+        inputs,
         outputs: Box::new([]),
         children: Box::new([]),
         site,
@@ -294,17 +305,22 @@ fn record_read<'a, Job, S, A>(
     shape: super::ShapeId,
     read: super::ReadSite<'a>,
     body: &mut Vec<Instruction<'a>>,
-) -> Result<Slot, Diagnostic<'a>> {
+    (retained, storage): (&mut StorageLease, &StorageBudget),
+) -> Result<Slot, ProofRefusal<'a>> {
+    memory::reserve(&mut builder.slots, 1, retained, storage)?;
     let value = builder.slot_at(shape, site)?;
+    memory::reserve(&mut builder.reads, 1, retained, storage)?;
     builder.record_read(site)?;
-    body.push(builder.instruction(InstructionInput {
+    let outputs = memory::boxed(std::iter::once((value, shape)), retained, storage)?;
+    let read = builder.instruction(InstructionInput {
         operation: Op::Read,
         inputs: Box::new([]),
-        outputs: Box::new([(value, shape)]),
+        outputs,
         children: Box::new([]),
         site,
         origin: read.occurrence(),
-    })?);
+    })?;
+    memory::push(body, read, retained, storage)?;
     Ok(value)
 }
 

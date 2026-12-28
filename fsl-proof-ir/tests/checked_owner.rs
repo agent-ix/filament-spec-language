@@ -9,9 +9,9 @@ use fsl_proof_ir::law::{Law, OperationId};
 use fsl_proof_ir::rule::{ClaimRoute, RuleKind};
 use fsl_proof_ir::shape::{Declarations, Nominal, ReferenceDomain, Shape};
 use fsl_proof_ir::term::{
-    prepare_member, BoundId, Bounds, CheckedOperation, Encoding, Eval, Invocation, MemberOrigin,
-    MemberSource, Occurrence, Op, Phase, PhysicalPlan, Program, ProgramId, ReadSite, Receipt,
-    Representation, Selected,
+    prepare_member, BoundId, Bounds, Cause, CheckedOperation, DiagnosticCode, Encoding, Eval,
+    Invocation, MemberOrigin, MemberSource, Occurrence, Op, Phase, PhysicalPlan, Program,
+    ProgramId, ProofRefusal, ReadSite, Receipt, Representation, Selected,
 };
 use ix_trace_rs::trace;
 
@@ -155,7 +155,7 @@ impl<'a> PhysicalPlan for Plan<'a> {
 }
 
 #[test]
-#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6", "FR-277-AC-1")]
 fn external_owner_prepares_checked_read_and_reuses_its_goal() {
     let package = support::checked_package();
     let requirement = &package.requirement_items()[1];
@@ -206,7 +206,9 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
         bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
         reads: vec![entry, read],
     };
+    let before = storage.live();
     let prepared = prepare_member(&member, &bounds, &storage).unwrap();
+    assert!(storage.live() > before);
     assert!(std::ptr::eq(prepared.job(), &member));
     let program = prepared.program();
     assert_eq!(program.goals().len(), 1);
@@ -283,12 +285,40 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
         Ok(Eval::Val(GoalValue::Truth(false), 12))
     ));
     let again = prepare_member(&member, &bounds, &storage).unwrap();
-    let foreign = again.program().goals().next().unwrap().evidence();
+    let foreign_goal = again.program().goals().next().unwrap();
+    let foreign = foreign_goal.evidence();
     assert!(goal
         .reify(foreign, Eval::Val(Value::Boolean(true), ()))
         .is_err());
+    let unreached = literal.site();
+    for wrong in [unreached, foreign_goal.site()] {
+        for evaluation in [
+            Eval::Undefined(wrong, Cause::Unsupported),
+            Eval::Refused(wrong, Cause::Unsupported),
+            Eval::Incomplete(wrong, Cause::Unsupported),
+        ] {
+            let mut supplied = Some(evaluation);
+            assert!(matches!(
+                goal.evaluate(|_, _| supplied.take().unwrap()),
+                Err(ProofRefusal::Admission(diagnostic)) if diagnostic.code() == DiagnosticCode::ForeignOwner
+            ));
+        }
+    }
+    assert!(matches!(
+        goal.evaluate(|active, _| Eval::Undefined(active, Cause::Unsupported)),
+        Ok(Eval::Undefined(site, Cause::Unsupported)) if site == load.site()
+    ));
     drop(again);
     drop(prepared);
+    assert_eq!(storage.live(), before);
+    let too_small = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    assert!(matches!(
+        prepare_member(&member, &bounds, &too_small),
+        Err(ProofRefusal::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit { .. }
+        )))
+    ));
+    assert_eq!(too_small.live(), 0);
     let cloned_requirement = requirement.clone();
     member.selected = MemberOrigin::Requirement(&cloned_requirement);
     assert!(prepare_member(&member, &bounds, &storage).is_err());

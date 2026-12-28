@@ -164,6 +164,7 @@ impl<'a> Occurrence<'a> {
 mod invariant_members;
 mod lower;
 mod producer;
+pub(crate) mod storage;
 pub use invariant_members::{invariant_members, InvariantProofMember, InvariantProofMembers};
 pub(crate) use producer::{admit_requirement, checked_rule};
 #[cfg(test)]

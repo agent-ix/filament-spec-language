@@ -15,6 +15,7 @@ use super::{
     Field, FieldInput, Order, Presence, ProductDeclaration, ReferenceDomain, ScalarLaw, Shape,
     ShapeInput, Size, SumDeclaration, UnicodeProfile,
 };
+use crate::term::storage::push;
 use crate::term::{Diagnostic, DiagnosticCode, ProgramBuilder, ProofRefusal, ReadSite, ShapeId};
 
 /// One original declared field, including its Exact positional type.
@@ -601,31 +602,4 @@ fn retain<T>(lease: &mut StorageLease, count: usize) -> std::result::Result<(), 
         })
     })?;
     lease.resize(bytes)
-}
-
-fn push<T>(
-    items: &mut Vec<T>,
-    value: T,
-    held: &mut StorageLease,
-    storage: &StorageBudget,
-) -> std::result::Result<(), Stop> {
-    if items.len() == items.capacity() {
-        let previous = std::mem::size_of::<T>().saturating_mul(items.capacity());
-        let count = items.capacity().saturating_mul(2).max(4);
-        let bytes = std::mem::size_of::<T>()
-            .checked_mul(count)
-            .ok_or(Stop::Physical(PhysicalStop::Capacity {
-                requested: Needed::Unrepresentable,
-            }))?;
-        let next = storage.reserve(bytes as u64)?;
-        items.try_reserve_exact(count - items.len()).map_err(|_| {
-            Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: bytes,
-            })
-        })?;
-        held.merge(next).expect("one projection storage owner");
-        held.resize(held.bytes() - previous as u64)?;
-    }
-    items.push(value);
-    Ok(())
 }

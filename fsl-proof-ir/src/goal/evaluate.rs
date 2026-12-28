@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Evaluate the sealed instruction order for the selected assertion.
 
-use filament_exact::{length_amount, PhysicalStop, Stop, Value};
+use filament_exact::Value;
 use ix_trace_rs::implements;
 
 use crate::law::{exact_application, Law};
+use crate::term::storage as memory;
 use crate::term::{Cause, Diagnostic, DiagnosticCode, Eval, Op, ProofRefusal, Site, SiteId};
 
 use super::{Goal, GoalValue};
@@ -27,30 +28,36 @@ impl<'program, 'source> Goal<'program, 'source> {
             .ok_or_else(|| at(DiagnosticCode::MissingMember))?;
         bounds.poll()?;
         let count = program.slot_count();
-        let bytes = count.saturating_mul(std::mem::size_of::<Option<Value>>());
-        let _slots = storage.reserve(length_amount(bytes))?;
-        let mut slots = Vec::new();
-        slots.try_reserve_exact(count).map_err(|_| {
-            Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: bytes,
-            })
-        })?;
+        let mut allowance = storage.reserve(0)?;
+        let mut slots: Vec<Option<Value>> = Vec::new();
+        memory::reserve(&mut slots, count, &mut allowance, storage)?;
         slots.resize_with(count, || None);
         let block = &program.blocks()[program.entry().ordinal() as usize];
         for instruction in block.body() {
             bounds.poll()?;
             let value = match instruction.operation() {
                 Op::Read => {
-                    let site = program.site(instruction.site()).ok_or_else(invalid)?;
-                    match read(instruction.site(), site) {
+                    let active = instruction.site();
+                    let site = program.site(active).ok_or_else(invalid)?;
+                    let reached = |reported| {
+                        if reported == active {
+                            Ok(())
+                        } else {
+                            Err(at(DiagnosticCode::ForeignOwner))
+                        }
+                    };
+                    match read(active, site) {
                         Eval::Val(value, ()) => value,
                         Eval::Undefined(site, cause) => {
+                            reached(site)?;
                             return self.reify(self.evidence(), Eval::Undefined(site, cause));
                         }
                         Eval::Refused(site, cause) => {
+                            reached(site)?;
                             return self.reify(self.evidence(), Eval::Refused(site, cause));
                         }
                         Eval::Incomplete(site, cause) => {
+                            reached(site)?;
                             return self.reify(self.evidence(), Eval::Incomplete(site, cause));
                         }
                         Eval::Stop(stop) => return Ok(Eval::Stop(stop)),
