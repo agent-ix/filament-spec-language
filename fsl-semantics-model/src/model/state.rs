@@ -2425,6 +2425,19 @@ impl StateModel {
         populations
     }
 
+    /// Original relationship declarations in selected model and record order.
+    pub fn relationship_declarations(
+        &self,
+    ) -> impl Iterator<Item = &crate::model::domain_package::RelationshipRecord> {
+        self.views
+            .iter()
+            .flat_map(|view| view.view.domain_package().records.iter())
+            .filter_map(|record| match record {
+                DomainPackageRecord::Relationship(relationship) => Some(relationship),
+                _ => None,
+            })
+    }
+
     /// The populations and relationships of the selected model that declares
     /// the object type `context` (FSpec FR-485 "State record"): populations in
     /// population declaration order, which is the source order of the unit's

@@ -1027,6 +1027,14 @@ impl ObjectEnvironment {
     /// identity is `population`, in ascending key order, when it lists that
     /// population.
     pub fn population_members(&self, population: &PopulationKey) -> Option<&[ObjectReference]> {
+        self.population_members_by_declaration(population.as_str())
+    }
+
+    /// Live keys of the snapshot population named by its exact declaration text.
+    pub fn population_members_by_declaration(
+        &self,
+        population: &str,
+    ) -> Option<&[ObjectReference]> {
         self.population_members.get(population).map(Vec::as_slice)
     }
 
@@ -1081,6 +1089,16 @@ impl ObjectEnvironment {
     /// All original selected population declarations, including empty ones.
     pub fn retained_population_provenance(&self) -> impl Iterator<Item = &PopulationProvenance> {
         self.population_provenance.values()
+    }
+
+    pub(super) fn with_original_population_provenance(mut self, original: &Self) -> Self {
+        self.population_provenance = Arc::clone(&original.population_provenance);
+        self
+    }
+
+    pub(super) fn with_native_snapshot_storage(mut self, storage: StorageLease) -> Self {
+        self.root_leases.push(Arc::new(storage));
+        self
     }
 
     /// The admitted field's exact targets and unavailable subtrees, addressed
@@ -1310,6 +1328,14 @@ impl ObjectEnvironment {
     /// The environment's core object closure.
     pub fn objects(&self) -> &ObjectClosure {
         &self.objects
+    }
+
+    /// Share the current immutable object closure with read-only consumers.
+    ///
+    /// The shared closure carries the objects and their admitted field order.
+    /// It does not carry the environment's evaluation witness supplier.
+    pub fn object_owner(&self) -> Arc<ObjectClosure> {
+        Arc::clone(&self.objects)
     }
 
     /// Records `binding`'s admission under its own

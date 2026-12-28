@@ -140,9 +140,19 @@ pub mod verification_plan;
 pub use bare::{
     BareCallRequirement, BarePackage, BareSupply, IdentityFileRefusal, IdentityJoinFailure,
     IdentityMember, IdentityWitnessRefusal, ModelDocuments, ObservedDeclarations,
-    ObservedProofMember, PreparedProtocolModel, ProofObservation, ReadIdentityRows,
-    SnapshotProvision, IDENTITIES_FORMAT,
+    ObservedProofMember, PreparedProtocolModel, ProofObservation, ProofPopulationField, ProofPopulationScope,
+    ProofPopulationSnapshot, ProofSnapshotCandidate, ReadIdentityRows, SnapshotProvision,
+    IDENTITIES_FORMAT,
 };
+#[cfg(feature = "std")]
+pub use fsl_semantics::model::observation::{
+    AdmissionFailure as ProofFieldLookupFailure, EnvironmentRelationship,
+    EnvironmentRelationshipEnd, EnvironmentRelationshipInstance, NativeFieldReference,
+    NativeSnapshotCandidate, NativeSnapshotField, NativeSnapshotObject, NativeSnapshotPopulation,
+    PathStep as ProofFieldPathStep,
+};
+#[cfg(feature = "std")]
+pub use filament_semantic_value::admission::ObservationAdmission as ProofSnapshotAdmission;
 #[cfg(feature = "std")]
 pub use bare_slot::{
     BareProtocolPreparationError, BareProtocolProof, BareSelectionFailure, BareSlot, BareSource,

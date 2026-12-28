@@ -23,6 +23,10 @@ pub enum Edge {
     Value,
     /// An object of the original population.
     PopulationObject,
+    /// A field of an allowed concrete population object.
+    PopulationField(FieldId),
+    /// A declared population relationship.
+    PopulationRelationship(usize),
 }
 
 /// An event from the ordered shape walk.
@@ -79,13 +83,47 @@ impl Edges {
             Shape::Map { key, val, .. } => [(Edge::Key, Some(*key)), (Edge::Value, Some(*val))]
                 .get(position)
                 .copied()?,
-            Shape::Population { object, .. } => {
-                (position == 0).then_some((Edge::PopulationObject, Some(*object)))?
+            Shape::Population {
+                object,
+                objects,
+                relationships,
+                ..
+            } => {
+                if position == 0 {
+                    (Edge::PopulationObject, Some(*object))
+                } else {
+                    loop {
+                        let Some(object) = objects.get(self.position - 1) else {
+                            let relation = self.position - 1 - objects.len();
+                            relationships.get(relation)?;
+                            break (Edge::PopulationRelationship(relation), None);
+                        };
+                        let field = self.payload.unwrap_or_default();
+                        if let Some(member) = object.fields().get(field) {
+                            self.payload = Some(field + 1);
+                            return Some((
+                                Edge::PopulationField(member.name()),
+                                Some(member.shape()),
+                            ));
+                        }
+                        self.position += 1;
+                        self.payload = None;
+                    }
+                }
             }
         };
         self.position += 1;
         Some((edge, child))
     }
+}
+
+/// The original ordered edges of one shape, without following child IDs.
+///
+/// A sum yields each arm before its payload. Repeated elements and entries
+/// yield their single schema edge regardless of their eventual cardinality.
+pub fn edges<'a>(shape: &'a Shape<'_>) -> impl Iterator<Item = (Edge, Option<ShapeId>)> + 'a {
+    let mut edges = Edges::default();
+    std::iter::from_fn(move || edges.next(shape))
 }
 
 struct Frame {
