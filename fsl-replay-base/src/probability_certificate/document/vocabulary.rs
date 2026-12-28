@@ -137,7 +137,16 @@ impl ProbabilityDocumentLimits {
     /// The setting that raises `for_interval`'s scalar bound, with its value:
     /// `max_precision_bits` when its widened term is the binding one,
     /// otherwise `max_rational_bits` (FR-255).
-    pub fn interval_scalar_setting(limits: &ExactProbLimits) -> (ModelCheckLimit, u64, u64) {
+    pub fn interval_scalar_setting(limits: &ExactProbLimits) -> (ModelCheckLimit, u64) {
+        let (limit, value, _) = Self::interval_scalar_setting_with_scale(limits);
+        (limit, value)
+    }
+
+    /// The selected setting together with the document's scalar expansion
+    /// scale, so producer stop projection follows the same bound calculation.
+    pub fn interval_scalar_setting_with_scale(
+        limits: &ExactProbLimits,
+    ) -> (ModelCheckLimit, u64, u64) {
         let widened =
             INTERVAL_BITS_PER_PRECISION_BIT.saturating_mul(u64::from(limits.max_precision_bits));
         if widened > limits.max_rational_bits {

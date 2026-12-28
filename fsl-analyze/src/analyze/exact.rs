@@ -6909,7 +6909,7 @@ fn interval_failure(
             if record.setting == Some("exact_prob.max_rational_bits") =>
         {
             let (limit, value, bits_per_precision_bit) =
-                ProbabilityDocumentLimits::interval_scalar_setting(limits);
+                ProbabilityDocumentLimits::interval_scalar_setting_with_scale(limits);
             if limit == ModelCheckLimit::ExactProbMaxPrecisionBits {
                 record.setting = Some(limit.setting());
                 record.bound = Some(value);
@@ -6924,7 +6924,7 @@ fn interval_failure(
             ..
         }
         | error @ ProbabilityDocumentError::IntegerText { .. } => {
-            let (limit, value, _) = ProbabilityDocumentLimits::interval_scalar_setting(limits);
+            let (limit, value) = ProbabilityDocumentLimits::interval_scalar_setting(limits);
             settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec)
         }
         error => document_failure(error, subject, exec),
@@ -9466,7 +9466,7 @@ mod interval_scalar_tests {
 
     #[test]
     fn interval_scalar_needed_preserves_exactness_and_conservative_lower_bounds() {
-        let (_, _, scale) = ProbabilityDocumentLimits::interval_scalar_setting(
+        let (_, _, scale) = ProbabilityDocumentLimits::interval_scalar_setting_with_scale(
             &fsl_replay::ExactProbLimits::default(),
         );
         assert_eq!(
