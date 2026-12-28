@@ -11283,6 +11283,7 @@ fn source_object_rows(
                 query,
                 clock_parameters,
                 parameters,
+                result: None,
             });
         }
         rows.push((

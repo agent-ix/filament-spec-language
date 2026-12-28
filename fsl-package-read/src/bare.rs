@@ -1757,6 +1757,7 @@ impl SourceObjectJson {
                         .iter()
                         .map(|parameter| parameter.clone().member())
                         .collect(),
+                    result: None,
                 },
             )
             .collect();
