@@ -48,6 +48,24 @@ struct Operand<'a> {
     domain: &'a ValueType,
 }
 
+/// The member order of an enum operand already projected for this Program.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AdmittedEnumMembers<'a> {
+    shape: &'a filament_exact::EnumShape,
+}
+
+impl AdmittedEnumMembers<'_> {
+    pub(crate) fn rank(
+        self,
+        member: &filament_exact::EnumMember,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<u32>, Stop> {
+        let rank = self.shape.checked_rank(member.variant(), bounds, storage)?;
+        Ok(rank.filter(|rank| *rank == member.rank()))
+    }
+}
+
 type Target<'a> = (SiteId, ShapeId, &'a ValueType);
 
 enum InstructionSource<'a> {
@@ -796,6 +814,22 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         };
         if !std::ptr::eq(law.checked(), operation) || operands.len() != arguments.len() {
             return Err(self.invalid());
+        }
+        if matches!(exact, ExactApplication::EnumOrder(_, _)) {
+            let original = self.original.occurrence();
+            if !std::ptr::eq(self.builder.original.package(), original.package()) {
+                return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original).into());
+            }
+            // The compiler checks each operand against the original package's
+            // type projection. admits_domains has also checked both domains agree.
+            let Some(Operand {
+                domain: ValueType::Enum(shape),
+                ..
+            }) = operands.first()
+            else {
+                return Err(self.invalid());
+            };
+            law.bind_enum_members(AdmittedEnumMembers { shape });
         }
         let inputs = memory::boxed(
             operands.iter().map(|operand| operand.slot),

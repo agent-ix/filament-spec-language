@@ -164,6 +164,7 @@ impl<'a> Occurrence<'a> {
 mod control;
 mod invariant_members;
 mod lower;
+pub(crate) use lower::AdmittedEnumMembers;
 mod producer;
 mod site_bindings;
 pub(crate) mod storage;

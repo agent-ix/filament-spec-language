@@ -7,6 +7,10 @@ use filament_exact::{
     CollectionKind, DivisionMember, DivisionProfile, IeeeExactLoss, IeeeFlags, IntegerArithmetic,
     IntegerDomain, OrderedOperands, OrderingOperator, Outcome, Refusal, SemanticStop, Stop,
     StorageBox, StorageBudget, Value, ValueType,
+    divide, evaluate_integer_arithmetic, modulo, order_numbers, Bounds, CollectionKind,
+    ComparisonOperator, DivisionMember, DivisionProfile, IeeeExactLoss, IeeeFlags,
+    IntegerArithmetic, IntegerDomain, OrderedOperands, OrderingOperator, Outcome, Refusal,
+    SemanticStop, Stop, StorageBox, StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::quantity::UnitScope;
@@ -14,7 +18,7 @@ use ix_trace_rs::implements;
 
 pub use fsl_eval_kernel::collections::Visit as CollectionVisit;
 
-use crate::term::{Instantiation, Occurrence, Profile, ShapeId};
+use crate::term::{AdmittedEnumMembers, Instantiation, Occurrence, Profile, ShapeId};
 
 mod decimal;
 mod ieee;
@@ -163,6 +167,8 @@ pub struct CatalogLaw<'a> {
     checked: &'a CheckedApplicationOperation,
     profile: Option<Profile>,
     quantity: Option<QuantitySource<'a>>,
+    collection_types: Option<&'a filament_semantic_value::declaration::TypeEnvironment>,
+    enum_members: Option<AdmittedEnumMembers<'a>>,
 }
 
 impl<'a> CatalogLaw<'a> {
@@ -178,6 +184,8 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: Some(profile),
             quantity: None,
+            collection_types: None,
+            enum_members: None,
         })
     }
 
@@ -190,6 +198,8 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: None,
             quantity: None,
+            collection_types: None,
+            enum_members: None,
         };
         law.exact_application()?;
         Some(law)
@@ -203,6 +213,8 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: None,
             quantity: None,
+            collection_types: None,
+            enum_members: None,
         })
     }
 
@@ -213,6 +225,8 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: None,
             quantity: None,
+            collection_types: None,
+            enum_members: None,
         };
         (law.collection_visit().is_some() || law.accumulation()).then_some(law)
     }
@@ -384,8 +398,35 @@ impl<'a> CatalogLaw<'a> {
         self.quantity = Some(QuantitySource { domain, units });
     }
 
+    pub(crate) fn bind_collection_types(
+        &mut self,
+        types: &'a filament_semantic_value::declaration::TypeEnvironment,
+    ) {
+        self.collection_types = Some(types);
+    }
+
+    pub(crate) fn bind_enum_members(&mut self, members: AdmittedEnumMembers<'a>) {
+        self.enum_members = Some(members);
+    }
+
     pub(crate) fn exact_application(&self) -> Option<ExactApplication<'a>> {
         match self.operation {
+            OperationId::EnumLt => Some(ExactApplication::EnumOrder(
+                ComparisonOperator::Less,
+                self.enum_members,
+            )),
+            OperationId::EnumLe => Some(ExactApplication::EnumOrder(
+                ComparisonOperator::LessOrEqual,
+                self.enum_members,
+            )),
+            OperationId::EnumGt => Some(ExactApplication::EnumOrder(
+                ComparisonOperator::Greater,
+                self.enum_members,
+            )),
+            OperationId::EnumGe => Some(ExactApplication::EnumOrder(
+                ComparisonOperator::GreaterOrEqual,
+                self.enum_members,
+            )),
             OperationId::QuantityConvert => {
                 QuantityApplication::from_checked(self).map(ExactApplication::QuantityConvert)
             }
@@ -434,6 +475,7 @@ impl<'a> CatalogLaw<'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum ExactApplication<'a> {
     IntegerOrder(OrderingOperator),
+    EnumOrder(ComparisonOperator, Option<AdmittedEnumMembers<'a>>),
     IntegerNegate,
     IntegerBinary(IntegerBinary),
     IntegerDivision(DivisionProfile, DivisionMember),
@@ -484,6 +526,15 @@ impl ExactApplication<'_> {
             Self::IntegerOrder(_) => {
                 result == &ValueType::Boolean && operands.len() == 2 && operands.all(is_integer)
             }
+            Self::EnumOrder(_, _) if result == &ValueType::Boolean && operands.len() == 2 => {
+                match (operands.next(), operands.next()) {
+                    (Some(left @ ValueType::Enum(shape)), Some(right @ ValueType::Enum(_))) => {
+                        shape.is_ordered() && left.try_eq_bounded(right, bounds, storage)?
+                    }
+                    _ => false,
+                }
+            }
+            Self::EnumOrder(_, _) => false,
             Self::IntegerNegate => {
                 result == &ValueType::Integer && operands.len() == 1 && operands.all(is_integer)
             }
@@ -731,6 +782,7 @@ impl ExactApplication<'_> {
             .map(|result| result.map(|value| ScalarEvaluation::Value(value, None)))
     }
 
+    #[implements("FSpec-FR-141-AC-5")]
     fn evaluate_value(
         self,
         operands: &[&Value],
@@ -740,6 +792,17 @@ impl ExactApplication<'_> {
     ) -> Result<Option<Value>, Stop> {
         bounds.poll()?;
         let arithmetic = match (self, operands) {
+            (Self::EnumOrder(operator, Some(members)), [Value::Enum(left), Value::Enum(right)]) => {
+                let (Some(left_rank), Some(right_rank)) = (
+                    members.rank(left, bounds, storage)?,
+                    members.rank(right, bounds, storage)?,
+                ) else {
+                    return Ok(None);
+                };
+                return Ok(Some(Value::Boolean(
+                    operator.holds(left_rank.cmp(&right_rank)),
+                )));
+            }
             (Self::IntegerOrder(operator), [Value::Integer(left), Value::Integer(right)]) => {
                 return match order_numbers(
                     operator,

@@ -165,6 +165,235 @@ fn source_enum_carrier_builds_the_original_runtime_world_from_persisted_rows() {
     }
 }
 
+#[trace("FSpec-FR-141-AC-5", "FSpec-FR-840-AC-6")]
+#[test]
+fn checked_enum_order_uses_the_original_declaration_rank() {
+    use filament_contract_model::{CheckedOccurrenceRole, SelectedExactIdentities};
+    use filament_exact::{EnumMember, NodeKey, PopulationId, Value};
+    use fsl_proof_ir::goal::GoalValue;
+    use fsl_proof_ir::law::{Law, OperationId};
+    use fsl_proof_ir::rule::RuleKind;
+    use fsl_proof_ir::shape::{Declarations, DomainSite, Nominal, ReferenceDomain};
+    use fsl_proof_ir::term::{
+        original_reads, prepare_member, Bounds, DiagnosticCode, Eval, Invocation, MemberOrigin,
+        MemberSource, Occurrence, Op, ProofRefusal, ReadSite,
+    };
+
+    const SOURCE: &str = "ordered enum Level { LOW, MID, HIGH }\n\
+        function lt using v(a: Level, b: Level): Boolean pure { a < b }\n\
+        function le using v(a: Level, b: Level): Boolean pure { a <= b }\n\
+        function gt using v(a: Level, b: Level): Boolean pure { a > b }\n\
+        function ge using v(a: Level, b: Level): Boolean pure { a >= b }\n";
+
+    struct Source<'a> {
+        original: Occurrence<'a>,
+        identities: &'a SelectedExactIdentities,
+        scope: Bounds,
+        reads: Vec<ReadSite<'a>>,
+    }
+
+    impl<'a> Declarations<'a> for Source<'a> {
+        fn exact_identities(&self) -> &SelectedExactIdentities {
+            self.identities
+        }
+
+        fn nominal(&self, _: &NodeKey) -> Option<Nominal<'a>> {
+            None
+        }
+
+        fn reference(
+            &self,
+            _: DomainSite<'_, 'a>,
+        ) -> Result<Option<ReferenceDomain<'a>>, ProofRefusal<'a>> {
+            Ok(None)
+        }
+
+        fn population(
+            &self,
+            _: DomainSite<'_, 'a>,
+        ) -> Result<Option<(&'a ValueType, &'a PopulationId)>, ProofRefusal<'a>> {
+            Ok(None)
+        }
+    }
+
+    impl<'a> MemberSource<'a, (), ()> for Source<'a> {
+        type Declarations = Self;
+
+        fn declarations(&self) -> &Self {
+            self
+        }
+        fn original(&self) -> Occurrence<'a> {
+            self.original
+        }
+        fn selection(&self) -> Option<MemberOrigin<'a>> {
+            Some(MemberOrigin::Function(self.original))
+        }
+        fn kind(&self) -> RuleKind {
+            RuleKind::Function
+        }
+        fn bounds(&self) -> &Bounds {
+            &self.scope
+        }
+        fn reads(&self) -> &[ReadSite<'a>] {
+            &self.reads
+        }
+        fn invocation(&self) -> &Invocation<'a, (), ()> {
+            &Invocation::InputsOnly
+        }
+    }
+
+    let (bounds, storage) = crate::emit::tests::execution();
+    let (_, source) = package_from_text(SOURCE);
+    let emission = emit_checked(&source).expect("genuine ordered enum emission");
+    let package = admit_bytes(&emission, &wire(&emission));
+    let rows = crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage)
+        .expect("the original source identity rows");
+    let selected = rows
+        .selected(&package, &bounds, &storage)
+        .expect("checked source join");
+    let foreign = admit_bytes(&emission, &wire(&emission));
+    let bare = crate::BarePackage::new(&package)
+        .with_supply(
+            crate::BareSupply {
+                identities: &rows,
+                equality: None,
+            },
+            &bounds,
+            &storage,
+        )
+        .expect("the original source enum catalog is admitted");
+    let world = bare.world(&bounds, &storage).expect("source enum world");
+    let members = world.enum_members();
+    let [level] = rows.source_enums() else {
+        panic!("one authored enum")
+    };
+    let [low, _, high] = level.members.as_slice() else {
+        panic!("three ordered members")
+    };
+    assert_eq!((low.case.as_ref(), high.case.as_ref()), ("LOW", "HIGH"));
+    let value = |member: &filament_contract_model::SelectedEnumMemberRow| {
+        let row = members
+            .resolve(&member.variant, &bounds, &storage)
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.member_ref(), &member.member_key);
+        Value::Enum(
+            EnumMember::construct(
+                member.variant.clone(),
+                row.position().try_into().unwrap(),
+                &bounds,
+                &storage,
+            )
+            .unwrap(),
+        )
+    };
+
+    for (name, operation, increasing, equal) in [
+        ("lt", OperationId::EnumLt, true, false),
+        ("le", OperationId::EnumLe, true, true),
+        ("gt", OperationId::EnumGt, false, false),
+        ("ge", OperationId::EnumGe, false, true),
+    ] {
+        let function = package.resolved_graph().nodes.iter().find(|node| {
+            node.semantic_form.as_ref() == "pure_function" && node.declaration.as_ref().is_some_and(|declaration| {
+                matches!(&declaration.qualified_name[..], [part] if part.as_ref() == name)
+            })
+        }).expect("the archived predicate was emitted");
+        let site = function
+            .occurrences
+            .iter()
+            .find(|site| site.role == CheckedOccurrenceRole::Declaration)
+            .unwrap();
+        let original = Occurrence::from_checked(&package, &function.node_id, site).unwrap();
+        let census = original_reads(
+            MemberOrigin::Function(original),
+            RuleKind::Function,
+            original,
+            &Invocation::<(), ()>::InputsOnly,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+        let condition = census.condition();
+        let scope = Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap();
+        let domain = package
+            .project_exact_type_bounded(
+                &level.declaration.structural_node,
+                &selected,
+                &bounds,
+                &storage,
+            )
+            .unwrap();
+        let bool_domain = ValueType::Boolean;
+        let mut reads = census
+            .bindings()
+            .map(|binding| binding.project(domain.value_type()).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(reads.len(), 2);
+        reads.push(ReadSite::project(
+            condition.original(),
+            condition.phase(),
+            0,
+            condition.path(),
+            &bool_domain,
+        ));
+        let mut input = Source {
+            original,
+            identities: &selected,
+            scope,
+            reads,
+        };
+        // The same bytes produce equal node IDs and enum names in a separate admission.
+        let other = Occurrence::from_checked(&foreign, &function.node_id, site).unwrap();
+        let other_reads = original_reads(
+            MemberOrigin::Function(other),
+            RuleKind::Function,
+            other,
+            &Invocation::<(), ()>::InputsOnly,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+        let other_read = other_reads
+            .bindings()
+            .next()
+            .unwrap()
+            .project(domain.value_type())
+            .unwrap();
+        let original_read = std::mem::replace(&mut input.reads[0], other_read);
+        assert!(matches!(prepare_member(&input, &bounds, &storage),
+            Err(ProofRefusal::Admission(diagnostic)) if diagnostic.code() == DiagnosticCode::InvalidProgram
+        ));
+        input.reads[0] = original_read;
+        let program = prepare_member(&input, &bounds, &storage).unwrap();
+        let goal = program.program().goals().next().unwrap();
+        assert!(program.program().site_instructions().any(|instruction| {
+            matches!(instruction.operation(), Op::Apply(id) if matches!(program.program().law(*id), Some(Law::Catalog(law)) if law.operation() == operation))
+        }));
+        // LOW sorts after HIGH by name, and before HIGH in the checked declaration.
+        for (arguments, expected) in [
+            ([low, high], increasing),
+            ([high, low], !increasing),
+            ([low, low], equal),
+        ] {
+            let evaluated = goal
+                .evaluate(|_, site| {
+                    let position = site
+                        .read()
+                        .binding()
+                        .expect("the original parameter binding")
+                        .position();
+                    Eval::Val(value(arguments[position]), ())
+                })
+                .unwrap();
+            assert!(
+                matches!(evaluated, Eval::Val(GoalValue::Defined(Value::Boolean(actual)), ()) if actual == expected),
+                "{name}: expected {expected}"
+            );
+        }
+    }
+}
+
 #[trace("FR-531-AC-43")]
 #[test]
 fn source_enum_carrier_refuses_closed_schema_corruption_and_missing_population() {
