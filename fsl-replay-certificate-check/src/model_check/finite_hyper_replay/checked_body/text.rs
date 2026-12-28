@@ -115,7 +115,7 @@ mod tests {
                 2,
                 RoundingMode::Exact,
                 exec.bounds(),
-                exec.storage(),
+                fixture.storage(),
             )
             .unwrap()
             .unwrap(),
@@ -302,7 +302,7 @@ mod tests {
         );
         assert_eq!(value.representation().scale(), 2);
         assert_eq!(
-            loss.exact(exec.bounds(), exec.storage())
+            loss.exact(exec.bounds(), fixture.storage())
                 .expect("exact loss"),
             rational("1.555", &exec)
         );
@@ -324,7 +324,7 @@ mod tests {
         let cancel = Cancel::new();
         let fixture = FixtureContext::new().with_cancel(cancel.clone());
         let exec = fixture.exec();
-        let source = Value::string("0.1", exec.bounds(), exec.storage()).unwrap();
+        let source = Value::string("0.1", exec.bounds(), fixture.storage()).unwrap();
         let types = TypeEnvironment::default();
         let units = UnitScope::new(types.units());
         let evaluate = |route: &dyn Route| convert(&types, &units, &target, &source, route);
