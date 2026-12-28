@@ -944,6 +944,96 @@ fn prepared_protocol_model_keeps_authentic_source_definition_selections() {
     });
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn native_candidate_admits_exact_map_fields_of_a_checked_source_object() {
+    use filament_exact::{from_admitted_map, FieldValue, ValueType};
+    use fsl_package_read::{
+        NativeSnapshotCandidate, NativeSnapshotField, NativeSnapshotObject,
+        NativeSnapshotPopulation,
+    };
+    use fsl_semantics::model::observation::admit_native_snapshot;
+
+    let (bounds, storage) = crate::emit::tests::execution();
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
+    let text = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.model.complete/v1\";\n\
+        object Marker { flags: Map<Integer, Boolean>[0, 2]; population markers; }\n";
+    with_bare("prepared-native-map", text, &packages, |bare| {
+        let source = bare.source_model(&bounds, &storage).unwrap();
+        let selections: Vec<_> = source
+            .packages.iter().map(|package| package.model_selection.clone()).collect();
+        let world = bare.world_with_source_objects(&bounds, &storage).unwrap();
+        let prepared = bare
+            .prepare_protocol_model(
+                &world,
+                ModelSelections::new(&selections, &source.packages),
+                &packages,
+                ModelNormalizationLimits::default(),
+                &bounds,
+                &storage,
+            )
+            .unwrap();
+        let model = prepared.model();
+        let populations = model.populations();
+        let [population] = populations.as_slice() else {
+            panic!("the source declares one population");
+        };
+        let original_state = ModelState {
+            populations: BTreeMap::from([(
+                population.key.clone(),
+                std::sync::Arc::new(BTreeMap::new()),
+            )]),
+            extents: Vec::new(),
+        };
+        let original = bare
+            .admit_prepared_protocol_state(
+                &prepared, &selections[0], &original_state, identity(), &bounds, &storage,
+            )
+            .unwrap();
+        let original = original.authority().expect("the source's empty population admits");
+        let concrete = &population.member_types[0];
+        let reference = model.object_reference(concrete, "first", &bounds, &storage).unwrap();
+        let key = PopulationKey::decode(population.key.node.clone());
+        let proof = bare.proof_observation(&prepared, original).unwrap();
+        let members = [&reference];
+        let populations = [NativeSnapshotPopulation {
+            population: proof.population(&key).unwrap().population_id(),
+            complete: true,
+            members: &members,
+        }];
+        let fields = model.fields_shared(concrete, &bounds, &storage).unwrap().unwrap();
+        let [field] = fields.as_slice() else {
+            panic!("the source declares one field");
+        };
+        assert_eq!(field.name, "flags");
+        let ValueType::Map(map) = field.value_type.as_ref() else {
+            panic!("the actual checked field is a Map");
+        };
+        let map = FieldValue::Present(from_admitted_map(
+            map.checked_copy(&bounds, &storage).unwrap(),
+            vec![(Value::Integer(Integer::from(3_i64)), Value::Boolean(true))],
+            &bounds,
+            &storage,
+        ).unwrap());
+        let attributes = [NativeSnapshotField { declaration: &field.key, value: &map }];
+        let objects = [NativeSnapshotObject { reference: &reference, attributes: &attributes }];
+        let reconstructed = admit_native_snapshot(
+            model, original.observation(),
+            NativeSnapshotCandidate { objects: &objects, populations: &populations, relationships: &[] },
+            &[], &bounds, &storage,
+        ).expect("the original model re-admits the exact Map through its native object closure");
+        let object = reconstructed.environment.objects().object(&reference).unwrap();
+        let (_, FieldValue::Present(Value::Map(held))) = object.iter().next().unwrap() else {
+            panic!("the original field retained the native Map");
+        };
+        let [(Value::Integer(key), Value::Boolean(true))] = held.entries() else {
+            panic!("the native Map retained its original entry");
+        };
+        assert_eq!(*key, Integer::from(3_i64));
+    });
+}
+
 /// The existing ConfigVersion model with one physical clock and one stored
 /// Clock-reference DATA field, as the actual typed clock fixtures declare.
 fn clock_document(place: &str) -> Vec<u8> {
