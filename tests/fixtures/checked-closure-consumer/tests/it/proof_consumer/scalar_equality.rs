@@ -3,7 +3,9 @@
 
 use super::*;
 use filament_eval::FamilyOutcome;
-use filament_exact::{CancelCause, Outcome, Stop, StopRecord, Timestamp, Uuid};
+use filament_exact::{
+    text_from_str, CancelCause, Outcome, Stop, StopRecord, TextProfile, TextType, Timestamp, Uuid,
+};
 use fsl_proof_ir::law::{Law, OperationId};
 
 fn with_equality_goal(
@@ -168,8 +170,7 @@ fn check_native_equality(
     domain: &str,
     equal: OperationId,
     unequal: OperationId,
-    left: &str,
-    different: &str,
+    inputs: [(&str, &str, bool); 2],
     value: impl Fn(&str, &filament_exact::Bounds, &StorageBudget) -> Value,
 ) {
     for (operator, operation, equal_result) in [("=", equal, true), ("!=", unequal, false)] {
@@ -189,7 +190,8 @@ fn check_native_equality(
                     .expect("select that exact native callable");
                 let environment = fsl_replay::ApplicationEnvironment::new(Default::default());
 
-                for (right, expected) in [(left, equal_result), (different, !equal_result)] {
+                for (left, right, equal) in inputs {
+                    let expected = equal == equal_result;
                     let mut registry = handle.registry();
                     let mut context = fsl_eval::context::EvalContext::route_root_with_owner(
                         bounds,
@@ -235,10 +237,37 @@ fn original_string_equality_matches_native_without_unicode_normalization() {
         "String",
         OperationId::StringEq,
         OperationId::StringNe,
-        "é",
-        "e\u{301}",
+        [("é", "é", true), ("é", "e\u{301}", false)],
         |value, bounds, storage| Value::string(value, bounds, storage).unwrap(),
     );
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn original_text_equality_matches_native_under_the_selected_profile() {
+    for (declaration, profile, equivalent) in [
+        ("Text[0, 8; nfc]", TextProfile::Nfc, true),
+        (
+            "Text[0, 8; unicode-scalars]",
+            TextProfile::UnicodeScalars,
+            false,
+        ),
+    ] {
+        let domain = TextType::new(0, 8, profile).unwrap();
+        check_native_equality(
+            declaration,
+            OperationId::TextEq,
+            OperationId::TextNe,
+            [("é", "e\u{301}", equivalent), ("é", "é", true)],
+            |text, bounds, storage| {
+                Value::Text(
+                    text_from_str(text, &domain, bounds, storage)
+                        .into_stop()
+                        .unwrap(),
+                )
+            },
+        );
+    }
 }
 
 #[test]
@@ -248,8 +277,18 @@ fn original_uuid_equality_matches_native_canonical_payloads() {
         "UUID",
         OperationId::UuidEq,
         OperationId::UuidNe,
-        "00112233-4455-6677-8899-aabbccddeeff",
-        "00112233-4455-6677-8899-aabbccddeefe",
+        [
+            (
+                "00112233-4455-6677-8899-aabbccddeeff",
+                "00112233-4455-6677-8899-aabbccddeeff",
+                true,
+            ),
+            (
+                "00112233-4455-6677-8899-aabbccddeeff",
+                "00112233-4455-6677-8899-aabbccddeefe",
+                false,
+            ),
+        ],
         |value, _, _| Value::Uuid(Uuid::from_canonical_text(value).unwrap()),
     );
 }
@@ -261,8 +300,7 @@ fn original_timestamp_equality_matches_native_nanoseconds() {
         "Timestamp",
         OperationId::TimestampEq,
         OperationId::TimestampNe,
-        "0",
-        "1",
+        [("0", "0", true), ("0", "1", false)],
         |value, bounds, storage| {
             Value::Timestamp(Timestamp::from_canonical_text(value, bounds, storage).unwrap())
         },

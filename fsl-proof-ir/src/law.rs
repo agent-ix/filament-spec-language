@@ -3,10 +3,10 @@
 
 use filament_contract_model::{CheckedApplicationOperation, LawRole, OperationModeKind};
 use filament_exact::{
-    divide, evaluate_integer_arithmetic, modulo, order_numbers, planned_equality, Bounds,
-    CollectionKind, DivisionMember, DivisionProfile, IeeeExactLoss, IeeeFlags, IntegerArithmetic,
-    IntegerDomain, OrderedOperands, OrderingOperator, Outcome, Refusal, SemanticStop, Stop,
-    StorageBox, StorageBudget, Value, ValueType,
+    compare_text, divide, evaluate_integer_arithmetic, modulo, order_numbers, planned_equality,
+    Bounds, CollectionKind, ComparisonOperator, DivisionMember, DivisionProfile, IeeeExactLoss,
+    IeeeFlags, IntegerArithmetic, IntegerDomain, OrderedOperands, OrderingOperator, Outcome,
+    Refusal, SemanticStop, Stop, StorageBox, StorageBudget, TextProfile, Value, ValueType,
 };
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::quantity::UnitScope;
@@ -396,6 +396,23 @@ impl<'a> CatalogLaw<'a> {
             | OperationId::IeeeFromExact => {
                 IeeeConversion::from_checked(self).map(ExactApplication::Ieee)
             }
+            OperationId::TextEq | OperationId::TextNe => {
+                let checked = self.checked.read().ok()?;
+                let [law] = checked.laws else {
+                    return None;
+                };
+                let mode = checked.mode?;
+                if law.role != LawRole::TextProfile || mode.kind != OperationModeKind::TextProfile {
+                    return None;
+                }
+                let profile = TextProfile::from_code(mode.value)?;
+                let operator = if self.operation == OperationId::TextEq {
+                    ComparisonOperator::Equal
+                } else {
+                    ComparisonOperator::NotEqual
+                };
+                Some(ExactApplication::TextEquality(operator, profile))
+            }
             OperationId::IntegerDiv | OperationId::IntegerRem => {
                 let [law] = self.checked.read().ok()?.laws else {
                     return None;
@@ -442,6 +459,7 @@ pub(crate) enum ExactApplication<'a> {
     BooleanEquality(EqualityOperator),
     IntegerEquality(EqualityOperator),
     StringEquality(EqualityOperator),
+    TextEquality(ComparisonOperator, TextProfile),
     UuidEquality(EqualityOperator),
     TimestampEquality(EqualityOperator),
     OptionPresent,
@@ -521,6 +539,11 @@ impl ExactApplication<'_> {
                     _ => false,
                 }
             }
+            Self::TextEquality(_, profile) => result == &ValueType::Boolean
+                && operands.len() == 2
+                && operands.all(
+                    |operand| matches!(operand, ValueType::Text(text) if text.profile() == profile),
+                ),
             Self::OptionPresent => {
                 result == &ValueType::Boolean
                     && operands.len() == 1
@@ -795,6 +818,17 @@ impl ExactApplication<'_> {
                         Ok(Some(Value::Boolean(operator.apply_to_equality(equal))))
                     }
                     Outcome::Stopped(stop) => Err(stop),
+                };
+            }
+            (Self::TextEquality(operator, profile), [Value::Text(left), Value::Text(right)])
+                if left.text_type().profile() == profile
+                    && right.text_type().profile() == profile =>
+            {
+                // The ordinary Text schedule also compares the original payloads.
+                return match compare_text(operator, left, right, bounds, storage) {
+                    Ok(Outcome::Completed(value)) => Ok(Some(Value::Boolean(value))),
+                    Ok(Outcome::Stopped(stop)) => Err(stop),
+                    Err(_) => Ok(None),
                 };
             }
             (Self::OptionPresent, [Value::Option(option)]) => {
@@ -1094,6 +1128,61 @@ mod tests {
             176..=196 | 198 => Recipe::Temporal,
             _ => panic!("no ADR-005 recipe for row {ordinal}"),
         }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-840-AC-1", "FR-049-AC-6")]
+    fn text_comparison_declines_other_profiles_and_keeps_normalization_stops() {
+        use filament_exact::{
+            text_from_str, Cancel, LimitKind, Needed, StorageClass, TextType, Value as ExactValue,
+            ValueLimits,
+        };
+
+        let limits = ValueLimits {
+            integer_bits: 128,
+            decimal_digits: 128,
+            scale_expansion: 128,
+            text_input_bytes: 128,
+            text_scalars: 128,
+            normalized_scalars: 128,
+            unit_edges: 128,
+            value_occurrences: 128,
+        };
+        let bounds = Bounds::new(limits, Cancel::new());
+        let narrow = Bounds::new(
+            ValueLimits {
+                normalized_scalars: 0,
+                ..limits
+            },
+            Cancel::new(),
+        );
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+        let nfc = TextType::new(0, 8, TextProfile::Nfc).unwrap();
+        let scalars = TextType::new(0, 8, TextProfile::UnicodeScalars).unwrap();
+        let application =
+            ExactApplication::TextEquality(ComparisonOperator::Equal, TextProfile::Nfc);
+        assert!(!application
+            .admits_domains(
+                [&ValueType::Text(nfc), &ValueType::Text(scalars)].into_iter(),
+                &ValueType::Boolean,
+                &bounds,
+                &storage,
+            )
+            .unwrap());
+
+        let value = ExactValue::Text(
+            text_from_str("e\u{301}", &nfc, &bounds, &storage)
+                .into_stop()
+                .unwrap(),
+        );
+        assert!(matches!(
+            application.evaluate(&[&value, &value], &ValueType::Boolean, &narrow, &storage),
+            Err(Stop::ValueLimit {
+                limit: LimitKind::NormalizedScalars,
+                bound: 0,
+                needed: Needed::Exact(1),
+            })
+        ));
     }
 
     #[test]
