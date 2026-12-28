@@ -182,6 +182,17 @@ fn integer_arguments(
     )
 }
 
+fn copy_arguments(arguments: &[Value], ctx: &fsl_eval::context::EvalContext<'_>) -> Vec<Value> {
+    arguments
+        .iter()
+        .map(|value| {
+            value
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .expect("fixture arguments fit the shared test budget")
+        })
+        .collect()
+}
+
 fn assert_native(
     package: &fsl_package::CheckedPackage,
     relation: &filament_checked::model::hyper::CheckedModelRelation,
@@ -790,7 +801,12 @@ fn exact_tuple_recursive_shape_matrix_matches_native_positive_and_complementary_
             relation_claims::package_and_relation(Vault::Secure, &source);
         let mut ctx = root.exec();
         let arguments = integer_arguments(&relation);
-        let native = run_native(&package, &relation, arguments.to_vec(), &mut ctx);
+        let native = run_native(
+            &package,
+            &relation,
+            copy_arguments(&arguments, &ctx),
+            &mut ctx,
+        );
         let queries = encode_exact_relation_tuple(
             &package,
             &relation,
@@ -858,7 +874,7 @@ fn exact_tuple_recursive_shape_matrix_matches_native_positive_and_complementary_
         assert_native(
             &package,
             &relation,
-            arguments.to_vec(),
+            copy_arguments(&arguments, &ctx),
             NativeResult::Holds,
             &mut ctx,
         );
@@ -868,12 +884,12 @@ fn exact_tuple_recursive_shape_matrix_matches_native_positive_and_complementary_
             "record equality law: {canonical}"
         );
         let mutated = canonical.replacen("(= 3 3)", "false", 1);
-        let output = run_cvc5(executable, mutated.as_bytes());
+        let output = run_cvc5(executable, mutated.as_bytes())
+            .expect("cvc5 accepts the intentionally mutated exact query");
         assert_eq!(
-            output.split(|byte| *byte == b'\n').next(),
-            Some(b"sat".as_slice()),
+            output, "sat",
             "weakening the emitted structural law must expose a countermodel: {}",
-            String::from_utf8_lossy(&output)
+            output
         );
     }
 
@@ -884,7 +900,12 @@ fn exact_tuple_recursive_shape_matrix_matches_native_positive_and_complementary_
     );
     let mut ctx = root.exec();
     let arguments = integer_arguments(&relation);
-    let native = run_native(&duplicate_map, &relation, arguments.to_vec(), &mut ctx);
+    let native = run_native(
+        &duplicate_map,
+        &relation,
+        copy_arguments(&arguments, &ctx),
+        &mut ctx,
+    );
     assert!(matches!(
         native,
         Err(NativeFailure::Unexpected(message)) if message.contains("DuplicateMapKeyRefusal")
