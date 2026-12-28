@@ -1488,8 +1488,21 @@ fn kind_of<'d>(node: NodeRef<'d>) -> Option<&'d str> {
 /// A fixed-shape form read from its document node: the node's canonical
 /// text through the form's serde derive, whose depth the form fixes.
 fn fixed<T: serde::de::DeserializeOwned>(node: NodeRef<'_>) -> Result<T, ValueWireError> {
-    let bytes = filament_canonical::to_vec(&node, Limits::new(u64::MAX))?;
+    let bytes =
+        filament_canonical::to_vec(&node, Limits::new(u64::MAX)).map_err(canonical_error)?;
     Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn canonical_error(error: filament_canonical::Error) -> ValueWireError {
+    match error {
+        filament_canonical::Error::Allocation { requested }
+        | filament_canonical::Error::ReservationDenied { requested } => {
+            ValueWireError::Stopped(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: requested,
+            }))
+        }
+        other => ValueWireError::Canonical(other),
+    }
 }
 
 fn fixed_with<T, R>(
@@ -2055,7 +2068,16 @@ pub fn decode_element(
                         .ok_or(ValueWireError::Value("deciding-element slots"))?;
                     fields_scratch.resize(filament_exact::length_amount(peak_bytes))?;
                 }
-                let slots = fields.into_boxed_slice();
+                let boxed_bytes = core::alloc::Layout::array::<FieldValue>(fields.len())
+                    .map_err(|_| ValueWireError::Value("deciding-element slots"))?
+                    .size();
+                let slots: Box<[FieldValue]> = fields.try_into().map_err(|_| {
+                    ValueWireError::Stopped(Stop::Physical(
+                        filament_exact::PhysicalStop::Allocation {
+                            requested_bytes: boxed_bytes,
+                        },
+                    ))
+                })?;
                 push_decode(&mut values, keys.shaped(declaration, slots)?, &mut scratch)?;
             }
             Decode::CollectionValue { count } => {
