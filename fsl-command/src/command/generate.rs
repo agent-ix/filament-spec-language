@@ -3395,7 +3395,7 @@ fn generate_admitted<E: GenerateExecutor>(
             }
         }
     }
-    let source_document = inputs.proof_document();
+    let proof_authority = proof::GenerateProofAuthority::capture(&inputs);
     let preparation = executor.prepare(&mut inputs, &request.items, cancel);
     let (prepared, mut selections, registry) = match (preparation, poll()) {
         (Ok(prepared), Ok(())) => prepared,
@@ -3420,9 +3420,8 @@ fn generate_admitted<E: GenerateExecutor>(
         return Err(GenerateRunFailure::SelectionPlan);
     }
     let checked = prepared.checked_package();
-    let proof_source = inputs.proof_source(
-        source_document.as_ref(), &prepared, checked, &request.items, &selections,
-    )?;
+    let proof_source =
+        proof_authority.proof_source(&prepared, checked, &request.items, &selections)?;
     let rows = GeneratePackageRequirementRows::new(checked, bounds, storage);
     let mut claim_contexts = Vec::with_capacity(request.items.len());
     let mut unsupported_claims: Vec<Option<UnsupportedClaim>> =

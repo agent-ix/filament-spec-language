@@ -218,6 +218,102 @@ fn write_request(directory: &Path, request: Value) -> PathBuf {
     path
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-6")]
+fn proof_dispatch_refuses_a_package_swapped_during_nested_preparation() {
+    struct SwapInputs<'a>(&'a mut GenerateAdmittedInputs);
+
+    impl GenerateExecutor for SwapInputs<'_> {
+        type Prepared = Prepared;
+
+        fn prepare(
+            &mut self,
+            inputs: &mut GenerateAdmittedInputs,
+            items: &[GenerateRequestItem],
+            cancel: &Cancel,
+        ) -> GeneratePreparation<Self::Prepared> {
+            let nested = Recorder {
+                settle_all: true,
+                ..Recorder::default()
+            }
+            .prepare(inputs, items, cancel)?;
+            std::mem::swap(self.0, inputs);
+            Ok(nested)
+        }
+
+        fn generate_item(
+            &mut self,
+            _: &Self::Prepared,
+            _: &GenerateDispatch<'_>,
+        ) -> GenerateExecution {
+            panic!("the nested acquisition only prepares its checked package")
+        }
+    }
+
+    struct Outer<'a>(&'a Path);
+
+    impl GenerateExecutor for Outer<'_> {
+        type Prepared = Prepared;
+
+        fn prepare(
+            &mut self,
+            inputs: &mut GenerateAdmittedInputs,
+            items: &[GenerateRequestItem],
+            cancel: &Cancel,
+        ) -> GeneratePreparation<Self::Prepared> {
+            generate_from_path(
+                self.0,
+                None,
+                &mut SwapInputs(inputs),
+                &crate::command::CommandLimits::generate(),
+                crate::command::RunLimits::default(),
+                cancel,
+            )
+            .unwrap();
+            Recorder::default().prepare(inputs, items, cancel)
+        }
+
+        fn generate_item(
+            &mut self,
+            _: &Self::Prepared,
+            _: &GenerateDispatch<'_>,
+        ) -> GenerateExecution {
+            panic!("a swapped proof package must refuse before dispatch")
+        }
+    }
+
+    let original = tempfile::tempdir().unwrap();
+    let foreign = tempfile::tempdir().unwrap();
+    compile(original.path(), SMALL, json!({}));
+    compile(
+        foreign.path(),
+        &SMALL.replace("n <= 9", "n <= 8"),
+        json!({}),
+    );
+    let original = write_request(original.path(), package_items(json!([item("Small")])));
+    let foreign = write_request(foreign.path(), package_items(json!([item("Small")])));
+    let mut control = Recorder::default();
+    run(&original, &mut control);
+    assert_eq!(control.claims.len(), 1, "the original package dispatches");
+    let refusal = generate_from_path(
+        &original,
+        None,
+        &mut Outer(&foreign),
+        &crate::command::CommandLimits::generate(),
+        crate::command::RunLimits::default(),
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(
+            refusal,
+            Err(GenerateRunFailure::ProofSelection(
+                fsl_package::proof::ProofSelectionRefusal::ForeignPackage
+            ))
+        ),
+        "{refusal:?}"
+    );
+}
+
 fn run(path: &Path, executor: &mut Recorder) -> GenerateResult {
     let limits = crate::command::limits::CommandLimits::generate();
     executor.caller_limits = None;

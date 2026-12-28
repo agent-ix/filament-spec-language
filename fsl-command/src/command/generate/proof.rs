@@ -23,15 +23,24 @@ pub enum GenerateProofTarget<'a> {
     NativeInvariant(NativeInvariantMembers<'a>),
 }
 
-impl GenerateAdmittedInputs {
-    /// Keep the original parsed document available after preparation takes the parse.
-    pub(super) fn proof_document(&self) -> Option<fsl_foundation::Source> {
-        match self {
-            Self::Source(source) => source
-                .parsed_program()
-                .and_then(Result::ok)
-                .map(|parsed| parsed.source().clone()),
-            Self::Package(_) => None,
+pub(super) enum GenerateProofAuthority {
+    Source(Option<fsl_foundation::Source>),
+    Package(std::sync::Arc<filament_contract_model::CheckedPackageV2>),
+}
+
+impl GenerateProofAuthority {
+    /// Retain the original route and proof owner before preparation can take the parse.
+    pub(super) fn capture(inputs: &GenerateAdmittedInputs) -> Self {
+        match inputs {
+            GenerateAdmittedInputs::Source(source) => Self::Source(
+                source
+                    .parsed_program()
+                    .and_then(Result::ok)
+                    .map(|parsed| parsed.source().clone()),
+            ),
+            GenerateAdmittedInputs::Package(package) => {
+                Self::Package(std::sync::Arc::clone(package.shared_package()))
+            }
         }
     }
 
@@ -39,7 +48,6 @@ impl GenerateAdmittedInputs {
     #[implements("FSpec-FR-840-AC-6")]
     pub(super) fn proof_source<'a>(
         &self,
-        original: Option<&fsl_foundation::Source>,
         prepared: &'a impl GeneratePrepared,
         selected: &filament_contract_model::CheckedPackageV2,
         items: &[GenerateRequestItem],
@@ -52,23 +60,18 @@ impl GenerateAdmittedInputs {
             return Ok(None);
         }
         let handoff = prepared.source_handoff();
-        let (Self::Source(inputs), Some(handoff)) = (self, handoff) else {
-            return match (self, handoff) {
-                (Self::Package(inputs), None) if std::ptr::eq(inputs.package(), selected) => {
-                    Ok(None)
-                }
-                _ => Err(ProofSelectionRefusal::ForeignPackage),
-            };
-        };
-        let original = original.ok_or(ProofSelectionRefusal::ForeignPackage)?;
-        let unit = handoff.source_unit();
-        if !unit.source().same_document(original)
-            || !std::ptr::eq(handoff.checked_package().as_ref(), selected)
-            || selected.name() != inputs.package_name()
-        {
-            return Err(ProofSelectionRefusal::ForeignPackage);
+        match (self, handoff) {
+            (Self::Source(Some(original)), Some(handoff))
+                if handoff.source_unit().source().same_document(original)
+                    && std::ptr::eq(handoff.checked_package().as_ref(), selected) =>
+            {
+                Ok(Some(handoff.source_unit()))
+            }
+            (Self::Package(original), None) if std::ptr::eq(original.as_ref(), selected) => {
+                Ok(None)
+            }
+            _ => Err(ProofSelectionRefusal::ForeignPackage),
         }
-        Ok(Some(unit))
     }
 }
 
