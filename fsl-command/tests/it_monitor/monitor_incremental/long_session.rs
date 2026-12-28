@@ -25,6 +25,9 @@ fn release_monitor_session_retention() {
         .parse()
         .unwrap();
     let (expected, early_start, measured) = match length {
+        4_000 => ([512, 2_048, length - 96], 1_000, 1_000),
+        8_000 => ([1_024, 4_096, length - 96], 2_000, 2_000),
+        16_000 => ([2_048, 8_192, length - 96], 4_000, 4_000),
         // A throughput probe crosses the default identity window without
         // committing the host to a full acceptance run.
         12_000 => ([4096, 6144, length - 4096], 4096, 2048),
@@ -50,6 +53,18 @@ fn release_monitor_session_retention() {
             &["LongTime"][..],
             MonitorTraceKind::Timestamped,
             Some(stamped_binding()),
+        ),
+        "timestamp-tied" => (
+            format!("{UNIT}\ntemporal LongTime using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ holds(r.level < 2) }}"),
+            &["LongTime"][..],
+            MonitorTraceKind::Timestamped,
+            Some(stamped_binding()),
+        ),
+        "progress-end" | "progress-128" => (
+            format!("{UNIT}\ntemporal LongEvent using e over (r: Reading) clock \"events\" on each (q: Reading) {{ holds(r.level < 2) }}"),
+            &["LongEvent"][..],
+            MonitorTraceKind::Progressed,
+            Some(events_binding()),
         ),
         _ => panic!("unknown monitor scenario {scenario}"),
     };
@@ -85,18 +100,34 @@ fn release_monitor_session_retention() {
                 order_key: None,
                 missing: &[],
             },
+            MonitorTraceKind::Timestamped if scenario == "timestamp-tied" => {
+                let mut tied = stamped(letters, position / 2);
+                tied.order_key = Some(spine::TimestampedOrderKey {
+                    authority: "measurement".into(),
+                    key: position,
+                });
+                tied
+            }
             MonitorTraceKind::Timestamped => stamped(letters, position),
             _ => sample(letters),
         };
         let start = Instant::now();
         let first = session.step(observation, &cancel).unwrap();
-        let asserted = (kind == MonitorTraceKind::Progressed
-            || kind == MonitorTraceKind::Timestamped)
-            .then(|| {
-                session
-                    .assert_progress(progress(position), &cancel)
-                    .unwrap()
-            });
+        let should_assert = match scenario.as_str() {
+            "progressed" | "timestamped" | "timestamp-tied" => true,
+            "progress-128" => (position + 1) % 128 == 0 || position + 1 == length,
+            _ => false,
+        };
+        let progress_through = if scenario == "timestamp-tied" {
+            position / 2
+        } else {
+            position
+        };
+        let asserted = should_assert.then(|| {
+            session
+                .assert_progress(progress(progress_through), &cancel)
+                .unwrap()
+        });
         let elapsed = start.elapsed();
         if (early_start..early_start + measured).contains(&position) {
             early += elapsed;
@@ -121,6 +152,28 @@ fn release_monitor_session_retention() {
                             .unwrap(),
                     );
                 }
+            }
+        }
+    }
+    if scenario == "progress-end" {
+        let step = session
+            .assert_progress(progress(length - 1), &cancel)
+            .unwrap();
+        for (name, status) in step.statuses {
+            let category = status.record().category.exit_code();
+            assert_ne!(category, 22, "{scenario} at end");
+            if category == 10 && step.changed.contains(&name) {
+                let clause = names.iter().position(|name_at| *name_at == name).unwrap();
+                actual[clause].push(
+                    status
+                        .settlement()
+                        .unwrap()
+                        .reading
+                        .as_ref()
+                        .unwrap()
+                        .position
+                        .unwrap(),
+                );
             }
         }
     }
