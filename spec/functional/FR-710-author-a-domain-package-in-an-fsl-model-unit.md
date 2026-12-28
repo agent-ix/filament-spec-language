@@ -205,12 +205,16 @@ requires. The field still retains the authored `[1,1]` multiplicity and its
 collection flags. The `typeRef` names `T`; the collection wrapper is not
 emitted as a separate value-type node.
 
-The field grammar permits a collection type-reference bound and, after the
-optional field-presence marker, a separate field multiplicity suffix. These
-are independent source meanings. Because an FR-154 field has only one
-`Multiplicity`, a collection field that supplies both suffixes SHALL refuse
-`invalid_model_binding`/`unpreserved-model-meaning` at the second suffix and
-emit no package document; it SHALL NOT silently replace either multiplicity.
+The field grammar permits a collection type reference, an optional
+field-presence marker, and a separate field multiplicity suffix. A collection
+constructor's implicit unbounded cardinality (lower `0`, no upper) is a
+meaning even when the type reference has no explicit bounds; an explicit
+type-reference bound is another meaning. Because an FR-154 field has only one
+`Multiplicity`, any separate field multiplicity suffix on a collection field
+SHALL refuse `invalid_model_binding`/`unpreserved-model-meaning` at that
+suffix, whether or not the type reference also has explicit bounds. It SHALL
+emit no package document and SHALL NOT silently replace the collection
+meaning.
 
 For example, `slots: Sequence<Option<Boolean>>[2,2];` SHALL compile as a field
 whose `typeRef` resolves to the admitted Option type, whose `inner` resolves
@@ -492,7 +496,7 @@ checked package (FR-810).
 | FR-710-AC-19 | With `enum E { A, B }`, `object O { e: E; operation f() modifies self.e { pre p { self.e = N::E::A }; } }` and `namespace N { members O; }`, the unit is admitted and the clause checks. With `self.e = E::A` in that unit, and in the unit with no `namespace`, the clause refuses `missing_declaration`/`missing-name` at the first segment, and the message gives the spelling `N::E::A`. | Test (TC-1942) |
 | FR-710-AC-20 | A model unit declaring a field `role` and operations `release`, `send` and `clock` is admitted, and a consuming unit reads `self.role` and names `M::Order::release` in a state clause. | Test (TC-1942) |
 | FR-710-AC-21 | The W01 Ring model field `slots: Sequence<Option<Boolean>>[2,2];` compiles to a document admitted by FSpec FR-154. Its field `typeRef` resolves to the Option type whose `inner` is `ix://filament/native/Boolean`; no Sequence value-type node is emitted. Its multiplicity is `{lower: 2, upper: 2, ordered: true, unique: false}`, with required presence. `unboundedMembers: Bag<Boolean>;` has native Boolean `typeRef`, typed multiplicity `{lower: 0, upper: None, ordered: false, unique: false}` and required presence; its admitted JSON omits `upper`. Field and generated type origins retain source identity and source spans, and repeated compilation gives equal bytes. | Test (TC-1942) |
-| FR-710-AC-22 | The model field `items: Sequence<Boolean>[2,2]? [0,3];` refuses `invalid_model_binding`/`unpreserved-model-meaning` at the second `[0,3]` suffix because the collection type bound and the field multiplicity are independent meanings that the one FR-154 field multiplicity cannot preserve together. Compilation emits no package document. | Test (TC-1942) |
+| FR-710-AC-22 | Each model field `items: Sequence<Boolean>[2,2]? [0,3];` and `items: Sequence<Boolean>? [0,3];` refuses `invalid_model_binding`/`unpreserved-model-meaning` at its separate `[0,3]` field-multiplicity suffix. The first refuses because the explicit collection bound and field multiplicity are independent; the second refuses because the collection's implicit unbounded cardinality and field multiplicity are independent. Each compilation emits no package document. | Test (TC-1942) |
 | FR-710-AC-23 | In one admitted model, `members: Set<Boolean>[3,4];`, `entries: Bag<Boolean>[1,5];` and `orderedMembers: OrderedSet<Boolean>[0,6];` resolve to native Boolean `typeRef` and multiplicities `{lower: 3, upper: 4, ordered: false, unique: true}`, `{lower: 1, upper: 5, ordered: false, unique: false}` and `{lower: 0, upper: 6, ordered: true, unique: true}`. `optionalMembers: Set<Boolean>[0,2]?;` has optional presence independently of multiplicity. `singleton: Sequence<Boolean>[1,1];` resolves to native Boolean and retains `{lower: 1, upper: 1, ordered: true, unique: false}`; FSpec FR-322 gives it Boolean member meaning regardless of those flags. No collection constructor becomes a value-type node. | Test (TC-1942) |
 
 ## Dependencies

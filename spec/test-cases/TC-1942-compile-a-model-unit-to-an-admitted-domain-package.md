@@ -51,9 +51,10 @@ type OrderId = Int[0,99];
    `singleton: Sequence<Boolean>[1,1]` fields. Inspect each element type,
    multiplicity flags and field presence; admit the document and compile it
    again to compare canonical bytes.
-7. Compile `items: Sequence<Boolean>[2,2]? [0,3];`; inspect the refusal code,
-   cause and source span at the second suffix, and confirm no document is
-   emitted.
+7. Compile fields with both `items: Sequence<Boolean>[2,2]? [0,3];` and
+   `items: Sequence<Boolean>? [0,3];`; inspect each refusal code, cause and
+   source span at the separate field-multiplicity suffix, and confirm no
+   document is emitted.
 
 ## Expected Results
 
@@ -84,8 +85,10 @@ unbounded Bag has typed multiplicity `{lower: 0, upper: None, ordered: false,
 unique: false}` (serialized without `upper`) and required presence. Origins
 identify the model source and the generated Option type retains its authored
 origin. Repeated compilation produces equal canonical bytes.
-Step 7: refuses `invalid_model_binding`/`unpreserved-model-meaning` at the
-second `[0,3]` suffix, with no package document.
+Step 7: both inputs refuse `invalid_model_binding`/`unpreserved-model-meaning`
+at their `[0,3]` field-multiplicity suffix, with no package document. The
+first carries an explicit collection bound; the second relies on the
+collection's implicit unbounded cardinality.
 The Set, Bag, OrderedSet, optional Set and singleton Sequence observations
 from AC-23 hold in the same admitted model; no collection wrapper emits a
 separate value-type node, and `[1,1]` has Boolean member meaning under FSpec
