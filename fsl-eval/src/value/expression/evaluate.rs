@@ -5574,12 +5574,9 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 let Value::Bytes(left) = self.pop()? else {
                     return Err(invariant("bytes-concat-left-kind"));
                 };
-                fsl_eval_kernel::native_bytes::concat_bounded(
-                    left.as_slice(),
-                    right.as_slice(),
-                    self.ctx.bounds(),
-                    self.ctx.builder(),
-                )?
+                let bytes = filament_eval::bytes::concat(left.as_slice(), right.as_slice())
+                    .map_err(|_| invariant("bytes-concat-failed"))?;
+                Value::bytes(&bytes, self.ctx.bounds(), self.ctx.builder())?
             }
             NodeKind::Contains(_, _) => {
                 let item = self.pop()?;

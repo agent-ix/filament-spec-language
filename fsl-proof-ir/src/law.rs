@@ -484,7 +484,6 @@ pub(crate) enum ExactApplication<'a> {
     CollectionLiteral(CollectionKind),
     CollectionSize,
     BytesLength,
-    BytesConcat,
     CollectionContains,
     CollectionConvert,
     CollectionFlatten,
@@ -579,11 +578,6 @@ impl ExactApplication<'_> {
                 result == &ValueType::Integer
                     && operands.len() == 1
                     && operands.next() == Some(&ValueType::Bytes)
-            }
-            Self::BytesConcat => {
-                result == &ValueType::Bytes
-                    && operands.len() == 2
-                    && operands.all(|operand| operand == &ValueType::Bytes)
             }
             Self::OptionValue if operands.len() == 1 => match operands.next() {
                 Some(ValueType::Option(option)) => {
@@ -928,15 +922,6 @@ impl ExactApplication<'_> {
                     bytes.as_slice(),
                 ))));
             }
-            (Self::BytesConcat, [Value::Bytes(left), Value::Bytes(right)]) => {
-                return fsl_eval_kernel::native_bytes::concat_bounded(
-                    left.as_slice(),
-                    right.as_slice(),
-                    bounds,
-                    storage,
-                )
-                .map(Some);
-            }
             (Self::CollectionSize, [Value::Map(map)]) => {
                 let size = fsl_eval_kernel::collections::map_size(map);
                 return Ok(Some(Value::Integer(size)));
@@ -1068,7 +1053,6 @@ const STRICT_EXACT: &[(OperationId, ExactApplication<'static>)] = &[
         ExactApplication::JsonObjectEquality(EqualityOperator::NotEqual),
     ),
     (OperationId::BytesLength, ExactApplication::BytesLength),
-    (OperationId::BytesConcat, ExactApplication::BytesConcat),
     (
         OperationId::ReferenceEq,
         ExactApplication::ReferenceEquality(EqualityOperator::Equal),

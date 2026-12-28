@@ -1782,7 +1782,6 @@ dependencies = [
  "allocation-counter",
  "filament-canonical",
  "filament-checked",
- "filament-eval",
  "filament-exact",
  "filament-semantic-value",
  "filament-walk",
