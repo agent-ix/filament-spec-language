@@ -367,7 +367,7 @@ fn stateright_measurement(family: Family, size: usize) -> StaterightMeasurement 
     StaterightMeasurement {
         states: u64::try_from(checker.unique_state_count()).unwrap_or(u64::MAX),
         generated: u64::try_from(checker.state_count()).unwrap_or(u64::MAX),
-        depth: u64::try_from(checker.max_depth()).unwrap_or(u64::MAX),
+        depth: u64::try_from(checker.max_depth().saturating_sub(1)).unwrap_or(u64::MAX),
         elapsed_secs: started.elapsed().as_secs_f64(),
         peak_rss_kib: peak_rss_kib(),
     }
