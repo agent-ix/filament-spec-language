@@ -3649,7 +3649,7 @@ impl SourceCheckedGraph {
     /// selection. `None` when the claim names no single owning package: a
     /// package with no model selection, or several and a claim with no `over`
     /// object type.
-    pub fn owning_model<'a>(&'a self, claim: &'a filament_exact::NodeKey) -> Option<&'a str> {
+    pub fn owning_model(&self, claim: &filament_exact::NodeKey) -> Option<&str> {
         let over = self
             .checked()
             .temporal_clauses()
@@ -3662,8 +3662,8 @@ impl SourceCheckedGraph {
         let hybrid = self
             .hybrid_claim_sites()
             .iter()
-            .any(|site| &site.identity == claim)
-            .then(|| claim.package());
+            .find(|site| &site.identity == claim)
+            .map(|site| site.identity.package());
         over.or(hybrid)
             .or_else(|| match self.checked().model_selections() {
                 [selection] => Some(selection.identity.as_str()),

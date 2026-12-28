@@ -7,6 +7,7 @@
 //! caller's [`Negotiate`].
 
 use fsl_semantics::check::capability_wire;
+use std::cell::OnceCell;
 use std::path::Path;
 use std::time::Duration;
 
@@ -750,6 +751,9 @@ fn run_package_with<R>(
             }),
             sources: crate::Sources::default(),
             cancel,
+            open: &open,
+            request_bytes: &request,
+            recovery_request_digest: OnceCell::new(),
             inputs: execution::AnalyzeInputs {
                 package: execution::Package::Admitted(
                     &admitted,
@@ -1193,6 +1197,12 @@ fn decode(bytes: &[u8], family: super::request_shape::Family) -> Result<wire::An
     Ok(request)
 }
 
+pub(super) fn prove_explicit_member_count(bytes: &[u8]) -> Result<usize> {
+    Ok(decode(bytes, super::request_shape::Family::Prove)?
+        .items
+        .map_or(0, |items| items.len()))
+}
+
 /// What settles the items an interruption left open (FR-620): the items the
 /// request names, and the registry and limits their document states. A
 /// request that omits `items` has none until its default items are derived.
@@ -1248,17 +1258,36 @@ impl OpenRequest {
     /// A record `ledger` already holds for an item is kept.
     #[implements("FR-276-AC-1", "FR-276-AC-4", "FR-276-AC-7", "FR-620-AC-21")]
     fn settle(
-        self,
+        &self,
         cancel: &Cancel,
         cause: RunCause,
         ledger: &SettledLedger,
     ) -> Result<SettledRun> {
-        let open = !self.items.is_empty() || ledger.holds_open_items();
+        let resolved = ledger.holds_open_items();
+        let open = !self.items.is_empty() || resolved;
         match cancel.cause() {
             Some(source) if open && is_interruption(&cause) => {
-                fsl_analyze::analyze::document::settle_open_items(
-                    self.items,
-                    source,
+                use fsl_foundation::stop_record::StopRecord;
+
+                let stop = match cause {
+                    RunCause::SpineRun(refusal) => match *refusal {
+                        fsl_replay::spine::RunRefusal::Stopped(record)
+                            if record.location.is_none() && record.call_stack.is_empty() =>
+                        {
+                            *record
+                        }
+                        refusal => return Err(RunCause::SpineRun(Box::new(refusal))),
+                    },
+                    _ => StopRecord::interruption(source),
+                };
+                let items = if resolved {
+                    Vec::new()
+                } else {
+                    self.items.clone()
+                };
+                fsl_analyze::analyze::document::settle_open_items_after_interruption(
+                    items,
+                    stop,
                     &self.engines,
                     &self.limits,
                     self.operation,
@@ -1274,7 +1303,11 @@ impl OpenRequest {
 /// Whether `cause` is a cancellation or a deadline, as the refusal of that
 /// code or as the portable stop record a settled run carries.
 fn is_interruption(cause: &RunCause) -> bool {
-    if cause.code() == fsl_foundation::Code::Cancelled {
+    if matches!(
+        cause,
+        RunCause::NativeStop(filament_exact::Stop::Cancelled { .. })
+    ) || cause.code() == fsl_foundation::Code::Cancelled
+    {
         return true;
     }
     let RunCause::SpineRun(refusal) = cause else {
@@ -2056,6 +2089,9 @@ pub struct AnalyzeExecution<'a> {
     admitted: AdmittedAnalyze<'a, RunCause>,
     sources: crate::Sources,
     cancel: &'a Cancel,
+    open: &'a OpenRequest,
+    request_bytes: &'a [u8],
+    recovery_request_digest: OnceCell<[u8; 32]>,
     inputs: execution::AnalyzeInputs<'a>,
 }
 
@@ -2080,6 +2116,46 @@ impl<'a> AnalyzeExecution<'a> {
     #[implements("FR-620-AC-19")]
     pub fn selection(&self) -> &AnalyzeSelection<'_> {
         self.admitted.selection()
+    }
+
+    fn settle_prove_observed(
+        self,
+        ledger: &SettledLedger,
+        deadline: &deadline::RouteDeadline<'_>,
+        observer: Option<&mut dyn FnMut(super::ProveAdmission<'_, '_>) -> bool>,
+    ) -> Result<(SettledRun, crate::Sources)> {
+        if let Some(observer) = observer {
+            let members = ledger.prove_members().ok_or(RunCause::AnalyzeFault)?;
+            let check_stop = || {
+                deadline.poll();
+                match self.cancel.cause() {
+                    Some(cause) => Err(RunCause::NativeStop(filament_exact::Stop::Cancelled {
+                        cause,
+                    })),
+                    None => Ok(()),
+                }
+            };
+            check_stop()?;
+            let accepted = observer(super::ProveAdmission {
+                members: &members,
+                selection: self.selection(),
+                execution: &self,
+                ledger,
+            });
+            let stopped = check_stop();
+            if !accepted {
+                return stopped.and(Err(RunCause::AnalyzeFault));
+            }
+            if let Err(cause) = stopped {
+                drop(members);
+                drop(self.admitted);
+                return self
+                    .open
+                    .settle(self.cancel, cause, ledger)
+                    .map(|run| (run, self.sources));
+            }
+        }
+        self.settle_prove()
     }
 
     /// Execute the existing owner settlement once and finish its command result.
@@ -2164,6 +2240,127 @@ impl<'a> AnalyzeExecution<'a> {
             .canonical_request(self.admitted.selection(), &self.sources, max_bytes)
     }
 
+    pub(super) fn project_prove_recovery(
+        &self,
+        ledger: &SettledLedger,
+        binding: super::RecoveryBinding,
+        limits: super::RecoveryLimits,
+        exec: &fsl_analyze::analyze::document::EvalContext<'_>,
+    ) -> std::result::Result<super::EncodedRecovery, super::RecoveryRefusal> {
+        if self.prove_recovery_binding(binding.run) != binding {
+            return Err(super::RecoveryRefusal::Association);
+        }
+        let own_package_bytes = match &self.inputs.package {
+            execution::Package::Source(_) => self
+                .selection()
+                .source_emission()
+                .ok_or(super::RecoveryRefusal::UnavailableProjection(
+                    "the admitted source emission",
+                ))?
+                .package()
+                .bytes(),
+            execution::Package::Admitted(_, bytes, _, _) => *bytes,
+        };
+        let canonical = {
+            struct MeaningStorage {
+                lease: filament_exact::StorageLease,
+                ceiling: u64,
+                refused: Option<super::RecoveryRefusal>,
+            }
+            impl filament_canonical::Reservation for MeaningStorage {
+                fn reserve(
+                    &mut self,
+                    growth: usize,
+                ) -> std::result::Result<(), filament_canonical::ReservationDenied>
+                {
+                    let result = self
+                        .lease
+                        .bytes()
+                        .checked_add(filament_exact::length_amount(growth))
+                        .filter(|total| *total <= self.ceiling)
+                        .ok_or(super::RecoveryRefusal::Limit)
+                        .and_then(|total| {
+                            self.lease
+                                .resize(total)
+                                .map_err(super::RecoveryRefusal::Stopped)
+                        });
+                    result.map_err(|cause| {
+                        self.refused = Some(cause);
+                        filament_canonical::ReservationDenied
+                    })
+                }
+            }
+
+            let count = self
+                .selection()
+                .requests()
+                .len()
+                .saturating_add(self.sources.as_slice().len())
+                .saturating_add(self.inputs.documents.iter().count());
+            // The working metadata borrows package/content bytes. The canonical
+            // writer separately admits its actual buffer growth before encoding.
+            let workspace = filament_exact::length_amount(self.request_bytes.len())
+                .checked_mul(64)
+                .and_then(|bytes| {
+                    bytes.checked_add(filament_exact::length_amount(count).saturating_mul(512))
+                })
+                .and_then(|bytes| bytes.checked_add(16 * 1024))
+                .filter(|bytes| *bytes <= limits.workspace_bytes)
+                .ok_or(super::RecoveryRefusal::Limit)?;
+            let mut storage = MeaningStorage {
+                lease: exec
+                    .builder()
+                    .reserve(workspace)
+                    .map_err(super::RecoveryRefusal::Stopped)?,
+                ceiling: limits.workspace_bytes,
+                refused: None,
+            };
+            self.inputs
+                .recovery_meaning_digest(
+                    self.selection(),
+                    &self.sources,
+                    limits.meaning_bytes,
+                    &mut storage,
+                )
+                .map_err(|error| {
+                    storage.refused.unwrap_or_else(|| match error {
+                        AnalyzeMeaningError::Canonical(error) => {
+                            super::RecoveryRefusal::CanonicalMeaning(error)
+                        }
+                        _ => super::RecoveryRefusal::UnavailableProjection(
+                            "the complete effective request",
+                        ),
+                    })
+                })?
+        };
+        ledger.project_prove_recovery(
+            binding,
+            canonical,
+            self.inputs.selections.len(),
+            self.selection(),
+            own_package_bytes,
+            &self.open.engines,
+            &self.open.limits,
+            limits,
+            exec,
+        )
+    }
+
+    pub(super) fn prove_recovery_binding(&self, run: [u8; 32]) -> super::RecoveryBinding {
+        use sha2::{Digest, Sha256};
+
+        super::RecoveryBinding {
+            run,
+            request_sha256: *self
+                .recovery_request_digest
+                .get_or_init(|| Sha256::digest(self.request_bytes).into()),
+        }
+    }
+
+    pub(super) fn opened_request_bytes(&self) -> &[u8] {
+        self.request_bytes
+    }
+
     /// The existing nominal package identity as canonical structural JSON text.
     /// This is the existing name/lock identity, never a content digest.
     ///
@@ -2194,19 +2391,10 @@ pub(super) fn run_prove(
     options: &ProviderOptions,
     cancel: &Cancel,
     certification_override: Option<fsl_replay::CertificationPolicy>,
+    observer: Option<&mut dyn FnMut(super::ProveAdmission<'_, '_>) -> bool>,
 ) -> std::result::Result<(SettledRun, crate::Sources), Box<RunError>> {
-    caller
-        .require(super::limits::LimitedOperation::Prove)
-        .map_err(|mismatch| {
-            Box::new(RunError {
-                operation: fsl_replay::Operation::Prove,
-                recording_retained: None,
-                cause: invalid("limits", mismatch.to_string()),
-                sources: crate::Sources::default(),
-            })
-        })?;
+    require_prove_limits(caller)?;
     let operation = fsl_replay::Operation::Prove;
-    let registered = providers.clone();
     with_route_deadline(
         cancel,
         Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
@@ -2217,75 +2405,130 @@ pub(super) fn run_prove(
                 limits.request_bytes,
                 cancel,
                 |directory, bytes| {
-                    let ledger = SettledLedger::default();
-                    let run = || -> Result<(SettledRun, crate::Sources)> {
-                        deadline.shorten(deadline::request_milliseconds(bytes)?);
-                        let bounds =
-                            route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
-                        let (input, mut intake) = match read(
-                            directory,
-                            bytes,
-                            limits,
-                            caller,
-                            super::request_shape::Family::Prove,
-                            &route_exec(&bounds),
-                        )? {
-                            Readout::Source(mut input, intake) => {
-                                input.certification_override = apply_certification_override(
-                                    certification_override,
-                                    input.certification_override,
-                                );
-                                prepare_prove_options(input.items.as_mut(), directory);
-                                (*input, intake)
-                            }
-                            Readout::Package(mut selection) => {
-                                selection.certification_override = apply_certification_override(
-                                    certification_override,
-                                    selection.certification_override,
-                                );
-                                prepare_prove_options(selection.items.as_mut(), directory);
-                                return run_package_with(
-                                    *selection,
-                                    negotiate,
-                                    providers,
-                                    options,
-                                    cancel,
-                                    deadline,
-                                    operation,
-                                    &ledger,
-                                    |execution| execution.settle_prove(),
-                                )?;
-                            }
-                        };
-                        run_input_with(
-                            &mut intake,
-                            input,
-                            caller,
-                            negotiate,
-                            providers,
-                            options,
-                            cancel,
-                            deadline,
-                            operation,
-                            &ledger,
-                            |execution| execution.settle_prove(),
-                        )?
-                    };
-                    run().or_else(|cause| {
-                        let family = super::request_shape::Family::Prove;
-                        match OpenRequest::of_bytes(
-                            bytes, family, registered, options, caller, operation,
-                        ) {
-                            Some(open) => open
-                                .settle(cancel, cause, &ledger)
-                                .map(|settled| (settled, crate::Sources::default())),
-                            None => Err(cause),
-                        }
-                    })
+                    run_prove_bytes(
+                        directory,
+                        bytes,
+                        limits,
+                        caller,
+                        negotiate,
+                        providers,
+                        options,
+                        certification_override,
+                        observer,
+                        deadline,
+                        deadline::request_milliseconds(bytes)?,
+                    )
                 },
             )
         },
     )
+}
+
+pub(super) fn require_prove_limits(
+    caller: &CommandLimits,
+) -> std::result::Result<(), Box<RunError>> {
+    caller
+        .require(super::limits::LimitedOperation::Prove)
+        .map_err(|mismatch| {
+            Box::new(RunError {
+                operation: fsl_replay::Operation::Prove,
+                recording_retained: None,
+                cause: invalid("limits", mismatch.to_string()),
+                sources: crate::Sources::default(),
+            })
+        })
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Both prove entry points share the original intake and routing inputs."
+)]
+pub(super) fn run_prove_bytes(
+    directory: &Path,
+    bytes: &[u8],
+    limits: RunLimits,
+    caller: &CommandLimits,
+    negotiate: &mut dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    certification_override: Option<fsl_replay::CertificationPolicy>,
+    observer: Option<&mut dyn FnMut(super::ProveAdmission<'_, '_>) -> bool>,
+    deadline: &deadline::RouteDeadline<'_>,
+    request_milliseconds: Option<u64>,
+) -> Result<(SettledRun, crate::Sources)> {
+    let operation = fsl_replay::Operation::Prove;
+    let registered = providers.clone();
+    let cancel = deadline.cancel();
+    let observed = observer.is_some();
+    let ledger = if observed {
+        SettledLedger::observing_prove()
+    } else {
+        SettledLedger::default()
+    };
+    let run = || -> Result<(SettledRun, crate::Sources)> {
+        deadline.shorten(request_milliseconds);
+        let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
+        let (input, mut intake) = match read(
+            directory,
+            bytes,
+            limits,
+            caller,
+            super::request_shape::Family::Prove,
+            &route_exec(&bounds),
+        )? {
+            Readout::Source(mut input, intake) => {
+                input.certification_override = apply_certification_override(
+                    certification_override,
+                    input.certification_override,
+                );
+                prepare_prove_options(input.items.as_mut(), directory);
+                (*input, intake)
+            }
+            Readout::Package(mut selection) => {
+                selection.certification_override = apply_certification_override(
+                    certification_override,
+                    selection.certification_override,
+                );
+                prepare_prove_options(selection.items.as_mut(), directory);
+                return run_package_with(
+                    *selection,
+                    negotiate,
+                    providers,
+                    options,
+                    cancel,
+                    deadline,
+                    operation,
+                    &ledger,
+                    |execution| execution.settle_prove_observed(&ledger, deadline, observer),
+                )?;
+            }
+        };
+        run_input_with(
+            &mut intake,
+            input,
+            caller,
+            negotiate,
+            providers,
+            options,
+            cancel,
+            deadline,
+            operation,
+            &ledger,
+            |execution| execution.settle_prove_observed(&ledger, deadline, observer),
+        )?
+    };
+    run().or_else(|cause| {
+        if observed {
+            return Err(cause);
+        }
+        let family = super::request_shape::Family::Prove;
+        match OpenRequest::of_bytes(bytes, family, registered, options, caller, operation) {
+            Some(open) => open
+                .settle(cancel, cause, &ledger)
+                .map(|settled| (settled, crate::Sources::default())),
+            None => Err(cause),
+        }
+    })
 }
 
 /// The caller's explicit prove override precedes the request's already
@@ -2539,6 +2782,9 @@ fn run_admitted_input_with<R>(
                             settled.or_else(|cause| open.settle(cancel, cause, ledger))
                         }),
                         cancel,
+                        open: &open,
+                        request_bytes: &routed.request,
+                        recovery_request_digest: OnceCell::new(),
                         sources: admitted_sources.with_counterexample_operations(checked.package()),
                         inputs: execution::AnalyzeInputs::source(
                             checked.package(),

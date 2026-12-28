@@ -44,4 +44,22 @@ impl CounterexampleOperations {
             .as_deref()
             .filter(|signature| signature.len() == arity)
     }
+
+    /// Borrow the checked names for an operation in an authenticated private
+    /// proof terminal. Ambiguous names are unavailable.
+    #[doc(hidden)]
+    pub fn checked_parameters(&self, operation: &str, arity: usize) -> Option<&[String]> {
+        self.parameters(operation, arity)
+    }
+
+    /// Build the renderer data from validated private proof-terminal labels.
+    #[doc(hidden)]
+    pub fn from_private_signatures(signatures: Vec<(String, Vec<String>)>) -> Self {
+        Self(Arc::new(
+            signatures
+                .into_iter()
+                .map(|(operation, names)| (operation, Some(names)))
+                .collect(),
+        ))
+    }
 }

@@ -64,10 +64,21 @@ pub use monitor::{
 pub use output::NativeResult;
 pub use overrides::{accepted_settings, RunRoute};
 pub use prove::{
-    prove, prove_with_limits, prove_with_providers, prove_with_providers_and_limits,
-    prove_with_providers_and_limits_and_certification, ProveResult, ProveRunControls,
+    prove, prove_with_admission_observer, prove_with_limits, prove_with_providers,
+    prove_with_providers_and_limits, prove_with_providers_and_limits_and_certification,
+    ProveAdmission, ProveMember, ProveResult, ProveRunControls,
+};
+#[doc(hidden)]
+pub use prove::{
+    AcknowledgedRecovery, AdmittedRecovery, EncodedRecovery, OpenedProve, RecoveredProof, RecoveryBinding,
+    RecoveryCommitment, RecoveryLimits, RecoveryRefusal, RecoveryRequest, VerifiedProof,
 };
 pub use replay::{replay_with_limits, replay_with_limits_and_cancel};
+#[doc(hidden)]
+pub use prove::{
+    verify_native_prove_terminal, NativeProofError, NativeProofTerminal, NativeTerminalCommitment,
+    ProofProjectionLimit, VerifiedNativeProof,
+};
 pub use request_shape::{request_example, RequestExampleError};
 pub use wire::{
     model_based_test_result, read_model_based_test_result, read_refinement_transfer_result,
