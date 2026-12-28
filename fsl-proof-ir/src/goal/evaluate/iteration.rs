@@ -94,7 +94,7 @@ impl<'program, 'source> State<'program, 'source> {
                 return Ok(Step::Complete(Value::Boolean(found)));
             }
         }
-        match self.native.next(&self.spec, &scope)? {
+        match self.native.next(&scope)? {
             Flow::Unavailable { position } => Ok(Step::Unavailable(position)),
             Flow::Visit { element, .. } => {
                 let accumulator = if self.spec.shape() == Shape::Fold {

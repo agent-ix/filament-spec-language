@@ -481,6 +481,7 @@ impl<'t> Spec<'t> {
 /// The state of a one-binder iteration in progress.
 #[derive(Debug)]
 pub struct Iteration {
+    shape: Shape,
     /// The collection iterated.
     pub source: ValueArc<CollectionValue>,
     /// The position of the next element.
@@ -570,6 +571,7 @@ impl Iteration {
             }
         }
         let mut iteration = Self {
+            shape: spec.shape,
             source,
             next: 0,
             awaiting: false,
@@ -662,12 +664,12 @@ impl Iteration {
     /// # Errors
     /// The kernel's stop.
     #[implements("FSpec-FR-145-AC-14")]
-    pub fn next(&mut self, spec: &Spec<'_>, ctx: &impl Scope) -> Result<Flow, ValueCollectionHalt> {
+    pub fn next(&mut self, ctx: &impl Scope) -> Result<Flow, ValueCollectionHalt> {
         let Some(element) = self.source.elements().get(self.next) else {
             return Ok(Flow::Exhausted);
         };
         ctx.bounds().poll()?;
-        if spec.shape == Shape::Query(Visit::Sum)
+        if self.shape == Shape::Query(Visit::Sum)
             && matches!(element, Value::UnavailableSequenceOccurrence)
         {
             return Ok(Flow::Unavailable {

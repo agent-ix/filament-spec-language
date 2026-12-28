@@ -2242,6 +2242,9 @@ impl Executor<'_, '_> {
             .ok_or(Halt::Fault("executor-iteration-handle-is-live"))?;
         match state.next(exec).map_err(iteration_halt)? {
             Flow::Exhausted => Ok(-1),
+            Flow::Unavailable { position } => Err(Halt::FamilyIncomplete(Box::new(
+                UnavailableObservation::new(position),
+            ))),
             Flow::Visit { element, .. } => {
                 if data.element_boolean {
                     match element {

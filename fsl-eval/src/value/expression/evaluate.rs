@@ -7153,7 +7153,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 }
             }
         }
-        let (element, position) = match iteration.state.next(&spec, self.ctx).map_err(lift)? {
+        let (element, position) = match iteration.state.next(self.ctx).map_err(lift)? {
             Flow::Exhausted => return self.finish(*iteration),
             Flow::Visit { element, position } => (element, position),
             Flow::Unavailable { position } => {
