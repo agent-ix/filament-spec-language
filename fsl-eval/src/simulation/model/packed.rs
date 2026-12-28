@@ -829,7 +829,7 @@ impl PackedValueType {
                 if count < *minimum || count > *maximum {
                     return Ok(None);
                 }
-                let mut ordered = Vec::new();
+                let mut ordered = Vec::<usize>::new();
                 let order_bytes = value
                     .entries()
                     .len()
