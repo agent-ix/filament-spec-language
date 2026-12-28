@@ -39,7 +39,7 @@ use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
     Bounds, CollectionKind, CollectionType, IntegerInterval, NodeKey, Outcome, SemanticStop, Stop,
-    StorageBudget, Undefined, Value, ValueType,
+    StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
@@ -60,7 +60,7 @@ pub use induction::{
 };
 use std::sync::Arc;
 
-use fsl_replay_base::outcome::label::{self, kernel_undefined_reason};
+use fsl_replay_base::outcome::label;
 use ix_trace_rs::implements;
 
 use fsl_replay_base::value_check::vocabulary;
@@ -898,6 +898,7 @@ impl<'p> ValueTarget<'p> {
                     undefined: Some(UndefinedAt {
                         locus: self.claim.clone(),
                         reason: "integer-out-of-range",
+                        detail: None,
                     }),
                 })
             } else {
@@ -943,18 +944,12 @@ impl<'p> ValueTarget<'p> {
                     .and_then(|location| self.locus_of(location));
                 match (form, found) {
                     (ClaimForm::Clause, Some(locus)) => ValueCheckVerdict::Violated(Violation {
-                        undefined: Some(UndefinedAt {
-                            locus,
-                            reason: undefined_reason(reason),
-                        }),
+                        undefined: Some(UndefinedAt::from_kernel(locus, reason)),
                     }),
                     (ClaimForm::Clause, None) => ValueCheckVerdict::Unlocated,
                     (ClaimForm::ScalarOperation, Some(locus)) if locus == self.claim => {
                         ValueCheckVerdict::Violated(Violation {
-                            undefined: Some(UndefinedAt {
-                                locus,
-                                reason: undefined_reason(reason),
-                            }),
+                            undefined: Some(UndefinedAt::from_kernel(locus, reason)),
                         })
                     }
                     (ClaimForm::ScalarOperation, _) if reached => scalar_result(),
@@ -1281,10 +1276,6 @@ fn copy_values(
         copied.push(value.checked_copy(bounds, storage)?);
     }
     Ok(copied)
-}
-
-fn undefined_reason(reason: Undefined) -> &'static str {
-    kernel_undefined_reason(reason)
 }
 
 /// `a` restricted to `b`, or `None` when they share no value.

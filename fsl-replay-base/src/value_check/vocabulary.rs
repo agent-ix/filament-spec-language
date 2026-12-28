@@ -5,6 +5,7 @@
 //! `value_check::domain_walk`.
 
 use crate::outcome::label::Stop;
+use crate::shared_wire::diagnostic::{kernel_undefined_reason, MalformedNumberDetail};
 use filament_exact::{IntegerInterval, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
 
@@ -52,6 +53,20 @@ pub struct UndefinedAt {
     pub locus: OccurrenceKey,
     /// The catalogued reason the native evaluator reports.
     pub reason: &'static str,
+    /// The typed malformed-number index retained by the reached evaluation.
+    pub detail: Option<MalformedNumberDetail>,
+}
+
+impl UndefinedAt {
+    /// Retain a reached kernel cause at the original expression occurrence.
+    pub fn from_kernel(locus: OccurrenceKey, reason: filament_exact::Undefined) -> Self {
+        let detail = MalformedNumberDetail::from_kernel(&reason);
+        Self {
+            locus,
+            reason: kernel_undefined_reason(reason),
+            detail,
+        }
+    }
 }
 
 /// A violation of the goal at one assignment.

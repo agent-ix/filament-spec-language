@@ -371,6 +371,10 @@ enum ItemWhere {
     Expression(serde_json::Value),
 }
 
+fn undefined_detail_matches(reason: &str, has_detail: bool) -> bool {
+    (reason == "malformed-number") == has_detail
+}
+
 /// The typed cause an item's terminal record carries: its FR-331 spelling in
 /// `kind`, and the members that spelling names.
 #[derive(Debug, Serialize)]
@@ -4246,7 +4250,7 @@ impl OutcomeItem {
     pub fn from_analyze_using<A>(
         record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
         counterexample: Option<serde_json::Value>,
-        undefined: Option<(String, String)>,
+        undefined: Option<(String, String, Option<MalformedNumberDetail>)>,
         owner: &mut OutputAdmission,
         wire: &WireLimits<'_>,
     ) -> Result<Self, OutcomeItemError> {
@@ -4261,7 +4265,7 @@ impl OutcomeItem {
     pub fn wire_from_analyze_using<A>(
         record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         counterexample: Option<serde_json::Value>,
-        undefined: Option<(String, String)>,
+        undefined: Option<(String, String, Option<MalformedNumberDetail>)>,
         owner: &mut OutputAdmission,
         wire: &WireLimits<'_>,
     ) -> Result<serde_json::Value, OutcomeItemError> {
@@ -4274,14 +4278,14 @@ impl OutcomeItem {
     fn analyze_item_using<A>(
         record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         counterexample: Option<serde_json::Value>,
-        undefined: Option<(String, String)>,
+        undefined: Option<(String, String, Option<MalformedNumberDetail>)>,
         owner: &mut OutputAdmission,
         wire: &WireLimits<'_>,
     ) -> Result<Self, OutcomeItemError> {
         wire.bounds.poll().map_err(CauseCodecError::from)?;
         let mut item = match undefined {
-            Some((at, cause)) if matches!(record.value(), TerminalValue::Refuted) => {
-                Self::undefined_evaluation(record.request_index(), at, cause)
+            Some((at, cause, detail)) if matches!(record.value(), TerminalValue::Refuted) => {
+                Self::analyze_undefined_evaluation(record.request_index(), at, cause, detail)?
             }
             _ => Self::terminal_item_using(record, owner, wire)?,
         };
@@ -4296,8 +4300,8 @@ impl OutcomeItem {
     /// wire spelling of the record's one counterexample (FR-286 "Analyze
     /// items and their counterexamples"). Only a `refuted` item carries it. A
     /// refutation by a claim evaluation undefined at a state, given as
-    /// `undefined` (where, why), is `refuted` with cause `undefined-evaluation`
-    /// and never the `undefined` label (FR-281).
+    /// `undefined` (where, why, optional typed detail), is `refuted` with
+    /// cause `undefined-evaluation` (FR-281).
     ///
     /// # Errors
     ///
@@ -4306,11 +4310,11 @@ impl OutcomeItem {
     pub fn from_analyze(
         record: &mut TerminalRecord,
         counterexample: Option<serde_json::Value>,
-        undefined: Option<(String, String)>,
+        undefined: Option<(String, String, Option<MalformedNumberDetail>)>,
     ) -> Result<Self, OutcomeItemError> {
         let mut item = match undefined {
-            Some((at, cause)) if matches!(record.value(), TerminalValue::Refuted) => {
-                Self::undefined_evaluation(record.request_index(), at, cause)
+            Some((at, cause, detail)) if matches!(record.value(), TerminalValue::Refuted) => {
+                Self::analyze_undefined_evaluation(record.request_index(), at, cause, detail)?
             }
             _ => Self::terminal_item(record),
         };
@@ -4520,6 +4524,23 @@ impl OutcomeItem {
         at: impl Into<String>,
         cause: impl Into<String>,
     ) -> Self {
+        Self::undefined_evaluation_item(request_index, ItemCause::undefined_evaluation(at, cause))
+    }
+
+    fn analyze_undefined_evaluation(
+        index: RequestIndex,
+        at: String,
+        cause: String,
+        detail: Option<MalformedNumberDetail>,
+    ) -> Result<Self, OutcomeItemError> {
+        if !undefined_detail_matches(&cause, detail.is_some()) {
+            return Err(CauseCodecError::Value("undefined evaluation detail").into());
+        }
+        let cause = ItemCause::undefined_evaluation(at, cause).with_malformed_number_detail(detail);
+        Ok(Self::undefined_evaluation_item(index, cause))
+    }
+
+    fn undefined_evaluation_item(request_index: RequestIndex, cause: ItemCause) -> Self {
         Self {
             request_index: request_index.get(),
             selection: None,
@@ -4534,7 +4555,7 @@ impl OutcomeItem {
             result: Some(ItemLabel::Refuted),
             label: ItemLabel::Refuted,
             cause: ItemCauseMember::Present {
-                cause: Some(Box::new(ItemCause::undefined_evaluation(at, cause))),
+                cause: Some(Box::new(cause)),
             },
             diagnostic: None,
             diagnostics: ItemDiagnostics::empty(),
@@ -6022,18 +6043,18 @@ fn read_outcome_document_owned_in_context(
         .and_then(serde_json::Value::as_array)
         .expect("the schema requires items");
     let check_undefined_detail = |record: &serde_json::Value, reason: &str, path: String| {
-        match record.get("detail") {
-            Some(detail) if reason == "malformed-number" => {
-                serde_json::from_value::<MalformedNumberDetail>(detail.clone())
-                    .map(|_| ())
-                    .map_err(|source| OutcomeReadError::Member { path, source })
-            }
-            None if reason != "malformed-number" => Ok(()),
-            _ => Err(OutcomeReadError::Schema(LocatedReason::new(
+        let detail = record.get("detail");
+        if !undefined_detail_matches(reason, detail.is_some()) {
+            return Err(OutcomeReadError::Schema(LocatedReason::new(
                 path,
                 "only malformed-number carries required scalar index detail",
-            ))),
+            )));
         }
+        if let Some(detail) = detail {
+            serde_json::from_value::<MalformedNumberDetail>(detail.clone())
+                .map_err(|source| OutcomeReadError::Member { path, source })?;
+        }
+        Ok(())
     };
     if let Some(result) = wire
         .get("result")
@@ -10742,6 +10763,69 @@ mod tests {
                     "upper": {"numerator": "2", "denominator": "3"},
                 },
                 "category": "incomplete",
+            })
+        );
+    }
+
+    #[trace("FSpec-FR-478-AC-13")]
+    #[test]
+    fn analyze_counterexample_requires_the_typed_malformed_number_detail() {
+        let mut terminal = TerminalRecord::decoded_observation(
+            RequestIndex::new(0),
+            fsl_foundation::BackendId::new("value-check"),
+            TerminalValue::Refuted,
+        );
+        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+            projected_nodes: 64,
+        });
+        let limits = WireLimits::new(
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        );
+        let counterexample = json!({"kind": "assignments", "assignments": []});
+        let summary =
+            |reason: &str, detail| Some(("position 1".to_owned(), reason.to_owned(), detail));
+        let indexed =
+            MalformedNumberDetail::from_kernel(&filament_exact::Undefined::MalformedNumber {
+                scalar_index: 3,
+            });
+        for invalid in [
+            summary("malformed-number", None),
+            summary("division-by-zero", indexed),
+        ] {
+            assert!(matches!(
+                OutcomeItem::wire_from_analyze_using(
+                    &terminal,
+                    Some(counterexample.clone()),
+                    invalid,
+                    &mut owner,
+                    &limits,
+                ),
+                Err(OutcomeItemError::CauseProjection(CauseCodecError::Value(_)))
+            ));
+        }
+        let borrowed = OutcomeItem::wire_from_analyze_using(
+            &terminal,
+            Some(counterexample.clone()),
+            summary("malformed-number", indexed),
+            &mut owner,
+            &limits,
+        )
+        .unwrap();
+        let actual = OutcomeItem::from_analyze_using(
+            &mut terminal,
+            Some(counterexample),
+            summary("malformed-number", indexed),
+            &mut owner,
+            &limits,
+        )
+        .unwrap();
+        assert_eq!(serde_json::to_value(actual).unwrap(), borrowed);
+        assert_eq!(
+            borrowed["cause"],
+            json!({
+                "kind": "undefined-evaluation", "where": "position 1", "cause": "malformed-number",
+                "detail": {"scalar_index": "3"}
             })
         );
     }
