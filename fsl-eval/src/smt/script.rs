@@ -565,7 +565,9 @@ impl Term {
             return Ok(first);
         };
         Self::stored_terms(
-            std::iter::once(first).chain(std::iter::once(second)).chain(terms),
+            std::iter::once(first)
+                .chain(std::iter::once(second))
+                .chain(terms),
             bounds,
             storage,
         )
