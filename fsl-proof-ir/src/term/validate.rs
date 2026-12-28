@@ -3,6 +3,7 @@
 
 use ix_trace_rs::implements;
 
+use crate::law::{Law, OperationId};
 use crate::shape::{Extent, ScalarLaw, Shape};
 
 use super::{
@@ -205,6 +206,16 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             }
             for instruction in block.body.iter().chain(std::iter::once(&block.exit)) {
                 bounds.poll()?;
+                let binding = match instruction.operation() {
+                    Op::Apply(id) => match &self.laws[id.index as usize] {
+                        Law::Catalog(law) if law.operation() == OperationId::ControlLet => {
+                            instruction.binding_body(law).ok_or(invalid)?;
+                            true
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                };
                 for (child, arguments) in &instruction.children {
                     bounds.poll()?;
                     let child = &blocks[child.index as usize];
@@ -218,7 +229,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                             return Err(invalid.into());
                         }
                     }
-                    if matches!(instruction.operation, Op::Branch | Op::Switch(_))
+                    if (binding || matches!(instruction.operation, Op::Branch | Op::Switch(_)))
                         && matches!(child.exit().operation(), Op::Return)
                     {
                         let results = child.exit().inputs();
@@ -229,7 +240,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                             bounds.poll()?;
                             let result_shape = self.slots[result.index as usize];
                             if result_shape != *shape
-                                && !(matches!(instruction.operation, Op::Branch)
+                                && !((binding || matches!(instruction.operation, Op::Branch))
                                     && instruction.checked_application().is_some()
                                     && Self::same_native_join_domain(
                                         &shapes[result_shape.index as usize],

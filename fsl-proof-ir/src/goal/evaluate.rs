@@ -4,11 +4,11 @@
 use filament_exact::{Bounds, SemanticStop, Stop, Value};
 use ix_trace_rs::implements;
 
-use crate::law::Law;
+use crate::law::{Law, OperationId};
 use crate::term::storage as memory;
 use crate::term::{
-    Block, Cause, Diagnostic, DiagnosticCode, Eval, Instruction, Op, ProofRefusal, Site, SiteId,
-    Slot, TypedSlot,
+    Block, Cause, Child, Diagnostic, DiagnosticCode, Eval, Instruction, Op, Program, ProofRefusal,
+    Site, SiteId, Slot, TypedSlot,
 };
 
 use super::{Goal, GoalValue};
@@ -49,6 +49,29 @@ fn value_at<'slots, 'source>(
         }
     }
     Err(invalid.into())
+}
+
+fn enter_region<'program, 'source>(
+    program: &'program Program<'source>,
+    (selected, arguments): &'program Child,
+    destinations: &'program [TypedSlot],
+    (slots, entered): (&mut [Option<RuntimeSlot>], &mut [bool]),
+    bounds: &Bounds,
+    invalid: Diagnostic<'source>,
+) -> Result<Region<'program, 'source>, ProofRefusal<'source>> {
+    let selected = selected.ordinal() as usize;
+    if std::mem::replace(&mut entered[selected], true) {
+        return Err(invalid.into());
+    }
+    let block = &program.blocks()[selected];
+    if arguments.len() != block.params().len() {
+        return Err(invalid.into());
+    }
+    for (argument, (param, _)) in arguments.iter().zip(block.params()) {
+        let (source, _) = value_at(slots, *argument, bounds, invalid)?;
+        slots[param.ordinal() as usize] = Some(RuntimeSlot::Alias(source));
+    }
+    Ok(Region::new(block, destinations))
 }
 
 impl<'program, 'source> Goal<'program, 'source> {
@@ -174,6 +197,20 @@ impl<'program, 'source> Goal<'program, 'source> {
                     let Some(Law::Catalog(law)) = program.law(*law_id) else {
                         return Err(invalid().into());
                     };
+                    if law.operation() == OperationId::ControlLet {
+                        let child = instruction.binding_body(law).ok_or_else(invalid)?;
+                        let next = enter_region(
+                            program,
+                            child,
+                            instruction.outputs(),
+                            (&mut slots, &mut entered),
+                            bounds,
+                            invalid(),
+                        )?;
+                        memory::push(&mut parents, region, &mut allowance, storage)?;
+                        region = next;
+                        continue;
+                    }
                     let Some(evaluator) = law.exact_application() else {
                         return Ok(Eval::Incomplete(instruction.site(), Cause::Unsupported));
                     };
@@ -229,21 +266,17 @@ impl<'program, 'source> Goal<'program, 'source> {
                     let [yes, no] = instruction.children() else {
                         return Err(invalid().into());
                     };
-                    let (selected, arguments) = if *take_true { yes } else { no };
-                    let selected = selected.ordinal() as usize;
-                    if std::mem::replace(&mut entered[selected], true) {
-                        return Err(invalid().into());
-                    }
-                    let block = &program.blocks()[selected];
-                    if arguments.len() != block.params().len() {
-                        return Err(invalid().into());
-                    }
-                    for (argument, (param, _)) in arguments.iter().zip(block.params()) {
-                        let (source, _) = value_at(&slots, *argument, bounds, invalid())?;
-                        slots[param.ordinal() as usize] = Some(RuntimeSlot::Alias(source));
-                    }
+                    let selected = if *take_true { yes } else { no };
+                    let next = enter_region(
+                        program,
+                        selected,
+                        instruction.outputs(),
+                        (&mut slots, &mut entered),
+                        bounds,
+                        invalid(),
+                    )?;
                     memory::push(&mut parents, region, &mut allowance, storage)?;
-                    region = Region::new(block, instruction.outputs());
+                    region = next;
                     continue;
                 }
                 Op::Construct(_)

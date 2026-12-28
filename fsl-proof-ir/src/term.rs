@@ -865,6 +865,26 @@ impl<'a> Instruction<'a> {
     ) -> Option<&'a filament_contract_model::CheckedApplicationOperation> {
         self.checked_application
     }
+
+    pub(crate) fn binding_body(&self, law: &crate::law::CatalogLaw<'a>) -> Option<&Child> {
+        let [initializer] = self.inputs() else {
+            return None;
+        };
+        let [child] = self.children() else {
+            return None;
+        };
+        let original = self.checked_application()?;
+        let [CheckedTerm::Binding {
+            binder: Some(_), ..
+        }, _] = self.checked_operands()?
+        else {
+            return None;
+        };
+        (std::ptr::eq(original, law.checked())
+            && child.1.last() == Some(initializer)
+            && self.outputs().len() == 1)
+            .then_some(child)
+    }
 }
 
 /// A typed region with one ordered parameter list and exit.

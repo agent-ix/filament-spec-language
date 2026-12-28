@@ -2,7 +2,8 @@
 //! Ordered lowering of original package terms into the shared Program.
 
 use filament_contract_model::{
-    CheckedLiteralValue, CheckedNodeId, CheckedTerm, ExactTypeProjectionBoundedError,
+    CheckedLiteralValue, CheckedNodeId, CheckedTerm, ExactTypeProjection,
+    ExactTypeProjectionBoundedError,
 };
 use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
@@ -22,6 +23,7 @@ static BOOLEAN_DOMAIN: ValueType = ValueType::Boolean;
 static INTEGER_DOMAIN: ValueType = ValueType::Integer;
 
 mod branch;
+mod scoped;
 
 #[derive(Clone, Copy)]
 pub(super) struct Input<'a> {
@@ -63,6 +65,19 @@ enum Step<'a> {
         law: CatalogLaw<'a>,
         target: Target<'a>,
         first: usize,
+    },
+    BindLocal {
+        term: &'a CheckedTerm,
+        law: CatalogLaw<'a>,
+        target: Target<'a>,
+        first: usize,
+    },
+    EndBinding {
+        term: &'a CheckedTerm,
+        law: CatalogLaw<'a>,
+        target: Target<'a>,
+        first: usize,
+        child: Child,
     },
     Choose {
         term: &'a CheckedTerm,
@@ -110,6 +125,7 @@ pub(super) fn condition<'a, J, S, A>(
         pending: Vec::new(),
         operands: Vec::new(),
         arms: Vec::new(),
+        locals: Vec::new(),
         scratch: storage.reserve(0)?,
     };
     compiler.enqueue(Step::Visit {
@@ -126,6 +142,23 @@ pub(super) fn condition<'a, J, S, A>(
                 target,
                 first,
             } => compiler.apply(term, law, target, first)?,
+            Step::BindLocal {
+                term,
+                law,
+                target,
+                first,
+            } => {
+                compiler.bind_local(term, law, target, first)?;
+            }
+            Step::EndBinding {
+                term,
+                law,
+                target,
+                first,
+                child,
+            } => {
+                compiler.end_binding(term, law, target, first, child)?;
+            }
             Step::Choose {
                 term,
                 demand,
@@ -172,6 +205,7 @@ struct Compiler<'a, 'work, J, S, A, D> {
     pending: Vec<Step<'a>>,
     operands: Vec<Operand<'a>>,
     arms: Vec<Arm<'a>>,
+    locals: Vec<(&'a CheckedNodeId, Operand<'a>)>,
     scratch: StorageLease,
 }
 
@@ -228,6 +262,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     if matches!(
                         step,
                         Step::Apply { term: active, .. }
+                        | Step::BindLocal { term: active, .. }
+                        | Step::EndBinding { term: active, .. }
                         | Step::Choose { term: active, .. }
                         | Step::Join { term: active, .. } if std::ptr::eq(*active, term)
                     ) {
@@ -236,6 +272,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 }
                 let target = self.result_site(path, result_type, placement)?;
                 let first = self.operands.len();
+                if let Some(law) = CatalogLaw::scoped_binding(operation) {
+                    return self.begin_binding(term, law, target, first);
+                }
                 if let Some(demand) = control::conditional(operation) {
                     if arguments.len() != demand.arity {
                         return Err(self.invalid());
@@ -299,6 +338,19 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         let Some(key) = location.package().structural_key(target) else {
             return Err(self.missing());
         };
+        for (position, (binder, operand)) in self.locals.iter().enumerate().rev() {
+            self.bounds.poll()?;
+            if location
+                .package()
+                .structural_key(binder)
+                .is_some_and(|binder| std::ptr::eq(binder, key))
+            {
+                return Ok(Some(Operand {
+                    slot: self.captured(self.inputs.len() + position, operand.slot),
+                    domain: operand.domain,
+                }));
+            }
+        }
         for (position, input) in self.inputs.iter().enumerate() {
             self.bounds.poll()?;
             let original = input
@@ -309,7 +361,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             let input_key = location.package().structural_key(original);
             if input_key.is_some_and(|input_key| std::ptr::eq(input_key, key)) {
                 return Ok(Some(Operand {
-                    slot: self.captured(position),
+                    slot: self.captured(position, input.slot),
                     domain: input.read.domain(),
                 }));
             }
@@ -369,18 +421,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         type_id: &CheckedNodeId,
         placement: Placement<'a>,
     ) -> Result<Target<'a>, ProofRefusal<'a>> {
-        let package = self.original.occurrence().package();
-        let projected = package
-            .project_exact_type_bounded(
-                type_id,
-                self.declarations.exact_identities(),
-                self.bounds,
-                self.storage,
-            )
-            .map_err(|error| match error {
-                ExactTypeProjectionBoundedError::Refused(_) => self.missing(),
-                ExactTypeProjectionBoundedError::Stopped(stop) => ProofRefusal::Stopped(stop),
-            })?;
+        let projected = self.project_type(type_id)?;
         let expected = match placement {
             Placement::Root => Some((self.target.0, self.target.1, self.original.domain())),
             Placement::Arm(target) => Some(target),
@@ -411,6 +452,43 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         memory::reserve(&mut self.builder.sites, 1, self.retained, self.storage)?;
         let site = self.builder.site(read, shape)?;
         Ok((site, shape, domain))
+    }
+
+    fn project_type(
+        &self,
+        subject: &CheckedNodeId,
+    ) -> Result<ExactTypeProjection, ProofRefusal<'a>> {
+        self.original
+            .occurrence()
+            .package()
+            .project_exact_type_bounded(
+                subject,
+                self.declarations.exact_identities(),
+                self.bounds,
+                self.storage,
+            )
+            .map_err(|error| match error {
+                ExactTypeProjectionBoundedError::Refused(_) => self.missing(),
+                ExactTypeProjectionBoundedError::Stopped(stop) => ProofRefusal::Stopped(stop),
+            })
+    }
+
+    fn site_at(
+        &mut self,
+        path: &'a CheckedTerm,
+        shape: ShapeId,
+        domain: &'a ValueType,
+    ) -> Result<SiteId, ProofRefusal<'a>> {
+        let original = self.original;
+        let read = ReadSite::project(
+            original.occurrence(),
+            original.phase(),
+            original.lane(),
+            path,
+            domain,
+        );
+        memory::reserve(&mut self.builder.sites, 1, self.retained, self.storage)?;
+        Ok(self.builder.site(read, shape)?)
     }
 
     fn apply(

@@ -4,10 +4,11 @@
 use super::*;
 
 impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
-    pub(super) fn captured(&self, position: usize) -> Slot {
+    pub(super) fn captured(&self, position: usize, slot: Slot) -> Slot {
         self.arms
             .last()
-            .map_or(self.inputs[position].slot, |arm| arm.params[position].0)
+            .and_then(|arm| arm.params.get(position))
+            .map_or(slot, |param| param.0)
     }
 
     pub(super) fn choose(
@@ -25,8 +26,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         }
         let selector = selector.slot;
         self.operands.truncate(first);
-        let yes = self.child()?;
-        let no = self.child()?;
+        let yes = self.child(None)?;
+        let no = self.child(None)?;
         let [take_true, take_false] = demand.arms;
         let yes_block = yes.0;
         let no_block = no.0;
@@ -51,19 +52,18 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         Ok(())
     }
 
-    fn child(&mut self) -> Result<Child, ProofRefusal<'a>> {
+    pub(super) fn child(&mut self, binding: Option<Slot>) -> Result<Child, ProofRefusal<'a>> {
         memory::reserve(&mut self.builder.blocks, 1, self.retained, self.storage)?;
         let block = self.builder.reserve_block()?;
         let inputs = self.inputs;
+        let locals = &self.locals;
         let arm = self.arms.last();
-        for _ in inputs {
+        let count = inputs.len() + locals.len() + usize::from(binding.is_some());
+        for _ in 0..count {
             self.bounds.poll()?;
         }
         let arguments = memory::boxed(
-            inputs
-                .iter()
-                .enumerate()
-                .map(|(position, input)| arm.map_or(input.slot, |arm| arm.params[position].0)),
+            (0..count).map(|position| capture(inputs, locals, arm, binding, position)),
             self.retained,
             self.storage,
         )?;
@@ -85,23 +85,39 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             Demand::Boolean(_) if target.2 == &BOOLEAN_DOMAIN => term,
             Demand::Boolean(_) => return Err(self.invalid()),
         };
-        let origin = self.original;
-        let read = ReadSite::project(
-            origin.occurrence(),
-            origin.phase(),
-            origin.lane(),
-            path,
-            target.2,
-        );
-        memory::reserve(&mut self.builder.sites, 1, self.retained, self.storage)?;
-        let site = self.builder.site(read, target.1)?;
+        let site = self.site_at(path, target.1, target.2)?;
         let result = (site, target.1, target.2);
+        self.open_region(block, result, None)?;
+        self.enqueue(Step::EndArm)?;
+        match demand {
+            Demand::Operand(_) => self.enqueue(Step::Visit {
+                term: path,
+                placement: Placement::Arm(result),
+            })?,
+            Demand::Boolean(value) => self.constant(Value::Boolean(value), result)?,
+        }
+        Ok(())
+    }
+
+    pub(super) fn open_region(
+        &mut self,
+        block: BlockId,
+        result: Target<'a>,
+        binding: Option<Slot>,
+    ) -> Result<(), ProofRefusal<'a>> {
         let mut buffered = Vec::new();
         let mut lease = self.storage.reserve(0)?;
-        memory::reserve(&mut buffered, self.inputs.len(), &mut lease, self.storage)?;
-        for position in 0..self.inputs.len() {
+        let count = self.inputs.len() + self.locals.len() + usize::from(binding.is_some());
+        memory::reserve(&mut buffered, count, &mut lease, self.storage)?;
+        for position in 0..count {
             self.bounds.poll()?;
-            let parent = self.captured(position);
+            let parent = capture(
+                self.inputs,
+                &self.locals,
+                self.arms.last(),
+                binding,
+                position,
+            );
             let shape = self.builder.slots[parent.ordinal() as usize];
             memory::reserve(&mut self.builder.slots, 1, self.retained, self.storage)?;
             let slot = self.builder.slot(shape)?;
@@ -121,14 +137,6 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             &mut self.scratch,
             self.storage,
         )?;
-        self.enqueue(Step::EndArm)?;
-        match demand {
-            Demand::Operand(_) => self.enqueue(Step::Visit {
-                term: path,
-                placement: Placement::Arm(result),
-            })?,
-            Demand::Boolean(value) => self.constant(Value::Boolean(value), result)?,
-        }
         Ok(())
     }
 
@@ -165,4 +173,24 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         let children = memory::boxed(children.into_iter(), self.retained, self.storage)?;
         self.emit(Op::Branch, target, inputs, children, Some(term))
     }
+}
+
+fn capture(
+    inputs: &[Input<'_>],
+    locals: &[(&CheckedNodeId, Operand<'_>)],
+    arm: Option<&Arm<'_>>,
+    binding: Option<Slot>,
+    position: usize,
+) -> Slot {
+    if let Some(param) = arm.and_then(|arm| arm.params.get(position)) {
+        return param.0;
+    }
+    if let Some(input) = inputs.get(position) {
+        return input.slot;
+    }
+    locals
+        .get(position - inputs.len())
+        .map(|(_, operand)| operand.slot)
+        .or(binding)
+        .expect("the capture positions include the optional new binding")
 }

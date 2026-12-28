@@ -127,6 +127,16 @@ impl<'a> CatalogLaw<'a> {
         Some(law)
     }
 
+    /// Bind the catalog's lexical scope operation to its admitted arguments.
+    pub(crate) fn scoped_binding(checked: &'a CheckedApplicationOperation) -> Option<Self> {
+        let operation = OperationId::from_identity(checked.read().ok()?.identity)?;
+        (operation == OperationId::ControlLet).then_some(Self {
+            operation,
+            checked,
+            profile: None,
+        })
+    }
+
     /// The operation's original catalog identity.
     pub const fn operation(&self) -> OperationId {
         self.operation

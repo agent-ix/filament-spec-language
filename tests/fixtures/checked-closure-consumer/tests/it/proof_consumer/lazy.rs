@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::*;
+use fsl_proof_ir::law::{Law, OperationId};
 use fsl_proof_ir::term::{original_reads, Cause};
 
 #[test]
@@ -13,6 +14,77 @@ function choose using v(input: Integer): Integer pure {
   if input > 0 or -7 div (input * (input - 1)) > 0 then input else -2
 }
 "#;
+    check_control(
+        source,
+        &[(1, Some(1)), (-1, Some(-2)), (0, None)],
+        true,
+        assert_lazy_regions,
+    );
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-6")]
+fn generated_let_evaluates_its_original_initializer_before_demanding_body() {
+    let source = r#"
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function choose using v(input: Integer): Integer pure {
+  let local = -7 div input in if local > 0 then local else -2
+}
+"#;
+    check_control(
+        source,
+        &[(-3, Some(2)), (3, Some(-2)), (0, None)],
+        false,
+        |program| {
+            let goal = program.goals().next().unwrap();
+            let root = &program.blocks()[program.entry().ordinal() as usize];
+            let application = root
+                .body()
+                .iter()
+                .find(|instruction| instruction.site() == goal.site() && matches!(
+                    instruction.operation(),
+                    Op::Apply(id) if matches!(
+                        program.law(*id), Some(Law::Catalog(law)) if law.operation() == OperationId::ControlLet
+                    )
+                ))
+                .expect("strict checked let application");
+            let [initializer] = application.inputs() else {
+                panic!("the original initializer precedes the body region");
+            };
+            let [CheckedTerm::Binding {
+                binder: Some(_), ..
+            }, _] = application.checked_operands().unwrap()
+            else {
+                panic!("original scoped binder and body");
+            };
+            let [(scope, captures)] = application.children() else {
+                panic!("one checked body region");
+            };
+            assert_eq!(captures.last(), Some(initializer));
+            let body = &program.blocks()[scope.ordinal() as usize];
+            let (local, _) = body.params().last().unwrap();
+            assert_ne!(local, initializer);
+            assert!(local.site().is_none());
+            let branch = body
+                .body()
+                .iter()
+                .find(|instruction| matches!(instruction.operation(), Op::Branch))
+                .unwrap();
+            assert!(branch
+                .children()
+                .iter()
+                .all(|(_, args)| args.last() == Some(local)));
+        },
+    );
+}
+
+fn check_control(
+    source: &str,
+    cases: &[(i64, Option<i64>)],
+    fault_in_child: bool,
+    inspect: impl FnOnce(&Program<'_>),
+) {
     let (bounds, storage) = execution();
     let package = compile_division_fixture(
         source,
@@ -78,6 +150,39 @@ function choose using v(input: Integer): Integer pure {
     let prepared = prepare_member(&member, &bounds, &storage).unwrap();
     let program = prepared.program();
     let goal = program.goals().next().unwrap();
+    inspect(program);
+    for &(input, expected) in cases {
+        let mut reads = 0;
+        let result = goal
+            .evaluate(|_, site| {
+                reads += 1;
+                let read = site.read().binding().expect("original checked input");
+                assert!(std::ptr::eq(read.target(), binding.target()));
+                Eval::Val(Value::Integer(Integer::from(input)), ())
+            })
+            .unwrap();
+        assert_eq!(reads, 1);
+        match (result, expected) {
+            (Eval::Val(GoalValue::Defined(Value::Integer(result)), ()), Some(expected)) => {
+                assert_eq!(result, Integer::from(expected));
+            }
+            (Eval::Undefined(site, Cause::Domain(law)), None) => {
+                let reached = program
+                    .site_instructions()
+                    .find(|instruction| {
+                        instruction.id() == site
+                            && matches!(instruction.operation(), Op::Apply(id) if *id == law)
+                    })
+                    .expect("division fault belongs to the reached original law");
+                assert_eq!(reached.block() != program.entry(), fault_in_child);
+            }
+            (other, expected) => panic!("expected {expected:?}, got {other:?}"),
+        }
+    }
+}
+
+fn assert_lazy_regions(program: &Program<'_>) {
+    let goal = program.goals().next().unwrap();
     let branches: Vec<_> = program
         .blocks()
         .iter()
@@ -121,32 +226,4 @@ function choose using v(input: Integer): Integer pure {
             .is_err(),
         "the left capture cannot claim the original read on the right path"
     );
-    for (input, expected) in [(1i64, Some(1i64)), (-1, Some(-2)), (0, None)] {
-        let mut reads = 0;
-        let result = goal
-            .evaluate(|_, site| {
-                reads += 1;
-                let read = site.read().binding().expect("original checked input");
-                assert!(std::ptr::eq(read.target(), binding.target()));
-                Eval::Val(Value::Integer(Integer::from(input)), ())
-            })
-            .unwrap();
-        assert_eq!(reads, 1);
-        match (result, expected) {
-            (Eval::Val(GoalValue::Defined(Value::Integer(result)), ()), Some(expected)) => {
-                assert_eq!(result, Integer::from(expected));
-            }
-            (Eval::Undefined(site, Cause::Domain(law)), None) => {
-                let reached = program
-                    .site_instructions()
-                    .find(|instruction| {
-                        instruction.id() == site
-                            && matches!(instruction.operation(), Op::Apply(id) if *id == law)
-                    })
-                    .expect("division fault belongs to an exact selected arm");
-                assert_ne!(reached.block(), program.entry());
-            }
-            (other, expected) => panic!("expected {expected:?}, got {other:?}"),
-        }
-    }
 }
