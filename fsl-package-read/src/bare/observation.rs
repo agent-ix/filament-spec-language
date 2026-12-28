@@ -290,6 +290,17 @@ impl<'a> ProofObservation<'a> {
             binding.member_types(),
             self.prepared,
         );
+        let types = self.prepared.model().type_environment();
+        for (member, _) in binding.member_types() {
+            bounds.poll()?;
+            if target == member
+                || types.conforms(target, member, bounds, storage)?
+                || types.conforms(member, target, bounds, storage)?
+            {
+                return Ok(Some(domain));
+            }
+        }
+        // The declared types can also share an admitted concrete descendant.
         let mut compatible = false;
         let complete = domain.visit_concrete_members(bounds, storage, |_, _| {
             compatible = true;
