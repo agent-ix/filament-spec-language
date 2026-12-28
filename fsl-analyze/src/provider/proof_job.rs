@@ -190,7 +190,7 @@ impl<'s, 'r> ProofJob<'s, 'r> {
 
     /// Issue one opaque row only when an existing typed replay confirmation,
     /// terminal record and accounting record all remain bound to this job.
-    pub fn agreement_row_for_parity(
+    pub(crate) fn agreement_row_for_parity(
         &self,
         owner_law: LawId,
         answer: &'s ProviderAnswer,
@@ -226,7 +226,7 @@ impl<'s, 'r> ProofJob<'s, 'r> {
     /// adapters use this same positive report; tool identity remains bound
     /// by the FR-331 accounting record. `Tested`, vacuous and stopped runs
     /// cannot issue one.
-    pub fn agreement_row_for_verified(
+    pub(crate) fn agreement_row_for_verified(
         &self,
         owner_law: LawId,
         answer: &'s ProviderAnswer,

@@ -2495,14 +2495,14 @@ pub struct ProviderAnswer {
     _assignment_storage: Option<StorageLease>,
 }
 
-/// In-process attestation for one classified execution of the selected
-/// provider member. This is not an FR-331 wire member. The W01 adapter creates
-/// it only after binding its opaque Kani receipt or sealed Verus handoff to
-/// this selected member and the exact staged/emitted bytes. FSL still checks
-/// every field against the borrowed [`ProofJob`], the answer's accounting,
-/// terminal and typed replay report before issuing an agreement row.
+/// Crate-private projection of one selected provider execution. This is not
+/// an FR-331 wire member and is not itself a sealed linked-run capability.
+/// Production issuance must come from the existing linked execution path
+/// after the runner's selected-member/staging observation and FSL's typed
+/// recheck are joined under the original proof budget. That combined
+/// capability is not available on current main yet.
 #[derive(Debug)]
-pub struct ClassifiedExecutionEvidence {
+pub(crate) struct ClassifiedExecutionEvidence {
     request_index: RequestIndex,
     role: Capability,
     backend: BackendId,
@@ -2521,7 +2521,7 @@ impl ClassifiedExecutionEvidence {
     /// these fields as provider evidence and checks their identity against the
     /// original request and terminal; this value adds no transport route.
     #[allow(clippy::too_many_arguments)]
-    pub fn new(
+    pub(crate) fn new(
         request_index: RequestIndex,
         role: Capability,
         backend: BackendId,
@@ -2656,7 +2656,10 @@ impl ProviderAnswer {
     /// selected member. FSL validates it against the original request slot,
     /// accounting and terminal before it can issue an agreement row.
     #[must_use]
-    pub fn with_classified_execution(mut self, evidence: ClassifiedExecutionEvidence) -> Self {
+    pub(crate) fn with_classified_execution(
+        mut self,
+        evidence: ClassifiedExecutionEvidence,
+    ) -> Self {
         self.classified_execution = Some(evidence);
         self
     }
