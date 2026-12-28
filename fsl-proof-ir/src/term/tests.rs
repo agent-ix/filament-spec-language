@@ -137,8 +137,8 @@ struct TestAgreementRow {
 }
 
 impl QualifiedEvidence for TestAgreementRow {
-    fn receipt(&self) -> &Receipt {
-        &self.receipt
+    fn receipt(&self) -> Option<&Receipt> {
+        Some(&self.receipt)
     }
 }
 
@@ -209,7 +209,10 @@ fn qualified_plan_borrows_its_receipt_only_through_the_existing_slot() {
     };
     assert!(std::ptr::eq(*qualified, &row));
     assert_eq!(qualified.value, 7);
-    assert!(std::ptr::eq(qualified.receipt(), &row.receipt));
+    assert!(std::ptr::eq(
+        qualified.receipt().expect("the slot requires the opaque receipt"),
+        &row.receipt
+    ));
     assert!(prepared.material(plan).is_ok());
 }
 

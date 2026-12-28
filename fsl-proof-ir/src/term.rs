@@ -1076,6 +1076,11 @@ impl<'a> Program<'a> {
         if plan.encodings().len() != self.laws.len() {
             return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
         }
+        if plan.encodings().iter().any(
+            |encoding| matches!(encoding, Encoding::Qualified(row) if row.receipt().is_none()),
+        ) {
+            return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
+        }
         if plan.lemmas() != &*self.dependencies {
             return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
         }
@@ -1178,8 +1183,15 @@ pub enum Encoding<'a, Agreement> {
 /// no arena ID; the concrete planner checks the row against the instruction
 /// at that use site before selecting it.
 pub trait QualifiedEvidence {
-    /// The opaque source/policy/artifact receipt issued by FSL.
-    fn receipt(&self) -> &Receipt;
+    /// The opaque source/policy/artifact receipt issued by FSL. Exact-only
+    /// plan types may return `None`; material admission refuses a qualified
+    /// encoding without a receipt.
+    fn receipt(&self) -> Option<&Receipt> {
+        None
+    }
+}
+
+impl QualifiedEvidence for () {}
 }
 
 /// The physical plan borrowed by its matching syntax emitter.
