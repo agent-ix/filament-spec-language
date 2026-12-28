@@ -31,7 +31,7 @@ use ix_trace_rs::implements;
 use super::BarePackage;
 use crate::AdmittedProtocolObservation;
 use fsl_proof_ir::shape::{
-    Declarations, DomainSite, Nominal, ReferenceDomain, ReferenceTypeCatalog,
+    Declarations, DomainSite, Nominal, PopulationObservation, ReferenceDomain, ReferenceTypeCatalog,
 };
 use fsl_proof_ir::term::{
     prepare_member, Bounds as ProofBounds, Diagnostic, DiagnosticCode, Invocation, MemberOrigin,
@@ -347,6 +347,19 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
                     })
                     .map(|binding| (object, binding.population_id()))
             })
+    }
+
+    fn population_observation(
+        &self,
+        identity: &filament_exact::PopulationId,
+    ) -> Option<PopulationObservation<'a>> {
+        let environment = self.original.observation.environment();
+        let binding = environment.population_provenance(identity.node())?;
+        let key = binding.declaration().node.as_str();
+        Some(PopulationObservation::project(
+            environment.population_members_by_declaration(key)?,
+            environment.population_completeness().get(key).copied()?,
+        ))
     }
 }
 

@@ -618,3 +618,123 @@ fn checked_transport_compares_equal_domains_at_distinct_sites() {
         Err(TransportError::ForeignLaw(law)) if law == transfer
     ));
 }
+
+#[test]
+#[trace("FSpec-FR-840-AC-2", "FSpec-FR-840-AC-5")]
+fn population_transport_retains_snapshot_order_and_distinguishes_empty_completeness() {
+    use crate::shape::{PopulationObservation, ReferenceDomain, ReferenceTypeCatalog};
+    use crate::transport::{admit, Occurrence as Event, TransportError};
+    use filament_exact::{
+        CardinalityBound, EffectiveId, ObjectId, ObjectReference, PathSegment, PopulationId,
+        UniverseId,
+    };
+
+    struct Model;
+    impl ReferenceTypeCatalog for Model {
+        fn conforms(
+            &self,
+            actual: &EffectiveId,
+            expected: &EffectiveId,
+            bounds: &ExecutionBounds,
+            _: &StorageBudget,
+        ) -> Result<bool, Stop> {
+            bounds.poll()?;
+            Ok(actual == expected)
+        }
+    }
+
+    let package = crate::test_support::checked_package();
+    let owner = selected(&package);
+    let bounds = exact_fixture::bounds();
+    let storage = exact_fixture::storage();
+    let node = |name: &str| {
+        exact_fixture::node_key("population", vec![PathSegment::Text(name.into())], 0).unwrap()
+    };
+    let effective = exact_fixture::effective(None, exact_fixture::original("population", "Item"));
+    let universe = UniverseId::construct(node("universe"), &bounds, &storage).unwrap();
+    let key = PopulationId::construct(node("items"), &bounds, &storage).unwrap();
+    let reference = |name: &str| {
+        ObjectReference::construct(
+            universe.clone(),
+            effective.clone(),
+            ObjectId::construct(name.into(), &bounds, &storage).unwrap(),
+            &bounds,
+            &storage,
+        )
+        .unwrap()
+    };
+    let members = [reference("first"), reference("second")];
+    let original_types = [(effective.clone(), universe.clone())];
+    let model = Model;
+    let boolean = ValueType::Boolean;
+    let member = Member::inputs(owner, &boolean);
+    let mut draft = Draft::open(&member);
+    let object = draft.builder.reserve_shape().unwrap();
+    draft
+        .builder
+        .define_shape(
+            object,
+            Shape::Ref(ReferenceDomain::project_members(
+                &effective,
+                &key,
+                &original_types,
+                &model,
+            )),
+        )
+        .unwrap();
+    let [live, incomplete, complete, missing, too_many] = [
+        (Some(PopulationObservation::project(&members, true)), 2),
+        (Some(PopulationObservation::project(&[], false)), 2),
+        (Some(PopulationObservation::project(&[], true)), 2),
+        (None, 2),
+        (Some(PopulationObservation::project(&members, true)), 1),
+    ]
+    .map(|(observation, max)| {
+        let shape = draft.builder.reserve_shape().unwrap();
+        draft
+            .builder
+            .define_shape(
+                shape,
+                Shape::Population {
+                    object,
+                    cap: Size::Finite(CardinalityBound::at_most(max)),
+                    key: &key,
+                    observation,
+                },
+            )
+            .unwrap();
+        shape
+    });
+    let prepared = draft.finish();
+    let program = prepared.program();
+    let handle = Value::Population(key.clone());
+    for (shape, distinct_complete, expected) in [
+        (live, true, &members[..]),
+        (complete, true, &[]),
+        (incomplete, false, &[]),
+    ] {
+        let admitted = admit(program, shape, &handle, &bounds, &storage).unwrap();
+        let mut census = Vec::new();
+        let mut completeness = None;
+        admitted
+            .walk(&bounds, &storage, |event| {
+                match event {
+                    Event::PopulationComplete(complete) => completeness = Some(complete),
+                    Event::PopulationMember(member) => census.push(member),
+                    _ => {}
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(completeness, Some(distinct_complete));
+        assert!(census.into_iter().eq(expected));
+    }
+    assert!(matches!(
+        admit(program, missing, &handle, &bounds, &storage),
+        Err(TransportError::MissingObservation(shape)) if shape == missing
+    ));
+    assert!(matches!(
+        admit(program, too_many, &handle, &bounds, &storage),
+        Err(TransportError::Cardinality(shape)) if shape == too_many
+    ));
+}

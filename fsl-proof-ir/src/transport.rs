@@ -2,9 +2,9 @@
 //! Transport of admitted Exact observations through a checked semantic shape.
 
 use filament_exact::{
-    Bounds, FieldValue, LimitKind, Needed, NumericMembershipFailure, Outcome, PhysicalStop,
-    Quantity, QuantityCarrier, Refusal, SemanticStop, Stop, StorageBudget, StorageLease, Value,
-    ValueType,
+    Bounds, FieldValue, LimitKind, Needed, NumericMembershipFailure, ObjectReference, Outcome,
+    PhysicalStop, Quantity, QuantityCarrier, Refusal, SemanticStop, Stop, StorageBudget,
+    StorageLease, Value, ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -79,6 +79,10 @@ pub enum Occurrence<'a> {
     JsonBoolean(bool),
     /// The original canonical spelling of a number inside Exact JSON.
     JsonNumber(&'a str),
+    /// Whether the original population snapshot is complete.
+    PopulationComplete(bool),
+    /// The concrete live identity at a population object slot.
+    PopulationMember(&'a ObjectReference),
     /// An active arm, including an arm without children.
     Arm(Tag),
     /// The presence at one original field.
@@ -202,11 +206,11 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
     ///
     /// Inactive physical slots have no semantic occurrence. A physical
     /// decoder checks its own inactive encoding before admitting the value.
-    pub fn walk(
-        &self,
+    pub fn walk<'walk>(
+        &'walk self,
         bounds: &Bounds,
         storage: &StorageBudget,
-        visit: impl FnMut(Occurrence<'value>) -> Result<(), Stop>,
+        visit: impl FnMut(Occurrence<'walk>) -> Result<(), Stop>,
     ) -> Result<(), TransportError> {
         self.drive(bounds, storage, false, visit)
     }
@@ -272,12 +276,12 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
             )
     }
 
-    fn drive(
-        &self,
+    fn drive<'walk>(
+        &'walk self,
         bounds: &Bounds,
         storage: &StorageBudget,
         checking: bool,
-        mut visit: impl FnMut(Occurrence<'value>) -> Result<(), Stop>,
+        mut visit: impl FnMut(Occurrence<'walk>) -> Result<(), Stop>,
     ) -> Result<(), TransportError> {
         require_scope(self.program, bounds, storage)?;
         let mut walk = Walk {
@@ -325,6 +329,10 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
                     let child = child_shape(self.program, shape, Edge::Element)?;
                     walk.native_element(child, index, Occurrence::Octet(byte), &mut visit)?;
                 }
+                Some(Child::PopulationMember(index, member)) => {
+                    let child = child_shape(self.program, shape, Edge::PopulationObject)?;
+                    walk.population_member(child, index, member, &mut visit)?;
+                }
                 None => {
                     walk.frames.pop();
                     visit(Occurrence::Exit(shape))?;
@@ -360,7 +368,7 @@ struct Frame<'program, 'value> {
     children: Children<'program, 'value>,
 }
 
-impl<'program, 'value> Walk<'program, '_, 'value> {
+impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
     fn count(&mut self) -> Result<(), Stop> {
         self.occurrences = self.occurrences.checked_add(1).ok_or_else(capacity)?;
         self.bounds
@@ -395,7 +403,7 @@ impl<'program, 'value> Walk<'program, '_, 'value> {
     fn children(
         &self,
         id: ShapeId,
-        shape: &'program Shape<'_>,
+        shape: &'program Shape<'source>,
         value: &'value Value,
         visit: &mut Emit<'_, 'value>,
     ) -> Result<Children<'program, 'value>, TransportError> {
@@ -501,11 +509,22 @@ impl<'program, 'value> Walk<'program, '_, 'value> {
                 visit(Occurrence::Count(bytes.as_slice().len()))?;
                 Children::Bytes(bytes.as_slice().iter().enumerate())
             }
-            (Shape::Population { key, .. }, Value::Population(population))
-                if *key == population =>
-            {
+            (
+                Shape::Population {
+                    key,
+                    cap,
+                    observation,
+                    ..
+                },
+                Value::Population(population),
+            ) if *key == population => {
+                let observation = observation.ok_or(TransportError::MissingObservation(id))?;
+                let members = observation.members();
+                check_count(id, *cap, members.len())?;
                 visit(Occurrence::Exact(value))?;
-                Children::None
+                visit(Occurrence::PopulationComplete(observation.complete()))?;
+                visit(Occurrence::Count(members.len()))?;
+                Children::Population(members.iter().enumerate())
             }
             (
                 Shape::Sum {
@@ -641,6 +660,36 @@ impl<'program, 'value> Walk<'program, '_, 'value> {
         Ok(())
     }
 
+    fn population_member(
+        &mut self,
+        child: ShapeId,
+        index: usize,
+        member: &'value ObjectReference,
+        visit: &mut Emit<'_, 'value>,
+    ) -> Result<(), TransportError> {
+        self.count()?;
+        if self.checking {
+            let Some(Shape::Ref(domain)) = self.program.shape(child) else {
+                return Err(TransportError::Domain(child));
+            };
+            match domain.admits(member, self.bounds, self.storage)? {
+                Some(true) => {}
+                Some(false) => return Err(TransportError::Domain(child)),
+                None => return Err(TransportError::MissingObservation(child)),
+            }
+        }
+        visit(Occurrence::Enter(
+            child,
+            Some(Position {
+                edge: Edge::PopulationObject,
+                index,
+            }),
+        ))?;
+        visit(Occurrence::PopulationMember(member))?;
+        visit(Occurrence::Exit(child))?;
+        Ok(())
+    }
+
     fn push(&mut self, frame: Frame<'program, 'value>) -> Result<(), Stop> {
         push(&mut self.frames, &mut self.occupied, self.storage, frame)
     }
@@ -718,6 +767,7 @@ fn child_shape(
         (Shape::Seq { elem, .. }, Edge::Element) => Some(*elem),
         (Shape::Map { key, .. }, Edge::Key) => Some(*key),
         (Shape::Map { val, .. }, Edge::Value) => Some(*val),
+        (Shape::Population { object, .. }, Edge::PopulationObject) => Some(*object),
         _ => None,
     }
     .ok_or(TransportError::Domain(parent))
@@ -734,6 +784,7 @@ enum Children<'program, 'value> {
     Map(&'value [(Value, Value)], usize, bool),
     Text(std::iter::Enumerate<std::str::Chars<'value>>),
     Bytes(Indexed<'value, u8>),
+    Population(Indexed<'value, ObjectReference>),
 }
 
 enum Child<'program, 'value> {
@@ -742,6 +793,7 @@ enum Child<'program, 'value> {
     Unavailable(Position),
     Unicode(usize, char),
     Octet(usize, u8),
+    PopulationMember(usize, &'value ObjectReference),
 }
 
 impl<'program, 'value> Children<'program, 'value> {
@@ -805,6 +857,10 @@ impl<'program, 'value> Children<'program, 'value> {
             Self::Bytes(bytes) => {
                 let (index, byte) = bytes.next()?;
                 Child::Octet(index, *byte)
+            }
+            Self::Population(members) => {
+                let (index, member) = members.next()?;
+                Child::PopulationMember(index, member)
             }
         };
         Some(child)

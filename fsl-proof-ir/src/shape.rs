@@ -249,6 +249,30 @@ pub trait ReferenceTypeCatalog: Sync {
     ) -> Result<bool, Stop>;
 }
 
+/// The live key census borrowed from the admitted original snapshot.
+#[derive(Clone, Copy, Debug)]
+pub struct PopulationObservation<'a> {
+    members: &'a [ObjectReference],
+    complete: bool,
+}
+
+impl<'a> PopulationObservation<'a> {
+    /// Borrow the source's live keys in the snapshot's admitted order.
+    pub const fn project(members: &'a [ObjectReference], complete: bool) -> Self {
+        Self { members, complete }
+    }
+
+    /// Live identity slots of this population, in its original order.
+    pub const fn members(&self) -> &'a [ObjectReference] {
+        self.members
+    }
+
+    /// Whether the snapshot supplies a complete census for this population.
+    pub const fn complete(&self) -> bool {
+        self.complete
+    }
+}
+
 impl<'a> ReferenceDomain<'a> {
     /// Borrow the checked target and population from their original admission.
     pub const fn project(target: &'a EffectiveId, population: &'a PopulationId) -> Self {
@@ -370,6 +394,8 @@ pub enum Shape<'a> {
         cap: Size,
         /// The original population identity.
         key: &'a PopulationId,
+        /// The original observed live keys, independently of the population ID.
+        observation: Option<PopulationObservation<'a>>,
     },
 }
 

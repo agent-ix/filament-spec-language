@@ -12,8 +12,8 @@ use filament_exact::{
 use ix_trace_rs::implements;
 
 use super::{
-    Field, FieldInput, Order, Presence, ProductDeclaration, ReferenceDomain, ScalarLaw, Shape,
-    ShapeInput, Size, SumDeclaration, UnicodeProfile,
+    Field, FieldInput, Order, PopulationObservation, Presence, ProductDeclaration, ReferenceDomain,
+    ScalarLaw, Shape, ShapeInput, Size, SumDeclaration, UnicodeProfile,
 };
 use crate::term::{Diagnostic, DiagnosticCode, ProgramBuilder, ProofRefusal, ReadSite, ShapeId};
 
@@ -111,6 +111,11 @@ pub trait Declarations<'a> {
         &self,
         site: DomainSite<'_, 'a>,
     ) -> Result<'a, Option<(&'a ValueType, &'a PopulationId)>>;
+
+    /// The original observed live keys for this exact population identity.
+    fn population_observation(&self, _: &PopulationId) -> Option<PopulationObservation<'a>> {
+        None
+    }
 }
 
 type Result<'a, T> = std::result::Result<T, ProofRefusal<'a>>;
@@ -352,6 +357,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                         CardinalityBound::new(0, max).expect("valid population capacity")
                     })),
                     key,
+                    observation: self.declarations.population_observation(key),
                 }
             }
         })

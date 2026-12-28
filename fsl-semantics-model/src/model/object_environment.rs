@@ -1027,6 +1027,14 @@ impl ObjectEnvironment {
     /// identity is `population`, in ascending key order, when it lists that
     /// population.
     pub fn population_members(&self, population: &PopulationKey) -> Option<&[ObjectReference]> {
+        self.population_members_by_declaration(population.as_str())
+    }
+
+    /// Live keys of the snapshot population named by its exact declaration text.
+    pub fn population_members_by_declaration(
+        &self,
+        population: &str,
+    ) -> Option<&[ObjectReference]> {
         self.population_members.get(population).map(Vec::as_slice)
     }
 
