@@ -153,7 +153,7 @@ fn proof_job_member_source_projects_the_shared_ordered_census() {
         &target,
         &reader,
         &proof_bounds,
-        Invocation::InputsOnly,
+        Invocation::<(), ()>::InputsOnly,
         Some(&quantity_scope),
         &bounds,
         &storage,
