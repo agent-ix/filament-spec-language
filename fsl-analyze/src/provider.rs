@@ -2503,6 +2503,15 @@ pub struct ProviderAnswer {
 /// capability is not available on current main yet.
 #[derive(Debug)]
 pub(crate) struct ClassifiedExecutionEvidence {
+    owner_law: fsl_proof_ir::term::LawId,
+    fields: ClassifiedExecutionFields,
+}
+
+/// The non-law fields that bind one classified result to its provider slot.
+/// Kept separately so unit tests can cover these bindings without forging the
+/// reader-owned, arena-scoped `LawId` carried by `ClassifiedExecutionEvidence`.
+#[derive(Debug)]
+pub(crate) struct ClassifiedExecutionFields {
     request_index: RequestIndex,
     role: Capability,
     backend: BackendId,
@@ -2513,13 +2522,12 @@ pub(crate) struct ClassifiedExecutionEvidence {
     terminal: TerminalValue,
 }
 
-impl ClassifiedExecutionEvidence {
-    /// Attest one selected-member run at the existing provider boundary.
+impl ClassifiedExecutionFields {
+    /// Retain the non-law identity for one selected-member run.
     ///
-    /// The caller must construct this only after matching the opaque runner
-    /// receipt to the selected member and exact source artifact. FSL treats
-    /// these fields as provider evidence and checks their identity against the
-    /// original request and terminal; this value adds no transport route.
+    /// These fields remain provider evidence and are not a sealed execution
+    /// capability until the opaque runner receipt and admitted owner law are
+    /// joined at the existing provider boundary.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         request_index: RequestIndex,
@@ -2541,6 +2549,17 @@ impl ClassifiedExecutionEvidence {
             emitted_source,
             terminal,
         }
+    }
+}
+
+impl ClassifiedExecutionEvidence {
+    /// Seal the selected-member fields to their admitted, per-use owner law.
+    /// `LawId` is arena-scoped and must not enter reusable row identity.
+    pub(crate) fn new(
+        owner_law: fsl_proof_ir::term::LawId,
+        fields: ClassifiedExecutionFields,
+    ) -> Self {
+        Self { owner_law, fields }
     }
 }
 

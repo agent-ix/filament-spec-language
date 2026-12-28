@@ -15,6 +15,10 @@ use fsl_replay::{
 };
 use fsl_route::request::RequirementItem;
 
+#[cfg(test)]
+#[path = "proof_job_law_fixture.rs"]
+mod law_fixture;
+
 /// Why an original linked proof selection or its evidence did not match.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ProofJobRefusal {
@@ -198,7 +202,7 @@ impl<'s, 'r> ProofJob<'s, 'r> {
         emitted_source: EmittedSourceDigest,
         report: &'s CompositeParityReport,
     ) -> Result<AgreementRow<'s, 'r>, ProofJobRefusal> {
-        self.check_terminal(answer, terminal, emitted_source, report.claim())?;
+        self.check_terminal(owner_law, answer, terminal, emitted_source, report.claim())?;
         check_identity(
             self.item(),
             self.value_limits()?,
@@ -234,7 +238,7 @@ impl<'s, 'r> ProofJob<'s, 'r> {
         emitted_source: EmittedSourceDigest,
         report: &'s VerifiedShadowReport,
     ) -> Result<AgreementRow<'s, 'r>, ProofJobRefusal> {
-        self.check_terminal(answer, terminal, emitted_source, report.claim())?;
+        self.check_terminal(owner_law, answer, terminal, emitted_source, report.claim())?;
         check_identity(
             self.item(),
             self.value_limits()?,
@@ -268,6 +272,7 @@ impl<'s, 'r> ProofJob<'s, 'r> {
 
     fn check_terminal(
         &self,
+        owner_law: LawId,
         answer: &ProviderAnswer,
         terminal: &TerminalRecord,
         emitted_source: EmittedSourceDigest,
@@ -288,8 +293,9 @@ impl<'s, 'r> ProofJob<'s, 'r> {
             fsl_package_base::ObligationIdentity::from_claim_occurrence(self.item().occurrence())
                 .map_err(|_| ProofJobRefusal::MismatchedSource)?;
         if answer.kind != self.role()
+            || !classified_owner_law_matches(evidence, owner_law)
             || !classified_execution_matches(
-                evidence,
+                &evidence.fields,
                 answer.kind,
                 self.index(),
                 self.role(),
@@ -310,7 +316,7 @@ impl<'s, 'r> ProofJob<'s, 'r> {
 
 #[allow(clippy::too_many_arguments)]
 fn classified_execution_matches(
-    evidence: &super::ClassifiedExecutionEvidence,
+    evidence: &super::ClassifiedExecutionFields,
     answer_role: Capability,
     index: RequestIndex,
     role: Capability,
@@ -330,6 +336,13 @@ fn classified_execution_matches(
         && evidence.obligation == *obligation
         && evidence.emitted_source == emitted_source
         && terminal_values_equal(&evidence.terminal, terminal)
+}
+
+fn classified_owner_law_matches(
+    evidence: &super::ClassifiedExecutionEvidence,
+    owner_law: LawId,
+) -> bool {
+    evidence.owner_law == owner_law
 }
 
 fn parity_terminal_matches(report: &CompositeParityReport, terminal: &TerminalRecord) -> bool {
@@ -473,6 +486,12 @@ impl AgreementRow<'_, '_> {
     /// The original borrowed provider job.
     pub const fn job(&self) -> ProofJob<'_, '_> {
         self.job
+    }
+
+    /// The exact admitted owner law for this per-use row. Its arena-scoped
+    /// identity must not be reused as a cross-program agreement-row identity.
+    pub const fn owner_law(&self) -> LawId {
+        self.owner_law
     }
 
     /// The existing FR-331 terminal record admitted for this same request item.
@@ -868,7 +887,7 @@ mod tests {
     }
 
     #[test]
-    fn classified_execution_binding_rejects_every_identity_mutation() {
+    fn classified_execution_binding_rejects_every_non_law_identity_mutation() {
         use filament_semantic_value::provenance::OccurrenceKey;
 
         let node = fsl_replay_base::test_support::fixture_node(17);
@@ -885,11 +904,11 @@ mod tests {
             certification: fsl_replay::Certification::Trusted,
         };
         let make = |index, role, backend, tool, occurrence, obligation, digest, terminal| {
-            super::super::ClassifiedExecutionEvidence::new(
+            super::super::ClassifiedExecutionFields::new(
                 index, role, backend, tool, occurrence, obligation, digest, terminal,
             )
         };
-        let matches = |evidence: &super::super::ClassifiedExecutionEvidence,
+        let matches = |evidence: &super::super::ClassifiedExecutionFields,
                        answer_role: Capability| {
             classified_execution_matches(
                 evidence,
@@ -1020,6 +1039,154 @@ mod tests {
             ),
         ];
         assert!(mutations.iter().all(|evidence| !matches(evidence, role)));
+    }
+
+    #[test]
+    fn classified_execution_requires_the_exact_reader_admitted_owner_law() {
+        let (owner_law, foreign_law) = super::law_fixture::distinct_same_ordinal_laws();
+        let fields = super::super::ClassifiedExecutionFields::new(
+            RequestIndex::new(2),
+            Capability::ValueValidity,
+            BackendId::new("provider"),
+            BackendTool::new("kani", "0.66.0").expect("tool identity"),
+            filament_semantic_value::provenance::OccurrenceKey::new(
+                fsl_replay_base::test_support::fixture_node(17),
+                fsl_replay_base::test_support::fixture_origin("claim", 4),
+            ),
+            fsl_package_base::ObligationIdentity::new(
+                fsl_replay_base::test_support::fixture_node(17),
+                None,
+                4,
+            ),
+            EmittedSourceDigest::from_sha256([0x42; 32]),
+            TerminalValue::Proved {
+                basis: fsl_replay::ProofBasis::Checks { success_checks: 3 },
+                certification: fsl_replay::Certification::Trusted,
+            },
+        );
+        let evidence = super::super::ClassifiedExecutionEvidence::new(owner_law, fields);
+
+        assert!(classified_owner_law_matches(&evidence, owner_law));
+        assert!(!classified_owner_law_matches(&evidence, foreign_law));
+    }
+
+    #[test]
+    fn check_terminal_accepts_only_the_selected_jobs_exact_owner_law() {
+        use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, ProviderParty};
+
+        let (owner_law, foreign_law) = super::law_fixture::distinct_same_ordinal_laws();
+        let package = super::law_fixture::checked_package();
+        let index = RequestIndex::new(0);
+        let backend = BackendId::new("proof-job-law-test");
+        let tool = BackendTool::new("kani", "0.66.0").expect("tool identity");
+        let role = Capability::Composition;
+        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
+            fsl_replay_base::test_support::fixture_node(17),
+            fsl_replay_base::test_support::fixture_origin("claim", 4),
+        );
+        let item = RequirementItem::composition_clause(
+            index,
+            occurrence.clone(),
+            fsl_route::CandidateOutcome::UnknownBackend(backend.clone()),
+        );
+        let target = super::super::CompositionTarget::new(
+            occurrence.clone(),
+            Vec::new(),
+            Vec::new(),
+            fsl_semantics::check::ComponentPackages::default(),
+        );
+        let descriptor = BackendDescriptor::new(
+            Candidate::new(backend.clone()),
+            ProviderOrigin::Linked,
+            ProviderParty::FirstParty,
+            [(role, Mode::Unbounded)],
+            None,
+            None,
+        )
+        .expect("composition descriptor admits");
+        let eval_bounds = filament_exact::Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            filament_exact::Cancel::new(),
+        );
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1_000_000);
+        let eval = fsl_eval::context::EvalContext::route_root_with_owner(&eval_bounds, storage);
+        let wire_storage = eval.builder().reserve(0).expect("empty wire reservation");
+        let graph = fsl_package_base::wire_id::WireGraph::default();
+        let request = super::super::ProviderRequest {
+            induction: super::super::induction::Bindings::new(),
+            batch: std::sync::Arc::new(()),
+            package: super::super::PackageBytes {
+                bytes: &[],
+                name: "proof-job-law-test",
+            },
+            checked: &package,
+            graph: &graph,
+            items: vec![item],
+            targets: vec![super::super::ProviderTarget::Composition(&target)],
+            value_max_cases: std::collections::BTreeMap::new(),
+            value_limits: std::collections::BTreeMap::new(),
+            smt_run: Vec::new(),
+            induction_check: std::collections::BTreeMap::new(),
+            manifest: vec![&descriptor],
+            descriptor: &descriptor,
+            tool: &tool,
+            limits: super::super::ProviderLimits::default(),
+            dependencies: Vec::new(),
+            exec: eval.execution(),
+            wire: serde_json::json!({}),
+            _wire_storage: wire_storage,
+        };
+        let job = ProofJob::try_new(&request, index).expect("paired composition job");
+        let terminal = TerminalRecord::failed(index, backend.clone());
+        let digest = EmittedSourceDigest::from_sha256([0x42; 32]);
+        let accounting = accounting(index, tool.clone());
+        let answer = ProviderAnswer::new(index, role, super::super::ProviderVerdict::Proved)
+            .expect("answer accounting admits")
+            .with_accounting(accounting)
+            .with_classified_execution(super::super::ClassifiedExecutionEvidence::new(
+                owner_law,
+                super::super::ClassifiedExecutionFields::new(
+                    index,
+                    role,
+                    backend.clone(),
+                    tool.clone(),
+                    occurrence.clone(),
+                    fsl_package_base::ObligationIdentity::from_claim_occurrence(&occurrence)
+                        .expect("selected occurrence has an obligation identity"),
+                    digest,
+                    TerminalValue::Failed,
+                ),
+            ));
+        let identity = fsl_replay::CompositeIdentity::new(
+            fsl_package_base::ObligationIdentity::from_claim_occurrence(&occurrence)
+                .expect("selected occurrence has an obligation identity"),
+            &fsl_replay::CompositeParityClaim {
+                node: occurrence.node().clone(),
+                occurrence: occurrence.origin().clone(),
+                operator: filament_semantic_value::declaration::EqualityOperator::Equal,
+                obligation_kind: "bounded_shadow".to_owned(),
+                harness_bounds: Vec::new(),
+                limits: fsl_replay_base::limits::default_value_limits(),
+                emitted_source: digest,
+            },
+            fsl_replay::CompositeEvidence::Verified(fsl_replay::VerifiedShadow {
+                success_checks: 1,
+                refinement: fsl_replay::Refinement::Exhausted,
+            }),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("fixture identity admits");
+
+        assert_eq!(
+            job.check_terminal(owner_law, &answer, &terminal, digest, &identity),
+            Ok(())
+        );
+        assert_eq!(
+            job.check_terminal(foreign_law, &answer, &terminal, digest, &identity),
+            Err(ProofJobRefusal::MismatchedExecution)
+        );
     }
 
     #[test]
