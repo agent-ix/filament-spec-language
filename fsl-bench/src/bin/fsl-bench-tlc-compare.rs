@@ -1589,6 +1589,7 @@ fn parse_tlc_measurement(
         .to_owned();
     let count_word = output
         .lines()
+        .rev()
         .find(|line| line.contains(" distinct state") && line.contains(" found"))
         .and_then(|line| {
             let words: Vec<&str> = line.split_whitespace().collect();
@@ -1602,8 +1603,14 @@ fn parse_tlc_measurement(
         .ok_or_else(|| "TLC did not report distinct states".to_owned())?;
     let generated_word = output
         .lines()
+        .rev()
         .find(|line| line.contains(" states generated"))
-        .and_then(|line| line.split_whitespace().next())
+        .and_then(|line| {
+            line.strip_prefix("Progress(")
+                .and_then(|line| line.split_once(')'))
+                .map(|(generated, _)| generated)
+                .or_else(|| line.split_whitespace().next())
+        })
         .ok_or_else(|| "TLC did not report generated states".to_owned())?;
     let words: Vec<&str> = output.split_whitespace().collect();
     let states = count_word
