@@ -62,6 +62,8 @@ pub use crate::model_check::smt::{SolverStatus, TemporalSmtOutcomeEvidence};
 mod admitted;
 mod prove_inventory;
 pub use prove_inventory::ProveMember;
+#[doc(hidden)]
+pub mod prove_recovery;
 pub(crate) mod induction;
 mod resolve_item;
 use self::resolve_item::{
@@ -8075,18 +8077,13 @@ fn write_run(
                 serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::Fault)?;
         }
     }
-    document["items"] = Value::Array(items.clone());
-    document["aggregate"] = json!({
-        "status": if gaps.is_empty() { "complete" } else { "incomplete" },
-        "gaps": gaps,
-    });
     // FR-635 "Outputs": `{backend, tool}` of every registered backend,
     // sorted by backend.
     let mut registry: Vec<_> = registry.collect();
     registry.sort_unstable_by(|left, right| {
         (left.backend.as_str(), &left.tool).cmp(&(right.backend.as_str(), &right.tool))
     });
-    document["registry"] = Value::Array(registry.iter().map(RegistryEntry::wire).collect());
+    attach_run_inventory(&mut document, items.clone(), gaps, &registry);
     let exit_code = Category::most_severe(
         records
             .iter()
@@ -8125,6 +8122,20 @@ fn write_run(
         diagnostic_items,
     };
     Ok(run)
+}
+
+fn attach_run_inventory(
+    document: &mut Value,
+    items: Vec<Value>,
+    gaps: Vec<Value>,
+    registry: &[RegistryEntry],
+) {
+    document["items"] = Value::Array(items);
+    document["aggregate"] = json!({
+        "status": if gaps.is_empty() { "complete" } else { "incomplete" },
+        "gaps": gaps,
+    });
+    document["registry"] = Value::Array(registry.iter().map(RegistryEntry::wire).collect());
 }
 
 /// FR-833's prove result item exposes a result-settled terminal label at the

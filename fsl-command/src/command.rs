@@ -78,6 +78,11 @@ pub use prove::{
     prove_with_providers_and_limits, prove_with_providers_and_limits_and_certification,
     ProveAdmission, ProveMember, ProveResult, ProveRunControls,
 };
+#[doc(hidden)]
+pub use prove::{
+    AdmittedRecovery, EncodedRecovery, RecoveredProof, RecoveryBinding, RecoveryLimits,
+    RecoveryRefusal,
+};
 pub use replay::{replay_with_limits, replay_with_limits_and_cancel};
 pub use request_shape::{request_example, RequestExampleError};
 pub use wire::{

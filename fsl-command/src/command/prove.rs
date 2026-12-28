@@ -5,6 +5,10 @@
 use std::path::Path;
 
 use filament_exact::Cancel;
+pub use fsl_analyze::analyze::document::prove_recovery::{
+    AdmittedRecovery, EncodedRecovery, RecoveredProof, RecoveryBinding, RecoveryLimits,
+    RecoveryRefusal,
+};
 pub use fsl_analyze::analyze::document::ProveMember;
 use fsl_analyze::analyze::document::{AnalyzeSelection, Negotiate, SettledRun};
 use fsl_analyze::analyze::Engine;
@@ -38,6 +42,23 @@ pub struct ProveRunControls<'a> {
 pub struct ProveAdmission<'a, 'run> {
     pub members: &'a [ProveMember],
     pub selection: &'a AnalyzeSelection<'run>,
+    pub(super) execution: &'a super::analyze::AnalyzeExecution<'run>,
+    pub(super) ledger: &'a fsl_analyze::analyze::document::SettledLedger,
+}
+
+impl ProveAdmission<'_, '_> {
+    /// Produce the private receipt before acknowledging a supervised proof.
+    /// The supplied execution context funds receipt projection and retention.
+    #[doc(hidden)]
+    pub fn project_recovery(
+        &self,
+        binding: RecoveryBinding,
+        limits: RecoveryLimits,
+        exec: &fsl_analyze::analyze::document::EvalContext<'_>,
+    ) -> Result<EncodedRecovery, RecoveryRefusal> {
+        self.execution
+            .project_prove_recovery(self.ledger, binding, limits, exec)
+    }
 }
 
 /// Read and settle a `native-prove/1` request with the linked FSL engines.

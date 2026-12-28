@@ -221,7 +221,87 @@ fn prove_observer_acknowledges_the_complete_native_inventory_before_launch() {
                 assert!(recorded.lock().unwrap().is_empty());
             }
         }
+        assert_prove_recovery(&path, pre_engine_item.as_ref().expect("original sibling"));
     }
+}
+
+fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
+    use fsl_foundation::stop_record::StopRecord;
+    use sha2::{Digest, Sha256};
+
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &Cancel::new(),
+    );
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let limits = command::RecoveryLimits {
+        bytes: 8 * 1024 * 1024,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+    };
+    let binding = command::RecoveryBinding {
+        run: [7; 32],
+        request_sha256: Sha256::digest(std::fs::read(path).unwrap()).into(),
+    };
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut recovery = None;
+    let normal = command::prove_with_admission_observer(
+        path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &mut crate::negotiation::Fr290,
+        vec![proof_backend("opaque", Arc::clone(&recorded))],
+        &ProviderOptions::default(),
+        command::ProveRunControls {
+            require_certified: None,
+            cancel: &cancel,
+        },
+        &mut |admission| {
+            let receipt = admission
+                .project_recovery(binding, limits, &exec)
+                .expect("native recovery receipt");
+            let wrong = command::RecoveryBinding {
+                run: [8; 32],
+                ..binding
+            };
+            assert!(matches!(
+                command::AdmittedRecovery::from_worker(receipt.bytes(), wrong, limits, &exec),
+                Err(command::RecoveryRefusal::Association)
+            ));
+            let mut damaged: Value = serde_json::from_slice(receipt.bytes()).unwrap();
+            damaged["members"][1]["index"] = 0.into();
+            let damaged = fsl_foundation::canonical_json::encode(&damaged).unwrap();
+            assert!(matches!(
+                command::AdmittedRecovery::from_worker(&damaged, binding, limits, &exec),
+                Err(command::RecoveryRefusal::Inventory)
+            ));
+            recovery = Some(
+                command::AdmittedRecovery::from_worker(receipt.bytes(), binding, limits, &exec)
+                    .expect("FSL admits the matching private receipt"),
+            );
+            cancel.cancel(filament_exact::CancelCause::Requested);
+            true
+        },
+    )
+    .expect("the cooperative stop settles");
+    assert!(recorded.lock().unwrap().is_empty());
+    let recovered = recovery
+        .expect("the acknowledged inventory was retained")
+        .settle(
+            StopRecord::interruption(filament_exact::CancelCause::Requested),
+            &exec,
+        )
+        .expect("the same location-free stop settles after worker loss");
+    let [stopped, retained] = recovered.outcome().items() else {
+        panic!("host recovery settles both admitted members");
+    };
+    assert_eq!(stopped["record"], normal.outcome.items()[0]["record"]);
+    assert_eq!(
+        stopped["claim_name"],
+        normal.outcome.items()[0]["claim_name"]
+    );
+    assert_eq!(retained, sibling);
+    assert_eq!(recovered.outcome().registry(), normal.outcome.registry());
 }
 
 #[test]

@@ -751,6 +751,7 @@ fn run_package_with<R>(
             sources: crate::Sources::default(),
             cancel,
             open: &open,
+            request_bytes: &request,
             inputs: execution::AnalyzeInputs {
                 package: execution::Package::Admitted(
                     &admitted,
@@ -2081,6 +2082,7 @@ pub struct AnalyzeExecution<'a> {
     sources: crate::Sources,
     cancel: &'a Cancel,
     open: &'a OpenRequest,
+    request_bytes: &'a [u8],
     inputs: execution::AnalyzeInputs<'a>,
 }
 
@@ -2128,6 +2130,8 @@ impl<'a> AnalyzeExecution<'a> {
             let accepted = observer(super::ProveAdmission {
                 members: &members,
                 selection: self.selection(),
+                execution: &self,
+                ledger,
             });
             let stopped = check_stop();
             if !accepted {
@@ -2225,6 +2229,30 @@ impl<'a> AnalyzeExecution<'a> {
     ) -> std::result::Result<Vec<u8>, AnalyzeMeaningError> {
         self.inputs
             .canonical_request(self.admitted.selection(), &self.sources, max_bytes)
+    }
+
+    pub(super) fn project_prove_recovery(
+        &self,
+        ledger: &SettledLedger,
+        binding: super::RecoveryBinding,
+        limits: super::RecoveryLimits,
+        exec: &fsl_analyze::analyze::document::EvalContext<'_>,
+    ) -> std::result::Result<super::EncodedRecovery, super::RecoveryRefusal> {
+        use sha2::{Digest, Sha256};
+
+        let request: [u8; 32] = Sha256::digest(self.request_bytes).into();
+        if request != binding.request_sha256 {
+            return Err(super::RecoveryRefusal::Association);
+        }
+        let canonical = {
+            let _storage = exec.builder().reserve(limits.bytes).map_err(super::RecoveryRefusal::Stopped)?;
+            let bytes = self.canonical_request(limits.bytes).map_err(|_| super::RecoveryRefusal::Unavailable)?;
+            Sha256::digest(bytes).into()
+        };
+        ledger.project_prove_recovery(
+            binding, canonical, |index| self.selection().required(index),
+            &self.open.engines, &self.open.limits, limits, exec,
+        )
     }
 
     /// The existing nominal package identity as canonical structural JSON text.
@@ -2616,6 +2644,7 @@ fn run_admitted_input_with<R>(
                         }),
                         cancel,
                         open: &open,
+                        request_bytes: &routed.request,
                         sources: admitted_sources.with_counterexample_operations(checked.package()),
                         inputs: execution::AnalyzeInputs::source(
                             checked.package(),

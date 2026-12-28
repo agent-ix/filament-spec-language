@@ -1,0 +1,491 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Private recovery data for an acknowledged native proof worker.
+
+use filament_exact::{Stop, StorageLease};
+use filament_semantic_value::catalog::Category;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::canonical_json;
+use fsl_foundation::identity_text::WireLimits;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
+use fsl_replay::{Operation, OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeStage};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::{
+    accounting_document_error, attach_run_inventory, has_activation_scope, held_identity,
+    item_document, outcome_document_data_value, outcome_item_document_error, project_prove_results,
+    registry_entries, AnalyzeDocumentError, AnalyzeLimits, Engines, EvalContext, ItemMembers,
+    OutcomeAxes, RegistryEntry, RequestIndex, SettledLedger, TerminalRecord,
+};
+
+/// The private supervisor's request/session binding.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecoveryBinding {
+    pub run: [u8; 32],
+    pub request_sha256: [u8; 32],
+}
+
+/// Caller-authorized receipt and publication ceilings.
+#[derive(Clone, Copy)]
+pub struct RecoveryLimits {
+    pub bytes: u64,
+    pub projected_nodes: u64,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RecoveryRefusal {
+    #[error("the native prove admission has no complete recovery inventory")]
+    Inventory,
+    #[error("the proof recovery receipt does not belong to the supervised request")]
+    Association,
+    #[error("the proof recovery projection requires its live worker owner")]
+    Unavailable,
+    #[error("the private proof recovery receipt exceeds its authorized bound")]
+    Limit,
+    #[error("the private proof recovery receipt is malformed")]
+    Malformed,
+    #[error("proof recovery storage or execution stopped: {0:?}")]
+    Stopped(Stop),
+    #[error(transparent)]
+    Projection(#[from] AnalyzeDocumentError),
+    #[error(transparent)]
+    Outcome(#[from] fsl_replay::OutcomeReadError),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireReceipt {
+    binding: RecoveryBinding,
+    canonical_request_sha256: [u8; 32],
+    projected_nodes: u64,
+    replay_bytes: u64,
+    registry: Vec<Value>,
+    member_count: usize,
+    members: Vec<Member>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Member {
+    index: usize,
+    claim_name: Option<String>,
+    occurrence: Option<Value>,
+    kind: Option<String>,
+    owning_model: Option<String>,
+    component_package: Option<String>,
+    scoped: bool,
+    required: bool,
+    pre_engine: Option<Value>,
+}
+
+/// FSL-authored receipt bytes and the caller's retained memory reservation.
+pub struct EncodedRecovery {
+    bytes: Vec<u8>,
+    _storage: StorageLease,
+}
+
+impl EncodedRecovery {
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+/// A receipt admitted from the private associated worker endpoint.
+pub struct AdmittedRecovery {
+    wire: WireReceipt,
+    registry: Vec<RegistryEntry>,
+    limits: RecoveryLimits,
+    _storage: StorageLease,
+}
+
+/// Recovery outcome and the host reservation held through publication.
+pub struct RecoveredProof {
+    outcome: OutcomeDocumentRead,
+    _storage: StorageLease,
+}
+
+impl RecoveredProof {
+    pub fn outcome(&self) -> &OutcomeDocumentRead {
+        &self.outcome
+    }
+}
+
+impl SettledLedger {
+    /// Project a native admission while its original ledger is still live.
+    /// Graph-dependent pre-engine rows require the worker's normal writer.
+    pub fn project_prove_recovery(
+        &self,
+        binding: RecoveryBinding,
+        canonical_request_sha256: [u8; 32],
+        required: impl Fn(RequestIndex) -> Option<bool>,
+        engines: &Engines,
+        limits: &AnalyzeLimits,
+        ceiling: RecoveryLimits,
+        exec: &EvalContext<'_>,
+    ) -> Result<EncodedRecovery, RecoveryRefusal> {
+        if limits.diagnostics.is_some() {
+            return Err(RecoveryRefusal::Unavailable);
+        }
+        let members = self.prove_members().ok_or(RecoveryRefusal::Inventory)?;
+        let open = self.open.borrow();
+        let open = open.as_deref().ok_or(RecoveryRefusal::Inventory)?;
+        let records = self.records.borrow();
+        if members.is_empty()
+            || members.len() != open.len()
+            || records
+                .keys()
+                .any(|index| members.get(index.get()).is_none())
+        {
+            return Err(RecoveryRefusal::Inventory);
+        }
+        let bytes = limits.replay.input_bytes.min(ceiling.bytes);
+        let storage = exec
+            .builder()
+            .reserve(bytes)
+            .map_err(RecoveryRefusal::Stopped)?;
+        let projected_nodes = limits
+            .subject
+            .emit
+            .projected_nodes
+            .min(ceiling.projected_nodes);
+        let mut output = OutputAdmission::new(OutputAdmissionLimits { projected_nodes });
+        let mut registry: Vec<_> = registry_entries(engines).collect();
+        registry.sort_unstable_by(|left, right| left.backend.as_str().cmp(right.backend.as_str()));
+        let mut projected = Vec::new();
+        for (member, open) in members.iter().zip(open) {
+            exec.bounds().poll().map_err(RecoveryRefusal::Stopped)?;
+            let pre_engine = if let Some(settled) = records.get(&member.request_index) {
+                if member.occurrence.is_some() || !settled.record.settled_by_disposition() {
+                    return Err(RecoveryRefusal::Unavailable);
+                }
+                Some(project_record(
+                    &settled.record,
+                    settled
+                        .claim_name
+                        .clone()
+                        .or_else(|| member.claim_name.clone()),
+                    settled.scoped || open.scoped,
+                    &mut output,
+                    exec,
+                )?)
+            } else {
+                None
+            };
+            let occurrence = member
+                .occurrence
+                .as_ref()
+                .map(fsl_replay::claim_locus_wire)
+                .transpose()
+                .map_err(|_| RecoveryRefusal::Unavailable)?;
+            projected.push(Member {
+                index: member.request_index.get(),
+                claim_name: member.claim_name.clone(),
+                occurrence,
+                kind: member
+                    .kind
+                    .map(|kind| super::capability_wire(kind).to_owned()),
+                owning_model: member
+                    .owning_model
+                    .as_ref()
+                    .map(|model| model.as_str().to_owned()),
+                component_package: member.component_package.clone(),
+                scoped: member.kind.map_or(open.scoped, has_activation_scope),
+                required: required(member.request_index).unwrap_or(true),
+                pre_engine,
+            });
+        }
+        let wire = WireReceipt {
+            binding,
+            canonical_request_sha256,
+            projected_nodes,
+            replay_bytes: bytes,
+            registry: registry.iter().map(RegistryEntry::wire).collect(),
+            member_count: members.len(),
+            members: projected,
+        };
+        let value = serde_json::to_value(wire).map_err(|_| RecoveryRefusal::Malformed)?;
+        let bytes = canonical_json::encode_value_with_limit(&value, bytes)
+            .map_err(|_| RecoveryRefusal::Limit)?;
+        Ok(EncodedRecovery {
+            bytes,
+            _storage: storage,
+        })
+    }
+}
+
+impl AdmittedRecovery {
+    /// Decode only bytes received from the authenticated private worker.
+    /// Canonical public terminal rows are validated by FSL's existing reader.
+    pub fn from_worker(
+        bytes: &[u8],
+        expected: RecoveryBinding,
+        ceiling: RecoveryLimits,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self, RecoveryRefusal> {
+        let (wire, storage) = read_receipt(bytes, ceiling, exec)?;
+        if wire.binding != expected {
+            return Err(RecoveryRefusal::Association);
+        }
+        if wire.member_count != wire.members.len() {
+            return Err(RecoveryRefusal::Inventory);
+        }
+        let registry: Vec<_> = wire
+            .registry
+            .iter()
+            .map(RegistryEntry::read)
+            .collect::<Result<_, _>>()
+            .map_err(|_| RecoveryRefusal::Malformed)?;
+        if registry
+            .windows(2)
+            .any(|pair| pair[0].backend.as_str() >= pair[1].backend.as_str())
+        {
+            return Err(RecoveryRefusal::Malformed);
+        }
+        for (index, member) in wire.members.iter().enumerate() {
+            exec.bounds().poll().map_err(RecoveryRefusal::Stopped)?;
+            if member.index != index || member.occurrence.is_some() != member.kind.is_some() {
+                return Err(RecoveryRefusal::Inventory);
+            }
+            if let Some(occurrence) = &member.occurrence {
+                if fsl_replay_base::shared_wire::WireLocus::read_json(
+                    occurrence,
+                    exec.bounds(),
+                    exec.builder(),
+                )
+                .map_err(RecoveryRefusal::Stopped)?
+                .is_none()
+                {
+                    return Err(RecoveryRefusal::Malformed);
+                }
+            } else if member.component_package.is_some() || member.owning_model.is_some() {
+                return Err(RecoveryRefusal::Inventory);
+            }
+            if let Some(item) = &member.pre_engine {
+                if member.occurrence.is_some()
+                    || item["request_index"].as_u64() != u64::try_from(index).ok()
+                    || item["claim_name"].as_str() != member.claim_name.as_deref()
+                    || item["record"]["settled_by"] != "disposition"
+                    || !graph_free(item)
+                {
+                    return Err(RecoveryRefusal::Inventory);
+                }
+            }
+        }
+        let partial = wire
+            .members
+            .iter()
+            .filter_map(|member| {
+                member
+                    .pre_engine
+                    .clone()
+                    .map(|item| (member.required, item))
+            })
+            .collect();
+        read_projected(partial, &registry)?;
+        Ok(Self {
+            wire,
+            registry,
+            limits: ceiling,
+            _storage: storage,
+        })
+    }
+
+    /// The effective canonical request admitted by the worker.
+    pub fn canonical_request_sha256(&self) -> [u8; 32] {
+        self.wire.canonical_request_sha256
+    }
+
+    /// Settle only open items after an acknowledged worker stops. The caller
+    /// supplies the supervisor's original first stop after confirmed teardown.
+    pub fn settle(
+        self,
+        stop: StopRecord,
+        exec: &EvalContext<'_>,
+    ) -> Result<RecoveredProof, RecoveryRefusal> {
+        if !matches!(
+            stop.cause,
+            StopCause::Cancelled | StopCause::Deadline | StopCause::StorageLimit
+        ) || stop.location.is_some()
+            || !stop.call_stack.is_empty()
+            || stop.position.is_some()
+        {
+            return Err(RecoveryRefusal::Unavailable);
+        }
+        let projection = super::super::SettledProjection::of(exec);
+        let exec = projection.exec();
+        let bytes = self.limits.bytes.min(self.wire.replay_bytes);
+        let storage = exec
+            .builder()
+            .reserve(bytes)
+            .map_err(RecoveryRefusal::Stopped)?;
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            projected_nodes: self.wire.projected_nodes,
+        });
+        let stage = if self
+            .wire
+            .members
+            .iter()
+            .any(|member| member.pre_engine.is_none())
+        {
+            OutcomeStage::S6c
+        } else {
+            OutcomeStage::S4
+        };
+        let items = self
+            .wire
+            .members
+            .into_iter()
+            .map(|member| {
+                let item = match member.pre_engine {
+                    Some(item) => item,
+                    None => project_record(
+                        &TerminalRecord::open_item_stopped(
+                            RequestIndex::new(member.index),
+                            stop.clone(),
+                        ),
+                        member.claim_name,
+                        member.scoped,
+                        &mut output,
+                        &exec,
+                    )?,
+                };
+                Ok((member.required, item))
+            })
+            .collect::<Result<_, RecoveryRefusal>>()?;
+        let document = projected_document(items, &self.registry, stage)?;
+        canonical_json::encode_value_with_limit(&document, bytes)
+            .map_err(|_| RecoveryRefusal::Limit)?;
+        let outcome = fsl_replay::outcome::read_outcome_document_owned(document)?;
+        Ok(RecoveredProof {
+            outcome,
+            _storage: storage,
+        })
+    }
+}
+
+fn graph_free(item: &Value) -> bool {
+    !matches!(
+        item["result"].as_str(),
+        Some("proved" | "refuted" | "tested" | "measured")
+    ) && !matches!(
+        item["record"]["result"].as_str(),
+        Some("proved" | "refuted" | "tested" | "measured")
+    ) && !held_identity::needs_hold(item)
+}
+
+fn project_record(
+    record: &TerminalRecord,
+    claim_name: Option<String>,
+    scoped: bool,
+    output: &mut OutputAdmission,
+    exec: &EvalContext<'_>,
+) -> Result<Value, RecoveryRefusal> {
+    let wire = WireLimits::new(exec.bounds(), exec.builder());
+    let written = OutcomeItem::wire_from_analyze_using(record, None, None, output, &wire)
+        .map_err(outcome_item_document_error)?;
+    let disposed = record.settled_by_disposition();
+    let accounting = fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(
+        record,
+        output,
+        exec.bounds(),
+        exec.builder(),
+    )
+    .map_err(|error| accounting_document_error(exec, error))?;
+    let mut item = item_document(
+        written,
+        ItemMembers {
+            recording_payload: None,
+            accounting,
+            claim_name,
+            request: None,
+            identity: None,
+            target: None,
+            detail: None,
+            scoped,
+            axes: OutcomeAxes::of_record(record.value(), disposed),
+            producer: None,
+            disposed,
+            smt_cross_check_disagreement: None,
+        },
+        Some(output),
+        Some(wire),
+    )?;
+    if !graph_free(&item) {
+        return Err(RecoveryRefusal::Unavailable);
+    }
+    project_prove_results(std::slice::from_mut(&mut item))?;
+    Ok(item)
+}
+
+fn read_receipt(
+    bytes: &[u8],
+    ceiling: RecoveryLimits,
+    exec: &EvalContext<'_>,
+) -> Result<(WireReceipt, StorageLease), RecoveryRefusal> {
+    if u64::try_from(bytes.len()).map_or(true, |size| size > ceiling.bytes) {
+        return Err(RecoveryRefusal::Limit);
+    }
+    let storage = exec
+        .builder()
+        .reserve(ceiling.bytes)
+        .map_err(RecoveryRefusal::Stopped)?;
+    filament_canonical::read(bytes, ceiling.bytes).map_err(|_| RecoveryRefusal::Malformed)?;
+    let wire: WireReceipt =
+        serde_json::from_slice(bytes).map_err(|_| RecoveryRefusal::Malformed)?;
+    if wire.members.is_empty()
+        || wire.replay_bytes > ceiling.bytes
+        || wire.projected_nodes > ceiling.projected_nodes
+        || u64::try_from(bytes.len()).map_or(true, |size| size > wire.replay_bytes)
+    {
+        return Err(RecoveryRefusal::Limit);
+    }
+    Ok((wire, storage))
+}
+
+fn read_projected(
+    rows: Vec<(bool, Value)>,
+    registry: &[RegistryEntry],
+) -> Result<OutcomeDocumentRead, RecoveryRefusal> {
+    Ok(fsl_replay::outcome::read_outcome_document_owned(
+        projected_document(rows, registry, OutcomeStage::S4)?,
+    )?)
+}
+
+fn projected_document(
+    rows: Vec<(bool, Value)>,
+    registry: &[RegistryEntry],
+    stage: OutcomeStage,
+) -> Result<Value, RecoveryRefusal> {
+    let mut categories = Vec::new();
+    let mut gaps = Vec::new();
+    let mut items = Vec::new();
+    for (required, item) in rows {
+        let category = Category::ALL
+            .into_iter()
+            .find(|category| item["category"].as_str() == Some(category.as_str()))
+            .ok_or(RecoveryRefusal::Malformed)?;
+        categories.push(category);
+        if required {
+            gaps.push(json!({
+                "request_index": item["request_index"],
+                "reason": "not-proved",
+                "result": item["record"]["result"].as_str().unwrap_or("invalid-request"),
+            }));
+        }
+        items.push(item);
+    }
+    let category = Category::most_severe(categories.iter().map(|category| category.exit_code()))
+        .and_then(|exit| {
+            categories
+                .into_iter()
+                .find(|category| category.exit_code() == exit)
+        })
+        .unwrap_or(Category::Success);
+    let mut document = outcome_document_data_value(
+        &OutcomeDocument::new(Operation::Prove, Some(stage), category),
+        Operation::Prove,
+    )?;
+    attach_run_inventory(&mut document, items, gaps, registry);
+    Ok(document)
+}
