@@ -11,16 +11,24 @@ use serde_json::{json, Value};
 /// The emitted wire, the strictly read package and the `identities.json` bytes
 /// S4 writes for `unit`.
 pub(super) fn admitted_identity_file(unit: &str) -> (Value, CheckedPackageV2, Vec<u8>) {
-    let (emission, package, bytes) = admitted_identity_emission(unit);
+    let (emission, package, bytes) = admitted_identity_emission(unit, false);
     (wire(&emission), package, bytes)
 }
 
-fn admitted_identity_emission(unit: &str) -> (Emission, CheckedPackageV2, Vec<u8>) {
+fn admitted_identity_emission(
+    unit: &str,
+    link_operation_bodies: bool,
+) -> (Emission, CheckedPackageV2, Vec<u8>) {
     let (bounds, storage) = crate::emit::tests::execution();
     let text = format!("{HEADER}{unit}");
     let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
-    let declarations =
+    let mut declarations =
         assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
+    if link_operation_bodies {
+        declarations
+            .link_dispatch(Default::default(), &bounds, &storage)
+            .unwrap_or_else(|refusals| panic!("the authored bodies link: {refusals:?}"));
+    }
     let graph = declarations
         .check(
             CheckMode::Linked,
@@ -52,6 +60,7 @@ fn source_result_rows_distinguish_null_data_clock_and_historical_omission() {
              operation reset() modifies self.balance;
              operation clock_value(): Sequence<Option<Clock>>[0, 3];
          }",
+        false,
     );
     let mut file: Value = serde_json::from_slice(&bytes).unwrap();
     let operations = identity_row(&file, "source_objects", "O")["operations"]
@@ -114,6 +123,7 @@ fn bare_result_recovery_keeps_the_effective_operation_census_without_fr790() {
          body B using P on Sub::measure(m) { m }
          body C using P on Order::measure(n) { n }
          invariant J using P on Sub at current { self.balance >= 0 }",
+        true,
     );
     let identities: Value = serde_json::from_slice(&bytes).unwrap();
     let mut historical = identities.clone();
