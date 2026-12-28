@@ -905,6 +905,13 @@ impl<'a> Program<'a> {
         self.original
     }
 
+    /// Check the exact execution owners supplied to program preparation.
+    pub fn uses_execution_scope(&self, bounds: &ExecutionBounds, storage: &StorageBudget) -> bool {
+        self.evaluation.is_some_and(|(held_bounds, held_storage)| {
+            std::ptr::eq(held_bounds, bounds) && std::ptr::eq(held_storage, storage)
+        })
+    }
+
     /// The original requirement row, when the program was prepared from one.
     pub const fn requirement(&self) -> Option<&'a RequirementItemRow> {
         self.requirement

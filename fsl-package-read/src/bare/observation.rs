@@ -40,7 +40,7 @@ use fsl_proof_ir::shape::{
 };
 use fsl_proof_ir::term::{
     prepare_member, Bounds as ProofBounds, Diagnostic, DiagnosticCode, Invocation, MemberOrigin,
-    MemberSource, Occurrence, PreparedMember, ProofRefusal, ReadSite,
+    MemberSource, Occurrence, PreparedMember, Program, ProofRefusal, ReadSite,
 };
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::PopulationProvenance;
@@ -67,6 +67,55 @@ pub struct ProofSnapshotCandidate<'a> {
 pub struct ProofPopulationSnapshot<'a> {
     original: ProofObservation<'a>,
     candidate: &'a AdmittedProtocolObservation<'static>,
+}
+
+/// The sealed population execution scope of one original checked member.
+#[derive(Clone, Copy, Debug)]
+pub struct ProofPopulationScope<'a> {
+    observation: ProofObservation<'a>,
+    member: Occurrence<'a>,
+    requirement: &'a RequirementItemRow,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+}
+
+impl<'a> ProofPopulationScope<'a> {
+    /// The original admitted proof observation.
+    pub fn observation(self) -> ProofObservation<'a> {
+        self.observation
+    }
+
+    /// The original proof's evaluation and storage owners.
+    pub fn execution(self) -> (&'a Bounds, &'a StorageBudget) {
+        (self.bounds, self.storage)
+    }
+
+    /// The original document's relationship instance ceiling, when that
+    /// observation came from a provision with an explicit value ceiling.
+    pub fn relationship_rows(self) -> Option<u64> {
+        self.observation
+            .original()
+            .snapshot_limits()
+            .map(|limits| limits.values_per_document)
+    }
+
+    /// Whether a program uses the original member, exact execution owners
+    /// and exact snapshot field owner for every population it projects.
+    pub fn owns_program(self, program: &Program<'_>) -> bool {
+        let original = program.original();
+        std::ptr::eq(self.member.package(), original.package())
+            && std::ptr::eq(self.member.original(), original.original())
+            && std::ptr::eq(self.member.site(), original.site())
+            && program
+                .requirement()
+                .is_some_and(|requirement| std::ptr::eq(requirement, self.requirement))
+            && program.uses_execution_scope(self.bounds, self.storage)
+            && program.shapes().iter().all(|shape| match shape {
+                fsl_proof_ir::shape::Shape::Population { observation, .. } => observation
+                    .is_some_and(|population| self.observation.owns_population(population)),
+                _ => true,
+            })
+    }
 }
 
 impl<'a> ProofObservation<'a> {
@@ -434,6 +483,23 @@ where
 
     fn has_observation(&self) -> bool {
         true
+    }
+}
+
+impl<'a, Job, D> ObservedProofMember<'a, Job, D> {
+    /// Borrow the exact checked execution scope for population material.
+    pub fn population_scope<Snapshot, Abi>(&self) -> ProofPopulationScope<'a>
+    where
+        Job: MemberSource<'a, Snapshot, Abi, Declarations = D>,
+        D: Declarations<'a>,
+    {
+        ProofPopulationScope {
+            observation: self.domains.original,
+            member: self.original.original(),
+            requirement: self.domains.requirement,
+            bounds: self.domains.bounds,
+            storage: self.domains.storage,
+        }
     }
 }
 
@@ -934,6 +1000,7 @@ impl<'package> BarePackage<'package> {
                         },
                         usage,
                     )
+                    .with_snapshot_limits(limits)
                     .owned_by_preparation(&original.prepared.instance),
                 ))
             }
@@ -1677,7 +1744,8 @@ impl<'package> BarePackage<'package> {
                             out_of_range: Vec::new(),
                         },
                         usage,
-                    ),
+                    )
+                    .with_snapshot_limits(provision.limits),
                 ))
             }
             Err(failure) => not_admitted(failure),

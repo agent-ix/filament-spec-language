@@ -635,6 +635,12 @@ fn observed_member_material_borrows_the_original_admission() {
         assert!(prepare_member(&selected, &bounds, &different_storage).is_err());
         let prepared = bare.prepare_observed_member(&selected).unwrap();
         let program = prepared.program();
+        let scope = selected.population_scope();
+        assert!(scope.owns_program(program));
+        assert!(scope.observation().same(first));
+        assert!(std::ptr::eq(scope.execution().0, &bounds));
+        assert!(std::ptr::eq(scope.execution().1, &storage));
+        assert_eq!(scope.relationship_rows(), None);
         assert!(matches!(
             program.shape(program.reads().next().unwrap().shape()),
             Some(Shape::Ref(_))

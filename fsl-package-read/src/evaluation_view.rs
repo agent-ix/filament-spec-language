@@ -130,6 +130,7 @@ impl<'package> AdmittedEvaluationView<'package> {
                         reader: self.reader.clone(),
                         model_selection: model.clone(),
                         identity: selected.clone(),
+                        snapshot_limits: Some(limits),
                         #[cfg(feature = "std")]
                         population_values: SnapshotPopulationValues(environment.object_owner()),
                         observation: Observation {
@@ -493,6 +494,7 @@ pub struct AdmittedProtocolObservation<'view> {
     reader: Option<ReaderBacking<'view>>,
     model_selection: DomainPackageRef,
     identity: DocumentRef,
+    snapshot_limits: Option<ObservationLimits>,
     #[cfg(feature = "std")]
     population_values: SnapshotPopulationValues,
     observation: Observation,
@@ -557,6 +559,7 @@ impl<'view> AdmittedProtocolObservation<'view> {
             reader: None,
             model_selection,
             identity,
+            snapshot_limits: None,
             population_values: SnapshotPopulationValues(observation.environment.object_owner()),
             observation,
             usage,
@@ -566,6 +569,12 @@ impl<'view> AdmittedProtocolObservation<'view> {
     #[cfg(feature = "std")]
     pub(crate) fn owned_by_preparation(mut self, original: &Arc<()>) -> Self {
         self.prepared_model = Some(Arc::clone(original));
+        self
+    }
+
+    #[cfg(feature = "std")]
+    pub(crate) fn with_snapshot_limits(mut self, limits: ObservationLimits) -> Self {
+        self.snapshot_limits = Some(limits);
         self
     }
 
@@ -584,6 +593,11 @@ impl<'view> AdmittedProtocolObservation<'view> {
     /// FR-106 admission usage, separate from S6a evaluation charges.
     pub fn usage(&self) -> AdmissionUsage {
         self.usage
+    }
+
+    /// The original document ceilings, when this authority had a document.
+    pub fn snapshot_limits(&self) -> Option<ObservationLimits> {
+        self.snapshot_limits
     }
 
     /// The admitted snapshot identity.
