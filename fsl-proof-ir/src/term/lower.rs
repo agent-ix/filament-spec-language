@@ -5,7 +5,7 @@ use filament_contract_model::{
     CheckedApplicationOperation, CheckedLiteralValue, CheckedNodeId, CheckedTerm,
     ExactTypeProjection, ExactTypeProjectionBoundedError,
 };
-use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
+use filament_exact::{Bounds, IeeeValue, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
 
 use crate::law::{CatalogLaw, ExactApplication, Law, OperationId};
@@ -591,9 +591,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 self.bounds,
                 self.storage,
             )?),
+            CheckedLiteralValue::Float32Bits(bits) => Value::Float(IeeeValue::binary32(bits)),
+            CheckedLiteralValue::Float64Bits(bits) => Value::Float(IeeeValue::binary64(bits)),
             CheckedLiteralValue::Decimal { .. }
-            | CheckedLiteralValue::Float32Bits(_)
-            | CheckedLiteralValue::Float64Bits(_)
             | CheckedLiteralValue::Text(_)
             | CheckedLiteralValue::String(_)
             | CheckedLiteralValue::Bytes(_)
