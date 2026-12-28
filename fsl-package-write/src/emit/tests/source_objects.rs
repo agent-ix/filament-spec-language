@@ -2719,6 +2719,9 @@ fn shared_union_transport_keeps_clock_declarations_separate_from_active_data() {
     let input = census.bindings().next().unwrap();
     let domain = package.project_exact_type_bounded(input.target(), &identities, &bounds, &storage).unwrap();
     let condition = census.condition();
+    let goal = package
+        .project_exact_type_bounded(condition.type_subject(), &identities, &bounds, &storage)
+        .unwrap();
     let source = Source {
         function,
         identities: &identities,
@@ -2727,7 +2730,7 @@ fn shared_union_transport_keeps_clock_declarations_separate_from_active_data() {
         arms: &arms,
         reads: [
             input.project(domain.value_type()).unwrap(),
-            ReadSite::project(condition.original(), condition.phase(), 0, condition.path(), &ValueType::Boolean),
+            ReadSite::project(condition.original(), condition.phase(), 0, condition.path(), goal.value_type()),
         ],
         bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
     };
