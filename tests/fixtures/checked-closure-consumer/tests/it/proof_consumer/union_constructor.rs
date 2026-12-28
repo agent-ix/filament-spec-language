@@ -77,6 +77,7 @@ function circle using v(radius: Integer): Figure pure {{ {body} }}
             &row.type_handle,
             Nominal::Sum(SumDeclaration::Union(declaration), &arms),
         )),
+        quantity_scope: None,
     };
     let function = package
         .resolved_graph()

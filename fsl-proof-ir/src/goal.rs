@@ -5,7 +5,7 @@ use filament_exact::{Bounds, StorageBudget, Value};
 use ix_trace_rs::implements;
 
 use crate::rule::RuleKind;
-use crate::shape::Shape;
+use crate::shape::{QuantityDomain, ScalarLaw, Shape};
 use crate::term::{
     BlockId, Diagnostic, DiagnosticCode, Eval, GoalId, Occurrence, Program, ProgramId,
     ProofRefusal, Site, SiteId, Slot,
@@ -21,7 +21,10 @@ fn check_reached_value<'source>(
     (bounds, storage): (&Bounds, &StorageBudget),
 ) -> Result<(), ProofRefusal<'source>> {
     let refuse = |code| Diagnostic::at(code, program.original());
-    if matches!(program.shape(site.shape()), Some(Shape::Ref(_))) {
+    if matches!(
+        program.shape(site.shape()),
+        Some(Shape::Ref(_) | Shape::Scalar(ScalarLaw::Quantity(QuantityDomain::Carrier(_))))
+    ) {
         admit(program, site.shape(), value, bounds, storage).map_err(|error| match error {
             TransportError::Stopped(stop) => ProofRefusal::Stopped(stop),
             TransportError::MissingObservation(_) => refuse(DiagnosticCode::MissingMember).into(),

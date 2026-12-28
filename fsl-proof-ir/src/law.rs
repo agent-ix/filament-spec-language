@@ -13,15 +13,19 @@ use ix_trace_rs::implements;
 use crate::term::{Instantiation, Occurrence, Profile, ShapeId};
 
 mod ieee;
+mod quantity;
 use ieee::IeeeConversion;
+use quantity::{QuantityApplication, QuantitySource};
 
 /// An observation retained by a reached scalar primitive in the proof program.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ScalarObservation {
     /// The IEEE operation's nonempty exception flags.
     IeeeFlags(IeeeFlags),
     /// Information lost when converting an IEEE value to an exact rational.
     IeeeExactLoss(IeeeExactLoss),
+    /// Rounding loss retained by the checked quantity's Decimal carrier.
+    DecimalLoss(filament_exact::DecimalLoss),
 }
 
 /// The semantic recipes in ADR-005 §5.2.
@@ -110,6 +114,7 @@ pub struct CatalogLaw<'a> {
     operation: OperationId,
     checked: &'a CheckedApplicationOperation,
     profile: Option<Profile>,
+    quantity: Option<QuantitySource<'a>>,
 }
 
 impl<'a> CatalogLaw<'a> {
@@ -124,6 +129,7 @@ impl<'a> CatalogLaw<'a> {
             operation,
             checked,
             profile: Some(profile),
+            quantity: None,
         })
     }
 
@@ -135,6 +141,7 @@ impl<'a> CatalogLaw<'a> {
             operation,
             checked,
             profile: None,
+            quantity: None,
         };
         law.exact_application()?;
         Some(law)
@@ -147,6 +154,7 @@ impl<'a> CatalogLaw<'a> {
             operation,
             checked,
             profile: None,
+            quantity: None,
         })
     }
 
@@ -165,8 +173,26 @@ impl<'a> CatalogLaw<'a> {
         self.profile
     }
 
-    pub(crate) fn exact_application(&self) -> Option<ExactApplication> {
+    pub(crate) fn bind_quantity(
+        &mut self,
+        domain: &'a ValueType,
+        (types, units): (
+            &'a filament_semantic_value::declaration::TypeEnvironment,
+            &'a filament_semantic_value::quantity::UnitScope<'a>,
+        ),
+    ) {
+        self.quantity = Some(QuantitySource {
+            domain,
+            types,
+            units,
+        });
+    }
+
+    pub(crate) fn exact_application(&self) -> Option<ExactApplication<'a>> {
         match self.operation {
+            OperationId::QuantityConvert => {
+                QuantityApplication::from_checked(self).map(ExactApplication::QuantityConvert)
+            }
             OperationId::IeeeToFloat32
             | OperationId::IeeeToFloat64
             | OperationId::IeeeToRational
@@ -201,7 +227,7 @@ impl<'a> CatalogLaw<'a> {
 
 /// The strict exact operations currently connected to their native evaluator.
 #[derive(Clone, Copy)]
-pub(crate) enum ExactApplication {
+pub(crate) enum ExactApplication<'a> {
     IntegerOrder(OrderingOperator),
     IntegerNegate,
     IntegerBinary(IntegerBinary),
@@ -209,6 +235,7 @@ pub(crate) enum ExactApplication {
     IntegerModulus,
     BooleanNot,
     RationalNarrow,
+    QuantityConvert(QuantityApplication<'a>),
     ReferenceUpcast,
     CollectionLiteral(CollectionKind),
     CollectionSize,
@@ -225,7 +252,7 @@ pub(crate) enum IntegerBinary {
     Multiply,
 }
 
-impl ExactApplication {
+impl ExactApplication<'_> {
     pub(crate) fn admits_domains<'a>(
         self,
         mut operands: impl ExactSizeIterator<Item = &'a ValueType>,
@@ -257,6 +284,12 @@ impl ExactApplication {
                 matches!(result, ValueType::Rational(_))
                     && operands.len() == 1
                     && matches!(operands.next(), Some(ValueType::Rational(_)))
+            }
+            Self::QuantityConvert(conversion) => {
+                operands.len() == 1
+                    && operands
+                        .next()
+                        .is_some_and(|source| conversion.admits(source, result))
             }
             Self::ReferenceUpcast => {
                 matches!(result, ValueType::Reference(_))
@@ -325,15 +358,23 @@ impl ExactApplication {
         target: &ValueType,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Option<(Value, Option<ScalarObservation>)>, Stop> {
-        if let Self::Ieee(conversion) = self {
+    ) -> Result<Option<(Result<Value, Stop>, Option<ScalarObservation>)>, Stop> {
+        if let Self::QuantityConvert(conversion) = self {
             let [operand] = operands else {
                 return Ok(None);
             };
             return conversion.evaluate(operand, target, bounds, storage);
         }
+        if let Self::Ieee(conversion) = self {
+            let [operand] = operands else {
+                return Ok(None);
+            };
+            return conversion
+                .evaluate(operand, target, bounds, storage)
+                .map(|result| result.map(|(value, observation)| (Ok(value), observation)));
+        }
         self.evaluate_value(operands, target, bounds, storage)
-            .map(|result| result.map(|value| (value, None)))
+            .map(|result| result.map(|value| (Ok(value), None)))
     }
 
     fn evaluate_value(
@@ -468,7 +509,7 @@ impl ExactApplication {
     }
 }
 
-const STRICT_EXACT: &[(OperationId, ExactApplication)] = &[
+const STRICT_EXACT: &[(OperationId, ExactApplication<'static>)] = &[
     (OperationId::IntegerNegate, ExactApplication::IntegerNegate),
     (
         OperationId::IntegerAdd,

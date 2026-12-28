@@ -11,6 +11,7 @@ use filament_exact::{
     PopulationId, StorageBudget, StorageClass, Value, ValueLimits, ValueType,
 };
 use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::{declaration::TypeEnvironment, quantity::UnitScope};
 use fsl_proof_ir::goal::{EvidenceIdentity, Goal, GoalKind, GoalValue};
 use fsl_proof_ir::inventory::ProofTool;
 use fsl_proof_ir::rule::RuleKind;
@@ -122,11 +123,19 @@ impl<'a> MemberSource<'a, &'a str, Abi> for OriginalMember<'a> {
 struct OriginalTypes<'a> {
     identities: &'a SelectedExactIdentities,
     nominal: Option<(&'a NodeKey, Nominal<'a>)>,
+    quantity_scope: Option<(&'a CheckedPackageV2, &'a TypeEnvironment, &'a UnitScope<'a>)>,
 }
 
 impl<'a> Declarations<'a> for OriginalTypes<'a> {
     fn exact_identities(&self) -> &SelectedExactIdentities {
         self.identities
+    }
+    fn quantity_scope(
+        &self,
+        package: &'a CheckedPackageV2,
+    ) -> Option<(&'a TypeEnvironment, &'a UnitScope<'a>)> {
+        let (original, types, units) = self.quantity_scope?;
+        std::ptr::eq(original, package).then_some((types, units))
     }
     fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>> {
         self.nominal
@@ -360,6 +369,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
             &record.record_key,
             Nominal::Product(ProductDeclaration::Record(declaration), &fields),
         )),
+        quantity_scope: None,
     };
     let snapshot = SNAPSHOT;
     let item = ["contract_subject".to_owned(), "label".to_owned()];
@@ -812,7 +822,11 @@ fn with_generated_scalar_goal(
 ) {
     with_generated_goal(
         package,
-        &SelectedExactIdentities::default(),
+        OriginalTypes {
+            identities: &SelectedExactIdentities::default(),
+            nominal: None,
+            quantity_scope: None,
+        },
         bounds,
         storage,
         check,
@@ -833,12 +847,22 @@ fn with_witnessed_generated_goal(
         .expect("the emitted checked unit supplies its original witness rows")
         .identities
         .expect("the original fixture has selected exact identities");
-    with_generated_goal(package, &identities, bounds, storage, check);
+    with_generated_goal(
+        package,
+        OriginalTypes {
+            identities: &identities,
+            nominal: None,
+            quantity_scope: None,
+        },
+        bounds,
+        storage,
+        check,
+    );
 }
 
 fn with_generated_goal(
     package: &CheckedPackageV2,
-    identities: &SelectedExactIdentities,
+    types: OriginalTypes<'_>,
     bounds: &filament_exact::Bounds,
     storage: &StorageBudget,
     check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
@@ -867,10 +891,7 @@ fn with_generated_goal(
     let CheckedTerm::Reference { target: result } = body else {
         panic!("one exact source body")
     };
-    let types = OriginalTypes {
-        identities,
-        nominal: None,
-    };
+    let identities = types.identities;
     let input_type = package
         .project_exact_type_bounded(input, identities, bounds, storage)
         .unwrap();
@@ -1119,5 +1140,7 @@ mod lazy;
 mod linked_result;
 #[path = "proof_consumer/model_union.rs"]
 mod model_union;
+#[path = "proof_consumer/quantity.rs"]
+mod quantity;
 #[path = "proof_consumer/union_constructor.rs"]
 mod union_constructor;

@@ -128,6 +128,7 @@ fn check_control(
     let types = OriginalTypes {
         identities: &identities,
         nominal: None,
+        quantity_scope: None,
     };
     let member = OriginalMember {
         occurrence: original,

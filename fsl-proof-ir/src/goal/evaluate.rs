@@ -260,13 +260,15 @@ impl<'program, 'source> Goal<'program, 'source> {
                         }
                     };
                     let cause = |reason| match law.operation().recipe() {
-                        Recipe::Ieee | Recipe::Collection => Cause::Semantic(*law_id, reason),
+                        Recipe::Ieee | Recipe::Quantity | Recipe::Collection => {
+                            Cause::Semantic(*law_id, reason)
+                        }
                         _ if law.operation() == OperationId::RationalNarrow => {
                             Cause::Semantic(*law_id, reason)
                         }
                         _ => Cause::Domain(*law_id),
                     };
-                    match value {
+                    let value = match value {
                         Ok(value) => {
                             let (value, observation) = value.ok_or_else(invalid)?;
                             if let Some(observation) = observation {
@@ -280,6 +282,10 @@ impl<'program, 'source> Goal<'program, 'source> {
                             }
                             value
                         }
+                        Err(stop) => Err(stop),
+                    };
+                    match value {
+                        Ok(value) => value,
                         Err(Stop::Semantic(reason @ SemanticStop::Undefined(_))) => {
                             return self.reify(
                                 self.evidence(),

@@ -139,6 +139,7 @@ fn selected_model_union_preserves_authored_arm_order_and_payload_owners() {
                 &row.type_handle,
                 Nominal::Sum(SumDeclaration::Union(declaration), &arms),
             )),
+            quantity_scope: None,
         };
         let member = OriginalMember {
             occurrence,

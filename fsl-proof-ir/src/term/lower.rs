@@ -559,7 +559,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
     fn apply(
         &mut self,
         term: &'a CheckedTerm,
-        law: CatalogLaw<'a>,
+        mut law: CatalogLaw<'a>,
         target: (SiteId, ShapeId, &'a ValueType),
         first: usize,
     ) -> Result<(), ProofRefusal<'a>> {
@@ -589,6 +589,16 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 Some(false) => return Err(self.invalid()),
                 None => return Err(self.missing()),
             }
+        }
+        if matches!(exact, ExactApplication::QuantityConvert(_)) {
+            let [operand] = operands else {
+                return Err(self.invalid());
+            };
+            let scope = self
+                .declarations
+                .quantity_scope(self.original.occurrence().package())
+                .ok_or_else(|| self.missing())?;
+            law.bind_quantity(operand.domain, scope);
         }
         let CheckedTerm::Application {
             operation,

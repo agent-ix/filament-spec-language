@@ -650,6 +650,19 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         self.declarations.exact_identities()
     }
 
+    fn quantity_scope(
+        &self,
+        package: &'a CheckedPackageV2,
+    ) -> Option<(
+        &'a filament_semantic_value::declaration::TypeEnvironment,
+        &'a filament_semantic_value::quantity::UnitScope<'a>,
+    )> {
+        if !std::ptr::eq(package, self.original.package) {
+            return None;
+        }
+        self.declarations.quantity_scope(package)
+    }
+
     fn inferred_type(
         &self,
         package: &'a CheckedPackageV2,
