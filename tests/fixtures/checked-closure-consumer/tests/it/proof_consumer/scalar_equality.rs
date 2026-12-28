@@ -260,11 +260,10 @@ fn original_text_equality_matches_native_under_the_selected_profile() {
             OperationId::TextNe,
             [("é", "e\u{301}", equivalent), ("é", "é", true)],
             |text, bounds, storage| {
-                Value::Text(
-                    text_from_str(text, &domain, bounds, storage)
-                        .into_stop()
-                        .unwrap(),
-                )
+                let Outcome::Completed(text) = text_from_str(text, &domain, bounds, storage) else {
+                    panic!("the fixture must admit Text under the original profile");
+                };
+                Value::Text(text)
             },
         );
     }

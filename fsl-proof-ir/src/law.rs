@@ -1170,11 +1170,10 @@ mod tests {
             )
             .unwrap());
 
-        let value = ExactValue::Text(
-            text_from_str("e\u{301}", &nfc, &bounds, &storage)
-                .into_stop()
-                .unwrap(),
-        );
+        let Outcome::Completed(text) = text_from_str("e\u{301}", &nfc, &bounds, &storage) else {
+            panic!("the fixture must admit decomposed Text before tightening the bound");
+        };
+        let value = ExactValue::Text(text);
         assert!(matches!(
             application.evaluate(&[&value, &value], &ValueType::Boolean, &narrow, &storage),
             Err(Stop::ValueLimit {
