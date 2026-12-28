@@ -1055,7 +1055,7 @@ impl Exploration<'_, '_, '_> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Explored, ModelCheckRefusal> {
         walk.graph.stats = GraphStats {
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             generated_model_initial_states: self.system.generated_initial_count(),
             nodes: widen(walk.graph.nodes.len()),
             edges: widen(walk.transitions),
@@ -1135,9 +1135,9 @@ impl Exploration<'_, '_, '_> {
             reason = "fsl-replay may be built with its test-support counts while this crate is not"
         )]
         let stats = RunStats {
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             generated_model_initial_states: graph.stats.generated_model_initial_states,
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             constructed_protocol_initial_states: 0,
             product_states: graph.stats.nodes,
             product_edges: graph.stats.edges,

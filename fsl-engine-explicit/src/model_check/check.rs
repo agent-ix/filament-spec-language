@@ -1451,7 +1451,7 @@ fn check_safety<'a>(
         let mut run = Run {
             accounting,
             system: &system,
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             initial_counts: None,
             fairness: item.fairness(),
             reducer: Some(&system),
@@ -2668,7 +2668,7 @@ impl ProtocolRun<'_> {
         let mut run = Run {
             accounting,
             system,
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             initial_counts: None,
             fairness: &fairness,
             reducer: (self.constraint.is_some() || self.partial_order)
@@ -2879,11 +2879,11 @@ struct Plan {
 )]
 fn sum(left: RunStats, right: RunStats) -> RunStats {
     RunStats {
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         generated_model_initial_states: left
             .generated_model_initial_states
             .saturating_add(right.generated_model_initial_states),
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         constructed_protocol_initial_states: left
             .constructed_protocol_initial_states
             .saturating_add(right.constructed_protocol_initial_states),
@@ -3031,7 +3031,7 @@ fn check_reduced<'a>(
             let mut run = Run {
                 accounting: accounting.as_deref_mut(),
                 system: &system,
-                #[cfg(any(test, feature = "test-support"))]
+                #[cfg(feature = "test-support")]
                 initial_counts: None,
                 fairness: item.fairness(),
                 reducer: Some(&system),
@@ -3779,10 +3779,10 @@ pub(super) enum Admitted {
 /// states generated so far are the ones admitted before the budget refused.
 #[implements("FR-126-AC-26")]
 fn initial_admission_stats(system: &ModelSystem<'_>) -> RunStats {
-    #[cfg(not(any(test, feature = "test-support")))]
+    #[cfg(not(feature = "test-support"))]
     let _ = system;
     RunStats {
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         generated_model_initial_states: system.generated_model_initial_states(),
         ..RunStats::default()
     }
@@ -4244,7 +4244,7 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     system: &'r S,
     /// Initial admission only. Physical reconstruction remains visible on the subject.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     initial_counts: Option<(u64, u64)>,
     /// The item's fairness set over the subject, which every counterexample
     /// carries: empty for the deadlock-freedom item (FR-123, FR-212).
@@ -4624,7 +4624,7 @@ where
             && self.instance_limited.is_empty()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     fn initial_counts(&self) -> (u64, u64) {
         (
             self.system.generated_model_initial_states(),
@@ -4638,13 +4638,13 @@ where
         reason = "fsl-replay may be built with its test-support counts while this crate is not"
     )]
     fn stats(&self) -> RunStats {
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         let (generated_model_initial_states, constructed_protocol_initial_states) =
             self.initial_counts.unwrap_or_else(|| self.initial_counts());
         RunStats {
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             generated_model_initial_states,
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             constructed_protocol_initial_states,
             product_states: widen(self.nodes.len()),
             product_edges: widen(self.edges),
@@ -5363,7 +5363,7 @@ where
         };
         // Include even the root that crossed the limit, before any recovery
         // calls the initial iterator again to rebuild an expanded node.
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         {
             self.initial_counts = Some(self.initial_counts());
         }
