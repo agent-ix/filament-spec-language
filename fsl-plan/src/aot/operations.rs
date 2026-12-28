@@ -214,7 +214,9 @@ impl FrozenOperation {
             KernelOp::BuildCollection { .. } => Kind::BuildCollection,
             KernelOp::Present => Kind::Present,
             KernelOp::OptionValue => Kind::OptionValue,
-            KernelOp::OptionSome { boolean, integer } => Kind::OptionSome { boolean, integer },
+            KernelOp::OptionSome {
+                boolean, integer, ..
+            } => Kind::OptionSome { boolean, integer },
             KernelOp::Field { .. } => Kind::Field,
             KernelOp::Attribute { .. } => return unsupported("attribute access", location),
             KernelOp::Navigate { .. } => return unsupported("relationship navigation", location),
