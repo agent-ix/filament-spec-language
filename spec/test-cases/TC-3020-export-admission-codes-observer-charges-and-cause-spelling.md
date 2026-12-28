@@ -24,7 +24,7 @@ Verify the structured refusal codes of malformed export members, the `unsupporte
 8. Export a program whose checked package admission refuses `invalid_package`, and one with a missing import.
 9. Export with a `protocols` binding an analyze request accepts, then with an unknown member in it.
 10. On a host with neither `FSL_TOOL_JAVA` nor `FSL_TOOL_TLA2TOOLS` set, export the counter's `Bounded` to TLA+ with `observer` `tlc` and `output` `{"file": "m.tla"}`, then with `export.nodes` 1 added.
-11. Export the counter's no-initial temporal clause `T` to TLA+ without limits. Count all export definitions N in the target text, counting one statement for `CONSTANTS`, each contiguous `ASSUME`, and `VARIABLES` separately. Independently find the least `export.nodes` C that permits classification, then export with `export.steps` C + N and C + N - 1, with a fresh output path for each.
+11. Export the counter's no-initial temporal clause `T` to TLA+ without limits. Count all export definitions N in the target text, counting one statement for `CONSTANTS`, each contiguous `ASSUME`, and `VARIABLES` separately. Independently find the least `export.nodes` C that permits classification, then export with `export.steps` C + N to `exact.tla` and C + N - 1 to the distinct `under.tla` path.
 
 ## Expected Results
 
@@ -38,4 +38,4 @@ Verify the structured refusal codes of malformed export members, the `unsupporte
 - Step 8: each keeps its own code, cause, locus and exit; neither exits 30.
 - Step 9: admitted with the binding; then the analyze reader's refusal at `/request/export/protocols/0`, exit 20.
 - Step 10: `refused`, `unsupported_projection`/`tool-unavailable`, `export.refusal` holding exactly `code`, `cause`, `capability` `observer`, `observer` `tlc`, `tool` `tlc`, a non-empty string `reason` and `details` `{"path": "/request/export/observer"}`; exit 21, `last_stage` null, no text, package or file; the same with `export.nodes` 1, not `incomplete`.
-- Step 11: under C + N the export is `assembled`, exit 0. Under C + N - 1 it is `incomplete`, `records` `[]`, with `limit-reached` `steps`, value C + N - 1 and setting `export.steps`, exit 22; it has no target text, package or output file.
+- Step 11: under C + N the export is `assembled`, exit 0, and `exact.tla` exists with bytes equal to the unbounded target text. Under C + N - 1 it is `incomplete`, `records` `[]`, with cause `{"type": "limit-reached", "limit": "steps", "value": C + N - 1, "setting": "export.steps"}`, exit 22; it has no `target_text` or `package` member and no `under.tla` file.

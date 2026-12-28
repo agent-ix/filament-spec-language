@@ -572,6 +572,7 @@ fn tla_conditional_prelude_steps_have_an_exact_boundary() {
     let exact_steps = classification_charge + n;
 
     let mut exact_member = export_member(Target::Tla, &["T"]);
+    exact_member["output"] = json!({"file": "exact.tla"});
     exact_member["limits"] = json!({"export.steps": exact_steps});
     let exact_path = counter_case(directory.path(), Some(&unit), exact_member, false);
     let (exit, exact) = run(&exact_path);
@@ -579,6 +580,11 @@ fn tla_conditional_prelude_steps_have_an_exact_boundary() {
     let exact_text = exact["export"]["target_text"]
         .as_str()
         .expect("target text");
+    assert_eq!(exact_text, text);
+    assert_eq!(
+        std::fs::read(directory.path().join("exact.tla")).unwrap(),
+        text.as_bytes()
+    );
 
     let mut under_member = export_member(Target::Tla, &["T"]);
     under_member["output"] = json!({"file": "under.tla"});
@@ -588,6 +594,8 @@ fn tla_conditional_prelude_steps_have_an_exact_boundary() {
     assert_eq!(exit, 22, "{under}");
     assert_eq!(under["export"]["status"], "incomplete", "{under}");
     assert_eq!(under["export"]["records"], json!([]), "{under}");
+    assert_eq!(under["export"]["cause"]["type"], "limit-reached", "{under}");
+    assert_eq!(under["export"]["cause"]["limit"], "steps", "{under}");
     assert_eq!(
         under["export"]["cause"]["value"],
         exact_steps - 1,
@@ -597,10 +605,9 @@ fn tla_conditional_prelude_steps_have_an_exact_boundary() {
         under["export"]["cause"]["setting"], "export.steps",
         "{under}"
     );
-    assert!(under["export"]["target_text"].is_null(), "{under}");
-    assert!(under["export"]["package"].is_null(), "{under}");
+    assert!(under["export"].get("target_text").is_none(), "{under}");
+    assert!(under["export"].get("package").is_none(), "{under}");
     assert!(!directory.path().join("under.tla").exists());
-    assert!(exact_text.contains("VARIABLES "));
 }
 
 /// FSpec FR-651 "Fidelity", FR-121: a hyperproperty is an obligation of the
