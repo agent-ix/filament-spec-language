@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Compare the QSL and TLC reachable-state graphs for the QSL-1907 models.
 //!
-//! `fsl-bench-tlc-compare matrix` runs the six paired cases (two-phase commit
-//! and mutex at sizes 3, 5, and 7) and prints CSV rows. TLC runs in an official
+//! `fsl-bench-tlc-compare matrix` runs the paired cases (two-phase commit
+//! and mutex) and prints CSV rows. TLC runs in an official
 //! Eclipse Temurin JRE container. The official jar is downloaded to a Rust-
 //! owned temporary directory, verified by SHA256, and removed at exit.
 
@@ -441,12 +441,36 @@ fn fixture(family: Family, size: usize) -> Model {
         }
     }
     let field_names: Vec<String> = fields.iter().map(|(name, _)| name.clone()).collect();
-    transitions.push(action(&field_names, &[], &[]));
-    let relation = transitions.join(" or ");
-    let body = format!(
-        "post Step using v on M::System::step {{ {relation} }}\n\
-         possible Reachable using v over (system: M::System) {{ true }}\n"
-    );
+    // Keep each action as a separate operation. A disjunction inside one
+    // operation makes the enumerator form the Cartesian candidate product
+    // before it can reject all but one branch (notably expensive at n=7).
+    let mut operations = Vec::with_capacity(transitions.len() + 1);
+    let mut clauses = Vec::with_capacity(transitions.len() + 2);
+    for (index, transition) in transitions.into_iter().enumerate() {
+        let name = format!("step{index}");
+        operations.push(Operation {
+            name: name.clone(),
+            parameters: Vec::new(),
+            modifies: field_names.clone(),
+        });
+        clauses.push(format!(
+            "post Step{index} using v on M::System::{name} {{ {transition} }}"
+        ));
+    }
+    // Keep the historical no-op as its own labeled operation so graph closure
+    // and interpreter-order controls can report its contribution separately.
+    let noop_name = format!("step{}", operations.len());
+    operations.push(Operation {
+        name: noop_name.clone(),
+        parameters: Vec::new(),
+        modifies: field_names.clone(),
+    });
+    clauses.push(format!(
+        "post NoOp using v on M::System::{noop_name} {{ {} }}",
+        action(&field_names, &[], &[])
+    ));
+    clauses.push("possible Reachable using v over (system: M::System) { true }".to_owned());
+    let body = format!("{}\n", clauses.join("\n"));
     Model {
         package,
         object: "System".to_owned(),
@@ -454,11 +478,7 @@ fn fixture(family: Family, size: usize) -> Model {
         symmetric: false,
         integers: integer_types,
         fields,
-        operations: vec![Operation {
-            name: "step".to_owned(),
-            parameters: Vec::new(),
-            modifies: field_names,
-        }],
+        operations,
         profiles: String::new(),
         body,
         objects: vec![("system".to_owned(), initial)],
