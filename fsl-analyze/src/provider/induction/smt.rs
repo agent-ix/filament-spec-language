@@ -398,7 +398,7 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
                 Ok(Some(sidecars))
             }
             _ => Err(Refusal::Unverified(SmtProofCheck::Unencodable {
-                part: InductionQueryPart::Base,
+                part: fsl_replay::QueryPart::Base,
             })),
         }
     }
