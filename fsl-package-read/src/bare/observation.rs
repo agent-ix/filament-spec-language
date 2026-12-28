@@ -30,7 +30,9 @@ use ix_trace_rs::implements;
 
 use super::BarePackage;
 use crate::AdmittedProtocolObservation;
-use fsl_proof_ir::shape::{Declarations, DomainSite, Nominal, ReferenceDomain};
+use fsl_proof_ir::shape::{
+    Declarations, DomainSite, Nominal, ReferenceDomain, ReferenceTypeCatalog,
+};
 use fsl_proof_ir::term::{
     prepare_member, Bounds as ProofBounds, Diagnostic, DiagnosticCode, Invocation, MemberOrigin,
     MemberSource, Occurrence, PreparedMember, ProofRefusal, ReadSite,
@@ -126,9 +128,11 @@ impl<'a> ProofObservation<'a> {
                     .types
                     .conforms(target, member, bounds, storage)?
             {
-                return Ok(Some(ReferenceDomain::project(
+                return Ok(Some(ReferenceDomain::project_members(
                     target,
                     binding.population_id(),
+                    binding.member_types(),
+                    self.prepared,
                 )));
             }
         }
@@ -301,7 +305,14 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
                 self.storage,
             )
             .map(|binding| {
-                binding.map(|binding| ReferenceDomain::project(target, binding.population_id()))
+                binding.map(|binding| {
+                    ReferenceDomain::project_members(
+                        target,
+                        binding.population_id(),
+                        binding.member_types(),
+                        self.original.prepared,
+                    )
+                })
             })
     }
 
@@ -384,6 +395,18 @@ impl PreparedProtocolModel {
     #[implements("FR-226-AC-9", "FR-533-AC-5")]
     pub fn clock_declarations(&self) -> &ClockDeclarationTable {
         &self.clock_declarations
+    }
+}
+
+impl ReferenceTypeCatalog for PreparedProtocolModel {
+    fn conforms(
+        &self,
+        actual: &EffectiveId,
+        expected: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        self.model.types.conforms(actual, expected, bounds, storage)
     }
 }
 

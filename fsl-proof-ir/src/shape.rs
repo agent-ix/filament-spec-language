@@ -2,9 +2,10 @@
 //! Semantic shapes, separate from any tool's physical representation.
 
 use filament_exact::{
-    BoundedQuantityType, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType,
-    DecimalType, EffectiveId, EnumShape, FloatType, IntegerInterval, MapType, NodeKey,
-    PopulationId, RationalDomain, TextType, UnionMember, UnitId, ValueType,
+    BoundedQuantityType, Bounds, CardinalityBound, CarriedQuantityType, CollectionKind,
+    CollectionType, DecimalType, EffectiveId, EnumShape, FloatType, IntegerInterval, MapType,
+    NodeKey, ObjectReference, PopulationId, RationalDomain, Stop, StorageBudget, TextType,
+    UnionMember, UnitId, UniverseId, ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -221,12 +222,60 @@ pub enum SumDeclaration<'a> {
 pub struct ReferenceDomain<'a> {
     pub(crate) target: &'a EffectiveId,
     pub(crate) population: &'a PopulationId,
+    source: Option<ReferenceMembers<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct ReferenceMembers<'a> {
+    declared: &'a [(EffectiveId, UniverseId)],
+    types: &'a dyn ReferenceTypeCatalog,
+}
+
+impl std::fmt::Debug for ReferenceMembers<'_> {
+    fn fmt(&self, printer: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        printer.debug_list().entries(self.declared).finish()
+    }
+}
+
+/// The original model's bounded type conformity relation.
+pub trait ReferenceTypeCatalog: Sync {
+    /// Whether `actual` conforms to `expected`, including identity.
+    fn conforms(
+        &self,
+        actual: &EffectiveId,
+        expected: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop>;
 }
 
 impl<'a> ReferenceDomain<'a> {
     /// Borrow the checked target and population from their original admission.
     pub const fn project(target: &'a EffectiveId, population: &'a PopulationId) -> Self {
-        Self { target, population }
+        Self {
+            target,
+            population,
+            source: None,
+        }
+    }
+
+    /// Retain the original model's concrete type and universe witnesses.
+    ///
+    /// The declaration owner supplies the population's existing provenance
+    /// and its original model. This projection does not inspect the current
+    /// live object keys.
+    #[implements("FSpec-FR-840-AC-5")]
+    pub fn project_members(
+        target: &'a EffectiveId,
+        population: &'a PopulationId,
+        declared: &'a [(EffectiveId, UniverseId)],
+        types: &'a dyn ReferenceTypeCatalog,
+    ) -> Self {
+        Self {
+            target,
+            population,
+            source: Some(ReferenceMembers { declared, types }),
+        }
     }
 
     /// The declared target; runtime liveness is a separate observation.
@@ -236,6 +285,37 @@ impl<'a> ReferenceDomain<'a> {
     /// The original population that owns the identity.
     pub const fn population(&self) -> &'a PopulationId {
         self.population
+    }
+
+    /// Check the dynamic type and universe independently of object liveness.
+    ///
+    /// A domain with no original population membership loan cannot establish
+    /// validity, even for an equal declared effective type.
+    pub fn admits(
+        &self,
+        value: &ObjectReference,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<bool>, Stop> {
+        let Some(source) = self.source else {
+            return Ok(None);
+        };
+        let actual = value.object_type();
+        if !source
+            .types
+            .conforms(actual, self.target, bounds, storage)?
+        {
+            return Ok(Some(false));
+        }
+        for (member, universe) in source.declared {
+            bounds.poll()?;
+            if universe == value.universe()
+                && source.types.conforms(actual, member, bounds, storage)?
+            {
+                return Ok(Some(true));
+            }
+        }
+        Ok(Some(false))
     }
 }
 
@@ -380,6 +460,72 @@ mod tests {
     use filament_contract_model::exact_fixture as fixture;
     use filament_exact::{IeeeWidth, PathSegment, QuantityCarrier, RoundingMode, TextProfile};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-840-AC-2", "FSpec-FR-840-AC-5")]
+    fn reference_admission_checks_concrete_type_and_universe_without_liveness() {
+        use filament_exact::ObjectId;
+
+        struct Model {
+            base: EffectiveId,
+            child: EffectiveId,
+        }
+
+        impl ReferenceTypeCatalog for Model {
+            fn conforms(
+                &self,
+                actual: &EffectiveId,
+                expected: &EffectiveId,
+                bounds: &Bounds,
+                _: &StorageBudget,
+            ) -> Result<bool, Stop> {
+                bounds.poll()?;
+                Ok(actual == expected || (actual == &self.child && expected == &self.base))
+            }
+        }
+
+        let bounds = fixture::bounds();
+        let storage = fixture::storage();
+        let node = |name: &str| {
+            fixture::node_key("proof-shapes", vec![PathSegment::Text(name.into())], 0).unwrap()
+        };
+        let model = Model {
+            base: fixture::effective(None, fixture::original("proof-shapes", "Base")),
+            child: fixture::effective(None, fixture::original("proof-shapes", "Child")),
+        };
+        let population = PopulationId::construct(node("objects"), &bounds, &storage).unwrap();
+        let original = UniverseId::construct(node("original"), &bounds, &storage).unwrap();
+        let foreign = UniverseId::construct(node("foreign"), &bounds, &storage).unwrap();
+        let declared = [(model.base.clone(), original.clone())];
+        let make = |universe, dynamic| {
+            ObjectReference::construct(
+                universe,
+                dynamic,
+                ObjectId::construct("unresolved-key".into(), &bounds, &storage).unwrap(),
+                &bounds,
+                &storage,
+            )
+            .unwrap()
+        };
+        let domain = ReferenceDomain::project_members(&model.base, &population, &declared, &model);
+        let absent = make(original, model.child.clone());
+        assert_eq!(
+            domain.admits(&absent, &bounds, &storage).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            domain
+                .admits(&make(foreign, model.child.clone()), &bounds, &storage)
+                .unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            ReferenceDomain::project(&model.base, &population)
+                .admits(&absent, &bounds, &storage)
+                .unwrap(),
+            None
+        );
+    }
 
     #[test]
     #[trace("FSpec-FR-840-AC-5")]

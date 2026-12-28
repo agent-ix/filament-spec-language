@@ -26,6 +26,8 @@ pub enum TransportError {
     ForeignLaw(LawId),
     /// A production operation was supplied different bounds or storage owners.
     ForeignScope,
+    /// The original model identity witnesses were not included in the shape.
+    MissingObservation(ShapeId),
     /// The nominal binding, carrier or slot shape does not match.
     Domain(ShapeId),
     /// A supplied count violates its original declaration.
@@ -529,6 +531,17 @@ impl<'program, 'value> Walk<'program, '_, 'value> {
                 visit(Occurrence::Exact(value))?;
                 Children::None
             }
+            (Shape::Ref(domain), Value::Reference(reference)) => {
+                if self.checking {
+                    match domain.admits(reference, self.bounds, self.storage)? {
+                        Some(true) => {}
+                        Some(false) => return Err(wrong()),
+                        None => return Err(TransportError::MissingObservation(id)),
+                    }
+                }
+                visit(Occurrence::Exact(value))?;
+                Children::None
+            }
             (
                 Shape::Scalar(ScalarLaw::Quantity(QuantityDomain::Carrier(carried))),
                 Value::Quantity(quantity),
@@ -542,7 +555,7 @@ impl<'program, 'value> Walk<'program, '_, 'value> {
                 visit(Occurrence::Exact(value))?;
                 Children::None
             }
-            (Shape::Scalar(_) | Shape::Tag(_) | Shape::Ref(_), _) => {
+            (Shape::Scalar(_) | Shape::Tag(_), _) => {
                 if self.checking
                     && !domain
                         .ok_or_else(wrong)?
