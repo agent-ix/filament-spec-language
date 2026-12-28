@@ -215,19 +215,45 @@ impl<'a> CatalogLaw<'a> {
         Some(law)
     }
 
-    /// The checked query's native collection visit, when it has a single body binder.
+    /// The checked query's native visit, including the map stage of `flatMap`.
     pub fn collection_visit(&self) -> Option<CollectionVisit> {
         match self.operation {
             OperationId::CollectionCount => Some(CollectionVisit::Count),
             OperationId::CollectionExists => Some(CollectionVisit::Exists),
             OperationId::CollectionFilter => Some(CollectionVisit::Filter),
             OperationId::CollectionForall => Some(CollectionVisit::Forall),
-            OperationId::CollectionMap => Some(CollectionVisit::Map),
+            OperationId::CollectionMap | OperationId::CollectionFlatMap => {
+                Some(CollectionVisit::Map)
+            }
             OperationId::CollectionSumInteger
             | OperationId::CollectionSumRational
             | OperationId::CollectionSumDecimal => Some(CollectionVisit::Sum),
             _ => None,
         }
+    }
+
+    pub(crate) fn admits_flat_map(
+        &self,
+        source: &ValueType,
+        body: &ValueType,
+        result: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        let (
+            ValueType::Collection(source),
+            ValueType::Collection(inner),
+            ValueType::Collection(result),
+        ) = (source, body, result)
+        else {
+            return Ok(false);
+        };
+        Ok(self.operation == OperationId::CollectionFlatMap
+            && source.kind() == result.kind()
+            && (!source.kind().is_ordered() || inner.kind().is_ordered())
+            && inner
+                .element()
+                .try_eq_bounded(result.element(), bounds, storage)?)
     }
 
     pub(crate) fn admits_exact_sum(&self, summand: &ValueType, total: &ValueType) -> bool {

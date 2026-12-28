@@ -32,7 +32,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         let [source] = &self.operands[first..] else {
             return Err(self.invalid());
         };
-        let ValueType::Collection(source_domain) = source.domain else {
+        let source_type = source.domain;
+        let ValueType::Collection(source_domain) = source_type else {
             return Err(self.invalid());
         };
         let source_shape = self.builder.slots[source.slot.ordinal() as usize];
@@ -74,8 +75,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         if !valid_result {
             return Err(self.invalid());
         }
+        let flat_map = law.operation() == OperationId::CollectionFlatMap;
         let result = match law.collection_visit() {
-            Some(CollectionVisit::Sum) => {
+            Some(visit) if visit == CollectionVisit::Sum || flat_map => {
                 let package = self.original.occurrence().package();
                 let subject = match body {
                     CheckedTerm::Reference { target } => {
@@ -87,8 +89,22 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     CheckedTerm::Literal { type_id, .. } => type_id,
                     _ => return Err(self.missing()),
                 };
-                let result = self.result_site(body, subject, Placement::Inferred)?;
-                if !law.admits_exact_sum(result.2, target.2) {
+                let result = if flat_map
+                    && self.project_type(subject)?.value_type().try_eq_bounded(
+                        domain,
+                        self.bounds,
+                        self.storage,
+                    )? {
+                    self.query_body_site(body, domain)?
+                } else {
+                    self.result_site(body, subject, Placement::Inferred)?
+                };
+                let valid = if flat_map {
+                    law.admits_flat_map(source_type, result.2, target.2, self.bounds, self.storage)?
+                } else {
+                    law.admits_exact_sum(result.2, target.2)
+                };
+                if !valid {
                     return Err(self.invalid());
                 }
                 result
@@ -98,21 +114,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     (Some(CollectionVisit::Map), ValueType::Collection(result)) => result.element(),
                     _ => &BOOLEAN_DOMAIN,
                 };
-                let read = ReadSite::project(
-                    self.original.occurrence(),
-                    self.original.phase(),
-                    self.original.lane(),
-                    body,
-                    domain,
-                );
-                let shape = self.builder.project_shape(
-                    read,
-                    self.declarations,
-                    self.bounds,
-                    self.storage,
-                )?;
-                let site = self.site_at(body, shape, domain)?;
-                (site, shape, domain)
+                self.query_body_site(body, domain)?
             }
         };
         let child = self.child(None)?;
@@ -143,6 +145,25 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             placement: Placement::Arm(result),
         })?;
         Ok(())
+    }
+
+    fn query_body_site(
+        &mut self,
+        body: &'a CheckedTerm,
+        domain: &'a ValueType,
+    ) -> Result<Target<'a>, ProofRefusal<'a>> {
+        let read = ReadSite::project(
+            self.original.occurrence(),
+            self.original.phase(),
+            self.original.lane(),
+            body,
+            domain,
+        );
+        let shape =
+            self.builder
+                .project_shape(read, self.declarations, self.bounds, self.storage)?;
+        let site = self.site_at(body, shape, domain)?;
+        Ok((site, shape, domain))
     }
 
     pub(super) fn end_query(

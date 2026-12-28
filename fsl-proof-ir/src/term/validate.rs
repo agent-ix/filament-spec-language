@@ -238,9 +238,18 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                         let result_shape = self.slots[result.index as usize];
                         let result_domain = &shapes[result_shape.index as usize];
                         let output = instruction.outputs()[0].1;
-                        let valid_result = if law.collection_visit()
-                            == Some(crate::law::CollectionVisit::Map)
-                        {
+                        let valid_result = if law.operation() == OperationId::CollectionFlatMap {
+                            match (
+                                self.shape_domains[source.index as usize],
+                                self.shape_domains[result_shape.index as usize],
+                                self.shape_domains[output.index as usize],
+                            ) {
+                                (Some(source), Some(body), Some(result)) => {
+                                    law.admits_flat_map(source, body, result, bounds, owner)?
+                                }
+                                _ => false,
+                            }
+                        } else if law.collection_visit() == Some(crate::law::CollectionVisit::Map) {
                             let Shape::Seq { elem, .. } = &shapes[output.index as usize] else {
                                 return Err(invalid.into());
                             };

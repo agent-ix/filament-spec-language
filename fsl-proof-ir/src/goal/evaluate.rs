@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Evaluate the sealed instruction order for the selected assertion.
 
-use filament_exact::{Bounds, SemanticStop, Stop, Value};
+use filament_exact::{Bounds, SemanticStop, Stop, Value, ValueType};
 use fsl_eval_kernel::collections::{Shape as QueryShape, Spec, ValueCollectionHalt};
 use ix_trace_rs::implements;
 
@@ -524,11 +524,11 @@ impl<'program, 'source> Goal<'program, 'source> {
                     ) {
                         return Ok(Eval::Incomplete(instruction.site(), Cause::Unsupported));
                     }
-                    let [source] = instruction.inputs() else {
+                    let [source_slot] = instruction.inputs() else {
                         return Err(invalid().into());
                     };
                     let (_, Value::Collection(source)) =
-                        value_at(&slots, *source, bounds, invalid())?
+                        value_at(&slots, *source_slot, bounds, invalid())?
                     else {
                         return Err(invalid().into());
                     };
@@ -543,11 +543,33 @@ impl<'program, 'source> Goal<'program, 'source> {
                     }
                     let target = program.site(instruction.site()).ok_or_else(invalid)?;
                     let spec = Spec::new(QueryShape::Query(visit), target.read().domain());
+                    let flat_map = if catalog.operation() == OperationId::CollectionFlatMap {
+                        let domain = |slot| {
+                            program
+                                .slot_shape(slot)
+                                .and_then(|shape| program.shape_domain(shape))
+                        };
+                        let Some(ValueType::Collection(outer)) = domain(*source_slot) else {
+                            return Err(invalid().into());
+                        };
+                        let [body] = instruction.children() else {
+                            return Err(invalid().into());
+                        };
+                        let [result] = program.blocks()[body.0.ordinal() as usize].exit().inputs()
+                        else {
+                            return Err(invalid().into());
+                        };
+                        let body = domain(*result).ok_or_else(invalid)?;
+                        Some((&**outer, body))
+                    } else {
+                        None
+                    };
                     match iteration::State::start(
                         instruction,
                         *law,
                         spec,
                         source.clone(),
+                        flat_map,
                         (bounds, storage),
                     ) {
                         Ok(state) => advancing = Some((state, None)),

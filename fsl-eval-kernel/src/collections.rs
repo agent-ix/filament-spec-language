@@ -12,9 +12,9 @@ pub use filament_checked::node::Visit;
 use filament_exact::{
     compare_keys, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
     form, form_grouped, member_equal, Bounds, CollectionKind, CollectionType, CollectionValue,
-    Decimal, DecimalOperation, Integer, IntegerArithmetic, IntegerInterval, Rational,
-    RationalArithmetic, Refusal, SemanticStop, Stop, StorageBudget, Undefined, Value, ValueArc,
-    ValueType,
+    Decimal, DecimalOperation, Integer, IntegerArithmetic, IntegerInterval, Needed, PhysicalStop,
+    Rational, RationalArithmetic, Refusal, SemanticStop, Stop, StorageBudget, Undefined, Value,
+    ValueArc, ValueType,
 };
 
 use crate::value_stop::{admit_occurrences, into_stop, refused, undefined};
@@ -163,6 +163,7 @@ pub fn flatten(
         ));
     };
     let mut produced = Vec::new();
+    let mut scratch = ctx.builder().reserve(0)?;
     let mut total = 0_u64;
     for inner in outer.elements() {
         let Value::Collection(inner) = inner else {
@@ -172,10 +173,35 @@ pub fn flatten(
         };
         total = total.saturating_add(u64::try_from(inner.elements().len()).unwrap_or(u64::MAX));
         admit_occurrences(ctx.bounds(), total)?;
+        let unavailable = || {
+            Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            })
+        };
+        let required = usize::try_from(total).map_err(|_| unavailable())?;
+        if required > produced.capacity() {
+            let capacity = required.max(produced.capacity().saturating_mul(2));
+            let requested = capacity
+                .checked_mul(std::mem::size_of::<Value>())
+                .ok_or_else(unavailable)?;
+            let replacement = ctx
+                .builder()
+                .reserve(u64::try_from(requested).map_err(|_| unavailable())?)?;
+            produced
+                .try_reserve_exact(capacity - produced.len())
+                .map_err(|_| {
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: requested,
+                    })
+                })?;
+            scratch = replacement;
+        }
         for element in inner.elements() {
             produced.push(element.checked_copy(ctx.bounds(), ctx.builder())?);
         }
     }
+    // Exact takes custody and charges this buffer's capacity in `form`.
+    drop(scratch);
     Ok(into_stop(form(
         result_type,
         produced,

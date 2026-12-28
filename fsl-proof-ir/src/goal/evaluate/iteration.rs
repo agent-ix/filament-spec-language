@@ -2,10 +2,11 @@
 //! Suspend and resume the native collection iterator at checked body edges.
 
 use filament_exact::{
-    Bounds, CollectionValue, DecimalLoss, StorageBudget, StorageLease, Value, ValueArc,
+    Bounds, CardinalityBound, CollectionType, CollectionValue, DecimalLoss, StorageBudget,
+    StorageLease, Value, ValueArc, ValueType,
 };
 use fsl_eval_kernel::collections::{
-    sum_exact, Absorbed, Finished, Flow, Iteration, Shape, Spec, ValueCollectionHalt,
+    flatten, sum_exact, Absorbed, Finished, Flow, Iteration, Shape, Spec, ValueCollectionHalt,
 };
 
 use crate::law::CollectionVisit;
@@ -16,6 +17,7 @@ pub(super) struct State<'program, 'source> {
     pub(super) law: LawId,
     spec: Spec<'source>,
     native: Iteration,
+    flat_map: Option<(&'source CollectionType, &'source ValueType)>,
     kept: StorageLease,
 }
 
@@ -31,6 +33,7 @@ impl<'program, 'source> State<'program, 'source> {
         law: LawId,
         spec: Spec<'source>,
         source: ValueArc<CollectionValue>,
+        flat_map: Option<(&'source CollectionType, &'source ValueType)>,
         scope: (&Bounds, &StorageBudget),
     ) -> Result<Self, ValueCollectionHalt> {
         Ok(Self {
@@ -38,6 +41,7 @@ impl<'program, 'source> State<'program, 'source> {
             law,
             spec,
             native: Iteration::start(&spec, source, None, false, &scope)?,
+            flat_map,
             kept: scope.1.reserve(0)?,
         })
     }
@@ -78,7 +82,41 @@ impl<'program, 'source> State<'program, 'source> {
         match self.native.next(&scope)? {
             Flow::Visit { element, .. } => Ok(Step::Visit(self, element)),
             Flow::Exhausted => {
-                let Finished { value, .. } = self.native.finish(&self.spec, false, &scope)?;
+                let value = if let Some((outer, body)) = self.flat_map {
+                    // Form the map first. Its collection kind determines the checked
+                    // order and duplicate handling before any inner elements are copied.
+                    let mapped_bound = outer.bound().map(|bound| {
+                        if outer.kind().is_unique() && bound.minimum() > 1 {
+                            CardinalityBound::new(1, bound.maximum()).expect("nonempty map bounds")
+                        } else {
+                            bound
+                        }
+                    });
+                    let mapped_type = ValueType::collection(
+                        CollectionType::new(
+                            outer.kind(),
+                            body.checked_copy(scope.0, scope.1)?,
+                            mapped_bound,
+                        ),
+                        scope.0,
+                        scope.1,
+                    )?;
+                    let mapped = Spec::new(self.spec.shape(), &mapped_type);
+                    // Finishing moves the results into Exact, which charges their
+                    // capacity. No positions are kept beyond this map.
+                    self.native.sources = Vec::new();
+                    drop(self.kept);
+                    let Finished {
+                        value: Value::Collection(mapped),
+                        ..
+                    } = self.native.finish(&mapped, false, &scope)?
+                    else {
+                        return Err(ValueCollectionHalt::Fault("proof-flat-map-result-type"));
+                    };
+                    flatten(self.spec.value_type(), &mapped, &scope)?
+                } else {
+                    self.native.finish(&self.spec, false, &scope)?.value
+                };
                 Ok(Step::Complete(value))
             }
         }
