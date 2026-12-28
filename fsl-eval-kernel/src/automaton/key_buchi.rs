@@ -146,7 +146,9 @@ impl BuchiStates {
             .encoded(max_bytes)
             .map_err(TranslationRefusal::Key)?;
         Ok(Self {
-            context,
+            // Büchi keys reuse one immutable context across every reached
+            // state; keep per-key envelope construction from copying it.
+            context: Enc::shared(context),
             context_octets,
             max_bytes,
             shape,
