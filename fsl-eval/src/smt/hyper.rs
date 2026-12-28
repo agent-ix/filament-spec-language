@@ -977,7 +977,7 @@ impl<'q> Product<'q, '_> {
                     self.storage,
                 )?)?;
                 if right == depth {
-                    distinct.extend(self.undefined_steps_into(depth, joint)?);
+                    distinct.extend(self.undefined_steps_into(depth, joint)?)?;
                 }
                 script.assert(
                     &Term::any(distinct, self.bounds, self.storage)?,
@@ -1008,7 +1008,7 @@ impl<'q> Product<'q, '_> {
                 for atom in atoms {
                     let (value, defined) = self.atom(*atom, position)?;
                     values.insert(atom.index(), value);
-                    definedness.push(Term::not(defined, self.bounds, self.storage)?);
+                    definedness.push(Term::not(defined, self.bounds, self.storage)?)?;
                 }
                 disjuncts.push(Term::not(
                     self.predicate(*operand, &values)?,
@@ -1036,7 +1036,7 @@ impl<'q> Product<'q, '_> {
                         self.atom(*atom, position)?.1,
                         self.bounds,
                         self.storage,
-                    )?);
+                    )?)?;
                 }
             }
         }

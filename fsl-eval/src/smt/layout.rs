@@ -3750,7 +3750,7 @@ mod recursive_equality_tests {
     use filament_exact::{CollectionKind, Integer};
     use ix_trace_rs::trace;
 
-    fn constant(name: impl Into<String>) -> super::Term {
+    fn constant(name: impl AsRef<str>) -> super::Term {
         let (bounds, storage) = crate::test_support::context();
         super::Term::constant(name, &bounds, &storage).expect("test term admitted")
     }

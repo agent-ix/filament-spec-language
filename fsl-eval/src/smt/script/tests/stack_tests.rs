@@ -14,7 +14,7 @@ fn real(value: i64, bounds: &Bounds, storage: &StorageBudget) -> Term {
     Term::real(Integer::from(value), bounds, storage).expect("the fixture real fits")
 }
 
-fn constant(value: impl Into<String>, bounds: &Bounds, storage: &StorageBudget) -> Term {
+fn constant(value: impl AsRef<str>, bounds: &Bounds, storage: &StorageBudget) -> Term {
     Term::constant(value, bounds, storage).expect("the fixture symbol fits")
 }
 

@@ -287,6 +287,12 @@ impl PartialEq<&str> for ChargedText {
     }
 }
 
+impl PartialEq<String> for ChargedText {
+    fn eq(&self, other: &String) -> bool {
+        self.value == other.as_str()
+    }
+}
+
 impl Deref for StoredText {
     type Target = str;
 

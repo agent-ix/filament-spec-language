@@ -414,7 +414,7 @@ impl CopyFacts {
                 defined.checked_copy(bounds, storage)?,
                 bounds,
                 storage,
-            )?);
+            )?)?;
             failures.push(Term::all(failure, bounds, storage)?);
             earlier.push(Term::all([defined, value], bounds, storage)?);
         }
@@ -492,7 +492,7 @@ impl CopyFacts {
                     ],
                     bounds,
                     storage,
-                )?);
+                )?)?;
                 broken.push(Term::all(failure, bounds, storage)?);
                 ready.push(holds_here.checked_copy(bounds, storage)?);
                 accepted.push(holds_here);
@@ -500,7 +500,7 @@ impl CopyFacts {
         }
         let enabled = if terminal {
             let mut enabled = Term::copies(&earlier, bounds, storage)?;
-            enabled.push(Term::any(ready, bounds, storage)?);
+            enabled.push(Term::any(ready, bounds, storage)?)?;
             Some(Term::all(enabled, bounds, storage)?)
         } else {
             None
