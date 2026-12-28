@@ -1128,6 +1128,18 @@ impl PackedValueType {
     }
 }
 
+fn compare_packed_map_keys(
+    left: &Value,
+    right: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Ordering>, Stop> {
+    if let (Value::Float(left), Value::Float(right)) = (left, right) {
+        return Ok(Some(left.total_order_key().cmp(&right.total_order_key())));
+    }
+    filament_exact::compare_keys(left, right, bounds, storage)
+}
+
 fn bits_for_count(count: usize) -> Option<u8> {
     if count == 0 {
         return None;
@@ -1420,6 +1432,45 @@ mod tests {
             assert_eq!(packed, reversed, "map rows use canonical key order");
             let restored = unpack(&layout, &packed).expect("map restores");
             assert_eq!(pack(&layout, &restored), Some(packed));
+
+            let float_map_type = MapType::new(ValueType::Binary64, range(), bound)
+                .expect("bounded float-key map type");
+            let float_entries = vec![
+                (
+                    Value::Float(IeeeValue::binary64(0x8000_0000_0000_0000)),
+                    Value::Integer(Integer::from(3_i64)),
+                ),
+                (
+                    Value::Float(IeeeValue::binary64(0)),
+                    Value::Integer(Integer::from(4_i64)),
+                ),
+            ];
+            let float_map = from_admitted_map(
+                float_map_type
+                    .checked_copy(bounds, storage)
+                    .expect("float map type copy"),
+                float_entries.clone(),
+                bounds,
+                storage,
+            )
+            .expect("valid bounded float-key map");
+            let reversed_float_map = from_admitted_map(
+                float_map_type
+                    .checked_copy(bounds, storage)
+                    .expect("float map type copy"),
+                float_entries.into_iter().rev().collect(),
+                bounds,
+                storage,
+            )
+            .expect("same bounded float-key map in reverse insertion order");
+            let float_layout = layout(ValueType::Map(admitted(float_map_type)));
+            let float_packed = pack(&float_layout, &state_with_value(float_map))
+                .expect("float map keys pack in canonical total order");
+            let reversed_float_packed = pack(&float_layout, &state_with_value(reversed_float_map))
+                .expect("reversed float map keys pack");
+            assert_eq!(float_packed, reversed_float_packed);
+            let float_restored = unpack(&float_layout, &float_packed).expect("float map restores");
+            assert_eq!(pack(&float_layout, &float_restored), Some(float_packed));
 
             let row_bytes = layout.schema.bit_len.saturating_add(7) / 8;
             let row_lease = ModelRowArena::one_row_storage_bytes(row_bytes);
