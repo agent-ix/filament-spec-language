@@ -652,6 +652,9 @@ impl DeclarationRegions {
                 super::abstraction::AbstractionRefusal::InvalidRustSpelling {
                     span: Some(span),
                     ..
+                }
+                | super::abstraction::AbstractionRefusal::InvalidAdapter {
+                    span: Some(span), ..
                 } => at_span(*span),
                 super::abstraction::AbstractionRefusal::MissingRequiredValueView {
                     span, ..

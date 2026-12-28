@@ -67,10 +67,10 @@ mod time_model;
 mod value;
 
 pub use abstraction_declaration::{
-    AbstractionBindingForm, AbstractionDeclarationForm, FieldBindingForm, FrameBindingForm,
-    ObjectBindingForm, ParameterBindingForm, PopulationBindingForm, RelationshipBindingForm,
-    RelationshipSelectorForm, RelationshipSelectorKind, RustSpelling, ValueViewForm,
-    ValueViewMemberForm,
+    AbstractionBindingForm, AbstractionDeclarationForm, ConstructorForm, FieldBindingForm,
+    FieldSelectorForm, FrameBindingForm, ObjectBindingForm, OutcomeForm, ParameterBindingForm,
+    PopulationBindingForm, RelationshipBindingForm, RelationshipSelectorForm,
+    RelationshipSelectorKind, RustSpelling, ValueViewForm, ValueViewMemberForm,
 };
 pub use clause_text::{
     parse_clause_form, parse_clause_text, parse_type_text, ClauseTextRefusal, CLAUSE_TEXT_OFFSET,

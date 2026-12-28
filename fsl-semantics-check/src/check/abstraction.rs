@@ -33,12 +33,16 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_forms::{AbstractionBindingForm, NameForm, RelationshipSelectorKind, ValueViewForm};
+use fsl_forms::{
+    AbstractionBindingForm, FieldSelectorForm, FrameBindingForm, NameForm,
+    RelationshipSelectorKind, RustSpelling, ValueViewForm,
+};
 use fsl_foundation::{Code, Span};
 use ix_trace_rs::string_edge;
 
 use super::lowering::{
-    generated_location, model_node_content, population_node_content, AdmittedModel, SemanticNode,
+    generated_location, model_node_content, population_node_content, AdmittedModel,
+    SelectedModelUnion, SelectedModelUnionPayload, SemanticNode,
 };
 use super::node_key::{
     AbstractionTerm, FrameEntry, NodeKeyRefusal, ObjectEntry, PopulationEntry, RelationshipEntry,
@@ -124,6 +128,19 @@ pub struct ObjectBinding {
     pub identity: Option<RustField>,
     /// Each bound field's Rust field.
     pub fields: BTreeMap<Identifier, RustField>,
+    /// Constructor, getter and conversion selections authored for this object.
+    pub adapters: ObjectBindingAdapters,
+}
+
+/// Extra Rust entry points for building and observing an object.
+#[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ObjectBindingAdapters {
+    /// The constructor and its model arguments in call order.
+    pub constructor: Option<(RustPath, Vec<Identifier>)>,
+    /// Each model field observed through a getter.
+    pub getters: BTreeMap<Identifier, RustPath>,
+    /// The forward and inverse conversion for each selected field.
+    pub conversions: BTreeMap<Identifier, [RustPath; 2]>,
 }
 
 /// A population's binding (ADR-017 AR-2).
@@ -157,6 +174,21 @@ pub struct FrameBinding {
     pub receiver: RustReceiver,
     /// Each operation parameter's Rust parameter.
     pub parameters: BTreeMap<Identifier, RustParameter>,
+    /// Authored result, type, effect and executor selections.
+    pub adapters: FrameBindingAdapters,
+}
+
+/// Extra operation binding selections retained from the checked declaration.
+#[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct FrameBindingAdapters {
+    /// Rust constructor paths and their model result union tags.
+    pub outcomes: Option<BTreeMap<Vec<String>, Identifier>>,
+    /// Rust type arguments in receiver and method declaration order.
+    pub type_arguments: Option<Vec<RustPath>>,
+    /// Allowed model writes in canonical order. An empty set allows no writes.
+    pub effects: Option<BTreeSet<Identifier>>,
+    /// The controlled executor selected for asynchronous execution.
+    pub executor: Option<RustPath>,
 }
 
 /// One recursive value meaning carried by a binding (FSpec FR-451).
@@ -542,6 +574,15 @@ pub enum AbstractionRefusal {
         /// A source correction the author can apply.
         correction: String,
     },
+    /// A constructor, outcome or effect selection does not preserve the model binding.
+    InvalidAdapter {
+        /// The binding that owns the selector.
+        key: AbstractionKey,
+        /// The binding component that caused the refusal.
+        component: &'static str,
+        /// The offending token or the end of an incomplete selection.
+        span: Option<Span>,
+    },
     /// An explicit `means` type differs from the checked model value type.
     ValueViewTypeMismatch {
         /// The binding that owns the incorrect view.
@@ -641,6 +682,7 @@ impl AbstractionRefusal {
             | Self::MalformedDeclaration { .. }
             | Self::InvalidRustSpelling { .. }
             | Self::MissingRequiredValueView { .. }
+            | Self::InvalidAdapter { .. }
             | Self::ValueViewTypeMismatch { .. }
             | Self::RelationNodes(_) => Code::InvalidModelBinding,
             Self::Internal(_) => Code::RuntimeInvariant,
@@ -662,13 +704,141 @@ impl AbstractionRefusal {
             | Self::InvalidRustSpelling { .. }
             | Self::ValueViewTypeMismatch { .. }
             | Self::RelationNodes(_) => "malformed-declaration",
-            Self::MissingRequiredValueView { .. } => "unpreserved-model-meaning",
+            Self::MissingRequiredValueView { .. } | Self::InvalidAdapter { .. } => {
+                "unpreserved-model-meaning"
+            }
             Self::Internal(_) => "established-invariant-broken",
             Self::Guarantee(refusal) => refusal.cause(),
             Self::Composition(refusal) => refusal.cause(),
             Self::Induction(refusal) => refusal.cause(),
             Self::Stopped(stop) => super::refusal::stop_class(stop).1,
         }
+    }
+}
+
+fn invalid_adapter(
+    key: &AbstractionKey,
+    component: &'static str,
+    span: Option<Span>,
+) -> Box<AbstractionRefusal> {
+    Box::new(AbstractionRefusal::InvalidAdapter {
+        key: key.clone(),
+        component,
+        span,
+    })
+}
+
+fn checked_adapter_path(
+    key: &AbstractionKey,
+    spelling: &RustSpelling,
+) -> Result<RustPath, Box<AbstractionRefusal>> {
+    if let Some(defect) = super::path_defect(&spelling.text) {
+        let start = spelling.span.start + 1 + defect.offset;
+        return Err(Box::new(AbstractionRefusal::InvalidRustSpelling {
+            key: key.clone(),
+            span: Some(Span {
+                start,
+                end: start + defect.segment.len(),
+            }),
+            segment: defect.segment,
+        }));
+    }
+    Ok(RustPath::new(&spelling.text))
+}
+
+impl SourceCheckedGraph {
+    #[implements("FSpec-FR-450-AC-13", "FSpec-FR-450-AC-14")]
+    fn authored_frame_adapters(
+        &self,
+        form: &FrameBindingForm,
+        key: &AbstractionKey,
+        result: Option<&ValueType>,
+        has_effect_field: impl Fn(&str) -> bool,
+        exact: Exact<'_>,
+    ) -> Result<FrameBindingAdapters, Box<AbstractionRefusal>> {
+        let outcomes = if let Some(outcomes) = &form.outcomes {
+            let Some(ValueType::Composite(declaration)) = result else {
+                return Err(invalid_adapter(key, "result union", Some(form.span)));
+            };
+            let composite =
+                self.scope
+                    .types()
+                    .composite(declaration, exact.bounds(), exact.storage())?;
+            let Some(CompositeShape::Union(members)) = composite.map(|composite| composite.shape())
+            else {
+                return Err(invalid_adapter(key, "result union", Some(form.span)));
+            };
+            let mut rows: BTreeMap<Vec<String>, Identifier> = BTreeMap::new();
+            let mut tags = BTreeSet::new();
+            for outcome in outcomes {
+                let path = checked_adapter_path(key, &outcome.path)?;
+                let segments = path
+                    .as_str()
+                    .split("::")
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                if rows.keys().any(|previous| {
+                    previous.starts_with(&segments) || segments.starts_with(previous)
+                }) {
+                    return Err(invalid_adapter(
+                        key,
+                        "outcome path",
+                        Some(outcome.path.span),
+                    ));
+                }
+                let name = &outcome.tag.name;
+                let Some(tag) = exact.identifier(name)? else {
+                    return Err(invalid_adapter(key, "outcome tag", Some(outcome.tag.span)));
+                };
+                if !members.iter().any(|member| member.identifier() == name)
+                    || !tags.insert(tag.clone())
+                {
+                    return Err(invalid_adapter(key, "outcome tag", Some(outcome.tag.span)));
+                }
+                rows.insert(segments, tag);
+            }
+            if rows.len() != members.len() {
+                return Err(invalid_adapter(key, "outcome coverage", Some(form.span)));
+            }
+            Some(rows)
+        } else {
+            None
+        };
+        let type_arguments = form
+            .type_arguments
+            .as_ref()
+            .map(|arguments| {
+                arguments
+                    .iter()
+                    .map(|path| checked_adapter_path(key, path))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
+        let effects = if let Some(effects) = &form.effects {
+            let mut rows = BTreeSet::new();
+            for effect in effects {
+                let Some(name) = exact.identifier(&effect.name)? else {
+                    return Err(invalid_adapter(key, "effect", Some(effect.span)));
+                };
+                if !has_effect_field(name.as_str()) || !rows.insert(name) {
+                    return Err(invalid_adapter(key, "effect", Some(effect.span)));
+                }
+            }
+            Some(rows)
+        } else {
+            None
+        };
+        let executor = form
+            .executor
+            .as_ref()
+            .map(|path| checked_adapter_path(key, path))
+            .transpose()?;
+        Ok(FrameBindingAdapters {
+            outcomes,
+            type_arguments,
+            effects,
+            executor,
+        })
     }
 }
 
@@ -912,26 +1082,7 @@ impl SourceCheckedGraph {
                     .collect(),
             );
         }
-        let model_members = self
-            .semantic_graph
-            .node(type_node.clone())
-            .and_then(SemanticNode::record_member_nodes)
-            .map(|members| {
-                members
-                    .into_iter()
-                    .map(|(name, node)| (name.to_owned(), node))
-                    .collect()
-            })
-            .or_else(|| self.source_value_members(type_node))
-            .or_else(|| {
-                self.enum_members(type_node).map(|members| {
-                    members
-                        .into_iter()
-                        .map(|(name, node)| (name.to_owned(), node))
-                        .collect()
-                })
-            })
-            .unwrap_or_default();
+        let model_members = self.value_view_member_types(type_node);
         let members = model_members
             .into_iter()
             .map(|(name, child_type)| {
@@ -984,6 +1135,20 @@ impl SourceCheckedGraph {
 
     #[implements("FSpec-FR-451-AC-1")]
     fn value_view_member_types(&self, type_node: &NodeKey) -> BTreeMap<String, NodeKey> {
+        if let Some(union) = self.selected_union(type_node) {
+            return union
+                .cases
+                .iter()
+                .filter_map(|case| {
+                    let node = match &case.payload {
+                        SelectedModelUnionPayload::None => type_node,
+                        SelectedModelUnionPayload::Data { node, .. } => node,
+                        SelectedModelUnionPayload::Clock => return None,
+                    };
+                    Some((case.name.to_string(), node.clone()))
+                })
+                .collect();
+        }
         self.semantic_graph
             .node(type_node.clone())
             .and_then(SemanticNode::record_member_nodes)
@@ -1005,6 +1170,12 @@ impl SourceCheckedGraph {
             .unwrap_or_default()
             .into_iter()
             .collect()
+    }
+
+    fn selected_union(&self, type_node: &NodeKey) -> Option<&SelectedModelUnion> {
+        self.semantic_graph
+            .selected_model_unions()
+            .find_map(|(node, union)| (node == type_node).then_some(union))
     }
 
     #[implements("FSpec-FR-451-AC-1")]
@@ -1244,30 +1415,12 @@ impl SourceCheckedGraph {
                 members: BTreeMap::new(),
             });
         }
-        let declared = if matches!(expected_type, ValueType::Rational(_)) && form.is_some() {
-            self.rational_member_types()?
-        } else {
-            self.enum_members(type_node)
-                .map(|members| {
-                    members
-                        .into_iter()
-                        .map(|(name, node)| (name.to_owned(), node))
-                        .collect()
-                })
-                .or_else(|| self.source_value_members(type_node))
-                .or_else(|| {
-                    self.semantic_graph
-                        .node(type_node.clone())
-                        .and_then(SemanticNode::record_member_nodes)
-                        .map(|members| {
-                            members
-                                .into_iter()
-                                .map(|(name, node)| (name.to_owned(), node))
-                                .collect()
-                        })
-                })
-                .unwrap_or_default()
-        };
+        let declared: BTreeMap<_, _> =
+            if matches!(expected_type, ValueType::Rational(_)) && form.is_some() {
+                self.rational_member_types()?.into_iter().collect()
+            } else {
+                self.value_view_member_types(type_node)
+            };
         let tuple_members = match expected_type {
             ValueType::Composite(key) => self
                 .scope
@@ -1362,14 +1515,24 @@ impl SourceCheckedGraph {
                 }));
             }
             let nested_form = explicit.and_then(|member| member.view.as_ref());
-            let child_value_type = self
-                .composite_member_type(expected_type, &name, exact)?
-                .ok_or_else(|| {
-                    Box::new(AbstractionRefusal::Internal(InternalFault::new(
-                        "check.abstraction",
-                        "recursive-value-member-has-checked-type",
-                    )))
-                })?;
+            let union_type = self
+                .selected_union(type_node)
+                .and_then(|union| union.cases.iter().find(|case| case.name.as_ref() == name))
+                .and_then(|case| match &case.payload {
+                    SelectedModelUnionPayload::None => Some(expected_type),
+                    SelectedModelUnionPayload::Data { original_type, .. } => Some(original_type),
+                    SelectedModelUnionPayload::Clock => None,
+                });
+            let resolved_type = match union_type {
+                Some(ty) => Some(ty.checked_copy(exact.bounds(), exact.storage())?),
+                None => self.composite_member_type(expected_type, &name, exact)?,
+            };
+            let child_value_type = resolved_type.ok_or_else(|| {
+                Box::new(AbstractionRefusal::Internal(InternalFault::new(
+                    "check.abstraction",
+                    "recursive-value-member-has-checked-type",
+                )))
+            })?;
             let nested = self.authored_value_view(
                 &child_type,
                 &child_value_type,
@@ -1531,17 +1694,46 @@ impl SourceCheckedGraph {
                     ));
                 }
                 let mut fields = BTreeMap::new();
+                let mut adapters = ObjectBindingAdapters::default();
                 let mut written: BTreeMap<Identifier, (RustField, Span)> = BTreeMap::new();
                 for field in &form.fields {
                     let name = identifier(&field.field)?;
-                    if let Some(defect) = super::field_defect(&field.rust_field.text) {
+                    if adapters.getters.contains_key(&name)
+                        || (fields.contains_key(&name)
+                            && matches!(field.selector, FieldSelectorForm::Getter(_)))
+                    {
+                        return Err(invalid_adapter(
+                            &abstraction_key,
+                            "getter",
+                            Some(field.field.span),
+                        ));
+                    }
+                    if let Some([forward, inverse]) = &field.conversion {
+                        adapters.conversions.insert(
+                            name.clone(),
+                            [
+                                checked_adapter_path(&abstraction_key, forward)?,
+                                checked_adapter_path(&abstraction_key, inverse)?,
+                            ],
+                        );
+                    }
+                    let spelling = match &field.selector {
+                        FieldSelectorForm::Field(spelling) => spelling,
+                        FieldSelectorForm::Getter(spelling) => {
+                            adapters
+                                .getters
+                                .insert(name, checked_adapter_path(&abstraction_key, spelling)?);
+                            continue;
+                        }
+                    };
+                    if let Some(defect) = super::field_defect(&spelling.text) {
                         return Err(invalid_rust_spelling(
                             abstraction_key.clone(),
-                            &field.rust_field,
+                            spelling,
                             defect,
                         ));
                     }
-                    let rust = RustField::new(&field.rust_field.text);
+                    let rust = RustField::new(&spelling.text);
                     if let Some((first, first_span)) = written.get(&name) {
                         // FSpec FR-450 rule 4: a field bound twice, equal or
                         // not.
@@ -1580,6 +1772,7 @@ impl SourceCheckedGraph {
                             rust_type: RustPath::new(&form.rust_type.text),
                             identity,
                             fields,
+                            adapters,
                         },
                     });
                 };
@@ -1604,6 +1797,36 @@ impl SourceCheckedGraph {
                     })?
                     .into_iter()
                     .collect::<BTreeMap<_, _>>();
+                if let Some(constructor) = &form.constructor {
+                    let mut arguments = Vec::new();
+                    let mut seen = BTreeSet::new();
+                    for argument in &constructor.arguments {
+                        let name = identifier(argument)?;
+                        if !member_types.contains_key(name.as_str()) || !seen.insert(name.clone()) {
+                            return Err(invalid_adapter(
+                                &abstraction_key,
+                                "constructor argument",
+                                Some(argument.span),
+                            ));
+                        }
+                        arguments.push(name);
+                    }
+                    if arguments.len() != member_types.len() || arguments.len() != form.fields.len()
+                    {
+                        return Err(invalid_adapter(
+                            &abstraction_key,
+                            "constructor argument coverage",
+                            Some(Span {
+                                start: constructor.span.end.saturating_sub(1),
+                                end: constructor.span.end,
+                            }),
+                        ));
+                    }
+                    adapters.constructor = Some((
+                        checked_adapter_path(&abstraction_key, &constructor.path)?,
+                        arguments,
+                    ));
+                }
                 let object_context = self.checked.object_types().get(&key).ok_or_else(|| {
                     Box::new(AbstractionRefusal::Internal(InternalFault::new(
                         "check.abstraction",
@@ -1623,9 +1846,11 @@ impl SourceCheckedGraph {
                                 entry: MalformedEntry::UnknownField(name.clone()),
                             })
                         })?;
-                    if value_view_required(value_type, name.as_str() != field.rust_field.text)
-                        && field.view.is_none()
-                    {
+                    let renamed = match &field.selector {
+                        FieldSelectorForm::Field(rust) => name.as_str() != rust.text,
+                        FieldSelectorForm::Getter(_) => true,
+                    };
+                    if value_view_required(value_type, renamed) && field.view.is_none() {
                         let spelling = self.exact_value_type_spelling(
                             view_alias(&form.model_type.name),
                             value_type,
@@ -1680,6 +1905,7 @@ impl SourceCheckedGraph {
                         rust_type: RustPath::new(&form.rust_type.text),
                         identity,
                         fields,
+                        adapters,
                     },
                     views,
                 })
@@ -1889,7 +2115,7 @@ impl SourceCheckedGraph {
                     ..
                 } = self.scope.operations().resolve(
                     self.scope.types(),
-                    context_id,
+                    context_id.clone(),
                     key.operation.as_str(),
                     exact.bounds(),
                     exact.storage(),
@@ -2005,12 +2231,25 @@ impl SourceCheckedGraph {
                     }
                     None => None,
                 };
+                let adapters = self.authored_frame_adapters(
+                    form,
+                    &abstraction_key,
+                    operation_decl.result(),
+                    |name| {
+                        self.scope
+                            .types()
+                            .attribute(context_id.clone(), name)
+                            .is_some()
+                    },
+                    exact,
+                )?;
                 Ok(AuthoredBinding::FrameWithViews {
                     key,
                     value: FrameBinding {
                         function: RustPath::new(&form.function.text),
                         receiver: receiver_of(&form.receiver.text),
                         parameters,
+                        adapters,
                     },
                     views: BindingValueViews {
                         parameters: views,
@@ -2171,7 +2410,7 @@ impl SourceCheckedGraph {
                         entry: MalformedEntry::NotAnObjectType,
                     }));
                 }
-                for field in value.fields.keys() {
+                for field in value.fields.keys().chain(value.adapters.getters.keys()) {
                     if self
                         .scope
                         .types()
@@ -2182,6 +2421,62 @@ impl SourceCheckedGraph {
                             key: binding.key(),
                             entry: MalformedEntry::UnknownField(field.clone()),
                         }));
+                    }
+                }
+                let adapter_key = binding.key();
+                for field in value.adapters.getters.keys() {
+                    if value.fields.contains_key(field) {
+                        return Err(invalid_adapter(&adapter_key, "getter", None));
+                    }
+                }
+                for field in value.adapters.conversions.keys() {
+                    if !value.fields.contains_key(field)
+                        && !value.adapters.getters.contains_key(field)
+                    {
+                        return Err(invalid_adapter(&adapter_key, "field conversion", None));
+                    }
+                }
+                if let Some((_, args)) = &value.adapters.constructor {
+                    let Some(target) = self.checked.object_nodes().get(key) else {
+                        return Err(invalid_adapter(&adapter_key, "constructor context", None));
+                    };
+                    let members = self
+                        .source_value_members(target)
+                        .or_else(|| {
+                            self.semantic_graph
+                                .node(target.clone())?
+                                .source_object_member_nodes()
+                                .map(|members| {
+                                    members
+                                        .into_iter()
+                                        .map(|(name, node, _)| (name.to_owned(), node))
+                                        .collect()
+                                })
+                        })
+                        .unwrap_or_default();
+                    let fields = value
+                        .fields
+                        .keys()
+                        .chain(value.adapters.getters.keys())
+                        .map(|field| field.as_str())
+                        .collect::<BTreeSet<_>>();
+                    let ordered_arguments = args
+                        .iter()
+                        .map(|field| field.as_str())
+                        .collect::<BTreeSet<_>>();
+                    if args.is_empty()
+                        || args.len() != ordered_arguments.len()
+                        || fields != ordered_arguments
+                        || fields.len() != members.len()
+                        || !members
+                            .iter()
+                            .all(|(member, _)| fields.contains(member.as_str()))
+                    {
+                        return Err(invalid_adapter(
+                            &adapter_key,
+                            "constructor argument coverage",
+                            None,
+                        ));
                     }
                 }
                 Ok(())
@@ -2238,6 +2533,42 @@ impl SourceCheckedGraph {
                 };
                 if declaring != *context {
                     return Err(missing(binding.key()));
+                }
+                if let Some(effects) = &value.adapters.effects {
+                    if effects.iter().any(|effect| {
+                        self.scope
+                            .types()
+                            .attribute(context.clone(), effect.as_str())
+                            .is_none()
+                    }) {
+                        return Err(invalid_adapter(&binding.key(), "effect", None));
+                    }
+                }
+                if let Some(outcomes) = &value.adapters.outcomes {
+                    let union = self
+                        .checked
+                        .object_nodes()
+                        .get(&key.declaring)
+                        .and_then(|owner| self.source_result_node(owner, key.operation.as_str()))
+                        .and_then(|node| self.selected_union(node))
+                        .ok_or_else(|| invalid_adapter(&binding.key(), "result union", None))?;
+                    let tags: BTreeSet<_> = outcomes.values().map(|tag| tag.as_str()).collect();
+                    if tags.len() != outcomes.len()
+                        || tags.len() != union.cases.len()
+                        || !union
+                            .cases
+                            .iter()
+                            .all(|case| tags.contains(case.name.as_ref()))
+                    {
+                        return Err(invalid_adapter(&binding.key(), "outcome coverage", None));
+                    }
+                    let mut previous: Option<&[String]> = None;
+                    for path in outcomes.keys() {
+                        if previous.is_some_and(|prefix| path.starts_with(prefix)) {
+                            return Err(invalid_adapter(&binding.key(), "outcome path", None));
+                        }
+                        previous = Some(path);
+                    }
                 }
                 let malformed = |entry| {
                     Box::new(AbstractionRefusal::MalformedDeclaration {
@@ -2714,6 +3045,17 @@ fn validate_binding_rust_syntax(binding: &AuthoredBinding) -> Result<(), Box<Abs
                     return Err(invalid(defect));
                 }
             }
+            for selector in value
+                .adapters
+                .getters
+                .values()
+                .chain(value.adapters.conversions.values().flatten())
+                .chain(value.adapters.constructor.iter().map(|(path, _)| path))
+            {
+                if let Some(defect) = path(selector) {
+                    return Err(invalid(defect));
+                }
+            }
         }
         AuthoredBinding::Population { value, .. } => {
             if let Some(defect) = path(&value.collection) {
@@ -2748,6 +3090,35 @@ fn validate_binding_rust_syntax(binding: &AuthoredBinding) -> Result<(), Box<Abs
                     return Err(invalid(defect));
                 }
             }
+            for selector in value
+                .adapters
+                .type_arguments
+                .iter()
+                .flatten()
+                .chain(value.adapters.executor.iter())
+            {
+                if let Some(defect) = path(selector) {
+                    return Err(invalid(defect));
+                }
+            }
+            if value
+                .adapters
+                .type_arguments
+                .as_ref()
+                .is_some_and(Vec::is_empty)
+            {
+                return Err(invalid_adapter(&key, "type arguments", None));
+            }
+            if let Some(outcomes) = &value.adapters.outcomes {
+                if outcomes.is_empty() {
+                    return Err(invalid_adapter(&key, "outcome coverage", None));
+                }
+                for parts in outcomes.keys() {
+                    if let Some(defect) = super::path_defect(&parts.join("::")) {
+                        return Err(invalid(defect));
+                    }
+                }
+            }
         }
     }
     Ok(())
@@ -2774,6 +3145,7 @@ mod syntax_tests {
             AuthoredBinding::Object {
                 key: model.clone(),
                 value: ObjectBinding {
+                    adapters: Default::default(),
                     rust_type: RustPath::new("9lives"),
                     identity: None,
                     fields: BTreeMap::new(),
@@ -2782,6 +3154,7 @@ mod syntax_tests {
             AuthoredBinding::Object {
                 key: model.clone(),
                 value: ObjectBinding {
+                    adapters: Default::default(),
                     rust_type: RustPath::new("Order"),
                     identity: None,
                     fields: BTreeMap::from([(field, RustField::new("01"))]),
@@ -2796,6 +3169,7 @@ mod syntax_tests {
             AuthoredBinding::Frame {
                 key: operation,
                 value: FrameBinding {
+                    adapters: Default::default(),
                     function: RustPath::new("module::pay"),
                     receiver: RustReceiver::Parameter(RustParameter::new("0")),
                     parameters: BTreeMap::new(),
@@ -2910,10 +3284,12 @@ impl SourceCheckedGraph {
                             .identity
                             .as_ref()
                             .map(|field| field.as_str().to_owned()),
+                        value.adapters.clone(),
                         value
                             .fields
-                            .iter()
-                            .map(|(field, rust)| {
+                            .keys()
+                            .chain(value.adapters.getters.keys())
+                            .map(|field| {
                                 let type_node =
                                     value_types.get(field.as_str()).cloned().ok_or_else(|| {
                                         AbstractionNodeRefusal::Internal(Box::new(
@@ -2929,7 +3305,9 @@ impl SourceCheckedGraph {
                                     authored,
                                     &mut BTreeSet::new(),
                                 );
-                                Ok((field.as_str().to_owned(), rust.as_str().to_owned(), view))
+                                let rust =
+                                    value.fields.get(field).map(|rust| rust.as_str().to_owned());
+                                Ok((field.as_str().to_owned(), rust, view))
                             })
                             .collect::<Result<_, AbstractionNodeRefusal>>()?,
                     ));
@@ -3020,6 +3398,7 @@ impl SourceCheckedGraph {
                             })
                             .collect::<Result<_, AbstractionNodeRefusal>>()?,
                         result_view,
+                        value.adapters.clone(),
                     ));
                 }
                 (

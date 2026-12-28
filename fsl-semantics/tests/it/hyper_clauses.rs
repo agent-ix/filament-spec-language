@@ -1029,6 +1029,7 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
     let binding = AuthoredBinding::Frame {
         key: step.clone(),
         value: FrameBinding {
+            adapters: Default::default(),
             function: RustPath::new("vault::step"),
             receiver: RustReceiver::SelfValue,
             parameters: [(

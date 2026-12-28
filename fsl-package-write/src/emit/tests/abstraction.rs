@@ -60,6 +60,7 @@ fn config_object(version_field: &str) -> AuthoredBinding {
     AuthoredBinding::Object {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
+            adapters: Default::default(),
             rust_type: RustPath::new("ConfigVersion"),
             identity: None,
             fields: BTreeMap::from([
@@ -86,6 +87,7 @@ fn attempt_update(function: &str) -> AuthoredBinding {
             operation: identifier("attemptUpdate"),
         },
         value: FrameBinding {
+            adapters: Default::default(),
             function: RustPath::new(function),
             receiver: RustReceiver::SelfValue,
             parameters: BTreeMap::from([
@@ -334,6 +336,14 @@ fn checked_with_abstraction_options(
             title,
             variant_fixture::variant_type("Status", &["ready", "inactive"]),
         ]);
+        if result_type == Some(fixture::id("Outcome").as_str()) {
+            let mut outcome = variant_fixture::variant_type("Outcome", &["success", "short"]);
+            outcome["variants"][0]["payloadType"] = json!("ix://filament/native/Integer");
+            document_value["types"]
+                .as_array_mut()
+                .unwrap()
+                .push(outcome);
+        }
         document_value["constructs"].as_array_mut().unwrap().extend([
             json!({
                 "kind": {"module": fixture::base::BUSINESS, "name": "bounded"},
@@ -511,6 +521,10 @@ fn emit_source_abstraction() -> Emitted {
 
 fn emit_source_abstraction_text(source: &str) -> Emitted {
     let (document, package) = linked_with_abstraction(source);
+    emit_checked_abstraction(&document, package)
+}
+
+fn emit_checked_abstraction(document: &[u8], package: CheckedPackage) -> Emitted {
     let graph = package.checker_record();
     let source_ref = graph.source().clone();
     let emission = emit_package(&package, |location| {
@@ -525,7 +539,7 @@ fn emit_source_abstraction_text(source: &str) -> Emitted {
         evidence.support_feature(feature.as_str().unwrap());
     }
     evidence
-        .insert_domain_package_document(package_identity(&document), document.as_slice())
+        .insert_domain_package_document(package_identity(document), document)
         .expect("a fresh evidence key");
     Emitted {
         emission,
@@ -533,6 +547,100 @@ fn emit_source_abstraction_text(source: &str) -> Emitted {
         evidence,
         package,
     }
+}
+
+const SOURCE_BINDING_ADAPTERS: &str = r#"abstraction WalletLink using v {
+    type M::Base to "Account" identity field "id" construct "Account::new"(f, Base_id) {
+        Base_id to "id" means Integer;
+        f to get "Account::balance" via "to_model" inverse "from_model" means Integer;
+    };
+    operation M::ConfigVersion::attemptUpdate to "Version::debit" receiver "self" (
+        n to "n" means Integer, m to "m" means Integer
+    ) result means M::Outcome { success to "Ok"; short to "Short"; }
+      cases { "Ok" as success; "Err::Short" as short; }
+      types ("Currency", "Unit") effects (version) executor "run";
+}"#;
+
+#[trace("FSpec-FR-450-AC-13", "FSpec-FR-451-AC-13")]
+#[test]
+fn source_binding_adapters_reach_the_admitted_package() {
+    let (document, package) = checked_with_abstraction_result_type(
+        SOURCE_BINDING_ADAPTERS,
+        Some(&fixture::id("Outcome")),
+    )
+    .unwrap_or_else(|refusals| panic!("source binding refused: {refusals:#?}"));
+    let emitted = emit_checked_abstraction(&document, package);
+    let Read::Verified { admitted, .. } = emitted.read() else {
+        panic!("strict package read failed: {:?}", emitted.read());
+    };
+    let bindings = PackageAbstractionBindings::read(&admitted).unwrap();
+    let object: CheckedNodeId =
+        serde_json::from_value(emitted.object_type("Base")["node_id"].clone()).unwrap();
+    let frame: CheckedNodeId =
+        serde_json::from_value(emitted.object_type("ConfigVersion")["node_id"].clone()).unwrap();
+    let constructor = bindings.constructor(&object).unwrap();
+    assert_eq!(
+        constructor
+            .arguments
+            .iter()
+            .map(Box::as_ref)
+            .collect::<Vec<_>>(),
+        ["f", "Base_id"]
+    );
+    let field = &bindings.object_fields(&object).unwrap()["f"];
+    assert!(field.field_ident.is_none());
+    assert_eq!(field.getter.as_ref().unwrap()[1].as_ref(), "balance");
+    assert_eq!(
+        field.conversion.as_ref().unwrap().inverse[0].as_ref(),
+        "from_model"
+    );
+    let frame = bindings.frame(&frame, "attemptUpdate").unwrap();
+    assert_eq!(frame.outcomes.as_ref().unwrap()[0].tag.as_ref(), "short");
+    let result = frame.result_view.as_ref().unwrap();
+    let [short, success] = result.members.as_slice() else {
+        panic!("the complete result arm view must survive admission");
+    };
+    assert_eq!(short.name.as_ref(), "short");
+    assert_eq!(short.view.type_id, result.type_id);
+    assert!(short.view.members.is_empty());
+    assert_eq!(success.name.as_ref(), "success");
+    assert_ne!(success.view.type_id, result.type_id);
+    assert_eq!(
+        frame.type_arguments.as_ref().unwrap()[1][0].as_ref(),
+        "Unit"
+    );
+    assert_eq!(frame.effects.as_ref().unwrap()[0].as_ref(), "version");
+    assert_eq!(frame.executor.as_ref().unwrap()[0].as_ref(), "run");
+}
+
+#[trace("FSpec-FR-450-AC-13", "FSpec-FR-450-AC-14")]
+#[test]
+fn source_binding_adapters_refuse_incomplete_or_wrong_model_selections() {
+    for (before, after, expected) in [
+        ("(f, Base_id)", "(f)", "constructor argument coverage"),
+        ("as short", "as success", "outcome tag"),
+        ("effects (version)", "effects (other)", "effect"),
+    ] {
+        let changed = SOURCE_BINDING_ADAPTERS.replace(before, after);
+        let refusal = checked_with_abstraction_result_type(&changed, Some(&fixture::id("Outcome")))
+            .expect_err("the mutated binding must refuse");
+        let cause = single_abstraction_refusal(refusal);
+        assert_eq!(cause.cause(), "unpreserved-model-meaning");
+        assert!(
+            matches!(cause, AbstractionRefusal::InvalidAdapter { component, span: Some(_), .. } if component == expected)
+        );
+    }
+
+    let wrong_payload =
+        SOURCE_BINDING_ADAPTERS.replace(r#"success to "Ok";"#, r#"success to "Ok" means Boolean;"#);
+    let refusal =
+        checked_with_abstraction_result_type(&wrong_payload, Some(&fixture::id("Outcome")))
+            .expect_err("the success payload is Integer");
+    let cause = single_abstraction_refusal(refusal);
+    assert!(matches!(
+        cause,
+        AbstractionRefusal::ValueViewTypeMismatch { .. }
+    ));
 }
 
 impl Emitted {
@@ -1178,6 +1286,7 @@ fn programmatic_frame_bindings_emit_default_nonunit_result_views() {
     let with_views = AuthoredBinding::FrameWithViews {
         key: frame_key,
         value: FrameBinding {
+            adapters: Default::default(),
             function: RustPath::new("update"),
             receiver: RustReceiver::SelfValue,
             parameters: BTreeMap::from([
@@ -1216,6 +1325,7 @@ fn public_value_views_validate_selected_types_and_members() {
     let object_binding = || AuthoredBinding::ObjectWithViews {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
+            adapters: Default::default(),
             rust_type: RustPath::new("ConfigVersion"),
             identity: None,
             fields: BTreeMap::from([(identifier("version"), RustField::new("version"))]),
@@ -1248,6 +1358,7 @@ fn public_value_views_validate_selected_types_and_members() {
     let wrong_field = AuthoredBinding::ObjectWithViews {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
+            adapters: Default::default(),
             rust_type: RustPath::new("ConfigVersion"),
             identity: None,
             fields: BTreeMap::from([(identifier("version"), RustField::new("version"))]),
@@ -1307,6 +1418,7 @@ fn public_value_views_validate_selected_types_and_members() {
     let matching_nested = AuthoredBinding::ObjectWithViews {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
+            adapters: Default::default(),
             rust_type: RustPath::new("ConfigVersion"),
             identity: None,
             fields: BTreeMap::from([
@@ -1325,6 +1437,7 @@ fn public_value_views_validate_selected_types_and_members() {
     let unknown_nested = AuthoredBinding::ObjectWithViews {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
+            adapters: Default::default(),
             rust_type: RustPath::new("ConfigVersion"),
             identity: None,
             fields: BTreeMap::from([
@@ -1356,6 +1469,7 @@ fn public_value_views_validate_selected_types_and_members() {
     let unknown_enum = AuthoredBinding::ObjectWithViews {
         key: declaration("ConfigVersion"),
         value: ObjectBinding {
+            adapters: Default::default(),
             rust_type: RustPath::new("ConfigVersion"),
             identity: None,
             fields: BTreeMap::from([(identifier("status"), RustField::new("status"))]),

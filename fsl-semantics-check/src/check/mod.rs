@@ -119,9 +119,10 @@ mod type_environment_owner;
 pub use abstraction::{
     AbstractionKey, AbstractionRefusal, AuthoredBinding, BindingValueViews,
     CheckedAbstractionRelation, CheckedBinding, CheckedFrameBinding,
-    CheckedOperationContractReferences, CheckedOperationPopulation, FrameBinding, FrameNodes,
-    MalformedEntry, ObjectBinding, PopulationBinding, RustField, RustIdentifier, RustMemberName,
-    RustParameter, RustPath, RustReceiver, ValueView, ValueViewMember,
+    CheckedOperationContractReferences, CheckedOperationPopulation, FrameBinding,
+    FrameBindingAdapters, FrameNodes, MalformedEntry, ObjectBinding, ObjectBindingAdapters,
+    PopulationBinding, RustField, RustIdentifier, RustMemberName, RustParameter, RustPath,
+    RustReceiver, ValueView, ValueViewMember,
 };
 pub use abstraction::{AbstractionNodeRefusal, AbstractionNodes};
 pub use clock_order::{

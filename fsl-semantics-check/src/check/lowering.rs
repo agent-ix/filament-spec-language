@@ -4014,15 +4014,26 @@ impl<'a> Lowering<'a> {
                 .composite(&declaration, self.exec.bounds(), self.exec.storage())
                 .map_err(stopped(location))?
             {
-                if let CompositeShape::Record(fields) = composite.shape() {
-                    for field in fields {
-                        let value_node = self.type_node(field.value_type(), location)?;
-                        self.record_selected_model_type(&value_node, &type_declaration(&alias));
-                        self.source_value_member_nodes.insert(
-                            (model_node_key.clone(), field.name().to_owned()),
-                            value_node,
-                        );
+                match composite.shape() {
+                    CompositeShape::Record(fields) => {
+                        for field in fields {
+                            let value_node = self.type_node(field.value_type(), location)?;
+                            self.record_selected_model_type(&value_node, &type_declaration(&alias));
+                            self.source_value_member_nodes.insert(
+                                (model_node_key.clone(), field.name().to_owned()),
+                                value_node,
+                            );
+                        }
                     }
+                    CompositeShape::Tuple(positions) => {
+                        for (position, ty) in positions.iter().enumerate() {
+                            let value_node = self.type_node(ty, location)?;
+                            self.record_selected_model_type(&value_node, &type_declaration(&alias));
+                            self.source_value_member_nodes
+                                .insert((model_node_key.clone(), position.to_string()), value_node);
+                        }
+                    }
+                    CompositeShape::Union(_) => {}
                 }
             }
             self.model_union_payloads(
