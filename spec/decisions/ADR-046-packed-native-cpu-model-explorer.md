@@ -62,15 +62,15 @@ explicit and based on the support profile; do not fall back after native
 preparation starts. Use EN-1 as the semantic reference and replay every
 generated counterexample through the existing runtime.
 
-The implementation boundary is `fsl-native-model`, an A-layer provider
-consumed by `fsl-engine-explicit`. It depends on the packed-model API in
-`fsl-eval` and on Cranelift directly; it has no dependency on `fsl-jit` or
-`fsl-analyze`. `fsl-jit` remains the ADR-029 checked-term backend. Cranelift
-components are exact-pinned to `0.137.3` in the workspace so the scalar and
-model-specific providers share a reviewed backend release without sharing
-their code-generation crate boundary. The generator's executable-memory
-casts and module release remain confined to its own `exec` module; the EN-1
-engine crate continues to forbid unsafe code.
+The packed model provider has its own lowering and candidate enumeration
+in `fsl-jit::native_model`. The command layer injects its safe
+`NativeKernelCompiler` through Analyze and the packed-model API in
+`fsl-eval`. EN-1 uses its reference implementation when the caller
+supplies no provider. It has no dependency on `fsl-jit`.
+The scalar ADR-029 backend and the model provider use separate generated
+entry signatures. Their executable-memory calls and releases share the
+single `fsl_jit::exec` module required by ADR-035. Cranelift remains
+exact-pinned to `0.137.3` in the workspace.
 
 ## Consequences
 

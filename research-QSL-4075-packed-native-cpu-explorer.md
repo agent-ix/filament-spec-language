@@ -82,17 +82,12 @@ settlement.
   generator and PL-3 framing. It does not define a whole-model search engine
   and is not evidence that a shipped `fsl-aot` crate exists. Extending the
   contract would widen that seam and conflate entry evaluation with EN-1.
-- Keep `fsl-jit` out of the first design. ADR-029 EB-7's Cranelift path
-  translates checked terms for evaluation; its acceptance, parity, and
-  resource contract do not supply graph storage, traversal, or replay.
-- The provider may use Cranelift directly to compile its finite transition
-  IR; it must not call or depend on `fsl-jit`. Such a direct dependency needs
-  its own pinned workspace dependency evidence and is justified only by the
-  state-transition ABI and preparation budget owned here. QSL-5063 places
-  this generator in `fsl-native-model`, consumed by `fsl-engine-explicit`,
-  and exact-pins all six Cranelift components to `=0.137.3` in the workspace.
-  The scalar backend uses the same version pins but remains in `fsl-jit`;
-  there is no generator dependency on `fsl-jit` or `fsl-analyze`.
+- Keep the finite transition compiler separate from ADR-029 EB-7's
+  checked-term translator, which supplies no graph storage, traversal, or
+  replay. QSL-5063 places these providers in separate modules in `fsl-jit`
+  with the executable-memory boundary shared under ADR-035. The command
+  layer injects the model compiler through the safe API in `fsl-eval`.
+  Both providers use the same exact `=0.137.3` Cranelift pins.
 - FR-1070's native preparation limits are operational caller bounds, excluded
   from `ModelCheckRequestIdentity`. They may turn execution into a named
   incomplete stop, but do not change the semantic request identity or a

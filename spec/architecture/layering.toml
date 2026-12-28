@@ -1065,6 +1065,7 @@ dev = [
     "fsl-command",
     "fsl-definitional-reference",
     "fsl-forms",
+    "fsl-jit",
     "fsl-proptest-policy",
     # ADR-040 D-4/D-9: analyzer tests exercise the independent plan checker.
     "fsl-replay-certificate-check",
@@ -1217,7 +1218,6 @@ normal = [
     "filament-semantic-value",
     "filament-walk",
     "fsl-engine-kernel",
-    "fsl-native-model",
     "fsl-eval",
     "fsl-foundation",
     "fsl-package-base",
@@ -1502,18 +1502,6 @@ layer = "X"
 core = false
 normal = ["filament-exact", "fsl-eval", "fsl-gpu", "fsl-plan", "fsl-semantics"]
 dev = ["filament-eval", "filament-semantic-value", "fsl-bench", "fsl-cst", "fsl-foundation"]
-build = []
-
-[[packages]]
-name = "fsl-native-model"
-layer = "A"
-core = false
-normal = [
-    "filament-exact",
-    "filament-semantic-value",
-    "fsl-eval",
-]
-dev = ["filament-checked"]
 build = []
 
 [[packages]]

@@ -55,9 +55,21 @@ and Boolean `not`, `and`, `or`, and `implies`.
 Operation frames and candidate post-states must stay within the fixed identity
 universe and the declared field domains. All clauses and operations in the
 model must be in profile before the router selects native execution.
+The rank-only clause interface accepts field reads through a checked live
+receiver or reference parameter. Unwrap operations, field reads through
+other expressions and post-clause field reads in an operation that can
+delete a bound object are outside the profile. Export refuses the first
+such expression at its checked locus before the reference engine runs.
+
+An integer literal denotes its exact singleton interval. This preserves
+bound and assignment information even when a literal is outside a writable
+field's range. Integer widening preserves the operand's proven finite
+interval. A narrowing coercion is admitted only when the operand's full
+proven interval fits the target.
 
 The provider's postcondition verification route visits bounded pages over
-caller-ordered packed parents. A phase result identifies its parent and its
+caller-ordered packed parents. Each page contains rows from one parent.
+A phase result identifies its parent and its
 ordinal within that parent. The provider delivers each full page before
 advancing the candidate walk and keeps the live expansion's invocation and
 frame charges. An enumeration failure retains the parent identifier and
