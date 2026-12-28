@@ -1070,7 +1070,7 @@ dependencies = [
 [[package]]
 name = "filament-mltl"
 version = "0.2.1"
-source = "git+https://github.com/agent-ix/filament-mltl?rev=384603aa78d09247f50a4807cb95b275cc93466a#384603aa78d09247f50a4807cb95b275cc93466a"
+source = "git+https://github.com/agent-ix/filament-mltl?rev=fd95fae19921cf11b7ff531c9b2dc23eb7c16e76#fd95fae19921cf11b7ff531c9b2dc23eb7c16e76"
 dependencies = [
  "filament-observation",
  "serde",
