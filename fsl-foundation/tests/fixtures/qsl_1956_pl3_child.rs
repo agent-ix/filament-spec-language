@@ -29,6 +29,7 @@ fn main() -> std::io::Result<()> {
     use std::os::unix::ffi::OsStringExt;
 
     use process_fixture::{RAW_PARTIAL, RAW_REPORT};
+    use rustix::time::{clock_gettime, ClockId};
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let mut request = [0_u8; 21];
@@ -64,7 +65,9 @@ fn main() -> std::io::Result<()> {
         filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, child_bytes);
     match request[0] {
         RAW_REPORT => {
-            let report = storage.reserve(32).map_err(io::Error::other)?;
+            let report = storage
+                .reserve(32)
+                .map_err(|_| io::Error::other("child fixture byte cap exceeded"))?;
             output.write_all(&request[1..])?;
             drop(report);
             let now = clock_gettime(ClockId::Monotonic);
@@ -135,7 +138,10 @@ fn serve_native(
             output,
             &mut exchange_budget(),
             &binding,
-            |inputs, limits, state| {
+            |kind, inputs, limits, state| {
+                if kind != framing::Kind::Call {
+                    return Err(FrameError::Identity);
+                }
                 if !matches!(inputs.node(), Node::String(FUNCTION))
                     || !matches!(limits.node(), Node::Number(n) if n.text().parse::<u64>() == Ok(storage.bound()))
                     || !matches!(state.node(), Node::Bool(false))

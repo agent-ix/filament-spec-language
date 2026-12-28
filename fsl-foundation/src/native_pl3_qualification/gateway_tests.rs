@@ -59,7 +59,7 @@ fn native_call_correlates_before_decoding_and_retains_the_typed_refusal() {
             &mut discarded_reply,
             &mut exchange_budget(),
             &wrong,
-            |_, _, _| panic!("an uncorrelated request reached the child executor"),
+            |_, _, _, _| panic!("an uncorrelated request reached the child executor"),
         ),
         Err(NativeCallWireError::Frame(FrameError::Identity))
     ));
@@ -72,7 +72,7 @@ fn native_call_correlates_before_decoding_and_retains_the_typed_refusal() {
             &mut reply,
             &mut exchange_budget(),
             &expected,
-            |inputs, limits, state| {
+            |_, inputs, limits, state| {
                 assert!(matches!(inputs.node(), Node::String(FUNCTION)));
                 assert!(matches!(limits.node(), Node::Number(n) if n.text() == "7"));
                 assert!(matches!(state.node(), Node::Bool(false)));
