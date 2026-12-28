@@ -228,22 +228,22 @@ fn symbolic_match_result(
         false_decisive.push(Term::all([
             prefix
                 .checked_copy(bounds, storage)
-                .map_err(SmtEncodingRefusal::Stopped)?,
+                .map_err(SmtEncodingRefusal::from)?,
             defined
                 .checked_copy(bounds, storage)
-                .map_err(SmtEncodingRefusal::Stopped)?,
+                .map_err(SmtEncodingRefusal::from)?,
             value
                 .checked_copy(bounds, storage)
-                .map_err(SmtEncodingRefusal::Stopped)?
+                .map_err(SmtEncodingRefusal::from)?
                 .not(),
         ]));
         undefined_decisive.push(Term::all([
             prefix
                 .checked_copy(bounds, storage)
-                .map_err(SmtEncodingRefusal::Stopped)?,
+                .map_err(SmtEncodingRefusal::from)?,
             defined
                 .checked_copy(bounds, storage)
-                .map_err(SmtEncodingRefusal::Stopped)?
+                .map_err(SmtEncodingRefusal::from)?
                 .not(),
         ]));
         prefix = Term::all([prefix, defined, value]);
@@ -1051,11 +1051,11 @@ impl<'q> Product<'q, '_> {
                         tuple
                             .keep
                             .checked_copy(bounds, storage)
-                            .map_err(SmtEncodingRefusal::Stopped)?,
+                            .map_err(SmtEncodingRefusal::from)?,
                         tuple
                             .undefined
                             .checked_copy(bounds, storage)
-                            .map_err(SmtEncodingRefusal::Stopped)?,
+                            .map_err(SmtEncodingRefusal::from)?,
                     )
                 };
                 parts.push(keep.checked_copy(bounds, storage)?);

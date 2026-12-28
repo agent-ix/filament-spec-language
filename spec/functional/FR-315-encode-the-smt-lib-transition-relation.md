@@ -975,8 +975,8 @@ obligation holds for every pair of states of the declared types.
 
 For a concrete operation whose parameter domain is larger than FR-120
 enumerates or has no finite domain, each row application SHALL use a fresh
-typed parameter tuple with symbols named
-`a0.<receiver-index>.<operation-index>.<parameter-index>`. The tuple's type ranges and the operation's
+  typed parameter tuple with symbols named
+`s0.a<receiver-index>.o<operation-index>.p<parameter-index>`. The tuple's type ranges and the operation's
 preconditions constrain the transition witness; the same tuple terms SHALL
 bind the operation arguments read by the refinement mapping rule. Each
 application is existential within the row disjunction. A query with any such
@@ -1209,7 +1209,13 @@ ADR-023 HV-3 reads.
   variable's subject. Names use the symbolic parameter rule above. Their
   type-range assertions follow the field ranges of that position, in trace
   variable, receiver, operation and parameter order. A joint operation step
-  reads exactly its own component tuple's parameter symbols.
+  reads exactly its own component tuple's parameter symbols. At every
+  position `i`, the query SHALL also declare an independent failure-witness
+  tuple for each symbolic parameter dimension, named
+  `f<i>.<trace-variable>.a<receiver-index>.o<operation-index>.p<parameter-index>`.
+  Its type-range assertions follow the transition parameter ranges. Expanded
+  precondition and postcondition failure terms read this witness tuple, never
+  the transition tuple for that position.
 - **Initial states.** `InductionBase` SHALL assert each trace variable's
   subject's initial-state predicate on that variable's copy 0, one
   assertion per variable in quantifier order, so the initial joint states
@@ -1226,7 +1232,7 @@ ADR-023 HV-3 reads.
 - **Symbolic parameters.** For each component step, a parameter dimension
   larger than FR-120 enumerates or without a finite domain SHALL be one fresh
   typed SMT symbol in that operation's disjunct, named
-  `a<i>.<trace-variable>.<receiver-index>.<operation-index>.<parameter-index>`.
+  `s<i>.<trace-variable>.a<receiver-index>.o<operation-index>.p<parameter-index>`.
   Its type range constrains the symbol. The disjunct is existential over its
   own tuple. When terminality
   is needed, the encoding SHALL use a separate universally quantified tuple
