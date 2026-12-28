@@ -31,6 +31,7 @@ pub(super) const fn canonical_scalar_domain(domain: &ValueType) -> Option<&'stat
 }
 
 mod branch;
+mod construct;
 mod scoped;
 
 #[derive(Clone, Copy)]
@@ -50,6 +51,7 @@ type Target<'a> = (SiteId, ShapeId, &'a ValueType);
 enum InstructionSource<'a> {
     Application(&'a CheckedTerm),
     DecisiveValue(&'a CheckedApplicationOperation),
+    Union(crate::shape::Tag, &'a [CheckedTerm]),
 }
 
 #[derive(Clone, Copy)]
@@ -76,6 +78,13 @@ enum Step<'a> {
     Apply {
         term: &'a CheckedTerm,
         law: CatalogLaw<'a>,
+        target: Target<'a>,
+        first: usize,
+    },
+    ConstructUnion {
+        source: &'a CheckedTerm,
+        tag: crate::shape::Tag,
+        payload: &'a [CheckedTerm],
         target: Target<'a>,
         first: usize,
     },
@@ -155,6 +164,15 @@ pub(super) fn condition<'a, J, S, A>(
                 target,
                 first,
             } => compiler.apply(term, law, target, first)?,
+            Step::ConstructUnion {
+                tag,
+                payload,
+                target,
+                first,
+                ..
+            } => {
+                compiler.construct_union(tag, payload, target, first)?;
+            }
             Step::BindLocal {
                 term,
                 law,
@@ -260,6 +278,14 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 return Err(self.missing());
             }
             references += 1;
+            if package.node_kind(target)
+                == Some(filament_contract_model::CheckedNodeKind::Value(
+                    filament_contract_model::ValueForm::UnionValue,
+                ))
+            {
+                let node = package.node(target).ok_or_else(|| self.missing())?;
+                return self.begin_union(path, node, placement);
+            }
             term = package.term(target).ok_or_else(|| self.missing())?;
         }
         match term {
@@ -604,6 +630,10 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             }
             Some(InstructionSource::DecisiveValue(operation)) => {
                 instruction.synthesized_control = Some(operation);
+            }
+            Some(InstructionSource::Union(tag, payload)) => {
+                instruction.constructor_tag = Some(tag);
+                instruction.checked_operands = Some(payload);
             }
             Some(InstructionSource::Application(_)) => return Err(self.invalid()),
             None => {}

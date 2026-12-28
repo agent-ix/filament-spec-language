@@ -13,6 +13,8 @@ use crate::term::{
 
 use super::{Goal, GoalValue};
 
+mod construct;
+
 struct Region<'program, 'source> {
     instructions: std::slice::Iter<'program, Instruction<'source>>,
     exit: &'program Instruction<'source>,
@@ -318,6 +320,16 @@ impl<'program, 'source> Goal<'program, 'source> {
                     memory::push(&mut parents, region, &mut allowance, storage)?;
                     region = next;
                     continue;
+                }
+                Op::Construct(shape) if instruction.constructor_tag().is_some() => {
+                    construct::union(
+                        program,
+                        instruction,
+                        *shape,
+                        &slots,
+                        (bounds, storage),
+                        invalid(),
+                    )?
                 }
                 Op::Construct(_)
                 | Op::Select(_)

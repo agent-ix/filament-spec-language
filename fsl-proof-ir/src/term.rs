@@ -884,6 +884,7 @@ pub struct Instruction<'a> {
     checked_operands: Option<&'a [CheckedTerm]>,
     checked_application: Option<&'a filament_contract_model::CheckedApplicationOperation>,
     synthesized_control: Option<&'a filament_contract_model::CheckedApplicationOperation>,
+    constructor_tag: Option<crate::shape::Tag>,
 }
 
 impl<'a> Instruction<'a> {
@@ -922,6 +923,11 @@ impl<'a> Instruction<'a> {
         &self,
     ) -> Option<&'a filament_contract_model::CheckedApplicationOperation> {
         self.checked_application
+    }
+
+    /// The original declared arm selected by a checked sum construction.
+    pub const fn constructor_tag(&self) -> Option<crate::shape::Tag> {
+        self.constructor_tag
     }
 
     /// The original control law that generated this decisive arm value.
@@ -1956,6 +1962,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             checked_operands: None,
             checked_application: None,
             synthesized_control: None,
+            constructor_tag: None,
         })
     }
 
