@@ -63,7 +63,8 @@ impl Drop for ModelRowId {
             return;
         };
         let hash = row.hash;
-        row.bytes = Vec::new();
+        row.bytes = None;
+        row._bytes_lease = None;
         row.references = 0;
         if let Some(bucket) = data.buckets.get_mut(&hash) {
             bucket.retain(|candidate| *candidate != self.index);
@@ -136,10 +137,11 @@ struct ArenaData {
 
 #[derive(Debug)]
 struct RowSlot {
-    bytes: Vec<u8>,
+    bytes: Option<Arc<Vec<u8>>>,
     references: usize,
     hash: u64,
     _lease: Option<StorageLease>,
+    _bytes_lease: Option<StorageLease>,
 }
 
 /// An exact byte-row arena. Hashes select candidate rows only; every collision
@@ -205,6 +207,25 @@ impl ModelRowArena {
         self.intern_owned(owned)
     }
 
+    /// Test exact membership without allocating a row handle or changing the
+    /// arena. Hash collisions are resolved against complete row bytes.
+    #[implements("FR-101-AC-21")]
+    pub fn contains(&self, bytes: &[u8]) -> Result<bool, ModelRowError> {
+        let data = self
+            .data
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let hash = (data.hash)(bytes);
+        Ok(data.buckets.get(&hash).is_some_and(|indices| {
+            indices.iter().any(|index| {
+                data.rows[*index as usize]
+                    .as_ref()
+                    .and_then(|row| row.bytes.as_deref())
+                    .is_some_and(|stored| stored.as_slice() == bytes)
+            })
+        }))
+    }
+
     /// Intern an owned complete row without copying its bytes.
     #[implements("FR-101-AC-21")]
     pub fn intern_owned(&self, bytes: Vec<u8>) -> Result<ModelRowId, ModelRowError> {
@@ -213,7 +234,7 @@ impl ModelRowArena {
 
     /// Intern an owned row and retain the storage lease for its arena lifetime.
     ///
-    /// The lease must cover all row bytes. If the row already exists, the
+    /// The lease must cover the row buffer capacity. If the row already exists, the
     /// unused lease is dropped and the existing row remains the sole owner.
     #[implements("FR-101-AC-21")]
     pub fn intern_owned_leased(
@@ -221,7 +242,7 @@ impl ModelRowArena {
         bytes: Vec<u8>,
         lease: StorageLease,
     ) -> Result<ModelRowId, ModelRowError> {
-        if u64::try_from(bytes.len()).map_or(true, |size| size > lease.bytes()) {
+        if u64::try_from(bytes.capacity()).map_or(true, |size| size > lease.bytes()) {
             return Err(ModelRowError::InsufficientLease);
         }
         self.intern_owned_with_lease(bytes, Some(lease))
@@ -239,9 +260,11 @@ impl ModelRowArena {
         let hash = (data.hash)(&bytes);
         let matching_index = data.buckets.get(&hash).and_then(|indices| {
             indices.iter().copied().find(|index| {
-                data.rows[*index as usize]
-                    .as_ref()
-                    .is_some_and(|row| row.bytes.as_slice() == bytes.as_slice())
+                data.rows[*index as usize].as_ref().is_some_and(|row| {
+                    row.bytes
+                        .as_deref()
+                        .is_some_and(|stored| stored.as_slice() == bytes.as_slice())
+                })
             })
         });
         if let Some(index) = matching_index {
@@ -294,11 +317,22 @@ impl ModelRowArena {
             let popped = data.free_indices.pop();
             debug_assert_eq!(popped, reused);
         }
+        let byte_capacity =
+            u64::try_from(bytes.capacity()).map_err(|_| ModelRowError::InsufficientLease)?;
+        let (metadata_lease, bytes_lease) = if let Some(mut lease) = lease {
+            let bytes_lease = lease
+                .split(byte_capacity)
+                .ok_or(ModelRowError::InsufficientLease)?;
+            (Some(lease), Some(bytes_lease))
+        } else {
+            (None, None)
+        };
         let slot = RowSlot {
-            bytes,
+            bytes: Some(Arc::new(bytes)),
             references: 1,
             hash,
-            _lease: lease,
+            _lease: metadata_lease,
+            _bytes_lease: bytes_lease,
         };
         let index_usize = usize::try_from(index).map_err(|_| ModelRowError::OffsetOverflow)?;
         if index_usize == data.rows.len() {
@@ -336,17 +370,15 @@ impl ModelRowArena {
             .data
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let row = data
+        let bytes = data
             .rows
             .get(usize::try_from(id.index).map_err(|_| ModelRowError::UnknownRow)?)
             .and_then(Option::as_ref)
+            .and_then(|row| row.bytes.as_ref())
+            .cloned()
             .ok_or(ModelRowError::UnknownRow)?;
-        let mut copy = Vec::new();
-        copy.try_reserve_exact(row.bytes.len())
-            .map_err(|_| ModelRowError::Allocation)?;
-        copy.extend_from_slice(&row.bytes);
         drop(data);
-        Ok(use_row(&copy))
+        Ok(use_row(bytes.as_slice()))
     }
 
     /// Compare row identity across owners by complete structural bytes.
@@ -412,7 +444,7 @@ fn compare_locked_rows(
         .get(usize::try_from(right.index).map_err(|_| ModelRowError::UnknownRow)?)
         .and_then(Option::as_ref)
         .ok_or(ModelRowError::UnknownRow)?;
-    Ok(left.bytes == right.bytes)
+    Ok(left.bytes.as_deref() == right.bytes.as_deref())
 }
 
 /// An ordered product of model rows under one owning arena.
@@ -490,6 +522,8 @@ mod tests {
         let right_a = right.intern(b"a").expect("other owner's row");
 
         assert_eq!(left_a, left_a_again);
+        assert!(left.contains(b"a").expect("membership query"));
+        assert!(!left.contains(b"absent").expect("membership query"));
         assert_ne!(left_a, right_a);
         assert_ne!(left_a, left_b);
         assert!(left

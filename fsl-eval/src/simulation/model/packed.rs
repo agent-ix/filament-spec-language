@@ -1022,6 +1022,9 @@ impl PackedValueType {
                 if reader.skip(padding).is_none() {
                     return Ok(None);
                 }
+                // The constructor funds and retains this same Vec capacity.
+                // Release its temporary decode lease before that admission.
+                drop(_scratch_lease);
                 Some(completed(form_collection(
                     collection_type,
                     elements,
@@ -1085,6 +1088,9 @@ impl PackedValueType {
                 if reader.skip(padding).is_none() {
                     return Ok(None);
                 }
+                // The constructor funds and retains this same Vec capacity.
+                // Release its temporary decode lease before that admission.
+                drop(_scratch_lease);
                 Some(from_admitted_map(
                     map_type.checked_copy(bounds, storage)?,
                     entries,

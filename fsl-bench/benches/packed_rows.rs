@@ -159,10 +159,9 @@ fn sparse_full_key(rows: &[Vec<u8>]) -> (usize, usize) {
         .iter()
         .map(|row| arena.intern(row).expect("row intern succeeds"))
         .collect::<Vec<_>>();
-    let hits = ids
+    let hits = rows
         .iter()
-        .zip(rows)
-        .filter(|(id, row)| arena.intern(row).is_ok_and(|queried| queried == **id))
+        .filter(|row| arena.contains(row).is_ok_and(|present| present))
         .count();
     assert_eq!(hits, rows.len());
     // Includes exact retained row bytes plus conservative per-row handle and
