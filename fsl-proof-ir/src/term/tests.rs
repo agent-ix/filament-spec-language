@@ -125,6 +125,9 @@ impl<'a> PhysicalPlan for TestPlan<'a> {
 
 struct QualifiedPlan<'a> {
     program: ProgramId,
+    original: Occurrence<'a>,
+    attested_law: LawId,
+    staged_artifact: Digest,
     encodings: [Encoding<'a, TestAgreementRow>; 1],
     lemmas: &'a [Receipt],
     _row: &'a TestAgreementRow,
@@ -174,6 +177,19 @@ impl<'a> PhysicalPlan for QualifiedPlan<'a> {
     fn lemmas(&self) -> &[Receipt] {
         self.lemmas
     }
+
+    fn attests_qualified_use(
+        &self,
+        program: &Program<'_>,
+        law: LawId,
+        _evidence: &Self::Agreement,
+        receipt: &Receipt,
+    ) -> bool {
+        program.id() == self.program
+            && program.original().same(self.original)
+            && law == self.attested_law
+            && receipt.artifact() == self.staged_artifact
+    }
 }
 
 #[test]
@@ -189,6 +205,7 @@ fn qualified_plan_borrows_its_receipt_only_through_the_existing_slot() {
         .law(Law::Builtin(Operator::Read, Profile([1; 32])))
         .unwrap();
     let prepared = draft.finish();
+    let law = prepared.program().law_id(0).expect("the original law");
     let row = TestAgreementRow {
         value: 7,
         receipt: Receipt {
@@ -200,6 +217,9 @@ fn qualified_plan_borrows_its_receipt_only_through_the_existing_slot() {
     };
     let plan = QualifiedPlan {
         program: prepared.program().id(),
+        original: prepared.program().original(),
+        attested_law: law,
+        staged_artifact: row.receipt.artifact(),
         encodings: [Encoding::Qualified(&row)],
         lemmas: &[],
         _row: &row,
@@ -214,6 +234,98 @@ fn qualified_plan_borrows_its_receipt_only_through_the_existing_slot() {
         &row.receipt
     ));
     assert!(prepared.material(plan).is_ok());
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-6")]
+fn qualified_slot_rejects_wrong_law_and_sibling_artifact() {
+    let package = crate::test_support::checked_package();
+    let occurrence = selected(&package);
+    let domain = ValueType::Boolean;
+    let member = Member::inputs(occurrence, &domain);
+    let mut draft = Draft::open(&member);
+    draft
+        .builder
+        .law(Law::Builtin(Operator::Read, Profile([11; 32])))
+        .unwrap();
+    let prepared = draft.finish();
+    let owner_law = prepared.program().law_id(0).expect("one original law");
+    let row = TestAgreementRow {
+        value: 12,
+        receipt: Receipt {
+            subject: [12; 32],
+            policy: [13; 32],
+            artifact: [14; 32],
+            dependencies: Box::new([]),
+        },
+    };
+
+    let other_program_law = {
+        let mut other = Draft::open(&member);
+        other
+            .builder
+            .law(Law::Builtin(Operator::Read, Profile([15; 32])))
+            .unwrap()
+    };
+    let wrong_law = QualifiedPlan {
+        program: prepared.program().id(),
+        original: prepared.program().original(),
+        attested_law: other_program_law,
+        staged_artifact: row.receipt.artifact(),
+        encodings: [Encoding::Qualified(&row)],
+        lemmas: &[],
+        _row: &row,
+    };
+    assert!(matches!(
+        prepared.material(wrong_law),
+        Err(Diagnostic {
+            code: DiagnosticCode::ForeignOwner,
+            ..
+        })
+    ));
+
+    let sibling_package = crate::test_support::checked_package();
+    let sibling_occurrence = selected(&sibling_package);
+    let sibling_member = Member::inputs(sibling_occurrence, &domain);
+    let mut sibling_draft = Draft::open(&sibling_member);
+    sibling_draft
+        .builder
+        .law(Law::Builtin(Operator::Read, Profile([16; 32])))
+        .unwrap();
+    let sibling_prepared = sibling_draft.finish();
+    let wrong_site = QualifiedPlan {
+        program: prepared.program().id(),
+        original: sibling_prepared.program().original(),
+        attested_law: owner_law,
+        staged_artifact: row.receipt.artifact(),
+        encodings: [Encoding::Qualified(&row)],
+        lemmas: &[],
+        _row: &row,
+    };
+    assert!(matches!(
+        prepared.material(wrong_site),
+        Err(Diagnostic {
+            code: DiagnosticCode::ForeignOwner,
+            ..
+        })
+    ));
+
+    let sibling_artifact = QualifiedPlan {
+        program: prepared.program().id(),
+        original: prepared.program().original(),
+        attested_law: owner_law,
+        staged_artifact: [99; 32],
+        encodings: [Encoding::Qualified(&row)],
+        lemmas: &[],
+        _row: &row,
+    };
+    assert!(matches!(
+        prepared.material(sibling_artifact),
+        Err(Diagnostic {
+            code: DiagnosticCode::ForeignOwner,
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -243,12 +355,19 @@ fn qualified_slot_rejects_substituted_dependency() {
         .unwrap();
     dependency_draft.builder.dependencies.push(expected.clone());
     let dependency_prepared = dependency_draft.finish();
+    let dependency_law = dependency_prepared
+        .program()
+        .law_id(0)
+        .expect("the original law");
     let dependency_row = TestAgreementRow {
         value: 11,
         receipt: expected,
     };
     let plan = QualifiedPlan {
         program: dependency_prepared.program().id(),
+        original: dependency_prepared.program().original(),
+        attested_law: dependency_law,
+        staged_artifact: dependency_row.receipt.artifact(),
         encodings: [Encoding::Qualified(&dependency_row)],
         lemmas: std::slice::from_ref(&substituted),
         _row: &dependency_row,

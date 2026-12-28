@@ -968,6 +968,17 @@ impl<'a> Program<'a> {
     pub fn laws(&self) -> &[Law<'a>] {
         &self.laws
     }
+    /// The arena-scoped identity of one law position in this program.
+    pub fn law_id(&self, position: usize) -> Option<LawId> {
+        if position >= self.laws.len() {
+            return None;
+        }
+        let index = u32::try_from(position).ok()?;
+        Some(LawId {
+            arena: self.id.arena,
+            index,
+        })
+    }
     /// Every typed region in arena order.
     pub fn blocks(&self) -> &[Block<'a>] {
         &self.blocks
@@ -1076,10 +1087,19 @@ impl<'a> Program<'a> {
         if plan.encodings().len() != self.laws.len() {
             return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
         }
-        if plan.encodings().iter().any(
-            |encoding| matches!(encoding, Encoding::Qualified(row) if row.receipt().is_none()),
-        ) {
-            return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
+        for (position, encoding) in plan.encodings().iter().enumerate() {
+            let Encoding::Qualified(row) = encoding else {
+                continue;
+            };
+            let Some(receipt) = row.receipt() else {
+                return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
+            };
+            let Some(law) = self.law_id(position) else {
+                return Err(Diagnostic::at(DiagnosticCode::Capacity, self.original));
+            };
+            if !plan.attests_qualified_use(self, law, row, receipt) {
+                return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
+            }
         }
         if plan.lemmas() != &*self.dependencies {
             return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
@@ -1220,6 +1240,22 @@ pub trait PhysicalPlan {
     fn unwind(&self) -> &[BoundId];
     /// Evidence dependencies of this concrete plan.
     fn lemmas(&self) -> &[Receipt];
+    /// Attest that one reusable receipt applies to this exact program law and
+    /// the artifact staged by this concrete planner for this use. The planner
+    /// must compare the row and receipt with the original program/site and
+    /// the actual staged artifact bytes every time material is admitted.
+    ///
+    /// The default denies qualification, keeping exact-only plans such as
+    /// `Agreement = ()` valid without creating an implicit success path.
+    fn attests_qualified_use(
+        &self,
+        _program: &Program<'_>,
+        _law: LawId,
+        _evidence: &Self::Agreement,
+        _receipt: &Receipt,
+    ) -> bool {
+        false
+    }
 }
 
 /// Physical material admitted for one immutable semantic program.
