@@ -805,6 +805,9 @@ impl<'s, 'a> Application<'s, 'a> {
         copy: &StateCopy,
         route: (&Bounds, &StorageBudget),
     ) -> Result<Term, SmtEncodingRefusal> {
+        if failure.is_truth(false) {
+            return Ok(failure);
+        }
         let symbolic: Vec<(usize, FieldSort)> = self
             .arguments
             .iter()
@@ -930,13 +933,7 @@ impl<'s, 'a> Application<'s, 'a> {
                 self.operation_index,
                 index
             );
-            let bound = format!(
-                "u0.{}.a{}.o{}.p{}",
-                copy.parameter_name(),
-                self.receiver,
-                self.operation_index,
-                index
-            );
+            let bound = format!("u0.{}.{}.{}", self.receiver, self.operation_index, index);
             substitutions.push((free, bound.clone()));
             match sort {
                 FieldSort::Bool => declarations.push(format!("({bound} Bool)")),
@@ -1081,11 +1078,11 @@ mod symbolic_parameter_tests {
         let bound = substitute_symbols(
             source,
             &[
-                ("s0.a0.o0.p1".to_owned(), "u0.s0.a0.o0.p1".to_owned()),
-                ("s0.a0.o0.p10".to_owned(), "u0.s0.a0.o0.p10".to_owned()),
+                ("s0.a0.o0.p1".to_owned(), "u0.0.0.1".to_owned()),
+                ("s0.a0.o0.p10".to_owned(), "u0.0.0.10".to_owned()),
             ],
         );
-        assert_eq!(bound, "(and (= u0.s0.a0.o0.p1 1) (= u0.s0.a0.o0.p10 2))");
+        assert_eq!(bound, "(and (= u0.0.0.1 1) (= u0.0.0.10 2))");
     }
 }
 

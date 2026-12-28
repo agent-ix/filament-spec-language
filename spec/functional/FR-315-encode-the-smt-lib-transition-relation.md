@@ -731,7 +731,10 @@ below hold for every TP-2 item.
 
 - The canonical printing SHALL be, in this order:
   1. `(set-logic QF_LIA)` when no symbolic parameter dimension or quantified
-     terminality check is present, otherwise `(set-logic LIA)`;
+     terminality check is present, otherwise `(set-logic LIA)`. An exact-model
+     query with no translated symbolic parameter retains `QF_NIRA`; with a
+     translated symbolic parameter it SHALL use `(set-logic ALL)` to admit
+     quantified parameter failure witnesses over the mixed exact model;
   2. the `declare-const` commands, position by position in ascending order:
      copy `i`'s constants in ascending (object key, field name) order, an
      optional field's value constant before its presence constant, then
@@ -793,7 +796,7 @@ this order, and check each before it builds the terms the measure counts:
 
 | Measure | Counts | Limit |
 | --- | --- | --- |
-| `constants` | State, monitor and end-flag `declare-const` commands, plus each symbolic transition-tuple dimension and each existential partiality-failure witness dimension at every expanded state position, per receiver and operation | 1,048,576 (2^20) |
+| `constants` | `declare-const` commands: `depth + 1` times the constants of one position, every `m<i>.<n>` and `h<i>` included, plus every symbolic operation-parameter constant for each encoded transition step and receiver | 1,048,576 (2^20) |
 | `applications` | applications of one step: receivers times operations times each finite enumerated parameter-domain size, with each symbolic parameter dimension counted as one, summed over the operations | 65,536 (2^16) |
 | `monitor-atoms` | members of a monitor item's model letter, a guarded item's condition included | 8 |
 | `monitor-states` | monitor states the item's one tabulation reaches, the same for every instance | 64 |

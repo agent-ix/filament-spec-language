@@ -960,6 +960,17 @@ impl Script {
         Self::with_prelude("(set-logic LIA)\n", max_bytes, storage)
     }
 
+    /// An exact-model script with quantified parameter failure witnesses.
+    #[implements("FR-315-AC-70")]
+    pub(crate) fn exact_model_quantified(
+        max_bytes: u64,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let mut script = Self::with_prelude("(set-logic ALL)\n", max_bytes, storage)?;
+        script.stream_terms = true;
+        Ok(script)
+    }
+
     pub(super) fn exact_tuple(max_bytes: u64, storage: &StorageBudget) -> Result<Self, Stop> {
         Self::with_prelude("(set-logic QF_NRA)\n", max_bytes, storage)
     }

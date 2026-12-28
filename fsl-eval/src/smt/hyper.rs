@@ -402,8 +402,7 @@ pub fn encode_hyper_script(
     let constants = depth
         .saturating_add(1)
         .saturating_mul(per_position)
-        .saturating_add(depth.saturating_mul(symbolic_parameters))
-        .saturating_add(depth.saturating_add(1).saturating_mul(symbolic_parameters));
+        .saturating_add(depth.saturating_mul(symbolic_parameters));
     if constants > limits.max_constants {
         return Err(too_large(
             Measure::Constants,
@@ -1091,9 +1090,8 @@ impl<'q> Product<'q, '_> {
             facts.push(at_position);
         }
 
-        let symbolic = depth > 0
-            && (0..variables)
-                .any(|variable| self.symbolic(variable).is_ok_and(has_symbolic_parameters));
+        let symbolic = (0..variables)
+            .any(|variable| self.symbolic(variable).is_ok_and(has_symbolic_parameters));
         let mut script = if symbolic {
             Script::with_lia(self.limits.max_script_bytes, storage)?
         } else {

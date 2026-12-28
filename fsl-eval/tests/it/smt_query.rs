@@ -2137,7 +2137,8 @@ fn final_partiality_uses_a_range_guarded_failure_tuple() {
     let world = world(
         ("Counter", "c"),
         &package.to_string().into_bytes(),
-        "post Widen using v on M::Counter::widen { self.value = pre(self.value) + n }\n",
+        "pre Widen using v on M::Counter::widen { n <= 3 - self.value }\n\
+         post Widen using v on M::Counter::widen { self.value = pre(self.value) + n }\n",
         INFINITE,
         &["always holds(c.value <= 3)"],
         &[("c", json!({"value": {"integer": "0"}}))],
@@ -2207,18 +2208,18 @@ fn terminal_encoding_binds_p1_and_p10_without_prefix_capture() {
         .expect("eleven symbolic parameter dimensions are supported");
     let terminal = script
         .lines()
-        .find(|line| line.contains("(forall ((u0.s0.a0.o0.p0 Int)"))
+        .find(|line| line.contains("(forall ((u0.0.0.0 Int)"))
         .expect("the operation has a terminal universal tuple");
     let body = terminal
         .split_once("(=> ")
         .map(|(_, body)| body)
         .expect("the terminal tuple has a type guard");
     assert!(
-        body.contains("(not (= u0.s0.a0.o0.p1 u0.s0.a0.o0.p10))"),
+        body.contains("(not (= u0.0.0.1 u0.0.0.10))"),
         "the production terminal body maps each index to its own binder: {terminal}"
     );
-    assert_eq!(body.matches("u0.s0.a0.o0.p1").count(), 1, "{terminal}");
-    assert_eq!(body.matches("u0.s0.a0.o0.p10").count(), 1, "{terminal}");
+    assert_eq!(body.matches("u0.0.0.1 ").count(), 1, "{terminal}");
+    assert_eq!(body.matches("u0.0.0.10)").count(), 1, "{terminal}");
 }
 
 #[trace("TC-519", "FR-124-AC-8", "TC-1076", "FR-391-AC-9")]
@@ -2939,11 +2940,11 @@ fn each_refusal_has_its_code_and_symbolic_parameters_are_encoded() {
         "{terminal_script}"
     );
     assert!(
-        terminal_script.contains("(forall ((u0.s0.a0.o0.p0 Int))"),
+        terminal_script.contains("(forall ((u0.0.0.0 Int))"),
         "{terminal_script}"
     );
     let quantified_enabledness =
-        "(forall ((u0.s0.a0.o0.p0 Int)) (=> true (not (= s0.c.value u0.s0.a0.o0.p0))))";
+        "(forall ((u0.0.0.0 Int)) (=> true (not (= s0.c.value u0.0.0.0))))";
     assert!(
         terminal_script.contains(quantified_enabledness),
         "the terminal check excludes every admissible setTo argument: {terminal_script}"
@@ -2967,7 +2968,7 @@ fn each_refusal_has_its_code_and_symbolic_parameters_are_encoded() {
     .deadlock(SmtQueryKind::Unrolling { depth: 0 })
     .expect("a disabled operation has a terminal witness");
     assert!(
-        disabled.contains("(forall ((u0.s0.a0.o0.p0 Int)) (=> true (not false)))"),
+        disabled.contains("(forall ((u0.0.0.0 Int)) (=> true (not false)))"),
         "the disabled precondition makes every admissible tuple terminal: {disabled}"
     );
 }

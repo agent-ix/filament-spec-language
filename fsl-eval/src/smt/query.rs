@@ -675,12 +675,7 @@ fn encode_query<'a>(
     let constants = depth
         .saturating_add(1)
         .saturating_mul(per_position)
-        .saturating_add(depth.saturating_mul(symbolic_parameter_count(&symbolic)))
-        .saturating_add(
-            depth
-                .saturating_add(1)
-                .saturating_mul(symbolic_parameter_count(&symbolic)),
-        );
+        .saturating_add(depth.saturating_mul(symbolic_parameter_count(&symbolic)));
     if constants > limits.max_constants {
         return Err(too_large(
             Measure::Constants,
@@ -965,10 +960,12 @@ impl<'q> Query<'q, '_> {
         let depth = self.kind.depth();
         let (bounds, storage) = self.route();
         let mut script = if self.exact {
-            Script::exact_model(self.limits.max_script_bytes, storage)?
-        } else if has_symbolic_parameters(self.subject)
-            && (depth > 0 || !self.infinite || matches!(self.property, Property::Deadlock))
-        {
+            if has_symbolic_parameters(self.subject) {
+                Script::exact_model_quantified(self.limits.max_script_bytes, storage)?
+            } else {
+                Script::exact_model(self.limits.max_script_bytes, storage)?
+            }
+        } else if has_symbolic_parameters(self.subject) {
             Script::with_lia(self.limits.max_script_bytes, storage)?
         } else {
             Script::with_max_bytes(self.limits.max_script_bytes, storage)?
