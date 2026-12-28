@@ -2840,7 +2840,7 @@ impl<'wire> BareWalker<'wire> {
             let request =
                 self.request_with(root, origin.unwrap_or_default(), binders, 0, caller)?;
             let mut projection = self.slot_with(&request, caller)?;
-            let rows = OriginRows::new_using(self.index.admitted, Some(caller))?;
+            let mut rows = OriginRows::new_using(self.index.admitted, Some(caller))?;
             let refusal = rows.pair_using(
                 &mut projection,
                 &request.origin,
