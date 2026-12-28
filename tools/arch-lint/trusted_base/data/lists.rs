@@ -197,13 +197,6 @@ pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_eval::simulation::model::task_product::TaskProductStateKeyRefusal",
     "fsl_eval::simulation::model::task_product::TaskProductTask",
     "fsl_eval::simulation::model::task_product::TaskProductTrace",
-    "fsl_eval::value::collections::ValueCollectionHalt",
-    "fsl_eval::value::collections::Shape",
-    "fsl_eval::value::collections::Spec",
-    "fsl_eval::value::collections::Iteration",
-    "fsl_eval::value::collections::Absorbed",
-    "fsl_eval::value::collections::Flow",
-    "fsl_eval::value::collections::Finished",
     "fsl_eval::value::collections::Sequence",
     "fsl_eval::value::composite::ConstructionSite",
     "fsl_eval::value::composite::FieldRead",
@@ -285,7 +278,6 @@ pub(super) const B12: &[&str] = &[
 
 pub(super) const B13: &[&str] = &[
     "fsl_eval::automaton::policy::PolicyStateError::from",
-    "fsl_eval::value::collections::Spec::new",
     "fsl_eval::automaton::policy::StepPolicy::new",
     "fsl_eval::automaton::policy::StepPolicy::compare_states",
     "fsl_eval::automaton::policy::StepPolicy::copy_states",
@@ -307,8 +299,6 @@ pub(super) const B13: &[&str] = &[
     "fsl_eval::automaton::policy_native::retain_policy_trace",
     "fsl_eval::semantic_incomplete::snapshot",
     "fsl_eval::simulation::model::timed::weighted_plan_regions::native_weighted_draw_regions",
-    "fsl_eval::value::collections::ValueCollectionHalt::from",
-    "fsl_eval::value::collections::sum_exact",
     "fsl_eval::value::expression::evaluate_plan_node",
     "fsl_eval::value::expression::evaluate::plan_classification::is_field",
     "fsl_eval::value::expression::evaluate::plan_classification::plan_reads_field",
@@ -333,6 +323,8 @@ pub(super) const B14: &[&str] = &[
     "fsl_eval_kernel::key::IdentitySet::default",
     "fsl_eval_kernel::key::StateKey::from_canonical_bytes",
     "fsl_eval_kernel::timed::PlaceConstraint::new",
+    "fsl_eval_kernel::collections::Spec::new",
+    "fsl_eval_kernel::collections::ValueCollectionHalt::from",
 ];
 pub(super) const B14_TYPE_ITEMS: &[&str] = &[
     "fsl_eval_kernel::key::StateKey",
@@ -341,6 +333,14 @@ pub(super) const B14_TYPE_ITEMS: &[&str] = &[
     "fsl_eval_kernel::key::StateKeySet",
     "fsl_eval_kernel::timed::PlaceConstraint",
     "fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget",
+    "fsl_eval_kernel::collections::Scope",
+    "fsl_eval_kernel::collections::ValueCollectionHalt",
+    "fsl_eval_kernel::collections::Shape",
+    "fsl_eval_kernel::collections::Spec",
+    "fsl_eval_kernel::collections::Iteration",
+    "fsl_eval_kernel::collections::Absorbed",
+    "fsl_eval_kernel::collections::Flow",
+    "fsl_eval_kernel::collections::Finished",
 ];
 
 /// The loop-proof types of `fsl_eval::simulation::protocol` (row S-9).

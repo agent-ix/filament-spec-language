@@ -515,13 +515,6 @@ interface data definition:
 - `fsl_eval::simulation::model::task_product::TaskProductStateKeyRefusal`
 - `fsl_eval::simulation::model::task_product::TaskProductTask`
 - `fsl_eval::simulation::model::task_product::TaskProductTrace`
-- `fsl_eval::value::collections::ValueCollectionHalt`
-- `fsl_eval::value::collections::Shape`
-- `fsl_eval::value::collections::Spec`
-- `fsl_eval::value::collections::Iteration`
-- `fsl_eval::value::collections::Absorbed`
-- `fsl_eval::value::collections::Flow`
-- `fsl_eval::value::collections::Finished`
 - `fsl_eval::value::collections::Sequence`
 - `fsl_eval::value::composite::ConstructionSite`
 - `fsl_eval::value::composite::FieldRead`
@@ -554,13 +547,10 @@ These exact operations evaluate checked inputs or carry their typed
 outcomes. They do not read producer search state or process-global state:
 
 - `fsl_eval::automaton::policy::PolicyStateError::from` — converts a passed stop, stop record or claim error into the typed policy refusal.
-- `fsl_eval::value::collections::Spec::new` — stores the supplied iteration shape and value type.
 - `fsl_eval::automaton::policy::StepPolicy::new` — compiles a policy from the checked temporal clause supplied by the checker.
 - `fsl_eval::automaton::policy::StepPolicy::compare_states` — compares the checker-supplied policy states under caller-owned finite value and storage bounds and the cancellation handle; a reached bound returns its typed common stop.
 - `fsl_eval::automaton::policy::StepPolicy::copy_states` — copies supplied policy monitor states for the producer/search-side checked plan reader under its owner storage bound and the caller's finite deadline/cancellation; a denied reservation preserves its typed stop.
 - `fsl_eval::semantic_incomplete::snapshot` — reads only the catalog code and occurrence index from its passed incomplete-cause value, copies the catalog strings, and retains that same cause as the source; it reads no producer cache, search state or global state.
-- `fsl_eval::value::collections::ValueCollectionHalt::from` — converts a passed evaluator stop into a typed collection halt.
-- `fsl_eval::value::collections::sum_exact` — sums supplied values under the checked value type and caller-owned value bounds, returning the existing typed collection outcome or common stop.
 - `fsl_eval::value::expression::evaluate_plan_node` — evaluates the supplied checked package node, scope and frame under caller-owned value/storage bounds and the finite deadline/cancellation handle; it creates a fresh evaluator over checked package data, reads no producer search state or global state and preserves common typed stops.
 
 The invoking reader reserves copies against its owner storage bound, applies
@@ -611,6 +601,14 @@ These items store keys and clock constraints or declare a budget interface. The 
 - `fsl_eval_kernel::key::StateKeySet`
 - `fsl_eval_kernel::timed::PlaceConstraint`
 - `fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget`
+- `fsl_eval_kernel::collections::Scope`
+- `fsl_eval_kernel::collections::ValueCollectionHalt`
+- `fsl_eval_kernel::collections::Shape`
+- `fsl_eval_kernel::collections::Spec`
+- `fsl_eval_kernel::collections::Iteration`
+- `fsl_eval_kernel::collections::Absorbed`
+- `fsl_eval_kernel::collections::Flow`
+- `fsl_eval_kernel::collections::Finished`
 
 ProbabilisticKeyBudget declares callbacks without
 default bodies. No key derivation, constraint evaluation or probabilistic
@@ -622,6 +620,8 @@ product algorithm is granted by these entries.
 - `fsl_eval_kernel::key::IdentitySet::default` makes an empty set.
 - `fsl_eval_kernel::key::StateKey::from_canonical_bytes` wraps bytes the caller already encoded.
 - `fsl_eval_kernel::timed::PlaceConstraint::new` stores the supplied place, operator and bound.
+- `fsl_eval_kernel::collections::Spec::new` stores the checked iteration shape and value type.
+- `fsl_eval_kernel::collections::ValueCollectionHalt::from` retains an exact stop in the typed collection halt.
 
 #### Route context types (B-17)
 
@@ -1179,7 +1179,7 @@ sites (AC-23).
 | --- | --- | --- | --- | --- |
 | S-1 | Shared semantics | `fsl_eval_kernel::automaton` outside B-9; `model_check::item`'s translations | The EN-1 product translations, which ADR-028 CE-7 no longer permits: property-automaton, safety and bounded monitor translations and their key contexts, used by the closure, SMT, zone, product-closure and hyper-replay checkers and by `fsl-analyze`; and the per-instance translations of a model-check item, built by the same code for both. EN-5 uses its own monitor and key derivation. AC-15 keeps CE-7 from permitting the shared translations again | QSL-4067 (2026-12-02) |
 | S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. The closed-execution state key, the state keys and variables of the first undefined reading, and the claim's instance tuples are not in this row: hyper replay and the product-closure checker derive them with their own code, and `fsl-analyze` with its own (QSL-3659). The `match` and atom finding of that reading is still the closed tuple judgement of this row (`judge_closed_tuple`), which hyper replay and `fsl-analyze` both call | QSL-4067 (2026-12-02) |
-| S-6 | Shared semantics | `fsl_eval::temporal`, `fsl_eval::value` | The SM-1 formula evaluator and model-relation evaluation: `fsl-analyze` hyper search decides with the tuple and projected-prefix evaluators that hyper replay and the match-witness check use, and counterexample replay evaluates its formula with it. Predicate reading is B-8, not this row | QSL-4067 (2026-12-02) |
+| S-6 | Shared semantics | `fsl_eval::temporal`, `fsl_eval::value`, `fsl_eval_kernel::collections` | Hyper search, hyper replay and the match-witness check share the SM-1 formula and model-relation evaluators. Native evaluation, JIT and proof Program evaluation share the bounded collection primitives and iteration state. The original checked type, cancellation and storage authorities remain with each caller. Predicate reading belongs to B-8. | QSL-4067 (2026-12-02) |
 | S-9 | Shared semantics | `fsl_eval::simulation::protocol`'s fairness and loop proof (`fairness.rs`, the loop-proof types of `protocol.rs`, `activates_on_each`) | The protocol loop proof, used by counterexample replay and `fsl-analyze`. Fairness class and constraint derivation and the fairness set are checker code, not shared. The memory members of the set are the records the B-7 memory model supplies through `MemoryModel::fairness`; the model builds them with the `fairness.rs` constructors `ProtocolFairness::memory_step` and `ProtocolFairness::visibility`; the checker takes the set's memory members from that B-7 trait method and names neither constructor, so the row records no `fairness.rs` function | QSL-4067 (2026-12-02) |
 | S-12 | Shared semantics | `product_action.rs` | The canonical schedule action keys, derived by the same functions for `fsl-analyze` exact analysis and the EN-5 checker | QSL-4067 (2026-12-02) |
 | P-11 | Producer call into checker | `hybrid_replay/**` | Residual native trace admission used by the replay arm (`execute.rs`), result wire code (`result/wire.rs`) and plugin-result reader (settling code); and the existing root `polynomial_class_gap` alias retained for the original external checker-class oracles. Producer model reading, class derivation, box arithmetic and flowpipe probing use the registered producer kernel. The exact-plan proof entry and its private derivation are checker code | QSL-4068 (2026-12-02) |

@@ -806,6 +806,10 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         &[
             ("fsl_eval::temporal", &["fsl_eval::temporal"]),
             ("fsl_eval::value", &["fsl_eval::value"]),
+            (
+                "fsl_eval_kernel::collections",
+                &["fsl_eval_kernel::collections"],
+            ),
         ],
     ),
     row(
