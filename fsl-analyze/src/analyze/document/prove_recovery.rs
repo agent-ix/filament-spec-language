@@ -1002,6 +1002,9 @@ fn check_terminal_item(
         && item["record"]["result"] == "refuted"
         && item["replay"]["reproduced"] == true
         && item["counterexample"].is_object();
+    if native_refutation && item["counterexample"]["subject"]["type"] == "protocol-subject" {
+        check_native_protocol_refutation(member, item)?;
+    }
     let native_closure = if let Some(certificate) = item.get("certificate").filter(|_| contextual) {
         check_native_closure_summary(member, item, certificate, bytes)?;
         true
@@ -1051,6 +1054,23 @@ fn check_terminal_item(
     {
         return Err(RecoveryRefusal::Association);
     }
+    Ok(())
+}
+
+fn check_native_protocol_refutation(member: &Member, item: &Value) -> Result<(), RecoveryRefusal> {
+    let claim = member
+        .claim_name
+        .as_deref()
+        .ok_or(RecoveryRefusal::Association)?;
+    if !item["request"]["subject"]["protocol"].is_object()
+        || item["replay"]["target"]["state_clause"] != claim.replace("::", ".")
+    {
+        return Err(RecoveryRefusal::Association);
+    }
+    // The authenticated native writer owns replay against the checked protocol.
+    // The parent also requires the exact protocol wire shape within its lease.
+    fsl_replay::read_protocol_counterexample(&item["counterexample"])
+        .map_err(|_| RecoveryRefusal::Malformed)?;
     Ok(())
 }
 

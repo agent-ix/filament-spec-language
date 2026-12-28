@@ -115,12 +115,18 @@ impl OpenedProve {
                 );
             }
             if item.get("counterexample").is_some() {
+                let protocol = item["counterexample"]["subject"]["type"] == "protocol-subject";
                 if item["record"]["backend"] != "en-1"
                     || item["request"]["kind"] != "temporal-satisfaction"
+                    || item["replay"]["reproduced"] != true
                     || !run.counterexamples.iter().any(|evidence| {
                         u64::try_from(evidence.request_index.get()).ok() == index
                             && evidence.backend.as_str() == "en-1"
-                            && matches!(&evidence.counterexample, Counterexample::Temporal { .. })
+                            && matches!(
+                                (&evidence.counterexample, protocol),
+                                (Counterexample::Temporal { .. }, false)
+                                    | (Counterexample::Protocol { .. }, true)
+                            )
                     })
                 {
                     return Err(RecoveryRefusal::UnavailableProjection(
@@ -231,6 +237,7 @@ pub fn verify_native_prove_terminal<'a>(
 fn used_operations(items: &[Value]) -> impl Iterator<Item = (&str, usize)> {
     items
         .iter()
+        .filter(|item| item["counterexample"]["subject"]["type"] != "protocol-subject")
         .flat_map(|item| {
             let counterexample = &item["counterexample"];
             ["prefix", "loop"]

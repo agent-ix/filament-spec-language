@@ -1852,6 +1852,113 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
     assert!(source_request.exists());
 }
 
+fn assert_authenticated_protocol_counterexample(path: &std::path::Path, ordinary_item: &Value) {
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &cancel,
+    );
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let limits = command::RecoveryLimits {
+        bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
+        meaning_bytes: 257 * 1024 * 1024,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
+    };
+    let caller = CommandLimits::prove();
+    let opened = command::OpenedProve::open(
+        path,
+        RunLimits::default(),
+        &caller,
+        &cancel,
+        exec.builder(),
+    )
+    .unwrap();
+    let mut accepted = None;
+    let terminal = opened
+        .settle_native_terminal(
+            &caller,
+            &mut crate::negotiation::Fr290,
+            Vec::new(),
+            &ProviderOptions::default(),
+            None,
+            &mut |admission| {
+                let request = command::RecoveryRequest::from_retained(
+                    admission.opened_request_bytes(),
+                    [13; 32],
+                    limits,
+                    &exec,
+                )
+                .unwrap();
+                let receipt = admission.project_recovery(request.binding(), limits, &exec).unwrap();
+                let commitment = receipt.commitment();
+                let acknowledged = request
+                    .admit(receipt.bytes(), commitment, limits, &exec)
+                    .unwrap()
+                    .acknowledge(|echo| {
+                        assert_eq!(echo, commitment);
+                        Ok::<(), ()>(())
+                    })
+                    .unwrap();
+                accepted = Some((acknowledged, commitment));
+                Some(commitment)
+            },
+            limits,
+            &exec,
+        )
+        .expect("the native protocol replay can publish its original evidence");
+    let (accepted, commitment) = accepted.unwrap();
+    let render = terminal.render_bytes();
+    let verified = command::verify_native_prove_terminal(
+        &accepted,
+        terminal.outcome_bytes(),
+        render,
+        terminal.commitment(),
+        limits,
+        &exec,
+    )
+    .expect("the supervisor preserves the authenticated native protocol refutation");
+    let item = &verified.outcome().items()[0];
+    assert_eq!(item["record"]["result"], "refuted");
+    assert_eq!(item["counterexample"]["subject"]["type"], "protocol-subject");
+    assert_eq!(item["counterexample"], ordinary_item["counterexample"]);
+    assert_eq!(item["replay"], ordinary_item["replay"]);
+    assert_eq!(render, b"{}");
+    let outcome = verified.outcome().as_json();
+    drop(verified);
+
+    let mut changed = outcome.clone();
+    changed["items"][0]["counterexample"]["subject"]["protocol"] = json!("different-protocol");
+    let changed = fsl_foundation::canonical_json::encode(&changed).unwrap();
+    assert!(matches!(
+        command::verify_native_prove_terminal(
+            &accepted,
+            &changed,
+            render,
+            terminal.commitment(),
+            limits,
+            &exec,
+        ),
+        Err(command::RecoveryRefusal::Association)
+    ));
+    let mut changed = outcome;
+    changed["items"][0]["replay"]["target"]["state_clause"] = json!("different-clause");
+    let changed = fsl_foundation::canonical_json::encode(&changed).unwrap();
+    let changed_commitment =
+        command::NativeTerminalCommitment::for_verified_native(commitment, &changed, render);
+    assert!(matches!(
+        command::verify_native_prove_terminal(
+            &accepted,
+            &changed,
+            render,
+            changed_commitment,
+            limits,
+            &exec,
+        ),
+        Err(command::RecoveryRefusal::Association)
+    ));
+}
+
 #[test]
 #[trace("FSpec-FR-833-AC-2", "FSpec-FR-833-AC-20", "FR-1046-AC-4")]
 fn prove_package_normalizes_before_effect_binding_under_the_replay_bound() {
@@ -1945,6 +2052,7 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
 
     let unbound = command::prove(&source_path, &mut crate::negotiation::Fr290, &Cancel::new())
         .expect("source route produces the protocol counterexample");
+    assert_authenticated_protocol_counterexample(&source_path, &unbound.outcome.items()[0]);
     let unbound_bytes = unbound.outcome.to_bytes().expect("source outcome writes");
     let item = &unbound.outcome.items()[0];
     let decision = item["counterexample"]["prefix"]
