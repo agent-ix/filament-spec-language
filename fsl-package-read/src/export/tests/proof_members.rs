@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use filament_contract_model::{
-    CapabilityKind, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageReadLimits,
-    CheckedPackageV2, CheckedPackageV2ReadResult,
+    CapabilityKind, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
 use fsl_proof_ir::rule::RuleKind;
-use fsl_proof_ir::term::DiagnosticCode;
+use fsl_proof_ir::term::{
+    prepare_member, Bounds as ProofBounds, DiagnosticCode, Invocation, MemberSource,
+};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
 use super::{clause_item, fixture, limits, package_in_domain};
-use crate::proof::{Occurrence, ProofJob, ProofSelectionRefusal, ProofSource, ProofTarget};
-use crate::CheckedPackage;
+use crate::proof::{
+    CheckedProofMember, Occurrence, ProofJob, ProofSelectionRefusal, ProofSource, ProofTarget,
+};
+use crate::{BarePackage, BareSupply, CheckedPackage};
 
 const CLAUSES: &str = "\
     invariant Safe using v on M::Leaf at current { self.f >= 0 }\n\
@@ -73,6 +77,112 @@ fn requirement_row(checked: &CheckedPackageV2, occurrence: Occurrence<'_>) -> us
                 && checked.structural_key(&row.claim) == Some(node)
         })
         .expect("the invariant's original operation-contract requirement")
+}
+
+fn emit_checked(
+    source: &CheckedPackage,
+    domain: &Value,
+) -> (
+    std::sync::Arc<fsl_package_base::Emission>,
+    CheckedPackageEvidence,
+    Box<CheckedPackageV2>,
+) {
+    let emission = fsl_package_write::emit(
+        source,
+        &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 20)),
+    )
+    .expect("the source emits a strict package");
+    let mut evidence = emission.evidence().clone();
+    evidence
+        .insert_domain_package_document(
+            domain["package"]["identity"].as_str().unwrap().to_owned(),
+            serde_json::to_vec(domain).unwrap(),
+        )
+        .expect("the selected model is available to strict reading");
+    let checked = match CheckedPackageV2::read(
+        emission.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+    ) {
+        CheckedPackageV2ReadResult::Admitted(checked) => checked,
+        failure => panic!("the strict reader admits the package: {failure:?}"),
+    };
+    (emission, evidence, checked)
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn proof_job_member_source_projects_the_shared_ordered_census() {
+    let domain = fixture::lineage_document();
+    let source = package_in_domain(
+        "predicate Guarded using v(x: Int[0, 9], p: Boolean): Boolean { x >= 0 }\n",
+        &domain,
+    );
+    let (emission, _evidence, checked) = emit_checked(&source, &domain);
+    let (bounds, storage) = limits();
+    let rows = crate::source_read::identity_rows(&emission, &checked, &bounds, &storage)
+        .expect("identity rows join the exact emitted package");
+    let reader = BarePackage::new(&checked)
+        .with_supply(
+            BareSupply {
+                identities: &rows,
+                equality: None,
+            },
+            &bounds,
+            &storage,
+        )
+        .expect("the checked reader retains joined exact types");
+    let function = reader
+        .value_function("Guarded")
+        .expect("selected predicate");
+    let original = Occurrence::from_checked(&checked, &function.node, &function.declaration)
+        .expect("the package owns the declaration occurrence");
+    let job = ProofJob::for_function(original, &function, &bounds, &storage)
+        .expect("the original function selects its checked body");
+    let target = job
+        .target(&bounds, &storage)
+        .expect("the selected rule is checked");
+    let proof_bounds = ProofBounds::admit(Box::new([]), Box::new([]), 0, None)
+        .expect("the predicate has no collection or transition bounds");
+    let quantity_scope = reader
+        .admitted_unit_world(&bounds, &storage)
+        .expect("the original reader admits its unit scope");
+    let member = CheckedProofMember::rule(
+        &job,
+        &target,
+        &reader,
+        &proof_bounds,
+        Invocation::InputsOnly,
+        Some(&quantity_scope),
+        &bounds,
+        &storage,
+    )
+    .expect("the adapter projects the shared original census");
+
+    assert_eq!(
+        member
+            .reads()
+            .iter()
+            .filter_map(|read| read.binding().map(|binding| binding.position()))
+            .collect::<Vec<_>>(),
+        [0, 1],
+    );
+    assert!(member.reads().iter().all(|read| {
+        core::ptr::eq(read.occurrence().package(), &*checked)
+            && core::ptr::eq(read.occurrence().original(), original.original())
+    }));
+    assert!(core::ptr::eq(member.bounds(), &proof_bounds));
+    assert!(core::ptr::eq(member.execution_scope().unwrap().0, &bounds));
+    assert!(core::ptr::eq(
+        member.declarations().quantity_scope(&checked).unwrap(),
+        &quantity_scope,
+    ));
+    let prepared = prepare_member(&member, &bounds, &storage)
+        .expect("the producer accepts the adapter's ordered census");
+    assert!(matches!(
+        prepared.program().goals().next().unwrap().kind(),
+        fsl_proof_ir::goal::GoalKind::Definedness
+    ));
 }
 
 #[test]

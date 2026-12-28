@@ -14,9 +14,11 @@ pub use fsl_proof_ir::term::{
 };
 use fsl_proof_ir::term::{invariant_members, DiagnosticCode, ProofRefusal};
 
+mod member;
 mod protocol_targets;
 mod source_invariant;
 mod target;
+pub use member::{CheckedDeclarations, CheckedProofMember};
 pub use protocol_targets::{ProtocolCall, ProtocolVisit};
 pub use source_invariant::{
     BareInvariantMembers, BareInvariantOperation, MissingOperationResult, ReadOperationResult,
