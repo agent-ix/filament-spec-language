@@ -280,7 +280,7 @@ const SIGNATURE_SOURCE: &str = " function id using v(a: Int[0, 9]): Integer pure
 
 /// A test hook records a wrong signature: the call returns `Fault` without
 /// entering the code.
-#[trace("TC-1400", "FR-568-AC-3")]
+#[trace("TC-1400", "FR-568-AC-3", "FR-568-AC-5")]
 #[test]
 fn an_entry_with_a_wrongly_recorded_signature_returns_fault_without_being_called() {
     let package = package_of(SIGNATURE_SOURCE);

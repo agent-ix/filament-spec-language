@@ -951,8 +951,10 @@ impl<'g> Lower<'g, '_, '_> {
                 selection,
                 ..
             } => {
-                if let Some((machine, plan, rep)) = native_remainder(*operator, *selection, [a, b]) {
-                    return Ok(self.located_native(node, machine, plan, args, readings, rep));
+                if let Some(value) =
+                    self.try_native_remainder(node, *operator, *selection, args, readings)
+                {
+                    return Ok(value);
                 }
                 KernelOp::Divide {
                     operator: *operator,
@@ -1179,6 +1181,50 @@ impl<'g> Lower<'g, '_, '_> {
         dst
     }
 
+    #[implements("FR-562-AC-8")]
+    fn try_native_remainder(
+        &mut self,
+        node: CheckedNode<'g>,
+        operator: IntegerDivisionOperator,
+        selection: Option<AdmittedIntegerDivision>,
+        mut args: [Option<SlotId>; 2],
+        mut readings: [Option<CheckedNode<'g>>; 2],
+    ) -> Option<SlotId> {
+        let mut operands = args.map(|argument| argument.map(|slot| self.builder.rep(slot)));
+        let mut literals = [None; 2];
+        // An authored Integer literal has no bounded type. Its checked value
+        // still gives a singleton interval. Keep its original evaluation so
+        // admission and stops occur at the literal before the operation.
+        for (index, (operand, reading)) in operands.iter_mut().zip(readings).enumerate() {
+            if *operand != Some(Rep::Handle) {
+                continue;
+            }
+            let Some(reading) = reading else { continue };
+            let NodeKind::Literal(literal) = reading.kind() else {
+                continue;
+            };
+            let Value::Integer(integer) = &literal.0 else {
+                continue;
+            };
+            if let Some(word) = analysis().to_i64(integer) {
+                let rep = Rep::Int {
+                    low: word,
+                    high: word,
+                };
+                *operand = Some(rep);
+                literals[index] = Some((word, rep));
+            }
+        }
+        let (machine, plan, rep) = native_remainder(operator, selection, operands)?;
+        for (index, literal) in literals.into_iter().enumerate() {
+            if let Some((word, rep)) = literal {
+                args[index] = Some(self.constant(word, rep));
+                readings[index] = None;
+            }
+        }
+        Some(self.located_native(node, machine, plan, args, readings, rep))
+    }
+
     fn located_native(
         &mut self,
         node: CheckedNode<'g>,
@@ -1303,7 +1349,8 @@ fn native_remainder(
     selection: Option<AdmittedIntegerDivision>,
     operands: [Option<Rep>; 2],
 ) -> Option<(Machine, NativeIntegerPlan, Rep)> {
-    let [Some(Rep::Int { low: al, high: ah }), Some(Rep::Int { low: bl, high: bh })] = operands else {
+    let [Some(Rep::Int { low: al, high: ah }), Some(Rep::Int { low: bl, high: bh })] = operands
+    else {
         return None;
     };
     if bl <= 0 && bh >= 0 {

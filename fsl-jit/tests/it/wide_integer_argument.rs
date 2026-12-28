@@ -274,16 +274,16 @@ fn remainder_and_modulo_fast_paths_cover_every_integer_pair() {
 fn remainder_with_a_zero_in_the_divisor_interval_falls_back_to_exact() {
     let package = package_of(
         "profile law = \"filament.value.integer-division.truncating/v1\";\n\
-         function rem using v(a: Int[-10, 10], b: Int[-2, 2]): Integer pure { a rem b }\n",
+         function remainder_fn using v(a: Int[-10, 10], b: Int[-2, 2]): Integer pure { a rem b }\n",
     );
-    let prepared = prepare(&package, &["rem"]);
+    let prepared = prepare(&package, &["remainder_fn"]);
     assert!(crate::common::unsupported_names(&prepared).is_empty());
 
     for (a, b) in [(1, 0), (-7, 2), (7, -2)] {
         let arguments = [int(a), int(b)];
-        let expected = interpreted(&package, "rem", &arguments, ROOMY);
+        let expected = interpreted(&package, "remainder_fn", &arguments, ROOMY);
         let _ = fsl_plan::executor::take_integer_division_dispatches_for_test();
-        let actual = jitted(&prepared, &package, "rem", &arguments, ROOMY);
+        let actual = jitted(&prepared, &package, "remainder_fn", &arguments, ROOMY);
         assert_eq!(actual.result, expected.result, "rem({a}, {b})");
         assert_eq!(
             fsl_plan::executor::take_integer_division_dispatches_for_test(),
