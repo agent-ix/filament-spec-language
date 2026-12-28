@@ -832,3 +832,6 @@ fn check_generated_integer_goal(
         }
     }
 }
+
+#[path = "proof_consumer/lazy.rs"]
+mod lazy;

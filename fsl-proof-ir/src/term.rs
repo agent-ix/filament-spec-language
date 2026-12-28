@@ -161,6 +161,7 @@ impl<'a> Occurrence<'a> {
     }
 }
 
+mod control;
 mod invariant_members;
 mod lower;
 mod producer;
@@ -824,6 +825,7 @@ pub struct Instruction<'a> {
     site: SiteId,
     origin: Occurrence<'a>,
     checked_operands: Option<&'a [CheckedTerm]>,
+    checked_application: Option<&'a filament_contract_model::CheckedApplicationOperation>,
 }
 
 impl<'a> Instruction<'a> {
@@ -852,9 +854,16 @@ impl<'a> Instruction<'a> {
         self.origin
     }
 
-    /// Original application arguments in the same order as the operand slots.
+    /// Original application arguments in authored order, including lazy operands.
     pub const fn checked_operands(&self) -> Option<&'a [CheckedTerm]> {
         self.checked_operands
+    }
+
+    /// Original checked operation whose demand or computation this instruction implements.
+    pub const fn checked_application(
+        &self,
+    ) -> Option<&'a filament_contract_model::CheckedApplicationOperation> {
+        self.checked_application
     }
 }
 
@@ -1758,11 +1767,11 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             &input.operation,
             Op::Construct(_) | Op::Select(_) | Op::Call(_) | Op::Observe(_)
         ) && input
-                .inputs
-                .iter()
-                .copied()
-                .chain(input.outputs.iter().map(|(slot, _)| *slot))
-                .any(|slot| slot.site().is_none())
+            .inputs
+            .iter()
+            .copied()
+            .chain(input.outputs.iter().map(|(slot, _)| *slot))
+            .any(|slot| slot.site().is_none())
         {
             return Err(self.diagnostic(DiagnosticCode::MissingMember));
         }
@@ -1781,6 +1790,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             site: input.site,
             origin: input.origin,
             checked_operands: None,
+            checked_application: None,
         })
     }
 

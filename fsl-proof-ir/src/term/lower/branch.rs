@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Compile exact demand arms through the same ordered term worklist.
+
+use super::*;
+
+impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
+    pub(super) fn captured(&self, position: usize) -> Slot {
+        self.arms
+            .last()
+            .map_or(self.inputs[position].slot, |arm| arm.params[position].0)
+    }
+
+    pub(super) fn choose(
+        &mut self,
+        term: &'a CheckedTerm,
+        demand: Conditional,
+        target: Target<'a>,
+        first: usize,
+    ) -> Result<(), ProofRefusal<'a>> {
+        let [selector] = &self.operands[first..] else {
+            return Err(self.invalid());
+        };
+        if selector.domain != &BOOLEAN_DOMAIN {
+            return Err(self.invalid());
+        }
+        let selector = selector.slot;
+        self.operands.truncate(first);
+        let yes = self.child()?;
+        let no = self.child()?;
+        let [take_true, take_false] = demand.arms;
+        let yes_block = yes.0;
+        let no_block = no.0;
+        self.enqueue(Step::Join {
+            term,
+            target,
+            selector,
+            children: [yes, no],
+        })?;
+        self.enqueue(Step::BeginArm {
+            block: no_block,
+            checked: term,
+            demand: take_false,
+            target,
+        })?;
+        self.enqueue(Step::BeginArm {
+            block: yes_block,
+            checked: term,
+            demand: take_true,
+            target,
+        })?;
+        Ok(())
+    }
+
+    fn child(&mut self) -> Result<Child, ProofRefusal<'a>> {
+        memory::reserve(&mut self.builder.blocks, 1, self.retained, self.storage)?;
+        let block = self.builder.reserve_block()?;
+        let inputs = self.inputs;
+        let arm = self.arms.last();
+        for _ in inputs {
+            self.bounds.poll()?;
+        }
+        let arguments = memory::boxed(
+            inputs
+                .iter()
+                .enumerate()
+                .map(|(position, input)| arm.map_or(input.slot, |arm| arm.params[position].0)),
+            self.retained,
+            self.storage,
+        )?;
+        Ok((block, arguments))
+    }
+
+    pub(super) fn begin_arm(
+        &mut self,
+        block: BlockId,
+        term: &'a CheckedTerm,
+        demand: Demand,
+        target: Target<'a>,
+    ) -> Result<(), ProofRefusal<'a>> {
+        let CheckedTerm::Application { arguments, .. } = term else {
+            return Err(self.invalid());
+        };
+        let path = match demand {
+            Demand::Operand(position) => arguments.get(position).ok_or_else(|| self.invalid())?,
+            Demand::Boolean(_) if target.2 == &BOOLEAN_DOMAIN => term,
+            Demand::Boolean(_) => return Err(self.invalid()),
+        };
+        let origin = self.original;
+        let read = ReadSite::project(
+            origin.occurrence(),
+            origin.phase(),
+            origin.lane(),
+            path,
+            target.2,
+        );
+        memory::reserve(&mut self.builder.sites, 1, self.retained, self.storage)?;
+        let site = self.builder.site(read, target.1)?;
+        let result = (site, target.1, target.2);
+        let mut buffered = Vec::new();
+        let mut lease = self.storage.reserve(0)?;
+        memory::reserve(&mut buffered, self.inputs.len(), &mut lease, self.storage)?;
+        for position in 0..self.inputs.len() {
+            self.bounds.poll()?;
+            let parent = self.captured(position);
+            let shape = self.builder.slots[parent.ordinal() as usize];
+            let site = parent.site().ok_or_else(|| self.invalid())?;
+            memory::reserve(&mut self.builder.slots, 1, self.retained, self.storage)?;
+            let slot = self.builder.slot_at(shape, site)?;
+            buffered.push((slot, shape));
+        }
+        let params = memory::boxed(buffered.into_iter(), self.retained, self.storage)?;
+        memory::push(
+            &mut self.arms,
+            Arm {
+                block,
+                params,
+                body: Vec::new(),
+                body_storage: self.storage.reserve(0)?,
+                first: self.operands.len(),
+                result,
+            },
+            &mut self.scratch,
+            self.storage,
+        )?;
+        self.enqueue(Step::EndArm)?;
+        match demand {
+            Demand::Operand(_) => self.enqueue(Step::Visit {
+                term: path,
+                placement: Placement::Arm(result),
+            })?,
+            Demand::Boolean(value) => self.constant(Value::Boolean(value), result)?,
+        }
+        Ok(())
+    }
+
+    pub(super) fn end_arm(&mut self) -> Result<(), ProofRefusal<'a>> {
+        let arm = self.arms.pop().ok_or_else(|| self.invalid())?;
+        let [output] = &self.operands[arm.first..] else {
+            return Err(self.invalid());
+        };
+        if output.domain != arm.result.2 {
+            return Err(self.invalid());
+        }
+        let inputs = memory::boxed(std::iter::once(output.slot), self.retained, self.storage)?;
+        let exit = self.builder.instruction(InstructionInput {
+            operation: Op::Return,
+            inputs,
+            outputs: Box::new([]),
+            children: Box::new([]),
+            site: arm.result.0,
+            origin: self.original.occurrence(),
+        })?;
+        self.operands.truncate(arm.first);
+        let body = memory::boxed(arm.body.into_iter(), self.retained, self.storage)?;
+        self.builder.define_block(arm.block, arm.params, body, exit)
+    }
+
+    pub(super) fn join(
+        &mut self,
+        term: &'a CheckedTerm,
+        target: Target<'a>,
+        selector: Slot,
+        children: [Child; 2],
+    ) -> Result<(), ProofRefusal<'a>> {
+        let inputs = memory::boxed(std::iter::once(selector), self.retained, self.storage)?;
+        let children = memory::boxed(children.into_iter(), self.retained, self.storage)?;
+        self.emit(Op::Branch, target, inputs, children, Some(term))
+    }
+}

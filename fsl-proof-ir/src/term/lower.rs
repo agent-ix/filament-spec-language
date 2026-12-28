@@ -10,14 +10,18 @@ use ix_trace_rs::implements;
 use crate::law::{CatalogLaw, Law};
 use crate::shape::Declarations;
 
+use super::control::{self, Conditional, Demand};
 use super::storage as memory;
 use super::{
-    Constant, Diagnostic, DiagnosticCode, Instruction, InstructionInput, Occurrence, Op,
-    ProgramBuilder, ProofRefusal, ReadSite, ShapeId, SiteId, Slot, Value, ValueType,
+    BlockId, Child, Constant, Diagnostic, DiagnosticCode, Instruction, InstructionInput,
+    Occurrence, Op, ProgramBuilder, ProofRefusal, ReadBinding, ReadSite, ShapeId, SiteId, Slot,
+    TypedSlot, Value, ValueType,
 };
 
 static BOOLEAN_DOMAIN: ValueType = ValueType::Boolean;
 static INTEGER_DOMAIN: ValueType = ValueType::Integer;
+
+mod branch;
 
 #[derive(Clone, Copy)]
 pub(super) struct Input<'a> {
@@ -31,16 +35,53 @@ struct Operand<'a> {
     domain: &'a ValueType,
 }
 
+type Target<'a> = (SiteId, ShapeId, &'a ValueType);
+
+#[derive(Clone, Copy)]
+enum Placement<'a> {
+    Root,
+    Inferred,
+    Arm(Target<'a>),
+}
+
+struct Arm<'a> {
+    block: BlockId,
+    params: Box<[TypedSlot]>,
+    body: Vec<Instruction<'a>>,
+    body_storage: StorageLease,
+    first: usize,
+    result: Target<'a>,
+}
+
 enum Step<'a> {
     Visit {
         term: &'a CheckedTerm,
-        root: bool,
+        placement: Placement<'a>,
     },
     Apply {
         term: &'a CheckedTerm,
         law: CatalogLaw<'a>,
-        target: (SiteId, ShapeId, &'a ValueType),
+        target: Target<'a>,
         first: usize,
+    },
+    Choose {
+        term: &'a CheckedTerm,
+        demand: Conditional,
+        target: Target<'a>,
+        first: usize,
+    },
+    BeginArm {
+        block: BlockId,
+        checked: &'a CheckedTerm,
+        demand: Demand,
+        target: Target<'a>,
+    },
+    EndArm,
+    Join {
+        term: &'a CheckedTerm,
+        target: Target<'a>,
+        selector: Slot,
+        children: [Child; 2],
     },
 }
 
@@ -68,22 +109,48 @@ pub(super) fn condition<'a, J, S, A>(
         body,
         pending: Vec::new(),
         operands: Vec::new(),
+        arms: Vec::new(),
         scratch: storage.reserve(0)?,
     };
     compiler.enqueue(Step::Visit {
         term: original.path(),
-        root: true,
+        placement: Placement::Root,
     })?;
     while let Some(step) = compiler.pending.pop() {
         bounds.poll()?;
         match step {
-            Step::Visit { term, root } => compiler.visit(term, root)?,
+            Step::Visit { term, placement } => compiler.visit(term, placement)?,
             Step::Apply {
                 term,
                 law,
                 target,
                 first,
             } => compiler.apply(term, law, target, first)?,
+            Step::Choose {
+                term,
+                demand,
+                target,
+                first,
+            } => {
+                compiler.choose(term, demand, target, first)?;
+            }
+            Step::BeginArm {
+                block,
+                checked,
+                demand,
+                target,
+            } => {
+                compiler.begin_arm(block, checked, demand, target)?;
+            }
+            Step::EndArm => compiler.end_arm()?,
+            Step::Join {
+                term,
+                target,
+                selector,
+                children,
+            } => {
+                compiler.join(term, target, selector, children)?;
+            }
         }
     }
     match compiler.operands.as_slice() {
@@ -104,6 +171,7 @@ struct Compiler<'a, 'work, J, S, A, D> {
     body: &'work mut Vec<Instruction<'a>>,
     pending: Vec<Step<'a>>,
     operands: Vec<Operand<'a>>,
+    arms: Vec<Arm<'a>>,
     scratch: StorageLease,
 }
 
@@ -112,7 +180,11 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         memory::push(&mut self.pending, step, &mut self.scratch, self.storage)
     }
 
-    fn visit(&mut self, path: &'a CheckedTerm, root: bool) -> Result<(), ProofRefusal<'a>> {
+    fn visit(
+        &mut self,
+        path: &'a CheckedTerm,
+        placement: Placement<'a>,
+    ) -> Result<(), ProofRefusal<'a>> {
         let location = self.original.occurrence();
         let package = location.package();
         let mut term = path;
@@ -120,7 +192,12 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         while let CheckedTerm::Reference { target } = term {
             self.bounds.poll()?;
             if let Some(operand) = self.parameter(location, target)? {
-                if root && operand.domain != self.original.domain() {
+                let required = match placement {
+                    Placement::Root => Some(self.original.domain()),
+                    Placement::Arm((_, _, domain)) => Some(domain),
+                    Placement::Inferred => None,
+                };
+                if required.is_some_and(|domain| domain != operand.domain) {
                     return Err(self.invalid());
                 }
                 return Ok(memory::push(
@@ -139,7 +216,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             term = package.term(target).ok_or_else(|| self.missing())?;
         }
         match term {
-            CheckedTerm::Literal { type_id, .. } => self.literal(path, term, type_id, root),
+            CheckedTerm::Literal { type_id, .. } => self.literal(path, term, type_id, placement),
             CheckedTerm::Application {
                 operation,
                 arguments,
@@ -148,27 +225,48 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             } => {
                 for step in &self.pending {
                     self.bounds.poll()?;
-                    if matches!(step, Step::Apply { term: active, .. } if std::ptr::eq(*active, term))
-                    {
+                    if matches!(
+                        step,
+                        Step::Apply { term: active, .. }
+                        | Step::Choose { term: active, .. }
+                        | Step::Join { term: active, .. } if std::ptr::eq(*active, term)
+                    ) {
                         return Err(self.missing());
                     }
+                }
+                let target = self.result_site(path, result_type, placement)?;
+                let first = self.operands.len();
+                if let Some(demand) = control::conditional(operation) {
+                    if arguments.len() != demand.arity {
+                        return Err(self.invalid());
+                    }
+                    self.enqueue(Step::Choose {
+                        term,
+                        demand,
+                        target,
+                        first,
+                    })?;
+                    self.enqueue(Step::Visit {
+                        term: &arguments[0],
+                        placement: Placement::Inferred,
+                    })?;
+                    return Ok(());
                 }
                 let law = CatalogLaw::exact(operation).ok_or_else(|| self.missing())?;
                 let signature = law.operation().signature();
                 if signature.rest.is_some() || arguments.len() != signature.operands.len() {
                     return Err(self.invalid());
                 }
-                let target = self.result_site(path, result_type, root)?;
                 self.enqueue(Step::Apply {
                     term,
                     law,
                     target,
-                    first: self.operands.len(),
+                    first,
                 })?;
                 for argument in arguments.iter().rev() {
                     self.enqueue(Step::Visit {
                         term: argument,
-                        root: false,
+                        placement: Placement::Inferred,
                     })?;
                 }
                 Ok(())
@@ -201,17 +299,17 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         let Some(key) = location.package().structural_key(target) else {
             return Err(self.missing());
         };
-        for input in self.inputs {
+        for (position, input) in self.inputs.iter().enumerate() {
             self.bounds.poll()?;
-            let original = input.read.binding().map_or(
-                input.read.occurrence().node(), |binding| binding.target(),
-            );
-            let input_key = location
-                .package()
-                .structural_key(original);
+            let original = input
+                .read
+                .binding()
+                .map(ReadBinding::target)
+                .unwrap_or(input.read.occurrence().node());
+            let input_key = location.package().structural_key(original);
             if input_key.is_some_and(|input_key| std::ptr::eq(input_key, key)) {
                 return Ok(Some(Operand {
-                    slot: input.slot,
+                    slot: self.captured(position),
                     domain: input.read.domain(),
                 }));
             }
@@ -224,7 +322,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         path: &'a CheckedTerm,
         term: &'a CheckedTerm,
         type_id: &CheckedNodeId,
-        root: bool,
+        placement: Placement<'a>,
     ) -> Result<(), ProofRefusal<'a>> {
         let literal = term
             .literal_read(self.bounds, self.storage)?
@@ -246,21 +344,31 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             | CheckedLiteralValue::None
             | CheckedLiteralValue::Reference(_) => return Err(self.missing()),
         };
-        let target = self.result_site(path, type_id, root)?;
+        let target = self.result_site(path, type_id, placement)?;
+        self.constant(value, target)
+    }
+
+    fn constant(&mut self, value: Value, target: Target<'a>) -> Result<(), ProofRefusal<'a>> {
         if !target.2.admits(&value, self.bounds, self.storage)? {
             return Err(self.invalid());
         }
         memory::reserve(&mut self.builder.constants, 1, self.retained, self.storage)?;
         let constant = self.builder.retain_constant(Constant::Owned(value))?;
-        self.emit(Op::Const(constant), target, Box::new([]), None)
+        self.emit(
+            Op::Const(constant),
+            target,
+            Box::new([]),
+            Box::new([]),
+            None,
+        )
     }
 
     fn result_site(
         &mut self,
         path: &'a CheckedTerm,
         type_id: &CheckedNodeId,
-        root: bool,
-    ) -> Result<(SiteId, ShapeId, &'a ValueType), ProofRefusal<'a>> {
+        placement: Placement<'a>,
+    ) -> Result<Target<'a>, ProofRefusal<'a>> {
         let package = self.original.occurrence().package();
         let projected = package
             .project_exact_type_bounded(
@@ -273,11 +381,16 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 ExactTypeProjectionBoundedError::Refused(_) => self.missing(),
                 ExactTypeProjectionBoundedError::Stopped(stop) => ProofRefusal::Stopped(stop),
             })?;
-        if root {
-            if projected.value_type() != self.original.domain() {
+        let expected = match placement {
+            Placement::Root => Some((self.target.0, self.target.1, self.original.domain())),
+            Placement::Arm(target) => Some(target),
+            Placement::Inferred => None,
+        };
+        if let Some(target) = expected {
+            if projected.value_type() != target.2 {
                 return Err(self.invalid());
             }
-            return Ok((self.target.0, self.target.1, self.original.domain()));
+            return Ok(target);
         }
         let domain = match projected.value_type() {
             domain if domain == self.original.domain() => self.original.domain(),
@@ -331,7 +444,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         self.operands.truncate(first);
         memory::reserve(&mut self.builder.laws, 1, self.retained, self.storage)?;
         let law = self.builder.law(Law::Catalog(law))?;
-        self.emit(Op::Apply(law), target, inputs, Some(arguments))
+        self.emit(Op::Apply(law), target, inputs, Box::new([]), Some(term))
     }
 
     fn emit(
@@ -339,7 +452,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         operation: Op,
         (site, shape, domain): (SiteId, ShapeId, &'a ValueType),
         inputs: Box<[Slot]>,
-        checked_operands: Option<&'a [CheckedTerm]>,
+        children: Box<[Child]>,
+        checked: Option<&'a CheckedTerm>,
     ) -> Result<(), ProofRefusal<'a>> {
         memory::reserve(&mut self.builder.slots, 1, self.retained, self.storage)?;
         let slot = self.builder.slot_at(shape, site)?;
@@ -348,12 +462,29 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             operation,
             inputs,
             outputs,
-            children: Box::new([]),
+            children,
             site,
             origin: self.original.occurrence(),
         })?;
-        instruction.checked_operands = checked_operands;
-        memory::push(self.body, instruction, self.retained, self.storage)?;
+        if let Some(CheckedTerm::Application {
+            operation,
+            arguments,
+            ..
+        }) = checked
+        {
+            instruction.checked_application = Some(operation);
+            instruction.checked_operands = Some(arguments);
+        }
+        if let Some(arm) = self.arms.last_mut() {
+            memory::push(
+                &mut arm.body,
+                instruction,
+                &mut arm.body_storage,
+                self.storage,
+            )?;
+        } else {
+            memory::push(self.body, instruction, self.retained, self.storage)?;
+        }
         Ok(memory::push(
             &mut self.operands,
             Operand { slot, domain },

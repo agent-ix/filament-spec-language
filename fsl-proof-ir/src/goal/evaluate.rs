@@ -1,14 +1,55 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Evaluate the sealed instruction order for the selected assertion.
 
-use filament_exact::{SemanticStop, Stop, Value};
+use filament_exact::{Bounds, SemanticStop, Stop, Value};
 use ix_trace_rs::implements;
 
 use crate::law::Law;
 use crate::term::storage as memory;
-use crate::term::{Cause, Diagnostic, DiagnosticCode, Eval, Op, ProofRefusal, Site, SiteId};
+use crate::term::{
+    Block, Cause, Diagnostic, DiagnosticCode, Eval, Instruction, Op, ProofRefusal, Site, SiteId,
+    Slot, TypedSlot,
+};
 
 use super::{Goal, GoalValue};
+
+struct Region<'program, 'source> {
+    instructions: std::slice::Iter<'program, Instruction<'source>>,
+    exit: &'program Instruction<'source>,
+    destinations: &'program [TypedSlot],
+}
+
+impl<'program, 'source> Region<'program, 'source> {
+    fn new(block: &'program Block<'source>, destinations: &'program [TypedSlot]) -> Self {
+        Self {
+            instructions: block.body().iter(),
+            exit: block.exit(),
+            destinations,
+        }
+    }
+}
+
+enum RuntimeSlot {
+    Value(Value),
+    Alias(Slot),
+}
+
+fn value_at<'slots, 'source>(
+    slots: &'slots [Option<RuntimeSlot>],
+    mut slot: Slot,
+    bounds: &Bounds,
+    invalid: Diagnostic<'source>,
+) -> Result<(Slot, &'slots Value), ProofRefusal<'source>> {
+    for _ in slots {
+        bounds.poll()?;
+        match &slots[slot.ordinal() as usize] {
+            Some(RuntimeSlot::Value(value)) => return Ok((slot, value)),
+            Some(RuntimeSlot::Alias(original)) => slot = *original,
+            None => return Err(invalid.into()),
+        }
+    }
+    Err(invalid.into())
+}
 
 impl<'program, 'source> Goal<'program, 'source> {
     /// Evaluate the selected assertion by executing its sealed Program.
@@ -29,12 +70,74 @@ impl<'program, 'source> Goal<'program, 'source> {
         bounds.poll()?;
         let count = program.slot_count();
         let mut allowance = storage.reserve(0)?;
-        let mut slots: Vec<Option<Value>> = Vec::new();
+        let mut slots: Vec<Option<RuntimeSlot>> = Vec::new();
         memory::reserve(&mut slots, count, &mut allowance, storage)?;
-        slots.resize_with(count, || None);
-        let block = &program.blocks()[program.entry().ordinal() as usize];
-        for instruction in block.body() {
+        for _ in 0..count {
             bounds.poll()?;
+            slots.push(None);
+        }
+        let entry = program.entry().ordinal() as usize;
+        let block = &program.blocks()[entry];
+        let mut region = Region::new(block, &[]);
+        let mut parents = Vec::new();
+        let mut entered = Vec::new();
+        memory::reserve(
+            &mut entered,
+            program.blocks().len(),
+            &mut allowance,
+            storage,
+        )?;
+        for _ in program.blocks() {
+            bounds.poll()?;
+            entered.push(false);
+        }
+        entered[entry] = true;
+        let store = |slots: &mut [Option<RuntimeSlot>], slot: Slot, value: Value| {
+            let site = slot
+                .site()
+                .and_then(|site| program.site(site))
+                .ok_or_else(invalid)?;
+            if !site.read().domain().admits(&value, bounds, storage)? {
+                return Err(ProofRefusal::Admission(invalid()));
+            }
+            slots[slot.ordinal() as usize] = Some(RuntimeSlot::Value(value));
+            Ok(())
+        };
+        loop {
+            bounds.poll()?;
+            let Some(instruction) = region.instructions.next() else {
+                match region.exit.operation() {
+                    Op::Undefined(cause) => {
+                        return self.reify(
+                            self.evidence(),
+                            Eval::Undefined(region.exit.site(), cause.clone()),
+                        );
+                    }
+                    Op::Refused(cause) => {
+                        return self.reify(
+                            self.evidence(),
+                            Eval::Refused(region.exit.site(), cause.clone()),
+                        );
+                    }
+                    Op::Return => {
+                        let parent = parents
+                            .pop()
+                            .ok_or_else(|| at(DiagnosticCode::MissingMember))?;
+                        let returned = region.exit.inputs();
+                        if returned.len() != region.destinations.len() {
+                            return Err(invalid().into());
+                        }
+                        for (value, (destination, _)) in returned.iter().zip(region.destinations) {
+                            let (source, _) = value_at(&slots, *value, bounds, invalid())?;
+                            slots[destination.ordinal() as usize] =
+                                Some(RuntimeSlot::Alias(source));
+                        }
+                        region = parent;
+                        continue;
+                    }
+                    _ => return Err(invalid().into()),
+                }
+            };
             let value = match instruction.operation() {
                 Op::Read => {
                     let active = instruction.site();
@@ -76,8 +179,8 @@ impl<'program, 'source> Goal<'program, 'source> {
                     };
                     let target = program.site(instruction.site()).ok_or_else(invalid)?;
                     let domain = target.read().domain();
-                    let borrow = |slot: &crate::term::Slot| {
-                        slots[slot.ordinal() as usize].as_ref().ok_or_else(invalid)
+                    let borrow = |slot: &Slot| {
+                        value_at(&slots, *slot, bounds, invalid()).map(|(_, value)| value)
                     };
                     let value = match instruction.inputs() {
                         [one] => evaluator.evaluate(&[borrow(one)?], domain, bounds, storage),
@@ -107,14 +210,44 @@ impl<'program, 'source> Goal<'program, 'source> {
                     }
                 }
                 Op::Assert(goal) if *goal == self.evidence().goal() => {
-                    let result = slots[self.condition().ordinal() as usize]
-                        .take()
-                        .ok_or_else(invalid)?;
+                    let (result, _) = value_at(&slots, self.condition(), bounds, invalid())?;
+                    let Some(RuntimeSlot::Value(result)) = slots[result.ordinal() as usize].take()
+                    else {
+                        return Err(invalid().into());
+                    };
                     return self.reify(self.evidence(), Eval::Val(result, ()));
+                }
+                Op::Branch => {
+                    let [selector] = instruction.inputs() else {
+                        return Err(invalid().into());
+                    };
+                    let (_, Value::Boolean(take_true)) =
+                        value_at(&slots, *selector, bounds, invalid())?
+                    else {
+                        return Err(invalid().into());
+                    };
+                    let [yes, no] = instruction.children() else {
+                        return Err(invalid().into());
+                    };
+                    let (selected, arguments) = if *take_true { yes } else { no };
+                    let selected = selected.ordinal() as usize;
+                    if std::mem::replace(&mut entered[selected], true) {
+                        return Err(invalid().into());
+                    }
+                    let block = &program.blocks()[selected];
+                    if arguments.len() != block.params().len() {
+                        return Err(invalid().into());
+                    }
+                    for (argument, (param, _)) in arguments.iter().zip(block.params()) {
+                        let (source, _) = value_at(&slots, *argument, bounds, invalid())?;
+                        slots[param.ordinal() as usize] = Some(RuntimeSlot::Alias(source));
+                    }
+                    memory::push(&mut parents, region, &mut allowance, storage)?;
+                    region = Region::new(block, instruction.outputs());
+                    continue;
                 }
                 Op::Construct(_)
                 | Op::Select(_)
-                | Op::Branch
                 | Op::Switch(_)
                 | Op::Iterate(_)
                 | Op::Call(_)
@@ -132,15 +265,7 @@ impl<'program, 'source> Goal<'program, 'source> {
             let [(output, _)] = instruction.outputs() else {
                 return Err(invalid().into());
             };
-            let site = output
-                .site()
-                .and_then(|site| program.site(site))
-                .ok_or_else(invalid)?;
-            if !site.read().domain().admits(&value, bounds, storage)? {
-                return Err(invalid().into());
-            }
-            slots[output.ordinal() as usize] = Some(value);
+            store(&mut slots, *output, value)?;
         }
-        Err(at(DiagnosticCode::MissingMember).into())
     }
 }

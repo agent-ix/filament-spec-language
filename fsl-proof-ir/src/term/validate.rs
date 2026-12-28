@@ -220,9 +220,19 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                         if results.len() != instruction.outputs.len() {
                             return Err(invalid.into());
                         }
-                        for (result, (_, shape)) in results.iter().zip(&instruction.outputs) {
+                        for (result, (destination, shape)) in
+                            results.iter().zip(&instruction.outputs)
+                        {
                             bounds.poll()?;
-                            if self.slots[result.index as usize] != *shape {
+                            if self.slots[result.index as usize] != *shape
+                                && !(matches!(instruction.operation, Op::Branch)
+                                    && instruction.checked_application().is_some()
+                                    && Self::same_native_join_domain(
+                                        &self.sites,
+                                        *result,
+                                        *destination,
+                                    ))
+                            {
                                 return Err(invalid.into());
                             }
                         }
@@ -266,5 +276,22 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             invocation: self.invocation,
             program,
         })
+    }
+
+    /// Each occurrence can project its own shape ID for a native Boolean or
+    /// integer. A checked branch may join those identical declared domains.
+    fn same_native_join_domain(
+        sites: &[super::Site<'a>],
+        result: super::Slot,
+        destination: super::Slot,
+    ) -> bool {
+        let domain = |slot: super::Slot| {
+            slot.site()
+                .map(|site| sites[site.index as usize].read().domain())
+        };
+        matches!(
+            domain(result),
+            Some(super::ValueType::Boolean | super::ValueType::Integer)
+        ) && domain(result) == domain(destination)
     }
 }
