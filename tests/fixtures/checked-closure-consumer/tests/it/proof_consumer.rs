@@ -947,6 +947,46 @@ function widen using v(input: Float32): Float64 pure {
     });
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_ieee_conversion_retains_strict_and_payload_refusals_at_the_site() {
+    use filament_exact::{IeeeFlag, IeeeValue, IeeeWidth, Refusal, SemanticStop};
+    use fsl_proof_ir::term::Cause;
+
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function narrow using v(input: Float64): Float32 pure {
+    convert<Float32>(input)
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+        let evaluate = |bits| {
+            goal.evaluate_observing(
+                |_, _| Eval::Val(Value::Float(IeeeValue::binary64(bits)), ()),
+                |_, _| panic!("a refused conversion produces no successful observation"),
+            )
+            .unwrap()
+        };
+        assert!(matches!(
+            evaluate(0x3ff0_0000_0800_0000),
+            Eval::Refused(site, Cause::Semantic(_, SemanticStop::Refused(Refusal::IeeeNotExact {
+                target: IeeeWidth::Binary32, would_be,
+            }))) if site == goal.site() && would_be.iter().collect::<Vec<_>>() == [IeeeFlag::Inexact]
+        ));
+        assert!(matches!(
+            evaluate(0x7ff8_0000_0040_0000),
+            Eval::Refused(site, Cause::Semantic(_, SemanticStop::Refused(
+                Refusal::IeeeNanPayloadNotRepresentable {
+                    target: IeeeWidth::Binary32, source: IeeeWidth::Binary64,
+                }
+            ))) if site == goal.site()
+        ));
+    });
+}
+
 #[path = "proof_consumer/lazy.rs"]
 mod lazy;
 #[path = "proof_consumer/linked_result.rs"]

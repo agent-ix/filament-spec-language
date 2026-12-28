@@ -4,7 +4,7 @@
 use filament_exact::{Bounds, SemanticStop, Stop, Value};
 use ix_trace_rs::implements;
 
-use crate::law::{Law, OperationId, ScalarObservation};
+use crate::law::{Law, OperationId, Recipe, ScalarObservation};
 use crate::term::storage as memory;
 use crate::term::{
     Block, Cause, Child, Diagnostic, DiagnosticCode, Eval, Instruction, Op, Program, ProofRefusal,
@@ -250,6 +250,10 @@ impl<'program, 'source> Goal<'program, 'source> {
                         ),
                         _ => return Err(invalid().into()),
                     };
+                    let cause = |reason| match law.operation().recipe() {
+                        Recipe::Ieee => Cause::Semantic(*law_id, reason),
+                        _ => Cause::Domain(*law_id),
+                    };
                     match value {
                         Ok(value) => {
                             let (value, observation) = value.ok_or_else(invalid)?;
@@ -264,17 +268,17 @@ impl<'program, 'source> Goal<'program, 'source> {
                             }
                             value
                         }
-                        Err(Stop::Semantic(SemanticStop::Undefined(_))) => {
-                            let cause = Cause::Domain(*law_id);
+                        Err(Stop::Semantic(reason @ SemanticStop::Undefined(_))) => {
                             return self.reify(
                                 self.evidence(),
-                                Eval::Undefined(instruction.site(), cause),
+                                Eval::Undefined(instruction.site(), cause(reason)),
                             );
                         }
-                        Err(Stop::Semantic(SemanticStop::Refused(_))) => {
-                            let cause = Cause::Domain(*law_id);
-                            return self
-                                .reify(self.evidence(), Eval::Refused(instruction.site(), cause));
+                        Err(Stop::Semantic(reason @ SemanticStop::Refused(_))) => {
+                            return self.reify(
+                                self.evidence(),
+                                Eval::Refused(instruction.site(), cause(reason)),
+                            );
                         }
                         Err(stop) => return Err(stop.into()),
                     }
