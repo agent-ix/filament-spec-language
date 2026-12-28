@@ -8,9 +8,9 @@ use std::sync::Arc;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     evaluate_integer_arithmetic, form_collection, from_admitted_map, Bounds, CollectionKind,
-    CollectionType, EffectiveId, EnumMember, IeeeValue, IeeeWidth, Integer, IntegerArithmetic,
-    MapType, ObjectReference, OptionValue, Outcome, PhysicalStop, Stop, StorageBox, StorageBudget,
-    Value, ValueType,
+    CollectionType, EffectiveId, EnumMember, FloatType, IeeeValue, IeeeWidth, Integer,
+    IntegerArithmetic, MapType, ObjectReference, OptionValue, Outcome, PhysicalStop, Stop,
+    StorageBox, StorageBudget, Value, ValueType,
 };
 use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
@@ -875,7 +875,7 @@ impl PackedValueType {
                     bounds.poll()?;
                     let mut insert_at = ordered.len();
                     for (position, prior) in ordered.iter().copied().enumerate() {
-                        let Some(order) = filament_exact::compare_keys(
+                        let Some(order) = compare_packed_map_keys(
                             &value.entries()[index].0,
                             &value.entries()[prior].0,
                             bounds,
@@ -1425,31 +1425,37 @@ mod tests {
             )
             .expect("same bounded map in reverse insertion order");
             let value_type = ValueType::Map(admitted(map_type));
-            let layout = layout(value_type);
-            let packed = pack(&layout, &state_with_value(map_value)).expect("map packs");
+            let map_layout = layout(value_type);
+            let packed = pack(&map_layout, &state_with_value(map_value)).expect("map packs");
             let reversed_state = state_with_value(reversed_value);
-            let reversed = pack(&layout, &reversed_state).expect("reversed map packs");
+            let reversed = pack(&map_layout, &reversed_state).expect("reversed map packs");
             assert_eq!(packed, reversed, "map rows use canonical key order");
-            let restored = unpack(&layout, &packed).expect("map restores");
-            assert_eq!(pack(&layout, &restored), Some(packed));
+            let restored = unpack(&map_layout, &packed).expect("map restores");
+            assert_eq!(pack(&map_layout, &restored), Some(packed));
 
-            let float_map_type = MapType::new(ValueType::Binary64, range(), bound)
-                .expect("bounded float-key map type");
-            let float_entries = vec![
-                (
-                    Value::Float(IeeeValue::binary64(0x8000_0000_0000_0000)),
-                    Value::Integer(Integer::from(3_i64)),
-                ),
-                (
-                    Value::Float(IeeeValue::binary64(0)),
-                    Value::Integer(Integer::from(4_i64)),
-                ),
-            ];
+            let float_map_type = MapType::new(
+                ValueType::Float(FloatType::exact(IeeeWidth::Binary64)),
+                range(),
+                bound,
+            )
+            .expect("bounded float-key map type");
+            let float_map_entries = || {
+                vec![
+                    (
+                        Value::Float(IeeeValue::binary64(0x8000_0000_0000_0000)),
+                        Value::Integer(Integer::from(3_i64)),
+                    ),
+                    (
+                        Value::Float(IeeeValue::binary64(0)),
+                        Value::Integer(Integer::from(4_i64)),
+                    ),
+                ]
+            };
             let float_map = from_admitted_map(
                 float_map_type
                     .checked_copy(bounds, storage)
                     .expect("float map type copy"),
-                float_entries.clone(),
+                float_map_entries(),
                 bounds,
                 storage,
             )
@@ -1458,7 +1464,16 @@ mod tests {
                 float_map_type
                     .checked_copy(bounds, storage)
                     .expect("float map type copy"),
-                float_entries.into_iter().rev().collect(),
+                vec![
+                    (
+                        Value::Float(IeeeValue::binary64(0)),
+                        Value::Integer(Integer::from(4_i64)),
+                    ),
+                    (
+                        Value::Float(IeeeValue::binary64(0x8000_0000_0000_0000)),
+                        Value::Integer(Integer::from(3_i64)),
+                    ),
+                ],
                 bounds,
                 storage,
             )
@@ -1472,14 +1487,14 @@ mod tests {
             let float_restored = unpack(&float_layout, &float_packed).expect("float map restores");
             assert_eq!(pack(&float_layout, &float_restored), Some(float_packed));
 
-            let row_bytes = layout.schema.bit_len.saturating_add(7) / 8;
+            let row_bytes = map_layout.schema.bit_len.saturating_add(7) / 8;
             let row_lease = ModelRowArena::one_row_storage_bytes(row_bytes);
             let order_lease = 2 * std::mem::size_of::<usize>();
             let bounded = StorageBudget::new(
                 filament_exact::StorageClass::Workspace,
                 u64::try_from(row_lease + order_lease - 1).expect("fixture size fits"),
             );
-            assert!(layout
+            assert!(map_layout
                 .pack(&reversed_state, bounds, &bounded)
                 .expect("optional map sort refusal does not stop execution")
                 .is_none());
