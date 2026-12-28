@@ -1652,7 +1652,10 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     /// Record an original read in the checked member's census.
     pub fn record_read(&mut self, site: SiteId) -> Result<(), Diagnostic<'a>> {
         self.require(site.arena, site.index, self.sites.len())?;
-        if self.sites[site.index as usize].value().is_none() {
+        if !self.sites[site.index as usize]
+            .value()
+            .is_some_and(|site| site.read().call_result().is_none())
+        {
             return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
         }
         if self.reads.contains(&site) {
@@ -1665,6 +1668,9 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     /// Record an effect comparison in the checked operation's order.
     pub fn effect(&mut self, site: SiteId) -> Result<(), Diagnostic<'a>> {
         self.require(site.arena, site.index, self.sites.len())?;
+        if self.sites[site.index as usize].value().is_none() {
+            return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
+        }
         if self.effects.contains(&site) {
             return Err(self.diagnostic(DiagnosticCode::DuplicateMember));
         }
@@ -1960,7 +1966,9 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             Op::Read
                 if input.inputs.is_empty()
                     && children == 0
-                    && matches!(input.outputs.as_ref(), [(_, shape)] if site.is_some_and(|site| *shape == site.shape)) =>
+                    && matches!(input.outputs.as_ref(), [(_, shape)] if site.is_some_and(|site| {
+                        *shape == site.shape && site.read().call_result().is_none()
+                    })) =>
             {
                 Ok(())
             }
