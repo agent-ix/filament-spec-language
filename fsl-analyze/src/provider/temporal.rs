@@ -694,7 +694,7 @@ fn one_step_model_prefix(
     };
     let symbolic = system
         .symbolic(exec)
-        .map_err(|stop| TemporalSmtFailure::Subject(PolicyStateError::from(stop)))?;
+        .map_err(TemporalSmtFailure::Encoding)?;
     let mut transitions = Vec::new();
     for (receiver_index, object) in symbolic.objects.iter().enumerate() {
         for (operation_index, operation) in object.operations.iter().enumerate() {
@@ -749,7 +749,11 @@ fn one_step_model_prefix(
     let Some(post) = post else { return Ok(None) };
     let (_, post_state) = system
         .state_key(&post, system.identity_limits(), exec)
-        .map_err(|error| TemporalSmtFailure::NativeReplay(error.into()))?;
+        .map_err(|error| {
+            TemporalSmtFailure::Subject(PolicyStateError::from(
+                fsl_eval::simulation::model::ModelKeyError::from(error),
+            ))
+        })?;
     let mut matching = Vec::new();
     for transition in transitions {
         let cases = system
@@ -759,7 +763,11 @@ fn one_step_model_prefix(
         for applied in cases.steps {
             let (_, key) = system
                 .state_key(&applied.post, system.identity_limits(), exec)
-                .map_err(|error| TemporalSmtFailure::NativeReplay(error.into()))?;
+                .map_err(|error| {
+                    TemporalSmtFailure::Subject(PolicyStateError::from(
+                        fsl_eval::simulation::model::ModelKeyError::from(error),
+                    ))
+                })?;
             if key == post_state {
                 matching.push(applied.transition);
             }

@@ -495,7 +495,7 @@ fn linked_temporal_model_refutation_requires_native_replay() {
 }
 
 #[test]
-#[trace("FR-950-AC-6", "FR-315-AC-67")]
+#[trace("FR-950-AC-6", "FR-315-AC-71")]
 fn linked_temporal_symbolic_parameter_model_decodes_transition_and_post_state() {
     let mut document: serde_json::Value =
         serde_json::from_slice(&crate::counter::document(true)).expect("Counter document");
@@ -506,15 +506,25 @@ fn linked_temporal_symbolic_parameter_model_decodes_transition_and_post_state() 
         .remove(0);
     document["types"][1]["operations"][0]["params"][0]["typeRef"] =
         serde_json::json!("ix://test/counter/Level");
+    document["types"][1]["fields"][0]["typeRef"] =
+        serde_json::json!("ix://filament/native/Boolean");
     let document = serde_json::to_vec(&document).expect("wide parameter document");
-    let body = "post SetTo using v on M::Counter::setTo { self.value = n }\n";
+    let body = "post SetTo using v on M::Counter::setTo { self.value = (n = 70000) }\n";
     let package = crate::counter::package_with_clauses(
         &document,
         body,
-        &[("Bounded", "", "always[0,1] holds(c.value < 70000)")],
+        &[("Bounded", "", "always[0,1] holds(not c.value)")],
     );
     let mut documents = crate::shared_world::ModelDocuments::new(document);
-    let initial = vec![documents.start("s0", &[("c", 0)])];
+    let initial = vec![documents.write(
+        "s0",
+        "test/counter",
+        vec![serde_json::json!({
+            "population": "ix://test/counter/counters", "complete": true,
+            "objects": [{"key": "c", "type": "ix://test/counter/Counter",
+                "fields": {"value": {"boolean": false}}}]
+        })],
+    )];
     let world = World {
         package: std::sync::Arc::clone(&package.0),
         documents,
@@ -570,7 +580,7 @@ fn linked_temporal_symbolic_parameter_model_decodes_transition_and_post_state() 
     )
     .expect("the request identity is valid")
     .expect("the checked occurrence is bound");
-    let model = b"sat\n((define-fun s0.c.value () Int 0)\n (define-fun s1.c.value () Int 70000)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
+    let model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun s0.c.value () Bool false)\n (define-fun s1.c.value () Bool true)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
     let counterexample = bound
         .initial_model_counterexample(model, &mut exec)
         .expect("the scalar model decodes")
@@ -586,9 +596,19 @@ fn linked_temporal_symbolic_parameter_model_decodes_transition_and_post_state() 
     assert!(
         step.post_state
             .as_bytes()
-            .windows(b"70000".len())
-            .any(|window| window == b"70000"),
-        "the decoded native post-state key retains the SMT model's value"
+            .windows(b"true".len())
+            .any(|window| window == b"true"),
+        "the decoded native post-state key retains the SMT model's Boolean state"
+    );
+
+    let padded_model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool true)\n (define-fun s0.c.value () Bool false)\n (define-fun s1.c.value () Bool true)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
+    let padded = bound
+        .initial_model_counterexample(padded_model, &mut exec)
+        .expect("the end-marked scalar model decodes")
+        .expect("the model identifies a native initial state");
+    assert!(
+        padded.prefix.is_empty(),
+        "h1=true marks s1 as padding even when its state and operation constants exist"
     );
 }
 
