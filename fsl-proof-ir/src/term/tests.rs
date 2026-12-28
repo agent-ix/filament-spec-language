@@ -245,11 +245,25 @@ struct Member<'a> {
 
 impl<'a> Member<'a> {
     fn inputs(original: Occurrence<'a>, domain: &'a ValueType) -> Self {
+        Self::with_execution(
+            original,
+            domain,
+            crate::test_support::execution_bounds(),
+            StorageBudget::new(StorageClass::Workspace, 1_000_000),
+        )
+    }
+
+    fn with_execution(
+        original: Occurrence<'a>,
+        domain: &'a ValueType,
+        execution: ExecutionBounds,
+        storage: StorageBudget,
+    ) -> Self {
         Self {
             original,
             bounds: Bounds::admit(Box::new([]), Box::new([]), 5, None).unwrap(),
-            execution: crate::test_support::execution_bounds(),
-            storage: StorageBudget::new(StorageClass::Workspace, 1_000_000),
+            execution,
+            storage,
             reads: vec![ReadSite::project(
                 original,
                 Phase::Entry,
@@ -578,32 +592,33 @@ fn active_transport_preserves_nested_options_and_foreign_shapes_refuse() {
         &storage,
     )
     .unwrap();
-    let member = Member::inputs(owner, &boolean);
+    let member = Member::with_execution(owner, &boolean, bounds, storage);
+    let (bounds, storage) = (&member.execution, &member.storage);
     let mut draft = Draft::open(&member);
     let root = draft
         .builder
         .project_shape(
             ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &domain),
             &NoDeclarations,
-            &bounds,
-            &storage,
+            bounds,
+            storage,
         )
         .unwrap();
     let prepared = draft.finish();
     let program = prepared.program();
     assert!(std::ptr::eq(program.shape_domain(root).unwrap(), &domain));
 
-    let inner = OptionValue::construct(ValueType::Boolean, None, &bounds, &storage)
+    let inner = OptionValue::construct(ValueType::Boolean, None, bounds, storage)
         .completed()
         .unwrap();
-    let value = OptionValue::construct(payload, Some(inner), &bounds, &storage)
+    let value = OptionValue::construct(payload, Some(inner), bounds, storage)
         .completed()
         .unwrap();
-    let admitted = admit(program, root, &value, &bounds, &storage).unwrap();
+    let admitted = admit(program, root, &value, bounds, storage).unwrap();
     let mut arms = Vec::new();
     let mut present = 0;
     admitted
-        .walk(&bounds, &storage, |event| {
+        .walk(bounds, storage, |event| {
             match event {
                 Event::Arm(tag) => arms.push(tag.position()),
                 Event::Field(_, FieldState::Present) => present += 1,
@@ -629,16 +644,16 @@ fn active_transport_preserves_nested_options_and_foreign_shapes_refuse() {
         program,
         field.shape(),
         ActiveNode::Arm(arms[0].tag(), &[]),
-        &bounds,
-        &storage,
+        bounds,
+        storage,
     )
     .unwrap();
     let restored = reify_node(
         program,
         root,
         ActiveNode::Arm(some.tag(), &[ActiveField::Present(field.name(), &none)]),
-        &bounds,
-        &storage,
+        bounds,
+        storage,
     )
     .unwrap();
     assert!(matches!(
@@ -646,43 +661,44 @@ fn active_transport_preserves_nested_options_and_foreign_shapes_refuse() {
         Value::Option(outer)
             if matches!(outer.payload(), Some(Value::Option(inner)) if inner.payload().is_none())
     ));
-    let reconstructed = admit(program, root, restored.exact(), &bounds, &storage).unwrap();
+    let reconstructed = admit(program, root, restored.exact(), bounds, storage).unwrap();
     assert!(admitted
-        .same_observation(&reconstructed, &bounds, &storage)
+        .same_observation(&reconstructed, bounds, storage)
         .unwrap());
     assert!(matches!(
         reify_node(
             program,
             root,
             ActiveNode::Arm(some.tag(), &[ActiveField::Null(field.name())]),
-            &bounds,
-            &storage,
+            bounds,
+            storage,
         ),
         Err(TransportError::Discriminant(shape)) if shape == root
     ));
 
     let replacement = Value::Boolean(false);
     assert!(matches!(
-        admit(program, root, &replacement, &bounds, &storage),
+        admit(program, root, &replacement, bounds, storage),
         Err(TransportError::Domain(shape)) if shape == root
     ));
     let foreign = Draft::open(&member).finish();
     assert!(matches!(
-        admit(foreign.program(), root, &value, &bounds, &storage),
+        admit(foreign.program(), root, &value, bounds, storage),
         Err(TransportError::ForeignShape(shape)) if shape == root
     ));
+    let foreign_scope = StorageBudget::new(StorageClass::Retained, 0);
     assert!(matches!(
-        admit(
-            program,
-            root,
-            &value,
-            &bounds,
-            &StorageBudget::new(StorageClass::Retained, 0),
-        ),
+        admit(program, root, &value, bounds, &foreign_scope),
+        Err(TransportError::ForeignScope)
+    ));
+    let allowance = storage.reserve(storage.bound() - storage.live()).unwrap();
+    assert!(matches!(
+        admit(program, root, &value, bounds, storage),
         Err(TransportError::Stopped(Stop::Physical(
             PhysicalStop::WorkspaceLimit { .. }
         )))
     ));
+    drop(allowance);
 
     assert_eq!(program.read_site_ids().len(), 1);
     for (id, site) in program.indexed_sites() {
@@ -712,7 +728,8 @@ fn an_ancestor_slot_roundtrips_the_concrete_record_and_its_fields() {
     let child = key("Child");
     let domain = ValueType::Composite(ancestor.clone());
     let boolean = ValueType::Boolean;
-    let member = Member::inputs(owner, &boolean);
+    let member = Member::with_execution(owner, &boolean, bounds, storage);
+    let (bounds, storage) = (&member.execution, &member.storage);
     let mut draft = Draft::open(&member);
     let root = draft.builder.reserve_shape().unwrap();
     let [base, extra, inherited] = [("base", 0), ("extra", 0), ("base", 1)]
@@ -742,15 +759,15 @@ fn an_ancestor_slot_roundtrips_the_concrete_record_and_its_fields() {
     let equality = draft.builder.law(Law::Equality(root)).unwrap();
     let prepared = draft.finish();
     let program = prepared.program();
-    let true_value = ReifiedValue::leaf(program, boolean_shape, Value::Boolean(true), &bounds, &storage).unwrap();
-    let false_value = ReifiedValue::leaf(program, boolean_shape, Value::Boolean(false), &bounds, &storage).unwrap();
+    let true_value = ReifiedValue::leaf(program, boolean_shape, Value::Boolean(true), bounds, storage).unwrap();
+    let false_value = ReifiedValue::leaf(program, boolean_shape, Value::Boolean(false), bounds, storage).unwrap();
     let reified = reify_node(
         program, root,
         ActiveNode::Arm(child_tag, &[
             ActiveField::Present(extra_id, &true_value),
             ActiveField::Present(inherited_id, &false_value),
         ]),
-        &bounds, &storage,
+        bounds, storage,
     ).unwrap();
     let Value::Composite(actual) = reified.exact() else { panic!("the concrete record"); };
     assert_eq!(actual.declaration(), &child);
@@ -761,20 +778,20 @@ fn an_ancestor_slot_roundtrips_the_concrete_record_and_its_fields() {
     let source = from_admitted_slots(
         child,
         Box::new([FieldValue::Present(Value::Boolean(true)), FieldValue::Present(Value::Boolean(false))]),
-        &bounds, &storage,
+        bounds, storage,
     ).completed().unwrap();
-    let original = admit(program, root, &source, &bounds, &storage).unwrap();
-    let reconstructed = admit(program, root, reified.exact(), &bounds, &storage).unwrap();
-    assert!(original.same_observation(&reconstructed, &bounds, &storage).unwrap());
+    let original = admit(program, root, &source, bounds, storage).unwrap();
+    let reconstructed = admit(program, root, reified.exact(), bounds, storage).unwrap();
+    assert!(original.same_observation(&reconstructed, bounds, storage).unwrap());
     let base = from_admitted_slots(
         ancestor,
         Box::new([FieldValue::Present(Value::Boolean(false))]),
-        &bounds, &storage,
+        bounds, storage,
     ).completed().unwrap();
-    let base = admit(program, root, &base, &bounds, &storage).unwrap();
-    assert!(!original.expression_equal(equality, &base, &bounds, &storage).unwrap());
+    let base = admit(program, root, &base, bounds, storage).unwrap();
+    assert!(!original.expression_equal(equality, &base, bounds, storage).unwrap());
     let mut slots = Vec::new();
-    original.walk(&bounds, &storage, |event| {
+    original.walk(bounds, storage, |event| {
         if let TransportEvent::Enter(_, Some(position)) = event {
             slots.push(position.edge);
         }
@@ -785,10 +802,10 @@ fn an_ancestor_slot_roundtrips_the_concrete_record_and_its_fields() {
     let impostor = from_admitted_slots(
         key("Unrelated"),
         Box::new([FieldValue::Present(Value::Boolean(true)), FieldValue::Present(Value::Boolean(false))]),
-        &bounds, &storage,
+        bounds, storage,
     ).completed().unwrap();
     assert!(matches!(
-        admit(program, root, &impostor, &bounds, &storage),
+        admit(program, root, &impostor, bounds, storage),
         Err(TransportError::Domain(shape)) if shape == root
     ));
 }
@@ -806,7 +823,8 @@ fn union_clock_declarations_are_not_exact_payload_slots() {
     let bounds = exact_fixture::bounds();
     let storage = exact_fixture::storage();
     let boolean_type = ValueType::Boolean;
-    let member = Member::inputs(original, &boolean_type);
+    let member = Member::with_execution(original, &boolean_type, bounds, storage);
+    let (bounds, storage) = (&member.execution, &member.storage);
     let mut draft = Draft::open(&member);
     let field = draft
         .builder
@@ -821,13 +839,13 @@ fn union_clock_declarations_are_not_exact_payload_slots() {
     ).unwrap();
     let mut mixed = draft.builder.arm(0, Box::new([field])).unwrap();
     mixed.member = Some(UnionMember::construct(
-        key.clone(), "mixed".to_owned(), &bounds, &storage,
+        key.clone(), "mixed".to_owned(), bounds, storage,
     ).unwrap());
     mixed.clock_places = Box::new([0]);
     let tag = mixed.tag();
     let mut empty = draft.builder.arm(1, Box::new([])).unwrap();
     empty.member = Some(UnionMember::construct(
-        key, "empty".to_owned(), &bounds, &storage,
+        key, "empty".to_owned(), bounds, storage,
     ).unwrap());
     let root = draft.builder.reserve_shape().unwrap();
     draft.builder.define_shape(
@@ -839,21 +857,21 @@ fn union_clock_declarations_are_not_exact_payload_slots() {
     ).unwrap();
     let prepared = draft.finish();
     let program = prepared.program();
-    let exact = ReifiedValue::leaf(program, boolean, Value::Boolean(true), &bounds, &storage).unwrap();
+    let exact = ReifiedValue::leaf(program, boolean, Value::Boolean(true), bounds, storage).unwrap();
     let value = reify_node(
         program,
         root,
         ActiveNode::Arm(tag, &[ActiveField::Present(field_id, &exact)]),
-        &bounds,
-        &storage,
+        bounds,
+        storage,
     ).unwrap();
     assert!(matches!(value.exact(), Value::Union(union)
         if union.member().identifier() == "mixed"
             && matches!(union.payload(), [Value::Boolean(true)])
     ));
     let mut payloads = 0;
-    admit(program, root, value.exact(), &bounds, &storage).unwrap().walk(
-        &bounds, &storage, |event| {
+    admit(program, root, value.exact(), bounds, storage).unwrap().walk(
+        bounds, storage, |event| {
             if matches!(event, TransportEvent::Exact(Value::Boolean(true))) {
                 payloads += 1;
             }
@@ -875,28 +893,29 @@ fn canonical_json_walk_visits_recursive_active_arms_and_original_number_text() {
     let storage = exact_fixture::storage();
     let boolean = ValueType::Boolean;
     let domain = ValueType::JsonObject;
-    let member = Member::inputs(owner, &boolean);
+    let member = Member::with_execution(owner, &boolean, bounds, storage);
+    let (bounds, storage) = (&member.execution, &member.storage);
     let mut draft = Draft::open(&member);
     let root = draft
         .builder
         .project_shape(
             ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &domain),
             &NoDeclarations,
-            &bounds,
-            &storage,
+            bounds,
+            storage,
         )
         .unwrap();
     let prepared = draft.finish();
     let value = Value::JsonObject(
-        JsonObject::from_json_text(r#"{"a":[true,null,"x\n",1.50]}"#, &bounds, &storage).unwrap(),
+        JsonObject::from_json_text(r#"{"a":[true,null,"x\n",1.50]}"#, bounds, storage).unwrap(),
     );
-    let admitted = admit(prepared.program(), root, &value, &bounds, &storage).unwrap();
+    let admitted = admit(prepared.program(), root, &value, bounds, storage).unwrap();
     let mut arms = Vec::new();
     let mut strings = Vec::new();
     let mut numbers = Vec::new();
     let mut open = Vec::new();
     admitted
-        .walk(&bounds, &storage, |event| {
+        .walk(bounds, storage, |event| {
             match event {
                 Event::Enter(shape, _) => open.push(shape),
                 Event::Exit(shape) => assert_eq!(open.pop(), Some(shape)),
@@ -914,11 +933,11 @@ fn canonical_json_walk_visits_recursive_active_arms_and_original_number_text() {
     assert_eq!(numbers, ["1.5"]);
 
     let primitive =
-        Value::JsonObject(JsonObject::from_json_text("null", &bounds, &storage).unwrap());
-    let admitted = admit(prepared.program(), root, &primitive, &bounds, &storage).unwrap();
+        Value::JsonObject(JsonObject::from_json_text("null", bounds, storage).unwrap());
+    let admitted = admit(prepared.program(), root, &primitive, bounds, storage).unwrap();
     let mut arms = Vec::new();
     admitted
-        .walk(&bounds, &storage, |event| {
+        .walk(bounds, storage, |event| {
             if let Event::Arm(tag) = event {
                 arms.push(tag.position());
             }
@@ -938,13 +957,14 @@ fn checked_transport_compares_equal_domains_at_distinct_sites() {
     let bounds = exact_fixture::bounds();
     let storage = exact_fixture::storage();
     let boolean = ValueType::Boolean;
-    let member = Member::inputs(owner, &boolean);
+    let member = Member::with_execution(owner, &boolean, bounds, storage);
+    let (bounds, storage) = (&member.execution, &member.storage);
     let mut draft = Draft::open(&member);
     let read = ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &boolean);
     let [left, right] = std::array::from_fn(|_| {
         draft
             .builder
-            .project_shape(read, &NoDeclarations, &bounds, &storage)
+            .project_shape(read, &NoDeclarations, bounds, storage)
             .unwrap()
     });
     assert_ne!(left, right);
@@ -954,21 +974,21 @@ fn checked_transport_compares_equal_domains_at_distinct_sites() {
     let program = prepared.program();
     let yes = Value::Boolean(true);
     let no = Value::Boolean(false);
-    let left = admit(program, left, &yes, &bounds, &storage).unwrap();
-    let right_true = admit(program, right, &yes, &bounds, &storage).unwrap();
-    let right_false = admit(program, right, &no, &bounds, &storage).unwrap();
+    let left = admit(program, left, &yes, bounds, storage).unwrap();
+    let right_true = admit(program, right, &yes, bounds, storage).unwrap();
+    let right_false = admit(program, right, &no, bounds, storage).unwrap();
     assert!(left
-        .expression_equal(equality, &right_true, &bounds, &storage)
+        .expression_equal(equality, &right_true, bounds, storage)
         .unwrap());
     assert!(!left
-        .expression_equal(equality, &right_false, &bounds, &storage)
+        .expression_equal(equality, &right_false, bounds, storage)
         .unwrap());
     assert!(matches!(
-        left.transfer(transfer, &bounds, &storage),
+        left.transfer(transfer, bounds, storage),
         Ok(Value::Boolean(true))
     ));
     assert!(matches!(
-        left.expression_equal(transfer, &right_true, &bounds, &storage),
+        left.expression_equal(transfer, &right_true, bounds, storage),
         Err(TransportError::ForeignLaw(law)) if law == transfer
     ));
 }
@@ -985,15 +1005,16 @@ fn ieee_observation_retains_signed_zero_separately_from_expression_equality() {
     let storage = exact_fixture::storage();
     let boolean = ValueType::Boolean;
     let domain = ValueType::Float(FloatType::exact(IeeeWidth::Binary32));
-    let member = Member::inputs(owner, &boolean);
+    let member = Member::with_execution(owner, &boolean, bounds, storage);
+    let (bounds, storage) = (&member.execution, &member.storage);
     let mut draft = Draft::open(&member);
     let root = draft
         .builder
         .project_shape(
             ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &domain),
             &NoDeclarations,
-            &bounds,
-            &storage,
+            bounds,
+            storage,
         )
         .unwrap();
     let law = draft.builder.law(Law::Equality(root)).unwrap();
@@ -1001,16 +1022,16 @@ fn ieee_observation_retains_signed_zero_separately_from_expression_equality() {
     let program = prepared.program();
     let zero = Value::Float(IeeeValue::binary32(0));
     let negative_zero = Value::Float(IeeeValue::binary32(1 << 31));
-    let zero = admit(program, root, &zero, &bounds, &storage).unwrap();
-    let negative_zero = admit(program, root, &negative_zero, &bounds, &storage).unwrap();
+    let zero = admit(program, root, &zero, bounds, storage).unwrap();
+    let negative_zero = admit(program, root, &negative_zero, bounds, storage).unwrap();
     assert!(!zero
-        .same_observation(&negative_zero, &bounds, &storage)
+        .same_observation(&negative_zero, bounds, storage)
         .unwrap());
     assert!(zero
-        .expression_equal(law, &negative_zero, &bounds, &storage)
+        .expression_equal(law, &negative_zero, bounds, storage)
         .unwrap());
     assert_eq!(
-        zero.compare_keys(&negative_zero, &bounds, &storage)
+        zero.compare_keys(&negative_zero, bounds, storage)
             .unwrap(),
         None
     );
@@ -1101,7 +1122,8 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
     let model = Model;
     let fields = ObservedFields(FieldValue::Present(Value::Boolean(false)));
     let boolean = ValueType::Boolean;
-    let member = Member::inputs(owner, &boolean);
+    let member = Member::with_execution(owner, &boolean, bounds, storage);
+    let (bounds, storage) = (&member.execution, &member.storage);
     let mut draft = Draft::open(&member);
     let object = draft.builder.reserve_shape().unwrap();
     draft
@@ -1191,14 +1213,14 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
         (complete, true, &[]),
         (incomplete, false, &[]),
     ] {
-        let admitted = admit(program, shape, &handle, &bounds, &storage).unwrap();
+        let admitted = admit(program, shape, &handle, bounds, storage).unwrap();
         let mut census = Vec::new();
         let mut completeness = None;
         let mut observations = 0;
         let mut relationships = Vec::new();
         let mut links = Vec::new();
         admitted
-            .walk(&bounds, &storage, |event| {
+            .walk(bounds, storage, |event| {
                 match event {
                     Event::PopulationComplete(complete) => completeness = Some(complete),
                     Event::PopulationMember(member) => census.push(member),
@@ -1227,11 +1249,11 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
         assert!(census.into_iter().eq(expected));
     }
     assert!(matches!(
-        admit(program, missing, &handle, &bounds, &storage),
+        admit(program, missing, &handle, bounds, storage),
         Err(TransportError::MissingObservation(shape)) if shape == missing
     ));
     assert!(matches!(
-        admit(program, too_many, &handle, &bounds, &storage),
+        admit(program, too_many, &handle, bounds, storage),
         Err(TransportError::Cardinality(shape)) if shape == too_many
     ));
     let changed = ObservedFields(FieldValue::Present(Value::Boolean(true)));
@@ -1240,11 +1262,11 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
         original: &fields,
         candidate: updated,
     };
-    let admitted = admit(program, live, &handle, &bounds, &storage).unwrap();
+    let admitted = admit(program, live, &handle, bounds, storage).unwrap();
     let mut changed_fields = 0;
     let mut remaining = Vec::new();
     admitted
-        .walk_snapshot(&candidate, &bounds, &storage, |event| {
+        .walk_snapshot(&candidate, bounds, storage, |event| {
             match event {
                 Event::PopulationMember(member) => remaining.push(member),
                 Event::Exact(Value::Boolean(true)) => changed_fields += 1,
@@ -1263,7 +1285,7 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
     };
     let mut events = 0;
     assert!(matches!(
-        admitted.walk_snapshot(&foreign, &bounds, &storage, |_| {
+        admitted.walk_snapshot(&foreign, bounds, storage, |_| {
             events += 1;
             Ok(())
         }),
@@ -1298,15 +1320,16 @@ fn transported_set_rejects_duplicate_and_unsorted_supplied_members() {
     let ValueType::Collection(collection) = &domain else {
         panic!("the original set");
     };
-    let member = Member::inputs(owner, &boolean);
+    let member = Member::with_execution(owner, &boolean, bounds, storage);
+    let (bounds, storage) = (&member.execution, &member.storage);
     let mut draft = Draft::open(&member);
     let root = draft
         .builder
         .project_shape(
             ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &domain),
             &NoDeclarations,
-            &bounds,
-            &storage,
+            bounds,
+            storage,
         )
         .unwrap();
     let prepared = draft.finish();
@@ -1315,31 +1338,31 @@ fn transported_set_rejects_duplicate_and_unsorted_supplied_members() {
         form_grouped(
             collection,
             vec![Value::Boolean(left), Value::Boolean(right)],
-            &bounds,
-            &storage,
+            bounds,
+            storage,
         )
         .completed()
         .unwrap()
     };
     let canonical = construct(false, true);
-    assert!(admit(program, root, &canonical, &bounds, &storage).is_ok());
+    assert!(admit(program, root, &canonical, bounds, storage).is_ok());
     let Some(Shape::Seq { elem, .. }) = program.shape(root) else {
         panic!("the set has a repeated membership shape");
     };
-    let yes = ReifiedValue::leaf(program, *elem, Value::Boolean(true), &bounds, &storage).unwrap();
-    let no = ReifiedValue::leaf(program, *elem, Value::Boolean(false), &bounds, &storage).unwrap();
+    let yes = ReifiedValue::leaf(program, *elem, Value::Boolean(true), bounds, storage).unwrap();
+    let no = ReifiedValue::leaf(program, *elem, Value::Boolean(false), bounds, storage).unwrap();
     assert!(matches!(
         reify_node(
             program,
             root,
             ActiveNode::Elements(&[ActiveElement::Value(&yes), ActiveElement::Value(&no)]),
-            &bounds,
-            &storage,
+            bounds,
+            storage,
         ),
         Err(TransportError::TraversalOrder(shape)) if shape == root
     ));
     assert!(matches!(
-        admit(program, root, &construct(false, false), &bounds, &storage),
+        admit(program, root, &construct(false, false), bounds, storage),
         Err(TransportError::DuplicateMember(shape)) if shape == root
     ));
 }
@@ -1360,11 +1383,12 @@ fn transported_map_preserves_entry_order_and_refuses_exact_duplicate_keys() {
         &storage,
     ).unwrap();
     let boolean = ValueType::Boolean;
-    let member = Member::inputs(owner, &boolean);
+    let member = Member::with_execution(owner, &boolean, bounds, storage);
+    let (bounds, storage) = (&member.execution, &member.storage);
     let mut draft = Draft::open(&member);
     let root = draft.builder.project_shape(
         ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &domain),
-        &NoDeclarations, &bounds, &storage,
+        &NoDeclarations, bounds, storage,
     ).unwrap();
     let prepared = draft.finish();
     let program = prepared.program();
@@ -1372,12 +1396,12 @@ fn transported_map_preserves_entry_order_and_refuses_exact_duplicate_keys() {
         panic!("the original map shape")
     };
     let entry = |number: i64, value| (
-        ReifiedValue::leaf(program, *key, Value::Integer(Integer::from(number)), &bounds, &storage).unwrap(),
-        ReifiedValue::leaf(program, *val, Value::Boolean(value), &bounds, &storage).unwrap(),
+        ReifiedValue::leaf(program, *key, Value::Integer(Integer::from(number)), bounds, storage).unwrap(),
+        ReifiedValue::leaf(program, *val, Value::Boolean(value), bounds, storage).unwrap(),
     );
     let distinct = [entry(7, true), entry(2, false)];
     let duplicate = [entry(7, true), entry(7, false)];
-    let reify = |entries| reify_node(program, root, ActiveNode::Entries(entries), &bounds, &storage);
+    let reify = |entries| reify_node(program, root, ActiveNode::Entries(entries), bounds, storage);
     let value = reify(&distinct).unwrap();
     assert!(matches!(value.exact(), Value::Map(map)
         if matches!(map.entries(), [(Value::Integer(first), Value::Boolean(true)),
@@ -1418,24 +1442,25 @@ fn deep_active_transport_uses_funded_frames_on_a_small_native_stack() {
                 domain = ValueType::option(domain, &bounds, &storage).unwrap();
             }
             let boolean = ValueType::Boolean;
-            let member = Member::inputs(owner, &boolean);
+            let member = Member::with_execution(owner, &boolean, bounds, storage);
+            let (bounds, storage) = (&member.execution, &member.storage);
             let mut draft = Draft::open(&member);
             let root = draft
                 .builder
                 .project_shape(
                     ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &domain),
                     &NoDeclarations,
-                    &bounds,
-                    &storage,
+                    bounds,
+                    storage,
                 )
                 .unwrap();
             let prepared = draft.finish();
             let held = storage.live();
-            let admitted = admit(prepared.program(), root, &value, &bounds, &storage).unwrap();
+            let admitted = admit(prepared.program(), root, &value, bounds, storage).unwrap();
             let mut enter = 0;
             let mut exit = 0;
             admitted
-                .walk(&bounds, &storage, |event| {
+                .walk(bounds, storage, |event| {
                     match event {
                         Event::Enter(..) => enter += 1,
                         Event::Exit(..) => exit += 1,
@@ -1466,28 +1491,29 @@ fn binary_utf8_transport_checks_bytes_and_emits_unicode_occurrences() {
     let boolean = ValueType::Boolean;
     let binary = TextType::new(3, 3, TextProfile::BinaryUtf8).unwrap();
     let domain = ValueType::Text(binary);
-    let member = Member::inputs(owner, &boolean);
+    let member = Member::with_execution(owner, &boolean, bounds, storage);
+    let (bounds, storage) = (&member.execution, &member.storage);
     let mut draft = Draft::open(&member);
     let root = draft
         .builder
         .project_shape(
             ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &domain),
             &NoDeclarations,
-            &bounds,
-            &storage,
+            bounds,
+            storage,
         )
         .unwrap();
     let prepared = draft.finish();
     let value = Value::Text(
-        text_from_str("€", &binary, &bounds, &storage)
+        text_from_str("€", &binary, bounds, storage)
             .completed()
             .unwrap(),
     );
-    let admitted = admit(prepared.program(), root, &value, &bounds, &storage).unwrap();
+    let admitted = admit(prepared.program(), root, &value, bounds, storage).unwrap();
     let mut count = None;
     let mut observed = Vec::new();
     admitted
-        .walk(&bounds, &storage, |event| {
+        .walk(bounds, storage, |event| {
             match event {
                 Event::Count(active) => count = Some(active),
                 Event::Unicode(char) => observed.push(char),
@@ -1511,26 +1537,27 @@ fn native_string_and_bytes_emit_the_original_payload_before_elements() {
     let storage = exact_fixture::storage();
     let boolean = ValueType::Boolean;
     let domains = [ValueType::String, ValueType::Bytes];
-    let member = Member::inputs(owner, &boolean);
+    let member = Member::with_execution(owner, &boolean, bounds, storage);
+    let (bounds, storage) = (&member.execution, &member.storage);
     let mut draft = Draft::open(&member);
     let roots = domains.each_ref().map(|domain| {
         draft.builder.project_shape(
             ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, domain),
             &NoDeclarations,
-            &bounds,
-            &storage,
+            bounds,
+            storage,
         ).unwrap()
     });
     let prepared = draft.finish();
     let values = [
-        Value::string("€", &bounds, &storage).unwrap(),
-        Value::bytes(&[0, 255], &bounds, &storage).unwrap(),
+        Value::string("€", bounds, storage).unwrap(),
+        Value::bytes(&[0, 255], bounds, storage).unwrap(),
     ];
     for ((shape, value), length) in roots.into_iter().zip(&values).zip([1, 2]) {
-        let admitted = admit(prepared.program(), shape, value, &bounds, &storage).unwrap();
+        let admitted = admit(prepared.program(), shape, value, bounds, storage).unwrap();
         let mut native_seen = false;
         let mut count = None;
-        admitted.walk(&bounds, &storage, |event| {
+        admitted.walk(bounds, storage, |event| {
             match event {
                 Event::Exact(native) => {
                     assert!(count.is_none() && std::ptr::eq(native, value));
@@ -1546,6 +1573,6 @@ fn native_string_and_bytes_emit_the_original_payload_before_elements() {
             Ok(())
         }).unwrap();
         assert_eq!(count, Some(length));
-        assert!(admitted.same_observation(&admitted, &bounds, &storage).unwrap());
+        assert!(admitted.same_observation(&admitted, bounds, storage).unwrap());
     }
 }
