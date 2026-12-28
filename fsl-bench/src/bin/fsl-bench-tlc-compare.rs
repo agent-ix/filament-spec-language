@@ -675,43 +675,52 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
     let stateright_match = stateright.states == oracle.states
         && stateright.generated.saturating_sub(1) == oracle.edges
         && stateright.depth == oracle.depth;
-    println!(
-        "{},{size},{},{},{qsl_action_edges},{},{:.3},{:.3},{},{},{},{},{:.3},{:.3},{},{},{},{},{},{:.3},{:.3},{},{},{},{},{:.3},{:.3},{},{},{},{expected},{matches},{action_edges_match},{oracle_match},{stateright_match}",
-        family.label(),
-        qsl.states,
-        qsl.edges,
-        qsl.no_op_edges,
-        qsl.elapsed_secs,
-        qsl.states_per_second(),
+    let columns = [
+        family.label().to_owned(),
+        size.to_string(),
+        qsl.states.to_string(),
+        qsl.edges.to_string(),
+        qsl_action_edges.to_string(),
+        qsl.no_op_edges.to_string(),
+        format!("{:.3}", qsl.elapsed_secs),
+        format!("{:.3}", qsl.states_per_second()),
         qsl.peak_rss_kib
             .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
-        qsl.workers,
-        oracle.states,
-        oracle.edges,
-        oracle_action_edges,
-        oracle.elapsed_secs,
-        oracle.states as f64 / oracle.elapsed_secs,
-        oracle.peak_rss_kib
+        qsl.workers.to_string(),
+        oracle.states.to_string(),
+        oracle.edges.to_string(),
+        oracle_action_edges.to_string(),
+        format!("{:.3}", oracle.elapsed_secs),
+        format!("{:.3}", oracle.states as f64 / oracle.elapsed_secs),
+        oracle
+            .peak_rss_kib
             .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
-        oracle.depth,
+        oracle.depth.to_string(),
         oracle_levels,
         oracle_projection,
-        stateright.states,
-        stateright.generated,
-        stateright.depth,
-        stateright.elapsed_secs,
-        stateright.states as f64 / stateright.elapsed_secs,
-        stateright.peak_rss_kib
+        stateright.states.to_string(),
+        stateright.generated.to_string(),
+        stateright.depth.to_string(),
+        format!("{:.3}", stateright.elapsed_secs),
+        format!("{:.3}", stateright.states as f64 / stateright.elapsed_secs),
+        stateright
+            .peak_rss_kib
             .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
-        tlc.states,
-        tlc.edges,
-        tlc.elapsed_secs,
-        tlc.states_per_second(),
+        tlc.states.to_string(),
+        tlc.edges.to_string(),
+        format!("{:.3}", tlc.elapsed_secs),
+        format!("{:.3}", tlc.states_per_second()),
         tlc.peak_rss_kib
             .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
-        tlc.workers,
-        tlc.version.as_deref().unwrap_or("unknown"),
-    );
+        tlc.workers.to_string(),
+        tlc.version.as_deref().unwrap_or("unknown").to_owned(),
+        expected.to_string(),
+        matches.to_string(),
+        action_edges_match.to_string(),
+        oracle_match.to_string(),
+        stateright_match.to_string(),
+    ];
+    println!("{}", columns.join(","));
     if matches && action_edges_match && oracle_match && stateright_match {
         Ok(())
     } else {
