@@ -180,7 +180,7 @@ a state clause on the declaring type reads them (FR-104).
 ### Collection-valued fields
 
 For a supported field consumed through the shared `read_object` lowering route
-(object, record, event, machine, process or store), whose outer type reference
+(object, record, event, machine, process or interface), whose outer type reference
 is `Sequence<T>`, `Set<T>`, `Bag<T>` or `OrderedSet<T>`, the compiler SHALL use
 the single shared type
 lowering contract: lower `T` as the field's element `value_type` and lower the
@@ -214,9 +214,11 @@ emitted as a separate value-type node.
 
 The refusal for a separate field-multiplicity suffix after a collection
 wrapper SHALL be checked on every supported declaration route that consumes
-fields through the shared reader, including record, object, event, machine,
-process and store. It SHALL not be bypassed by declaration form or by an
-optional-presence marker.
+fields through the shared reader and whose grammar permits that independent
+suffix: object, event, machine and process. It SHALL not be bypassed by
+declaration form or by an optional-presence marker. Record and interface fields
+use ordinary `Field` grammar without a separate `DomainMultiplicity` suffix;
+collection lowering still applies to them. Store declarations have no fields.
 
 The field grammar permits a collection type reference, an optional
 field-presence marker, and a separate field multiplicity suffix. A collection
@@ -511,7 +513,7 @@ checked package (FR-810).
 | FR-710-AC-21 | The W01 Ring model field `slots: Sequence<Option<Boolean>>[2,2];` compiles to a document admitted by FSpec FR-154. Its field `typeRef` resolves to the Option type whose `inner` is `ix://filament/native/Boolean`; no Sequence value-type node is emitted. Its multiplicity is `{lower: 2, upper: 2, ordered: true, unique: false}`, with required presence. `unboundedMembers: Bag<Boolean>;` has native Boolean `typeRef`, typed multiplicity `{lower: 0, upper: None, ordered: false, unique: false}` and required presence; its admitted JSON omits `upper`. Field and generated type origins retain source identity and source spans, and repeated compilation gives equal bytes. | Test (TC-1942) |
 | FR-710-AC-22 | Each model field `items: Sequence<Boolean>[2,2]? [0,3];` and `items: Sequence<Boolean>? [0,3];` refuses `invalid_model_binding`/`unpreserved-model-meaning` at its separate `[0,3]` field-multiplicity suffix. The first refuses because the explicit collection bound and field multiplicity are independent; the second refuses because the collection's implicit unbounded cardinality and field multiplicity are independent. Each compilation emits no package document. | Test (TC-1942) |
 | FR-710-AC-23 | In one admitted model, `members: Set<Boolean>[3,4];`, `entries: Bag<Boolean>[1,5];` and `orderedMembers: OrderedSet<Boolean>[0,6];` resolve to native Boolean `typeRef` and multiplicities `{lower: 3, upper: 4, ordered: false, unique: true}`, `{lower: 1, upper: 5, ordered: false, unique: false}` and `{lower: 0, upper: 6, ordered: true, unique: true}`. `optionalMembers: Set<Boolean>[0,2]?;` has optional presence independently of multiplicity. `singleton: Sequence<Boolean>[1,1];` resolves to native Boolean and retains `{lower: 1, upper: 1, ordered: true, unique: false}`; FSpec FR-322 gives it Boolean member meaning regardless of those flags. No collection constructor becomes a value-type node. | Test (TC-1942) |
-| FR-710-AC-24 | In an admitted W01-shaped model, `slots: Sequence<Int[0,9]>[2,2];` has a generated bounded integer element definition with inclusive constraints `[0,9]` and collection multiplicity `{lower: 2, upper: 2, ordered: true, unique: false}`; `operation dequeue(): Option<Boolean>;` has an admitted generated Option result type whose `inner` is native Boolean and whose display name is exactly `Option<Boolean>`. Collection separate-suffix refusals apply to every shared field-reader declaration route: include record, object, event, machine, process and store; event and process fixtures with a collection field followed by optional marker and independent `[0,3]` suffix refuse `invalid_model_binding`/`unpreserved-model-meaning` at the second suffix and emit no document. | Test (TC-1942) |
+| FR-710-AC-24 | In an admitted W01-shaped model, `slots: Sequence<Int[0,9]>[2,2];` has a generated bounded integer element definition with inclusive constraints `[0,9]` and collection multiplicity `{lower: 2, upper: 2, ordered: true, unique: false}`; `operation dequeue(): Option<Boolean>;` has an admitted generated Option result type whose `inner` is native Boolean and whose display name is exactly `Option<Boolean>`, and the admitted `dequeue` operation's `returns.typeRef` names that same Option type. A record and interface collection field lower through the shared element-type and multiplicity contract. Collection separate-suffix refusals apply to object, event, machine and process, whose grammar permits an independent suffix; event and process fixtures with a collection field followed by optional marker and independent `[0,3]` suffix refuse `invalid_model_binding`/`unpreserved-model-meaning` at the second suffix and emit no document. | Test (TC-1942) |
 
 ## Dependencies
 
