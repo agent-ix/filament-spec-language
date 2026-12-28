@@ -3317,8 +3317,15 @@ fn replay_model_prefix<'s>(
             })
         })?;
     let state_key = state_key_of(system, &state, ctx)?;
-    let mut positions = vec![Position { state, state_key }];
+    let mut positions = Vec::new();
+    positions
+        .try_reserve(payload.prefix.len().saturating_add(1))
+        .map_err(|_| fault("replay-positions-reserve"))?;
+    positions.push(Position { state, state_key });
     let mut steps = Vec::new();
+    steps
+        .try_reserve(payload.prefix.len())
+        .map_err(|_| fault("replay-steps-reserve"))?;
     for (index, step) in payload.prefix.iter().enumerate() {
         let current = positions.last().ok_or_else(|| fault("a-position-exists"))?;
         let cases = system
@@ -3329,6 +3336,9 @@ fn replay_model_prefix<'s>(
         };
         let mut reached = None;
         let mut state_keys = Vec::new();
+        state_keys
+            .try_reserve(cases.steps.len())
+            .map_err(|_| fault("replay-state-keys-reserve"))?;
         for applied in cases.steps {
             if !(MODEL_STEPS.same_identity)(&applied.transition, &step.transition) {
                 continue;

@@ -647,12 +647,9 @@ impl BoundSmtProofRequest<'_> {
             exec,
         )
         .map_err(TemporalSmtFailure::Encoding)?;
-        if end_markers.get("h0") != Some(&false) {
-            return Ok(None);
-        }
-        let prefix = match (initial_state, end_markers.get("h1")) {
-            (Some(_), Some(true)) => Vec::new(),
-            (Some(initial_state), Some(false)) => {
+        let prefix = match (live_first_step(&end_markers), initial_state) {
+            (Some(false), Some(_)) => Vec::new(),
+            (Some(true), Some(initial_state)) => {
                 one_step_model_prefix(&system, initial_state, &values, exec)?
                     .into_iter()
                     .collect()
@@ -776,6 +773,48 @@ fn one_step_model_prefix(
         post_state,
         delay: None,
     }))
+}
+
+/// Whether position zero has a live transition, using the query's explicit
+/// end markers. A true h1 marks padding and must never decode s1 as a step.
+fn live_first_step(markers: &std::collections::BTreeMap<String, bool>) -> Option<bool> {
+    if markers.get("h0") != Some(&false) {
+        return None;
+    }
+    markers.get("h1").map(|is_end| !is_end)
+}
+
+#[cfg(test)]
+mod linked_model_decode_tests {
+    use super::live_first_step;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn explicit_h1_end_marker_does_not_create_a_transition() {
+        let markers = BTreeMap::from([("h0".to_owned(), false), ("h1".to_owned(), true)]);
+        assert_eq!(live_first_step(&markers), Some(false));
+    }
+
+    #[test]
+    fn explicit_live_h1_marker_allows_transition_recovery() {
+        let markers = BTreeMap::from([("h0".to_owned(), false), ("h1".to_owned(), false)]);
+        assert_eq!(live_first_step(&markers), Some(true));
+    }
+
+    #[test]
+    fn missing_or_invalid_initial_end_marker_refuses_decode() {
+        assert_eq!(
+            live_first_step(&BTreeMap::from([("h1".to_owned(), false)])),
+            None
+        );
+        assert_eq!(
+            live_first_step(&BTreeMap::from([
+                ("h0".to_owned(), true),
+                ("h1".to_owned(), false),
+            ])),
+            None
+        );
+    }
 }
 
 fn model_symbol(name: &str) -> &str {
