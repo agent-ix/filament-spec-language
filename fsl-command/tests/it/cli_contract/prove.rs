@@ -577,6 +577,51 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
 #[test]
 #[trace("FSpec-FR-833-AC-20", "FR-865-AC-27")]
 fn authenticated_native_prove_retains_checked_incident_refutation() {
+    struct IncidentNegotiation;
+
+    impl fsl_analyze::analyze::document::Negotiate for IncidentNegotiation {
+        fn negotiate(
+            &mut self,
+            item: &fsl_analyze::analyze::ClaimItem,
+            candidates: &fsl_route::CandidateOutcome,
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
+            cancel: &Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
+            if item.request_index.get() == 2 {
+                // Let prove check the option against the negotiated backend
+                // after it records the checked request echo.
+                assert!(item.backend.is_none());
+                let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
+                    panic!("the checked sibling must reach backend negotiation");
+                };
+                let en1 = set
+                    .candidates()
+                    .iter()
+                    .find(|candidate| candidate.id().as_str() == "en-1")
+                    .expect("EN-1 must be a candidate for the checked temporal sibling");
+                return Ok((
+                    fsl_route::routing::RouteDisposition::Supported(en1.clone()),
+                    None,
+                ));
+            }
+            fsl_analyze::analyze::document::Negotiate::negotiate(
+                &mut crate::negotiation::Fr290,
+                item,
+                candidates,
+                bounds,
+                storage,
+                cancel,
+            )
+        }
+    }
+
     let case = Case::new();
     case.write(
         "model.fsl",
@@ -636,7 +681,7 @@ temporal CheckedSibling using paths over (c: R::Incident) clock "model-steps" on
             "items":[
                 {"claim":"NeverInReview"},
                 {"claim":"Missing","kind":"value-validity"},
-                {"claim":"CheckedSibling","backend":"en-1","options":{"unpublished-option":"1"}}
+                {"claim":"CheckedSibling","options":{"unpublished-option":"1"}}
             ]
         }}),
     );
@@ -665,11 +710,14 @@ temporal CheckedSibling using paths over (c: R::Incident) clock "model-steps" on
     let terminal = opened
         .settle_native_terminal(
             &caller,
-            &mut crate::negotiation::Fr290,
+            &mut IncidentNegotiation,
             Vec::new(),
             &ProviderOptions::default(),
             None,
             &mut |admission| {
+                let checked = &admission.members[2];
+                assert_eq!(checked.claim_name.as_deref(), Some("CheckedSibling"));
+                assert!(checked.occurrence.is_some());
                 let request = command::RecoveryRequest::from_retained(
                     admission.opened_request_bytes(),
                     [11; 32],
@@ -715,8 +763,13 @@ temporal CheckedSibling using paths over (c: R::Incident) clock "model-steps" on
     assert_eq!(sibling["record"]["diagnostic"]["cause"], "unknown-claim");
     assert_eq!(checked["claim_name"], "CheckedSibling");
     assert_eq!(checked["record"]["diagnostic"]["cause"], "unknown-option");
-    assert!(checked["request"]["claim"]["node"]["path"]
-        .as_array().is_some_and(|path| path.iter().any(|segment| segment["node"].is_u64())));
+    let held_claim = &checked["request"]["claim"]["node"];
+    assert!(
+        held_claim["path"]
+            .as_array()
+            .is_some_and(|path| path.iter().any(|segment| segment["node"].is_u64())),
+        "expected the checked sibling's graph-held claim identity: {held_claim}"
+    );
     let lines = proof
         .render_sources()
         .counterexample_lines(&refuted["counterexample"])
