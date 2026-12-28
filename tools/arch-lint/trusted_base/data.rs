@@ -450,6 +450,7 @@ const CLASSES: Classes = Classes {
         "written_operation.rs",
     ],
     trusted_crates: &[
+        "fsl-proof-ir",
         "fsl-foundation",
         "fsl-cst",
         "fsl-source",
@@ -749,6 +750,7 @@ const BASE: &[BaseRow] = &[
         recorded: lists::B17,
         type_items: lists::B17_TYPE_ITEMS,
     },
+    whole("B-18", &["fsl_proof_ir"]),
 ];
 
 const fn row(
