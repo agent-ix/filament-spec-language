@@ -12,8 +12,6 @@ relationships:
     type: realizes_requirement
   - target: ix://agent-ix/filament-spec-language/FR-149
     type: realizes_requirement
-  - target: ix://agent-ix/filament-spec-language/FR-226
-    type: realizes_requirement
   - target: ix://agent-ix/filament-spec-language/FR-338
     type: realizes_requirement
 ---
@@ -67,18 +65,13 @@ automaton state reuse its admitted canonical octets. The run-local ID is only
 an index into that graph's translation; it is never retained in a product
 reference or certificate.
 
-During one component-certificate build, intern a `ProductStateRef` only after
-constructing its complete model key and automaton key. Reuse references for
-structurally equal states across bindings; do not intern by a partial key.
-Release the interning index before fairness analysis and witness extraction.
-Materialize the existing closure and component certificate fields in their
-existing order and representation. The optimization does not change vertex
-identity, edge order, SCC membership, witness choice, or certificate bytes.
-
-The measurement records both occurrence count and distinct structural state
-count. If the graph has too few repeated states to cover index and reference
-overhead, stop retaining the interning index for that graph and record the
-overlap ratio.
+Do not build a whole-run index of complete product references: distinct
+binding context makes their full keys different even when bindings share an
+automaton state, so such an index can grow with every vertex. Keep complete
+product references owned by their graph and reuse only shared immutable key
+backing. The measurement records occurrence count, distinct structural state
+count, and overlap between bindings; no full-reference cache is retained when
+distinct values dominate.
 
 ### D-4. Refinement edges
 

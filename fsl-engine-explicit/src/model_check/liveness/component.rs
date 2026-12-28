@@ -28,7 +28,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// One binding's product states written as the checker writes them.
-type Refs = Vec<Arc<ProductStateRef>>;
+type Refs = Vec<ProductStateRef>;
 
 /// The instances of a certified run, or the cancellation that stopped their
 /// translation, which stops the run as one in the search does.
@@ -61,15 +61,10 @@ impl<S: LiveSubject> Run<'_, S> {
         if instances.len() != explored.len() {
             return Err(fault("every-binding-is-an-instance"));
         }
-        let mut interned = BTreeSet::<Arc<ProductStateRef>>::new();
         let mut refs = Vec::with_capacity(explored.len());
         for (run, instance) in explored.iter().zip(&instances) {
-            refs.push(self.product_refs(run, instance, &mut interned)?);
+            refs.push(self.product_refs(run, instance)?);
         }
-        // The refs own the canonical shared states needed by the component
-        // witnesses. The lookup index is only scratch for constructing them;
-        // release it before universe construction and fairness analysis.
-        drop(interned);
         let universe = self.universe(explored)?;
         let identity = |transition: &Tr<S>| {
             let key = self
@@ -102,11 +97,7 @@ impl<S: LiveSubject> Run<'_, S> {
             };
             components.extend(listed(&graph, &analyses, refs)?);
         }
-        let mut states: Vec<ProductStateRef> = refs
-            .into_iter()
-            .flatten()
-            .map(|state| (*state).clone())
-            .collect();
+        let mut states: Vec<ProductStateRef> = refs.into_iter().flatten().collect();
         states.sort();
         states.dedup();
         Ok(Ok(ComponentCertificate {
@@ -121,16 +112,13 @@ impl<S: LiveSubject> Run<'_, S> {
         &self,
         run: &Explored<'_, S>,
         instance: &Instance,
-        interned: &mut BTreeSet<Arc<ProductStateRef>>,
     ) -> Result<Refs, ModelCheckRefusal> {
         let Translation::Liveness(translation) = &instance.translation else {
             return Err(fault("a-liveness-instance-has-a-liveness-translation"));
         };
         let keys = translation.keys();
-        let mut automaton_keys = HashMap::<
-            fsl_eval::automaton::StateId,
-            fsl_eval::automaton::AutomatonStateKey,
-        >::new();
+        let mut automaton_keys =
+            HashMap::<fsl_eval::automaton::StateId, fsl_eval::automaton::AutomatonStateKey>::new();
         run.graph
             .states()
             .iter()
@@ -155,13 +143,7 @@ impl<S: LiveSubject> Run<'_, S> {
                     model_state: state.reconstruction.model_key.clone(),
                     automaton_state: automaton_key,
                 };
-                if let Some(shared) = interned.get(&state) {
-                    Ok(Arc::clone(shared))
-                } else {
-                    let shared = Arc::new(state);
-                    interned.insert(Arc::clone(&shared));
-                    Ok(shared)
-                }
+                Ok(state)
             })
             .collect()
     }
@@ -389,7 +371,7 @@ fn written<'a>(
         .iter()
         .map(|vertex| {
             refs.get(vertex.index())
-                .map(|state| (**state).clone())
+                .cloned()
                 .ok_or_else(|| fault("a-component-state-is-a-product-state"))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -525,7 +507,7 @@ mod tests {
             .iter()
             .map(|vertex| {
                 refs.get(vertex.index())
-                    .map(|state| (**state).clone())
+                    .cloned()
                     .ok_or_else(|| fault("a-component-state-is-a-product-state"))
             })
             .collect::<Result<Vec<_>, _>>()?;
