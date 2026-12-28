@@ -31,7 +31,7 @@ use core::cell::Cell;
 
 use filament_canonical::{FixedShape, Limits, Node, NodeRef, Sink, Writer};
 use filament_exact::{
-    admit_text, form, from_admitted_slots_vec, CardinalityBound, CollectionKind, CollectionType,
+    admit_text, form, from_admitted_slots, CardinalityBound, CollectionKind, CollectionType,
     Decimal, DecimalType, EffectiveId, EnumMember, EnumShape, FieldValue, FloatType, IeeeValue,
     IeeeWidth, Integer, IntegerInterval, ObjectId, ObjectReference, OptionValue, Outcome, Presence,
     Quantity, Rational, RationalDomain, RoundingMode, Stop, StorageLease, TextPayload, TextProfile,
@@ -227,8 +227,7 @@ impl<'a> ValueWireContext<'a> {
     fn shaped(
         &self,
         declaration: &CompositeDeclaration,
-        slots: Vec<FieldValue>,
-        staging: StorageLease,
+        slots: Box<[FieldValue]>,
     ) -> Result<Value, ValueWireError> {
         let types = self.types();
         let fits = match declaration.shape() {
@@ -275,9 +274,8 @@ impl<'a> ValueWireContext<'a> {
         if !fits {
             return Err(ValueWireError::Value("slots"));
         }
-        drop(staging);
         completed(
-            from_admitted_slots_vec(
+            from_admitted_slots(
                 declaration.key(),
                 slots,
                 self.limits.bounds,
@@ -2176,11 +2174,29 @@ pub fn decode_element(
                     fields.push(field);
                 }
                 fields.reverse();
-                push_decode(
-                    &mut values,
-                    keys.shaped(declaration, fields, fields_scratch)?,
-                    &mut scratch,
-                )?;
+                if fields.capacity() > fields.len() {
+                    let peak_bytes = core::alloc::Layout::array::<FieldValue>(fields.capacity())
+                        .map_err(|_| ValueWireError::Value("deciding-element slots"))?
+                        .size()
+                        .checked_add(
+                            core::alloc::Layout::array::<FieldValue>(fields.len())
+                                .map_err(|_| ValueWireError::Value("deciding-element slots"))?
+                                .size(),
+                        )
+                        .ok_or(ValueWireError::Value("deciding-element slots"))?;
+                    fields_scratch.resize(filament_exact::length_amount(peak_bytes))?;
+                }
+                let boxed_bytes = core::alloc::Layout::array::<FieldValue>(fields.len())
+                    .map_err(|_| ValueWireError::Value("deciding-element slots"))?
+                    .size();
+                let slots: Box<[FieldValue]> = fields.try_into().map_err(|_| {
+                    ValueWireError::Stopped(Stop::Physical(
+                        filament_exact::PhysicalStop::Allocation {
+                            requested_bytes: boxed_bytes,
+                        },
+                    ))
+                })?;
+                push_decode(&mut values, keys.shaped(declaration, slots)?, &mut scratch)?;
             }
             Decode::CollectionValue { count } => {
                 let collection_type = collections.pop().ok_or_else(underflow)?;
