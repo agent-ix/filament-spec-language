@@ -81,6 +81,12 @@ impl<'a> ProofObservation<'a> {
         std::ptr::eq(self.observation, other)
     }
 
+    /// Whether this population's fields belong to the exact original
+    /// snapshot admitted for this proof.
+    pub fn owns_population(self, population: PopulationObservation<'_>) -> bool {
+        population.has_field_owner(self.observation.population_values())
+    }
+
     /// Join a candidate admitted through this exact prepared model to its
     /// original proof snapshot. The transport checks the original field
     /// owner again at each population occurrence.
@@ -309,7 +315,7 @@ impl PopulationSnapshot for ProofPopulationSnapshot<'_> {
         key: &PopulationId,
         original: PopulationObservation<'_>,
     ) -> Option<PopulationObservation<'a>> {
-        if !original.has_field_owner(self.original.observation.population_values()) {
+        if !self.original.owns_population(original) {
             return None;
         }
         population_observation(self.candidate, key)
