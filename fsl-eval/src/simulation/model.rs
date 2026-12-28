@@ -7927,6 +7927,7 @@ struct OrderedMemoEntry {
     provenance: ModelStateProvenance,
     origin_custody: OriginCustodyIdentity,
     expanded: OrderedModelExpansion,
+    dispatches: u64,
     _lease: filament_exact::StorageLease,
 }
 
@@ -8021,6 +8022,7 @@ impl WalkMemo {
 
     fn reserve_ordered(&self, bytes: u64) -> Option<filament_exact::StorageLease> {
         if self.saturated.get() || bytes > self.cache_bound {
+            self.saturated.set(true);
             let mut counters = self.counters.get();
             counters.refused_admissions = counters.refused_admissions.saturating_add(1);
             self.counters.set(counters);
@@ -8112,25 +8114,34 @@ impl WalkMemo {
         ctx: &mut EvalContext<'_>,
     ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
         self.bind_scope(system, ctx);
-        {
+        let hit = {
             let mut ordered = self.ordered.borrow_mut();
-            if let Some(found) = ordered.get_mut(key).and_then(|entries| {
+            ordered.get_mut(key).and_then(|entries| {
                 entries
                     .iter_mut()
                     .find(|entry| Self::same_payload(entry, state))
-            }) {
-                let mut counters = self.counters.get();
-                counters.hits = counters.hits.saturating_add(1);
-                self.counters.set(counters);
-                return Ok(found.expanded.clone());
+                    .map(|found| (found.expanded.clone(), found.dispatches))
+            })
+        };
+        if let Some((expanded, dispatches)) = hit {
+            if let Err(stop) = ctx.replay_dispatches(dispatches) {
+                return Ok(std::sync::Arc::new(Expanded::Stopped(
+                    ExpansionFailure::from_stop(stop),
+                )));
             }
+            let mut counters = self.counters.get();
+            counters.hits = counters.hits.saturating_add(1);
+            self.counters.set(counters);
+            return Ok(expanded);
         }
         let mut counters = self.counters.get();
         counters.misses = counters.misses.saturating_add(1);
         self.counters.set(counters);
         let anchor = state.anchor();
         let provenance = state.provenance();
+        let dispatch_start = ctx.dispatch_count();
         let expanded = expand(system, state, identity_limits(), ctx)?;
+        let dispatches = ctx.dispatch_count().saturating_sub(dispatch_start);
         let Expanded::Successors {
             successors,
             findings,
@@ -8141,6 +8152,12 @@ impl WalkMemo {
         // Refusals, undefined evaluations and incomplete readings are never
         // stable memo values. A violated invariant is a state-and-anchor fact.
         if !ordered_findings_are_cacheable(findings) {
+            return Ok(std::sync::Arc::new(expanded));
+        }
+        if self.saturated.get() {
+            let mut counters = self.counters.get();
+            counters.refused_admissions = counters.refused_admissions.saturating_add(1);
+            self.counters.set(counters);
             return Ok(std::sync::Arc::new(expanded));
         }
         let mut units = std::mem::size_of::<OrderedMemoEntry>()
@@ -8245,6 +8262,7 @@ impl WalkMemo {
                         .origin_custody()
                         .map(|(indices, writes)| (indices.clone(), writes.cloned())),
                     expanded: expanded.clone(),
+                    dispatches,
                     _lease: lease,
                 });
         }

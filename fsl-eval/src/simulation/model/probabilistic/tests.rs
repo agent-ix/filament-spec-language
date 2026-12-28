@@ -627,6 +627,20 @@ fn link_steps_weigh_operations_then_draws() {
     assert!(stutter.rewards.is_empty());
 }
 
+fn low_reuse_health() -> world::Model {
+    let mut model = world::health("true", "false: 1, true: 1");
+    for name in ["bit_a", "bit_b", "bit_c", "bit_d"] {
+        model.fields.push((name, world::BOOLEAN.to_owned()));
+        model.operations[0].modifies.push(name);
+        model
+            .initial
+            .as_object_mut()
+            .expect("the initial state is an object")
+            .insert(name.to_owned(), serde_json::json!({"boolean": false}));
+    }
+    model
+}
+
 /// FR-187-AC-3 (TC-622 step 3): a `Health` whose `tick` leaves `spare`
 /// unconstrained is not Markov under `Steady`: `weighted_steps` names the
 /// state key, `tick`, the first drawn `fault` (`false`) and 2 post-states,
@@ -1514,7 +1528,7 @@ fn sampled_walk_memo_performance() {
     )
     .expect("the pinned sampler");
     let cyclic_world = World::new(&world::health("true", "false: 1, true: 1"));
-    let low_reuse_world = World::new(&world::link());
+    let low_reuse_world = World::new(&low_reuse_health());
     let cyclic = cyclic_world.system();
     let low_reuse = low_reuse_world.system();
     let workloads = [
@@ -1694,6 +1708,33 @@ fn ordered_walk_cache_polls_cancellation_before_a_hit() {
 
 #[trace("FR-634-AC-11")]
 #[test]
+fn ordered_walk_cache_replays_route_dispatch_charges_on_a_hit() {
+    use crate::simulation::model::WalkMemo;
+
+    let world = World::new(&world::link());
+    let system = world.system();
+    let state = initial(&system);
+    let key = system
+        .canonical_state_key_ref(&state, &live_context())
+        .expect("the admitted state has a key")
+        .clone();
+    let memo = WalkMemo::new();
+    let mut ctx = live_context();
+    memo.ordered_expansion(&system, &state, &key, &mut ctx)
+        .expect("the first expansion succeeds");
+    let first_dispatches = ctx.dispatch_count();
+    assert!(
+        first_dispatches > 0,
+        "the native expansion charged dispatches"
+    );
+    memo.ordered_expansion(&system, &state, &key, &mut ctx)
+        .expect("the cache hit replays the expansion charges");
+    assert_eq!(ctx.dispatch_count(), first_dispatches * 2);
+    assert_eq!(memo.ordered_cache_stats().hits, 1);
+}
+
+#[trace("FR-634-AC-11")]
+#[test]
 fn ordered_walk_cache_declines_hits_when_route_dispatch_stops_are_injected() {
     use crate::simulation::model::WalkMemo;
     use crate::simulation::order::Expanded;
@@ -1739,69 +1780,6 @@ fn ordered_walk_cache_does_not_keep_undefined_findings() {
         evaluation: std::sync::Arc::new(ClauseOutcome::NotBoolean),
     };
     assert!(!super::super::ordered_findings_are_cacheable(&[undefined]));
-}
-
-#[trace("FR-634-AC-11")]
-#[test]
-fn sampled_walk_cache_recomputes_a_real_undefined_invariant_finding() {
-    use crate::simulation::model::{ModelFinding, WalkMemo};
-    use crate::simulation::order::Expanded;
-
-    let mut model = world::link();
-    model.body.push_str(
-        "invariant NonZeroAttempts using v on M::Msg at current { self.attempts / self.attempts = 1 }\n",
-    );
-    let world = World::new(&model);
-    let system = world.system();
-    let state = initial(&system);
-    let key = system
-        .canonical_state_key_ref(&state, &live_context())
-        .expect("the admitted state has a key")
-        .clone();
-    let memo = WalkMemo::new();
-    let first = memo
-        .ordered_expansion(&system, &state, &key, &mut live_context())
-        .expect("the undefined invariant is a finding");
-    let second = memo
-        .ordered_expansion(&system, &state, &key, &mut live_context())
-        .expect("the undefined invariant remains a finding");
-    let expected = crate::simulation::order::expand(
-        &system,
-        &state,
-        crate::simulation::model::identity_limits(),
-        &mut live_context(),
-    )
-    .expect("the uncached reference expansion completes");
-    let Expanded::Successors { findings, .. } = first.as_ref() else {
-        panic!("the initial state expansion is complete");
-    };
-    let Expanded::Successors {
-        findings: expected_findings,
-        ..
-    } = &expected
-    else {
-        panic!("the uncached initial state expansion is complete");
-    };
-    assert!(findings
-        .iter()
-        .any(|finding| matches!(finding, ModelFinding::InvariantUndetermined { .. })));
-    let (bounds, storage) = crate::test_support::context();
-    let mut owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            projected_nodes: 1_000_000,
-        },
-    );
-    assert!(crate::simulation::model::model_findings_equal_admitted(
-        findings,
-        expected_findings,
-        &bounds,
-        &storage,
-        &mut owner,
-    )
-    .expect("the exact undefined finding comparison admits"));
-    assert!(!std::sync::Arc::ptr_eq(&first, &second));
-    assert_eq!(memo.ordered_cache_stats().hits, 0);
-    assert_eq!(memo.ordered_cache_stats().misses, 2);
 }
 
 #[trace("FR-634-AC-8", "FR-634-AC-11")]

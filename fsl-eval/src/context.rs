@@ -106,6 +106,7 @@ pub struct EvalContext<'b> {
     live_occurrences: u64,
     finite_window_probe: Option<&'b std::cell::Cell<Option<crate::temporal::FiniteWindowProbe>>>,
     stop_at_step: bool,
+    dispatch_count: u64,
 }
 
 impl<'b> EvalContext<'b> {
@@ -127,6 +128,7 @@ impl<'b> EvalContext<'b> {
             live_occurrences: DEFAULT_LIVE_OCCURRENCES,
             finite_window_probe: None,
             stop_at_step: false,
+            dispatch_count: 0,
         }
     }
 
@@ -150,6 +152,7 @@ impl<'b> EvalContext<'b> {
             live_occurrences: DEFAULT_LIVE_OCCURRENCES,
             finite_window_probe: None,
             stop_at_step: false,
+            dispatch_count: 0,
         }
     }
 
@@ -175,6 +178,7 @@ impl<'b> EvalContext<'b> {
             live_occurrences,
             finite_window_probe: None,
             stop_at_step: true,
+            dispatch_count: 0,
         };
         let result = body(&mut ctx);
         *exec = ctx.eval;
@@ -255,6 +259,19 @@ impl<'b> EvalContext<'b> {
         self.stop_at_step
     }
 
+    /// The count of successful evaluator dispatches through this context.
+    pub(crate) const fn dispatch_count(&self) -> u64 {
+        self.dispatch_count
+    }
+
+    /// Replay route-owned evaluator charges from a retained expansion.
+    pub(crate) fn replay_dispatches(&mut self, count: u64) -> Result<(), Stop> {
+        for _ in 0..count {
+            self.begin_dispatch()?;
+        }
+        Ok(())
+    }
+
     /// The immutable value limits and cancellation handle.
     #[must_use]
     pub const fn bounds(&self) -> &'b Bounds {
@@ -292,7 +309,9 @@ impl<'b> EvalContext<'b> {
     ///
     /// Returns the cancellation stop observed at this dispatch.
     pub fn begin_dispatch(&mut self) -> Result<u64, Stop> {
-        self.eval.begin_dispatch()
+        let dispatch = self.eval.begin_dispatch()?;
+        self.dispatch_count = self.dispatch_count.saturating_add(1);
+        Ok(dispatch)
     }
 
     /// Open a call frame, as the evaluator enters a function body.
