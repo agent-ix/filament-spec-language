@@ -43,6 +43,10 @@ pub use exact_model::{
 pub use exact_tuple::{encode_exact_relation_tuple, ExactRelationTupleQueries};
 pub use hyper::{encode_hyper_script, HyperScriptRequest};
 pub use kind::SmtQueryKind;
+#[doc(hidden)]
+pub use layout::{
+    InductionValueLayout, InductionValueLeaf, InductionValueModel, InductionValueSort,
+};
 pub use limits::SmtEncodingLimits;
 pub use monitor::{MonitorTable, Move};
 pub use query::{encode_exact_model_candidate, encode_smt_query, SmtItem};

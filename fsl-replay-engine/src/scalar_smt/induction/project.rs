@@ -4,7 +4,8 @@
 use super::exact::Role;
 use super::grid::{Family, Grid};
 use super::{
-    Comparison, Encoder, Encoding, InductionBody, InductionEncodingRefusal as Refusal, Term,
+    Comparison, Encoder, Encoding, InductionBody, InductionEncodingRefusal as Refusal, IntLiteral,
+    Term,
 };
 use filament_checked::node::{Arithmetic, CheckedLiteral, Connective, NodeKind, OrderedKind};
 use filament_exact::{
@@ -12,6 +13,7 @@ use filament_exact::{
 };
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_eval::smt::exact_domain::ExactDomain;
+use ix_trace_rs::implements;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Kind {
@@ -301,6 +303,7 @@ impl<'p, 'a, 'e> Projection<'p, 'a, 'e> {
         }
     }
 
+    #[implements("FR-1064-AC-14", "FSpec-FR-837-AC-1")]
     fn combine<C>(
         &mut self,
         node: &NodeKind<C, CheckedLiteral>,
@@ -337,12 +340,35 @@ impl<'p, 'a, 'e> Projection<'p, 'a, 'e> {
             NodeKind::Rational { operator, .. } | NodeKind::Decimal { operator, .. } => {
                 let right = pop()?.expect(Exact, role)?;
                 let left = pop()?.expect(Exact, role)?;
-                let value = match operator {
-                    ArithmeticOperator::Add => left.value.plus(right.value),
-                    ArithmeticOperator::Subtract => left.value.minus(right.value),
-                    _ => return Err(fail()),
+                let (value, exact) = match operator {
+                    ArithmeticOperator::Add => (left.value.plus(right.value), Term::truth(true)),
+                    ArithmeticOperator::Subtract => {
+                        (left.value.minus(right.value), Term::truth(true))
+                    }
+                    ArithmeticOperator::Multiply => {
+                        let product = left.value.clone().product(right.value.clone());
+                        let denominator = self.grid.denominator(self.encoder)?;
+                        let value = product.clone().integer_quotient(denominator.clone());
+                        let exact = product.equal(value.clone().product(denominator));
+                        (value, exact)
+                    }
+                    ArithmeticOperator::Divide => {
+                        let denominator = self.grid.denominator(self.encoder)?;
+                        let numerator = denominator.product(left.value.clone());
+                        let zero = Term::Int(IntLiteral::zero());
+                        let nonzero = !right.value.clone().equal(zero.clone());
+                        let quotient = numerator.clone().integer_quotient(right.value.clone());
+                        let exact = numerator.equal(quotient.clone().product(right.value.clone()));
+                        self.encoder.admit_copies([&nonzero, &exact])?;
+                        let value = nonzero.clone().select(quotient, zero);
+                        (value, Term::all([nonzero, exact]))
+                    }
                 };
-                (Exact, value, Term::all([left.defined, right.defined]))
+                (
+                    Exact,
+                    value,
+                    Term::all([left.defined, right.defined, exact]),
+                )
             }
             NodeKind::Equality(operator, ..) => {
                 let right = pop()?;
