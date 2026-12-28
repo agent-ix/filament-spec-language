@@ -7,6 +7,7 @@ use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::Code;
 use fsl_replay_base::outcome::front_end_refusal::RefusalCauseExt as _;
 use fsl_replay_spine::spine::refinement::ClassificationExt as _;
+use fsl_replay_spine::spine::RunRefusal;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
@@ -117,9 +118,19 @@ fn classify_disposition(disposition: &ClauseDisposition) -> Classification {
             ),
         },
         ClauseDisposition::ArgumentRefusal(refusal) if refusal.cancel_cause().is_some() => {
-            one(Incomplete, Code::Cancelled, refusal.execution_cause())
+            let cause = match refusal.cancel_cause() {
+                Some(filament_exact::CancelCause::Requested) => Some("requested"),
+                Some(filament_exact::CancelCause::Deadline) => Some("deadline"),
+                None => None,
+            };
+            one(Incomplete, Code::Cancelled, cause)
         }
-        ClauseDisposition::ArgumentRefusal(refusal) => one(Refused, refusal.code(), None),
+        ClauseDisposition::ArgumentRefusal(refusal) => match refusal.as_ref() {
+            RunRefusal::Stopped(record) => {
+                stopped_admission(Code::ResourceExhausted, Some((**record).clone()))
+            }
+            _ => one(Refused, refusal.code(), None),
+        },
         ClauseDisposition::Evaluate(outcome) => classify_outcome(outcome),
         ClauseDisposition::FrameViolation(witness) => {
             one(Refused, witness.code, Some(witness.cause))
