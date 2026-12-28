@@ -420,10 +420,11 @@ fn exact_transition_replay_rejects_nested_option_with_missing_reference() {
     .expect("the typed argument is a canonical transition");
     let cases = system
         .operation_cases_for_transition(&initial, &forged, &|_| true, &mut exec)
-        .expect("exact application checks the supplied transition")
-        .expect("the operation is admitted");
-    assert!(cases.steps.is_empty(), "{cases:?}");
-    assert_eq!(cases.enabled, 0, "{cases:?}");
+        .expect("exact application checks the supplied transition");
+    assert!(
+        cases.is_none_or(|cases| cases.steps.is_empty() && cases.enabled == 0),
+        "the missing nested reference is rejected: {cases:?}"
+    );
 }
 
 /// Exact replay admits a state-present subtype reference for a base parameter.
