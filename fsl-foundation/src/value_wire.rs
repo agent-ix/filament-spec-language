@@ -1658,6 +1658,7 @@ enum Decode<'d, 'k> {
     CompositeValue {
         declaration: &'k CompositeDeclaration,
         slots: Vec<SlotKind>,
+        _scratch: StorageLease,
     },
     /// Build a collection value from its decoded type and elements.
     CollectionValue { count: usize },
@@ -1789,6 +1790,7 @@ pub fn decode_element(
                         return Err(malformed("a composite's slots are not an array"));
                     };
                     let mut kinds = Vec::new();
+                    let mut kinds_scratch = w.storage.reserve(0)?;
                     let mut present = Vec::new();
                     let mut present_scratch = w.storage.reserve(0)?;
                     for slot in items.clone() {
@@ -1798,7 +1800,7 @@ pub fn decode_element(
                         let value = slot_fields.get("value");
                         match (string_of(slot_fields.require("slot")?)?, value) {
                             ("present", Some(_)) => {
-                                push_decode(&mut kinds, SlotKind::Present, &mut scratch)?;
+                                push_decode(&mut kinds, SlotKind::Present, &mut kinds_scratch)?;
                                 push_decode(
                                     &mut present,
                                     slot_fields.require("value")?,
@@ -1806,10 +1808,10 @@ pub fn decode_element(
                                 )?;
                             }
                             ("absent", None) => {
-                                push_decode(&mut kinds, SlotKind::Absent, &mut scratch)?
+                                push_decode(&mut kinds, SlotKind::Absent, &mut kinds_scratch)?
                             }
                             ("null", None) => {
-                                push_decode(&mut kinds, SlotKind::Null, &mut scratch)?
+                                push_decode(&mut kinds, SlotKind::Null, &mut kinds_scratch)?
                             }
                             _ => {
                                 return Err(malformed(
@@ -1823,6 +1825,7 @@ pub fn decode_element(
                         Decode::CompositeValue {
                             declaration,
                             slots: kinds,
+                            _scratch: kinds_scratch,
                         },
                         &mut scratch,
                     )?;
@@ -1981,7 +1984,11 @@ pub fn decode_element(
                 };
                 push_decode(&mut values, value, &mut scratch)?;
             }
-            Decode::CompositeValue { declaration, slots } => {
+            Decode::CompositeValue {
+                declaration,
+                slots,
+                _scratch,
+            } => {
                 let mut present = 0_usize;
                 for slot in &slots {
                     w.bounds.poll()?;
@@ -1995,7 +2002,7 @@ pub fn decode_element(
                 if values.len() < present {
                     return Err(underflow());
                 }
-                for slot in slots {
+                for slot in slots.into_iter().rev() {
                     w.bounds.poll()?;
                     let field = match slot {
                         SlotKind::Present => values.pop().map(FieldValue::Present),
@@ -2005,6 +2012,7 @@ pub fn decode_element(
                     .ok_or_else(underflow)?;
                     fields.push(field);
                 }
+                fields.reverse();
                 let slots = fields.into_boxed_slice();
                 push_decode(&mut values, keys.shaped(declaration, slots)?, &mut scratch)?;
             }
@@ -2020,6 +2028,7 @@ pub fn decode_element(
                     w.bounds.poll()?;
                     elements.push(values.pop().ok_or_else(underflow)?);
                 }
+                elements.reverse();
                 // Each element is admitted by conformance (FR-359 item 5);
                 // forming checks the bound, and a collapsed duplicate means
                 // the document listed one twice.
