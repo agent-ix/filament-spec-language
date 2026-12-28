@@ -406,7 +406,23 @@ fn invariant_proof_members_keep_initialization_then_the_checked_operation_order(
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn postcondition_member_joins_the_original_linked_frame() {
     let domain = fixture::document();
-    let source = super::package(super::CLAUSES);
+    let mut source = super::package(super::CLAUSES);
+    let (bind_bounds, bind_storage) = limits();
+    source
+        .bind_abstraction_at(
+            &[
+                super::config_object(),
+                super::population(),
+                super::attempt_update(),
+            ],
+            vec![super::Location::root(super::Origin::StateClause {
+                clause: "Updated".into(),
+                index: 0,
+            })],
+            &bind_bounds,
+            &bind_storage,
+        )
+        .expect("the original postcondition owns the linked operation frame");
     let (emission, _evidence, checked) = emit_checked(&source, &domain);
     let (bounds, storage) = limits();
     let rows = crate::source_read::identity_rows(&emission, &checked, &bounds, &storage)
