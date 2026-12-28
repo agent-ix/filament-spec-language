@@ -512,46 +512,44 @@ fn tla_conditional_mapping_names_its_condition_and_regions() {
 fn tla_conditional_prelude_steps_have_an_exact_boundary() {
     let directory = tempfile::tempdir().unwrap();
     let unit = counter_unit_with(TEMPORAL_T);
-    let assembled_at = (1..256)
+    let mut unbounded_member = export_member(Target::Tla, &["T"]);
+    unbounded_member["output"] = json!({"file": "unbounded.tla"});
+    let unbounded_path = counter_case(directory.path(), Some(&unit), unbounded_member, false);
+    let (unbounded_exit, unbounded) = run(&unbounded_path);
+    assert_eq!(unbounded_exit, 0, "{unbounded}");
+    let text = unbounded["export"]["target_text"].as_str().expect("target text");
+    let lines: Vec<_> = text.lines().collect();
+    let constants = lines.iter().position(|line| line.starts_with("CONSTANTS "))
+        .expect("conditional prelude CONSTANTS");
+    let variables = lines.iter().position(|line| line.starts_with("VARIABLES "))
+        .expect("conditional prelude VARIABLES");
+    assert!(variables > constants + 1, "{text}");
+    assert!(lines[constants + 1..variables].iter().all(|line| line.starts_with("ASSUME ")), "{text}");
+    let n = 2 + lines[constants + 1..variables].len();
+
+    // Determine the classification charge independently through export.nodes.
+    let classification_charge = (1..256)
         .find(|bound| {
             let mut member = export_member(Target::Tla, &["T"]);
-            member["limits"] = json!({"export.steps": bound});
+            member["limits"] = json!({"export.nodes": bound});
             let path = counter_case(directory.path(), Some(&unit), member, false);
             run(&path).1["export"]["status"] == "assembled"
         })
-        .expect("the conditional export fits within the search bound");
+        .expect("the conditional export fits within the node search bound");
+    let exact_steps = classification_charge + n;
 
     let mut exact_member = export_member(Target::Tla, &["T"]);
-    exact_member["limits"] = json!({"export.steps": assembled_at});
+    exact_member["limits"] = json!({"export.steps": exact_steps});
     let exact_path = counter_case(directory.path(), Some(&unit), exact_member, false);
     let (exit, exact) = run(&exact_path);
     assert_eq!(exit, 0, "{exact}");
-    let text = exact["export"]["target_text"]
+    let exact_text = exact["export"]["target_text"]
         .as_str()
         .expect("target text");
-    let lines: Vec<_> = text.lines().collect();
-    let constants = lines
-        .iter()
-        .position(|line| line.starts_with("CONSTANTS "))
-        .expect("conditional prelude CONSTANTS");
-    let variables = lines
-        .iter()
-        .position(|line| line.starts_with("VARIABLES "))
-        .expect("conditional prelude VARIABLES");
-    assert!(variables > constants + 1, "{text}");
-    assert!(
-        lines[constants + 1..variables]
-            .iter()
-            .all(|line| line.starts_with("ASSUME ")),
-        "{text}"
-    );
-    assert!(
-        (constants..=variables).all(|index| !lines[index].is_empty()),
-        "{text}"
-    );
 
     let mut under_member = export_member(Target::Tla, &["T"]);
-    under_member["limits"] = json!({"export.steps": assembled_at - 1});
+    under_member["output"] = json!({"file": "under.tla"});
+    under_member["limits"] = json!({"export.steps": exact_steps - 1});
     let under_path = counter_case(directory.path(), Some(&unit), under_member, false);
     let (exit, under) = run(&under_path);
     assert_eq!(exit, 22, "{under}");
@@ -559,13 +557,17 @@ fn tla_conditional_prelude_steps_have_an_exact_boundary() {
     assert_eq!(under["export"]["records"], json!([]), "{under}");
     assert_eq!(
         under["export"]["cause"]["value"],
-        assembled_at - 1,
+        exact_steps - 1,
         "{under}"
     );
     assert_eq!(
         under["export"]["cause"]["setting"], "export.steps",
         "{under}"
     );
+    assert!(under["export"]["target_text"].is_null(), "{under}");
+    assert!(under["export"]["package"].is_null(), "{under}");
+    assert!(!directory.path().join("under.tla").exists());
+    assert!(exact_text.contains("VARIABLES "));
 }
 
 /// FSpec FR-651 "Fidelity", FR-121: a hyperproperty is an obligation of the
