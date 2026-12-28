@@ -363,6 +363,30 @@ The TLA+ files are the requested model inputs; all harness and measurement
 logic remains Rust. Compare only fresh live runs of the two tools; stored state
 counts above are consistency formulas, not timing thresholds.
 
+The first paired matrix after splitting each action into its own operation
+was measured on titan at branch head `4110e95666` on 2026-12-28. The binary
+ran one worker for each tool. TLC reported `TLC2 Version
+2026.12.27.014309 (rev: 52a6ba2)` in every row. Its successor count is TLC's
+generated-state count minus the initial state; QSL's retained edge count
+includes its explicit no-op operation, while TLC's stuttering closure is not
+enumerated as edges. Edge totals therefore have different scopes and are
+reported separately. These rows establish distinct-state agreement only.
+
+| Model | n | Tool | Distinct states | Successors / retained edges | Wall s | States/s | Peak RSS KiB | Workers |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Two-phase commit | 3 | QSL | 44 | 132 | 0.075 | 584.144 | 34,096 | 1 |
+| Two-phase commit | 3 | TLC | 44 | 88 | 0.460 | 95.652 | 170,720 | 1 |
+| Two-phase commit | 5 | QSL | 308 | 1,312 | 0.914 | 336.849 | 37,212 | 1 |
+| Two-phase commit | 5 | TLC | 308 | 1,004 | 0.420 | 733.333 | 174,616 | 1 |
+| Two-phase commit | 7 | QSL | 2,444 | 13,676 | 11.572 | 211.204 | 45,944 | 1 |
+| Two-phase commit | 7 | TLC | 2,444 | 11,232 | 0.430 | 5,683.721 | 207,660 | 1 |
+| Mutex | 3 | QSL | 20 | 68 | 0.050 | 398.892 | 33,960 | 1 |
+| Mutex | 3 | TLC | 20 | 48 | 0.340 | 58.824 | 171,172 | 1 |
+| Mutex | 5 | QSL | 112 | 512 | 0.628 | 178.235 | 35,212 | 1 |
+| Mutex | 5 | TLC | 112 | 400 | 0.340 | 329.412 | 175,372 | 1 |
+| Mutex | 7 | QSL | 576 | 3,264 | 6.333 | 90.957 | 38,356 | 1 |
+| Mutex | 7 | TLC | 576 | 2,688 | 0.490 | 1,175.510 | 179,716 | 1 |
+
 ### Workload counters
 
 `cargo test -p fsl-bench --features counters` enables the `counters` feature
