@@ -171,9 +171,6 @@ fn measured_production_rows(
 
     let mut storage = route::root(bounds);
     let mut states = Vec::new();
-    states
-        .try_reserve_exact(count)
-        .expect("packed state handles allocate");
     let mut estimates = Vec::new();
     estimates
         .try_reserve_exact(count)
