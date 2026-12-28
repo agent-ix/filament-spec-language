@@ -228,7 +228,7 @@ fn prove_observer_acknowledges_the_complete_native_inventory_before_launch() {
 
 fn assert_prove_worker_terminal(path: &std::path::Path) {
     use fsl_foundation::canonical_json::encode;
-    use fsl_foundation::stop_record::StopRecord;
+    use fsl_foundation::stop_record::{StopCause, StopRecord, StopUnit};
 
     let cancel = Cancel::new();
     let bounds = fsl_replay_spine::route::route_bounds(
@@ -265,7 +265,7 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
             commitment = Some(receipt.commitment());
             // Each control consumes its own acknowledged verifier. Only this
             // native worker produces the proof and its pre-engine disposition.
-            for _ in 0..13 {
+            for _ in 0..17 {
                 let checked = request
                     .admit(receipt.bytes(), receipt.commitment(), limits, &exec)
                     .unwrap();
@@ -296,6 +296,28 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
         });
     assert_eq!(accepted.outcome().to_bytes().unwrap(), original);
 
+    let mut installed_tool = result.outcome.as_json();
+    installed_tool["items"][0]["accounting"]["tool"] =
+        json!({"name":"installed-proof-tool","version":"1.2.3"});
+    let installed_tool = acknowledged()
+        .finish_worker(
+            &encode(&installed_tool).unwrap(),
+            commitment,
+            || None,
+            &exec,
+        )
+        .expect("installed tool accounting is independent of the producer registry");
+    assert_eq!(
+        installed_tool
+            .outcome()
+            .accounting(0)
+            .unwrap()
+            .tool()
+            .unwrap()
+            .version(),
+        "1.2.3"
+    );
+
     let mut mismatched = serde_json::to_value(commitment).unwrap();
     mismatched["binding"]["run"] = serde_json::to_value([10_u8; 32]).unwrap();
     let mismatched = serde_json::from_value(mismatched).unwrap();
@@ -311,7 +333,7 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
         Err(command::RecoveryRefusal::Malformed)
     ));
 
-    let edits: [fn(&mut Value); 9] = [
+    let edits: [fn(&mut Value); 12] = [
         |value: &mut Value| {
             value["items"].as_array_mut().unwrap().pop();
         },
@@ -322,6 +344,9 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
         |value: &mut Value| value["registry"][0]["tool"]["version"] = "wrong".into(),
         |value: &mut Value| value["operation"] = "analyze".into(),
         |value: &mut Value| value["aggregate"]["gaps"] = json!([]),
+        |value: &mut Value| value["items"][0]["record"]["basis"] = json!({}),
+        |value: &mut Value| value["items"][0]["record"]["certification"] = "self-certified".into(),
+        |value: &mut Value| value["items"][0]["identity"] = json!({"node_id":{"package":"other","path":["operand"],"ordinal":0},"model":"other","ordinal":0}),
         |value: &mut Value| {
             value["items"][0]["record"]["cause"]["location"] = json!({"kind":"document"})
         },
@@ -334,7 +359,14 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
         assert!(refused.is_err(), "the terminal verifier accepted {damaged}");
     }
 
-    let stop = StopRecord::search_limit("proof.worker.memory", 8, 9);
+    let stop = StopRecord::named_limit(
+        StopCause::StorageLimit,
+        "proof.worker.memory",
+        8,
+        9,
+        StopUnit::Bytes,
+    )
+    .unwrap();
     let mut polls = 0;
     let late = acknowledged().finish_worker(
         &original,
@@ -345,9 +377,20 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
         },
         &exec,
     );
-    assert!(
-        matches!(late, Err(command::RecoveryRefusal::TerminalStopped(reached)) if *reached == stop)
+    let Err(command::RecoveryRefusal::TerminalStopped {
+        stop: reached,
+        recovery,
+    }) = late
+    else {
+        panic!("the original supervisor stop must retain the ACK recovery owner");
+    };
+    assert_eq!(*reached, stop);
+    let settled = recovery.settle(*reached, &exec).unwrap();
+    assert_eq!(
+        settled.outcome().items()[0]["record"]["cause"]["stop"]["setting"],
+        "proof.worker.memory"
     );
+    assert_eq!(settled.outcome().items()[1], result.outcome.items()[1]);
 }
 
 fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {

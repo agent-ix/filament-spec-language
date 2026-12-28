@@ -8,7 +8,10 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::canonical_json;
 use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::stop_record::{StopCause, StopRecord};
-use fsl_replay::{Operation, OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeStage};
+use fsl_replay::{
+    Certification, CertificationPolicy, Operation, OutcomeDocument, OutcomeDocumentRead,
+    OutcomeItem, OutcomeStage,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -62,8 +65,11 @@ pub enum RecoveryRefusal {
     Malformed,
     #[error("proof recovery storage or execution stopped: {0:?}")]
     Stopped(Stop),
-    #[error("the supervisor has already stopped the proof worker: {0:?}")]
-    TerminalStopped(Box<StopRecord>),
+    #[error("the supervisor has already stopped the proof worker: {stop:?}")]
+    TerminalStopped {
+        stop: Box<StopRecord>,
+        recovery: Box<AcknowledgedRecovery>,
+    },
     #[error(transparent)]
     Projection(#[from] AnalyzeDocumentError),
     #[error(transparent)]
@@ -77,6 +83,7 @@ struct WireReceipt {
     canonical_request_sha256: [u8; 32],
     projected_nodes: u64,
     replay_bytes: u64,
+    require_certified: bool,
     registry: Vec<Value>,
     explicit_members: usize,
     member_count: usize,
@@ -93,6 +100,7 @@ struct Member {
     owning_model: Option<String>,
     component_package: Option<String>,
     request_echo_sha256: Option<[u8; 32]>,
+    identity_sha256: Option<[u8; 32]>,
     backend: Option<String>,
     scoped: bool,
     required: bool,
@@ -127,6 +135,14 @@ pub struct AdmittedRecovery {
 
 /// The validated private receipt after the supervisor has emitted its ACK.
 pub struct AcknowledgedRecovery(AdmittedRecovery);
+
+impl std::fmt::Debug for AcknowledgedRecovery {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AcknowledgedRecovery")
+            .finish_non_exhaustive()
+    }
+}
 
 /// Recovery outcome and the host reservation held through publication.
 pub struct RecoveredProof {
@@ -243,6 +259,17 @@ impl SettledLedger {
                 .map(fsl_replay::claim_locus_wire)
                 .transpose()
                 .map_err(|_| RecoveryRefusal::Unavailable)?;
+            let identity_sha256 = member
+                .occurrence
+                .as_ref()
+                .zip(member.owning_model.as_ref())
+                .map(|(occurrence, model)| {
+                    let identity =
+                        fsl_replay::certificate_identity_wire(occurrence, model.as_str())
+                            .map_err(|_| RecoveryRefusal::Unavailable)?;
+                    canonical_digest(&identity, bytes)
+                })
+                .transpose()?;
             let row = Member {
                 index,
                 claim_name: member.claim_name.clone(),
@@ -256,6 +283,7 @@ impl SettledLedger {
                     .map(|model| model.as_str().to_owned()),
                 component_package: member.component_package.clone(),
                 request_echo_sha256,
+                identity_sha256,
                 backend: backend.map(str::to_owned),
                 scoped: member.kind.map_or(open.scoped, has_activation_scope),
                 required: selection.required(member.request_index).unwrap_or(true),
@@ -275,6 +303,7 @@ impl SettledLedger {
             canonical_request_sha256,
             projected_nodes,
             replay_bytes: bytes,
+            require_certified: selection.certification == CertificationPolicy::RequireCertified,
             registry: registry.iter().map(RegistryEntry::wire).collect(),
             explicit_members,
             member_count: members.len(),
@@ -420,13 +449,37 @@ impl AcknowledgedRecovery {
         mut first_stop: impl FnMut() -> Option<Box<StopRecord>>,
         exec: &EvalContext<'_>,
     ) -> Result<RecoveredProof, RecoveryRefusal> {
-        let admitted = self.0;
         let check_stop = |first_stop: &mut dyn FnMut() -> Option<Box<StopRecord>>| {
-            first_stop()
-                .map_or_else(|| exec.poll(), Err)
-                .map_err(RecoveryRefusal::TerminalStopped)
+            first_stop().or_else(|| exec.poll().err())
         };
-        check_stop(&mut first_stop)?;
+        if let Some(stop) = check_stop(&mut first_stop) {
+            return Err(RecoveryRefusal::TerminalStopped {
+                stop,
+                recovery: Box::new(self),
+            });
+        }
+        let terminal = self.read_terminal(bytes, echoed, exec);
+        if let Some(stop) = check_stop(&mut first_stop) {
+            return Err(RecoveryRefusal::TerminalStopped {
+                stop,
+                recovery: Box::new(self),
+            });
+        }
+        let (outcome, storage) = terminal?;
+        Ok(RecoveredProof {
+            outcome,
+            _storage: storage,
+            _receipt_storage: self.0._storage,
+        })
+    }
+
+    fn read_terminal(
+        &self,
+        bytes: &[u8],
+        echoed: RecoveryCommitment,
+        exec: &EvalContext<'_>,
+    ) -> Result<(OutcomeDocumentRead, StorageLease), RecoveryRefusal> {
+        let admitted = &self.0;
         if echoed != admitted.commitment {
             return Err(RecoveryRefusal::Association);
         }
@@ -438,14 +491,11 @@ impl AcknowledgedRecovery {
         let storage = reserve_workspace(size, admitted.limits, exec)?;
         require_canonical(bytes, size)?;
         let wire = serde_json::from_slice(bytes).map_err(|_| RecoveryRefusal::Malformed)?;
+        let mut remaining_nodes = admitted.wire.projected_nodes;
+        check_terminal_nodes(&wire, &mut remaining_nodes)?;
         let outcome = fsl_replay::outcome::read_outcome_document_owned(wire)?;
-        check_terminal(&admitted, &outcome, size)?;
-        check_stop(&mut first_stop)?;
-        Ok(RecoveredProof {
-            outcome,
-            _storage: storage,
-            _receipt_storage: admitted._storage,
-        })
+        check_terminal(admitted, &outcome, size)?;
+        Ok((outcome, storage))
     }
 
     /// Settle only open items after an acknowledged worker stops. The caller
@@ -554,18 +604,14 @@ fn check_terminal(
                 return Err(RecoveryRefusal::Association);
             }
         } else {
-            check_terminal_item(member, item, bytes)?;
+            check_terminal_item(member, item, bytes, receipt.require_certified)?;
             let accounting = outcome
                 .accounting(position)
                 .ok_or(RecoveryRefusal::Malformed)?;
-            if let Some(tool) = accounting.tool() {
-                let selected = admitted
-                    .registry
-                    .iter()
-                    .find(|entry| Some(entry.backend.as_str()) == member.backend.as_deref());
-                if selected.map(|entry| &entry.tool) != Some(tool) {
-                    return Err(RecoveryRefusal::Association);
-                }
+            // The strict accounting reader admits the worker-observed installed
+            // tool. The selected backend and frozen registry bind the producer.
+            if accounting.tool().is_some() && member.backend.is_none() {
+                return Err(RecoveryRefusal::Association);
             }
             if accounting.cross_check_tool().is_some() {
                 return Err(RecoveryRefusal::Unavailable);
@@ -608,7 +654,27 @@ fn check_terminal(
     Ok(())
 }
 
-fn check_terminal_item(member: &Member, item: &Value, bytes: u64) -> Result<(), RecoveryRefusal> {
+// The private reader caps the materialized tree, which conservatively covers
+// the projected evidence counted by the native writer.
+fn check_terminal_nodes(value: &Value, remaining: &mut u64) -> Result<(), RecoveryRefusal> {
+    *remaining = remaining.checked_sub(1).ok_or(RecoveryRefusal::Limit)?;
+    match value {
+        Value::Object(object) => object
+            .values()
+            .try_for_each(|value| check_terminal_nodes(value, remaining)),
+        Value::Array(items) => items
+            .iter()
+            .try_for_each(|value| check_terminal_nodes(value, remaining)),
+        _ => Ok(()),
+    }
+}
+
+fn check_terminal_item(
+    member: &Member,
+    item: &Value,
+    bytes: u64,
+    require_certified: bool,
+) -> Result<(), RecoveryRefusal> {
     let request = item.get("request").filter(|value| !value.is_null());
     if request
         .map(|value| canonical_digest(value, bytes))
@@ -622,12 +688,18 @@ fn check_terminal_item(member: &Member, item: &Value, bytes: u64) -> Result<(), 
     {
         return Err(RecoveryRefusal::Association);
     }
+    if let Some(identity) = item.get("identity") {
+        if Some(canonical_digest(identity, bytes)?) != member.identity_sha256 {
+            return Err(RecoveryRefusal::Association);
+        }
+    }
     let members = item.as_object().ok_or(RecoveryRefusal::Malformed)?;
     if held_identity::needs_hold(item)
         || has_held_operand(item)
-        || members
-            .iter()
-            .any(|(name, value)| name != "request" && terminal_member_needs_context(name, value))
+        || members.iter().any(|(name, value)| {
+            !matches!(name.as_str(), "request" | "identity")
+                && terminal_member_needs_context(name, value)
+        })
     {
         return Err(RecoveryRefusal::Unavailable);
     }
@@ -636,10 +708,11 @@ fn check_terminal_item(member: &Member, item: &Value, bytes: u64) -> Result<(), 
         Some("result") if item["result"] == record["result"] => {
             let label = fsl_replay::ItemLabel::deserialize(&record["result"])
                 .map_err(|_| RecoveryRefusal::Malformed)?;
-            if label == fsl_replay::ItemLabel::Proved
-                && (!record["basis"].is_object() || !record["certification"].is_string())
-            {
-                return Err(RecoveryRefusal::Malformed);
+            if label == fsl_replay::ItemLabel::Proved {
+                check_proved_record(record, require_certified)?;
+            }
+            if label == fsl_replay::ItemLabel::Measured && item.get("identity").is_none() {
+                return Err(RecoveryRefusal::Association);
             }
             member.backend.as_deref()
         }
@@ -652,6 +725,34 @@ fn check_terminal_item(member: &Member, item: &Value, bytes: u64) -> Result<(), 
         || record["backend"].as_str() != backend
     {
         return Err(RecoveryRefusal::Association);
+    }
+    Ok(())
+}
+
+fn check_proved_record(record: &Value, require_certified: bool) -> Result<(), RecoveryRefusal> {
+    let certification = Certification::deserialize(&record["certification"])
+        .map_err(|_| RecoveryRefusal::Malformed)?;
+    if require_certified && certification != Certification::Certified {
+        return Err(RecoveryRefusal::Association);
+    }
+    let basis = &record["basis"];
+    if basis["type"] == "bounded-proof" {
+        let checks = basis["checks"]
+            .as_u64()
+            .and_then(|count| u32::try_from(count).ok())
+            .filter(|count| *count != 0)
+            .ok_or(RecoveryRefusal::Malformed)?;
+        let expected = serde_json::to_value(fsl_replay::ProofBasis::Checks {
+            success_checks: checks,
+        })
+        .map_err(|_| RecoveryRefusal::Malformed)?;
+        if *basis != expected {
+            return Err(RecoveryRefusal::Malformed);
+        }
+    } else {
+        fsl_replay::read_plugin_basis(basis)
+            .map_err(|_| RecoveryRefusal::Malformed)?
+            .map_err(|_| RecoveryRefusal::Unavailable)?;
     }
     Ok(())
 }
@@ -670,6 +771,7 @@ fn terminal_member_needs_context(name: &str, value: &Value) -> bool {
         | "certificate_document"
         | "counterexample"
         | "replay"
+        | "identity"
         | "discharge" => !value.is_null(),
         _ => match value {
             Value::Object(object) => {
