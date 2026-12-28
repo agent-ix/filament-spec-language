@@ -110,6 +110,815 @@ fn assert_prove_result(result: &command::ProveResult) {
     assert_eq!(bytes, canonical);
 }
 
+#[test]
+#[trace("FSpec-FR-833-AC-2", "FR-620-AC-19")]
+fn prove_observer_acknowledges_the_complete_native_inventory_before_launch() {
+    let (case, _) = prepare_source_case();
+    case.write("workflow.fsl", proof_eligible_source().as_bytes());
+    let compile = case.json(
+        "compile-observed.json",
+        &json!({
+            "format":"native-compile/1",
+            "request":{
+                "models":[model_selection()], "program":{"source":source_selection()},
+                "output":{"package":"package.json"},
+                "handoff":{"directory":"handoff","package_name":"prove-observer",
+                    "native_join":{"storage":16777216_u64}}
+            }
+        }),
+    );
+    command::compile(&command::CompileRequest::new(&compile)).expect("checked handoff");
+
+    for package in [false, true] {
+        let mut request = prove_request(package);
+        request["request"]["deadline_ms"] = 30_000.into();
+        // Package intake cannot infer whether a missing name denotes one of
+        // the handoff's unnamed claims. Select a known temporal clause with
+        // an inapplicable capability to produce the early Package disposition.
+        let sibling = if package {
+            json!({"claim":"WithinCapacity","kind":"composition"})
+        } else {
+            json!({"claim":"Missing","kind":"value-validity","backend":"opaque"})
+        };
+        request["request"]["items"] = json!([
+            {"claim":"Positive","kind":"value-validity","backend":"opaque"},
+            sibling
+        ]);
+        let sibling_name = request["request"]["items"][1]["claim"].as_str().unwrap();
+        let path = case.json(&format!("observed-{package}.json"), &request);
+        let mut pre_engine_item = None;
+        for (accept, interrupt) in [
+            (true, None),
+            (false, None),
+            (
+                true,
+                Some((filament_exact::CancelCause::Requested, "requested")),
+            ),
+            (
+                true,
+                Some((filament_exact::CancelCause::Deadline, "deadline")),
+            ),
+        ] {
+            let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let mut observations = 0;
+            let cancel = Cancel::new();
+            let settled = command::prove_with_admission_observer(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::prove(),
+                &mut crate::negotiation::Fr290,
+                vec![proof_backend("opaque", Arc::clone(&recorded))],
+                &ProviderOptions::default(),
+                command::ProveRunControls {
+                    require_certified: None,
+                    cancel: &cancel,
+                },
+                &mut |admission| {
+                    observations += 1;
+                    assert!(recorded.lock().unwrap().is_empty());
+                    let [checked, unresolved] = admission.members else {
+                        panic!("both resolved request rows must reach the observer");
+                    };
+                    assert_eq!(checked.request_index.get(), 0);
+                    assert_eq!(checked.claim_name.as_deref(), Some("Positive"));
+                    assert!(checked.occurrence.is_some());
+                    assert_eq!(
+                        checked.owning_model.as_ref().map(|model| model.as_str()),
+                        Some("test/counter")
+                    );
+                    assert!(checked.component_package.is_none());
+                    assert_eq!(unresolved.request_index.get(), 1);
+                    assert_eq!(unresolved.claim_name.as_deref(), Some(sibling_name));
+                    assert!(unresolved.occurrence.is_none());
+                    assert!(unresolved.owning_model.is_none());
+                    assert!(unresolved.component_package.is_none());
+                    let mut selected = admission.selection.indexed_providers();
+                    let (index, backend) = selected
+                        .next()
+                        .expect("the checked item selects a provider");
+                    assert_eq!(index, checked.request_index);
+                    assert_eq!(backend.id().as_str(), "opaque");
+                    assert!(selected.next().is_none());
+                    if let Some((cause, _)) = interrupt {
+                        cancel.cancel(cause);
+                    }
+                    accept
+                },
+            );
+            assert_eq!(
+                observations, 1,
+                "package={package}, accept={accept}, interrupt={interrupt:?}, settlement={settled:?}"
+            );
+            if let Some((_, expected_source)) = interrupt {
+                let result = settled.expect("the acknowledged interruption settles");
+                let [stopped, sibling] = result.outcome.items() else {
+                    panic!("the interrupted result retains both original rows");
+                };
+                assert_eq!(stopped["request_index"], 0);
+                assert_eq!(stopped["claim_name"], "Positive");
+                assert_eq!(stopped["result"], "incomplete");
+                assert_eq!(stopped["record"]["cause"]["kind"], "cancelled");
+                assert_eq!(stopped["record"]["cause"]["source"], expected_source);
+                assert_eq!(Some(sibling), pre_engine_item.as_ref());
+                assert!(recorded.lock().unwrap().is_empty());
+            } else if accept {
+                let result = settled.expect("the acknowledged proof settles");
+                let [_, sibling] = result.outcome.items() else {
+                    panic!("the complete result retains both original rows");
+                };
+                pre_engine_item = Some(sibling.clone());
+                assert_eq!(recorded.lock().unwrap().len(), 1);
+            } else {
+                let error = settled.expect_err("observer refusal cannot settle a proof");
+                assert!(matches!(error.cause, command::RunCause::AnalyzeFault));
+                assert!(recorded.lock().unwrap().is_empty());
+            }
+        }
+        assert_prove_recovery(&path, pre_engine_item.as_ref().expect("original sibling"));
+        assert_prove_worker_terminal(&path);
+    }
+}
+
+fn assert_prove_worker_terminal(path: &std::path::Path) {
+    use fsl_foundation::canonical_json::encode;
+    use fsl_foundation::stop_record::{StopCause, StopRecord, StopUnit};
+    use sha2::{Digest, Sha256};
+
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &cancel,
+    );
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let limits = command::RecoveryLimits {
+        bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
+        meaning_bytes: (RunLimits::default().request_bytes + RunLimits::default().dependent_bytes)
+            as u64,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
+    };
+    let raw = std::fs::read(path).unwrap();
+    let original_digest: [u8; 32] = Sha256::digest(&raw).into();
+    let caller = CommandLimits::prove();
+    let opened =
+        command::OpenedProve::open(path, RunLimits::default(), &caller, &cancel, exec.builder())
+            .expect("the supervisor acquires one request before configuring providers");
+    assert_eq!(opened.request_bytes(), raw.as_slice());
+    assert_eq!(opened.request_milliseconds(), Some(30_000));
+    assert_eq!(
+        command::RecoveryRequest::request_milliseconds(&raw).unwrap(),
+        Some(30_000)
+    );
+    std::fs::write(path, b"{}").unwrap();
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut commitment = None;
+    let mut acknowledgments = Vec::new();
+    let result = opened
+        .settle_with_admission_observer(
+            &caller,
+            &mut crate::negotiation::Fr290,
+            vec![proof_backend("opaque", Arc::clone(&recorded))],
+            &ProviderOptions::default(),
+            None,
+            &mut |admission| {
+                assert!(recorded.lock().unwrap().is_empty());
+                let opened = admission.opened_request_bytes();
+                assert_eq!(opened, raw.as_slice());
+                let binding = admission.recovery_binding([9; 32]);
+                assert_eq!(binding.request_sha256, original_digest);
+                let request =
+                    command::RecoveryRequest::from_retained(opened, [9; 32], limits, &exec)
+                        .expect("the supervisor decodes the original worker-acquired bytes");
+                assert_eq!(binding, request.binding());
+                let receipt = admission.project_recovery(binding, limits, &exec).unwrap();
+                commitment = Some(receipt.commitment());
+                // Each control consumes its own acknowledged verifier. Only this
+                // native worker produces the proof and its pre-engine disposition.
+                for _ in 0..18 {
+                    let checked = request
+                        .admit(receipt.bytes(), receipt.commitment(), limits, &exec)
+                        .unwrap();
+                    acknowledgments.push(
+                        checked
+                            .acknowledge(|echo| {
+                                assert_eq!(echo, receipt.commitment());
+                                Ok::<(), ()>(())
+                            })
+                            .unwrap(),
+                    );
+                }
+                true
+            },
+        )
+        .expect("the worker writes its original canonical prove result");
+    assert_eq!(recorded.lock().unwrap().len(), 1);
+    let original = result.outcome.to_bytes().unwrap();
+    let commitment = commitment.unwrap();
+    let mut acknowledged = || acknowledgments.pop().unwrap();
+    let accepted = acknowledged()
+        .finish_worker(&original, commitment, || None, &exec)
+        .unwrap_or_else(|error| {
+            panic!(
+                "native terminal refused: {error:?}\n{}",
+                String::from_utf8_lossy(&original)
+            )
+        });
+    assert_eq!(accepted.outcome().to_bytes().unwrap(), original);
+
+    let mut changed_operand = result.outcome.as_json();
+    let held = changed_operand["items"][0]["request"]["claim"]["node"]["path"]
+        .as_array_mut()
+        .and_then(|segments| segments.iter_mut().find(|segment| segment["node"].is_u64()))
+        .expect("the canonical Source and Package echoes contain a held operand");
+    let index = held["node"].as_u64().unwrap();
+    held["node"] = (index + 1).into();
+    assert!(matches!(
+        acknowledged().finish_worker(&encode(&changed_operand).unwrap(), commitment, || None, &exec),
+        Err(command::RecoveryRefusal::TerminalRequestEcho { index: 0 })
+    ));
+
+    let mut installed_tool = result.outcome.as_json();
+    installed_tool["items"][0]["accounting"]["tool"] =
+        json!({"name":"installed-proof-tool","version":"1.2.3"});
+    let installed_tool = acknowledged()
+        .finish_worker(
+            &encode(&installed_tool).unwrap(),
+            commitment,
+            || None,
+            &exec,
+        )
+        .expect("installed tool accounting is independent of the producer registry");
+    assert_eq!(
+        installed_tool
+            .outcome()
+            .accounting(0)
+            .unwrap()
+            .tool()
+            .unwrap()
+            .version(),
+        "1.2.3"
+    );
+
+    let mut mismatched = serde_json::to_value(commitment).unwrap();
+    mismatched["binding"]["run"] = serde_json::to_value([10_u8; 32]).unwrap();
+    let mismatched = serde_json::from_value(mismatched).unwrap();
+    assert!(matches!(
+        acknowledged().finish_worker(&original, mismatched, || None, &exec),
+        Err(command::RecoveryRefusal::Association)
+    ));
+
+    let mut noncanonical = original.clone();
+    noncanonical.push(b'\n');
+    assert!(matches!(
+        acknowledged().finish_worker(&noncanonical, commitment, || None, &exec),
+        Err(command::RecoveryRefusal::Malformed)
+    ));
+
+    let edits: [fn(&mut Value); 12] = [
+        |value: &mut Value| {
+            value["items"].as_array_mut().unwrap().pop();
+        },
+        |value: &mut Value| value["items"][1] = value["items"][0].clone(),
+        |value: &mut Value| value["items"].as_array_mut().unwrap().swap(0, 1),
+        |value: &mut Value| value["items"][1]["extra"] = true.into(),
+        |value: &mut Value| value["items"][0]["request"]["extra"] = true.into(),
+        |value: &mut Value| value["registry"][0]["tool"]["version"] = "wrong".into(),
+        |value: &mut Value| value["operation"] = "analyze".into(),
+        |value: &mut Value| value["aggregate"]["gaps"] = json!([]),
+        |value: &mut Value| value["items"][0]["record"]["basis"] = json!({}),
+        |value: &mut Value| value["items"][0]["record"]["certification"] = "self-certified".into(),
+        |value: &mut Value| value["items"][0]["identity"] = json!({"node_id":{"package":"other","path":["operand"],"ordinal":0},"model":"other","ordinal":0}),
+        |value: &mut Value| {
+            value["items"][0]["record"]["cause"]["location"] = json!({"kind":"document"})
+        },
+    ];
+    for edit in edits {
+        let mut damaged = result.outcome.as_json();
+        edit(&mut damaged);
+        let refused =
+            acknowledged().finish_worker(&encode(&damaged).unwrap(), commitment, || None, &exec);
+        assert!(refused.is_err(), "the terminal verifier accepted {damaged}");
+    }
+
+    let stop = StopRecord::named_limit(
+        StopCause::StorageLimit,
+        "proof.worker.memory",
+        8,
+        9,
+        StopUnit::Bytes,
+    )
+    .unwrap();
+    let mut polls = 0;
+    let recovery_owner = acknowledged();
+    let terminal = recovery_owner
+        .verify_worker(&original, commitment, &exec)
+        .expect("a borrowed terminal keeps the acknowledged recovery owner live");
+    assert_eq!(terminal.outcome().to_bytes().unwrap(), original);
+    drop(terminal);
+    let late = recovery_owner.finish_worker(
+        &original,
+        commitment,
+        || {
+            polls += 1;
+            (polls == 2).then(|| Box::new(stop.clone()))
+        },
+        &exec,
+    );
+    let Err(command::RecoveryRefusal::TerminalStopped {
+        stop: reached,
+        recovery,
+    }) = late
+    else {
+        panic!("the original supervisor stop must retain the ACK recovery owner");
+    };
+    assert_eq!(*reached, stop);
+    let settled = recovery.settle(*reached, &exec).unwrap();
+    assert_eq!(
+        settled.outcome().items()[0]["record"]["cause"]["setting"],
+        "proof.worker.memory"
+    );
+    assert_eq!(settled.outcome().items()[1], result.outcome.items()[1]);
+}
+
+fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
+    use fsl_foundation::stop_record::StopRecord;
+    use sha2::{Digest, Sha256};
+
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &Cancel::new(),
+    );
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let limits = command::RecoveryLimits {
+        bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
+        meaning_bytes: (RunLimits::default().request_bytes + RunLimits::default().dependent_bytes)
+            as u64,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
+    };
+    let request_bytes = std::fs::read(path).unwrap();
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut recovery = None;
+    let normal = command::prove_with_admission_observer(
+        path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &mut crate::negotiation::Fr290,
+        vec![proof_backend("opaque", Arc::clone(&recorded))],
+        &ProviderOptions::default(),
+        command::ProveRunControls {
+            require_certified: None,
+            cancel: &cancel,
+        },
+        &mut |admission| {
+            let opened = admission.opened_request_bytes();
+            assert_eq!(opened, request_bytes.as_slice());
+            let request = command::RecoveryRequest::from_retained(opened, [7; 32], limits, &exec)
+                .expect("the retained native request identifies its explicit members");
+            let insufficient_meaning = command::RecoveryLimits {
+                meaning_bytes: 1,
+                ..limits
+            };
+            assert!(matches!(
+                admission.project_recovery(request.binding(), insufficient_meaning, &exec),
+                Err(command::RecoveryRefusal::CanonicalMeaning(_))
+            ));
+            let receipt = admission
+                .project_recovery(request.binding(), limits, &exec)
+                .unwrap_or_else(|error| {
+                    panic!("native recovery receipt for {}: {error:?}", path.display())
+                });
+            let commitment = receipt.commitment();
+            let wrong =
+                command::RecoveryRequest::from_retained(opened, [8; 32], limits, &exec)
+                    .expect("a separate supervisor can bind the same raw request");
+            assert!(matches!(
+                wrong.admit(receipt.bytes(), commitment, limits, &exec),
+                Err(command::RecoveryRefusal::Association)
+            ));
+            let mut damaged: Value = serde_json::from_slice(receipt.bytes()).unwrap();
+            damaged["members"].as_array_mut().unwrap().pop().unwrap();
+            damaged["member_count"] = 1.into();
+            damaged["explicit_members"] = 1.into();
+            let damaged = fsl_foundation::canonical_json::encode(&damaged).unwrap();
+            assert!(matches!(
+                request.admit(&damaged, commitment, limits, &exec),
+                Err(command::RecoveryRefusal::Association)
+            ));
+            let mut noncanonical = receipt.bytes().to_vec();
+            noncanonical.push(b'\n');
+            let mut matching_digest = serde_json::to_value(commitment).unwrap();
+            let digest: [u8; 32] = Sha256::digest(&noncanonical).into();
+            matching_digest["receipt_sha256"] = serde_json::to_value(digest).unwrap();
+            let matching_digest = serde_json::from_value(matching_digest).unwrap();
+            assert!(matches!(
+                request.admit(&noncanonical, matching_digest, limits, &exec),
+                Err(command::RecoveryRefusal::Malformed)
+            ));
+            let mut wrong_request = serde_json::to_value(commitment).unwrap();
+            wrong_request["canonical_request_sha256"] = serde_json::to_value([0_u8; 32]).unwrap();
+            let wrong_request = serde_json::from_value(wrong_request).unwrap();
+            assert!(matches!(
+                request.admit(receipt.bytes(), wrong_request, limits, &exec),
+                Err(command::RecoveryRefusal::Association)
+            ));
+            let constrained = command::RecoveryLimits {
+                workspace_bytes: 1,
+                ..limits
+            };
+            assert!(matches!(
+                request.admit(receipt.bytes(), commitment, constrained, &exec),
+                Err(command::RecoveryRefusal::Limit)
+            ));
+            let rejected = request
+                .admit(receipt.bytes(), commitment, limits, &exec)
+                .expect("the matching receipt can be checked before ACK")
+                .acknowledge(|expected| {
+                    assert_eq!(expected, commitment);
+                    Err("failed ACK")
+                });
+            assert!(matches!(rejected, Err("failed ACK")));
+            recovery = Some(
+                request
+                    .admit(receipt.bytes(), commitment, limits, &exec)
+                    .expect("FSL admits the matching private receipt")
+                    .acknowledge(|expected| {
+                        assert_eq!(expected, commitment);
+                        Ok::<(), ()>(())
+                    })
+                    .expect("successful ACK retains the exact admitted bytes"),
+            );
+            cancel.cancel(filament_exact::CancelCause::Requested);
+            true
+        },
+    )
+    .expect("the cooperative stop settles");
+    assert!(recorded.lock().unwrap().is_empty());
+    let recovered = recovery
+        .expect("the acknowledged inventory was retained")
+        .settle(
+            StopRecord::interruption(filament_exact::CancelCause::Requested),
+            &exec,
+        )
+        .expect("the same location-free stop settles after worker loss");
+    let [stopped, retained] = recovered.outcome().items() else {
+        panic!("host recovery settles both admitted members");
+    };
+    assert_eq!(stopped["record"], normal.outcome.items()[0]["record"]);
+    assert_eq!(
+        stopped["claim_name"],
+        normal.outcome.items()[0]["claim_name"]
+    );
+    assert_eq!(retained, sibling);
+    assert_eq!(recovered.outcome().registry(), normal.outcome.registry());
+}
+
+#[test]
+#[trace("FSpec-FR-833-AC-20", "FR-865-AC-27")]
+fn authenticated_native_prove_retains_checked_incident_refutation() {
+    let case = Case::new();
+    case.write(
+        "model.fsl",
+        br#"
+language "ix:native" edition "1-draft";
+domain "example/review";
+enum Status { Planned, Blocked, InReview }
+enum Image { First, Second }
+object Incident identity (id) {
+  id: Int[0, 9];
+  status: Status;
+  reviewed: Boolean;
+  operation to_blocked(): Boolean modifies self.status;
+  operation retest(image: Image, passes: Boolean): Boolean modifies self.status, self.reviewed;
+}
+population changes: Incident;
+"#,
+    );
+    case.write("program.fsl", br#"
+language "ix:native" edition "1-draft";
+profile values = "filament.value.complete/v1";
+profile paths = "filament.temporal.infinite-trace/v1";
+model R = "example/review";
+pre CanBlock using values on R::Incident::to_blocked { self.status = R::Status::Planned }
+post Blocks using values on R::Incident::to_blocked { self.status = R::Status::Blocked }
+pre CanReview using values on R::Incident::retest { self.status = R::Status::Blocked and image = R::Image::First and passes }
+post Reviews using values on R::Incident::retest { self.status = R::Status::InReview and self.reviewed }
+temporal NeverInReview using paths over (c: R::Incident) clock "model-steps" on origin {
+  always holds(c.status != R::Status::InReview)
+}
+function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
+"#);
+    case.json(
+        "start.json",
+        &json!({
+            "format":"filament.state.snapshot/v1",
+            "identity":{"authority":"agent-ix","identity":"test:review:start"},
+            "model":{"identity":"example/review"},"observation":"current",
+            "anchor":{"kind":"initialization","name":"start"},
+            "populations":[{"population":"ix://example/review/changes","complete":true,
+                "objects":[{"key":"incident","type":"ix://example/review/Incident","fields":{
+                    "id":{"integer":"1"},"reviewed":{"boolean":false},
+                    "status":{"variant":{"type":"ix://example/review/Status","case":"Planned"}}
+                }}]
+            }]
+        }),
+    );
+    let source = |file: &str| json!({"file":file,"authority":"agent-ix","identity":format!("test:review:{file}"),"document":file,"formal_revision":1});
+    let path = case.json(
+        "incident-proof.json",
+        &json!({"format":"native-prove/1","request":{
+            "models":[{"format":"native-model-unit/1","source":source("model.fsl")}],
+            "documents":[{"file":"start.json"}],
+            "program":{"source":source("program.fsl")},
+            "items":[
+                {"claim":"NeverInReview"},
+                {"claim":"Missing","kind":"value-validity"},
+                {"claim":"CheckedSibling","kind":"value-validity","backend":"kani",
+                 "options":{"crate":"proof-crate/Cargo.toml"}}
+            ]
+        }}),
+    );
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &cancel,
+    );
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let limits = command::RecoveryLimits {
+        bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
+        meaning_bytes: 257 * 1024 * 1024,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
+    };
+    let caller = CommandLimits::prove();
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let run_proof = |caller: &CommandLimits, session| {
+        let opened = command::OpenedProve::open(
+            &path,
+            RunLimits::default(),
+            caller,
+            &cancel,
+            exec.builder(),
+        )
+        .unwrap();
+        let mut accepted = None;
+        let terminal = opened.settle_native_terminal(
+            caller,
+            &mut crate::negotiation::Fr290,
+            vec![proof_backend("kani", Arc::clone(&recorded))],
+            &ProviderOptions::default(),
+            None,
+            &mut |admission| {
+                let checked = &admission.members[2];
+                assert_eq!(checked.claim_name.as_deref(), Some("CheckedSibling"));
+                assert!(checked.occurrence.is_some());
+                let request = command::RecoveryRequest::from_retained(
+                    admission.opened_request_bytes(),
+                    session,
+                    limits,
+                    &exec,
+                )
+                .unwrap();
+                let receipt = admission
+                    .project_recovery(request.binding(), limits, &exec)
+                    .unwrap();
+                let projected: Value = serde_json::from_slice(receipt.bytes()).unwrap();
+                assert_eq!(projected["configured_replay_bytes"], caller.replay_input_bytes());
+                let commitment = receipt.commitment();
+                accepted = Some((
+                    request
+                        .admit(receipt.bytes(), commitment, limits, &exec)
+                        .unwrap()
+                        .acknowledge(|echo| {
+                            assert_eq!(echo, commitment);
+                            Ok::<(), ()>(())
+                        })
+                        .unwrap(),
+                    u64::try_from(receipt.bytes().len()).unwrap(),
+                    commitment,
+                ));
+                Some(commitment)
+            },
+            limits,
+            &exec,
+        );
+        (terminal, accepted.unwrap())
+    };
+    let (terminal, (accepted, receipt_bytes, _)) = run_proof(&caller, [11; 32]);
+    let terminal = terminal.unwrap();
+    assert!(recorded.lock().unwrap().is_empty());
+    let proof = command::verify_native_prove_terminal(
+        &accepted,
+        terminal.outcome_bytes(),
+        terminal.render_bytes(),
+        terminal.commitment(),
+        limits,
+        &exec,
+    )
+    .unwrap();
+    let [refuted, sibling, checked] = proof.outcome().items() else {
+        panic!("expected temporal, unbound and checked pre-engine rows");
+    };
+    assert_eq!(refuted["record"]["result"], "refuted");
+    assert_eq!(sibling["claim_name"], "Missing");
+    assert_eq!(sibling["record"]["diagnostic"]["cause"], "unknown-claim");
+    assert_eq!(checked["claim_name"], "CheckedSibling");
+    assert_eq!(checked["record"]["diagnostic"]["cause"], "missing-member");
+    assert_eq!(checked["record"]["diagnostic"]["detail"]["option"], "toolchain");
+    let held_claim = &checked["request"]["claim"]["node"];
+    assert!(
+        held_claim["path"]
+            .as_array()
+            .is_some_and(|path| path.iter().any(|segment| segment["node"].is_u64())),
+        "expected the checked sibling's graph-held claim identity: {held_claim}"
+    );
+    let lines = proof
+        .render_sources()
+        .counterexample_lines(&refuted["counterexample"])
+        .unwrap();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Incident::retest(image = First, passes = true)")),
+        "{lines:?}"
+    );
+    let mut changed = proof.outcome().as_json();
+    changed["items"][0]["counterexample"]["prefix"][0]["transition"]["operation"] =
+        "unrelated".into();
+    let changed = fsl_foundation::canonical_json::encode(&changed).unwrap();
+    assert!(matches!(
+        command::verify_native_prove_terminal(
+            &accepted,
+            &changed,
+            terminal.render_bytes(),
+            terminal.commitment(),
+            limits,
+            &exec,
+        ),
+        Err(command::RecoveryRefusal::Association)
+    ));
+    let checked = checked.clone();
+    drop(proof);
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
+    use fsl_foundation::stop_record::{StopCause, StopUnit};
+    let bound = limits.projected_nodes;
+    let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: bound });
+    owner.admit_projected_nodes(bound).unwrap();
+    let original = SemanticIncomplete {
+        code: "semantic_incomplete".to_owned(),
+        cause: "missing-value".to_owned(),
+        fields: IncompleteFields::Projected(None),
+        occurrence_index: None,
+        value_path: None,
+        source: None,
+    };
+    let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
+    let Err(fsl_replay::CauseCodecError::OutputAdmission(refused)) =
+        fsl_replay_base::result::wire::temporal::retained_family_wire(&original, Some(&mut owner), wire)
+    else {
+        panic!("the native codec must report the real projected-node admission denial");
+    };
+    assert!(matches!(
+        accepted.projection_stop(command::ProofProjectionLimit::ProjectedNodes {
+            bound: bound - 1,
+            consumed: bound - 1,
+            requested: 1,
+        }),
+        Err(command::RecoveryRefusal::Association)
+    ));
+    let stop = accepted.projection_stop(refused.into()).unwrap();
+    assert_eq!(stop.cause, StopCause::SearchLimit);
+    assert_eq!(stop.setting, Some("output.projected_nodes"));
+    assert_eq!(stop.bound, Some(bound));
+    assert_eq!(stop.needed.as_ref().unwrap().unit, StopUnit::Count);
+    let recovered = accepted
+        .settle(stop, &exec)
+        .expect("the checked pre-engine row survives the registered projection stop");
+    let [open, _, retained] = recovered.outcome().items() else {
+        panic!("recovery must retain the complete acknowledged roster");
+    };
+    assert_eq!(open["record"]["result"], "incomplete");
+    assert_eq!(open["record"]["cause"]["setting"], "output.projected_nodes");
+    assert_eq!(*retained, checked);
+    let compact_bytes = u64::try_from(recovered.outcome().to_bytes().unwrap().len()).unwrap();
+    drop(recovered);
+
+    let open_bytes = receipt_bytes.max(compact_bytes);
+    let terminal_bytes = u64::try_from(terminal.outcome_bytes().len()).unwrap();
+    assert!(open_bytes < terminal_bytes);
+    let byte_bound = open_bytes + (terminal_bytes - open_bytes) / 2;
+    let mut limited = caller;
+    limited
+        .set(fsl_foundation::Setting::ReplayInputBytes, byte_bound)
+        .unwrap();
+    assert_eq!(limited.replay_input_bytes(), byte_bound);
+    let (small, (accepted, limited_receipt_bytes, commitment)) = run_proof(&limited, [12; 32]);
+    let small = small.expect("native settlement may produce a smaller outcome under the bound");
+    assert!(u64::try_from(small.outcome_bytes().len()).unwrap() <= byte_bound);
+    assert!(limited_receipt_bytes <= byte_bound);
+    let small_outcome = fsl_replay::read_outcome_document(small.outcome_bytes()).unwrap();
+    assert_eq!(small_outcome.items().len(), 3);
+    assert_eq!(small_outcome.items()[2], checked);
+
+    // Exercise the parent byte gate with the real larger native outcome, as
+    // if the authenticated worker had sent it after accepting the lower bound.
+    let outcome = terminal.outcome_bytes();
+    let render = terminal.render_bytes();
+    assert!(matches!(
+        command::verify_native_prove_terminal(
+            &accepted, outcome, render, terminal.commitment(), limits, &exec,
+        ),
+        Err(command::RecoveryRefusal::Association)
+    ));
+    let oversized =
+        command::NativeTerminalCommitment::for_verified_native(commitment, outcome, render);
+    let limit = match command::verify_native_prove_terminal(
+        &accepted, outcome, render, oversized, limits, &exec,
+    ) {
+        Err(command::RecoveryRefusal::ChargedProjection(
+            limit @ command::ProofProjectionLimit::ReplayBytes { bound, needed },
+        )) => {
+            assert_eq!(bound, byte_bound);
+            assert_eq!(needed, terminal_bytes);
+            limit
+        }
+        Ok(_) => panic!("the parent admitted {terminal_bytes} bytes under replay bound {byte_bound}"),
+        Err(error) => panic!("expected a real replay byte denial at {byte_bound}: {error:?}"),
+    };
+    let stop = accepted.projection_stop(limit).unwrap();
+    let recovered = accepted.settle(stop, &exec).unwrap();
+    let [open, _, retained] = recovered.outcome().items() else {
+        panic!("byte-limit recovery must retain the complete acknowledged roster");
+    };
+    assert_eq!(open["record"]["cause"]["setting"], "replay.input_bytes");
+    assert_eq!(*retained, checked);
+    assert!(recorded.lock().unwrap().is_empty());
+}
+
+#[test]
+#[trace("FSpec-FR-833-AC-2", "FR-1044-AC-1")]
+fn prove_observer_retains_the_component_owners_of_composition_members() {
+    let (case, _) = prepare_source_case();
+    case.write("part-a.fsl", SOURCE.as_bytes());
+    case.write("part-b.fsl", SOURCE.as_bytes());
+    let program = SOURCE.replace(
+        "model Queue",
+        "profile m0 = \"filament.model.complete/v1\";\n\
+         import \"test/part-a\" as A;\nimport \"test/part-b\" as B;\nmodel Queue",
+    ) + "\ncompose Combined rule interface {
+        component PA from A using Queue; component PB from B using Queue;
+        guarantee PA::WithinCapacity; guarantee PB::WithinCapacity;
+    }\n";
+    case.write("workflow.fsl", program.as_bytes());
+    let mut request = prove_request(false);
+    request["request"]["items"] = json!([{"claim":"Combined", "kind":"composition"}]);
+    request["request"]["libraries"] = json!([
+        {"identity":"test/part-a", "source":{"file":"part-a.fsl", "authority":"contracts",
+            "identity":"part-a", "document":"PartA", "formal_revision":1}},
+        {"identity":"test/part-b", "source":{"file":"part-b.fsl", "authority":"contracts",
+            "identity":"part-b", "document":"PartB", "formal_revision":1}}
+    ]);
+    let path = case.json("prove-composition-observed.json", &request);
+    let mut observed = false;
+    let refused = command::prove_with_admission_observer(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        command::ProveRunControls {
+            require_certified: None,
+            cancel: &Cancel::new(),
+        },
+        &mut |admission| {
+            let [composition, first, second] = admission.members else {
+                panic!("the composition and both guarantees must be admitted together");
+            };
+            assert_eq!(composition.claim_name.as_deref(), Some("Combined"));
+            assert!(composition.component_package.is_none());
+            for (member, identity) in [(first, "test/part-a"), (second, "test/part-b")] {
+                assert_eq!(member.claim_name.as_deref(), Some("WithinCapacity"));
+                assert_eq!(member.component_package.as_deref(), Some(identity));
+                assert_eq!(
+                    member.owning_model.as_ref().map(|model| model.as_str()),
+                    Some("test/counter")
+                );
+                assert!(member.occurrence.is_some());
+            }
+            observed = true;
+            false
+        },
+    );
+    assert!(
+        observed,
+        "the native composition must reach admission: {refused:?}"
+    );
+    assert!(refused.is_err());
+}
+
 #[derive(Debug)]
 struct OptionsRecorder(Arc<std::sync::Mutex<Vec<Value>>>);
 
@@ -838,6 +1647,136 @@ fn prove_source_route_writes_the_shared_request_and_terminal_document() {
 }
 
 #[test]
+#[trace("FSpec-FR-833-AC-2", "FSpec-FR-833-AC-20")]
+fn authenticated_native_prove_retains_en1_closure_summaries() {
+    let (case, _) = prepare_source_case();
+    case.write("workflow.fsl", proof_eligible_source().as_bytes());
+    let compile = case.json(
+        "compile-closure.json",
+        &json!({
+            "format":"native-compile/1",
+            "request":{
+                "models":[model_selection()], "program":{"source":source_selection()},
+                "output":{"package":"package.json"},
+                "handoff":{"directory":"handoff","package_name":"prove-closure",
+                    "native_join":{"storage":16777216_u64}}
+            }
+        }),
+    );
+    command::compile(&command::CompileRequest::new(&compile)).expect("checked handoff");
+
+    for package in [false, true] {
+        let mut request = prove_request(package);
+        request["request"]["require_certified"] = true.into();
+        let path = case.json(&format!("closure-{package}.json"), &request);
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        let limits = command::RecoveryLimits {
+            bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
+            meaning_bytes: 257 * 1024 * 1024,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+            workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
+        };
+        let caller = CommandLimits::prove();
+        let opened = command::OpenedProve::open(
+            &path,
+            RunLimits::default(),
+            &caller,
+            &cancel,
+            exec.builder(),
+        )
+        .unwrap();
+        let mut accepted = None;
+        let terminal = opened
+            .settle_native_terminal(
+                &caller,
+                &mut crate::negotiation::Fr290,
+                Vec::new(),
+                &ProviderOptions::default(),
+                None,
+                &mut |admission| {
+                    let request = command::RecoveryRequest::from_retained(
+                        admission.opened_request_bytes(),
+                        [12; 32],
+                        limits,
+                        &exec,
+                    )
+                    .unwrap();
+                    let receipt = admission
+                        .project_recovery(request.binding(), limits, &exec)
+                        .unwrap();
+                    let commitment = receipt.commitment();
+                    let acknowledged = request
+                        .admit(receipt.bytes(), commitment, limits, &exec)
+                        .unwrap()
+                        .acknowledge(|echo| {
+                            assert_eq!(echo, commitment);
+                            Ok::<(), ()>(())
+                        })
+                        .unwrap();
+                    accepted = Some((acknowledged, commitment));
+                    Some(commitment)
+                },
+                limits,
+                &exec,
+            )
+            .unwrap_or_else(|error| panic!("package={package}: {error:?}"));
+        let (accepted, commitment) = accepted.unwrap();
+        let verified = command::verify_native_prove_terminal(
+            &accepted,
+            terminal.outcome_bytes(),
+            terminal.render_bytes(),
+            terminal.commitment(),
+            limits,
+            &exec,
+        )
+        .unwrap_or_else(|error| panic!("package={package}: {error:?}"));
+        let item = &verified.outcome().items()[0];
+        assert_eq!(item["record"]["result"], "proved");
+        assert_eq!(item["record"]["certification"], "certified");
+        assert_eq!(item["certificate"]["checker"], "en-1-closure");
+        assert_eq!(item["certificate"]["accepted"], true);
+        assert_eq!(item["certificate"]["identity"]["model"], "test/counter");
+        let outcome = verified.outcome().as_json();
+        assert_eq!(verified.outcome().to_bytes().unwrap(), terminal.outcome_bytes());
+        drop(verified);
+
+        // A matching transport digest still requires the admitted closure summary.
+        for (pointer, replacement, expected) in [
+            ("/identity/model", json!("unrelated"), command::RecoveryRefusal::Association),
+            ("/checker", json!("smt-proof"), command::RecoveryRefusal::Unavailable),
+            ("/accepted", json!(false), command::RecoveryRefusal::Malformed),
+        ] {
+            let mut changed = outcome.clone();
+            *changed["items"][0]["certificate"].pointer_mut(pointer).unwrap() = replacement;
+            let changed = fsl_foundation::canonical_json::encode(&changed).unwrap();
+            let render = terminal.render_bytes();
+            let changed_commitment =
+                command::NativeTerminalCommitment::for_verified_native(commitment, &changed, render);
+            let result = command::verify_native_prove_terminal(
+                &accepted,
+                &changed,
+                render,
+                changed_commitment,
+                limits,
+                &exec,
+            );
+            let error = result.err().expect("a mutated closure summary must be refused");
+            assert_eq!(
+                std::mem::discriminant(&error),
+                std::mem::discriminant(&expected),
+                "package={package}, mutated certificate member={pointer}: {error:?}"
+            );
+        }
+    }
+}
+
+#[test]
 #[trace("FSpec-FR-833-AC-20")]
 fn prove_outcome_reread_uses_the_caller_replay_input_bound() {
     let (_case, path) = prepare_source_case();
@@ -962,6 +1901,266 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
     assert!(source_request.exists());
 }
 
+fn run_authenticated_prove(
+    path: &std::path::Path,
+    providers: Vec<fsl_analyze::analyze::Engine>,
+    cancel: &Cancel,
+    limits: command::RecoveryLimits,
+    exec: &fsl_analyze::analyze::document::EvalContext<'_>,
+) -> (
+    command::NativeProofTerminal,
+    command::AcknowledgedRecovery,
+    command::RecoveryCommitment,
+    Value,
+) {
+    let caller = CommandLimits::prove();
+    let opened = command::OpenedProve::open(
+        path,
+        RunLimits::default(),
+        &caller,
+        cancel,
+        exec.builder(),
+    )
+    .unwrap();
+    let mut accepted = None;
+    let terminal = opened
+        .settle_native_terminal(
+            &caller,
+            &mut crate::negotiation::Fr290,
+            providers,
+            &ProviderOptions::default(),
+            None,
+            &mut |admission| {
+                let request = command::RecoveryRequest::from_retained(
+                    admission.opened_request_bytes(),
+                    [13; 32],
+                    limits,
+                    exec,
+                )
+                .unwrap();
+                let receipt = admission
+                    .project_recovery(request.binding(), limits, exec)
+                    .unwrap();
+                let commitment = receipt.commitment();
+                let acknowledged = request
+                    .admit(receipt.bytes(), commitment, limits, exec)
+                    .unwrap()
+                    .acknowledge(|echo| {
+                        assert_eq!(echo, commitment);
+                        Ok::<(), ()>(())
+                    })
+                    .unwrap();
+                let wire = serde_json::from_slice(receipt.bytes()).unwrap();
+                accepted = Some((acknowledged, commitment, wire));
+                Some(commitment)
+            },
+            limits,
+            exec,
+        )
+        .expect("the native proof can publish its original terminal");
+    let (accepted, commitment, wire) = accepted.unwrap();
+    (terminal, accepted, commitment, wire)
+}
+
+#[test]
+#[trace("FSpec-FR-833-AC-20", "FR-621-AC-50")]
+fn authenticated_native_prove_retains_linked_smt_cross_check_accounting() {
+    use filament_checked::model::capability::Capability;
+    use fsl_analyze::analyze::{BackendTool, Engine};
+    use fsl_analyze::provider::{ExternalProvider, ProviderAnswer, ProviderRequest, ProviderVerdict};
+    use fsl_foundation::{
+        bound::DomainKind,
+        budget::{OutputAdmission, OutputAdmissionFailure},
+        BackendId,
+    };
+    use fsl_route::{BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Debug)]
+    struct CheckedAlternate(Arc<AtomicUsize>);
+
+    impl ExternalProvider for CheckedAlternate {
+        fn settle(
+            &self,
+            request: &ProviderRequest<'_>,
+            _: &Cancel,
+            _: &mut OutputAdmission,
+        ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            let item = &request.items()[0];
+            let index = item.index();
+            let mut answer =
+                ProviderAnswer::new(index, item.kind(), ProviderVerdict::Proved).unwrap();
+            request
+                .attach_smt_cross_check_tool(
+                    index,
+                    &mut answer,
+                    BackendTool::new("z3", "4.16.0").unwrap(),
+                )
+                .unwrap();
+            Ok(vec![answer])
+        }
+    }
+
+    let (case, _) = prepare_source_case();
+    // The linked scalar route admits the existing checked Set<Integer>
+    // universal shape. A finite scalar expression selects a different form.
+    let source = format!(
+        "{SOURCE}\nfunction SetRule using values(s: Set<Integer>): Boolean pure \
+         {{ forall(x in s: x = x) }}\n"
+    );
+    case.write("workflow.fsl", source.as_bytes());
+    let mut request = prove_request(false);
+    request["request"]["require_certified"] = false.into();
+    request["request"]["items"] =
+        json!([{"claim":"SetRule","kind":"value-validity","backend":"smt"}]);
+    let path = case.json("cross-check-proof.json", &request);
+    let descriptor = BackendDescriptor::new(
+        Candidate::new(BackendId::new("smt")),
+        ProviderOrigin::Linked,
+        ProviderParty::FirstParty,
+        [
+            (Capability::ValueValidity, Mode::Bounded),
+            (Capability::ValueValidity, Mode::Unbounded),
+            (Capability::TemporalSatisfaction, Mode::Bounded),
+            (Capability::TemporalSatisfaction, Mode::Unbounded),
+        ],
+        Some([DomainKind::Integer, DomainKind::Collection, DomainKind::Population].into()),
+        None,
+    )
+    .unwrap()
+    .with_obligation_forms([
+        ObligationForm::Quantification,
+        ObligationForm::Induction,
+        ObligationForm::MathematicalInteger,
+    ]);
+    let limits = command::RecoveryLimits {
+        bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
+        meaning_bytes: 257 * 1024 * 1024,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
+    };
+    for granted in [true, false] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let provider = Box::new(CheckedAlternate(Arc::clone(&calls)));
+        let tool = BackendTool::new("filament-contract-codegen", "test").unwrap();
+        let descriptor = descriptor.clone();
+        let engine = if granted {
+            Engine::trusted_linked_smt(descriptor, tool, provider)
+        } else {
+            Engine::external(descriptor, tool, provider)
+        }
+        .unwrap();
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        let (terminal, accepted, _, receipt) =
+            run_authenticated_prove(&path, vec![engine], &cancel, limits, &exec);
+        let raw: Value = serde_json::from_slice(terminal.outcome_bytes()).unwrap();
+        let item = &raw["items"][0];
+        assert_eq!(calls.load(Ordering::Relaxed), 1, "native item: {item}");
+        assert_eq!(item["record"]["result"], "proved", "native item: {item}");
+        assert_eq!(item["record"]["backend"], "smt", "native item: {item}");
+        assert_eq!(item["accounting"]["cross_check_tool"]["name"], "z3", "native item: {item}");
+        assert_eq!(receipt["members"][0]["backend"], "smt");
+        assert_eq!(receipt["members"][0]["linked_smt_cross_check"], granted);
+        assert_eq!(raw["registry"], receipt["registry"]);
+        let result = command::verify_native_prove_terminal(
+            &accepted,
+            terminal.outcome_bytes(),
+            terminal.render_bytes(),
+            terminal.commitment(),
+            limits,
+            &exec,
+        );
+        if granted {
+            let verified = result.unwrap_or_else(|error| {
+                panic!("the linked native runner must keep alternate accounting: {error:?}; native item: {item}; admitted member: {}", receipt["members"][0]);
+            });
+            let item = &verified.outcome().items()[0];
+            assert_eq!(item["record"]["result"], "proved");
+            assert_eq!(item["record"]["backend"], "smt");
+            assert_eq!(
+                item["accounting"]["cross_check_tool"],
+                json!({"name":"z3","version":"4.16.0"})
+            );
+        } else {
+            assert!(matches!(result, Err(command::RecoveryRefusal::Unavailable)));
+        }
+    }
+}
+
+fn assert_authenticated_protocol_counterexample(path: &std::path::Path, ordinary_item: &Value) {
+    assert!(ordinary_item["request"]["temporal"]["subject"]["protocol"].is_object());
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &cancel,
+    );
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let limits = command::RecoveryLimits {
+        bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
+        meaning_bytes: 257 * 1024 * 1024,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
+    };
+    let (terminal, accepted, commitment, _) =
+        run_authenticated_prove(path, Vec::new(), &cancel, limits, &exec);
+    let render = terminal.render_bytes();
+    let verified = command::verify_native_prove_terminal(
+        &accepted,
+        terminal.outcome_bytes(),
+        render,
+        terminal.commitment(),
+        limits,
+        &exec,
+    )
+    .expect("the supervisor preserves the authenticated native protocol refutation");
+    let item = &verified.outcome().items()[0];
+    assert_eq!(item["record"]["result"], "refuted");
+    assert_eq!(item["counterexample"]["subject"]["type"], "protocol-subject");
+    assert_eq!(item["counterexample"], ordinary_item["counterexample"]);
+    assert_eq!(item["replay"], ordinary_item["replay"]);
+    assert_eq!(render, b"{}");
+    let outcome = verified.outcome().as_json();
+    drop(verified);
+
+    let mut changed = outcome.clone();
+    changed["items"][0]["counterexample"]["subject"]["protocol"] = json!("different-protocol");
+    let changed = fsl_foundation::canonical_json::encode(&changed).unwrap();
+    assert!(matches!(
+        command::verify_native_prove_terminal(
+            &accepted,
+            &changed,
+            render,
+            terminal.commitment(),
+            limits,
+            &exec,
+        ),
+        Err(command::RecoveryRefusal::Association)
+    ));
+    let mut changed = outcome;
+    changed["items"][0]["replay"]["target"]["state_clause"] = json!("different-clause");
+    let changed = fsl_foundation::canonical_json::encode(&changed).unwrap();
+    let changed_commitment =
+        command::NativeTerminalCommitment::for_verified_native(commitment, &changed, render);
+    assert!(matches!(
+        command::verify_native_prove_terminal(
+            &accepted,
+            &changed,
+            render,
+            changed_commitment,
+            limits,
+            &exec,
+        ),
+        Err(command::RecoveryRefusal::Association)
+    ));
+}
+
 #[test]
 #[trace("FSpec-FR-833-AC-2", "FSpec-FR-833-AC-20", "FR-1046-AC-4")]
 fn prove_package_normalizes_before_effect_binding_under_the_replay_bound() {
@@ -1055,6 +2254,7 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
 
     let unbound = command::prove(&source_path, &mut crate::negotiation::Fr290, &Cancel::new())
         .expect("source route produces the protocol counterexample");
+    assert_authenticated_protocol_counterexample(&source_path, &unbound.outcome.items()[0]);
     let unbound_bytes = unbound.outcome.to_bytes().expect("source outcome writes");
     let item = &unbound.outcome.items()[0];
     let decision = item["counterexample"]["prefix"]
