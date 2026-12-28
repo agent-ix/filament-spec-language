@@ -3,10 +3,12 @@
 
 use filament_checked::model::temporal::FormulaNodeId;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+use fsl_engine_explicit::model_check::{prepare_native_successors, NativePreparationRoute};
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::{
-    model::ModelSimState, ExplorationLimits, NativeKernelCompileError, NativeKernelCompiler,
+    model::{ModelSimState, ModelSystem},
+    ExplorationLimits, NativeKernelCompileError, NativeKernelCompiler,
     NativeKernelPreparationMeter,
 };
 use fsl_eval::temporal::AtomReading;
@@ -86,33 +88,45 @@ fn outcome(
             .with_native_kernel_compiler(Arc::new(CountingNativeCompiler(Arc::clone(&calls))));
     }
     let root = TestRoot::new();
-    let result = check_model(
-        ModelCheckRequest {
-            native_prepare_limits: Default::default(),
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
-            subject,
-            workers,
-            temporal_clock_selections: &[],
-            item: ModelCheckItem::Clause {
-                clause: world.package.checked().temporal_clauses()[0].clause(),
-                letters: &letters,
-            },
-            max_depth: None,
-            limits: ModelCheckLimits {
-                limits: ExplorationLimits {
-                    max_states,
-                    ..ExplorationLimits::default()
-                },
-                ..ModelCheckLimits::default()
-            },
-            reductions: Reductions::default(),
-            smt_encoding: Default::default(),
-            smt_run: Default::default(),
+    let request = ModelCheckRequest {
+        native_prepare_limits: Default::default(),
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        subject,
+        workers,
+        temporal_clock_selections: &[],
+        item: ModelCheckItem::Clause {
+            clause: world.package.checked().temporal_clauses()[0].clause(),
+            letters: &letters,
         },
-        &mut root.exec(),
-    )
-    .expect("the checked finite model produces a result");
+        max_depth: None,
+        limits: ModelCheckLimits {
+            limits: ExplorationLimits {
+                max_states,
+                ..ExplorationLimits::default()
+            },
+            ..ModelCheckLimits::default()
+        },
+        reductions: Reductions::default(),
+        smt_encoding: Default::default(),
+        smt_run: Default::default(),
+    };
+    if native {
+        let mut ctx = root.exec();
+        let system = ModelSystem::new(request.subject.simulation.clone(), &mut ctx)
+            .expect("the direct native preparation probe admits the reference system");
+        let route = prepare_native_successors(&request, &system, &mut ctx)
+            .expect("the direct native preparation probe returns a route");
+        assert_eq!(
+            route,
+            NativePreparationRoute::Native,
+            "direct native preparation must admit {}: {route:?}",
+            case.name,
+        );
+        calls.store(0, Ordering::Relaxed);
+    }
+    let result =
+        check_model(request, &mut root.exec()).expect("the checked finite model produces a result");
     (result, calls)
 }
 
