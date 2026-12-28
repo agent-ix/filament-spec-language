@@ -101,7 +101,10 @@ fn proof(path: &Path, query: &[u8]) -> Vec<u8> {
 }
 
 #[derive(Debug)]
-struct ExactCertificateRefusal(PathBuf);
+struct ExactCertificateRefusal {
+    solver: PathBuf,
+    adverse_document: Option<Arc<OnceLock<Value>>>,
+}
 
 impl ExternalProvider for ExactCertificateRefusal {
     fn settle(
@@ -110,12 +113,6 @@ impl ExternalProvider for ExactCertificateRefusal {
         cancel: &Cancel,
         output: &mut OutputAdmission,
     ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
-        let (original, supply) = request
-            .authored_induction_handoff()
-            .expect("the exact induction owns its original handoff");
-        assert_eq!(original.package().name(), request.package().name());
-        assert!(!supply.identities.is_empty());
-        assert!(supply.equality.is_some_and(|bytes| !bytes.is_empty()));
         let bounds = filament_exact::Bounds::new(
             fsl_replay_base::limits::default_value_limits(),
             cancel.clone(),
@@ -136,7 +133,7 @@ impl ExternalProvider for ExactCertificateRefusal {
             let invocation = selected
                 .invocation(&queries, part, NonZeroU64::new(attempt).unwrap())
                 .unwrap();
-            let response = proof(&self.0, invocation.query_bytes());
+            let response = proof(&self.solver, invocation.query_bytes());
             ProofRun {
                 invocation,
                 response,
@@ -157,6 +154,49 @@ impl ExternalProvider for ExactCertificateRefusal {
             ),
             "expected the independent checker's unchecked Base command, got {refusal:?}",
         );
+        if let Some(adverse) = &self.adverse_document {
+            let package = request.package();
+            let graph = fsl_replay::WireGraph::read_package_bytes_bounded(
+                package.bytes(),
+                exec.bounds(),
+                exec.builder(),
+            )
+            .unwrap();
+            let scope = fsl_analyze::provider::AuthoredInductionScope::from_input(
+                selected.target(),
+                selected.original_index(),
+                package.name(),
+                package.bytes(),
+                request.dependencies().iter().map(|dependency| {
+                    (dependency.identity.as_str(), dependency.package.as_slice())
+                }),
+                &graph,
+                &exec,
+            )
+            .unwrap();
+            let part = |run: &ProofRun<'_, '_>| {
+                json!({
+                    "query": URL_SAFE_NO_PAD.encode(run.invocation.query_bytes()),
+                    "proof": URL_SAFE_NO_PAD.encode(run.proof().unwrap()),
+                })
+            };
+            // Negative fixture only: the production checker refused this real
+            // proof. Test what happens if stored evidence claims acceptance anyway.
+            adverse
+                .set(json!({
+                    "identity": scope.certificate_identity(selected.target()).unwrap(),
+                    "checker": "smt-proof",
+                    "accepted": true,
+                    "document": {
+                        "format": "authored-induction-smt/2",
+                        "encoding": "alethe",
+                        "scope": scope,
+                        "base": part(&base),
+                        "step": part(&step),
+                    }
+                }))
+                .unwrap();
+        }
         Ok(vec![selected
             .evidence_refusal_answer(refusal, &exec)
             .unwrap()])
@@ -167,8 +207,6 @@ impl ExternalProvider for ExactCertificateRefusal {
 #[ignore = "requires the qualification cvc5 in QSL_4480_CVC5"]
 #[trace("FR-621-AC-51")]
 fn exact_induction_keeps_unchecked_proof_refused_in_source_and_package() {
-    use filament_checked::model::capability::Capability;
-
     let solver = PathBuf::from(std::env::var_os("QSL_4480_CVC5").unwrap());
     let source = r#"
 language "ix:native" edition "1-draft";
@@ -188,37 +226,140 @@ induction I of P { base B; step S; order O; }
     provision.insert("models".to_owned(), json!([]));
     provision.remove("documents");
     let (case, inputs) = checked_source_and_package(source, input);
-    for input in inputs {
-        let descriptor = BackendDescriptor::new(
-            Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
-            ProviderOrigin::Linked,
-            ProviderParty::FirstParty,
-            [
-                (Capability::ValueValidity, Mode::Unbounded),
-                (Capability::ValueValidity, Mode::Bounded),
-            ],
-            None,
-            None,
-        )
-        .unwrap()
-        .with_obligation_forms([ObligationForm::Induction])
-        .with_induction();
-        let engine = Engine::external(
-            descriptor,
-            BackendTool::new(BACKEND, "1").unwrap(),
-            Box::new(ExactCertificateRefusal(solver.clone())),
-        )
-        .unwrap();
-        let document = prove(&case, &input, vec![engine]);
+    for input in &inputs {
+        let engine = exact_induction_engine(Box::new(ExactCertificateRefusal {
+            solver: solver.clone(),
+            adverse_document: None,
+        }));
+        let document = prove(&case, input, vec![engine]);
         let item = &document["items"][0];
         assert_eq!(item["record"]["result"], "incomplete", "{item}");
         assert_eq!(
             item["record"]["cause"],
-            json!({"type":"bounded-search-incomplete","reason":"certificate-unchecked"}),
+            json!({"kind":"bounded-search-incomplete","reason":"certificate-unchecked"}),
             "{item}"
         );
         assert!(item.get("certificate").is_none(), "{item}");
     }
+    check_exact_cold_package_refusals(&case, &inputs[1], solver);
+}
+
+fn exact_induction_engine(provider: Box<dyn ExternalProvider>) -> Engine {
+    use filament_checked::model::capability::Capability;
+
+    let descriptor = BackendDescriptor::new(
+        Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
+        ProviderOrigin::Linked,
+        ProviderParty::FirstParty,
+        [
+            (Capability::ValueValidity, Mode::Unbounded),
+            (Capability::ValueValidity, Mode::Bounded),
+        ],
+        None,
+        None,
+    )
+    .unwrap()
+    .with_obligation_forms([ObligationForm::Induction])
+    .with_induction();
+    Engine::external(
+        descriptor,
+        BackendTool::new(BACKEND, "1").unwrap(),
+        provider,
+    )
+    .unwrap()
+}
+
+fn check_exact_cold_package_refusals(case: &Case, input: &Value, solver: PathBuf) {
+    use sha2::{Digest, Sha256};
+
+    let path = case.json("analyze.json", input);
+    let adverse = Arc::new(OnceLock::new());
+    let emitted = command::with_analyze_execution(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        vec![exact_induction_engine(Box::new(ExactCertificateRefusal {
+            solver,
+            adverse_document: Some(Arc::clone(&adverse)),
+        }))],
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        |execution| {
+            let (reader, compute) = execution.into_parts();
+            let result = compute.execute().unwrap();
+            serde_json::from_slice::<Value>(&reader.encode(&result, LIMITS).unwrap()).unwrap()
+        },
+    )
+    .unwrap();
+
+    let mut forged = emitted;
+    let item = &mut forged["outcome"]["items"][0];
+    assert_eq!(item["record"]["result"], "incomplete");
+    let record = item["record"].as_object_mut().unwrap();
+    record.insert("cause".to_owned(), Value::Null);
+    record.insert("result".to_owned(), json!("proved"));
+    record.insert("basis".to_owned(), json!({"type":"inductive","depth":0}));
+    record.insert("certification".to_owned(), json!("certified"));
+    item["category"] = json!("success");
+    let mut certificate = adverse.get().unwrap().clone();
+    for field in ["identities", "equality"] {
+        let file = format!("{field}.json");
+        let bytes = std::fs::read(case.path(&format!("handoff/{file}"))).unwrap();
+        certificate["document"]["scope"][field] =
+            json!({"name":file,"sha256":format!("{:x}", Sha256::digest(bytes))});
+    }
+    item["certificate"] = certificate;
+    command::with_analyze_execution(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        vec![exact_induction_engine(Box::new(ColdOnly))],
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        |execution| {
+            let (reader, _) = execution.into_parts();
+            let bytes = serde_json::to_vec(&forged).unwrap();
+            let refusal = reader.read(&bytes, LIMITS).err().expect("unchecked proof");
+            assert!(
+                matches!(
+                    &refusal,
+                    command::AnalyzeReadError::InductionCertificate(refusal)
+                        if matches!(**refusal, InductionEvidenceRefusal::Unverified(
+                            SmtProofCheck::Unverifiable { .. }
+                        ))
+                ),
+                "expected unchecked proof, got {refusal:?}"
+            );
+            for field in ["identities", "equality"] {
+                for missing in [true, false] {
+                    let mut altered = forged.clone();
+                    let scope =
+                        &mut altered["outcome"]["items"][0]["certificate"]["document"]["scope"];
+                    if missing {
+                        scope.as_object_mut().unwrap().remove(field).unwrap();
+                    } else {
+                        let digest = scope[field]["sha256"].as_str().unwrap();
+                        let first = if digest.starts_with('0') { "1" } else { "0" };
+                        scope[field]["sha256"] = json!(format!("{first}{}", &digest[1..]));
+                    }
+                    let bytes = serde_json::to_vec(&altered).unwrap();
+                    let refusal = reader.read(&bytes, LIMITS).err().expect("invalid sidecar");
+                    assert!(
+                        matches!(
+                            &refusal,
+                            command::AnalyzeReadError::InductionCertificate(refusal)
+                                if matches!(**refusal, InductionEvidenceRefusal::ScopeMismatch(member)
+                                    if member == field)
+                        ),
+                        "expected scope mismatch for {field} with missing={missing}, got {refusal:?}"
+                    );
+                }
+            }
+        },
+    )
+    .unwrap();
 }
 
 #[derive(Debug)]
