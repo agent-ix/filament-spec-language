@@ -5,6 +5,7 @@ use filament_contract_model::{
     CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
 use filament_exact::{Bounds, StorageBudget};
+use fsl_proof_ir::shape::Declarations;
 use fsl_proof_ir::rule::RuleKind;
 use fsl_proof_ir::term::{
     prepare_member, Bounds as ProofBounds, DiagnosticCode, Invocation, MemberOrigin, MemberSource,
