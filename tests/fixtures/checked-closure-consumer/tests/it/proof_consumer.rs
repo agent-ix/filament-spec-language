@@ -1170,5 +1170,7 @@ mod linked_result;
 mod model_union;
 #[path = "proof_consumer/quantity.rs"]
 mod quantity;
+#[path = "proof_consumer/sum.rs"]
+mod sum;
 #[path = "proof_consumer/union_constructor.rs"]
 mod union_constructor;

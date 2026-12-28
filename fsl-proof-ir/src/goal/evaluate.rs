@@ -243,11 +243,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                         let observe = observe.as_mut().ok_or_else(|| {
                             Diagnostic::at(DiagnosticCode::MissingMember, instruction.origin())
                         })?;
-                        let [body] = instruction.children() else {
-                            return Err(invalid().into());
-                        };
-                        let reached = program.blocks()[body.0.ordinal() as usize].exit().site();
-                        observe(reached, ScalarObservation::DecimalLoss(loss))?;
+                        observe(instruction.site(), ScalarObservation::DecimalLoss(loss))?;
                         advancing = Some((state, None));
                     }
                     Ok(iteration::Step::Visit(state, accumulator, element)) => {

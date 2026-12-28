@@ -170,12 +170,11 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     CheckedTerm::Literal { type_id, .. } => type_id,
                     _ => return Err(self.missing()),
                 };
-                let result = if flat_map
-                    && self.project_type(subject)?.value_type().try_eq_bounded(
-                        domain,
-                        self.bounds,
-                        self.storage,
-                    )? {
+                let result = if self.project_type(subject)?.value_type().try_eq_bounded(
+                    domain,
+                    self.bounds,
+                    self.storage,
+                )? {
                     self.query_body_site(body, domain)?
                 } else {
                     self.result_site(body, subject, Placement::Inferred)?

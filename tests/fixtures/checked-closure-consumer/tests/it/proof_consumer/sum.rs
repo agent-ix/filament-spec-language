@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use super::*;
+use filament_exact::{Decimal, RoundingMode, SemanticStop, Undefined};
+use fsl_proof_ir::law::{Law, OperationId, ScalarObservation};
+use fsl_proof_ir::term::Cause;
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_decimal_sum_locates_addition_loss_and_seed_failure() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+type S = Decimal[0, 9000; 2, 3; nearest-even];
+type N = Decimal[0, 9000; 2, 2; nearest-even];
+function total using v(items: Sequence<S>[0, 3]): N pure { sum<N>(x in items: x) }
+"#;
+    let package = compile_typed_value_fixture(&source, CheckMode::Kernel, None, &bounds, &storage);
+    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+        let program = goal.program();
+        let sum = program.blocks()[program.entry().ordinal() as usize]
+            .body()
+            .iter()
+            .find(|instruction| {
+                let Op::Iterate(_, law) = instruction.operation() else {
+                    return false;
+                };
+                matches!(program.law(*law), Some(Law::Catalog(law)) if law.operation() == OperationId::CollectionSumDecimal)
+            })
+            .expect("the checked sum uses Iterate");
+        let [(body, _)] = sum.children() else {
+            panic!("the checked sum has one body");
+        };
+        let body_site = program.blocks()[body.ordinal() as usize].exit().site();
+        assert_ne!(sum.site(), body_site);
+
+        let run = |inputs: &[(i64, u32)]| {
+            let mut observed = Vec::new();
+            let result = goal
+                .evaluate_observing(
+                    |_, site| {
+                        let ValueType::Collection(source) = site.read().domain() else {
+                            panic!("the argument has its original source collection type");
+                        };
+                        let values = inputs
+                            .iter()
+                            .map(|(coefficient, scale)| {
+                                Value::Decimal(
+                                    Decimal::from_coefficient(
+                                        Integer::from(*coefficient),
+                                        *scale,
+                                        &bounds,
+                                        &storage,
+                                    )
+                                    .unwrap(),
+                                )
+                            })
+                            .collect();
+                        let filament_exact::Outcome::Completed(value) =
+                            form_collection(source, values, &bounds, &storage)
+                        else {
+                            panic!("the source admits all summands at their original precision");
+                        };
+                        Eval::Val(value, ())
+                    },
+                    |site, loss| {
+                        observed.push((site, loss));
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            (result, observed)
+        };
+
+        // 2.00 seeds the total without a loss. Adding 0.006 rounds 2.006 to 2.01.
+        let (result, observed) = run(&[(200, 2), (6, 3)]);
+        let Eval::Val(GoalValue::Defined(Value::Decimal(total)), ()) = result else {
+            panic!("the declared mode rounds the reached addition: {result:?}");
+        };
+        assert_eq!(
+            total.representation().coefficient(),
+            &Integer::from(201_i64)
+        );
+        assert_eq!(total.representation().scale(), 2);
+        let [(site, ScalarObservation::DecimalLoss(loss))] = observed.as_slice() else {
+            panic!("only the reached addition records one loss");
+        };
+        assert_eq!(*site, sum.site());
+        assert_eq!(loss.exact_numerator(), &Integer::from(1003_i64));
+        assert_eq!(
+            loss.exact_denominator(&bounds, &storage).unwrap(),
+            Integer::from(500_i64)
+        );
+        assert_eq!(loss.mode(), RoundingMode::NearestEven);
+
+        // Seeding with 0.006 instead would require rounding, which a seed never does.
+        let (result, observed) = run(&[(6, 3), (200, 2)]);
+        assert!(matches!(result,
+            Eval::Undefined(site, Cause::Semantic(_, SemanticStop::Undefined(Undefined::SumOutOfDomain)))
+                if site == body_site
+        ));
+        assert!(observed.is_empty());
+    });
+}
