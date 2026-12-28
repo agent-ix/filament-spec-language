@@ -9,7 +9,7 @@ description = "ADR-043 rank 1: readers over admitted checked-package/v2 values."
 
 [features]
 default = ["std"]
-std = ["fsl-package-base/std", "thiserror/std", "dep:serde_json"]
+std = ["fsl-package-base/std", "thiserror/std", "dep:serde_json", "dep:fsl-proof-ir"]
 test-support = [
     "std",
     "fsl-package-base/test-support",
@@ -24,6 +24,7 @@ test-support = [
 filament-contract-model = { workspace = true }
 fsl-package-base = { workspace = true, default-features = false }
 fsl-foundation = { path = "../fsl-foundation", default-features = false }
+fsl-proof-ir = { path = "../fsl-proof-ir", optional = true }
 fsl-semantics = { path = "../fsl-semantics" }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true, default-features = false }

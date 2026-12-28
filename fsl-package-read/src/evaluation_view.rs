@@ -123,6 +123,8 @@ impl<'package> AdmittedEvaluationView<'package> {
                         package: Some(self.package),
                         view_identity: Arc::clone(&self.identity),
                         #[cfg(feature = "std")]
+                        prepared_model: None,
+                        #[cfg(feature = "std")]
                         reader: self.reader.clone(),
                         model_selection: model.clone(),
                         identity: selected.clone(),
@@ -482,6 +484,8 @@ pub struct AdmittedProtocolObservation<'view> {
     /// The identity of the admitting view or `BarePackage` value.
     view_identity: Arc<()>,
     #[cfg(feature = "std")]
+    prepared_model: Option<Arc<()>>,
+    #[cfg(feature = "std")]
     reader: Option<ReaderBacking<'view>>,
     model_selection: DomainPackageRef,
     identity: DocumentRef,
@@ -526,12 +530,24 @@ impl<'view> AdmittedProtocolObservation<'view> {
         Self {
             package: None,
             view_identity: owner,
+            prepared_model: None,
             reader: None,
             model_selection,
             identity,
             observation,
             usage,
         }
+    }
+
+    #[cfg(feature = "std")]
+    pub(crate) fn owned_by_preparation(mut self, original: &Arc<()>) -> Self {
+        self.prepared_model = Some(Arc::clone(original));
+        self
+    }
+
+    #[cfg(feature = "std")]
+    pub(crate) fn is_for_preparation(&self, original: &Arc<()>) -> bool {
+        self.prepared_model.as_ref().is_some_and(|prepared| Arc::ptr_eq(prepared, original))
     }
 
     /// Whether this authority was admitted by this exact `BarePackage`

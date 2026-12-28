@@ -1166,40 +1166,14 @@ impl<'p> BarePackage<'p> {
             .map(|(context, name)| (context, name.to_owned())))
     }
 
-    #[implements("FR-940-AC-85")]
     pub(crate) fn operation_anchor_ref(
         &self,
         node: &CheckedNodeId,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Option<(&'p CheckedNodeId, &'p str)>, filament_exact::Stop> {
-        use filament_contract_model::{CheckedLiteralValue, CheckedTerm};
-        let Some(CheckedTerm::OperationAnchorBody(body)) = self.package.term(node) else {
-            return Ok(None);
-        };
-        let CheckedTerm::Binding { value: context, .. } = &body.members[0] else {
-            return Ok(None);
-        };
-        let CheckedTerm::Reference { target: context } = context.as_ref() else {
-            return Ok(None);
-        };
-        let CheckedTerm::Binding { value, .. } = &body.members[1] else {
-            return Ok(None);
-        };
-        let value = match value.as_ref() {
-            CheckedTerm::Reference { target } => match self.package.term(target) {
-                Some(value) => value,
-                None => return Ok(None),
-            },
-            value => value,
-        };
-        let Some(read) = value.literal_read(bounds, storage)? else {
-            return Ok(None);
-        };
-        let CheckedLiteralValue::Text(name) = read.value else {
-            return Ok(None);
-        };
-        Ok(Some((context, name)))
+        Ok(fsl_proof_ir::term::checked_operation(self.package, node, bounds, storage)?
+            .map(|operation| (operation.context(), operation.operation())))
     }
 
     /// The requirement items owned by the unique function named `function`,
@@ -3118,7 +3092,10 @@ mod model_union;
 mod observation;
 pub(crate) use observation::observation_stop;
 mod refinement;
-pub use observation::{ModelDocuments, PreparedProtocolModel, SnapshotProvision};
+pub use observation::{
+    ModelDocuments, ObservedDeclarations, ObservedProofMember, PreparedProtocolModel,
+    ProofObservation, SnapshotProvision,
+};
 mod state_model;
 pub use state_model::{
     state_model_with_population_domains, state_model_with_population_domains_and_type_owner,

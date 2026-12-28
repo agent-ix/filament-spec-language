@@ -157,9 +157,9 @@ pub fn admit_observer_with_cancel(
 /// Compose the producer-owned portion of the export outcome.
 ///
 /// Output paths, writes, and lifecycle wrappers remain owned by the caller.
-/// `observer` was admitted by [`admit_observer`] before mapping; a mapping
-/// it cannot observe (one that stops, is incomplete or leaves an obligation
-/// unrepresented) refuses the export, never a package without its observer.
+/// `observer` was admitted by [`admit_observer`] before mapping. An incomplete
+/// mapping retains its limit and runs no observer. An assembled mapping that
+/// the admitted observer cannot observe refuses the export.
 #[implements(
     "FR-1015-AC-7",
     "FR-1015-AC-8",
@@ -174,23 +174,23 @@ pub fn compose(
     observer: Option<&AdmittedObserver>,
     obligations: &[String],
 ) -> Result<ComposedOutcome, ExportError> {
-    if let Some(observer) = observer {
-        let can_observe = matches!(
-            mapped,
-            Mapped::Assembled { unlowered: None, records, .. }
-                if records.iter().all(|record| record.disposition != Disposition::Unrepresented)
-        );
-        if !can_observe {
-            let name = &observer.name;
-            return Ok(observer_refusal(
-                metadata.target,
-                name,
-                None,
-                format!("observer `{name}` does not run on this export's mapping"),
-            ));
-        }
-    }
+    compose_with_observer(
+        mapped,
+        metadata,
+        observer.map(|observer| {
+            (observer.name.as_str(), move |text: &str| {
+                crate::tools::observe_tlc(&observer.probed, text, obligations, &observer.cancel)
+            })
+        }),
+    )
+}
 
+#[ix_trace_rs::string_edge]
+fn compose_with_observer(
+    mapped: &Mapped,
+    metadata: &OutcomeMetadata<'_>,
+    observer: Option<(&str, impl FnOnce(&str) -> Value)>,
+) -> Result<ComposedOutcome, ExportError> {
     let mut export = json!({
         "format": "filament.export-outcome/v1",
         "mapping_profile_id": metadata.target.profile(),
@@ -227,11 +227,21 @@ pub fn compose(
         (Mapped::Assembled { text, .. }, Category::Success) => text.len(),
         _ => 0,
     };
-    if category == Category::Success {
-        if let (Some(observer), Mapped::Assembled { text, .. }) = (observer, mapped) {
-            export["observer"] =
-                crate::tools::observe_tlc(&observer.probed, text, obligations, &observer.cancel);
+    if let (Category::Success, Some((name, observe)), Mapped::Assembled { records, text, .. }) =
+        (category, observer, mapped)
+    {
+        if records
+            .iter()
+            .any(|record| record.disposition == Disposition::Unrepresented)
+        {
+            return Ok(observer_refusal(
+                metadata.target,
+                name,
+                None,
+                format!("observer `{name}` does not run on this export's mapping"),
+            ));
         }
+        export["observer"] = observe(text);
     }
     let diagnostic = if export["refusal"]["code"] == "unimplemented_capability" {
         let refusal = &export["refusal"];
@@ -350,6 +360,7 @@ pub(crate) fn assembled(
         "limits": {
             "export.output_bytes": metadata.limits.output_bytes,
             "export.nodes": metadata.limits.nodes,
+            "export.steps": metadata.limits.steps,
         },
     });
     export["module"] = json!(crate::module_name(metadata.source_identity));
@@ -413,5 +424,125 @@ fn observer_refusal(
             message: reason,
             details: Some(json!({"path": path})),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1015-AC-11", "FSpec-FR-817-AC-11")]
+    fn a_denied_charge_does_not_run_an_admitted_observer() {
+        let limits = crate::ExportRequestLimits {
+            steps: Some(1),
+            ..Default::default()
+        }
+        .effective();
+        let metadata = OutcomeMetadata::new(
+            Target::Tla,
+            Floor::Conditional,
+            limits,
+            "counter",
+            "1",
+            "test",
+            "1",
+        );
+        let mapped = Mapped::Incomplete {
+            setting: "export.steps",
+            bound: 1,
+        };
+        let (export, category, bytes, unsupported_observer, diagnostic) = compose_with_observer(
+            &mapped,
+            &metadata,
+            Some(("tlc", |_: &str| {
+                panic!("an incomplete mapping must not run TLC")
+            })),
+        )
+        .unwrap()
+        .into_parts();
+        assert_eq!(category, Category::Incomplete);
+        assert_eq!(bytes, 0);
+        assert!(!unsupported_observer);
+        assert!(diagnostic.is_none());
+        assert_eq!(export["records"], json!([]));
+        assert_eq!(
+            export["cause"],
+            json!({"type": "limit-reached", "limit": "steps",
+            "setting": "export.steps", "value": 1})
+        );
+        for member in ["observer", "package", "target_text"] {
+            assert!(export.get(member).is_none(), "{export}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-1015-AC-7", "FSpec-FR-817-AC-3", "FSpec-FR-817-AC-10")]
+    fn mapping_refusals_keep_their_causes_with_an_admitted_observer() {
+        let metadata = OutcomeMetadata::new(
+            Target::Tla,
+            Floor::Conditional,
+            crate::ExportRequestLimits::default().effective(),
+            "counter",
+            "1",
+            "test",
+            "1",
+        );
+        let low_fidelity = Record {
+            obligation: "SlowEnough".to_owned(),
+            disposition: Disposition::Unrepresented,
+            conditions: Vec::new(),
+            causes: Vec::new(),
+            regions: Vec::new(),
+        };
+        let unimplemented = Unlowered::new(
+            "Equal".to_owned(),
+            "claim/hyperproperty".to_owned(),
+            String::new(),
+            "Equal".to_owned(),
+            Value::Null,
+            false,
+        );
+        for (records, unlowered, code, cause) in [
+            (
+                vec![low_fidelity],
+                None,
+                "unsupported_projection",
+                "below-fidelity-floor",
+            ),
+            (
+                vec![],
+                Some(unimplemented),
+                "unimplemented_capability",
+                "unimplemented-meaning",
+            ),
+        ] {
+            let mapped = Mapped::Assembled {
+                text: String::new(),
+                name_map: Vec::new(),
+                records,
+                unlowered,
+                projected_nodes: 1,
+                regions_written: 0,
+            };
+            let (export, category, bytes, unsupported_observer, _) = compose_with_observer(
+                &mapped,
+                &metadata,
+                Some(("tlc", |_: &str| {
+                    panic!("a refused mapping must not run TLC")
+                })),
+            )
+            .unwrap()
+            .into_parts();
+            assert_eq!(category, Category::Unsupported);
+            assert_eq!(bytes, 0);
+            assert!(!unsupported_observer);
+            assert_eq!(export["refusal"]["code"], code, "{export}");
+            assert_eq!(export["refusal"]["cause"], cause, "{export}");
+            for member in ["observer", "package", "target_text"] {
+                assert!(export.get(member).is_none(), "{export}");
+            }
+        }
     }
 }

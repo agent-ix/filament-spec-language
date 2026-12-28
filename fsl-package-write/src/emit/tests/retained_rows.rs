@@ -655,6 +655,7 @@ fn the_writers_renames_reach_the_rows_it_carries() {
             .unwrap();
     let wire_plan = MonitorPlanWire {
         clause: clause_key,
+        clause_occurrence: package.checked().temporal_clauses()[0].claim().ordinal(),
         formula,
         counter: "counter",
         counter_width_bits: 12,

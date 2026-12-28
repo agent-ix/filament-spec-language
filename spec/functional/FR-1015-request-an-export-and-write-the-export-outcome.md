@@ -49,7 +49,7 @@ writes no target bytes of its own, so the two give byte-identical files.
   carries, read by the same reader and validation), `limits` (optional) and
   `output` (optional, `{"file": P}`), as FSpec FR-817 states.
 - `limits` SHALL be keyed by FR-255 setting name: `export.output_bytes`,
-  `export.nodes` and `export.work_units`, each an unsigned integer used as
+  `export.nodes` and `export.steps`, each an unsigned integer used as
   given; an absent setting takes its FR-255 default. Any other name refuses
   `invalid-request` at `/request/export/limits/<name>` naming it, exit `20`.
 - The driver's `--limit` reaches FSL as the request override
@@ -63,15 +63,15 @@ writes no target bytes of its own, so the two give byte-identical files.
 - A denied export charge SHALL write `status` `incomplete` naming
   `export.<counter>`, exit `22`. The outcome carries FSpec FR-817's `cause`
   `limit-reached{limit, value, setting}`: `limit` the counter
-  (`output_bytes`, `nodes` or `work_units`), `value` its effective bound
+  (`output_bytes`, `nodes` or `steps`), `value` its effective bound
   and `setting` its FR-255 name, with `records` `[]`.
 - FSL SHALL charge FSpec FR-817's counters as that requirement counts
   them. Classification charges one `export.nodes` unit and one
-  `export.work_units` unit for each distinct node of the union of the
+  `export.steps` unit for each distinct node of the union of the
   requested obligations' dependency closures, so a node that two closures
   share is read, and charged, once. A node's `export.nodes` charge is made
-  before its `export.work_units` charge, so a node that would exceed both
-  names `export.nodes`. Writing the text charges one `export.work_units`
+  before its `export.steps` charge, so a node that would exceed both
+  names `export.nodes`. Writing the text charges one `export.steps`
   unit for each export definition it writes, beside the
   `export.output_bytes` charge for its bytes. FSL counts FSpec FR-817's
   "per output region written" by export definition; it does not count the
@@ -90,10 +90,18 @@ writes no target bytes of its own, so the two give byte-identical files.
   one export definition. The module or namespace header and footer, the
   `EXTENDS` and `open` lines, comments and the lines inside a definition
   are not export definitions. In FSpec FR-814's layout the export
-  definitions are exactly the blank-line-separated blocks other than the
-  header block (the module or namespace line with its `EXTENDS` or `open`
-  lines) and the footer, so a reader counts them from the text.
-- FSL SHALL charge exactly one `export.work_units` unit for each export
+  definitions are the semantic units described above, not a count inferred
+  from blank lines. Blank lines do not define semantic step boundaries. In
+  particular, when a TLA+ export has an uninitialized object and emits the
+  conditional prelude, its `CONSTANTS` declaration is one export definition,
+  each `ASSUME` declaration is one export definition, and its `VARIABLES`
+  declaration is one export definition. Those prelude definitions are charged
+  separately even though the emitted prelude is contiguous. In the ordinary
+  layout, blank-line-separated blocks other than the header block (the module
+  or namespace line with its `EXTENDS` or `open` lines) and the footer happen
+  to correspond to definitions, but that visual layout does not change the
+  counting rule.
+- FSL SHALL charge exactly one `export.steps` unit for each export
   definition, before it writes that definition, so a text of N export
   definitions charges N units for writing.
 - An assembled export SHALL write FSpec FR-817's `package` member: the
@@ -194,9 +202,10 @@ writes no target bytes of its own, so the two give byte-identical files.
   rests on it. The outcome document's diagnostic carries the same `code`,
   `cause` and `details`.
 - FSL SHALL stop in FSpec FR-817's order: admission, then classification
-  (`export.nodes` and per-node `export.work_units`), then the floor, then
-  the text (`export.output_bytes` and per-export-definition `export.work_units`). A
-  request below its floor exits `21` under any `export.output_bytes`.
+  (`export.nodes` and per-node `export.steps`), then the floor, then
+  the text (`export.output_bytes` and per-export-definition `export.steps`). A
+  request that has finished classification and is below its floor exits `21`,
+  including when its remaining `export.steps` cannot write the target text.
 - The `package` member's `generator` SHALL be `{"identity":
   "filament-spec-language", "version": V}`, with `V` the application
   version that `fsl version` and the build inventory report (FR-661). This
@@ -212,23 +221,24 @@ writes no target bytes of its own, so the two give byte-identical files.
 | FR-1015-AC-1 | Exporting `SlowEnough` over `Braking` under the default floor writes `status` `refused` with `below-fidelity-floor`, no `target_text`, exit `21`; under `minimum_fidelity` `any` it writes `assembled` with the `unrepresented` record claiming no region. | Test (TC-2865) |
 | FR-1015-AC-2 | `limits` `{"export.output_bytes": 1}` writes `incomplete` naming `export.output_bytes`, exit `22`; `limits` `{"output_bytes": 1}` refuses `invalid-request` naming `output_bytes`, exit `20`; the same request with `RequestOverrides::limits` setting `export.output_bytes` refuses `invalid-request` naming `limits` and `export.output_bytes`, exit `20`, and the request without that `limits` entry under the override set to 1 writes `incomplete` naming `export.output_bytes`, exit `22`. | Test (TC-2865) |
 | FR-1015-AC-3 | Exporting FR-756-AC-1's counter with `output` `{"file": "counter.tla"}` writes a file whose bytes equal the outcome's `target_text`, and an `output` member `{"path": "counter.tla", "bytes_written": N}` with `N` that text's length; the same request through `RequestOverrides::output` naming the same path in a fresh directory writes byte-identical bytes; a path that already exists refuses `invalid-request` naming it, exit `20`, `last_stage` null, bytes unchanged; the member and the override together refuse naming `output` and `--output`, exit `20`, with no file. | Test (TC-2992) |
-| FR-1015-AC-4 | The counter export's `package` member is `{"source_package", "target_profile", "generator", "limits"}` with `limits` `{"export.output_bytes": 16777216, "export.nodes": 100000, "export.work_units": 16777216}`; two runs give equal members, and a run with `limits` `{"export.nodes": 99999}` gives a member that differs only in that limit. | Test (TC-2992) |
+| FR-1015-AC-4 | The counter export's `package` member is `{"source_package", "target_profile", "generator", "limits"}` with `limits` `{"export.output_bytes": 16777216, "export.nodes": 100000, "export.steps": 16777216}`; two runs give equal members, and a run with `limits` `{"export.nodes": 99999}` gives a member that differs only in that limit. | Test (TC-2992) |
 | FR-1015-AC-5 | The counter's `Bounded` exports `preserved` with no cause under the default floor, exit `0`. `SlowEnough` over `Braking` under `any` gives `target-unrepresentable` causes whose `target` is `tla`, whose `construct` holds a `/`, whose `node` is a node id of the package and whose `locus` has `kind` `region`. | Test (TC-3002) |
 | FR-1015-AC-6 | `obligations` `[]` refuses `invalid-value` at `/request/export/obligations`, exit `20`. `["CanInc", "Bounded", "Nope"]` gives three records in that order, with `CanInc` and `Nope` `refused` with `not-an-obligation`, and exit `21`. | Test (TC-3002) |
 | FR-1015-AC-7 | `SlowEnough` under the default floor with `limits` `{"export.output_bytes": 1}` refuses `below-fidelity-floor`, exit `21`. | Test (TC-3002) |
 | FR-1015-AC-8 | The counter export's `generator` is `{"identity": "filament-spec-language", "version": V}` with `V` equal to `filament_spec_language::VERSION`. | Test (TC-3002) |
 | FR-1015-AC-9 | The counter request with `obligations` `[]` refuses with `code` `invalid_runtime_input`, `cause` `invalid-value` and `details.path` `/request/export/obligations`, exit `20`; without the member, `cause` `missing-member` at the same path; with `minimum_fidelity` `7`, `cause` `wrong-value-kind` at `/request/export/minimum_fidelity`. None of the three has `code` `invalid-request`. | Test (TC-3020) |
 | FR-1015-AC-10 | `SlowEnough` over `Braking` under `minimum_fidelity` `any` with `observer` `apalache`, in a build with no Apalache backend, refuses `unsupported_projection`/`unsupported-requested-capability` naming `apalache`, exit `21`, with no `target_text`, no `package` and no file at its `output` path; its `export.refusal` holds `code` `unsupported_projection`, `cause` `unsupported-requested-capability`, `capability` `observer`, `observer` `apalache`, a non-empty string `reason` and `details` `{"path": "/request/export/observer"}`, and no other member; with `limits` `{"export.nodes": 1}` added it refuses the same way, exit `21`, not `incomplete`; the same request without `observer` assembles, exit `0`. The counter's `Bounded` exported to Lean with `observer` `lean`, in a build with no Lean observer backend, refuses with the same members naming `lean`, exit `21`, with no `target_text`, no `package` and no file, with and without `limits` `{"export.nodes": 1}`. | Test (TC-3020) |
-| FR-1015-AC-11 | The counter export under `export.work_units` 1 writes `status` `incomplete`, `records` `[]` and `cause` `{"type": "limit-reached", "limit": "work_units", "value": 1, "setting": "export.work_units"}`, exit `22`; under `export.nodes` 1 its `cause` names `nodes`, value 1 and `export.nodes`, though `export.work_units` 1 is also set. | Test (TC-3020) |
+| FR-1015-AC-11 | The counter export under `export.steps` 1 writes `status` `incomplete`, `records` `[]` and `cause` `{"type": "limit-reached", "limit": "steps", "value": 1, "setting": "export.steps"}`, exit `22`; under `export.nodes` 1 its `cause` names `nodes`, value 1 and `export.nodes`, though `export.steps` 1 is also set. | Test (TC-3020) |
 | FR-1015-AC-12 | Over the spine unit with invariants `Low` and `High` over `Config::ConfigVersion`, let `n(S)` be the least `export.nodes` under which the export of obligations `S` is not `incomplete`. Then `n(["Low", "High"])` is less than `n(["Low"]) + n(["High"])` and at least the greater of the two. | Test (TC-3020) |
 | FR-1015-AC-13 | Every `target-unrepresentable` cause of `SlowEnough` over `Braking` under `any` has a string `node` that reads back as a `CheckedNodeId` of the package and re-encodes to the same text, and a `locus` that is either `null` or a region with `start < end`; a cause's `node` equals the `node` of the `name_map` entry, if one exists, for the same node. | Test (TC-3020) |
-| FR-1015-AC-14 | Over the counter's `Bounded` export to TLA+ and to Lean, let N be the number of export definitions its `target_text` writes (its blank-line-separated blocks other than the header block and the footer, which include the generated helpers, the structural definitions and the TLA+ `VARIABLES` statement as one), and C the least `export.nodes` under which the export is not `incomplete` (its classification charge). Under `export.work_units` C + N the export is `assembled`, exit `0`. Under `export.work_units` C + N - 1 it is `incomplete` with `records` `[]` and `cause` `{"type": "limit-reached", "limit": "work_units", "value": C + N - 1, "setting": "export.work_units"}`, exit `22`. Writing therefore charges one unit per export definition, each before it is written: a mapper that charges per `fsl:` comment, per byte, per line or per obligation, or that skips the helpers, the structural definitions or `VARIABLES`, assembles under C + N - 1 or is `incomplete` under C + N, and fails this criterion. | Test (TC-3020) |
+| FR-1015-AC-14 | Over the counter's `Bounded` export to TLA+ and to Lean, let N be the number of export definitions its `target_text` writes (its blank-line-separated blocks other than the header block and the footer, which include the generated helpers, the structural definitions and the TLA+ `VARIABLES` statement as one), and C the least `export.nodes` under which the export is not `incomplete` (its classification charge). Under `export.steps` C + N the export is `assembled`, exit `0`. Under `export.steps` C + N - 1 it is `incomplete` with `records` `[]` and `cause` `{"type": "limit-reached", "limit": "steps", "value": C + N - 1, "setting": "export.steps"}`, exit `22`. Writing therefore charges one unit per export definition, each before it is written: a mapper that charges per `fsl:` comment, per byte, per line or per obligation, or that skips the helpers, the structural definitions or `VARIABLES`, assembles under C + N - 1 or is `incomplete` under C + N, and fails this criterion. | Test (TC-3020) |
 | FR-1015-AC-15 | In a build whose mapper does not lower a clause over a protocol subject, exporting a temporal clause that a protocol requires on an `origin` row writes `status` `refused` and `export.refusal` with exactly `code` `unimplemented_capability`, `cause` `unimplemented-meaning`, `capability` `export:tla:` followed by the protocol clause node's `node_tag`/`semantic_form`, `target` `tla`, `construct` that `node_tag`/`semantic_form`, `node` its canonical node-id string and `locus` its region or `null`, exit `21`, with no `target_text`, no `package` and no file; the same under `minimum_fidelity` `any`; never exit `30`. | Test (TC-3020) |
 | FR-1015-AC-16 | An export whose checked package admission refuses `invalid_package`, and one whose program has a missing import, each exit with the exit their compile gives and carry a diagnostic whose `code` is `invalid_package` or `missing_import` with that refusal's own cause and locus; neither exits `30` and neither message is the export mapper's text in place of the cause. | Test (TC-3020) |
 | FR-1015-AC-17 | An export request whose `protocols` member holds the protocol binding `{"protocol": P, "over": O, "roles": {}}` that an analyze request's `subject.protocol` accepts is admitted with that binding; the same binding with an unknown member refuses at `/request/export/protocols/0` with the code and cause the analyze reader gives the same binding, exit `20`; `universes` is read by the analyze reader of `subject.universes`. | Test (TC-3020) |
 | FR-1015-AC-18 | FR-1015-AC-1's request with top-level `call_site` `{"kind": "imported-function", "library": "test/units", "function": "big"}` added refuses `invalid-request` naming `call_site`, exit `20`, writes no file and runs no export; the same request with top-level `output` added, and again with `handoff` added, each refuses naming that member. | Test (TC-3213) |
 | FR-1015-AC-19 | In a build whose hybrid mapper does not lower division in predicates, exporting `SlowEnough` over the valid `Braking` model with the transition guard `v / a = 0` refuses `unimplemented_capability`/`unimplemented-meaning`, category `unsupported`, exit `21`, under both the default fidelity floor and `minimum_fidelity` `any`. The refusal names `expression/binary` and capability `export:tla:expression/binary`, carries the division node's original canonical `CheckedNodeId` text and its first native source-map region (or `null` when absent), and has no `target_text`, package or output file. Neither case exits `30` or replaces the missing-lowering refusal with a fidelity-floor refusal. | Test |
 | FR-1015-AC-20 | The counter's `Bounded` exported to TLA+ with `observer` `tlc` and `output` `{"file": "m.tla"}`, on a host that provides no TLC (neither `FSL_TOOL_JAVA` nor `FSL_TOOL_TLA2TOOLS` set), refuses with `export.refusal` holding exactly `code` `unsupported_projection`, `cause` `tool-unavailable`, `capability` `observer`, `observer` `tlc`, `tool` `tlc`, a non-empty string `reason` and `details` `{"path": "/request/export/observer"}`, category `unsupported`, exit `21`, `last_stage` null, with no `target_text`, no package and no file `m.tla`; with `limits` `{"export.nodes": 1}` added it refuses the same way, exit `21`, not `incomplete`, since the observer is admitted before the export is metered. | Test (TC-3020) |
+| FR-1015-AC-21 | For the counter's no-initial temporal clause `T` exported to TLA+, let C be the least `export.nodes` limit under which classification is not `incomplete`, and let N be the number of export definitions in the unbounded target text, counting each statement in the contiguous conditional prelude separately: one `CONSTANTS`, each `ASSUME`, and one `VARIABLES`. With `export.steps` C + N the export is `assembled`, exit `0`; with C + N - 1 it is `incomplete` with `records` `[]` and a `limit-reached` steps cause whose value is C + N - 1, exit `22`, and has no target text, package or output file. | Test (TC-3020) |
 
 
 ## Dependencies

@@ -274,6 +274,68 @@ monitor core needs ports for checked-view facts and clause outcomes. It is
 a separate decision, made after QSL-4412 and K-1 to K-5, on a census of
 resolved references.
 
+This placement decision concerns the FSL-native monitor core only. It does
+not assign ownership of TL production/property automata. Under the QSL-5065
+temporal architecture, TL formula production and evaluation remain in the TL
+libraries, while `TemporalTrace` remains an independent FSL reading for
+comparison and checking. If TL monitor or property automata are placed in a
+separate AGPL layer above the permissive TL libraries, only the owner and
+direct dependency/feature clauses for those automata and the FSL bridge
+change: the FSL adapter calls the AGPL integration crate rather than linking
+the automata from `tl-mltl` directly, and `fsl-command` wires that adapter
+feature. Formula syntax and correspondence semantics remain unchanged. This
+ADR's D-5 independent certificate checker and the semantics/comparison
+requirements in FR-757, FR-931 and FR-932 do not.
+
+### Temporal producer migration and retirement order
+
+The migration SHALL proceed in this order:
+
+1. Establish the shared checked graph/lowering boundary and remove the
+   duplicate graph/lowering implementation.
+2. Switch finite and infinite discrete batch paths to their qualified TL
+   correspondences, including finite trace/history and exact lasso inputs
+   where the selected correspondence admits them.
+3. Switch stream progression to the qualified TL incremental path.
+4. Move property automata to the selected property placement: the TL
+   libraries' property API, or a separate AGPL adapter above those libraries.
+   If the AGPL adapter is selected, route through its FSL-facing feature edge;
+   if TL owns the property API, route through the direct TL edge. Both choices
+   retain the same prepared boundary and no reverse dependency into FSL.
+5. Switch fixtures and exceptions last, after qualification covers the prior
+   steps.
+
+Each migration stage SHALL advance only after parity evidence for that
+stage's operation. Evidence SHALL cover the full layer-2 discrete execution
+domain, including ordinary production cases outside FR-527's narrower public
+correspondence admission; it SHALL not use the public finite and closed-past
+lasso rows as the whole qualification population.
+
+For the shared graph/lowering stage, evidence SHALL compare the checked graph
+and typed formula handoff, including authenticated package, occurrence,
+profile, clock and slot binding, atom-to-predicate mapping, and typed stops.
+For the finite and infinite discrete batch stage, evidence SHALL compare the
+complete batch product across finite and infinite paths: typed wire edition
+and semantic correspondence, input trace/history or exact lasso, every
+activation verdict, typed stops with original payload and priority, and
+time/storage budget usage. For stream progression, evidence SHALL compare
+incremental prefix/carry state and its complete typed outcomes across the same
+domain. These stage gates SHALL not
+require parity for a later operation before that operation is introduced.
+
+Before property automata are retired, qualification SHALL compare the
+complete model-by-property product over the full layer-2 domain and SHALL run
+independent replay with TL producer behavior unavailable. A swapped atom, a
+forged classification, a wrong package instance and a broken automaton SHALL
+fail at their intended comparisons. Fixtures and exception switches stay
+last, after all earlier stage-specific evidence passes.
+
+`TemporalTrace` remains as the independent native checker/reference path after
+producer removal. Each stage retains the authenticated prepare/feed boundary,
+typed cells and host stops, independent FSL-supplied time and storage budgets,
+batch/incremental/property entry points, and account-before-commit behavior
+specified by FR-757.
+
 ### D-7 Order of pull requests
 
 Order across the split records (the same text is in ADR-041):

@@ -1505,7 +1505,8 @@ fn an_assembled_export_carries_its_package_key() {
     );
     assert_eq!(
         package["limits"],
-        json!({"export.output_bytes": 16_777_216_u64, "export.nodes": 100_000}),
+        json!({"export.output_bytes": 16_777_216_u64, "export.nodes": 100_000,
+            "export.steps": 16_777_216_u64}),
         "{first}"
     );
     assert_eq!(package, &second["export"]["package"]);
@@ -1517,18 +1518,24 @@ fn an_assembled_export_carries_its_package_key() {
     assert_eq!(third["export"]["package"], expected, "{third}");
 }
 
-/// FR-255-AC-22: the surviving export settings exist and `export.nodes=7`
+/// FR-255-AC-22: the export settings keep their compile defaults and `export.nodes=7`
 /// parses to that setting alone.
 #[test]
 #[trace("TC-2993", "FR-255-AC-22")]
-fn the_export_settings_include_output_bytes_and_nodes() {
+fn the_export_settings_include_output_bytes_nodes_and_steps() {
     use fsl_foundation::setting::{parse_operands, Setting};
     for (name, compile) in [
         ("export.output_bytes", "emit.output_bytes"),
         ("export.nodes", "s3.nodes"),
+        ("export.steps", "s3.steps"),
     ] {
-        assert!(Setting::from_name(compile).is_some(), "{compile}");
-        assert!(Setting::from_name(name).is_some(), "{name} is a setting");
+        let setting = Setting::from_name(name).expect("an export setting");
+        let counterpart = Setting::from_name(compile).expect("a compile setting");
+        assert_eq!(
+            setting.default_bound(),
+            counterpart.default_bound(),
+            "{name}"
+        );
     }
     let parsed = parse_operands(["export.nodes=7"]).expect("export.nodes parses");
     assert_eq!(parsed.len(), 1);

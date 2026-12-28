@@ -96,9 +96,13 @@ A per-case verdict comparison.
   as the regression of the reading that clips a closed past window at the
   origin, which gives `false` and `true` there instead of FR-092's `true` and
   `false`.
-- The suite SHALL live in the root crate's integration tests and reach
-  `tl-mltl` only through `fsl-command`'s `tl_lowering` (FR-931 "Placement");
-  fsl-eval names no TL crate, not even as a dev-dependency (ADR-011).
+- The native-vs-reference cases SHALL live in `fsl-eval/tests/it/` and the
+  TL differential cases SHALL live in `fsl-command/tests/it/`, exercising the
+  public `tl_lowering` request (FR-931) and its `fsl-analyze` adapter. The
+  reference is authored from FR-091 and FR-092 alone; it does not call either
+  producer. `fsl-eval` SHALL name no TL crate, including as a dev-dependency
+  (ADR-011). The two test locations are the root workspace's crate-level
+  integration tests, not root-level `tests/` tests.
 
 ## Acceptance Criteria
 

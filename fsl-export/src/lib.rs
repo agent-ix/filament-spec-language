@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(unreachable_pub))]
 
 pub mod evidence;
+mod layout;
 mod lower;
 mod map;
 pub mod outcome;
@@ -58,6 +59,8 @@ pub struct EffectiveLimits {
     pub(crate) output_bytes: u64,
     /// Maximum checked-package nodes to visit.
     pub(crate) nodes: u64,
+    /// Combined classification and target definition allowance.
+    pub(crate) steps: u64,
 }
 /// One export request admitted strictly by the command edge.
 #[derive(Debug)]
@@ -88,17 +91,24 @@ pub struct ExportRequestLimits {
     pub output_bytes: Option<u64>,
     /// Caller override for checked-package nodes.
     pub nodes: Option<u64>,
+    /// Caller override for classification and emitted definition steps.
+    pub steps: Option<u64>,
 }
 /// Default output-byte ceiling.
 pub(crate) const DEFAULT_OUTPUT_BYTES: u64 = fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT;
 /// Default node ceiling.
 pub(crate) const DEFAULT_NODES: u64 = 100_000;
+/// Default classification and definition step ceiling.
+pub(crate) const DEFAULT_STEPS: u64 = fsl_foundation::Setting::ExportSteps
+    .default_bound()
+    .expect("export has a published step ceiling");
 impl ExportRequestLimits {
     /// Resolve missing request limits to the producer defaults.
     pub fn effective(self) -> EffectiveLimits {
         EffectiveLimits {
             output_bytes: self.output_bytes.unwrap_or(DEFAULT_OUTPUT_BYTES),
             nodes: self.nodes.unwrap_or(DEFAULT_NODES),
+            steps: self.steps.unwrap_or(DEFAULT_STEPS),
         }
     }
 }
@@ -106,6 +116,7 @@ impl ExportRequestLimits {
 pub struct MapSelection<'a> {
     /// Output profile selected by request admission.
     target: Target,
+    floor: Floor,
     /// Obligation names selected by request admission.
     obligations: &'a [String],
     /// Protocol subjects selected by request admission.
@@ -124,10 +135,17 @@ impl<'a> MapSelection<'a> {
     ) -> Self {
         Self {
             target,
+            floor: Floor::Any,
             obligations,
             protocols,
             has_universes,
         }
+    }
+
+    /// Set the fidelity floor that must admit the records before writing.
+    pub fn with_floor(mut self, floor: Floor) -> Self {
+        self.floor = floor;
+        self
     }
 }
 /// A producer refusal that the edge maps to its public run cause.

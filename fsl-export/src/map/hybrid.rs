@@ -4,6 +4,7 @@
 //! uninterpreted relation (FSpec FR-651, FR-811 "Representable nodes").
 
 use super::{internal, lower, mangle, ClauseFact, ExportError, Graph, Result, Target, Unlowered};
+use crate::layout::Layout;
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedNodeKind, CheckedTerm, LiteralKind, ScalarTypeForm,
     TemporalForm, ValueForm,
@@ -33,27 +34,26 @@ pub(super) struct Body {
     builtins: BTreeSet<&'static str>,
 }
 
-/// One assembled module: its text, its name map and its definition count.
-pub(super) type Module = (String, Vec<Value>, u64);
+/// One planned module and its name map.
+pub(super) type Module = (Layout, Vec<Value>);
 
 impl Body {
-    fn count(&self) -> Result<u64> {
-        u64::try_from(self.definitions.len()).map_err(|_| internal("too many hybrid definitions"))
-    }
-
     /// The skeleton as the whole module `module`.
     #[implements("FSpec-FR-811-AC-7")]
     pub(super) fn module(mut self, module: &str) -> Result<Module> {
-        let count = self.count()?;
-        let definitions = self.definitions.join("\n\n");
-        let text = match self.target {
-            Target::Tla => {
-                format!("---- MODULE {module} ----\nEXTENDS Reals\n\n{definitions}\n\n====\n")
-            }
-            Target::Lean => format!("namespace {module}\n\n{definitions}\n\nend {module}\n"),
+        let mut layout = match self.target {
+            Target::Tla => Layout::new(
+                format!("---- MODULE {module} ----\nEXTENDS Reals\n\n"),
+                "\n\n====\n",
+            ),
+            Target::Lean => Layout::new(
+                format!("namespace {module}\n\n"),
+                format!("\n\nend {module}\n"),
+            ),
         };
+        append_definitions(&mut layout, self.definitions);
         sort_names(&mut self.names)?;
-        Ok((text, self.names, count))
+        Ok((layout, self.names))
     }
 
     /// The skeleton written into `lowered`, the module of the obligations
@@ -67,41 +67,23 @@ impl Body {
     #[implements("FSpec-FR-811-AC-7")]
     #[ix_trace_rs::string_edge]
     pub(super) fn join(self, lowered: Module, shift: &mut usize) -> Result<Module> {
-        let count = self.count()?;
-        let (mut text, mut names, definitions) = lowered;
-        let definitions = definitions
-            .checked_add(count)
-            .ok_or_else(|| internal("too many export definitions"))?;
-        let body = self.definitions.join("\n\n");
+        let (mut layout, mut names) = lowered;
         *shift = 0;
         match self.target {
             Target::Tla => {
-                let footer = text
-                    .rfind("\n====\n")
-                    .ok_or_else(|| internal("a lowered TLA+ module has no footer"))?;
-                text.insert_str(footer, &format!("\n{body}\n"));
-                let (header, rest) = text
-                    .split_once('\n')
-                    .ok_or_else(|| internal("a lowered TLA+ module has no header line"))?;
-                let (extends, rest) = rest
-                    .split_once('\n')
+                *shift = layout
+                    .add_reals_import()
                     .ok_or_else(|| internal("a lowered TLA+ module has no EXTENDS line"))?;
-                if !extends.contains("Reals") {
-                    const REALS: &str = ", Reals";
-                    text = format!("{header}\n{extends}{REALS}\n{rest}");
-                    *shift = REALS.len();
-                }
+                layout.syntax("\n");
+                append_definitions(&mut layout, self.definitions);
+                layout.syntax("\n");
                 names.extend(self.names);
             }
             Target::Lean => {
-                let footer = text
-                    .rfind("\nend ")
-                    .ok_or_else(|| internal("a lowered Lean file has no footer"))?;
                 let scope = &self.scope;
-                text.insert_str(
-                    footer,
-                    &format!("\nnamespace {scope}\n\n{body}\n\nend {scope}\n"),
-                );
+                layout.syntax(format!("\nnamespace {scope}\n\n"));
+                append_definitions(&mut layout, self.definitions);
+                layout.syntax(format!("\n\nend {scope}\n"));
                 for mut entry in self.names {
                     let name = entry
                         .get("name")
@@ -119,7 +101,16 @@ impl Body {
             }
         }
         sort_names(&mut names)?;
-        Ok((text, names, definitions))
+        Ok((layout, names))
+    }
+}
+
+fn append_definitions(layout: &mut Layout, definitions: Vec<String>) {
+    for (index, definition) in definitions.into_iter().enumerate() {
+        if index != 0 {
+            layout.syntax("\n\n");
+        }
+        layout.definition(definition);
     }
 }
 
