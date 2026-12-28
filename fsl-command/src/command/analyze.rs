@@ -7,6 +7,7 @@
 //! caller's [`Negotiate`].
 
 use fsl_semantics::check::capability_wire;
+use std::cell::OnceCell;
 use std::path::Path;
 use std::time::Duration;
 
@@ -752,6 +753,7 @@ fn run_package_with<R>(
             cancel,
             open: &open,
             request_bytes: &request,
+            recovery_request_digest: OnceCell::new(),
             inputs: execution::AnalyzeInputs {
                 package: execution::Package::Admitted(
                     &admitted,
@@ -2089,6 +2091,7 @@ pub struct AnalyzeExecution<'a> {
     cancel: &'a Cancel,
     open: &'a OpenRequest,
     request_bytes: &'a [u8],
+    recovery_request_digest: OnceCell<[u8; 32]>,
     inputs: execution::AnalyzeInputs<'a>,
 }
 
@@ -2246,8 +2249,7 @@ impl<'a> AnalyzeExecution<'a> {
     ) -> std::result::Result<super::EncodedRecovery, super::RecoveryRefusal> {
         use sha2::{Digest, Sha256};
 
-        let request: [u8; 32] = Sha256::digest(self.request_bytes).into();
-        if request != binding.request_sha256 {
+        if self.prove_recovery_binding(binding.run) != binding {
             return Err(super::RecoveryRefusal::Association);
         }
         let canonical = {
@@ -2265,12 +2267,23 @@ impl<'a> AnalyzeExecution<'a> {
             binding,
             canonical,
             self.inputs.selections.len(),
-            |index| self.selection().required(index),
+            self.selection(),
             &self.open.engines,
             &self.open.limits,
             limits,
             exec,
         )
+    }
+
+    pub(super) fn prove_recovery_binding(&self, run: [u8; 32]) -> super::RecoveryBinding {
+        use sha2::{Digest, Sha256};
+
+        super::RecoveryBinding {
+            run,
+            request_sha256: *self
+                .recovery_request_digest
+                .get_or_init(|| Sha256::digest(self.request_bytes).into()),
+        }
     }
 
     /// The existing nominal package identity as canonical structural JSON text.
@@ -2663,6 +2676,7 @@ fn run_admitted_input_with<R>(
                         cancel,
                         open: &open,
                         request_bytes: &routed.request,
+                        recovery_request_digest: OnceCell::new(),
                         sources: admitted_sources.with_counterexample_operations(checked.package()),
                         inputs: execution::AnalyzeInputs::source(
                             checked.package(),

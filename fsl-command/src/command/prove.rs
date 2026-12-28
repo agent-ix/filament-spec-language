@@ -105,6 +105,12 @@ pub struct ProveAdmission<'a, 'run> {
 }
 
 impl ProveAdmission<'_, '_> {
+    /// Bind the private session to the exact bytes this native worker read.
+    #[doc(hidden)]
+    pub fn recovery_binding(&self, run: [u8; 32]) -> RecoveryBinding {
+        self.execution.prove_recovery_binding(run)
+    }
+
     /// Produce the private receipt before acknowledging a supervised proof.
     /// The supplied execution context funds receipt projection and retention.
     #[doc(hidden)]

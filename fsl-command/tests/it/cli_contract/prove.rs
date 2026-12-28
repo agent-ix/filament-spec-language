@@ -222,7 +222,132 @@ fn prove_observer_acknowledges_the_complete_native_inventory_before_launch() {
             }
         }
         assert_prove_recovery(&path, pre_engine_item.as_ref().expect("original sibling"));
+        assert_prove_worker_terminal(&path);
     }
+}
+
+fn assert_prove_worker_terminal(path: &std::path::Path) {
+    use fsl_foundation::canonical_json::encode;
+    use fsl_foundation::stop_record::StopRecord;
+
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &cancel,
+    );
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let limits = command::RecoveryLimits {
+        bytes: 64 * 1024,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+        workspace_bytes: 64 * 1024 * 1024,
+    };
+    let raw = std::fs::read(path).unwrap();
+    let request = command::RecoveryRequest::from_retained(&raw, [9; 32], limits, &exec).unwrap();
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut commitment = None;
+    let mut acknowledgments = Vec::new();
+    let result = command::prove_with_admission_observer(
+        path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &mut crate::negotiation::Fr290,
+        vec![proof_backend("opaque", Arc::clone(&recorded))],
+        &ProviderOptions::default(),
+        command::ProveRunControls {
+            require_certified: None,
+            cancel: &cancel,
+        },
+        &mut |admission| {
+            assert!(recorded.lock().unwrap().is_empty());
+            let binding = admission.recovery_binding([9; 32]);
+            assert_eq!(binding, request.binding());
+            let receipt = admission.project_recovery(binding, limits, &exec).unwrap();
+            commitment = Some(receipt.commitment());
+            // Each control consumes its own acknowledged verifier. Only this
+            // native worker produces the proof and its pre-engine disposition.
+            for _ in 0..13 {
+                let checked = request
+                    .admit(receipt.bytes(), receipt.commitment(), limits, &exec)
+                    .unwrap();
+                acknowledgments.push(
+                    checked
+                        .acknowledge(|echo| {
+                            assert_eq!(echo, receipt.commitment());
+                            Ok::<(), ()>(())
+                        })
+                        .unwrap(),
+                );
+            }
+            true
+        },
+    )
+    .expect("the worker writes its original canonical prove result");
+    assert_eq!(recorded.lock().unwrap().len(), 1);
+    let original = result.outcome.to_bytes().unwrap();
+    let commitment = commitment.unwrap();
+    let mut acknowledged = || acknowledgments.pop().unwrap();
+    let accepted = acknowledged()
+        .finish_worker(&original, commitment, || None, &exec)
+        .unwrap_or_else(|error| {
+            panic!(
+                "native terminal refused: {error:?}\n{}",
+                String::from_utf8_lossy(&original)
+            )
+        });
+    assert_eq!(accepted.outcome().to_bytes().unwrap(), original);
+
+    let mut mismatched = serde_json::to_value(commitment).unwrap();
+    mismatched["binding"]["run"] = serde_json::to_value([10_u8; 32]).unwrap();
+    let mismatched = serde_json::from_value(mismatched).unwrap();
+    assert!(matches!(
+        acknowledged().finish_worker(&original, mismatched, || None, &exec),
+        Err(command::RecoveryRefusal::Association)
+    ));
+
+    let mut noncanonical = original.clone();
+    noncanonical.push(b'\n');
+    assert!(matches!(
+        acknowledged().finish_worker(&noncanonical, commitment, || None, &exec),
+        Err(command::RecoveryRefusal::Malformed)
+    ));
+
+    let edits: [fn(&mut Value); 9] = [
+        |value: &mut Value| {
+            value["items"].as_array_mut().unwrap().pop();
+        },
+        |value: &mut Value| value["items"][1] = value["items"][0].clone(),
+        |value: &mut Value| value["items"].as_array_mut().unwrap().swap(0, 1),
+        |value: &mut Value| value["items"][1]["extra"] = true.into(),
+        |value: &mut Value| value["items"][0]["request"]["extra"] = true.into(),
+        |value: &mut Value| value["registry"][0]["tool"]["version"] = "wrong".into(),
+        |value: &mut Value| value["operation"] = "analyze".into(),
+        |value: &mut Value| value["aggregate"]["gaps"] = json!([]),
+        |value: &mut Value| {
+            value["items"][0]["record"]["cause"]["location"] = json!({"kind":"document"})
+        },
+    ];
+    for edit in edits {
+        let mut damaged = result.outcome.as_json();
+        edit(&mut damaged);
+        let refused =
+            acknowledged().finish_worker(&encode(&damaged).unwrap(), commitment, || None, &exec);
+        assert!(refused.is_err(), "the terminal verifier accepted {damaged}");
+    }
+
+    let stop = StopRecord::search_limit("proof.worker.memory", 8, 9);
+    let mut polls = 0;
+    let late = acknowledged().finish_worker(
+        &original,
+        commitment,
+        || {
+            polls += 1;
+            (polls == 2).then(|| Box::new(stop.clone()))
+        },
+        &exec,
+    );
+    assert!(
+        matches!(late, Err(command::RecoveryRefusal::TerminalStopped(reached)) if *reached == stop)
+    );
 }
 
 fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {

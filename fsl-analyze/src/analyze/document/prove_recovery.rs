@@ -16,8 +16,8 @@ use sha2::{Digest, Sha256};
 use super::{
     accounting_document_error, attach_run_inventory, has_activation_scope, held_identity,
     item_document, outcome_document_data_value, outcome_item_document_error, project_prove_results,
-    registry_entries, AnalyzeDocumentError, AnalyzeLimits, Engines, EvalContext, ItemMembers,
-    OutcomeAxes, RegistryEntry, RequestIndex, SettledLedger, TerminalRecord,
+    registry_entries, AnalyzeDocumentError, AnalyzeLimits, AnalyzeSelection, Engines, EvalContext,
+    ItemMembers, OutcomeAxes, RegistryEntry, RequestIndex, SettledLedger, TerminalRecord,
 };
 
 /// The private supervisor's request/session binding.
@@ -62,6 +62,8 @@ pub enum RecoveryRefusal {
     Malformed,
     #[error("proof recovery storage or execution stopped: {0:?}")]
     Stopped(Stop),
+    #[error("the supervisor has already stopped the proof worker: {0:?}")]
+    TerminalStopped(Box<StopRecord>),
     #[error(transparent)]
     Projection(#[from] AnalyzeDocumentError),
     #[error(transparent)]
@@ -90,6 +92,8 @@ struct Member {
     kind: Option<String>,
     owning_model: Option<String>,
     component_package: Option<String>,
+    request_echo_sha256: Option<[u8; 32]>,
+    backend: Option<String>,
     scoped: bool,
     required: bool,
     pre_engine: Option<Value>,
@@ -145,7 +149,7 @@ impl SettledLedger {
         binding: RecoveryBinding,
         canonical_request_sha256: [u8; 32],
         explicit_members: usize,
-        required: impl Fn(RequestIndex) -> Option<bool>,
+        selection: &AnalyzeSelection<'_>,
         engines: &Engines,
         limits: &AnalyzeLimits,
         ceiling: RecoveryLimits,
@@ -184,14 +188,25 @@ impl SettledLedger {
         }
         let mut registry: Vec<_> = registry_entries(engines).collect();
         registry.sort_unstable_by(|left, right| left.backend.as_str().cmp(right.backend.as_str()));
+        let mut requests = selection.requests().iter().peekable();
+        let mut providers = selection.indexed_providers().peekable();
         let mut projected = Vec::new();
         for (member, open) in members.iter().zip(open) {
             exec.bounds().poll().map_err(RecoveryRefusal::Stopped)?;
+            let index = member.request_index.get();
+            let request_echo_sha256 = requests
+                .next_if(|request| request["request_index"].as_u64() == u64::try_from(index).ok())
+                .map(|request| canonical_digest(request, bytes))
+                .transpose()?;
+            let backend = providers
+                .next_if(|(request, _)| *request == member.request_index)
+                .map(|(_, provider)| provider.id().as_str());
             let mut room = remaining;
             for text in [
                 member.claim_name.as_deref(),
                 member.owning_model.as_ref().map(|model| model.as_str()),
                 member.component_package.as_deref(),
+                backend,
             ]
             .into_iter()
             .flatten()
@@ -229,7 +244,7 @@ impl SettledLedger {
                 .transpose()
                 .map_err(|_| RecoveryRefusal::Unavailable)?;
             let row = Member {
-                index: member.request_index.get(),
+                index,
                 claim_name: member.claim_name.clone(),
                 occurrence,
                 kind: member
@@ -240,8 +255,10 @@ impl SettledLedger {
                     .as_ref()
                     .map(|model| model.as_str().to_owned()),
                 component_package: member.component_package.clone(),
+                request_echo_sha256,
+                backend: backend.map(str::to_owned),
                 scoped: member.kind.map_or(open.scoped, has_activation_scope),
-                required: required(member.request_index).unwrap_or(true),
+                required: selection.required(member.request_index).unwrap_or(true),
                 pre_engine,
             };
             let tree = serde_json::to_value(&row).map_err(|_| RecoveryRefusal::Malformed)?;
@@ -249,6 +266,9 @@ impl SettledLedger {
                 .map_err(|_| RecoveryRefusal::Limit)?;
             spend_wire(&mut remaining, encoded.len())?;
             projected.push(row);
+        }
+        if requests.next().is_some() || providers.next().is_some() {
+            return Err(RecoveryRefusal::Inventory);
         }
         let wire = WireReceipt {
             binding,
@@ -390,6 +410,44 @@ impl AdmittedRecovery {
 }
 
 impl AcknowledgedRecovery {
+    /// Admit one terminal frame from the authenticated, post-ACK worker.
+    /// The transport checks its fresh ACK token before handing over the
+    /// echoed commitment and the unmodified canonical outcome bytes.
+    pub fn finish_worker(
+        self,
+        bytes: &[u8],
+        echoed: RecoveryCommitment,
+        mut first_stop: impl FnMut() -> Option<Box<StopRecord>>,
+        exec: &EvalContext<'_>,
+    ) -> Result<RecoveredProof, RecoveryRefusal> {
+        let admitted = self.0;
+        let check_stop = |first_stop: &mut dyn FnMut() -> Option<Box<StopRecord>>| {
+            first_stop()
+                .map_or_else(|| exec.poll(), Err)
+                .map_err(RecoveryRefusal::TerminalStopped)
+        };
+        check_stop(&mut first_stop)?;
+        if echoed != admitted.commitment {
+            return Err(RecoveryRefusal::Association);
+        }
+        let size = byte_count(bytes)?;
+        let limit = admitted.wire.replay_bytes.min(admitted.limits.bytes);
+        if size > limit {
+            return Err(RecoveryRefusal::Limit);
+        }
+        let storage = reserve_workspace(size, admitted.limits, exec)?;
+        require_canonical(bytes, size)?;
+        let wire = serde_json::from_slice(bytes).map_err(|_| RecoveryRefusal::Malformed)?;
+        let outcome = fsl_replay::outcome::read_outcome_document_owned(wire)?;
+        check_terminal(&admitted, &outcome, size)?;
+        check_stop(&mut first_stop)?;
+        Ok(RecoveredProof {
+            outcome,
+            _storage: storage,
+            _receipt_storage: admitted._storage,
+        })
+    }
+
     /// Settle only open items after an acknowledged worker stops. The caller
     /// supplies the supervisor's original first stop after confirmed teardown.
     pub fn settle(
@@ -457,6 +515,179 @@ impl AcknowledgedRecovery {
     }
 }
 
+fn check_terminal(
+    admitted: &AdmittedRecovery,
+    outcome: &OutcomeDocumentRead,
+    bytes: u64,
+) -> Result<(), RecoveryRefusal> {
+    let receipt = &admitted.wire;
+    if outcome.operation() != Operation::Prove
+        || outcome.registry() != Some(receipt.registry.as_slice())
+    {
+        return Err(RecoveryRefusal::Association);
+    }
+    if !outcome.diagnostics().is_empty()
+        || !outcome.artifacts().is_empty()
+        || outcome.result().is_some()
+    {
+        return Err(RecoveryRefusal::Unavailable);
+    }
+    if outcome.items().len() != receipt.members.len() {
+        return Err(RecoveryRefusal::Inventory);
+    }
+    let aggregate = outcome.aggregate().ok_or(RecoveryRefusal::Inventory)?;
+    let gaps = aggregate["gaps"]
+        .as_array()
+        .ok_or(RecoveryRefusal::Inventory)?;
+    let mut gaps_in_order = gaps.iter();
+    let mut categories = Vec::new();
+    for (position, (member, item)) in receipt.members.iter().zip(outcome.items()).enumerate() {
+        if item["request_index"].as_u64() != u64::try_from(member.index).ok()
+            || item.get("claim_name").is_none()
+            || !(item["claim_name"].is_null() || item["claim_name"].is_string())
+            || item["claim_name"].as_str() != member.claim_name.as_deref()
+        {
+            return Err(RecoveryRefusal::Inventory);
+        }
+        if let Some(original) = &member.pre_engine {
+            if item != original {
+                return Err(RecoveryRefusal::Association);
+            }
+        } else {
+            check_terminal_item(member, item, bytes)?;
+            let accounting = outcome
+                .accounting(position)
+                .ok_or(RecoveryRefusal::Malformed)?;
+            if let Some(tool) = accounting.tool() {
+                let selected = admitted
+                    .registry
+                    .iter()
+                    .find(|entry| Some(entry.backend.as_str()) == member.backend.as_deref());
+                if selected.map(|entry| &entry.tool) != Some(tool) {
+                    return Err(RecoveryRefusal::Association);
+                }
+            }
+            if accounting.cross_check_tool().is_some() {
+                return Err(RecoveryRefusal::Unavailable);
+            }
+        }
+        let category = Category::ALL
+            .into_iter()
+            .find(|category| item["category"].as_str() == Some(category.as_str()))
+            .ok_or(RecoveryRefusal::Malformed)?;
+        categories.push(category);
+        let result = item["record"]["result"].as_str();
+        if member.required && !matches!(result, Some("proved" | "measured")) {
+            let gap = gaps_in_order.next().ok_or(RecoveryRefusal::Inventory)?;
+            if gap["request_index"] != item["request_index"]
+                || gap["reason"] != "not-proved"
+                || gap["result"] != result.unwrap_or("invalid-request")
+            {
+                return Err(RecoveryRefusal::Inventory);
+            }
+        }
+    }
+    let status = if gaps.is_empty() {
+        "complete"
+    } else {
+        "incomplete"
+    };
+    if gaps_in_order.next().is_some() || aggregate["status"] != status {
+        return Err(RecoveryRefusal::Inventory);
+    }
+    let category = Category::most_severe(categories.iter().map(|category| category.exit_code()))
+        .and_then(|exit| {
+            categories
+                .into_iter()
+                .find(|category| category.exit_code() == exit)
+        })
+        .ok_or(RecoveryRefusal::Inventory)?;
+    if outcome.category() != category.as_str() {
+        return Err(RecoveryRefusal::Malformed);
+    }
+    Ok(())
+}
+
+fn check_terminal_item(member: &Member, item: &Value, bytes: u64) -> Result<(), RecoveryRefusal> {
+    let request = item.get("request").filter(|value| !value.is_null());
+    if request
+        .map(|value| canonical_digest(value, bytes))
+        .transpose()?
+        != member.request_echo_sha256
+        || item
+            .get("package")
+            .is_some_and(|package| !package.is_string())
+        || item.get("package").and_then(Value::as_str) != member.component_package.as_deref()
+        || request.is_some_and(|request| request["kind"].as_str() != member.kind.as_deref())
+    {
+        return Err(RecoveryRefusal::Association);
+    }
+    let members = item.as_object().ok_or(RecoveryRefusal::Malformed)?;
+    if held_identity::needs_hold(item)
+        || has_held_operand(item)
+        || members
+            .iter()
+            .any(|(name, value)| name != "request" && terminal_member_needs_context(name, value))
+    {
+        return Err(RecoveryRefusal::Unavailable);
+    }
+    let record = &item["record"];
+    let backend = match record["settled_by"].as_str() {
+        Some("result") if item["result"] == record["result"] => {
+            let label = fsl_replay::ItemLabel::deserialize(&record["result"])
+                .map_err(|_| RecoveryRefusal::Malformed)?;
+            if label == fsl_replay::ItemLabel::Proved
+                && (!record["basis"].is_object() || !record["certification"].is_string())
+            {
+                return Err(RecoveryRefusal::Malformed);
+            }
+            member.backend.as_deref()
+        }
+        Some("disposition") if item.get("result").is_none() => None,
+        _ => return Err(RecoveryRefusal::Malformed),
+    };
+    if record
+        .get("backend")
+        .is_some_and(|backend| !backend.is_string())
+        || record["backend"].as_str() != backend
+    {
+        return Err(RecoveryRefusal::Association);
+    }
+    Ok(())
+}
+
+fn terminal_member_needs_context(name: &str, value: &Value) -> bool {
+    match name {
+        "diagnostics" | "call_stack" => {
+            !value.is_null() && !value.as_array().is_some_and(Vec::is_empty)
+        }
+        "diagnostic"
+        | "load_buffering_diagnostics"
+        | "location"
+        | "locus"
+        | "where"
+        | "certificate"
+        | "certificate_document"
+        | "counterexample"
+        | "replay"
+        | "discharge" => !value.is_null(),
+        _ => match value {
+            Value::Object(object) => {
+                (object.contains_key("package")
+                    && object.contains_key("path")
+                    && object.contains_key("ordinal"))
+                    || object
+                        .iter()
+                        .any(|(name, value)| terminal_member_needs_context(name, value))
+            }
+            Value::Array(items) => items
+                .iter()
+                .any(|item| terminal_member_needs_context("", item)),
+            _ => false,
+        },
+    }
+}
+
 fn graph_free(item: &Value) -> bool {
     !matches!(
         item["result"].as_str(),
@@ -476,7 +707,9 @@ fn has_held_operand(value: &Value) -> bool {
                 .and_then(Value::as_array)
                 .is_some_and(|path| {
                     path.iter().any(|segment| {
-                        segment.get("index").is_some() || segment.get("operand").is_some()
+                        segment.get("index").is_some()
+                            || segment.get("operand").is_some()
+                            || segment.get("node").is_some_and(Value::is_number)
                     })
                 })
                 || object.values().any(has_held_operand)
@@ -540,6 +773,20 @@ fn read_receipt(
         return Err(RecoveryRefusal::Limit);
     }
     let storage = reserve_workspace(size, ceiling, exec)?;
+    require_canonical(bytes, size)?;
+    let wire: WireReceipt =
+        serde_json::from_slice(bytes).map_err(|_| RecoveryRefusal::Malformed)?;
+    if wire.members.is_empty()
+        || wire.replay_bytes > ceiling.bytes
+        || wire.projected_nodes > ceiling.projected_nodes
+        || size > wire.replay_bytes
+    {
+        return Err(RecoveryRefusal::Limit);
+    }
+    Ok((wire, storage))
+}
+
+fn require_canonical(bytes: &[u8], size: u64) -> Result<(), RecoveryRefusal> {
     let value = filament_canonical::read(bytes, size).map_err(|_| RecoveryRefusal::Malformed)?;
     let mut canonical = Vec::new();
     let mut writer =
@@ -551,17 +798,13 @@ fn read_receipt(
     if canonical != bytes {
         return Err(RecoveryRefusal::Malformed);
     }
-    drop((value, canonical));
-    let wire: WireReceipt =
-        serde_json::from_slice(bytes).map_err(|_| RecoveryRefusal::Malformed)?;
-    if wire.members.is_empty()
-        || wire.replay_bytes > ceiling.bytes
-        || wire.projected_nodes > ceiling.projected_nodes
-        || u64::try_from(bytes.len()).map_or(true, |size| size > wire.replay_bytes)
-    {
-        return Err(RecoveryRefusal::Limit);
-    }
-    Ok((wire, storage))
+    Ok(())
+}
+
+fn canonical_digest(value: &Value, max_bytes: u64) -> Result<[u8; 32], RecoveryRefusal> {
+    let bytes = canonical_json::encode_value_with_limit(value, max_bytes)
+        .map_err(|_| RecoveryRefusal::Limit)?;
+    Ok(Sha256::digest(bytes).into())
 }
 
 fn byte_count(bytes: &[u8]) -> Result<u64, RecoveryRefusal> {
