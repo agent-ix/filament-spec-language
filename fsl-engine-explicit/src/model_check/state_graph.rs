@@ -256,8 +256,8 @@ pub(super) enum ParentLink {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[implements("FR-126-AC-26")]
 pub struct GraphStats {
-    /// Model initial states generated during this exploration (test-support attribution).
-    #[cfg(feature = "test-support")]
+    /// Model initial states generated during this exploration (unit-test/test-support attribution).
+    #[cfg(any(test, feature = "test-support"))]
     pub generated_model_initial_states: u64,
     /// Distinct nodes discovered.
     pub nodes: u64,
@@ -1302,13 +1302,13 @@ fn stopped_before_exploring(
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
     let end = halt.into_end(ctx)?;
     let mut graph = explore::empty(retained_end(&end)?);
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     let graph_generated = system.generated_initial_count();
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     {
         graph.stats.generated_model_initial_states = graph_generated;
     }
-    #[cfg(not(feature = "test-support"))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let _ = (system, &mut graph);
     let mut run = StateGraphRun {
         items: views
@@ -1341,7 +1341,7 @@ fn stopped_before_exploring(
             Some(ModelCheckOutcome::StoppedShared {
                 stop,
                 stats: fsl_replay_base::model_check::outcome::RunStats {
-                    #[cfg(feature = "test-support")]
+                    #[cfg(any(test, feature = "test-support"))]
                     generated_model_initial_states: graph_generated,
                     ..fsl_replay_base::model_check::outcome::RunStats::default()
                 },
