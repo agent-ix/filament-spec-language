@@ -770,6 +770,24 @@ fn compile_typed_value_fixture(
     bounds: &filament_exact::Bounds,
     storage: &StorageBudget,
 ) -> Box<CheckedPackageV2> {
+    let emitted = emit_typed_value_fixture(source, mode, law, bounds, storage);
+    match read_checked_package(
+        emitted.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        emitted.evidence(),
+    ) {
+        CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        other => panic!("strict checked-value package read: {other:?}"),
+    }
+}
+
+fn emit_typed_value_fixture(
+    source: &str,
+    mode: CheckMode,
+    law: Option<DefinitionRole>,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+) -> fsl_replay::EmittedUnit {
     let identity = SourceIdentity::new("consumer", "checked-value.native");
     let limits = SpineLimits::default();
     let parsed = spine::parse(
@@ -805,17 +823,9 @@ fn compile_typed_value_fixture(
     )
     .expect("check checked-value fixture")
     .into_value();
-    let emitted = spine::package(&checked, limits.package, bounds.cancel())
+    spine::package(&checked, limits.package, bounds.cancel())
         .expect("emit checked-value fixture")
-        .into_value();
-    match read_checked_package(
-        emitted.package().bytes(),
-        CheckedPackageReadLimits::bounded(),
-        emitted.evidence(),
-    ) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => package,
-        other => panic!("strict checked-value package read: {other:?}"),
-    }
+        .into_value()
 }
 
 fn with_generated_scalar_goal(
@@ -844,9 +854,19 @@ fn with_witnessed_generated_goal(
     storage: &StorageBudget,
     check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
 ) {
+    with_emitted_generated_goal(compiled.package(), package, bounds, storage, check);
+}
+
+fn with_emitted_generated_goal(
+    emitted: &fsl_replay::EmittedUnit,
+    package: &CheckedPackageV2,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+    check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
+) {
     use fsl_package::{EvaluationWitnessSupplier, SourceWitnessSupplier};
 
-    let identities = SourceWitnessSupplier::new(compiled.package().shared_emission())
+    let identities = SourceWitnessSupplier::new(emitted.shared_emission())
         .supply(package, bounds, storage)
         .expect("the emitted checked unit supplies its original witness rows")
         .identities
@@ -899,16 +919,13 @@ fn try_with_generated_goal(
         .unwrap();
     let original = Occurrence::from_checked(package, &function.node_id, declaration).unwrap();
     let (parameters, body) = checked_function_parts(&function.body).unwrap();
-    let [CheckedTerm::Reference { target: input }] = parameters else {
-        panic!("one declared argument")
+    let [CheckedTerm::Reference { target: input }, ..] = parameters else {
+        panic!("at least one declared argument")
     };
     let CheckedTerm::Reference { target: result } = body else {
         panic!("one exact source body")
     };
     let identities = types.identities;
-    let input_type = package
-        .project_exact_type_bounded(input, identities, bounds, storage)
-        .unwrap();
     let result_type = package
         .project_exact_type_bounded(result, identities, bounds, storage)
         .unwrap();
@@ -922,22 +939,33 @@ fn try_with_generated_goal(
         storage,
     )
     .unwrap();
-    let input_read = census
+    let input_types = census
         .bindings()
-        .next()
-        .unwrap()
-        .project(input_type.value_type())
-        .unwrap();
+        .map(|binding| {
+            package
+                .project_exact_type_bounded(binding.target(), identities, bounds, storage)
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let mut reads = census
+        .bindings()
+        .zip(&input_types)
+        .map(|(binding, ty)| binding.project(ty.value_type()).unwrap())
+        .collect::<Vec<_>>();
+    reads.push(ReadSite::project(
+        original,
+        Phase::Entry,
+        0,
+        body,
+        result_type.value_type(),
+    ));
     let generated = OriginalMember {
         occurrence: original,
         selected,
         types: &types,
         rule: RuleKind::Function,
         bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
-        reads: vec![
-            input_read,
-            ReadSite::project(original, Phase::Entry, 0, body, result_type.value_type()),
-        ],
+        reads,
         invocation: Invocation::InputsOnly,
     };
     let checked = prepare_member(&generated, bounds, storage).map_err(|failure| match failure {

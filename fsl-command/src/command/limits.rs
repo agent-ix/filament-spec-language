@@ -866,7 +866,11 @@ mod tests {
                 "emit.output_bytes",
                 "emit.use_location_storage",
             ];
-            monitor.extend(default_engine_names());
+            monitor.extend(
+                default_engine_names().into_iter().filter(|name| {
+                    !matches!(*name, "smt.max_solver_steps" | "smt.max_solver_time")
+                }),
+            );
             expected(&monitor)
         });
         assert_eq!(

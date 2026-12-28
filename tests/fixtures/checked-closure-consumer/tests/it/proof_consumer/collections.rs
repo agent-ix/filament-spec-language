@@ -202,9 +202,21 @@ function allPositive using v(items: Sequence<Integer>[0, 4]): Boolean pure {
     forall(element in items: if element < 0 then false else 8 div element > 0)
 }
 "#;
-    let compiled = compile_fixture(source, None, &bounds, &storage);
-    let package = read_fixture(&compiled, None);
-    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+    let emitted = emit_typed_value_fixture(
+        source,
+        CheckMode::Kernel,
+        Some(DefinitionRole::IntegerDivisionTruncating),
+        &bounds,
+        &storage,
+    );
+    let CheckedPackageDispatchResult::AdmittedV2(package) = read_checked_package(
+        emitted.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        emitted.evidence(),
+    ) else {
+        panic!("the original kernel quantifier fixture admits");
+    };
+    with_emitted_generated_goal(&emitted, &package, &bounds, &storage, |goal, _| {
         let program = goal.program();
         let iteration = program
             .blocks()
