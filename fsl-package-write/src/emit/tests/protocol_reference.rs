@@ -385,7 +385,9 @@ fn prepared_protocol_target_keeps_the_exact_local_binding() {
     let unit = |name: &str| {
         let reference = REFERS_TO_FILL.replace("Fill", name);
         selecting(&format!(
-            "{reference}{}{}",
+            "object Meter {{ level: Int[0, 9]; }}\n\
+             invariant Bound using v on Meter at current {{ self.level >= 0 }}\n\
+             {reference}{}{}",
             protocol("Fill"),
             protocol("Store")
         ))
@@ -447,7 +449,7 @@ fn prepared_protocol_target_keeps_the_exact_local_binding() {
         .iter()
         .enumerate()
         .find(|(_, row)| Occurrence::from_checked(&original, &row.claim, &row.occurrence).is_some())
-        .expect("the spine model also emits a genuine checked requirement");
+        .expect("the authored invariant emits a genuine checked requirement");
     let claim = Occurrence::from_checked(&original, &row.claim, &row.occurrence).unwrap();
     let job = ProofJob::select(&original, claim, row_index, row.kind, &bounds)
         .expect("the already checked requirement joins its original occurrence");
@@ -789,7 +791,6 @@ fn protocol_carrier_consuming_slot_keeps_source_visits_and_refuses_unlocated_sec
 
     let packages = crate::emit::tests::model_input([SPINE_MODEL_DOCUMENT]).unwrap();
     let declarations = assemble_with_models(text.as_bytes(), &packages).unwrap();
-    let regions = declarations.regions();
     let graph = declarations
         .check(
             CheckMode::Linked,
@@ -841,10 +842,7 @@ fn protocol_carrier_consuming_slot_keeps_source_visits_and_refuses_unlocated_sec
         carrier: key.clone(),
         applied: false,
     });
-    let location_region = |location: &_| regions.region(location);
-    let request = crate::EmitRequest::new(crate::EmitLimits::fixture())
-        .regions(&location_region)
-        .probe(&probe);
+    let request = crate::EmitRequest::new(crate::EmitLimits::fixture()).probe(&probe);
     let refusal = if crate::has_original_source_operation(&package) {
         crate::original_source_operation(&package)
             .unwrap()
@@ -853,7 +851,10 @@ fn protocol_carrier_consuming_slot_keeps_source_visits_and_refuses_unlocated_sec
         crate::emit(&package, &request)
     }
     .expect_err("consuming use has no source-map entry for the second occurrence");
-    assert!(probe.borrow().applied);
+    assert!(
+        probe.borrow().applied,
+        "refused before the source-map override: {refusal:?}"
+    );
     assert!(
         matches!(
             refusal,

@@ -39,6 +39,7 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";
     }
     body B using v on Sub::measure(m) { m }
     body C using v on Order::measure(n) { n }
+    pre Nonnegative using v on Sub::measure { m >= 0 }
     invariant J using v on Sub at current { self.total >= 0 }";
 
 const LIBRARY: &str = "language \"ix:native\" edition \"1-draft\";
@@ -269,7 +270,11 @@ impl GenerateExecutor for Executor {
                 owner
             );
         }
-        assert!(measure.anchor().is_some());
+        let anchor = measure
+            .anchor()
+            .expect("the checked precondition anchors measure");
+        assert_eq!(anchor.operation(), "measure");
+        assert_eq!(anchor.context(), &measure.declaring().node_id);
         assert!(tally.anchor().is_none());
         GenerateExecution {
             settlement: unsupported(),
