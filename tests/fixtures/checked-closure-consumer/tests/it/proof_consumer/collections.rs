@@ -21,7 +21,7 @@ fn generated_collection_size_matches_native_members_in_each_collection_kind() {
         );
         let compiled = compile_fixture(&source, None, &bounds, &storage);
         let package = read_fixture(&compiled, None);
-        with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+        with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
             let read = goal
                 .program()
                 .site_instructions()
@@ -67,7 +67,7 @@ function hasTrue using v(items: Bag<Boolean>[0, 3]): Boolean pure { contains(ite
 "#;
     let compiled = compile_fixture(source, None, &bounds, &storage);
     let package = read_fixture(&compiled, None);
-    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
         let input = goal
             .program()
             .site_instructions()
@@ -111,13 +111,13 @@ fn generated_collection_conversion_preserves_native_order_and_duplicate_removal(
     let (bounds, storage) = execution();
     let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
-function unique using v(items: Sequence<Boolean>[0, 3]): OrderedSet<Boolean>[0, 3] pure {
+function collectUnique using v(items: Sequence<Boolean>[0, 3]): OrderedSet<Boolean>[0, 3] pure {
     convert<OrderedSet<Boolean>[0, 3]>(items)
 }
 "#;
     let compiled = compile_fixture(source, None, &bounds, &storage);
     let package = read_fixture(&compiled, None);
-    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
         let input = goal
             .program()
             .site_instructions()
@@ -181,7 +181,7 @@ function joinItems using v(items: Sequence<Sequence<Boolean>[0, 3]>[0, 3]): Sequ
 "#;
     let compiled = compile_fixture(source, None, &bounds, &storage);
     let package = read_fixture(&compiled, None);
-    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
         let input = goal
             .program()
             .site_instructions()

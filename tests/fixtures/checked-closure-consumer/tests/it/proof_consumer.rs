@@ -810,6 +810,39 @@ fn with_generated_scalar_goal(
     storage: &StorageBudget,
     check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
 ) {
+    with_generated_goal(
+        package,
+        &SelectedExactIdentities::default(),
+        bounds,
+        storage,
+        check,
+    );
+}
+
+fn with_witnessed_generated_goal(
+    compiled: &CheckedClosureCompilation,
+    package: &CheckedPackageV2,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+    check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
+) {
+    use fsl_package::{EvaluationWitnessSupplier, SourceWitnessSupplier};
+
+    let identities = SourceWitnessSupplier::new(compiled.package().shared_emission())
+        .supply(package, bounds, storage)
+        .expect("the emitted checked unit supplies its original witness rows")
+        .identities
+        .expect("the original fixture has selected exact identities");
+    with_generated_goal(package, &identities, bounds, storage, check);
+}
+
+fn with_generated_goal(
+    package: &CheckedPackageV2,
+    identities: &SelectedExactIdentities,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+    check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
+) {
     let function = package
         .resolved_graph()
         .nodes
@@ -834,16 +867,15 @@ fn with_generated_scalar_goal(
     let CheckedTerm::Reference { target: result } = body else {
         panic!("one exact source body")
     };
-    let identities = SelectedExactIdentities::default();
     let types = OriginalTypes {
-        identities: &identities,
+        identities,
         nominal: None,
     };
     let input_type = package
-        .project_exact_type_bounded(input, &identities, bounds, storage)
+        .project_exact_type_bounded(input, identities, bounds, storage)
         .unwrap();
     let result_type = package
-        .project_exact_type_bounded(result, &identities, bounds, storage)
+        .project_exact_type_bounded(result, identities, bounds, storage)
         .unwrap();
     let selected = MemberOrigin::Function(original);
     let census = original_reads(
