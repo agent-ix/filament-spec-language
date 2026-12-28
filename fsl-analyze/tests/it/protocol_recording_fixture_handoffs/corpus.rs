@@ -219,8 +219,15 @@ fn pinned_prot_019_package_vectors_are_strictly_admitted() {
             .iter()
             .find(|row| row["obligation"]["kind"] == "window")
             .expect("PROT-019 records its window obligation");
-        assert_eq!(obligation["verdict"], expected_verdict, "{case}");
-        assert_eq!(obligation["cause"].as_str(), expected_cause, "{case}");
+        assert_eq!(
+            obligation["verdict"], expected_verdict,
+            "{case}: {document}"
+        );
+        assert_eq!(
+            obligation["cause"].as_str(),
+            expected_cause,
+            "{case}: {document}"
+        );
         assert_eq!(obligation["witness"], serde_json::json!([1]), "{case}");
     }
 }
