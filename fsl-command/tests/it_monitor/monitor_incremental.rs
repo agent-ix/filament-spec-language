@@ -2124,8 +2124,24 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
             .expect("settled timestamped clause retains progress metadata"),
     )
     .unwrap();
-    assert_eq!(progress_before["fixed"], 1);
-    assert_eq!(progress_before["positions"][0]["stamp"], 3);
+    assert_eq!(progress_before["fixed"], 0);
+    let pending_before = progress_before["positions"].as_array().unwrap();
+    assert_eq!(
+        pending_before
+            .iter()
+            .map(|position| (
+                position["stamp"].as_u64().unwrap(),
+                position["order"]["key"].as_i64().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (3_u64, 0_i64),
+            (4_u64, 9_i64),
+            (3_u64, 1_i64),
+            (4_u64, 0_i64),
+            (5_u64, 0_i64),
+        ]
+    );
 
     assert!(matches!(
         failed.assert_progress_with_checkpoint(progress(3), &cancel, &|| {

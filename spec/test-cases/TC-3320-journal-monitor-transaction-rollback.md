@@ -18,8 +18,8 @@ an uninterrupted control.
 
 1. Open two progress-carrying clauses over one source. Give the first a
    timestamped finite window with equal-stamp ties and a late arrival. Advance
-   it until its `ClauseProgress` has an already-fixed prefix and a pending
-   suffix. Keep the second clause pending.
+   it until its settled `ClauseProgress` has retained positions, then append a
+   tied, out-of-order suffix. Keep the second clause pending.
 2. Save checkpoint bytes and the next accepted position. On `assert_progress`,
    let the first clause sort its pending suffix and remove the covered prefix,
    then cancel from the checkpoint callback. Assert that checkpoint bytes and

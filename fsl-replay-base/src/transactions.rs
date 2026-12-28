@@ -335,6 +335,22 @@ mod tests {
 
     #[test]
     #[trace("FR-643-AC-29")]
+    fn suffix_permutation_leaves_fixed_prefix_untouched_and_reversible() {
+        let original = vec![(9, 'p'), (2, 'a'), (0, 'b'), (1, 'c'), (3, 'd')];
+        let mut values = original.clone();
+        let mut journal = VecJournal::new(&values);
+
+        journal
+            .permute_then_remove(&mut values, 1..5, &[0, 2, 3, 1, 4], 1..3)
+            .unwrap();
+        assert_eq!(values, [(9, 'p'), (2, 'a'), (3, 'd')]);
+
+        journal.rollback(&mut values);
+        assert_eq!(values, original);
+    }
+
+    #[test]
+    #[trace("FR-643-AC-29")]
     fn commit_keeps_all_edits() {
         let mut values = vec![1, 2];
         let mut journal = VecJournal::new(&values);
