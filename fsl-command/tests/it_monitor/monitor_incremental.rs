@@ -2053,6 +2053,16 @@ fn later_clause_progress_limit_rolls_back_an_earlier_settlement() {
 #[test]
 #[trace("FR-643-AC-29")]
 fn later_timestamped_progress_refusal_rolls_back_sorted_and_drained_prefix() {
+    fn at(sample: &str, stamp: u64, key: i64) -> MonitorObservation<'_> {
+        MonitorObservation {
+            order_key: Some(spine::TimestampedOrderKey {
+                authority: "fixture".into(),
+                key,
+            }),
+            ..stamped(sample, stamp)
+        }
+    }
+
     let world = world_source(&format!(
         "{UNIT}\n\
          temporal First using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) when (q.level = 1) {{ eventually[0,5] holds(r.level = 2) }}\n\
@@ -2093,13 +2103,6 @@ fn later_timestamped_progress_refusal_rolls_back_sorted_and_drained_prefix() {
     let three = text(3);
     let four = text(4);
     let five = text(5);
-    let at = |sample: &str, stamp: u64, key: i64| MonitorObservation {
-        order_key: Some(spine::TimestampedOrderKey {
-            authority: "fixture".into(),
-            key,
-        }),
-        ..stamped(sample, stamp)
-    };
     let mut failed = open();
     let mut uninterrupted = open();
     for session in [&mut failed, &mut uninterrupted] {

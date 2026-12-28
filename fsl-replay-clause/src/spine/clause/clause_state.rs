@@ -318,11 +318,11 @@ struct Seen {
 /// `Timestamped` trace: ascending stamp, then order authority and key (a
 /// keyed position before an unkeyed one), then identity.
 fn canonical_order(left: &Seen, right: &Seen) -> std::cmp::Ordering {
-    let key = |seen: &Seen| {
+    fn key(seen: &Seen) -> Option<(&str, i64)> {
         seen.order_key
             .as_ref()
             .map(|order| (order.authority.as_str(), order.key))
-    };
+    }
     left.stamp
         .cmp(&right.stamp)
         .then_with(|| match (key(left), key(right)) {
