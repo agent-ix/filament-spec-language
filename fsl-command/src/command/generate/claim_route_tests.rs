@@ -80,6 +80,9 @@ impl GenerateExecutor for Recorder {
         let subject = package.subject().clone();
         let mut selections = Vec::new();
         for (index, item) in items.iter().enumerate() {
+            if item.claim == "Wrapped" {
+                assert_eq!(package.dependencies().len(), 1);
+            }
             if self.settle_all {
                 selections.push(GenerateSelection::Settled(
                     GenerateSettlement::from_diagnostic(
@@ -577,6 +580,14 @@ fn original_signature_routes_a_wrapped_protocol_clause_before_body_evaluation() 
         include_str!("../../../tests/fixtures/cli-contract/counter.semantic-ir.json"),
     )
     .unwrap();
+    std::fs::write(
+        root.join("library.native"),
+        r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function ready using v(n: Int[0, 2]): Boolean pure { n = 0 }
+"#,
+    )
+    .unwrap();
     let models = json!([{
         "format":"semantic-ir/2.0.0",
         "source":{"file":"counter.json","authority":"test","identity":"test/counter",
@@ -585,9 +596,10 @@ fn original_signature_routes_a_wrapped_protocol_clause_before_body_evaluation() 
     let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
+import "test/ready-lib" as lib;
 model M = "test/counter";
 function Decoy using v(n: Int[0, 2]): Boolean pure { n = 0 and (protocol Other) }
-function Wrapped using v(n: Int[0, 2]): Boolean pure { n = 0 and (protocol Wanted) }
+function Wrapped using v(n: Int[0, 2]): Boolean pure { lib::ready(n) and (protocol Wanted) }
 protocol Wanted using p over (input: M::Counter) on origin {
     role Actor on M::Counter;
     run sequence Main { }
@@ -599,7 +611,17 @@ protocol Other using p over (input: M::Counter) on origin {
     finish End as (outcome: Boolean) { true };
 }
 "#;
-    compile(root, source, json!({"models":models}));
+    compile(
+        root,
+        source,
+        json!({
+            "models": models,
+            "libraries": [{"identity": "test/ready-lib", "source": {
+                "file": "library.native", "authority": "test",
+                "identity": "test/ready-lib", "document": "Ready", "formal_revision": 1
+            }}]
+        }),
+    );
     let mut request = package_items(json!([item("Wrapped")]));
     request["models"] = models;
     let path = write_request(root, request);

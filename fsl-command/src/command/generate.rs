@@ -410,13 +410,15 @@ impl GeneratePackageInputs {
         bounds: &'a filament_exact::Bounds,
         storage: &'a filament_exact::StorageBudget,
     ) -> GeneratePackageRequirementRows<'a> {
-        GeneratePackageRequirementRows::with_supply(
+        let mut rows = GeneratePackageRequirementRows::with_supply(
             &self.package,
             &self.identity_rows,
             self.equality_rows.as_deref(),
             bounds,
             storage,
-        )
+        );
+        rows.dependencies = self.dependencies();
+        rows
     }
     /// Derive a single owned candidate context and route item from the
     /// strictly admitted package, charging the same native-join ledger used
@@ -474,13 +476,7 @@ impl GeneratePackageInputs {
         } else {
             None
         };
-        let rows = GeneratePackageRequirementRows::with_supply(
-            &self.package,
-            &self.identity_rows,
-            self.equality_rows.as_deref(),
-            bounds,
-            storage,
-        );
+        let rows = self.requirement_rows(bounds, storage);
         rows.route_context(
             row_index,
             request_index,
@@ -519,14 +515,9 @@ impl GeneratePackageInputs {
             ClaimRoute::Row(row_index) => {
                 self.route_context(*row_index, request_index, subject, bounds, storage)
             }
-            ClaimRoute::FunctionClause(claim) => GeneratePackageRequirementRows::with_supply(
-                &self.package,
-                &self.identity_rows,
-                self.equality_rows.as_deref(),
-                bounds,
-                storage,
-            )
-            .function_clause_context(claim, request_index, subject),
+            ClaimRoute::FunctionClause(claim) => self
+                .requirement_rows(bounds, storage)
+                .function_clause_context(claim, request_index, subject),
         }
     }
     /// Whether the selected strict package row needs model admission for its
@@ -1131,6 +1122,7 @@ pub struct GeneratePackageRequirementRows<'a> {
     rows: &'a [filament_contract_model::RequirementItemRow],
     identity_rows: Option<&'a fsl_package::ReadIdentityRows>,
     equality_rows: Option<&'a fsl_package::ReadEqualityRows>,
+    dependencies: &'a [fsl_package::DependencyArtifact],
     bounds: &'a filament_exact::Bounds,
     storage: &'a filament_exact::StorageBudget,
 }
@@ -1235,6 +1227,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             rows: package.requirement_items(),
             identity_rows: None,
             equality_rows: None,
+            dependencies: &[],
             bounds,
             storage,
         }
@@ -1254,6 +1247,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             rows: package.requirement_items(),
             identity_rows: Some(identity_rows),
             equality_rows,
+            dependencies: &[],
             bounds,
             storage,
         }
@@ -1562,6 +1556,13 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             }
         };
         let bare = fsl_package::BarePackage::new(self.package)
+            .with_dependency_artifacts(self.dependencies, self.bounds, self.storage)
+            .map_err(|failure| match failure {
+                fsl_package_base::DependencyJoinRefusal::Native(failure) => {
+                    native_join(Box::new(failure))
+                }
+                failure => unread(failure.to_string()),
+            })?
             .with_supply(
                 fsl_package::BareSupply {
                     identities,
