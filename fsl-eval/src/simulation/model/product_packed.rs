@@ -9,7 +9,6 @@ use filament_exact::{Value, ValueType};
 use fsl_eval_kernel::model_rows::{ModelRowArena, ProductKey};
 use fsl_semantics::model::state::{ModelState, StateObjects};
 use ix_trace_rs::implements;
-use triomphe::Arc as SharedArc;
 
 use super::{retained, ModelSimState, ModelSystem};
 
@@ -54,50 +53,83 @@ impl PreparedProductDirectory {
 
 impl ModelSystem<'_> {
     #[implements("FR-101-AC-21")]
-    fn product_key_schema(&self) -> Option<SharedArc<[u8]>> {
-        self.product_key_schema
-            .get_or_init(|| {
-                let mut identity = Vec::new();
-                identity.try_reserve(1).ok()?;
-                identity.push(1);
-                for population in &self.populations {
-                    append_identity_text(&mut identity, &population.key.package)?;
-                    append_identity_text(&mut identity, &population.key.node)?;
-                    let [member_type] = population.member_types.as_slice() else {
-                        return None;
-                    };
-                    append_identity_text(&mut identity, &member_type.package)?;
-                    append_identity_text(&mut identity, &member_type.node)?;
-                    let universe = self.universes.get(&population.key)?;
-                    identity.try_reserve(8).ok()?;
-                    identity.extend_from_slice(&u64::try_from(universe.len()).ok()?.to_le_bytes());
-                    for object in universe {
-                        append_identity_text(&mut identity, object)?;
+    fn product_key_schema_bytes(&self) -> Option<usize> {
+        let mut bytes = 1_usize;
+        for population in &self.populations {
+            bytes = identity_text_len(bytes, population.key.package.len())?;
+            bytes = identity_text_len(bytes, population.key.node.len())?;
+            let [member_type] = population.member_types.as_slice() else {
+                return None;
+            };
+            bytes = identity_text_len(bytes, member_type.package.len())?;
+            bytes = identity_text_len(bytes, member_type.node.len())?;
+            let universe = self.universes.get(&population.key)?;
+            bytes = bytes.checked_add(8)?;
+            for object in universe {
+                bytes = identity_text_len(bytes, object.len())?;
+            }
+            let fields = self.fields.get(member_type)?;
+            bytes = bytes.checked_add(8)?;
+            for field in fields.iter() {
+                bytes = identity_text_len(bytes, field.key.package.len())?;
+                bytes = identity_text_len(bytes, field.key.node.len())?;
+                bytes = bytes.checked_add(2)?;
+                match &*field.value_type {
+                    ValueType::Boolean => {}
+                    ValueType::Int(interval) => {
+                        interval.lower().to_u64()?;
+                        interval.upper().to_u64()?;
+                        bytes = bytes.checked_add(16)?;
                     }
-                    let fields = self.fields.get(member_type)?;
-                    identity.try_reserve(8).ok()?;
-                    identity.extend_from_slice(&u64::try_from(fields.len()).ok()?.to_le_bytes());
-                    for field in fields.iter() {
-                        append_identity_text(&mut identity, &field.key.package)?;
-                        append_identity_text(&mut identity, &field.key.node)?;
-                        identity.try_reserve(2 + 16).ok()?;
-                        identity.push(u8::from(field.optional));
-                        match &*field.value_type {
-                            ValueType::Boolean => identity.push(0),
-                            ValueType::Int(interval) => {
-                                let lower = interval.lower().to_u64()?;
-                                let upper = interval.upper().to_u64()?;
-                                identity.push(1);
-                                identity.extend_from_slice(&lower.to_le_bytes());
-                                identity.extend_from_slice(&upper.to_le_bytes());
-                            }
-                            _ => return None,
-                        }
-                    }
+                    _ => return None,
                 }
-                Some(SharedArc::from(identity))
-            })
-            .clone()
+            }
+        }
+        Some(bytes)
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn product_key_schema(&self) -> Option<Vec<u8>> {
+        let schema_bytes = self.product_key_schema_bytes()?;
+        let mut identity = Vec::new();
+        identity.try_reserve_exact(schema_bytes).ok()?;
+        identity.push(1);
+        for population in &self.populations {
+            append_identity_text(&mut identity, &population.key.package)?;
+            append_identity_text(&mut identity, &population.key.node)?;
+            let [member_type] = population.member_types.as_slice() else {
+                return None;
+            };
+            append_identity_text(&mut identity, &member_type.package)?;
+            append_identity_text(&mut identity, &member_type.node)?;
+            let universe = self.universes.get(&population.key)?;
+            identity.try_reserve(8).ok()?;
+            identity.extend_from_slice(&u64::try_from(universe.len()).ok()?.to_le_bytes());
+            for object in universe {
+                append_identity_text(&mut identity, object)?;
+            }
+            let fields = self.fields.get(member_type)?;
+            identity.try_reserve(8).ok()?;
+            identity.extend_from_slice(&u64::try_from(fields.len()).ok()?.to_le_bytes());
+            for field in fields.iter() {
+                append_identity_text(&mut identity, &field.key.package)?;
+                append_identity_text(&mut identity, &field.key.node)?;
+                identity.try_reserve(2 + 16).ok()?;
+                identity.push(u8::from(field.optional));
+                match &*field.value_type {
+                    ValueType::Boolean => identity.push(0),
+                    ValueType::Int(interval) => {
+                        let lower = interval.lower().to_u64()?;
+                        let upper = interval.upper().to_u64()?;
+                        identity.push(1);
+                        identity.extend_from_slice(&lower.to_le_bytes());
+                        identity.extend_from_slice(&upper.to_le_bytes());
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        Some(identity)
     }
 
     /// The conservative backing envelope of an existing native donor directory.
@@ -117,10 +149,23 @@ impl ModelSystem<'_> {
     #[doc(hidden)]
     #[must_use]
     pub fn product_packing_conversion_bytes(&self, donor: &ModelSimState) -> usize {
+        let Some(schema_bytes) = self.product_key_schema_bytes() else {
+            return usize::MAX;
+        };
+        self.product_packing_conversion_bytes_with_schema(donor, schema_bytes)
+    }
+
+    #[implements("FR-101-AC-22")]
+    fn product_packing_conversion_bytes_with_schema(
+        &self,
+        donor: &ModelSimState,
+        schema_bytes: usize,
+    ) -> usize {
         self.product_packing_shell_bytes(donor)
             .saturating_add(std::mem::size_of::<PreparedProductDirectory>())
             .saturating_add(ModelRowArena::one_row_storage_bytes(PRODUCT_RECORD_BYTES))
-            .saturating_add(self.product_key_schema().map_or(0, |schema| schema.len()))
+            .saturating_add(schema_bytes)
+            .saturating_add(2 * std::mem::size_of::<usize>())
     }
 
     /// Initialize a complete packed sidecar without changing the original state.
@@ -139,7 +184,13 @@ impl ModelSystem<'_> {
         if test_support::packing_is_off() {
             return None;
         }
-        available.checked_sub(self.product_packing_conversion_bytes(donor))?;
+        let schema_bytes = self.product_key_schema_bytes()?;
+        available
+            .checked_sub(self.product_packing_conversion_bytes_with_schema(donor, schema_bytes))?;
+        let schema = self.product_key_schema()?;
+        available.checked_sub(
+            self.product_packing_conversion_bytes_with_schema(donor, schema.capacity()),
+        )?;
         let populations = &state.state().populations;
         let donor_populations = &donor.state().populations;
         if populations.is_empty()
@@ -157,7 +208,6 @@ impl ModelSystem<'_> {
             return None;
         }
         let mut record = [0; PRODUCT_RECORD_BYTES];
-        let schema = self.product_key_schema()?;
         let mut offset = 0;
         self.product_bits(state.state(), |word, width| {
             for bit in 0..width {
@@ -304,6 +354,11 @@ fn append_identity_text(identity: &mut Vec<u8>, value: &str) -> Option<()> {
     identity.extend_from_slice(&u64::try_from(value.len()).ok()?.to_le_bytes());
     identity.extend_from_slice(value.as_bytes());
     Some(())
+}
+
+#[implements("FR-101-AC-21")]
+fn identity_text_len(current: usize, text_len: usize) -> Option<usize> {
+    current.checked_add(8)?.checked_add(text_len)
 }
 
 fn scalar(ty: &ValueType, value: Option<&Value>) -> Option<(u64, u8)> {

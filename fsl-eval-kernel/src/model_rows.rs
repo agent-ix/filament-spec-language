@@ -820,7 +820,7 @@ fn compare_locked_rows(
 #[derive(Debug)]
 pub struct ProductKey {
     owner: Arc<OwnerTag>,
-    schema: Arc<[u8]>,
+    schema: Vec<u8>,
     rows: Vec<ModelRowId>,
 }
 
@@ -828,7 +828,7 @@ impl ProductKey {
     /// Build an ordered product key from rows owned by `arena`.
     #[implements("FR-101-AC-21")]
     pub fn new(arena: &ModelRowArena, rows: Vec<ModelRowId>) -> Result<Self, ModelRowError> {
-        Self::new_scoped(arena, rows, Arc::<[u8]>::from(Vec::<u8>::new()))
+        Self::new_scoped(arena, rows, Vec::new())
     }
 
     /// Build an ordered product key with an exact checked-layout identity.
@@ -837,7 +837,7 @@ impl ProductKey {
     pub fn new_scoped(
         arena: &ModelRowArena,
         rows: Vec<ModelRowId>,
-        schema: Arc<[u8]>,
+        schema: Vec<u8>,
     ) -> Result<Self, ModelRowError> {
         if rows.iter().any(|row| !arena.owns(row)) {
             return Err(ModelRowError::WrongOwner);
@@ -968,20 +968,12 @@ mod tests {
         let left_row = left.intern(b"same row").expect("row allocation");
         let right_row = right.intern(b"same row").expect("row allocation");
         let left_key =
-            ProductKey::new_scoped(&left, vec![left_row], triomphe::Arc::from(&b"schema-a"[..]))
+            ProductKey::new_scoped(&left, vec![left_row], b"schema-a".to_vec()).expect("one owner");
+        let same_schema =
+            ProductKey::new_scoped(&right, vec![right_row.clone()], b"schema-a".to_vec())
                 .expect("one owner");
-        let same_schema = ProductKey::new_scoped(
-            &right,
-            vec![right_row.clone()],
-            triomphe::Arc::from(&b"schema-a"[..]),
-        )
-        .expect("one owner");
-        let other_schema = ProductKey::new_scoped(
-            &right,
-            vec![right_row],
-            triomphe::Arc::from(&b"schema-b"[..]),
-        )
-        .expect("one owner");
+        let other_schema = ProductKey::new_scoped(&right, vec![right_row], b"schema-b".to_vec())
+            .expect("one owner");
         assert!(left_key
             .structurally_eq(&left, &same_schema, &right)
             .expect("same schema compares across owners"));
