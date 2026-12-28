@@ -402,7 +402,8 @@ pub fn encode_hyper_script(
     let constants = depth
         .saturating_add(1)
         .saturating_mul(per_position)
-        .saturating_add(depth.saturating_mul(symbolic_parameters));
+        .saturating_add(depth.saturating_mul(symbolic_parameters))
+        .saturating_add(depth.saturating_add(1).saturating_mul(symbolic_parameters));
     if constants > limits.max_constants {
         return Err(too_large(
             Measure::Constants,
@@ -1111,18 +1112,6 @@ impl<'q> Product<'q, '_> {
                 if position < depth {
                     declare_parameters(self.symbolic(variable)?, &copy, &mut script, self.route())?;
                 }
-                let failure = StateCopy::hyper_failure(
-                    position,
-                    self.variables
-                        .get(variable)
-                        .ok_or_else(|| FAULT("a name for each trace variable"))?,
-                );
-                declare_parameters(
-                    self.symbolic(variable)?,
-                    &failure,
-                    &mut script,
-                    self.route(),
-                )?;
             }
             self.check_size(&script)?;
         }
@@ -1136,15 +1125,6 @@ impl<'q> Product<'q, '_> {
                     for range in parameter_ranges(self.symbolic(variable)?, &copy, self.route())? {
                         script.assert(&range, bounds, storage)?;
                     }
-                }
-                let failure = StateCopy::hyper_failure(
-                    position,
-                    self.variables
-                        .get(variable)
-                        .ok_or_else(|| FAULT("a name for each trace variable"))?,
-                );
-                for range in parameter_ranges(self.symbolic(variable)?, &failure, self.route())? {
-                    script.assert(&range, bounds, storage)?;
                 }
             }
             if let Some(table) = self.monitor() {

@@ -738,14 +738,11 @@ below hold for every TP-2 item.
      the monitor constants `m<i>.<n>` in instance order, then `h<i>`, followed
      by each symbolic transition-parameter tuple for the step beginning at
      that position in receiver, operation and parameter order, named
-     `s<i>.a<receiver-index>.o<operation-index>.p<parameter-index>`, then each
-     independent symbolic partiality-witness tuple for an operation whose
-     precondition or postcondition failure is expanded at copy `i`, named
-     `f<i>.a<receiver-index>.o<operation-index>.p<parameter-index>`;
+     `s<i>.a<receiver-index>.o<operation-index>.p<parameter-index>`;
   3. the range assertions, position by position: one per ranged value
      constant of copy `i` in declaration order, then each `m<i>.<n>`'s in
-     instance order, then the symbolic transition-parameter type ranges and
-     partiality-witness type ranges in their respective declaration order;
+     instance order, then the symbolic transition-parameter type ranges in
+     receiver, operation and parameter order;
   4. for `Unrolling` and `InductionBase`, the initial-state predicate on
      copy 0, the disjunction over the subject's initial states in their
      list order, each the conjunction of its field values in declaration
@@ -796,7 +793,7 @@ this order, and check each before it builds the terms the measure counts:
 
 | Measure | Counts | Limit |
 | --- | --- | --- |
-| `constants` | `declare-const` commands: `depth + 1` times the constants of one position, every `m<i>.<n>` and `h<i>` included, plus every symbolic operation-parameter constant for each encoded transition step and each position's independent partiality-failure witness tuple, per receiver and operation | 1,048,576 (2^20) |
+| `constants` | State, monitor and end-flag `declare-const` commands, plus each symbolic transition-tuple dimension and each existential partiality-failure witness dimension at every expanded state position, per receiver and operation | 1,048,576 (2^20) |
 | `applications` | applications of one step: receivers times operations times each finite enumerated parameter-domain size, with each symbolic parameter dimension counted as one, summed over the operations | 65,536 (2^16) |
 | `monitor-atoms` | members of a monitor item's model letter, a guarded item's condition included | 8 |
 | `monitor-states` | monitor states the item's one tabulation reaches, the same for every instance | 64 |
@@ -1210,12 +1207,12 @@ ADR-023 HV-3 reads.
   type-range assertions follow the field ranges of that position, in trace
   variable, receiver, operation and parameter order. A joint operation step
   reads exactly its own component tuple's parameter symbols. At every
-  position `i`, the query SHALL also declare an independent failure-witness
-  tuple for each symbolic parameter dimension, named
+  position `i`, every expanded precondition or postcondition failure formula
+  SHALL existentially bind an independent failure-witness tuple for each
+  symbolic parameter dimension, named
   `f<i>.<trace-variable>.a<receiver-index>.o<operation-index>.p<parameter-index>`.
-  Its type-range assertions follow the transition parameter ranges. Expanded
-  precondition and postcondition failure terms read this witness tuple, never
-  the transition tuple for that position.
+  Its type ranges are conjoined inside the existential. Failure formulas do
+  not reuse the transition tuple for that position.
 - **Initial states.** `InductionBase` SHALL assert each trace variable's
   subject's initial-state predicate on that variable's copy 0, one
   assertion per variable in quantifier order, so the initial joint states

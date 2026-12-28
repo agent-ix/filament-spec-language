@@ -521,8 +521,8 @@ impl CopyFacts {
                 route,
             ) {
                 Ok((pre, post, enable)) => {
-                    precondition_failures.push(pre);
-                    postcondition_failures.push(post);
+                    precondition_failures.push(application.failure_witness(pre, copy, route)?);
+                    postcondition_failures.push(application.failure_witness(post, copy, route)?);
                     if terminal {
                         if let Some(enable) = enable {
                             if application.has_symbolic_arguments() {
@@ -795,6 +795,84 @@ impl<'s, 'a> Application<'s, 'a> {
             .any(|argument| matches!(argument, ApplicationArgument::Symbol(_)))
     }
 
+    /// Existentially bind a separate admissible tuple for an operation
+    /// partiality witness. A failure means at least one translated argument
+    /// tuple makes the precondition or postcondition undefined.
+    #[implements("FR-315-AC-70")]
+    fn failure_witness(
+        &self,
+        failure: Term,
+        copy: &StateCopy,
+        route: (&Bounds, &StorageBudget),
+    ) -> Result<Term, SmtEncodingRefusal> {
+        let symbolic: Vec<(usize, FieldSort)> = self
+            .arguments
+            .iter()
+            .enumerate()
+            .filter_map(|(index, argument)| {
+                if !matches!(argument, ApplicationArgument::Symbol(_)) {
+                    return None;
+                }
+                let (_, value_type) = self.operation.parameters.get(index)?;
+                let Ok(sort) = translated_sort(value_type, route.0, route.1).ok()? else {
+                    return None;
+                };
+                Some((index, sort))
+            })
+            .collect();
+        if symbolic.is_empty() {
+            return Ok(failure);
+        }
+        let mut declarations = Vec::new();
+        let mut ranges = Vec::new();
+        let mut body = failure.text(route.0, route.1)?;
+        let mut substitutions = Vec::new();
+        for (index, sort) in symbolic {
+            let free = format!(
+                "{}.a{}.o{}.p{}",
+                copy.parameter_name(),
+                self.receiver,
+                self.operation_index,
+                index
+            );
+            let bound = format!(
+                "f{}.a{}.o{}.p{}",
+                copy.name().strip_prefix('s').unwrap_or(copy.name()),
+                self.receiver,
+                self.operation_index,
+                index
+            );
+            substitutions.push((free, bound.clone()));
+            match sort {
+                FieldSort::Bool => declarations.push(format!("({bound} Bool)")),
+                FieldSort::Int(range) => {
+                    declarations.push(format!("({bound} Int)"));
+                    if let Some((lower, upper)) = range {
+                        ranges
+                            .push(Term::constant(&bound).within(&lower, &upper, route.0, route.1)?);
+                    }
+                }
+                FieldSort::Exact(_) => {
+                    return Err(Refusal::OutOfFragment {
+                        form: "a symbolic partiality witness without an SMT sort",
+                        locus: crate::smt::refusal::ExpressionLocus {
+                            clause: self.operation.name.clone(),
+                            node: 0,
+                            component: Some("parameter".to_owned()),
+                        },
+                    }
+                    .into());
+                }
+            }
+        }
+        body = substitute_symbols(&body, &substitutions);
+        let guard = Term::all(ranges).text(route.0, route.1)?;
+        Ok(Term::raw(format!(
+            "(exists ({}) (and {guard} {body}))",
+            declarations.join(" ")
+        )))
+    }
+
     #[implements("FR-315-AC-70")]
     fn terminal_exclusion(
         &self,
@@ -881,19 +959,9 @@ impl<'s, 'a> Application<'s, 'a> {
                 }
             }
         }
-        // Replace in two passes so a generated binder such as `u0...p10`
-        // cannot itself be rewritten while replacing the free `p1` name.
-        let placeholders: Vec<(String, String)> = substitutions
-            .iter()
-            .enumerate()
-            .map(|(index, (free, _))| (free.clone(), format!("__smt_substitution_{index}__")))
-            .collect();
-        for (free, placeholder) in &placeholders {
-            body = replace_symbol(&body, free, placeholder);
-        }
-        for ((_, bound), (_, placeholder)) in substitutions.iter().zip(&placeholders) {
-            body = replace_symbol(&body, placeholder, bound);
-        }
+        // Two-phase symbol substitution prevents generated binders from
+        // becoming inputs to a later replacement.
+        body = substitute_symbols(&body, &substitutions);
         let guard = Term::all(ranges).text(route.0, route.1)?;
         Ok(Term::raw(format!(
             "(forall ({}) (=> {guard} (not {body})))",
@@ -984,22 +1052,38 @@ fn replace_symbol(source: &str, needle: &str, replacement: &str) -> String {
     result
 }
 
+/// Replace a set of symbols simultaneously using temporary names.
+fn substitute_symbols(source: &str, substitutions: &[(String, String)]) -> String {
+    let placeholders: Vec<(String, String)> = substitutions
+        .iter()
+        .enumerate()
+        .map(|(index, (free, _))| (free.clone(), format!("__smt_substitution_{index}__")))
+        .collect();
+    let mut body = source.to_owned();
+    for (free, placeholder) in &placeholders {
+        body = replace_symbol(&body, free, placeholder);
+    }
+    for ((_, bound), (_, placeholder)) in substitutions.iter().zip(&placeholders) {
+        body = replace_symbol(&body, placeholder, bound);
+    }
+    body
+}
+
 #[cfg(test)]
 mod symbolic_parameter_tests {
-    use super::replace_symbol;
+    use super::substitute_symbols;
     use ix_trace_rs::trace;
 
     #[trace("TC-900", "FR-315-AC-70")]
     #[test]
     fn terminal_binder_substitution_keeps_parameter_indices_distinct() {
         let source = "(and (= s0.a0.o0.p1 1) (= s0.a0.o0.p10 2))";
-        let placeholders = source
-            .replace("s0.a0.o0.p10", "__p10__")
-            .replace("s0.a0.o0.p1", "__p1__");
-        let bound = replace_symbol(
-            &replace_symbol(&placeholders, "__p1__", "u0.s0.a0.o0.p1"),
-            "__p10__",
-            "u0.s0.a0.o0.p10",
+        let bound = substitute_symbols(
+            source,
+            &[
+                ("s0.a0.o0.p1".to_owned(), "u0.s0.a0.o0.p1".to_owned()),
+                ("s0.a0.o0.p10".to_owned(), "u0.s0.a0.o0.p10".to_owned()),
+            ],
         );
         assert_eq!(bound, "(and (= u0.s0.a0.o0.p1 1) (= u0.s0.a0.o0.p10 2))");
     }

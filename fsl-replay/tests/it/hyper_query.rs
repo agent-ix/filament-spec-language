@@ -1138,9 +1138,9 @@ fn a_hyper_query_lowers_symbolic_parameter_match_values() {
         "the second joint step has its own symbolic tuple: {source_text}"
     );
     assert!(
-        source_text.contains("(declare-const f0.a.a0.o1.p0 Int)")
-            && source_text.contains("(declare-const f1.a.a0.o1.p0 Int)")
-            && source_text.contains("(declare-const f2.a.a0.o1.p0 Int)"),
+        source_text.contains("(exists ((f0.a.a0.o1.p0 Int))")
+            && source_text.contains("(exists ((f1.a.a0.o1.p0 Int))")
+            && source_text.contains("(exists ((f2.a.a0.o1.p0 Int))"),
         "partiality has an independent tuple at each state copy: {source_text}"
     );
     assert!(

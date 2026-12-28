@@ -675,7 +675,12 @@ fn encode_query<'a>(
     let constants = depth
         .saturating_add(1)
         .saturating_mul(per_position)
-        .saturating_add(depth.saturating_mul(symbolic_parameter_count(&symbolic)));
+        .saturating_add(depth.saturating_mul(symbolic_parameter_count(&symbolic)))
+        .saturating_add(
+            depth
+                .saturating_add(1)
+                .saturating_mul(symbolic_parameter_count(&symbolic)),
+        );
     if constants > limits.max_constants {
         return Err(too_large(
             Measure::Constants,
@@ -982,12 +987,6 @@ impl<'q> Query<'q, '_> {
             if position < depth {
                 declare_parameters(self.subject, &copy, &mut script, (bounds, storage))?;
             }
-            declare_parameters(
-                self.subject,
-                &StateCopy::failure(position),
-                &mut script,
-                (bounds, storage),
-            )?;
             self.check_size(&script)?;
         }
         let exact_fields = footprint
@@ -1011,13 +1010,6 @@ impl<'q> Query<'q, '_> {
                 {
                     script.assert(&range, bounds, storage)?;
                 }
-            }
-            for range in parameter_ranges(
-                self.subject,
-                &StateCopy::failure(position),
-                (bounds, storage),
-            )? {
-                script.assert(&range, bounds, storage)?;
             }
             if let Some(table) = self.monitor() {
                 for instance in 0..self.monitor_count() {
