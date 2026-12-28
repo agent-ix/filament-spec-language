@@ -2345,18 +2345,8 @@ pub(super) fn run_prove(
     certification_override: Option<fsl_replay::CertificationPolicy>,
     observer: Option<&mut dyn FnMut(super::ProveAdmission<'_, '_>) -> bool>,
 ) -> std::result::Result<(SettledRun, crate::Sources), Box<RunError>> {
-    caller
-        .require(super::limits::LimitedOperation::Prove)
-        .map_err(|mismatch| {
-            Box::new(RunError {
-                operation: fsl_replay::Operation::Prove,
-                recording_retained: None,
-                cause: invalid("limits", mismatch.to_string()),
-                sources: crate::Sources::default(),
-            })
-        })?;
+    require_prove_limits(caller)?;
     let operation = fsl_replay::Operation::Prove;
-    let registered = providers.clone();
     with_route_deadline(
         cancel,
         Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
@@ -2367,87 +2357,130 @@ pub(super) fn run_prove(
                 limits.request_bytes,
                 cancel,
                 |directory, bytes| {
-                    let observed = observer.is_some();
-                    let ledger = if observed {
-                        SettledLedger::observing_prove()
-                    } else {
-                        SettledLedger::default()
-                    };
-                    let run = || -> Result<(SettledRun, crate::Sources)> {
-                        deadline.shorten(deadline::request_milliseconds(bytes)?);
-                        let bounds =
-                            route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
-                        let (input, mut intake) = match read(
-                            directory,
-                            bytes,
-                            limits,
-                            caller,
-                            super::request_shape::Family::Prove,
-                            &route_exec(&bounds),
-                        )? {
-                            Readout::Source(mut input, intake) => {
-                                input.certification_override = apply_certification_override(
-                                    certification_override,
-                                    input.certification_override,
-                                );
-                                prepare_prove_options(input.items.as_mut(), directory);
-                                (*input, intake)
-                            }
-                            Readout::Package(mut selection) => {
-                                selection.certification_override = apply_certification_override(
-                                    certification_override,
-                                    selection.certification_override,
-                                );
-                                prepare_prove_options(selection.items.as_mut(), directory);
-                                return run_package_with(
-                                    *selection,
-                                    negotiate,
-                                    providers,
-                                    options,
-                                    cancel,
-                                    deadline,
-                                    operation,
-                                    &ledger,
-                                    |execution| {
-                                        execution.settle_prove_observed(&ledger, deadline, observer)
-                                    },
-                                )?;
-                            }
-                        };
-                        run_input_with(
-                            &mut intake,
-                            input,
-                            caller,
-                            negotiate,
-                            providers,
-                            options,
-                            cancel,
-                            deadline,
-                            operation,
-                            &ledger,
-                            |execution| {
-                                execution.settle_prove_observed(&ledger, deadline, observer)
-                            },
-                        )?
-                    };
-                    run().or_else(|cause| {
-                        if observed {
-                            return Err(cause);
-                        }
-                        let family = super::request_shape::Family::Prove;
-                        match OpenRequest::of_bytes(
-                            bytes, family, registered, options, caller, operation,
-                        ) {
-                            Some(open) => open
-                                .settle(cancel, cause, &ledger)
-                                .map(|settled| (settled, crate::Sources::default())),
-                            None => Err(cause),
-                        }
-                    })
+                    run_prove_bytes(
+                        directory,
+                        bytes,
+                        limits,
+                        caller,
+                        negotiate,
+                        providers,
+                        options,
+                        certification_override,
+                        observer,
+                        deadline,
+                        deadline::request_milliseconds(bytes)?,
+                    )
                 },
             )
         },
     )
+}
+
+pub(super) fn require_prove_limits(
+    caller: &CommandLimits,
+) -> std::result::Result<(), Box<RunError>> {
+    caller
+        .require(super::limits::LimitedOperation::Prove)
+        .map_err(|mismatch| {
+            Box::new(RunError {
+                operation: fsl_replay::Operation::Prove,
+                recording_retained: None,
+                cause: invalid("limits", mismatch.to_string()),
+                sources: crate::Sources::default(),
+            })
+        })
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Both prove entry points share the original intake and routing inputs."
+)]
+pub(super) fn run_prove_bytes(
+    directory: &Path,
+    bytes: &[u8],
+    limits: RunLimits,
+    caller: &CommandLimits,
+    negotiate: &mut dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    certification_override: Option<fsl_replay::CertificationPolicy>,
+    observer: Option<&mut dyn FnMut(super::ProveAdmission<'_, '_>) -> bool>,
+    deadline: &deadline::RouteDeadline<'_>,
+    request_milliseconds: Option<u64>,
+) -> Result<(SettledRun, crate::Sources)> {
+    let operation = fsl_replay::Operation::Prove;
+    let registered = providers.clone();
+    let cancel = deadline.cancel();
+    let observed = observer.is_some();
+    let ledger = if observed {
+        SettledLedger::observing_prove()
+    } else {
+        SettledLedger::default()
+    };
+    let run = || -> Result<(SettledRun, crate::Sources)> {
+        deadline.shorten(request_milliseconds);
+        let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
+        let (input, mut intake) = match read(
+            directory,
+            bytes,
+            limits,
+            caller,
+            super::request_shape::Family::Prove,
+            &route_exec(&bounds),
+        )? {
+            Readout::Source(mut input, intake) => {
+                input.certification_override = apply_certification_override(
+                    certification_override,
+                    input.certification_override,
+                );
+                prepare_prove_options(input.items.as_mut(), directory);
+                (*input, intake)
+            }
+            Readout::Package(mut selection) => {
+                selection.certification_override = apply_certification_override(
+                    certification_override,
+                    selection.certification_override,
+                );
+                prepare_prove_options(selection.items.as_mut(), directory);
+                return run_package_with(
+                    *selection,
+                    negotiate,
+                    providers,
+                    options,
+                    cancel,
+                    deadline,
+                    operation,
+                    &ledger,
+                    |execution| execution.settle_prove_observed(&ledger, deadline, observer),
+                )?;
+            }
+        };
+        run_input_with(
+            &mut intake,
+            input,
+            caller,
+            negotiate,
+            providers,
+            options,
+            cancel,
+            deadline,
+            operation,
+            &ledger,
+            |execution| execution.settle_prove_observed(&ledger, deadline, observer),
+        )?
+    };
+    run().or_else(|cause| {
+        if observed {
+            return Err(cause);
+        }
+        let family = super::request_shape::Family::Prove;
+        match OpenRequest::of_bytes(bytes, family, registered, options, caller, operation) {
+            Some(open) => open
+                .settle(cancel, cause, &ledger)
+                .map(|settled| (settled, crate::Sources::default())),
+            None => Err(cause),
+        }
+    })
 }
 
 /// The caller's explicit prove override precedes the request's already

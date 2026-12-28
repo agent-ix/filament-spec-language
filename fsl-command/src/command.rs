@@ -80,7 +80,7 @@ pub use prove::{
 };
 #[doc(hidden)]
 pub use prove::{
-    AcknowledgedRecovery, AdmittedRecovery, EncodedRecovery, RecoveredProof, RecoveryBinding,
+    AcknowledgedRecovery, AdmittedRecovery, EncodedRecovery, OpenedProve, RecoveredProof, RecoveryBinding,
     RecoveryCommitment, RecoveryLimits, RecoveryRefusal, RecoveryRequest, VerifiedProof,
 };
 pub use replay::{replay_with_limits, replay_with_limits_and_cancel};

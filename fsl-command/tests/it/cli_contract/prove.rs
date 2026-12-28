@@ -131,6 +131,7 @@ fn prove_observer_acknowledges_the_complete_native_inventory_before_launch() {
 
     for package in [false, true] {
         let mut request = prove_request(package);
+        request["request"]["deadline_ms"] = 30_000.into();
         // Package intake cannot infer whether a missing name denotes one of
         // the handoff's unnamed claims. Select a known temporal clause with
         // an inapplicable capability to produce the early Package disposition.
@@ -257,50 +258,58 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
     };
     let raw = std::fs::read(path).unwrap();
     let original_digest: [u8; 32] = Sha256::digest(&raw).into();
+    let caller = CommandLimits::prove();
+    let opened =
+        command::OpenedProve::open(path, RunLimits::default(), &caller, &cancel, exec.builder())
+            .expect("the supervisor acquires one request before configuring providers");
+    assert_eq!(opened.request_bytes(), raw.as_slice());
+    assert_eq!(opened.request_milliseconds(), Some(30_000));
+    assert_eq!(
+        command::RecoveryRequest::request_milliseconds(&raw).unwrap(),
+        Some(30_000)
+    );
+    std::fs::write(path, b"{}").unwrap();
     let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut commitment = None;
     let mut acknowledgments = Vec::new();
-    let result = command::prove_with_admission_observer(
-        path,
-        RunLimits::default(),
-        &CommandLimits::prove(),
-        &mut crate::negotiation::Fr290,
-        vec![proof_backend("opaque", Arc::clone(&recorded))],
-        &ProviderOptions::default(),
-        command::ProveRunControls {
-            require_certified: None,
-            cancel: &cancel,
-        },
-        &mut |admission| {
-            assert!(recorded.lock().unwrap().is_empty());
-            let opened = admission.opened_request_bytes();
-            assert_eq!(opened, raw.as_slice());
-            let binding = admission.recovery_binding([9; 32]);
-            assert_eq!(binding.request_sha256, original_digest);
-            let request = command::RecoveryRequest::from_retained(opened, [9; 32], limits, &exec)
-                .expect("the supervisor decodes the original worker-acquired bytes");
-            assert_eq!(binding, request.binding());
-            let receipt = admission.project_recovery(binding, limits, &exec).unwrap();
-            commitment = Some(receipt.commitment());
-            // Each control consumes its own acknowledged verifier. Only this
-            // native worker produces the proof and its pre-engine disposition.
-            for _ in 0..18 {
-                let checked = request
-                    .admit(receipt.bytes(), receipt.commitment(), limits, &exec)
-                    .unwrap();
-                acknowledgments.push(
-                    checked
-                        .acknowledge(|echo| {
-                            assert_eq!(echo, receipt.commitment());
-                            Ok::<(), ()>(())
-                        })
-                        .unwrap(),
-                );
-            }
-            true
-        },
-    )
-    .expect("the worker writes its original canonical prove result");
+    let result = opened
+        .settle_with_admission_observer(
+            &caller,
+            &mut crate::negotiation::Fr290,
+            vec![proof_backend("opaque", Arc::clone(&recorded))],
+            &ProviderOptions::default(),
+            None,
+            &mut |admission| {
+                assert!(recorded.lock().unwrap().is_empty());
+                let opened = admission.opened_request_bytes();
+                assert_eq!(opened, raw.as_slice());
+                let binding = admission.recovery_binding([9; 32]);
+                assert_eq!(binding.request_sha256, original_digest);
+                let request =
+                    command::RecoveryRequest::from_retained(opened, [9; 32], limits, &exec)
+                        .expect("the supervisor decodes the original worker-acquired bytes");
+                assert_eq!(binding, request.binding());
+                let receipt = admission.project_recovery(binding, limits, &exec).unwrap();
+                commitment = Some(receipt.commitment());
+                // Each control consumes its own acknowledged verifier. Only this
+                // native worker produces the proof and its pre-engine disposition.
+                for _ in 0..18 {
+                    let checked = request
+                        .admit(receipt.bytes(), receipt.commitment(), limits, &exec)
+                        .unwrap();
+                    acknowledgments.push(
+                        checked
+                            .acknowledge(|echo| {
+                                assert_eq!(echo, receipt.commitment());
+                                Ok::<(), ()>(())
+                            })
+                            .unwrap(),
+                    );
+                }
+                true
+            },
+        )
+        .expect("the worker writes its original canonical prove result");
     assert_eq!(recorded.lock().unwrap().len(), 1);
     let original = result.outcome.to_bytes().unwrap();
     let commitment = commitment.unwrap();

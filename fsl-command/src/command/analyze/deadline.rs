@@ -250,6 +250,33 @@ pub(in crate::command) struct PreparedDeadline {
 }
 
 impl PreparedDeadline {
+    /// A supervised proof borrows a cancellation handle whose authoritative
+    /// deadline is maintained by the worker. Sample FSL checkpoints on the
+    /// same intake epoch without starting a second deadline thread.
+    pub(in crate::command) fn supervised(cancel: &Cancel, limit: Duration) -> Self {
+        Self {
+            cancel: cancel.clone(),
+            clock: MonotonicClock::start(),
+            limit,
+        }
+    }
+
+    pub(in crate::command) fn run_supervised<T>(
+        self,
+        work: impl FnOnce(&RouteDeadline<'_>) -> T,
+    ) -> T {
+        let (timer, _messages) = channel();
+        RouteDeadline {
+            clock: self.clock,
+            limit: Cell::new(self.limit),
+            cancel: &self.cancel,
+            timer,
+            state: Arc::new(AtomicU8::new(ACTIVE)),
+            worker: None,
+        }
+        .run(work)
+    }
+
     pub(in crate::command) fn run<T>(self, work: impl FnOnce(&RouteDeadline<'_>) -> T) -> T {
         RouteDeadline::start_at(&self.cancel, self.clock, self.limit).run(work)
     }
