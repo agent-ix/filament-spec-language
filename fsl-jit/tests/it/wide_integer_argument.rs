@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Valid unbounded Integer arguments wider than a machine word.
 
-use crate::common::{interpreted, jitted, package_of, prepare, wide, ROOMY};
+use crate::common::{int, interpreted, jitted, package_of, prepare, wide, ROOMY};
 use filament_exact::{Integer, Value, ValueLimits};
 use ix_trace_rs::trace;
 
@@ -193,6 +193,71 @@ fn wide_integer_producers_consumers_and_calls_match_the_interpreter() {
                     "{name} {value} integer_bits={integer_bits}"
                 );
                 assert!(!actual.cancelled, "{name} {value}");
+            }
+        }
+    }
+}
+
+/// FR-562-AC-7's `s7` vector stays on the bounded native addition path.
+#[trace("FR-562-AC-7")]
+#[test]
+fn s7_bounded_addition_matches_the_interpreter_at_each_range_end() {
+    let package =
+        package_of("function s7 using v(a: Int[0, 4], b: Int[0, 5]): Int[0, 9] pure { a + b }\n");
+    let prepared = prepare(&package, &["s7"]);
+    assert!(crate::common::unsupported_names(&prepared).is_empty());
+
+    for a in [0, 4] {
+        for b in [0, 5] {
+            let arguments = [int(a), int(b)];
+            let expected = interpreted(&package, "s7", &arguments, ROOMY);
+            fsl_jit::take_integer_arithmetic_calls_for_test();
+            let actual = jitted(&prepared, &package, "s7", &arguments, ROOMY);
+            assert_eq!(actual.result, expected.result, "{a} + {b}");
+            assert!(
+                fsl_jit::take_integer_arithmetic_calls_for_test().is_empty(),
+                "s7 must not call the integer kernel"
+            );
+        }
+    }
+}
+
+/// FR-562-AC-8: all three remainder laws retain their result interval in the
+/// native fast path and agree with the interpreter for every bounded pair.
+#[trace("FR-562-AC-8")]
+#[test]
+fn remainder_and_modulo_fast_paths_cover_every_integer_pair() {
+    for (law, function, divisor_range, is_modulo) in [
+        ("truncating", "rn", [2, 5], false),
+        ("floor", "rf", [-5, -2], false),
+        ("euclidean", "rj", [2, 5], true),
+    ] {
+        let operation = if is_modulo { "mod" } else { "rem" };
+        let result_range = if is_modulo { "Int[0, 4]" } else { "Int[-4, 4]" };
+        let source = format!(
+            "profile law = \"filament.value.integer-division.{law}/v1\";\n\
+             function {function} using v(a: Int[-10, 10], b: Int[{}, {}]): {result_range} pure {{ a {operation} b }}\n",
+            divisor_range[0], divisor_range[1]
+        );
+        let package = package_of(&source);
+        let prepared = prepare(&package, &[function]);
+        assert!(
+            crate::common::unsupported_names(&prepared).is_empty(),
+            "{law}: {:?}",
+            prepared.unsupported()
+        );
+
+        for a in -10..=10 {
+            for b in divisor_range[0]..=divisor_range[1] {
+                let arguments = [int(a), int(b)];
+                let expected = interpreted(&package, function, &arguments, ROOMY);
+                fsl_jit::take_integer_arithmetic_calls_for_test();
+                let actual = jitted(&prepared, &package, function, &arguments, ROOMY);
+                assert_eq!(actual.result, expected.result, "{function}({a}, {b})");
+                assert!(
+                    fsl_jit::take_integer_arithmetic_calls_for_test().is_empty(),
+                    "{function}({a}, {b}) must not call the integer kernel"
+                );
             }
         }
     }

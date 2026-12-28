@@ -4,6 +4,7 @@
 
 use filament_eval::CallFailure;
 use filament_exact::{Cancel, CancelCause, Integer, Value};
+use fsl_foundation::Setting;
 use fsl_eval::execution::{ExecutionBackend, PrepareFailure, PrepareLimits, PreparedEntries};
 use fsl_jit::Jit;
 use ix_trace_rs::trace;
@@ -111,6 +112,7 @@ fn a_call_with_a_cancelled_handle_returns_cancelled_requested() {
     assert!(jitted_call(&prepared, &package, "id", &[int(1)]).is_ok());
 }
 
+#[trace("FR-295-AC-3")]
 #[test]
 fn prepare_stops_at_a_compile_work_unit_or_code_byte_limit() {
     let package = package_of(SOURCE);
@@ -127,6 +129,27 @@ fn prepare_stops_at_a_compile_work_unit_or_code_byte_limit() {
         let result = Jit.prepare(&package, &select(&["id"]), &limits, &Cancel::new());
         assert!(matches!(result, Err(PrepareFailure::Limit(_))));
     }
+}
+
+/// One executable code byte is below the minimum generated entry and returns
+/// the named preparation limit (FR-295-AC-3).
+#[trace("FR-295-AC-3")]
+#[test]
+fn prepare_code_bytes_one_is_a_typed_limit_refusal() {
+    let package = package_of(SOURCE);
+    let result = Jit.prepare(
+        &package,
+        &select(&["id"]),
+        &PrepareLimits {
+            code_bytes: 1,
+            ..PrepareLimits::default()
+        },
+        &Cancel::new(),
+    );
+    assert!(matches!(
+        result,
+        Err(PrepareFailure::Limit(limit)) if limit.setting() == Setting::PrepareCodeBytes
+    ));
 }
 
 #[test]
