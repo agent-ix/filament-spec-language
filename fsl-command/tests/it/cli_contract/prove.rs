@@ -1598,6 +1598,136 @@ fn prove_source_route_writes_the_shared_request_and_terminal_document() {
 }
 
 #[test]
+#[trace("FSpec-FR-833-AC-2", "FSpec-FR-833-AC-20")]
+fn authenticated_native_prove_retains_en1_closure_summaries() {
+    let (case, _) = prepare_source_case();
+    case.write("workflow.fsl", proof_eligible_source().as_bytes());
+    let compile = case.json(
+        "compile-closure.json",
+        &json!({
+            "format":"native-compile/1",
+            "request":{
+                "models":[model_selection()], "program":{"source":source_selection()},
+                "output":{"package":"package.json"},
+                "handoff":{"directory":"handoff","package_name":"prove-closure",
+                    "native_join":{"storage":16777216_u64}}
+            }
+        }),
+    );
+    command::compile(&command::CompileRequest::new(&compile)).expect("checked handoff");
+
+    for package in [false, true] {
+        let mut request = prove_request(package);
+        request["request"]["require_certified"] = true.into();
+        let path = case.json(&format!("closure-{package}.json"), &request);
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        let limits = command::RecoveryLimits {
+            bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
+            meaning_bytes: 257 * 1024 * 1024,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+            workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
+        };
+        let caller = CommandLimits::prove();
+        let opened = command::OpenedProve::open(
+            &path,
+            RunLimits::default(),
+            &caller,
+            &cancel,
+            exec.builder(),
+        )
+        .unwrap();
+        let mut accepted = None;
+        let terminal = opened
+            .settle_native_terminal(
+                &caller,
+                &mut crate::negotiation::Fr290,
+                Vec::new(),
+                &ProviderOptions::default(),
+                None,
+                &mut |admission| {
+                    let request = command::RecoveryRequest::from_retained(
+                        admission.opened_request_bytes(),
+                        [12; 32],
+                        limits,
+                        &exec,
+                    )
+                    .unwrap();
+                    let receipt = admission
+                        .project_recovery(request.binding(), limits, &exec)
+                        .unwrap();
+                    let commitment = receipt.commitment();
+                    let acknowledged = request
+                        .admit(receipt.bytes(), commitment, limits, &exec)
+                        .unwrap()
+                        .acknowledge(|echo| {
+                            assert_eq!(echo, commitment);
+                            Ok::<(), ()>(())
+                        })
+                        .unwrap();
+                    accepted = Some((acknowledged, commitment));
+                    Some(commitment)
+                },
+                limits,
+                &exec,
+            )
+            .unwrap_or_else(|error| panic!("package={package}: {error:?}"));
+        let (accepted, commitment) = accepted.unwrap();
+        let verified = command::verify_native_prove_terminal(
+            &accepted,
+            terminal.outcome_bytes(),
+            terminal.render_bytes(),
+            terminal.commitment(),
+            limits,
+            &exec,
+        )
+        .unwrap_or_else(|error| panic!("package={package}: {error:?}"));
+        let item = &verified.outcome().items()[0];
+        assert_eq!(item["record"]["result"], "proved");
+        assert_eq!(item["record"]["certification"], "certified");
+        assert_eq!(item["certificate"]["checker"], "en-1-closure");
+        assert_eq!(item["certificate"]["accepted"], true);
+        assert_eq!(item["certificate"]["identity"]["model"], "test/counter");
+        let outcome = verified.outcome().as_json();
+        assert_eq!(verified.outcome().to_bytes().unwrap(), terminal.outcome_bytes());
+        drop(verified);
+
+        // A matching transport digest still requires the admitted closure summary.
+        for (pointer, replacement, expected) in [
+            ("/identity/model", json!("unrelated"), command::RecoveryRefusal::Association),
+            ("/checker", json!("smt-proof"), command::RecoveryRefusal::Unavailable),
+            ("/accepted", json!(false), command::RecoveryRefusal::Malformed),
+        ] {
+            let mut changed = outcome.clone();
+            *changed["items"][0]["certificate"].pointer_mut(pointer).unwrap() = replacement;
+            let changed = fsl_foundation::canonical_json::encode(&changed).unwrap();
+            let render = terminal.render_bytes();
+            let changed_commitment =
+                command::NativeTerminalCommitment::for_verified_native(commitment, &changed, render);
+            let result = command::verify_native_prove_terminal(
+                &accepted,
+                &changed,
+                render,
+                changed_commitment,
+                limits,
+                &exec,
+            );
+            let error = result.err().expect("a mutated closure summary must be refused");
+            assert_eq!(
+                std::mem::discriminant(&error),
+                std::mem::discriminant(&expected),
+                "package={package}, mutated certificate member={pointer}: {error:?}"
+            );
+        }
+    }
+}
+
+#[test]
 #[trace("FSpec-FR-833-AC-20")]
 fn prove_outcome_reread_uses_the_caller_replay_input_bound() {
     let (_case, path) = prepare_source_case();

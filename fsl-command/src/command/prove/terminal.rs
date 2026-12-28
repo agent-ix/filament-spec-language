@@ -93,8 +93,28 @@ impl OpenedProve {
         )?;
         let accepted = accepted.ok_or(RecoveryRefusal::Association)?;
         for item in &run.items {
+            let index = item["request_index"].as_u64();
+            if item["certificate"]["checker"] == fsl_replay::CertificateChecker::Closure.as_str()
+                && (item["request"]["kind"] != "temporal-satisfaction"
+                    || !run.records.iter().any(|record| {
+                        u64::try_from(record.request_index().get()).ok() == index
+                            && record
+                                .backend()
+                                .is_some_and(|backend| backend.as_str() == "en-1")
+                            && matches!(
+                                record.value(),
+                                fsl_replay::TerminalValue::Proved {
+                                    basis: fsl_replay::ProofBasis::Exhaustive,
+                                    certification: fsl_replay::Certification::Certified,
+                                }
+                            )
+                    }))
+            {
+                return Err(
+                    RecoveryRefusal::UnavailableProjection("native EN-1 closure summary").into(),
+                );
+            }
             if item.get("counterexample").is_some() {
-                let index = item["request_index"].as_u64();
                 if item["record"]["backend"] != "en-1"
                     || item["request"]["kind"] != "temporal-satisfaction"
                     || !run.counterexamples.iter().any(|evidence| {

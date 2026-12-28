@@ -1002,10 +1002,18 @@ fn check_terminal_item(
         && item["record"]["result"] == "refuted"
         && item["replay"]["reproduced"] == true
         && item["counterexample"].is_object();
+    let native_closure = if let Some(certificate) = item.get("certificate").filter(|_| contextual) {
+        check_native_closure_summary(member, item, certificate, bytes)?;
+        true
+    } else {
+        false
+    };
     // A held operand in the exact hash-checked request echo was derived by the
     // admitted graph owner. Other payloads have no such authority.
     if members.iter().any(|(name, value)| {
-        if native_refutation && matches!(name.as_str(), "counterexample" | "replay") {
+        if (native_refutation && matches!(name.as_str(), "counterexample" | "replay"))
+            || (native_closure && name == "certificate")
+        {
             return false;
         }
         name != "request"
@@ -1041,6 +1049,38 @@ fn check_terminal_item(
         .is_some_and(|backend| !backend.is_string())
         || record["backend"].as_str() != backend
     {
+        return Err(RecoveryRefusal::Association);
+    }
+    Ok(())
+}
+
+fn check_native_closure_summary(
+    member: &Member,
+    item: &Value,
+    certificate: &Value,
+    bytes: u64,
+) -> Result<(), RecoveryRefusal> {
+    let record = &item["record"];
+    if member.backend.as_deref() != Some("en-1")
+        || member.kind.as_deref() != Some("temporal-satisfaction")
+        || certificate["checker"] != fsl_replay::CertificateChecker::Closure.as_str()
+        || record["settled_by"] != "result"
+        || record["result"] != "proved"
+        || Certification::deserialize(&record["certification"]).ok()
+            != Some(Certification::Certified)
+        || !matches!(
+            fsl_replay::read_plugin_basis(&record["basis"]),
+            Ok(Ok(fsl_replay::ProofBasis::Exhaustive))
+        )
+    {
+        return Err(RecoveryRefusal::Unavailable);
+    }
+    let summary = certificate.as_object().ok_or(RecoveryRefusal::Malformed)?;
+    let identity = summary.get("identity").ok_or(RecoveryRefusal::Malformed)?;
+    if summary.len() != 3 || summary.get("accepted").and_then(Value::as_bool) != Some(true) {
+        return Err(RecoveryRefusal::Malformed);
+    }
+    if Some(canonical_digest(identity, bytes)?) != member.identity_sha256 {
         return Err(RecoveryRefusal::Association);
     }
     Ok(())
