@@ -83,6 +83,7 @@ impl Family {
 struct Measurement {
     states: u64,
     edges: u64,
+    no_op_edges: u64,
     elapsed_secs: f64,
     peak_rss_kib: Option<u64>,
     workers: usize,
@@ -124,7 +125,7 @@ fn run_matrix(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    println!("family,n,qsl_states,qsl_edges,qsl_wall_s,qsl_end_to_end_states_s,qsl_peak_rss_kib,qsl_workers,tlc_states,tlc_successors,tlc_wall_s,tlc_java_process_states_s,tlc_peak_rss_kib,tlc_workers,tlc_version,expected_states,counts_match");
+    println!("family,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_end_to_end_states_s,qsl_peak_rss_kib,qsl_workers,tlc_states,tlc_successors,tlc_wall_s,tlc_java_process_states_s,tlc_peak_rss_kib,tlc_workers,tlc_version,expected_states,counts_match,action_edges_match");
     let mut failed = false;
     for family in [Family::TwoPhaseCommit, Family::Mutex] {
         for size in SIZES {
@@ -191,12 +192,18 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
     let qsl = parse_qsl_measurement(&qsl_output.stdout)?;
     let tlc = run_tlc(family, size, jar)?;
     let expected = family.expected_states(size);
+    let qsl_action_edges = qsl
+        .edges
+        .checked_sub(qsl.no_op_edges)
+        .ok_or_else(|| "QSL no-op edge count exceeds retained edges".to_owned())?;
     let matches = qsl.states == tlc.states && qsl.states == expected;
+    let action_edges_match = qsl_action_edges == tlc.edges;
     println!(
-        "{},{size},{},{},{:.3},{:.3},{},{},{},{},{:.3},{:.3},{},{},{},{expected},{matches}",
+        "{},{size},{},{},{qsl_action_edges},{},{:.3},{:.3},{},{},{},{},{:.3},{:.3},{},{},{},{expected},{matches},{action_edges_match}",
         family.label(),
         qsl.states,
         qsl.edges,
+        qsl.no_op_edges,
         qsl.elapsed_secs,
         qsl.states_per_second(),
         qsl.peak_rss_kib
@@ -211,14 +218,15 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
         tlc.workers,
         tlc.version.as_deref().unwrap_or("unknown"),
     );
-    if matches {
+    if matches && action_edges_match {
         Ok(())
     } else {
         Err(format!(
-            "{}({size}) state mismatch: QSL {}, TLC {}, expected {expected}",
+            "{}({size}) mismatch: QSL states {}, TLC states {}, expected {expected}; QSL action edges {qsl_action_edges}, TLC successors {}",
             family.label(),
             qsl.states,
-            tlc.states
+            tlc.states,
+            tlc.edges
         ))
     }
 }
@@ -239,11 +247,12 @@ fn run_qsl_child(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
     match check_qsl(family, size) {
         Ok(measurement) => {
             println!(
-                "{} {} {} {} {:.9} {} {}",
+                "{} {} {} {} {} {:.9} {} {}",
                 family.label(),
                 size,
                 measurement.states,
                 measurement.edges,
+                measurement.no_op_edges,
                 measurement.elapsed_secs,
                 measurement
                     .peak_rss_kib
@@ -269,12 +278,14 @@ fn parse_qsl_measurement(output: &[u8]) -> Result<Measurement, String> {
     let _size = fields.next().ok_or_else(|| "missing QSL size".to_owned())?;
     let states = parse_u64(fields.next(), "QSL states")?;
     let edges = parse_u64(fields.next(), "QSL edges")?;
+    let no_op_edges = parse_u64(fields.next(), "QSL no-op edges")?;
     let elapsed_secs = parse_f64(fields.next(), "QSL elapsed seconds")?;
     let peak_rss_kib = parse_optional_u64(fields.next(), "QSL peak RSS")?;
     let workers = parse_usize(fields.next(), "QSL workers")?;
     Ok(Measurement {
         states,
         edges,
+        no_op_edges,
         elapsed_secs,
         peak_rss_kib,
         workers,
@@ -322,9 +333,14 @@ fn check_qsl(family: Family, size: usize) -> Result<Measurement, String> {
     if !run.graph.open.is_empty() {
         return Err("QSL state graph did not fully expand".to_owned());
     }
+    let no_op_edges = run.graph.stats.nodes;
+    if run.graph.stats.edges < no_op_edges {
+        return Err("QSL graph is missing an explicit no-op edge for a state".to_owned());
+    }
     Ok(Measurement {
         states: run.graph.stats.nodes,
         edges: run.graph.stats.edges,
+        no_op_edges,
         elapsed_secs,
         peak_rss_kib: peak_rss_kib(),
         workers: 1,
@@ -570,6 +586,7 @@ fn run_tlc(family: Family, size: usize, jar: &Path) -> Result<Measurement, Strin
     Ok(Measurement {
         states,
         edges: successors,
+        no_op_edges: 0,
         elapsed_secs,
         peak_rss_kib,
         workers: 1,
