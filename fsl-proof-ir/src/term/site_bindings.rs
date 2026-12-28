@@ -2,6 +2,7 @@
 //! Read-only site and slot custody from the sealed program.
 
 use super::{BlockId, Instruction, Op, Program, Site, SiteEntry, SiteId, Slot, TypedSlot};
+use filament_contract_model::CheckedApplicationOperation;
 use ix_trace_rs::implements;
 
 /// The original site and ordered operand/result slots of a sealed instruction.
@@ -36,6 +37,16 @@ impl<'program, 'source> SiteInstruction<'program, 'source> {
     /// The original role, including its checked operation or effect identity.
     pub const fn operation(self) -> &'program Op {
         self.instruction.operation()
+    }
+
+    /// The authored checked application that this instruction implements.
+    pub const fn checked_application(self) -> Option<&'source CheckedApplicationOperation> {
+        self.instruction.checked_application()
+    }
+
+    /// The checked law supplying a synthesized arm value.
+    pub const fn synthesized_control(self) -> Option<&'source CheckedApplicationOperation> {
+        self.instruction.synthesized_control()
     }
 
     /// The slots consumed in the original declared order.

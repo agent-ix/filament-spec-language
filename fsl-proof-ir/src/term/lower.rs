@@ -2,8 +2,8 @@
 //! Ordered lowering of original package terms into the shared Program.
 
 use filament_contract_model::{
-    CheckedLiteralValue, CheckedNodeId, CheckedTerm, ExactTypeProjection,
-    ExactTypeProjectionBoundedError,
+    CheckedApplicationOperation, CheckedLiteralValue, CheckedNodeId, CheckedTerm,
+    ExactTypeProjection, ExactTypeProjectionBoundedError,
 };
 use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
@@ -46,6 +46,11 @@ struct Operand<'a> {
 }
 
 type Target<'a> = (SiteId, ShapeId, &'a ValueType);
+
+enum InstructionSource<'a> {
+    Application(&'a CheckedTerm),
+    DecisiveValue(&'a CheckedApplicationOperation),
+}
 
 #[derive(Clone, Copy)]
 enum Placement<'a> {
@@ -411,10 +416,15 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             | CheckedLiteralValue::Reference(_) => return Err(self.missing()),
         };
         let target = self.result_site(path, type_id, placement)?;
-        self.constant(value, target)
+        self.constant(value, target, None)
     }
 
-    fn constant(&mut self, value: Value, target: Target<'a>) -> Result<(), ProofRefusal<'a>> {
+    fn constant(
+        &mut self,
+        value: Value,
+        target: Target<'a>,
+        synthesis: Option<&'a CheckedApplicationOperation>,
+    ) -> Result<(), ProofRefusal<'a>> {
         if !target.2.admits(&value, self.bounds, self.storage)? {
             return Err(self.invalid());
         }
@@ -425,7 +435,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             target,
             Box::new([]),
             Box::new([]),
-            None,
+            synthesis.map(InstructionSource::DecisiveValue),
         )
     }
 
@@ -534,7 +544,13 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         self.operands.truncate(first);
         memory::reserve(&mut self.builder.laws, 1, self.retained, self.storage)?;
         let law = self.builder.law(Law::Catalog(law))?;
-        self.emit(Op::Apply(law), target, inputs, Box::new([]), Some(term))
+        self.emit(
+            Op::Apply(law),
+            target,
+            inputs,
+            Box::new([]),
+            Some(InstructionSource::Application(term)),
+        )
     }
 
     fn emit(
@@ -543,7 +559,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         (site, shape, domain): (SiteId, ShapeId, &'a ValueType),
         inputs: Box<[Slot]>,
         children: Box<[Child]>,
-        checked: Option<&'a CheckedTerm>,
+        source: Option<InstructionSource<'a>>,
     ) -> Result<(), ProofRefusal<'a>> {
         memory::reserve(&mut self.builder.slots, 1, self.retained, self.storage)?;
         let slot = self.builder.slot_at(shape, site)?;
@@ -556,14 +572,20 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             site,
             origin: self.original.occurrence(),
         })?;
-        if let Some(CheckedTerm::Application {
-            operation,
-            arguments,
-            ..
-        }) = checked
-        {
-            instruction.checked_application = Some(operation);
-            instruction.checked_operands = Some(arguments);
+        match source {
+            Some(InstructionSource::Application(CheckedTerm::Application {
+                operation,
+                arguments,
+                ..
+            })) => {
+                instruction.checked_application = Some(operation);
+                instruction.checked_operands = Some(arguments);
+            }
+            Some(InstructionSource::DecisiveValue(operation)) => {
+                instruction.synthesized_control = Some(operation);
+            }
+            Some(InstructionSource::Application(_)) => return Err(self.invalid()),
+            None => {}
         }
         if let Some(arm) = self.arms.last_mut() {
             memory::push(

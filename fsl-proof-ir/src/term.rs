@@ -881,6 +881,7 @@ pub struct Instruction<'a> {
     origin: Occurrence<'a>,
     checked_operands: Option<&'a [CheckedTerm]>,
     checked_application: Option<&'a filament_contract_model::CheckedApplicationOperation>,
+    synthesized_control: Option<&'a filament_contract_model::CheckedApplicationOperation>,
 }
 
 impl<'a> Instruction<'a> {
@@ -919,6 +920,15 @@ impl<'a> Instruction<'a> {
         &self,
     ) -> Option<&'a filament_contract_model::CheckedApplicationOperation> {
         self.checked_application
+    }
+
+    /// The original control law that generated this decisive arm value.
+    ///
+    /// A synthesized arm value does not introduce another authored decision.
+    pub const fn synthesized_control(
+        &self,
+    ) -> Option<&'a filament_contract_model::CheckedApplicationOperation> {
+        self.synthesized_control
     }
 
     pub(crate) fn binding_body(&self, law: &crate::law::CatalogLaw<'a>) -> Option<&Child> {
@@ -1881,6 +1891,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             origin: input.origin,
             checked_operands: None,
             checked_application: None,
+            synthesized_control: None,
         })
     }
 

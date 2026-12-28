@@ -77,7 +77,12 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         demand: Demand,
         target: Target<'a>,
     ) -> Result<(), ProofRefusal<'a>> {
-        let CheckedTerm::Application { arguments, .. } = term else {
+        let CheckedTerm::Application {
+            operation,
+            arguments,
+            ..
+        } = term
+        else {
             return Err(self.invalid());
         };
         let path = match demand {
@@ -94,7 +99,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 term: path,
                 placement: Placement::Arm(result),
             })?,
-            Demand::Boolean(value) => self.constant(Value::Boolean(value), result)?,
+            Demand::Boolean(value) => {
+                self.constant(Value::Boolean(value), result, Some(operation))?
+            }
         }
         Ok(())
     }
@@ -171,7 +178,13 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
     ) -> Result<(), ProofRefusal<'a>> {
         let inputs = memory::boxed(std::iter::once(selector), self.retained, self.storage)?;
         let children = memory::boxed(children.into_iter(), self.retained, self.storage)?;
-        self.emit(Op::Branch, target, inputs, children, Some(term))
+        self.emit(
+            Op::Branch,
+            target,
+            inputs,
+            children,
+            Some(InstructionSource::Application(term)),
+        )
     }
 }
 

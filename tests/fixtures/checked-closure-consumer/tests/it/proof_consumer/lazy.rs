@@ -195,6 +195,18 @@ fn assert_lazy_regions(program: &Program<'_>) {
             && branch.children().len() == 2
             && branch.checked_application().is_some()
     }));
+    let mut decisive = program
+        .site_instructions()
+        .filter_map(|site| Some((site, site.synthesized_control()?)));
+    let (generated, law) = decisive.next().expect("or's generated decisive value");
+    assert!(decisive.next().is_none());
+    assert!(matches!(generated.operation(), Op::Const(_)));
+    assert!(generated.checked_application().is_none());
+    let original = OperationId::from_identity(law.read().unwrap().identity);
+    assert_eq!(original, Some(OperationId::BooleanOr));
+    assert!(branches.iter().any(|branch| branch
+        .checked_application()
+        .is_some_and(|checked| std::ptr::eq(checked, law))));
     let outer = branches
         .iter()
         .find(|branch| branch.site() == goal.site())

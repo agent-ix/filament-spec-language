@@ -125,6 +125,12 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         let children = memory::boxed(std::iter::once(child), self.retained, self.storage)?;
         memory::reserve(&mut self.builder.laws, 1, self.retained, self.storage)?;
         let law = self.builder.law(Law::Catalog(law))?;
-        self.emit(Op::Apply(law), target, inputs, children, Some(term))
+        self.emit(
+            Op::Apply(law),
+            target,
+            inputs,
+            children,
+            Some(InstructionSource::Application(term)),
+        )
     }
 }
