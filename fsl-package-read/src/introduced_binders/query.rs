@@ -113,8 +113,8 @@ pub fn original_query_binders<'a>(
         }
         Ok(None)
     };
-    let mut primary = None;
-    let mut secondary = None;
+    let mut primary: Option<&CheckedNodeId> = None;
+    let mut secondary: Option<&CheckedNodeId> = None;
     reach_term_with(
         &mut lookup,
         body,
