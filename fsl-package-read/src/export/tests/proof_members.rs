@@ -112,54 +112,12 @@ fn emit_checked(
     (emission, evidence, checked)
 }
 
-fn function_body_occurrence<'a>(
-    checked: &'a CheckedPackageV2,
-    bare: &BarePackage<'a>,
-    function: &crate::ValueFunction,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Occurrence<'a> {
-    let body = bare
-        .value_function_clause(function, bounds, storage)
-        .expect("function body projection is within bounds")
-        .expect("the function has an admitted body");
-    let node = checked
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|node| {
-            bare.node_key(&node.node_id, bounds, storage)
-                .expect("the checked node key is within bounds")
-                .as_ref()
-                == Some(&body.node)
-        })
-        .expect("the projected body belongs to the checked graph");
-    for occurrence in &body.occurrences {
-        let role = CheckedOccurrenceRole::from_wire(occurrence.origin().role().as_str())
-            .expect("the projected body role is admitted");
-        if !matches!(
-            role,
-            CheckedOccurrenceRole::Claim | CheckedOccurrenceRole::Declaration
-        ) {
-            continue;
-        }
-        let site = CheckedOccurrence {
-            role,
-            ordinal: occurrence.origin().ordinal(),
-        };
-        if let Some(original) = Occurrence::from_checked(checked, &node.node_id, &site) {
-            return original;
-        }
-    }
-    panic!("the projected body retains an original occurrence")
-}
-
 #[test]
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn checked_no_call_member_uses_ordered_original_reads_and_rejects_mutations() {
     let domain = fixture::lineage_document();
     let source = package_in_domain(
-        "predicate Guarded using v(x: Int[0, 9], p: Boolean): Boolean { true }\n",
+        "predicate Guarded using v(x: Int[0, 9], p: Boolean): Boolean { x >= 0 }\n",
         &domain,
     );
     let (emission, _evidence, checked) = emit_checked(&source, &domain);
@@ -179,9 +137,10 @@ fn checked_no_call_member_uses_ordered_original_reads_and_rejects_mutations() {
     let function = bare
         .value_function("Guarded")
         .expect("the original predicate is selectable");
-    let original = function_body_occurrence(&checked, &bare, &function, &bounds, &storage);
+    let original = Occurrence::from_checked(&checked, &function.node, &function.declaration)
+        .expect("the selected function owns its original declaration occurrence");
     let job = ProofJob::for_function(original, &function, &bounds, &storage)
-        .expect("the function body owns the selected proof occurrence");
+        .expect("the original function declaration selects its checked body");
     let target = job
         .target(&bounds, &storage)
         .expect("the selected function target is checked");
@@ -207,7 +166,13 @@ fn checked_no_call_member_uses_ordered_original_reads_and_rejects_mutations() {
     }));
     assert!(core::ptr::eq(member.bounds(), &proof_bounds));
     assert!(member.reads().last().is_some_and(|condition| {
-        condition.binding().is_none() && core::ptr::eq(condition.path(), &original.original().body)
+        condition.binding().is_none()
+            && core::ptr::eq(
+                condition.path(),
+                fsl_proof_ir::term::checked_function_parts(&original.original().body)
+                    .expect("the checked function retains its parameter and body bindings")
+                    .1,
+            )
     }));
     let prepared = prepare_member(&member, &bounds, &storage)
         .expect("the producer admits the reader-owned ordered census");
@@ -225,10 +190,15 @@ fn checked_no_call_member_uses_ordered_original_reads_and_rejects_mutations() {
         .reads()
         .map(|site| site.read())
         .collect::<Vec<_>>();
-    assert_eq!(prepared_reads.len(), member.reads().len());
+    let member_inputs = member
+        .reads()
+        .iter()
+        .filter(|read| read.binding().is_some())
+        .collect::<Vec<_>>();
+    assert_eq!(prepared_reads.len(), member_inputs.len());
     assert!(prepared_reads
         .iter()
-        .zip(member.reads())
+        .zip(member_inputs)
         .all(|(left, right)| {
             core::ptr::eq(left.path(), right.path())
                 && core::ptr::eq(left.domain(), right.domain())
@@ -288,7 +258,8 @@ fn checked_no_call_member_refuses_a_bare_reader_for_another_package_owner() {
         )
         .expect("the original reader is admitted");
     let function = bare.value_function("Guarded").unwrap();
-    let original = function_body_occurrence(&checked, &bare, &function, &bounds, &storage);
+    let original = Occurrence::from_checked(&checked, &function.node, &function.declaration)
+        .expect("the selected function owns its original declaration occurrence");
     let job = ProofJob::for_function(original, &function, &bounds, &storage).unwrap();
     let target = job.target(&bounds, &storage).unwrap();
     let proof_bounds = ProofBounds::admit(Box::new([]), Box::new([]), 0, None).unwrap();

@@ -105,20 +105,10 @@ impl<'a> ProofJob<'a> {
             return Err(ProofSelectionRefusal::WrongRequirement);
         }
         let bare = crate::BarePackage::new(package);
-        let body = bare
-            .value_function_clause(function, bounds, storage)
+        bare.value_function_clause(function, bounds, storage)
             .map_err(ProofSelectionRefusal::Stopped)?
             .ok_or(ProofSelectionRefusal::WrongRequirement)?;
-        let original_node = bare
-            .node_key(original.node(), bounds, storage)
-            .map_err(ProofSelectionRefusal::Stopped)?
-            .ok_or(ProofSelectionRefusal::WrongRequirement)?;
-        if body.node != original_node
-            || !body.occurrences.iter().any(|occurrence| {
-                occurrence.origin().role().as_str() == original.site().role.as_wire()
-                    && occurrence.origin().ordinal() == original.site().ordinal
-            })
-        {
+        if original.node() != &function.node || original.site() != &function.declaration {
             return Err(ProofSelectionRefusal::WrongRequirement);
         }
         if package.node_kind(original.node())

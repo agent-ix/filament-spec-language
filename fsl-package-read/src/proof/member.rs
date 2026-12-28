@@ -5,6 +5,7 @@ use filament_contract_model::{CheckedNodeId, SelectedExactIdentities};
 use filament_exact::{Bounds as ExecutionBounds, Stop, StorageBudget, ValueType};
 use fsl_foundation::eval_storage::LeasedVec;
 use fsl_foundation::exec::StorageOwner;
+use ix_trace_rs::implements;
 use fsl_proof_ir::{
     rule::RuleKind,
     shape::{Declarations, DomainSite, Nominal, ReferenceDomain},
@@ -40,6 +41,7 @@ impl<'a> CheckedProofMember<'a> {
     /// This first slice admits scalar/Boolean domains only. Composite,
     /// collection, reference and population rules remain refused until the
     /// reader can lend the corresponding original declarations.
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
     pub fn no_call_rule(
         job: &'a ProofJob<'a>,
         target: &ProofTarget<'a>,
@@ -170,6 +172,7 @@ pub struct CheckedDeclarations<'a> {
 }
 
 impl<'a> CheckedDeclarations<'a> {
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
     fn exact_type(&self, subject: &CheckedNodeId) -> Result<Option<&'a ValueType>, Stop> {
         let reader: &'a BarePackage<'a> = self.reader;
         let Some(projection) = reader.exact_type_projections().get(subject) else {
@@ -190,6 +193,7 @@ impl<'a> Declarations<'a> for CheckedDeclarations<'a> {
         self.identities
     }
 
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
     fn inferred_type(
         &self,
         package: &'a filament_contract_model::CheckedPackageV2,

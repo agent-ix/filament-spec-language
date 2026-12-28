@@ -245,6 +245,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         memory::push(&mut self.pending, step, &mut self.scratch, self.storage)
     }
 
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
     fn visit(
         &mut self,
         path: &'a CheckedTerm,
@@ -283,8 +284,13 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     filament_contract_model::ValueForm::UnionValue,
                 ))
             {
-                let node = package.node(target).ok_or_else(|| self.missing())?;
-                return self.begin_union(path, node, placement);
+                for node in &package.resolved_graph().nodes {
+                    self.bounds.poll()?;
+                    if &node.node_id == target {
+                        return self.begin_union(path, node, placement);
+                    }
+                }
+                return Err(self.missing());
             }
             term = package.term(target).ok_or_else(|| self.missing())?;
         }
