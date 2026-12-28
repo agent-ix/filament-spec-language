@@ -4759,6 +4759,10 @@ where
         self.reconstructions.clear();
         self.reconstructions.shrink_to_fit();
         let mut states = Vec::with_capacity(nodes.len().saturating_mul(instances.len()));
+        // A proved safety clause carries one automaton key for every model
+        // state. Construct it on first use, then share its backing octets
+        // across the closure rows for this translation.
+        let mut carried_keys = vec![None; instances.len()];
         for node in nodes {
             let canonical_states = canonical.next();
             // Exact spill reads a canonical model key from disk. Share that
@@ -4775,7 +4779,15 @@ where
             };
             for (instance_index, instance) in instances.iter().enumerate() {
                 let automaton_state = match &instance.translation {
-                    Translation::Safety(translation) => translation.key(SafetyState::Carried)?,
+                    Translation::Safety(translation) => {
+                        if let Some(key) = &carried_keys[instance_index] {
+                            key.clone()
+                        } else {
+                            let key = translation.key(SafetyState::Carried)?;
+                            carried_keys[instance_index] = Some(key.clone());
+                            key
+                        }
+                    }
                     Translation::Monitored(translation) => {
                         let state = node
                             .monitor
