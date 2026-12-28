@@ -814,7 +814,7 @@ fn exact_tuple_recursive_shape_matrix_matches_native_positive_and_complementary_
             &SmtEncodingLimits::default(),
             &ctx,
         );
-        let probes = queries.as_ref().map(|queries| {
+        let probes = queries.map(|queries| {
             run_tuple_probes(
                 [queries.undefined(), queries.false_value()],
                 executable.as_deref().map(Path::new),
