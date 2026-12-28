@@ -78,7 +78,14 @@ fn assert_enumerations_equal_with_owner(
     }
 }
 
-#[trace("TC-1594", "FR-634-AC-1", "FR-850-AC-2", "FR-940-AC-6", "FR-940-AC-61")]
+#[trace(
+    "TC-1594",
+    "FR-634-AC-1",
+    "FR-634-AC-11",
+    "FR-850-AC-2",
+    "FR-940-AC-6",
+    "FR-940-AC-61"
+)]
 #[trace("FSpec-FR-181-AC-21")]
 #[test]
 fn simulation_package_preserves_whole_source_result_and_exit() {
@@ -120,9 +127,8 @@ fn simulation_package_preserves_whole_source_result_and_exit() {
                 fsl_eval::simulation::with_uncached_sampled_model_runs(|| analyze(&path));
             assert_eq!(source.exit, uncached.exit, "memoized and uncached exit");
             assert_eq!(
-                serde_json::to_vec(source.document()).expect("memoized document serializes"),
-                serde_json::to_vec(uncached.document()).expect("uncached document serializes"),
-                "memoized and uncached Analyze document bytes"
+                source.stdout, uncached.stdout,
+                "memoized and uncached serialized Analyze document bytes"
             );
         }
         if index == 1 {
