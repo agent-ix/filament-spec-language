@@ -22,15 +22,25 @@ ordering, context sharing, ownership release, property views, and fallback.
 
 1. Construct equal concrete model states in pairs whose refinement histories,
    fairness or property obligations, hyper alias partitions, and alignment
-   histories differ independently. Visit each pair through both adapters.
-2. For identical contexts, expand once for multiple eligible consumers and
-   compare the raw enabled candidate sequence and retained EdgeRange with
-   independently expanded exact results. Repeat after changing a selected
-   occurrence, binding/alias, or protocol component that affects
-   enabledness. Include a candidate rejected only by a property predicate.
-3. Use a graph with equal source/destination edges carrying distinct labels
-   and repeated identical occurrences. Partition work differently across
-   workers and compact storage; compare canonical edge order, label,
+   histories differ independently. For hyperproducts, construct pairs with
+   identical concrete tuple, aliases, per-trace property states, and
+   alignment, but different joint property-machine state or quantified
+   witness-set configuration. Visit each pair through both adapters.
+2. For identical contexts, enumerate once for multiple eligible consumers
+   and compare the ordered application attempts, typed enabledness outcomes,
+   enabled application set, and retained EdgeRange with independently
+   expanded exact results. Include true, false, undefined, and refused
+   effective preconditions; false and undecided applications must remain
+   outside the enabled set, while undecided outcomes preserve their FR-120
+   finding. Include an enabled application rejected by its postcondition or
+   a product predicate and verify that this does not retroactively change
+   enabledness. Repeat after changing a selected occurrence, binding/alias,
+   or protocol component that affects enabledness.
+3. Use a graph with equal source/destination edges carrying distinct checked
+   occurrence identities and label identities, including cases where both
+   identities exist on one edge, plus repeated identical occurrences.
+   Partition work differently across workers and compact storage; compare
+   canonical edge order, each full occurrence identity, each label identity,
    multiplicity, destination identity, and first-parent ordinal.
 4. Instrument owner leases. Complete visitors in different orders and
    assert raw expansion storage is released immediately after the last
@@ -39,21 +49,37 @@ ordering, context sharing, ownership release, property views, and fallback.
    complete range is published and every acquired lease is released.
 5. Request structural property views through the FSL facade and compare
    occurrence identity, binding order, definedness, diagnostics, and stops.
-   Exercise a shape outside the qualified profile and compare the complete
-   generic fallback result, first witness, resource stop, and proof strength.
+   Select generic fallback before admission for a shape outside the qualified
+   profile and compare the complete result, first witness, resource stop,
+   and proof strength. After visitor admission, inject cancellation and a
+   physical allocation failure; each must preserve its typed result and
+   must not retry through the generic adapter.
 6. Attempt to retain a borrowed row after the visit and to mutate owner
    storage through the visitor; both operations must be rejected by the API
    or fail the compile-time ownership check. Compare charged limits and the
    canonical event stream for every qualified case.
+7. Interleave two requests through one worker while reusing that worker's
+   scratch between visits. Cancel one request and separately exhaust its
+   caller budget. In each run, compare the other request's canonical result
+   and ordered charges with its isolated execution, including its first stop
+   or complete outcome.
 
 ## Expected Results
 
 Different complete product tuples stay distinct even when their concrete
 model bytes match. Identical observation and enabledness contexts may share
-raw expansion; any changed enabledness-relevant component prevents sharing.
-Both adapters agree with the exact generic route on ordered identities,
-edges, findings, diagnostics, stops, and charges. Duplicate labeled edges
-and first-parent ordinals survive scheduling and compaction. All leases are
-released after the last consumer or on every failure path. Unsupported
-requests use exact generic fallback without weakening evidence or changing
-the first witness or resource stop.
+raw application enumeration; any changed enabledness-relevant component
+prevents sharing. False and undecided preconditions are not enabled, and
+undecided outcomes retain their FR-120 finding. A postcondition or product
+predicate does not retroactively alter enabledness. Both adapters agree with
+the exact generic route on ordered identities, edges, findings, diagnostics,
+stops, and charges. Duplicate labeled edges and first-parent ordinals survive
+scheduling and compaction, preserving full checked occurrence and label
+identities independently. Hyperproduct identity includes the full joint
+property-machine state and quantified witness-set configuration. All leases
+are released after the last consumer or on every failure path. Unsupported
+requests selected out before admission use exact generic fallback; cancellation
+or physical allocation failure after admission returns its typed outcome
+without retrying generic execution. Interleaved requests remain isolated in
+their results and ordered charges when another request cancels or exhausts
+its budget.

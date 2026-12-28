@@ -55,7 +55,7 @@ consumer-specific identity below when applicable:
 | Property, binding, and fairness | Property-machine state, full ordered binding tuple, fairness obligations and their current satisfaction/acceptance state. |
 | Refinement | Concrete and abstract state references, refinement history, alignment/mapping identity, and the ordered hidden candidate set with occurrence identity. |
 | Protocol | Full protocol configuration, participant and slot identities, and the protocol-step position, including steps that do not advance the counted model horizon. |
-| Hyperproperty | Ordered trace tuple, alias partition, per-trace property state, and the alignment/observation position. |
+| Hyperproperty | Ordered trace tuple, alias partition, each per-trace property state, the full joint property-machine state, quantified witness-set configuration, and the alignment/observation position. |
 
 Implementations MAY use an interned or packed representation, but equality
 SHALL be equality of the complete typed product tuple. Equal concrete states
@@ -78,8 +78,11 @@ match.
 
 `EdgeRange` SHALL expose the complete retained transition sequence for its
 source ProductRow in canonical reference order. Each edge SHALL expose its
-source product ordinal, local edge ordinal, checked transition occurrence or
-label identity, destination ProductRow identity, and first-parent ordinal.
+source product ordinal, local edge ordinal, full checked transition
+occurrence identity, label identity when present, destination ProductRow
+identity, and first-parent ordinal. Occurrence identity and label identity
+are separate fields when both exist; neither may be derived from or replace
+the other.
 The source product and the EdgeRange owner SHALL remain bound for the full
 visit. The range is complete before it is published; a partial prefix SHALL
 not be presented as a complete range.
@@ -92,11 +95,28 @@ The first-parent ordinal SHALL record the earliest canonical parent that
 discovered the destination and SHALL not change when worker scheduling,
 range partitioning, or storage compaction changes.
 
-Raw enabledness SHALL be available from the model expansion before
-property-specific filtering. It SHALL identify the complete ordered set of
-raw candidate transitions, including candidates later rejected by guards,
-property clauses, or product predicates. A property result SHALL not be used
-to infer that a model action was disabled. The existing FR-101 terminal,
+The visitor SHALL distinguish the ordered **raw application enumeration**
+from the **enabled application set**. Raw application enumeration is the
+complete ordered stream of operation/receiver/argument applications before
+effective-precondition evaluation; it preserves candidate positions and each
+application's typed enabledness outcome. For each application, the outcome is
+`Enabled` only when its effective precondition is true, `Disabled` when the
+effective precondition is false, or `Undecided` when the effective
+precondition is undefined or refused. The latter two outcomes are not members
+of the enabled application set. An undecided outcome retains the exact
+FR-120 finding and source identity; a false precondition records no finding.
+Clause order and short-circuit behavior remain those of FR-120.
+
+Consumers that require raw enumeration MAY observe all application attempts,
+including disabled and undecided applications, but SHALL preserve their
+typed distinction and SHALL NOT count them as enabled transitions. The EN-1
+enabled set supplied to liveness, fairness, deadlock, and reduction logic
+contains only applications whose effective precondition is true, under the
+existing FR-120 rules. Postcondition or product-predicate rejection occurs
+after enabledness and SHALL not retroactively mark an application disabled
+or remove it from the enabled set. Conversely, an application with a false
+or undecided effective precondition SHALL NOT be treated as enabled merely
+because it appears in raw enumeration. The existing FR-101 terminal,
 deadlock, stutter, and fairness rules remain authoritative.
 
 ## Visitor and allocation contract
@@ -171,25 +191,28 @@ before the visitor profile is admitted. The contract freezes observable
 identity, ordering, errors, and ownership semantics, not a particular Rust
 trait spelling or storage container.
 
-If a request, value shape, product component, property view, allocation
-requirement, or visitor capability is not supported by a separately
-qualified visitor profile, dispatch SHALL use the existing exact generic
-implementation for the complete request. It SHALL not retry generic
-execution after a visitor has begun and then returned a semantic stop,
-finding, or partial result. A fallback SHALL preserve the generic route's
-first witness, resource stop, and proof strength. FR-1070's exclusions remain
-in force until the relevant profile has separate parity evidence and
-explicit admission.
+Before admission to a visitor profile, dispatch SHALL select the existing
+exact generic implementation for a request whose model, value shape, product
+component, property view, or requested capability is known to be outside
+that profile. This preflight selection covers the complete request.
+After visitor admission or visitor preparation begins, the route is fixed:
+the provider SHALL return the existing typed result for any semantic stop,
+finding, cancellation, deadline, physical allocation failure, or operational
+failure. It SHALL NOT retry or switch to generic execution after any such
+failure, nor after returning a partial result. A fallback selected before
+admission SHALL preserve the generic route's first witness, resource stop,
+and proof strength. FR-1070's exclusions remain in force until the relevant
+profile has separate parity evidence and explicit admission.
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-1097-AC-1 | For fixtures with equal concrete ModelRows but unequal refinement histories, fairness/property obligations, hyper aliases, or alignments, the visitor and materialized adapters preserve distinct ProductRow identities and produce the same canonical result as the exact generic route. | Test (TC-3319) |
-| FR-1097-AC-2 | For identical complete observation and enabledness contexts, shared raw expansion yields the same ordered candidates and retained edges as independent generic expansion. Changing any enabledness-relevant context prevents sharing. Raw enabledness includes candidates later rejected by a property predicate. | Test (TC-3319) |
-| FR-1097-AC-3 | EdgeRange preserves canonical order, labels, duplicate multiplicity, destination identities, and stable first-parent ordinals across worker schedules and compaction. | Test (TC-3319) |
-| FR-1097-AC-4 | An expansion lease is released after its last visitor completes, including cancellation and visitor failure. A forced allocation failure during row or edge construction leaves no published partial range and releases every acquired lease. | Test (TC-3319) |
-| FR-1097-AC-5 | Structural property views go through the FSL facade and retain checked occurrence, binding order, definedness, and stop behavior. Requests outside the qualified visitor profile take the exact generic fallback and preserve its result, first witness, resource stop, and proof strength. | Test (TC-3319) |
+| FR-1097-AC-1 | For fixtures with equal concrete ModelRows but unequal refinement histories, fairness/property obligations, hyper aliases, alignments, joint property-machine states, or quantified witness-set configurations, the visitor and materialized adapters preserve distinct ProductRow identities and produce the same canonical result as the exact generic route. | Test (TC-3319) |
+| FR-1097-AC-2 | For identical complete observation and enabledness contexts, shared raw application enumeration yields the same ordered attempts, typed enabledness outcomes, and retained edges as independent generic expansion. False and undecided preconditions are not enabled; changing any enabledness-relevant context prevents sharing. Postcondition rejection does not remove a true-precondition application from the enabled set. | Test (TC-3319) |
+| FR-1097-AC-3 | EdgeRange preserves canonical order, full checked occurrence identities, label identities where present, duplicate multiplicity, destination identities, and stable first-parent ordinals across worker schedules and compaction. | Test (TC-3319) |
+| FR-1097-AC-4 | An expansion lease is released after its last visitor completes, including cancellation and visitor failure. A forced allocation failure during row or edge construction leaves no published partial range and releases every acquired lease. Interleaved requests have isolated worker scratch: cancellation or budget exhaustion in one request leaves another request's canonical result and charges equal to its isolated run. | Test (TC-3319) |
+| FR-1097-AC-5 | Structural property views go through the FSL facade and retain checked occurrence, binding order, definedness, and stop behavior. Requests known to be outside the visitor profile before admission take the exact generic fallback and preserve its result, first witness, resource stop, and proof strength. Cancellation, physical allocation failure, and other failures after visitor admission return their typed outcome without retrying generic execution. | Test (TC-3319) |
 | FR-1097-AC-6 | The old materialized adapter and new visitor adapter agree on the canonical ordered stream, diagnostics, findings, stops, and charged limits for every qualified fixture; a visitor borrow cannot escape its owner or mutate owner state. | Test (TC-3319) |
 
 ## Dependencies
@@ -198,6 +221,6 @@ explicit admission.
 owns EN-1 order, settlement, and evidence. [FR-120](./FR-120-simulate-a-checked-package-s-state-family.md)
 owns model identity and transition behavior. [FR-1070](./FR-1070-explore-finite-models-with-a-packed-native-cpu-transition-kernel.md)
 owns the current finite native profile and exclusions; this requirement
-does not widen them. [FR-1071](./FR-1071-qualify-packed-native-safety.md)
+does not widen them. [FR-1071](./FR-1071-preserve-en-1-safety-settlement-on-a-gpu.md)
 owns the existing narrow safety qualification. The FSL facade remains the
 authority for checked structural property views.
