@@ -6,9 +6,10 @@ use filament_contract_model::{
 };
 use fsl_proof_ir::rule::RuleKind;
 use fsl_proof_ir::term::{
-    prepare_member, Bounds as ProofBounds, DiagnosticCode, Invocation, MemberSource, Resolved,
+    prepare_member, Bounds as ProofBounds, DiagnosticCode, Invocation, MemberSource, Phase, Resolved,
     SiteEntry,
 };
+use filament_exact::ValueType;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -405,8 +406,28 @@ fn invariant_proof_members_keep_initialization_then_the_checked_operation_order(
 #[test]
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn postcondition_member_joins_the_original_linked_frame() {
-    let domain = fixture::document();
-    let mut source = super::package(super::CLAUSES);
+    let mut domain = fixture::document();
+    let operation = domain["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["identity"] == fixture::id("ConfigVersion"))
+        .and_then(|ty| ty["operations"].as_array_mut())
+        .and_then(|operations| {
+            operations
+                .iter_mut()
+                .find(|operation| operation["name"] == "attemptUpdate")
+        })
+        .expect("the ConfigVersion model declares attemptUpdate");
+    operation["returns"] = serde_json::json!({
+        "typeRef": "ix://filament/native/Boolean",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "nullable": false,
+    });
+    let mut source = super::package_in_domain(
+        "post Updated using v on M::ConfigVersion::attemptUpdate { result = true }\n",
+        &domain,
+    );
     let (bind_bounds, bind_storage) = limits();
     source
         .bind_abstraction_at(
@@ -499,6 +520,16 @@ fn postcondition_member_joins_the_original_linked_frame() {
         .site_entries()
         .iter()
         .any(|entry| matches!(entry, SiteEntry::Call(_))));
+    let result_site = prepared
+        .program()
+        .sites()
+        .find(|site| site.read().call_result().is_some())
+        .expect("the linked call retains its typed result site");
+    let result = result_site.read().call_result().unwrap();
+    assert_eq!(result_site.read().phase(), Phase::Result);
+    assert_eq!(result_site.read().domain().exact(), Some(&ValueType::Boolean));
+    assert!(core::ptr::eq(result.frame(), frame));
+    assert!(result.binding().is_some());
 
     let mut substituted_frame = frame.clone();
     substituted_frame.operation = "differentOperation".into();
