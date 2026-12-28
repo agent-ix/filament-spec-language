@@ -32,8 +32,9 @@ use native_call::NativeCallCodec;
 use native_parent::{
     run_parent, ChildLimits, MonotonicDeadline, ParentError, ParentLimits, RequestBuffer,
 };
-use process_fixture::{native_binding, ContentDigest, NATIVE_CHILD_BYTES, RAW_PARTIAL, RAW_REPORT};
+use process_fixture::{native_binding, ContentDigest, RAW_PARTIAL, RAW_REPORT};
 
+const NATIVE_CHILD_BYTES: u64 = 128 * 1024;
 const REQUEST_BYTES: usize = 1024;
 const REPLY_BYTES: usize = 32;
 const ENCODE_WORKSPACE: u64 = 128;
