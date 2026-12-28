@@ -2321,7 +2321,9 @@ impl<'a> ClauseState<'a> {
     ) -> Result<Advance, ClauseRefusal> {
         let sample_prefix = self.live_sample_prefix(assertion);
         let reading = sample_prefix.or(assertion);
-        let mark = self.mark_in(ctx, asserting_progress || sample_prefix.is_some())?;
+        // The provisional timestamped evaluation calls `order_covered` and
+        // then restores its input order; preserve the tail for that rollback.
+        let mark = self.mark_in(ctx, true)?;
         let committed = self.evaluated.map_or(0, |(seen, _)| seen);
         let evaluated = (|| {
             self.order_covered(ctx)?;

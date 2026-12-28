@@ -359,6 +359,8 @@ impl ClauseProgress {
                 } else {
                     None
                 };
+                let identity = document_identity(&position.reference, None)
+                    .map_err(|_| mismatch())?;
                 let found = covered
                     .iter()
                     .position(|held| {
@@ -366,9 +368,7 @@ impl ClauseProgress {
                             && held.stamp <= entry.watermark()
                             && held.fingerprint == fingerprint
                             && (fingerprint.is_some()
-                                || held.identity
-                                    == document_identity(&position.reference, None)
-                                        .map_err(|_| mismatch())?)
+                                || held.identity == identity)
                     })
                     .ok_or_else(mismatch)?;
                 covered.remove(found);
@@ -379,6 +379,7 @@ impl ClauseProgress {
             if position.stamp > entry.watermark() {
                 return Err(mismatch());
             }
+            let identity = document_identity(&position.reference, None).map_err(|_| mismatch())?;
             let fingerprint = indexed_sample(&position.reference)
                 .and_then(|(_, fingerprint)| fingerprint.map(str::to_owned));
             if indexed_sample(&position.reference).is_some_and(|(index, _)| {
@@ -388,8 +389,7 @@ impl ClauseProgress {
                         .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX))
             }) || !entry.covered().any(|held| {
                 held.stamp == position.stamp
-                    && held.identity
-                        == document_identity(&position.reference, None).map_err(|_| mismatch())?
+                    && held.identity == identity
                     && held.fingerprint == fingerprint
             }) {
                 return Err(mismatch());
