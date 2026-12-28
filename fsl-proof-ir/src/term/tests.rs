@@ -91,7 +91,7 @@ struct TestPlan<'a>(ProgramId, std::marker::PhantomData<Member<'a>>);
 
 impl<'a> PhysicalPlan for TestPlan<'a> {
     type Source = Member<'a>;
-    type Agreement = ();
+    type Agreement = TestAgreementRow;
     type Invocation = ();
 
     fn program(&self) -> ProgramId {
