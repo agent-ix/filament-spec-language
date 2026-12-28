@@ -5,8 +5,9 @@ use super::*;
 use crate::support::route;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::temporal::{
-    evaluate_observed, evaluate_package_positions_decisive, PackagePositions, TemporalOutcome,
-    TemporalRefusal, TemporalTrace,
+    evaluate_observed, evaluate_package_positions_decisive,
+    evaluate_package_positions_decisive_for_use, PackagePositions, PackagePositionsInput,
+    PackageUseContext, TemporalOutcome, TemporalRefusal, TemporalTrace,
 };
 
 #[test]
@@ -142,21 +143,25 @@ fn temporal_observed_route_correlates_repeated_checked_condition_nodes() {
             &route::builder(route::STORAGE_BYTES),
         )
         .expect("the package clause is admitted");
-        let run = evaluate_package_positions_decisive(
-            bare,
-            &clause,
-            key,
-            PackagePositions::Objects {
-                environments: &environments,
-                over: &observations.self_object,
+        let run = evaluate_package_positions_decisive_for_use(
+            PackagePositionsInput {
+                evaluator: bare,
+                clause: &clause,
+                key,
+                positions: PackagePositions::Objects {
+                    environments: &environments,
+                    over: &observations.self_object,
+                },
+                trace: TemporalTrace::Finite { len: 1 },
+                ctx: &mut route::root(&route::bounds()),
             },
-            TemporalTrace::Finite { len: 1 },
-            &mut route::root(&route::bounds()),
+            PackageUseContext { claim: &claim },
         );
         assert!(
             matches!(run.result, Ok(TemporalOutcome::Holds)),
-            "package-backed repeated reads must preserve their shared identity: {:?}",
-            run.result
+            "package-backed repeated reads must preserve their shared identity: {:?}; stop={:?}",
+            run.result,
+            run.stopped
         );
     });
 }

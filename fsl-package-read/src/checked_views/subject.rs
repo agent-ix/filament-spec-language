@@ -276,6 +276,7 @@ pub struct TemporalSubjectView<'p> {
     formula: Vec<OperatorUse<'p>>,
     formula_graph: Vec<FormulaNodeUse<'p>>,
     predicate_leaves: Vec<CheckedNodeId>,
+    predicate_leaf_refs: Vec<&'p CheckedNodeId>,
 }
 
 impl<'p> TemporalSubjectView<'p> {
@@ -467,6 +468,13 @@ impl<'p> TemporalSubjectView<'p> {
     /// node, so a guard equal to a `holds` operand is among these entries.
     pub fn predicate_leaves(&self) -> &[CheckedNodeId] {
         &self.predicate_leaves
+    }
+
+    /// Borrow each checked `holds` operand identity in formula pre-order.
+    /// Repeated references to one package node retain the same identity
+    /// pointer, allowing linear identity classification without path copies.
+    pub fn predicate_leaf_refs(&self) -> &[&'p CheckedNodeId] {
+        &self.predicate_leaf_refs
     }
 
     /// The structural key of the clause node (FR-502 `clause`).
@@ -704,7 +712,7 @@ fn subject_read<'p>(
         .iter()
         .find(|entry| entry.node_id == *declaration && entry.role == CheckedOccurrenceRole::Claim)
         .ok_or(ViewRefusal::UnresolvedClause)?;
-    let (formula_graph, predicate_leaves) = formula_reads_with(
+    let (formula_graph, predicate_leaves, predicate_leaf_refs) = formula_reads_with(
         graph,
         formula_at,
         visits,
@@ -750,6 +758,7 @@ fn subject_read<'p>(
         formula,
         formula_graph,
         predicate_leaves,
+        predicate_leaf_refs,
     })
 }
 
@@ -1276,7 +1285,7 @@ impl<'p> ClauseBodies<'p> {
         let capture_names = read_capture_names_with(captures, &mut work)?;
         let captures = read_captures_with(captures, &mut work)?;
         let root = reference_position(graph, formula)?;
-        let (formula, _leaves) = formula_reads_with(graph, root, None, &mut work)?;
+        let (formula, _leaves, _leaf_refs) = formula_reads_with(graph, root, None, &mut work)?;
         let capture_parameters = select_capture_parameters(
             graph,
             &formula,
@@ -1475,6 +1484,7 @@ fn formula_reads<'p>(
     visits: u64,
 ) -> Result<(Vec<FormulaNodeUse<'p>>, Vec<CheckedNodeId>), ViewRefusal> {
     formula_reads_with(graph, root, Some(visits), &mut UnmeteredFormula)
+        .map(|(formula, leaves, _leaf_refs)| (formula, leaves))
 }
 
 fn formula_reads_with<'p, W: FormulaWork>(
@@ -1482,9 +1492,17 @@ fn formula_reads_with<'p, W: FormulaWork>(
     root: usize,
     visits: Option<u64>,
     work: &mut W,
-) -> Result<(Vec<FormulaNodeUse<'p>>, Vec<CheckedNodeId>), W::Error> {
+) -> Result<
+    (
+        Vec<FormulaNodeUse<'p>>,
+        Vec<CheckedNodeId>,
+        Vec<&'p CheckedNodeId>,
+    ),
+    W::Error,
+> {
     let mut uses: Vec<FormulaNodeUse<'p>> = Vec::new();
     let mut leaves = Vec::new();
+    let mut leaf_refs = Vec::new();
     // Each pending entry is a node and the position of the parent that
     // listed it; operands pop in operand order, so they append in that order.
     let mut pending: Vec<(usize, Option<usize>)> = Vec::new();
@@ -1546,11 +1564,9 @@ fn formula_reads_with<'p, W: FormulaWork>(
             let leaf = reference_target(operand).ok_or(ViewRefusal::UnresolvedClause)?;
             work.node(leaf)?;
             work.room(&mut leaves)?;
-            leaves.push(
-                reference_target(operand)
-                    .cloned()
-                    .ok_or(ViewRefusal::UnresolvedClause)?,
-            );
+            work.room(&mut leaf_refs)?;
+            leaves.push(leaf.clone());
+            leaf_refs.push(leaf);
         } else if aggregate.is_none() {
             for operand in arguments.iter().rev() {
                 work.visit()?;
@@ -1559,7 +1575,7 @@ fn formula_reads_with<'p, W: FormulaWork>(
             }
         }
     }
-    Ok((uses, leaves))
+    Ok((uses, leaves, leaf_refs))
 }
 
 /// The package's FR-449 activation map: each protocol clause with the

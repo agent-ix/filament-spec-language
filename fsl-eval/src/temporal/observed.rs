@@ -1647,7 +1647,57 @@ pub(crate) fn checked_atom_classes_from_checked_ids<'a>(
     checked_ids: impl Iterator<Item = &'a filament_contract_model::CheckedNodeId>,
     ctx: &mut EvalContext<'_>,
 ) -> AtomClasses {
-    checked_atom_classes_with_keys(formula_nodes, checked_ids.map(std::ptr::from_ref), ctx)
+    let count = formula_nodes.len();
+    let bytes = count
+        .checked_mul(std::mem::size_of::<(
+            &filament_contract_model::CheckedNodeId,
+            usize,
+        )>())
+        .and_then(|bytes| bytes.checked_mul(3));
+    let Some(bytes) = bytes else {
+        return atom_classes_stopped(LetterStop::Encoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested: usize::MAX,
+            },
+        ));
+    };
+    let _identity_lease = match ctx
+        .pending()
+        .reserve(u64::try_from(bytes).unwrap_or(u64::MAX))
+    {
+        Ok(lease) => lease,
+        Err(stop) => {
+            let stop = match super::visit::portable(ctx, stop) {
+                Ok(record) => LetterStop::Incomplete(record),
+                Err(filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes,
+                })) => {
+                    LetterStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                        requested: requested_bytes,
+                    })
+                }
+                Err(_) => LetterStop::Fault(InternalFault::new(
+                    "temporal.observed",
+                    "checked-atom-identity-storage",
+                )),
+            };
+            return atom_classes_stopped(stop);
+        }
+    };
+    let mut identities = std::collections::BTreeMap::new();
+    let identities = checked_ids.map(|identity| {
+        let next = identities.len();
+        *identities.entry(identity).or_insert(next)
+    });
+    checked_atom_classes_with_keys(formula_nodes, identities, ctx)
+}
+
+fn atom_classes_stopped(stop: LetterStop) -> AtomClasses {
+    AtomClasses {
+        values: Vec::new(),
+        lease: None,
+        stop: Some(stop),
+    }
 }
 
 fn checked_atom_classes_with_keys<K>(

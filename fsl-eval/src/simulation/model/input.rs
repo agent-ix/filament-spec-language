@@ -5271,7 +5271,7 @@ impl ModelEvaluator for BarePackage<'_> {
         };
         crate::temporal::checked_atom_classes_from_checked_ids(
             clause.formula().nodes(),
-            subject.predicate_leaves().iter(),
+            subject.predicate_leaf_refs().iter().copied(),
             ctx,
         )
     }
