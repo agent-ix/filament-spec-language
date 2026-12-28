@@ -55,7 +55,8 @@ fn native_invariant_borrows_the_original_effective_operations() {
     const INVARIANT: &str = "language \"ix:native\" edition \"1-draft\";
         profile v = \"filament.model.complete/v1\";
         import \"test/preservation-library\" as lib;
-        function uses_library using v(): Boolean pure { lib::answer() }
+        import \"test/earlier-library\" as other;
+        function uses_library using v(): Boolean pure { lib::answer() and other::answer() }
         object Order {
           total: Int[0, 9];
           operation measure(n: Integer): Integer;
@@ -212,6 +213,15 @@ fn native_invariant_borrows_the_original_effective_operations() {
                 members.initial().package(),
                 prepared.checked_package()
             ));
+            let imports: Vec<_> = prepared
+                .checked_package()
+                .direct_dependencies()
+                .map(CheckedPackageV2::name)
+                .collect();
+            assert_eq!(
+                imports,
+                ["test/earlier-library", "test/preservation-library"]
+            );
             assert!(std::ptr::eq(
                 members.initial().site(),
                 dispatch.proof().unwrap().original().site()
@@ -257,8 +267,12 @@ fn native_invariant_borrows_the_original_effective_operations() {
     let request = json!({
         "program":{"source":{"file":"unit.native","authority":"agent-ix",
             "identity":"test:claims","document":"Claims","formal_revision":1}},
-        "libraries":[{"identity":"test/preservation-library","source":{"file":"library.native",
-            "authority":"agent-ix","identity":"test:library","document":"Library","formal_revision":1}}],
+        "libraries":[
+            {"identity":"test/preservation-library","source":{"file":"library.native",
+                "authority":"agent-ix","identity":"test:library","document":"Library","formal_revision":1}},
+            {"identity":"test/earlier-library","source":{"file":"earlier.native",
+                "authority":"agent-ix","identity":"test:earlier","document":"Earlier","formal_revision":1}}
+        ],
         "kani":{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","unwind":1},
         "items":[{"claim":"J","kind":"operation-contract","backend":"kani","target":"proof-harness"}]
     });
@@ -275,13 +289,15 @@ fn native_invariant_borrows_the_original_effective_operations() {
          function answer using v(): Boolean pure { true }",
     )
     .unwrap();
+    std::fs::copy(
+        directory.path().join("library.native"),
+        directory.path().join("earlier.native"),
+    )
+    .unwrap();
     let without_tally = INVARIANT.replace("operation tally(): Integer;", "");
     let without_library = INVARIANT
         .replace("import \"test/preservation-library\" as lib;", "")
-        .replace(
-            "function uses_library using v(): Boolean pure { lib::answer() }",
-            "",
-        );
+        .replace("lib::answer() and ", "");
     for replacement in [
         None,
         Some(Substitute::Source(without_tally.clone())),

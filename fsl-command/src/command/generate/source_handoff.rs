@@ -81,6 +81,8 @@ fn check_dependencies(
     bounds: &Bounds,
 ) -> Result<(), GenerateSourceHandoffRefusal> {
     use GenerateSourceHandoffRefusal as Refusal;
+    // E4 writes this same direct selection iterator into its lock. I2 retains
+    // the exact provided Arc for each lock entry in that order.
     let mut strict = admitted.direct_dependencies();
     for (identity, _) in checked.package().direct_dependency_selections() {
         bounds.poll().map_err(Refusal::Stopped)?;
