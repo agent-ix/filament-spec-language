@@ -306,14 +306,25 @@ impl<'a> BareInvariantMembers<'a> {
             let result = match &original_operation.result {
                 Some(None) => ReadOperationResult::NoResult,
                 Some(Some(member)) => ReadOperationResult::Declared(member),
-                None => joined
-                    .checked_operation_result_type_bounded(package, key, joined_operation, bounds)
-                    .map_err(ProofSelectionRefusal::Stopped)?
-                    .and_then(|node| package.structural_key(node))
-                    .map_or(
-                        ReadOperationResult::MissingSignature,
-                        ReadOperationResult::CheckedData,
-                    ),
+                None => {
+                    // The signature reader takes a node of this admission;
+                    // the structural key is used for the census comparisons.
+                    let declaring = local_node(package, key, bounds)?
+                        .ok_or(ProofSelectionRefusal::ForeignPackage)?;
+                    joined
+                        .checked_operation_result_type_bounded(
+                            package,
+                            &declaring.node_id,
+                            joined_operation,
+                            bounds,
+                        )
+                        .map_err(ProofSelectionRefusal::Stopped)?
+                        .and_then(|node| package.structural_key(node))
+                        .map_or(
+                            ReadOperationResult::MissingSignature,
+                            ReadOperationResult::CheckedData,
+                        )
+                }
             };
             let name = original_operation
                 .identity

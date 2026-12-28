@@ -142,10 +142,15 @@ fn bare_result_recovery_keeps_the_effective_operation_census_without_fr790() {
     );
 
     let (bounds, storage) = crate::emit::tests::execution();
-    for (package, file, body_rows) in [
-        (&package, &identities, true),
-        (&package, &historical, true),
-        (&without_body_rows, &historical, false),
+    for (case, package, file, body_rows) in [
+        ("current result row", &package, &identities, true),
+        ("historical result with FR-790", &package, &historical, true),
+        (
+            "historical result without FR-790",
+            &without_body_rows,
+            &historical,
+            false,
+        ),
     ] {
         let rows = read_identity_file(file, package).unwrap();
         let subject = package
@@ -195,10 +200,32 @@ fn bare_result_recovery_keeps_the_effective_operation_census_without_fr790() {
                 reset.result(),
                 ReadOperationResult::MissingSignature
             ));
-            assert!(matches!(
-                measure.result(),
-                ReadOperationResult::CheckedData(_)
-            ));
+            let graph = &package.resolved_graph().nodes;
+            let declaring = graph
+                .iter()
+                .find(|node| package.structural_key(&node.node_id) == Some(measure.declaring()))
+                .expect("measure retains the checked declaring object");
+            let body = graph
+                .iter()
+                .find(|node| {
+                    node.declaration.as_ref().is_some_and(|declaration| {
+                        declaration
+                            .qualified_name
+                            .iter()
+                            .map(AsRef::as_ref)
+                            .eq(["Sub", "measure", "body"])
+                    })
+                })
+                .unwrap_or_else(|| panic!("{case} lacks the original checked body function"));
+            assert_eq!(body.owner, declaring.owner, "{case}");
+            let expected = package
+                .structural_key(&body.semantic_type)
+                .expect("the admitted body has a checked result node");
+            assert!(
+                matches!(measure.result(), ReadOperationResult::CheckedData(node) if node == expected),
+                "{case}: {:?}",
+                measure.result()
+            );
             assert!(matches!(
                 tally.result(),
                 ReadOperationResult::MissingSignature
