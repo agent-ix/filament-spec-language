@@ -12,7 +12,7 @@ relationships:
 
 Verify that a model unit compiles to a domain package document that FSpec
 FR-154 admits, covering the smallest model, relationships and every
-declaration form. Scope: FR-710-AC-1 to FR-710-AC-3 and FR-710-AC-17 to FR-710-AC-20.
+declaration form. Scope: FR-710-AC-1 to FR-710-AC-3 and FR-710-AC-17 to FR-710-AC-21.
 
 ## Test Procedure
 
@@ -46,6 +46,9 @@ type OrderId = Int[0,99];
 5. Compile the AC-17 to AC-20 units: the refused `domain` strings, a unit
    opening with comments, the `N::E::case` and `E::case` clause spellings,
    and reserved words as member names used by a consuming unit.
+6. Compile the W01 Ring model field `slots: Sequence<Option<Boolean>>[2,2];`
+   and inspect the complete field type-reference chain and its admitted
+   multiplicity.
 
 ## Expected Results
 
@@ -68,3 +71,8 @@ Step 4: each unit refuses `ambiguous_declaration`/`ambiguous-name`, located
 at the inline field type `Int[0,9]`, and writes no domain package document.
 The shared identity is exactly `ix://example/shop/OrderId`; neither source
 order changes the generated identity or permits silent replacement.
+Step 6: admitted with the `slots` field type reference resolving through a
+sequence `items` edge to an option `inner` edge and then to native Boolean;
+the `slots` multiplicity is `{lower: 2, upper: 2, ordered: true, unique:
+false}`. Origins identify the W01 model source and the generated chain retains
+its authored spans. Repeated compilation produces equal bytes.
