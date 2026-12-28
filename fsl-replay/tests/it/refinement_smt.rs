@@ -819,33 +819,37 @@ fn refinement_queries_are_in_normal_form() {
     );
 }
 
-/// FR-315-AC-63/69: `widen(n)` ranges over 70,001 values, more than FR-120
-/// enumerates, and remains a typed symbolic parameter in a refinement step.
-#[trace("TC-900", "FR-315-AC-63", "FR-315-AC-69")]
+/// FR-315-AC-63/69/72: `widen(n)`'s typed symbolic value is passed to the
+/// abstract mapping operation as the same transition tuple symbol.
+#[trace("TC-900", "FR-315-AC-63", "FR-315-AC-69", "FR-315-AC-72")]
 #[test]
 fn a_refinement_step_encodes_a_large_range_parameter_symbolically() {
     let world = World::with(
         Variant {
             wide: true,
-            ..Variant::CAS
+            ..Variant::ADD
         },
         &mutated(
-            &cas_refines_counter(),
+            &cas_refines_counter_add(),
             "step Impl::Counter::peek -> stutter;\n",
             "step Impl::Counter::peek -> stutter;\n\
-             step Impl::Counter::widen -> Spec::Counter::inc(self);\n",
+             step Impl::Counter::widen -> Spec::Counter::add(self, n);\n",
         ),
     );
     let widen = row_of(&world, "widen");
     with_request(&world, |request| {
         let text = encode(request, RefinementQueryKind::Step { row: widen })
             .expect("a translated large-range parameter is symbolic");
+        let row_assertion = text
+            .lines()
+            .filter(|line| line.starts_with("(assert "))
+            .last()
+            .expect("the row disjunction is asserted");
         assert!(
             text.starts_with("(set-logic LIA)\n")
-                && text.lines().any(|line| {
-                    line.starts_with("(declare-const ") && line.contains(".p0 Int)")
-                })
-                && text.contains("70000"),
+                && text.contains("(declare-const s0.a0.o1.p0 Int)")
+                && text.contains("(<= s0.a0.o1.p0 70000)")
+                && row_assertion.matches("s0.a0.o1.p0").count() >= 2,
             "{text}"
         );
     });

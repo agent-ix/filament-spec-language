@@ -1112,7 +1112,7 @@ fn a_hyper_query_lowers_symbolic_parameter_match_values() {
     let source_script = source_script(
         &source_world,
         "v",
-        SmtQueryKind::InductionBase { depth: 1 },
+        SmtQueryKind::InductionBase { depth: 2 },
         SmtEncodingLimits::default(),
     )
     .expect("a translated large-range source μ_U parameter is symbolic");
@@ -1130,12 +1130,40 @@ fn a_hyper_query_lowers_symbolic_parameter_match_values() {
         "{source_text}"
     );
     assert!(
+        source_text.contains("(declare-const s1.a.a0.o1.p0 Int)"),
+        "the second joint step has its own symbolic tuple: {source_text}"
+    );
+    assert!(
+        source_text.contains("(declare-const s1.b.a0.o1.p0 Int)"),
+        "the second joint step has its own symbolic tuple: {source_text}"
+    );
+    assert!(
+        source_text.contains("(declare-const f0.a.a0.o1.p0 Int)")
+            && source_text.contains("(declare-const f1.a.a0.o1.p0 Int)")
+            && source_text.contains("(declare-const f2.a.a0.o1.p0 Int)"),
+        "partiality has an independent tuple at each state copy: {source_text}"
+    );
+    assert!(
+        source_text.contains("(<= 0 f2.a.a0.o1.p0)")
+            && source_text.contains("(<= f2.a.a0.o1.p0 70000)"),
+        "the final-state witness has its own type range: {source_text}"
+    );
+    assert!(
         source_text.contains("(<= 0 s0.a.a0.o1.p0)"),
         "{source_text}"
     );
     assert!(
         source_text.contains("(<= s0.a.a0.o1.p0 70000)"),
         "{source_text}"
+    );
+    assert!(
+        source_text.contains("(<= 0 s1.a.a0.o1.p0)")
+            && source_text.contains("(<= s1.a.a0.o1.p0 70000)"),
+        "the second joint step's μ_U reads the step-one tuple: {source_text}"
+    );
+    assert!(
+        source_text.contains("(= s1.a.a0.o1.p0 s1.b.a0.o1.p0)"),
+        "the second joint step's match compares its two step-one parameters: {source_text}"
     );
     assert!(!source_text.contains("parameter-domain"), "{source_text}");
     let encoded = query(
@@ -1150,6 +1178,15 @@ fn a_hyper_query_lowers_symbolic_parameter_match_values() {
     assert!(text.contains("(<= 0 s0.a.a0.o1.p0)"), "{text}");
     assert!(text.contains("(<= s0.a.a0.o1.p0 70000)"), "{text}");
     assert!(!text.contains("parameter-domain"), "{text}");
+    assert!(
+        source_world.clause().mu_universal().is_empty()
+            && !source_world
+                .clause()
+                .package_steps()
+                .mu_universal()
+                .is_empty(),
+        "this public query carries only the package NodeKey μ_U predicate"
+    );
     let package_refusal = query(
         &source_world,
         "v",

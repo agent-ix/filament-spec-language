@@ -2040,6 +2040,129 @@ fn a_deadlock_is_a_terminal_state_no_declaration_intends() {
     assert!(sat_at(&at_two, 4));
 }
 
+/// FR-315-AC-70: enumerated enabledness keeps its canonical `not (or ...)`
+/// grouping when two operation predicates vary over the state.
+#[trace("TC-900", "FR-315-AC-70")]
+#[test]
+fn finite_terminal_enabledness_keeps_one_negated_disjunction() {
+    let document = document(
+        "Counter",
+        vec![field("Counter", "value", &ident("Level"), "required")],
+        vec![
+            operation("Counter", "left", &[]),
+            operation("Counter", "right", &[]),
+        ],
+    );
+    let world = world(
+        ("Counter", "c"),
+        &document,
+        "pre Left using v on M::Counter::left { self.value < 2 }\n\
+         pre Right using v on M::Counter::right { self.value > 1 }\n",
+        INFINITE,
+        &[],
+        &[("c", json!({"value": {"integer": "0"}}))],
+    );
+    let script = world
+        .deadlock(SmtQueryKind::Unrolling { depth: 0 })
+        .expect("finite operation domains encode");
+    let expected = "(not (or (< s0.c.value 2) (> s0.c.value 1)))";
+    assert!(script.contains(expected), "expected {expected}: {script}");
+}
+
+/// FR-315-AC-69: a finite object-reference parameter remains an enumerated
+/// application dimension with literal object bindings.
+#[trace("TC-900", "FR-315-AC-69")]
+#[test]
+fn finite_reference_operation_parameters_remain_supported() {
+    let document = document(
+        "Counter",
+        vec![field("Counter", "value", &ident("Level"), "required")],
+        vec![operation_with(
+            "Counter",
+            "visit",
+            &[("target", ident("Counter"))],
+            None,
+            &[],
+            false,
+        )],
+    );
+    let world = world(
+        ("Counter", "c"),
+        &document,
+        "pre Visit using v on M::Counter::visit { self.value = target.value }\n",
+        INFINITE,
+        &["always holds(c.value <= 3)"],
+        &[("c", json!({"value": {"integer": "0"}}))],
+    );
+    let script = world
+        .query(0, SmtQueryKind::Unrolling { depth: 1 })
+        .expect("finite reference parameters use their enumerated object values");
+    assert!(script.contains("(= s0.c.value s0.c.value)"), "{script}");
+}
+
+/// FR-315-AC-70: a partial postcondition at the final state is witnessed by
+/// its own bounded symbolic tuple, not an undeclared transition parameter.
+#[trace("TC-900", "FR-315-AC-70")]
+#[test]
+fn final_partiality_uses_a_range_guarded_failure_tuple() {
+    let identity = ident("Wide");
+    let constraint = |keyword: &str, value: &str| {
+        json!({
+            "identity": format!("{identity}/constraints/{keyword}"), "keyword": keyword,
+            "operands": {"value": value}, "appliesTo": "ix://filament/native/Integer",
+            "diagnosticCode": format!("bound.{keyword}"), "origin": origin(&identity),
+        })
+    };
+    let wide = wire_type(
+        &identity,
+        "value_type",
+        json!({"scalar": "integer", "constraints": [
+            constraint("min", "0"), constraint("max", "70000")
+        ]}),
+    );
+    let mut package: Json = serde_json::from_slice(&document(
+        "Counter",
+        vec![field("Counter", "value", &ident("Level"), "required")],
+        vec![operation_with(
+            "Counter",
+            "widen",
+            &[("n", identity.clone())],
+            None,
+            &["value"],
+            false,
+        )],
+    ))
+    .expect("document JSON");
+    package["types"].as_array_mut().expect("types").push(wide);
+    let world = world(
+        ("Counter", "c"),
+        &package.to_string().into_bytes(),
+        "post Widen using v on M::Counter::widen { self.value = pre(self.value) + n }\n",
+        INFINITE,
+        &["always holds(c.value <= 3)"],
+        &[("c", json!({"value": {"integer": "0"}}))],
+    );
+    let script = world
+        .query(0, SmtQueryKind::Unrolling { depth: 1 })
+        .expect("the translated partial postcondition encodes");
+    assert!(
+        script.contains("(declare-const f1.a0.o0.p0 Int)"),
+        "{script}"
+    );
+    assert!(script.contains("(<= 0 f1.a0.o0.p0)"), "{script}");
+    assert!(script.contains("(<= f1.a0.o0.p0 70000)"), "{script}");
+    assert!(
+        !script.contains("(declare-const s1.a0.o0.p0 Int)"),
+        "{script}"
+    );
+    assert!(
+        script
+            .lines()
+            .any(|line| line.starts_with("(assert ") && line.contains("f1.a0.o0.p0")),
+        "the final partiality failure reads its independent f1 tuple: {script}"
+    );
+}
+
 #[trace("TC-519", "FR-124-AC-8", "TC-1076", "FR-391-AC-9")]
 #[test]
 fn terminal_when_smt_reads_constants_once_and_refuses_population_outside_its_fragment() {
@@ -2745,7 +2868,7 @@ fn each_refusal_has_its_code_and_symbolic_parameters_are_encoded() {
     let finite = world(
         ("Counter", "c"),
         &parameter_document,
-        "",
+        "pre Set using v on M::Counter::setTo { self.value = n }\n",
         BOUNDED,
         &["always[0,1] holds(c.value <= 3)"],
         &[("c", json!({"value": {"integer": "0"}}))],
@@ -2754,13 +2877,42 @@ fn each_refusal_has_its_code_and_symbolic_parameters_are_encoded() {
         .deadlock(SmtQueryKind::Unrolling { depth: 0 })
         .expect("terminal check quantifies an unbounded parameter");
     assert!(
+        terminal_script.starts_with("(set-logic LIA)\n"),
+        "{terminal_script}"
+    );
+    assert!(
         terminal_script.contains("(forall ((u0.s0.a0.o0.p0 Int))"),
         "{terminal_script}"
+    );
+    let quantified_enabledness =
+        "(forall ((u0.s0.a0.o0.p0 Int)) (=> true (not (= s0.c.value u0.s0.a0.o0.p0))))";
+    assert!(
+        terminal_script.contains(quantified_enabledness),
+        "the terminal check excludes every admissible setTo argument: {terminal_script}"
+    );
+    assert!(
+        !satisfiable(&terminal_script),
+        "an enabled value makes the depth-zero state nonterminal"
     );
     assert!(
         !terminal_script.contains("(declare-const s0.a0.o0.p0 Int)"),
         "{terminal_script}"
     );
+    assert!(
+        terminal_script.contains("(declare-const f0.a0.o0.p0 Int)"),
+        "{terminal_script}"
+    );
+    let disabled = world(
+        ("Counter", "c"),
+        &parameter_document,
+        "pre Set using v on M::Counter::setTo { false }\n",
+        BOUNDED,
+        &["always[0,1] holds(c.value <= 3)"],
+        &[("c", json!({"value": {"integer": "0"}}))],
+    )
+    .deadlock(SmtQueryKind::Unrolling { depth: 0 })
+    .expect("a disabled operation has a terminal witness");
+    assert!(satisfiable(&disabled), "{disabled}");
 }
 
 /// FND-005: a step case whose pairwise distinctness alone passes the byte
