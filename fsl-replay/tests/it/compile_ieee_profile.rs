@@ -4,10 +4,15 @@
 use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
+use filament_eval::FamilyOutcome;
+use filament_exact::{IeeeFlag, IeeeValue, Outcome, Value as ExactValue};
+use filament_semantic_value::loss::ValueLoss;
 use fsl_replay::{
-    compile_admitted, AdmittedContext, AdmittedRefusal, Code, DependencyInput, EmittedUnit,
-    ReplayLimits, SourceIdentity, StageLimits,
+    acquire_checked_closure, compile_admitted, AdmittedContext, AdmittedRefusal,
+    ApplicationEnvironment, Code, CompileUnit, DependencyInput, EmittedUnit, ReplayLimits,
+    SourceIdentity, StageLimits,
 };
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::check::CheckCause;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -18,6 +23,8 @@ const PROFILE: &str = "filament.value.ieee754-2019-default/v1";
 const ADD64: &str = include_str!("../fixtures/ieee_float/add64.native");
 const ADD32: &str = include_str!("../fixtures/ieee_float/add32.native");
 const TO_R: &str = include_str!("../fixtures/ieee_float/to_rational.native");
+const COMMUTATIVE: &str = include_str!("../fixtures/float_mvp/commutative.native");
+const WRONG_OPERATION: &str = include_str!("../fixtures/float_mvp/wrong_operation.native");
 
 fn compile(text: &str) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
     compile_admitted(
@@ -97,6 +104,166 @@ fn both_float_widths_select_one_profile_and_emit_arithmetic_law_and_rounding() {
                 operation["body"]["operation"]["mode"],
                 json!({"kind": "rounding", "value": "nearest-even"}),
             );
+        }
+    }
+}
+
+fn evaluate_checked_float(
+    path: &str,
+    source: &str,
+    name: &str,
+    operations: &[&str],
+    arguments: [IeeeValue; 2],
+) -> (ExactValue, Vec<IeeeFlag>) {
+    let fixture = FixtureContext::new();
+    let mut exec = fixture.exec();
+    let acquired = acquire_checked_closure(
+        CompileUnit {
+            source: SourceIdentity::new("a", "ieee-source"),
+            package_name: "fixture".to_owned(),
+            path,
+            bytes: source.as_bytes(),
+        },
+        &Default::default(),
+        &DependencyInput::default(),
+        StageLimits::default(),
+        ReplayLimits::default(),
+        &exec,
+    )
+    .unwrap_or_else(|error| panic!("{path}: source admission failed: {error:?}"));
+    let emitted = acquired.package();
+    let read = CheckedPackageV2::read(
+        emitted.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        emitted.evidence(),
+    );
+    let CheckedPackageV2ReadResult::Admitted(package) = read else {
+        panic!("{path}: strict IR admission failed: {read:?}");
+    };
+    let wire = serde_json::from_slice(emitted.package().bytes()).expect("emitted JSON");
+    for identity in operations {
+        assert_ieee_law(&wire, operation(&wire, identity));
+    }
+
+    let function = package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| {
+            node.semantic_form.as_ref() == "pure_function"
+                && node.declaration.as_ref().is_some_and(|declaration| {
+                    declaration.qualified_name.len() == 1
+                        && declaration.qualified_name[0].as_ref() == name
+                })
+        })
+        .expect("the authored function is emitted");
+    let key = acquired
+        .context()
+        .wire_graph()
+        .key(&function.node_id, fixture.bounds(), fixture.storage())
+        .expect("the admitted graph retains the function identity");
+    let handle = acquired.handle();
+    let selection = handle
+        .lookup_callable(
+            handle.package_name(),
+            &key,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the emitted function identity selects its original checked callable");
+    let mut registry = handle.registry();
+    let environment = ApplicationEnvironment::new(Default::default());
+    let evaluation = registry
+        .begin_call_default(
+            &selection,
+            arguments.map(ExactValue::Float).into(),
+            &environment,
+            &mut exec,
+        )
+        .expect("the IEEE bit patterns are admitted")
+        .run()
+        .expect("the checked function evaluates on the original arguments");
+    let FamilyOutcome::Evaluated(Outcome::Completed(value)) = evaluation.outcome else {
+        panic!(
+            "{path}: expected a completed result, got {:?}",
+            evaluation.outcome
+        );
+    };
+    let flags = evaluation
+        .losses
+        .into_iter()
+        .flat_map(|entry| match entry.loss {
+            ValueLoss::IeeeFlags(flags) if !flags.is_empty() => flags.iter(),
+            other => panic!("{path}: unexpected loss record {other:?}"),
+        })
+        .collect();
+    (value, flags)
+}
+
+#[trace("TC-1091", "FR-397-AC-3", "FR-397-AC-4")]
+#[test]
+fn float_commutativity_and_arithmetic_mutant_admit_and_evaluate() {
+    assert_eq!(COMMUTATIVE.replace("(b + a)", "(b - a)"), WRONG_OPERATION);
+
+    let add = "filament.op.ieee.float64.add";
+    let subtract = "filament.op.ieee.float64.sub";
+    let convert = "filament.op.ieee.to_rational";
+    let arguments = [
+        IeeeValue::binary64(0x3ff8_0000_0000_0000),
+        IeeeValue::binary64(0x3fe0_0000_0000_0000),
+    ];
+    for (path, source, operations, expected) in [
+        ("commutative.native", COMMUTATIVE, &[add, convert][..], true),
+        (
+            "wrong_operation.native",
+            WRONG_OPERATION,
+            &[add, subtract, convert][..],
+            false,
+        ),
+    ] {
+        let (value, flags) =
+            evaluate_checked_float(path, source, "float_commutative", operations, arguments);
+        assert!(
+            matches!(value, ExactValue::Boolean(actual) if actual == expected),
+            "{path}: expected {expected}, got {value:?}"
+        );
+        assert!(flags.is_empty(), "{path}: unexpected IEEE flags {flags:?}");
+    }
+}
+
+#[trace("TC-1091", "FR-397-AC-4")]
+#[test]
+fn both_float_widths_preserve_half_ulp_rounding_and_exact_subtraction() {
+    for (width, source, one, half_upper_ulp, predecessor) in [
+        (
+            "float32",
+            ADD32,
+            IeeeValue::binary32(0x3f80_0000),
+            IeeeValue::binary32(0x3380_0000),
+            IeeeValue::binary32(0x3f7f_ffff),
+        ),
+        (
+            "float64",
+            ADD64,
+            IeeeValue::binary64(0x3ff0_0000_0000_0000),
+            IeeeValue::binary64(0x3ca0_0000_0000_0000),
+            IeeeValue::binary64(0x3fef_ffff_ffff_ffff),
+        ),
+    ] {
+        let mutant = source.replace("a + b", "a - b");
+        for (operator, source, expected, expected_flags) in [
+            ("add", source, one, &[IeeeFlag::Inexact][..]),
+            ("sub", mutant.as_str(), predecessor, &[][..]),
+        ] {
+            let path = format!("{width}-{operator}.native");
+            let identity = format!("filament.op.ieee.{width}.{operator}");
+            let (value, flags) =
+                evaluate_checked_float(&path, source, "add", &[&identity], [one, half_upper_ulp]);
+            let ExactValue::Float(actual) = value else {
+                panic!("{path}: expected an IEEE value, got {value:?}");
+            };
+            assert_eq!(actual, expected, "{path}");
+            assert_eq!(flags.as_slice(), expected_flags, "{path}");
         }
     }
 }
