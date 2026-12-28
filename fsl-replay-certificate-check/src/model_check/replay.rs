@@ -3290,11 +3290,11 @@ pub(super) fn reexecute(
 /// argument vector directly. Model payloads already carry this complete
 /// application identity, so expanding every possible argument vector would
 /// both do unnecessary work and reject valid wide-domain witnesses.
-fn replay_model_prefix(
-    system: &ModelSystem<'_>,
+fn replay_model_prefix<'s>(
+    system: &ModelSystem<'s>,
     payload: &TemporalCounterexample,
     ctx: &mut EvalContext<'_>,
-) -> Result<Option<Replayed<ModelSystem<'_>>>, ReplayRefusal> {
+) -> Result<Option<Replayed<ModelSystem<'s>>>, ReplayRefusal> {
     if let Some(step) = payload.prefix.iter().position(|step| step.delay.is_some()) {
         return Err(refused(ModelTraceRefusal::UntimedDelay {
             step: Some(step),
