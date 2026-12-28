@@ -321,18 +321,32 @@ mod tests {
             IeeeWidth::Binary64,
             RoundingMode::NearestEven,
         ));
-        let stopped = |result: Result<(Value, Option<ValueLoss>), Stop>| matches!(&result, Err(stop) if !matches!(stop, Stop::Semantic(SemanticStop::Refused(_)) | Stop::Semantic(SemanticStop::Undefined(_))));
         let cancel = Cancel::new();
         let fixture = FixtureContext::new().with_cancel(cancel.clone());
         let exec = fixture.exec();
-        assert!(run("0.1", &target, &exec).is_ok());
+        let source = Value::string("0.1", exec.bounds(), exec.storage()).unwrap();
+        let types = TypeEnvironment::default();
+        let units = UnitScope::new(types.units());
+        let evaluate = |route: &dyn Route| convert(&types, &units, &target, &source, route);
+        assert!(evaluate(&exec).is_ok());
         let narrow = FixtureContext::new().with_limits(ValueLimits {
             text_input_bytes: 2,
             ..LIMITS
         });
-        assert!(stopped(run("0.1", &target, &narrow.exec())));
+        assert!(matches!(
+            evaluate(&narrow.exec()),
+            Err(Stop::ValueLimit {
+                limit: filament_exact::LimitKind::TextInputBytes,
+                ..
+            })
+        ));
         cancel.cancel(CancelCause::Requested);
-        assert!(stopped(run("0.1", &target, &exec)));
+        assert_eq!(
+            evaluate(&exec).unwrap_err(),
+            Stop::Cancelled {
+                cause: CancelCause::Requested
+            }
+        );
         assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
     }
 }
