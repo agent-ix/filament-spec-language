@@ -517,14 +517,25 @@ fn tla_conditional_prelude_steps_have_an_exact_boundary() {
     let unbounded_path = counter_case(directory.path(), Some(&unit), unbounded_member, false);
     let (unbounded_exit, unbounded) = run(&unbounded_path);
     assert_eq!(unbounded_exit, 0, "{unbounded}");
-    let text = unbounded["export"]["target_text"].as_str().expect("target text");
+    let text = unbounded["export"]["target_text"]
+        .as_str()
+        .expect("target text");
     let lines: Vec<_> = text.lines().collect();
-    let constants = lines.iter().position(|line| line.starts_with("CONSTANTS "))
+    let constants = lines
+        .iter()
+        .position(|line| line.starts_with("CONSTANTS "))
         .expect("conditional prelude CONSTANTS");
-    let variables = lines.iter().position(|line| line.starts_with("VARIABLES "))
+    let variables = lines
+        .iter()
+        .position(|line| line.starts_with("VARIABLES "))
         .expect("conditional prelude VARIABLES");
     assert!(variables > constants + 1, "{text}");
-    assert!(lines[constants + 1..variables].iter().all(|line| line.starts_with("ASSUME ")), "{text}");
+    assert!(
+        lines[constants + 1..variables]
+            .iter()
+            .all(|line| line.starts_with("ASSUME ")),
+        "{text}"
+    );
     let n = 2 + lines[constants + 1..variables].len();
 
     // Determine the classification charge independently through export.nodes.
