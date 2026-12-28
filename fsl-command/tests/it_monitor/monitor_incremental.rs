@@ -1912,12 +1912,12 @@ fn a_deadline_at_the_monitor_commit_retains_the_previous_checkpoint() {
 }
 
 #[test]
-#[trace("FR-643-AC-15")]
+#[trace("FR-643-AC-15", "FR-643-AC-29")]
 fn a_deadline_during_open_resume_or_progress_preserves_monitor_state() {
     use filament_exact::CancelCause::Deadline;
     let world = world();
     let open = || MonitorOpen {
-        clauses: clauses(&["T"]),
+            clauses: clauses(&["T", "Counted"]),
         kind: MonitorTraceKind::Timestamped,
         lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
         binding: Some(stamped_binding()),
