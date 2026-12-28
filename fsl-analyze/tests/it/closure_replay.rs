@@ -391,7 +391,7 @@ fn exact_transition_replay_rejects_nested_option_with_missing_reference() {
         .try_initial(&mut exec)
         .expect("the initial state is admitted")[0]
         .clone();
-    let (_, _, operation) = system
+    let operation = system
         .operations()
         .into_iter()
         .find(|(_, name, _)| *name == "setTo")
@@ -493,7 +493,7 @@ fn exact_transition_replay_admits_reference_to_present_subtype() {
         .try_initial(&mut exec)
         .expect("the subtype initial state is admitted")[0]
         .clone();
-    let (_, _, operation) = system
+    let operation = system
         .operations()
         .into_iter()
         .find(|(_, name, _)| *name == "setTo")
