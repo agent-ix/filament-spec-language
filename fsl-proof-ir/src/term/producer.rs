@@ -12,7 +12,7 @@ use ix_trace_rs::implements;
 
 use super::{
     Diagnostic, DiagnosticCode, Instruction, InstructionInput, Invocation, MemberSource,
-    Occurrence, Op, Phase, PreparedMember, ProgramBuilder, SiteId, Slot, ValueType,
+    Occurrence, Op, Phase, PreparedMember, ProgramBuilder, ReadSite, SiteId, Slot, ValueType,
 };
 use super::{InvariantProofMember, ProofRefusal};
 use crate::rule::{ClaimRoute, RuleKind};
