@@ -18,6 +18,7 @@ pub struct ModelRowId {
     owner: Arc<OwnerTag>,
     data: Arc<Mutex<ArenaData>>,
     index: u64,
+    lease_group: Option<usize>,
 }
 
 impl Clone for ModelRowId {
@@ -35,11 +36,21 @@ impl Clone for ModelRowId {
                 .references
                 .checked_add(1)
                 .expect("live row reference count does not overflow");
+            if let Some(group_index) = self.lease_group {
+                let group = row.lease_groups[group_index]
+                    .as_mut()
+                    .expect("live row lease group stays present");
+                group.references = group
+                    .references
+                    .checked_add(1)
+                    .expect("live row lease reference count does not overflow");
+            }
         }
         Self {
             owner: Arc::clone(&self.owner),
             data: Arc::clone(&self.data),
             index: self.index,
+            lease_group: self.lease_group,
         }
     }
 }
@@ -57,6 +68,15 @@ impl Drop for ModelRowId {
             return;
         };
         row.references -= 1;
+        if let Some(group_index) = self.lease_group {
+            let Some(group) = row.lease_groups[group_index].as_mut() else {
+                return;
+            };
+            group.references -= 1;
+            if group.references == 0 {
+                row.lease_groups[group_index] = None;
+            }
+        }
         if row.references != 0 {
             return;
         }
@@ -65,7 +85,7 @@ impl Drop for ModelRowId {
         };
         let hash = row.hash;
         row.bytes = None;
-        row._bytes_lease = None;
+        row.lease_groups.clear();
         row.references = 0;
         if let Some(bucket) = data.buckets.get_mut(&hash) {
             bucket.retain(|candidate| *candidate != self.index);
@@ -141,8 +161,13 @@ struct RowSlot {
     bytes: Option<Arc<Vec<u8>>>,
     references: usize,
     hash: u64,
-    _lease: Option<StorageLease>,
-    _bytes_lease: Option<StorageLease>,
+    lease_groups: Vec<Option<LeaseGroup>>,
+}
+
+#[derive(Debug)]
+struct LeaseGroup {
+    references: usize,
+    lease: StorageLease,
 }
 
 /// An exact byte-row arena. Hashes select candidate rows only; every collision
@@ -245,10 +270,11 @@ impl ModelRowArena {
         self.intern_owned_with_lease(bytes, None)
     }
 
-    /// Intern an owned row and retain the storage lease for its arena lifetime.
+    /// Intern an owned row under one live storage lease.
     ///
-    /// The lease must cover the row buffer capacity. If the row already exists, the
-    /// unused lease is dropped and the existing row remains the sole owner.
+    /// The lease must cover the row buffer capacity. Each independent storage
+    /// owner retains its own lease while its returned row handles stay live;
+    /// repeated interning under the same storage owner shares one lease group.
     #[implements("FR-101-AC-21")]
     pub fn intern_owned_leased(
         &self,
@@ -284,14 +310,21 @@ impl ModelRowArena {
             let slot = data.rows[index as usize]
                 .as_mut()
                 .expect("matching row stays present under arena lock");
-            slot.references = slot
+            let references = slot
                 .references
                 .checked_add(1)
                 .ok_or(ModelRowError::ReferenceOverflow)?;
+            let lease_group = if let Some(lease) = lease {
+                Some(attach_lease_group(&mut slot.lease_groups, lease)?)
+            } else {
+                None
+            };
+            slot.references = references;
             return Ok(ModelRowId {
                 owner: Arc::clone(&self.owner),
                 data: Arc::clone(&self.data),
                 index,
+                lease_group,
             });
         }
         let free_capacity = data.rows.len().saturating_add(1);
@@ -326,15 +359,18 @@ impl ModelRowArena {
                 .try_reserve(1)
                 .map_err(|_| ModelRowError::Allocation)?;
         }
-        let byte_capacity =
-            u64::try_from(bytes.capacity()).map_err(|_| ModelRowError::InsufficientLease)?;
-        let (metadata_lease, bytes_lease) = if let Some(mut lease) = lease {
-            let bytes_lease = lease
-                .split(byte_capacity)
-                .ok_or(ModelRowError::InsufficientLease)?;
-            (Some(lease), Some(bytes_lease))
+        let mut lease_groups = Vec::new();
+        let lease_group = if let Some(lease) = lease {
+            lease_groups
+                .try_reserve_exact(1)
+                .map_err(|_| ModelRowError::Allocation)?;
+            lease_groups.push(Some(LeaseGroup {
+                references: 1,
+                lease,
+            }));
+            Some(0)
         } else {
-            (None, None)
+            None
         };
         let bytes = Arc::try_new(bytes).map_err(|_| ModelRowError::Allocation)?;
         if reused.is_some() {
@@ -345,8 +381,7 @@ impl ModelRowArena {
             bytes: Some(bytes),
             references: 1,
             hash,
-            _lease: metadata_lease,
-            _bytes_lease: bytes_lease,
+            lease_groups,
         };
         let index_usize = usize::try_from(index).map_err(|_| ModelRowError::OffsetOverflow)?;
         if index_usize == data.rows.len() {
@@ -366,6 +401,7 @@ impl ModelRowArena {
             owner: Arc::clone(&self.owner),
             data: Arc::clone(&self.data),
             index,
+            lease_group,
         })
     }
 
@@ -440,6 +476,47 @@ impl ModelRowArena {
     fn owns(&self, id: &ModelRowId) -> bool {
         id.belongs_to(&self.owner)
     }
+}
+
+fn attach_lease_group(
+    groups: &mut Vec<Option<LeaseGroup>>,
+    mut lease: StorageLease,
+) -> Result<usize, ModelRowError> {
+    for (index, candidate) in groups.iter_mut().enumerate() {
+        let Some(group) = candidate.as_mut() else {
+            continue;
+        };
+        let references = group
+            .references
+            .checked_add(1)
+            .ok_or(ModelRowError::ReferenceOverflow)?;
+        let retained_bytes = group.lease.bytes();
+        match group.lease.merge(lease) {
+            Ok(()) => {
+                let _ = group.lease.resize(retained_bytes);
+                group.references = references;
+                return Ok(index);
+            }
+            Err(returned) => lease = returned,
+        }
+    }
+
+    if let Some(index) = groups.iter().position(Option::is_none) {
+        groups[index] = Some(LeaseGroup {
+            references: 1,
+            lease,
+        });
+        return Ok(index);
+    }
+    groups
+        .try_reserve_exact(1)
+        .map_err(|_| ModelRowError::Allocation)?;
+    let index = groups.len();
+    groups.push(Some(LeaseGroup {
+        references: 1,
+        lease,
+    }));
+    Ok(index)
 }
 
 fn compare_locked_rows(
@@ -601,6 +678,41 @@ mod tests {
             0,
             "dropping the final handle releases its row"
         );
+    }
+
+    #[trace("FR-418-AC-15", "FR-101-AC-21")]
+    #[test]
+    fn duplicate_rows_keep_independent_budget_leases_with_their_handles() {
+        let first_budget = StorageBudget::new(StorageClass::Workspace, 32);
+        let second_budget = StorageBudget::new(StorageClass::Workspace, 32);
+        let arena = ModelRowArena::new();
+        let first = arena
+            .intern_owned_leased(
+                b"row".to_vec(),
+                first_budget.reserve(3).expect("first row lease"),
+            )
+            .expect("first leased row");
+        let second = arena
+            .intern_owned_leased(
+                b"row".to_vec(),
+                second_budget.reserve(3).expect("second row lease"),
+            )
+            .expect("duplicate row has an independent lease");
+
+        assert_eq!(first, second);
+        assert_eq!(first_budget.live(), 3);
+        assert_eq!(second_budget.live(), 3);
+
+        drop(first);
+        assert_eq!(first_budget.live(), 0);
+        assert_eq!(second_budget.live(), 3);
+        assert_eq!(
+            arena.with_row(&second, |bytes| bytes.to_vec()),
+            Ok(b"row".to_vec())
+        );
+
+        drop(second);
+        assert_eq!(second_budget.live(), 0);
     }
 
     #[trace("FR-101-AC-21")]
