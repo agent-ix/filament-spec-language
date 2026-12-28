@@ -15,6 +15,9 @@ use serde_json::{json, Value};
 
 use super::*;
 
+#[path = "proof_origins.rs"]
+mod proof_origins;
+
 const PROTOCOL_PROFILE: &str = "filament.protocol.finite-global/v1";
 
 /// One protocol named `name`: a static role over the spine model's `Gadget`, an
@@ -162,7 +165,9 @@ fn a_later_attempt_protocol_lowers_after_an_earlier_refusal() {
         unit,
         vec![super::config_version_model(false)],
         Vec::new(),
-     &bounds, &storage)
+        &bounds,
+        &storage,
+    )
     .expect("the declarations assemble")
     .check_with_protocol_results(
         CheckMode::Linked,
@@ -365,6 +370,200 @@ pub(super) fn reference_unit() -> String {
     selecting(&format!("{REFERS_TO_FILL}{}", protocol("Fill")))
 }
 
+#[trace("FSpec-FR-322-AC-66", "FSpec-FR-330-AC-4")]
+#[test]
+fn prepared_protocol_target_keeps_the_exact_local_binding() {
+    use filament_contract_model::{CheckedNodeKind, ProtocolForm};
+    use fsl_package_read::proof::{ProofJob, ProofSelectionRefusal, ProofSource, ProtocolTarget};
+    use fsl_package_read::{analysis_view::AnalysisView, BarePackage};
+    use fsl_proof_ir::term::Occurrence;
+
+    let read = |text: &str| {
+        let (_, _, read) = emit_model_unit(text, None);
+        let Read::Verified { admitted, .. } = read else {
+            panic!("the original producer output must admit in I2: {read:?}");
+        };
+        admitted
+    };
+    let unit = |name: &str| {
+        let reference = REFERS_TO_FILL.replace("Fill", name);
+        selecting(&format!(
+            "object Meter {{ level: Int[0, 9]; }}\n\
+             invariant Bound using v on Meter at current {{ self.level >= 0 }}\n\
+             {reference}{}{}",
+            protocol("Fill"),
+            protocol("Store")
+        ))
+    };
+    let original = read(&unit("Fill"));
+    let changed = read(&unit("Store"));
+    fn select(
+        package: &filament_contract_model::CheckedPackageV2,
+    ) -> fsl_foundation::eval_storage::LeasedVec<ProtocolTarget<'_>> {
+        let (bounds, storage) = crate::emit::tests::execution();
+        let carrier = package
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| {
+                package.node_kind(&node.node_id)
+                    == Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolReference))
+            })
+            .expect("one original reference carrier");
+        let occurrence =
+            Occurrence::from_checked(package, &carrier.node_id, &carrier.occurrences[0])
+                .expect("the exact original occurrence");
+        let function = BarePackage::new(package).value_function("refers").unwrap();
+        ProofJob::for_function(occurrence, &function, &bounds, &storage)
+            .expect("the original checked body selects this carrier")
+            .protocol_targets(&bounds, &storage)
+            .expect("the checked local target")
+    }
+    let original_targets = select(original.as_ref());
+    let changed_targets = select(changed.as_ref());
+    let [actual] = original_targets.as_slice() else {
+        panic!("one original carrier");
+    };
+    let [updated] = changed_targets.as_slice() else {
+        panic!("one updated carrier");
+    };
+    assert_ne!(
+        original.structural_key(&actual.target().node_id),
+        changed.structural_key(&updated.target().node_id),
+    );
+    assert!(std::ptr::eq(actual.carrier().package(), original.as_ref()));
+    assert!(std::ptr::eq(updated.carrier().package(), changed.as_ref()));
+    assert!(!actual.same_visit(updated));
+
+    let (bounds, storage) = crate::emit::tests::execution();
+    let target = actual.target();
+    let declaration = Occurrence::from_checked(&original, &target.node_id, &target.occurrences[0])
+        .expect("the target has its own distinct declaration occurrence");
+    let function = BarePackage::new(&original)
+        .value_function("refers")
+        .unwrap();
+    assert!(matches!(
+        ProofJob::for_function(declaration, &function, &bounds, &storage),
+        Err(ProofSelectionRefusal::WrongRequirement)
+    ));
+
+    let (row_index, row) = original
+        .requirement_items()
+        .iter()
+        .enumerate()
+        .find(|(_, row)| Occurrence::from_checked(&original, &row.claim, &row.occurrence).is_some())
+        .expect("the authored invariant emits a genuine checked requirement");
+    let claim = Occurrence::from_checked(&original, &row.claim, &row.occurrence).unwrap();
+    let job = ProofJob::select(&original, claim, row_index, row.kind, &bounds)
+        .expect("the already checked requirement joins its original occurrence");
+    assert!(matches!(job.source(), ProofSource::Requirement(held) if std::ptr::eq(held, row)));
+    assert!(matches!(
+        ProofJob::select(&original, actual.carrier(), row_index, row.kind, &bounds,),
+        Err(ProofSelectionRefusal::WrongRequirement)
+    ));
+}
+
+#[trace("FSpec-FR-322-AC-66", "FSpec-FR-330-AC-4", "FSpec-FR-840-AC-6")]
+#[test]
+fn prepared_protocol_job_rejects_the_other_occurrence_of_the_same_carrier() {
+    use fsl_package_read::proof::{Occurrence, ProofJob, ProofSelectionRefusal};
+    use fsl_package_read::{analysis_view::AnalysisView, BarePackage};
+
+    let text = selecting(&format!(
+        "{REFERS_TO_FILL}function later using v(): Boolean pure {{ protocol Fill }}\n{}",
+        protocol("Fill")
+    ));
+    let (_, _, read) = emit_model_unit(&text, None);
+    let Read::Verified { admitted, .. } = read else {
+        panic!("the two original uses admit in I2: {read:?}");
+    };
+    let (bounds, storage) = crate::emit::tests::execution();
+    let view = BarePackage::new(&admitted);
+    let first = view
+        .value_function("refers")
+        .expect("first checked function");
+    let second = view
+        .value_function("later")
+        .expect("second checked function");
+    let carrier = admitted
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.semantic_form.as_ref() == "protocol_reference")
+        .expect("both checked functions share the carrier");
+    let [first_site, second_site] = carrier.occurrences.as_slice() else {
+        panic!("each use retains its own source occurrence");
+    };
+    let first_use = Occurrence::from_checked(&admitted, &carrier.node_id, first_site).unwrap();
+    let second_use = Occurrence::from_checked(&admitted, &carrier.node_id, second_site).unwrap();
+    for (function, original, swapped) in [
+        (&first, first_use, second_use),
+        (&second, second_use, first_use),
+    ] {
+        let job = ProofJob::for_function(original, function, &bounds, &storage)
+            .expect("the checked function's exact original body");
+        let targets = job.protocol_targets(&bounds, &storage).unwrap();
+        let [target] = targets.as_slice() else {
+            panic!("one reached protocol binding");
+        };
+        assert_eq!(target.carrier().site(), original.site());
+        assert_eq!(target.carrier().node(), swapped.node());
+        assert!(matches!(
+            ProofJob::for_function(swapped, function, &bounds, &storage),
+            Err(ProofSelectionRefusal::WrongProtocolOccurrence)
+        ));
+    }
+}
+
+#[trace("FSpec-FR-322-AC-66", "FSpec-FR-330-AC-4")]
+#[test]
+fn prepared_protocol_job_projects_the_reference_reached_in_its_checked_body() {
+    use filament_contract_model::CheckedOccurrenceRole;
+    use fsl_package_read::proof::{Occurrence, ProofJob};
+    use fsl_package_read::{analysis_view::AnalysisView, BarePackage};
+
+    let text = reference_unit().replace("{ protocol Fill }", "{ not (protocol Fill) }");
+    let (_, _, read) = emit_model_unit(&text, None);
+    let Read::Verified { admitted, .. } = read else {
+        panic!("the original checked Boolean body admits in I2: {read:?}");
+    };
+    let (bounds, storage) = crate::emit::tests::execution();
+    let view = BarePackage::new(&admitted);
+    let function = view.value_function("refers").expect("checked function");
+    let body = view
+        .value_function_clause(&function, &bounds, &storage)
+        .expect("body lookup completes")
+        .expect("checked function body");
+    let key = fsl_package_base::wire_id::try_structural_id_bounded(&body.node, &bounds, &storage)
+        .expect("original body key");
+    let site = body
+        .occurrences
+        .iter()
+        .find(|site| site.origin().role().as_str() == "claim")
+        .expect("body source occurrence")
+        .origin();
+    let occurrence = Occurrence::from_checked(
+        &admitted,
+        &key,
+        &filament_contract_model::CheckedOccurrence {
+            role: CheckedOccurrenceRole::from_wire(site.role().as_str()).unwrap(),
+            ordinal: site.ordinal(),
+        },
+    )
+    .expect("the original Boolean body occurrence");
+    let job = ProofJob::for_function(occurrence, &function, &bounds, &storage).unwrap();
+    let targets = job.protocol_targets(&bounds, &storage).unwrap();
+    let [target] = targets.as_slice() else {
+        panic!("the body reaches one exact reference edge");
+    };
+    assert_ne!(target.carrier().node(), occurrence.node());
+    assert_eq!(target.target().semantic_form.as_ref(), "protocol_clause");
+    assert_eq!(
+        target.target().declaration.as_ref().unwrap().qualified_name[0].as_ref(),
+        "Fill"
+    );
+}
+
 /// FR-092-AC-16, FR-092-AC-18 (TC-1021 step 3): the unit emits the target
 /// `protocol_clause` node and the one `protocol_reference` carrier, and
 /// IR's reader admits it.
@@ -529,6 +728,142 @@ fn repeated_references_share_one_carrier_and_retain_both_occurrences() {
     assert_ne!(
         source_rows[0]["regions"][0]["start"], source_rows[1]["regions"][0]["start"],
         "the two source-map rows point to distinct occurrences"
+    );
+}
+
+#[trace("FR-531-AC-85", "FSpec-FR-322-AC-684")]
+#[test]
+fn protocol_carrier_consuming_slot_keeps_source_visits_and_refuses_unlocated_second() {
+    use filament_contract_model::{CheckedOccurrenceRole, CheckedUseLocationSlot};
+    use fsl_semantics::check::NodeTag;
+
+    let text = selecting(&format!(
+        "object Meter {{ level: Int[0, 9]; }}\n\
+         invariant Holds using v on Meter at current {{ (protocol Fill) and (protocol Fill) }}\n{}",
+        protocol("Fill"),
+    ));
+    let (_, _, admitted) = emit_model_unit(&text, None);
+    let Read::Verified { admitted, .. } = admitted else {
+        panic!("the original consuming expression admits")
+    };
+    let use_rows = admitted
+        .checked_term_data()
+        .unwrap()
+        .use_locations
+        .as_ref()
+        .unwrap();
+    let carrier = admitted
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| {
+            node.node_tag.as_ref() == "protocol"
+                && node.semantic_form.as_ref() == "protocol_reference"
+        })
+        .unwrap();
+    let root = &use_rows
+        .iter()
+        .find(|row| row.application == carrier.node_id)
+        .unwrap()
+        .root;
+    assert_eq!(root.slot, CheckedUseLocationSlot::StateCondition);
+    let (bounds, storage) = execution();
+    let mut cursor = admitted
+        .use_locations_bounded(root, &bounds, &storage)
+        .unwrap();
+    let mut visits = Vec::new();
+    while let Some(view) = cursor.next_location().unwrap() {
+        if view.row.application == carrier.node_id {
+            let region = &view.row.region;
+            let written = &text[region.start as usize..region.end as usize];
+            assert_eq!(written, "protocol Fill");
+            assert_eq!(view.row.term_ordinal, 0);
+            visits.push((
+                view.row.visit,
+                view.row.occurrence.ordinal,
+                view.path.to_vec(),
+            ));
+        }
+    }
+    let [first, second] = visits.as_slice() else {
+        panic!("both visits must be retained: {visits:?}")
+    };
+    assert!(first.0 < second.0);
+    assert_eq!([first.1, second.1], [0, 1]);
+    assert_ne!(first.2, second.2);
+
+    let packages = crate::emit::tests::model_input([SPINE_MODEL_DOCUMENT]).unwrap();
+    let declarations = assemble_with_models(text.as_bytes(), &packages).unwrap();
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap();
+    let key = graph
+        .semantic_graph()
+        .nodes()
+        .find(|node| {
+            node.node_tag() == NodeTag::Protocol && node.semantic_form() == "protocol_reference"
+        })
+        .unwrap()
+        .key();
+    struct OmitSourceMap {
+        carrier: filament_exact::NodeKey,
+        applied: bool,
+    }
+
+    impl crate::test_support::EmitProbe for OmitSourceMap {
+        fn override_consuming_source_map(
+            &mut self,
+            keys: &[filament_exact::NodeKey],
+            rows: &[filament_contract_model::CheckedSourceMapEntry],
+        ) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>> {
+            let mut rows = rows.to_vec();
+            let row = rows
+                .iter_mut()
+                .zip(keys)
+                .find_map(|(row, key)| {
+                    (key == &self.carrier
+                        && row.role == CheckedOccurrenceRole::Expression
+                        && row.ordinal == 1)
+                        .then_some(row)
+                })
+                .expect("the original second occurrence has a sourced entry");
+            assert!(!row.regions.is_empty());
+            row.ordinal = 2;
+            self.applied = true;
+            Some(rows)
+        }
+
+        fn event(&mut self, _: crate::test_support::EmitProbeEvent<'_>) {}
+    }
+
+    let package = CheckedPackage::link(graph);
+    let probe = std::cell::RefCell::new(OmitSourceMap {
+        carrier: key.clone(),
+        applied: false,
+    });
+    let request = crate::EmitRequest::new(crate::EmitLimits::fixture()).probe(&probe);
+    let refusal = if crate::has_original_source_operation(&package) {
+        crate::original_source_operation(&package)
+            .unwrap()
+            .emit(&request)
+    } else {
+        crate::emit(&package, &request)
+    }
+    .expect_err("consuming use has no source-map entry for the second occurrence");
+    assert!(
+        probe.borrow().applied,
+        "refused before the source-map override: {refusal:?}"
+    );
+    assert!(
+        matches!(
+            refusal,
+            EmitRefusal::UnlocatedOccurrence { ref node, role: CheckedOccurrenceRole::Expression, ordinal: 1 } if node == &key
+        ),
+        "{refusal:?}"
     );
 }
 

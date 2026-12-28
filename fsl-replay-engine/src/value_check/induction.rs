@@ -522,7 +522,7 @@ impl ValueTarget<'_> {
     }
 
     #[implements("FSpec-FR-833-AC-11", "FSpec-FR-347-AC-3")]
-    fn with_induction_types<T>(
+    pub(crate) fn with_induction_types<T>(
         &self,
         ctx: &EvalContext<'_>,
         read: impl FnOnce(&TypeEnvironment, Vec<argument::EnumDeclaration>) -> Result<T, ReplayRefusal>,

@@ -1034,6 +1034,23 @@ fn acquire_evidence(
     })?;
     let mut evidence = compiled.emitted.evidence().clone();
     supply_documents(&mut evidence, &documents, &original_bytes, "the unit")?;
+    compiled
+        .emitted
+        .supply_admitted_dependencies(&mut evidence, exec.bounds())
+        .map_err(|cause| {
+            use fsl_replay_spine::spine::EmittedDependencyRefusal;
+            match cause {
+                EmittedDependencyRefusal::Stopped(stop) => Error::Stopped(stop),
+                EmittedDependencyRefusal::Missing(identity) => Error::Dependency {
+                    identity: identity.into(),
+                    detail: "selected dependency was not admitted".to_owned(),
+                },
+                EmittedDependencyRefusal::Evidence { identity, cause } => Error::Dependency {
+                    identity: identity.into(),
+                    detail: cause.to_string(),
+                },
+            }
+        })?;
     let root = compiled.checked.package();
     let mut artifacts: BTreeMap<String, DependencyArtifact> = BTreeMap::new();
     // The root's closure, each library as the root linked it.
@@ -1055,30 +1072,7 @@ fn acquire_evidence(
             })?;
         artifacts.insert(identity, DependencyArtifact { emission, package });
     }
-    insert_direct_dependencies(root, &artifacts, &mut evidence)?;
     Ok((evidence, artifacts))
-}
-
-fn insert_direct_dependencies(
-    package: &fsl_package::CheckedPackage,
-    artifacts: &BTreeMap<String, DependencyArtifact>,
-    evidence: &mut CheckedPackageEvidence,
-) -> Result<(), Error> {
-    for (identity, _) in package.direct_dependency_selections() {
-        let artifact = artifacts
-            .get(identity.as_str())
-            .ok_or_else(|| Error::Dependency {
-                identity: identity.as_str().to_owned(),
-                detail: "selected dependency was not admitted".to_owned(),
-            })?;
-        evidence
-            .insert_dependency_package(identity.as_str(), Arc::clone(&artifact.package))
-            .map_err(|conflict| Error::Dependency {
-                identity: identity.as_str().to_owned(),
-                detail: conflict.to_string(),
-            })?;
-    }
-    Ok(())
 }
 
 #[implements("FR-517-AC-2")]

@@ -1642,7 +1642,7 @@ fn model_definition<'a, 'r>(
     match pair.as_slice() {
         [ScalarSexp::Atom(name), value] => Some((*name, None, value)),
         [ScalarSexp::Atom("define-fun"), ScalarSexp::Atom(name), ScalarSexp::List(args), ScalarSexp::Atom(sort), value]
-            if args.is_empty() && matches!(*sort, "Int" | "Bool") =>
+            if args.is_empty() && matches!(*sort, "Int" | "Bool" | "Real") =>
         {
             Some((*name, Some(*sort), value))
         }

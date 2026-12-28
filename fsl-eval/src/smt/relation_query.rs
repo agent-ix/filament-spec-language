@@ -103,10 +103,18 @@ pub fn encode_relation_tuple(
         (bounds, storage),
     );
     let (body, defined) = reader.boolean(relation.body().root())?;
-    let refuted = Term::any([
-        !defined.checked_copy(bounds, storage)?,
-        Term::all([defined, !body]),
-    ]);
+    let refuted = Term::any(
+        [
+            Term::not(defined.checked_copy(bounds, storage)?, bounds, storage)?,
+            Term::all(
+                [defined, Term::not(body, bounds, storage)?],
+                bounds,
+                storage,
+            )?,
+        ],
+        bounds,
+        storage,
+    )?;
     let mut script = Script::new(storage)?;
     script.assert(&refuted, bounds, storage)?;
     Ok(script.render()?)

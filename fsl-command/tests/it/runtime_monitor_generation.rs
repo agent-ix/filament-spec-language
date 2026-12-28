@@ -23,11 +23,11 @@ use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_command::command::{
     generate_from_path, CommandLimits, GenerateAdmittedInputs, GenerateArtifact,
-    GenerateClaimContext, GenerateExecution, GenerateExecutor, GeneratePackageItemError,
-    GeneratePackageRequirementRows,
-    GeneratePreparation, GeneratePrepared, GenerateRegistryEntry, GenerateRequestItem,
-    GenerateResult, GenerateRunFailure, GenerateSelection, GenerateSettlement,
-    GenerateSourceMapEntry, GenerateTarget, RunLimits,
+    GenerateClaimContext, GenerateDispatch, GenerateExecution, GenerateExecutor,
+    GeneratePackageItemError, GeneratePackageRequirementRows, GeneratePreparation,
+    GeneratePrepared, GenerateRegistryEntry, GenerateRequestItem, GenerateResult,
+    GenerateRunFailure, GenerateSelection, GenerateSettlement, GenerateSourceMapEntry,
+    GenerateTarget, RunLimits,
 };
 use fsl_replay::outcome::OutcomeLocus;
 use fsl_replay_base::test_support::FixtureContext;
@@ -182,29 +182,30 @@ impl GenerateExecutor for Driver {
                     .expect("tool metadata is valid"),
             }]
         };
-        Ok((
-            Prepared(package.package().clone()),
-            selections,
-            registry,
-        ))
+        Ok((Prepared(package.package().clone()), selections, registry))
     }
 
     fn generate_item(
         &mut self,
-        _prepared: &mut Self::Prepared,
-        request_index: usize,
-        item: &GenerateRequestItem,
-        backend: &str,
-        claim: &GenerateClaimContext,
+        _prepared: &Self::Prepared,
+        dispatch: &GenerateDispatch<'_>,
     ) -> GenerateExecution {
+        let request_index = dispatch.request().get();
+        let item = dispatch.item();
+        let backend = dispatch.backend();
+        let claim = dispatch.claim();
         self.generator_calls += 1;
         let context = FixtureContext::new();
         match self.arm {
             DriverArm::MisownedSourceMap | DriverArm::BuiltinProducer => {
                 let bytes = FIXTURE_RUST.to_vec();
                 let mut entry = GenerateSourceMapEntry::whole_artifact(
-                    claim.occurrence(), bytes.len(), context.bounds(), context.storage(),
-                ).expect("the fixture source map renders");
+                    claim.occurrence(),
+                    bytes.len(),
+                    context.bounds(),
+                    context.storage(),
+                )
+                .expect("the fixture source map renders");
                 if self.arm == DriverArm::MisownedSourceMap {
                     entry.node = format!("{}-other", entry.node);
                 }
