@@ -708,7 +708,6 @@ mod host_allocation_admission_tests {
             }
         }
     }
-
 }
 
 /// FR-850, FR-940: `replay_model_trace` over the package route. The replay
@@ -2958,7 +2957,7 @@ fn invariant(
         return Err(refused(ModelTraceRefusal::InvariantShape));
     }
     admit_replay_fairness(&payload.fairness, &[])?;
-    let Some((positions, _)) = replay_prefix(system, payload, &MODEL_STEPS, ctx)? else {
+    let Some((positions, _)) = replay_model_prefix(system, payload, ctx)? else {
         return Ok(no_value());
     };
     let last = positions.len().saturating_sub(1);
@@ -3215,7 +3214,7 @@ fn settle(
     if let Some(formula) = &formula {
         admitted_over(system, formula.clause, payload.over_binding.as_ref(), ctx)?;
     }
-    let Some((positions, steps)) = replay_prefix(system, payload, &MODEL_STEPS, ctx)? else {
+    let Some((positions, steps)) = replay_model_prefix(system, payload, ctx)? else {
         return Ok((no_value(), Vec::new()));
     };
     if let Some(closure) = payload.closure_loop() {
@@ -3284,7 +3283,80 @@ pub(super) fn reexecute(
     payload: &TemporalCounterexample,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<Vec<Position>>, ReplayRefusal> {
-    Ok(replay_prefix(system, payload, &MODEL_STEPS, ctx)?.map(|(positions, _)| positions))
+    Ok(replay_model_prefix(system, payload, ctx)?.map(|(positions, _)| positions))
+}
+
+/// Replay a model prefix by applying each recorded operation, receiver, and
+/// argument vector directly. Model payloads already carry this complete
+/// application identity, so expanding every possible argument vector would
+/// both do unnecessary work and reject valid wide-domain witnesses.
+fn replay_model_prefix(
+    system: &ModelSystem<'_>,
+    payload: &TemporalCounterexample,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<Replayed<ModelSystem<'_>>>, ReplayRefusal> {
+    if let Some(step) = payload.prefix.iter().position(|step| step.delay.is_some()) {
+        return Err(refused(ModelTraceRefusal::UntimedDelay {
+            step: Some(step),
+        }));
+    }
+    if payload.final_delay.is_some() {
+        return Err(refused(ModelTraceRefusal::UntimedDelay { step: None }));
+    }
+    let initial = system
+        .try_initial(ctx)
+        .map_err(|error| refused(ModelTraceRefusal::Protocol(error.into())))?;
+    let count = initial.len();
+    let state = initial
+        .into_iter()
+        .nth(payload.initial_state)
+        .ok_or_else(|| {
+            refused(ModelTraceRefusal::InitialState {
+                index: payload.initial_state,
+                count,
+            })
+        })?;
+    let state_key = state_key_of(system, &state, ctx)?;
+    let mut positions = vec![Position { state, state_key }];
+    let mut steps = Vec::new();
+    for (index, step) in payload.prefix.iter().enumerate() {
+        let current = positions.last().ok_or_else(|| fault("a-position-exists"))?;
+        let cases = system
+            .operation_cases_for_transition(&current.state, &step.transition, &|_| true, ctx)
+            .map_err(native_construction)?;
+        let Some(cases) = cases else {
+            return Err(refused(model_not_enabled(index, &step.transition)));
+        };
+        let mut reached = None;
+        let mut state_keys = Vec::new();
+        for applied in cases.steps {
+            if !(MODEL_STEPS.same_identity)(&applied.transition, &step.transition) {
+                continue;
+            }
+            let key = state_key_of(system, &applied.post, ctx)?;
+            if key == step.post_state {
+                reached = Some((applied.post, key, applied.transition));
+                break;
+            }
+            state_keys.push(key);
+        }
+        let Some((state, state_key, transition)) = reached else {
+            if state_keys.is_empty() {
+                return Err(refused(model_not_enabled(index, &step.transition)));
+            }
+            return Err(refused(ModelTraceRefusal::PostState {
+                step: index,
+                recorded: step.post_state.clone(),
+                reached: state_keys,
+            }));
+        };
+        let reported = system
+            .reported(transition, &state)
+            .map_err(|_| fault("a-replayed-step-reports"))?;
+        positions.push(Position { state, state_key });
+        steps.push(reported);
+    }
+    Ok(Some((positions, steps)))
 }
 
 /// What a subject's replay refuses of a step: one whose identity is not

@@ -229,6 +229,8 @@ pub enum TemporalSmtFailure {
     Evidence(TemporalSmtEvidenceError),
     /// A native model observation refused during recovery of an exact trace.
     ExactRecovery(Box<fsl_eval::smt::ExactModelFailure>),
+    /// Native replay of a decoded SMT transition stopped or refused.
+    NativeReplay(fsl_eval::simulation::ExpansionFailure),
 }
 
 #[derive(Debug)]
@@ -576,13 +578,28 @@ impl BoundSmtProofRequest<'_> {
             .reserve(filament_exact::length_amount(entries.len()).saturating_mul(128))
             .map_err(stop)?;
         let mut values = std::collections::BTreeMap::new();
-        let mut has_post_copy = false;
+        let mut end_markers = std::collections::BTreeMap::new();
         for entry in &entries {
             let Some((name, sort, value)) = model_definition(entry) else {
                 return Ok(None);
             };
             let name = model_symbol(name);
-            has_post_copy |= name.starts_with("s1.") || name == "h1";
+            if name == "h0" || name == "h1" {
+                let Ok(value) =
+                    parse_scalar_value(value, SCALAR_MODEL_MAX_DIGITS, exec).map_err(stop)?
+                else {
+                    return Ok(None);
+                };
+                let Value::Boolean(value) = value else {
+                    return Ok(None);
+                };
+                if sort.is_some_and(|sort| sort != "Bool")
+                    || end_markers.insert(name.to_owned(), value).is_some()
+                {
+                    return Ok(None);
+                }
+                continue;
+            }
             if !name.starts_with("s0.") && !name.starts_with("s1.") {
                 continue;
             }
@@ -630,11 +647,18 @@ impl BoundSmtProofRequest<'_> {
             exec,
         )
         .map_err(TemporalSmtFailure::Encoding)?;
-        let prefix = initial_state
-            .filter(|_| has_post_copy)
-            .and_then(|initial_state| one_step_model_prefix(&system, initial_state, &values, exec))
-            .into_iter()
-            .collect();
+        if end_markers.get("h0") != Some(&false) {
+            return Ok(None);
+        }
+        let prefix = match (initial_state, end_markers.get("h1")) {
+            (Some(_), Some(true)) => Vec::new(),
+            (Some(initial_state), Some(false)) => {
+                one_step_model_prefix(&system, initial_state, &values, exec)?
+                    .into_iter()
+                    .collect()
+            }
+            _ => return Ok(None),
+        };
         Ok(initial_state.map(|initial_state| {
             Box::new(TemporalCounterexample {
                 initial_state,
@@ -661,8 +685,19 @@ fn one_step_model_prefix(
     initial_index: usize,
     values: &std::collections::BTreeMap<String, filament_exact::Value>,
     exec: &mut EvalContext<'_>,
-) -> Option<fsl_replay::ModelStep> {
-    let symbolic = system.symbolic(exec).ok()?;
+) -> Result<Option<fsl_replay::ModelStep>, TemporalSmtFailure> {
+    use fsl_eval::simulation::TransitionSystem as _;
+    let Some(initial) = system
+        .try_initial(exec)
+        .map_err(TemporalSmtFailure::NativeReplay)?
+        .into_iter()
+        .nth(initial_index)
+    else {
+        return Ok(None);
+    };
+    let symbolic = system
+        .symbolic(exec)
+        .map_err(|stop| TemporalSmtFailure::Subject(PolicyStateError::from(stop)))?;
     let mut transitions = Vec::new();
     for (receiver_index, object) in symbolic.objects.iter().enumerate() {
         for (operation_index, operation) in object.operations.iter().enumerate() {
@@ -682,7 +717,11 @@ fn one_step_model_prefix(
                         filament_exact::ValueType::Integer | filament_exact::ValueType::Int(_),
                         filament_exact::Value::Integer(value),
                     ) => filament_exact::Value::Integer(
-                        value.checked_copy(exec.bounds(), exec.builder()).ok()?,
+                        value
+                            .checked_copy(exec.bounds(), exec.builder())
+                            .map_err(|stop| {
+                                TemporalSmtFailure::Subject(PolicyStateError::from(stop))
+                            })?,
                     ),
                     _ => {
                         complete = false;
@@ -692,19 +731,16 @@ fn one_step_model_prefix(
                 arguments.push(argument);
             }
             if complete {
-                if let Ok(transition) = operation.transition(&object.reference, &arguments) {
-                    transitions.push(transition);
+                match operation.transition(&object.reference, &arguments) {
+                    Ok(transition) => transitions.push(transition),
+                    Err(_) => return Ok(None),
                 }
             }
         }
     }
     if transitions.is_empty() {
-        return None;
+        return Ok(None);
     }
-    if transitions.len() != 1 {
-        return None;
-    }
-    let transition = transitions.pop()?;
     let post = fsl_eval::smt::model_state_copy(
         system,
         initial_index,
@@ -712,15 +748,34 @@ fn one_step_model_prefix(
         |name| values.get(model_symbol(name)),
         exec,
     )
-    .ok()??;
+    .map_err(TemporalSmtFailure::Encoding)?;
+    let Some(post) = post else { return Ok(None) };
     let (_, post_state) = system
         .state_key(&post, system.identity_limits(), exec)
-        .ok()?;
-    Some(fsl_replay::ModelStep {
-        transition,
+        .map_err(|error| TemporalSmtFailure::NativeReplay(error.into()))?;
+    let mut matching = Vec::new();
+    for transition in transitions {
+        let cases = system
+            .operation_cases_for_transition(&initial, &transition, &|_| true, exec)
+            .map_err(TemporalSmtFailure::NativeReplay)?;
+        let Some(cases) = cases else { continue };
+        for applied in cases.steps {
+            let (_, key) = system
+                .state_key(&applied.post, system.identity_limits(), exec)
+                .map_err(|error| TemporalSmtFailure::NativeReplay(error.into()))?;
+            if key == post_state {
+                matching.push(applied.transition);
+            }
+        }
+    }
+    if matching.len() != 1 {
+        return Ok(None);
+    }
+    Ok(Some(fsl_replay::ModelStep {
+        transition: matching.pop().expect("one matched transition"),
         post_state,
         delay: None,
-    })
+    }))
 }
 
 fn model_symbol(name: &str) -> &str {
@@ -991,6 +1046,9 @@ pub(super) fn finish(
                 | TemporalSmtFailure::Evidence(TemporalSmtEvidenceError::Subject(
                     PolicyStateError::Stopped(stop),
                 )) => crate::analyze::items::kernel_stop_refusal(stop),
+                TemporalSmtFailure::NativeReplay(
+                    fsl_eval::simulation::ExpansionFailure::Stopped(stop),
+                ) => crate::analyze::items::kernel_stop_refusal(stop),
                 TemporalSmtFailure::Evidence(TemporalSmtEvidenceError::Identity(stop)) => {
                     crate::analyze::items::kernel_stop_refusal(stop)
                 }

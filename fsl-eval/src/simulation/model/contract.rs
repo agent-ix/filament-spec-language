@@ -37,7 +37,9 @@ use super::frames;
 use super::key_budget::ModelKeyExpansionError;
 use super::walk::{rows_of, walk_of, Applied};
 use super::SharedClauseOutcome;
-use super::{ClauseInfo, ModelFinding, ModelSimState, ModelSystem};
+use super::{
+    ClauseInfo, ModelFinding, ModelKeyError, ModelRestoreError, ModelSimState, ModelSystem,
+};
 use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionFailure;
 
@@ -649,6 +651,78 @@ impl<'a> ModelSystem<'a> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<OperationCases, ExpansionFailure> {
         self.operation_cases_of(state, operation, Some(bound), select, ctx)
+    }
+
+    /// Apply the one transition identity supplied by a replay payload at its
+    /// exact receiver and typed argument vector. This avoids expanding every
+    /// argument vector of the operation when replay already has the complete
+    /// application identity.
+    ///
+    /// # Errors
+    ///
+    /// An [`ExpansionFailure`] when admitting the supplied values or applying
+    /// the operation stops. `None` means the transition does not name an
+    /// operation admitted by this model.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn operation_cases_for_transition(
+        &self,
+        state: &ModelSimState,
+        transition: &ModelTransition,
+        select: &dyn Fn(NodeKey) -> bool,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<OperationCases>, ExpansionFailure> {
+        let Some(receiver) = Self::transition_receiver(transition, ctx.bounds(), ctx.builder())
+            .map_err(ExpansionFailure::from)?
+        else {
+            return Ok(None);
+        };
+        let receiver_type = receiver.object_type().clone();
+        let Some(application) = self
+            .applications
+            .get(&receiver_type)
+            .into_iter()
+            .flatten()
+            .find(|application| application.text == transition.operation())
+        else {
+            return Ok(None);
+        };
+        let parameters = application.declaration.parameters();
+        if parameters.len() != transition.arguments().len() {
+            return Ok(None);
+        }
+        let mut arguments = Vec::new();
+        arguments.try_reserve_exact(parameters.len()).map_err(|_| {
+            ExpansionFailure::Allocation {
+                requested_bytes: parameters
+                    .len()
+                    .saturating_mul(std::mem::size_of::<Value>()),
+            }
+        })?;
+        for (text, (_, value_type)) in transition.arguments().iter().zip(parameters) {
+            let Ok(wire) = serde_json::from_str::<serde_json::Value>(text) else {
+                return Ok(None);
+            };
+            let value = match self.restore_typed_value(&wire, value_type, ctx) {
+                Ok(value) => value,
+                Err(ModelRestoreError::Malformed(_)) => return Ok(None),
+                Err(ModelRestoreError::Key(ModelKeyError::Stopped(stop))) => {
+                    return Err(ExpansionFailure::Stopped(stop));
+                }
+                Err(error) => return Err(super::restore_stop(error)),
+            };
+            arguments.push(value);
+        }
+        let bound = BoundApplication {
+            receiver: Some(receiver),
+            arguments,
+        };
+        let operation = OperationRef {
+            declaring: application.declaring.clone(),
+            name: &application.name,
+            receiver: receiver_type,
+        };
+        self.operation_cases_bound(state, operation, &bound, select, ctx)
+            .map(Some)
     }
 
     /// Check the effective precondition of a supplied, typed operation

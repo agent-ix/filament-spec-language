@@ -560,7 +560,7 @@ mod tests {
 
     use super::exact_event_clock;
 
-    #[trace("FR-315-AC-67")]
+    #[trace("FR-315-AC-71")]
     #[test]
     fn exact_model_clock_refuses_a_nonempty_oversized_authority() {
         let authority =
