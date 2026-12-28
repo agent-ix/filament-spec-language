@@ -333,7 +333,7 @@ fn fixture(family: Family, size: usize) -> Model {
     let package = format!("bench/qsl1907-{}", family.label());
     let mut fields = Vec::<(String, String)>::new();
     let mut initial = Vec::<(String, i64)>::new();
-    let mut transitions = Vec::<String>::new();
+    let mut transitions = Vec::<(String, Vec<String>)>::new();
     let mut integer_types = Vec::new();
     match family {
         Family::TwoPhaseCommit => {
@@ -345,9 +345,7 @@ fn fixture(family: Family, size: usize) -> Model {
                 fields.push((field.clone(), format!("ix://{package}/Phase")));
                 initial.push((field, 0));
             }
-            let names: Vec<String> = fields.iter().map(|(name, _)| name.clone()).collect();
             transitions.push(action(
-                &names,
                 &["pre(self.coordinator) = 0".to_owned()],
                 &[("coordinator", 1)],
             ));
@@ -356,19 +354,16 @@ fn fixture(family: Family, size: usize) -> Model {
                 .collect::<Vec<_>>()
                 .join(" and ");
             transitions.push(action(
-                &names,
                 &[format!("pre(self.coordinator) = 1 and ({all_ready})")],
                 &[("coordinator", 2)],
             ));
             transitions.push(action(
-                &names,
                 &["pre(self.coordinator) = 1".to_owned()],
                 &[("coordinator", 3)],
             ));
             for participant in 0..size {
                 let field = format!("participant{participant}");
                 transitions.push(action(
-                    &names,
                     &[
                         "pre(self.coordinator) = 1".to_owned(),
                         format!("pre(self.{field}) = 0"),
@@ -376,7 +371,6 @@ fn fixture(family: Family, size: usize) -> Model {
                     &[(field.as_str(), 1)],
                 ));
                 transitions.push(action(
-                    &names,
                     &[
                         "pre(self.coordinator) = 2".to_owned(),
                         format!("pre(self.{field}) = 1"),
@@ -384,7 +378,6 @@ fn fixture(family: Family, size: usize) -> Model {
                     &[(field.as_str(), 2)],
                 ));
                 transitions.push(action(
-                    &names,
                     &[
                         "pre(self.coordinator) = 3".to_owned(),
                         format!("(pre(self.{field}) = 0 or pre(self.{field}) = 1)"),
@@ -407,16 +400,13 @@ fn fixture(family: Family, size: usize) -> Model {
                 fields.push((field.clone(), format!("ix://{package}/Phase")));
                 initial.push((field, 0));
             }
-            let names: Vec<String> = fields.iter().map(|(name, _)| name.clone()).collect();
             for participant in 0..size {
                 let field = format!("participant{participant}");
                 transitions.push(action(
-                    &names,
                     &[format!("pre(self.{field}) = 0")],
                     &[(field.as_str(), 1)],
                 ));
                 transitions.push(action(
-                    &names,
                     &[
                         "pre(self.owner) = 0".to_owned(),
                         format!("pre(self.{field}) = 1"),
@@ -430,7 +420,6 @@ fn fixture(family: Family, size: usize) -> Model {
                     ],
                 ));
                 transitions.push(action(
-                    &names,
                     &[
                         format!("pre(self.owner) = {}", participant + 1),
                         format!("pre(self.{field}) = 2"),
@@ -440,18 +429,17 @@ fn fixture(family: Family, size: usize) -> Model {
             }
         }
     }
-    let field_names: Vec<String> = fields.iter().map(|(name, _)| name.clone()).collect();
     // Keep each action as a separate operation. A disjunction inside one
     // operation makes the enumerator form the Cartesian candidate product
     // before it can reject all but one branch (notably expensive at n=7).
     let mut operations = Vec::with_capacity(transitions.len() + 1);
     let mut clauses = Vec::with_capacity(transitions.len() + 2);
-    for (index, transition) in transitions.into_iter().enumerate() {
+    for (index, (transition, modifies)) in transitions.into_iter().enumerate() {
         let name = format!("step{index}");
         operations.push(Operation {
             name: name.clone(),
             parameters: Vec::new(),
-            modifies: field_names.clone(),
+            modifies,
         });
         clauses.push(format!(
             "post Step{index} using v on M::System::{name} {{ {transition} }}"
@@ -463,11 +451,11 @@ fn fixture(family: Family, size: usize) -> Model {
     operations.push(Operation {
         name: noop_name.clone(),
         parameters: Vec::new(),
-        modifies: field_names.clone(),
+        modifies: Vec::new(),
     });
     clauses.push(format!(
         "post NoOp using v on M::System::{noop_name} {{ {} }}",
-        action(&field_names, &[], &[])
+        action(&[], &[]).0
     ));
     clauses.push("possible Reachable using v over (system: M::System) { true }".to_owned());
     let body = format!("{}\n", clauses.join("\n"));
@@ -486,16 +474,14 @@ fn fixture(family: Family, size: usize) -> Model {
     }
 }
 
-fn action(variables: &[String], preconditions: &[String], changes: &[(&str, i64)]) -> String {
+fn action(preconditions: &[String], changes: &[(&str, i64)]) -> (String, Vec<String>) {
     let mut terms = preconditions.to_vec();
-    for variable in variables {
-        if let Some((_, value)) = changes.iter().find(|(name, _)| *name == variable) {
-            terms.push(format!("self.{variable} = {value}"));
-        } else {
-            terms.push(format!("self.{variable} = pre(self.{variable})"));
-        }
+    let mut modifies = Vec::with_capacity(changes.len());
+    for (variable, value) in changes {
+        terms.push(format!("self.{variable} = {value}"));
+        modifies.push((*variable).to_owned());
     }
-    format!("({})", terms.join(" and "))
+    (format!("({})", terms.join(" and ")), modifies)
 }
 
 fn run_tlc(family: Family, size: usize, jar: &Path) -> Result<Measurement, String> {
