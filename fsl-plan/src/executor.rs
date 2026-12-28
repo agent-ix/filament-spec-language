@@ -1908,9 +1908,10 @@ impl Executor<'_, '_> {
         let Value::Collection(collection) = &*collection else {
             return Err(Halt::Fault("executor-contains-collection-is-covered"));
         };
-        match fsl_eval::value::collections::contains(item.get(), collection, self.exec)? {
-            Value::Boolean(found) => Ok(i64::from(found)),
-            _ => Err(Halt::Fault("executor-contains-result-is-boolean")),
+        use fsl_eval::value::collections::{contains, OrderedMemberScan};
+        match contains(item.get(), collection, self.exec)? {
+            OrderedMemberScan::Complete(index) => Ok(i64::from(index.is_some())),
+            OrderedMemberScan::Incomplete(cause) => Err(Halt::FamilyIncomplete(Box::new(cause))),
         }
     }
 

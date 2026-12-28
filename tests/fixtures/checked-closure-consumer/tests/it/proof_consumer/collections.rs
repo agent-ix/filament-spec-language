@@ -443,7 +443,9 @@ function hasTrue using v(items: Bag<Boolean>[0, 3]): Boolean pure { contains(ite
             let native =
                 fsl_eval::value::collections::contains(&Value::Boolean(true), &collection, &native)
                     .unwrap();
-            assert!(matches!(native, Value::Boolean(result) if result == present));
+            assert!(
+                matches!(native, fsl_eval::value::collections::OrderedMemberScan::Complete(index) if index.is_some() == present)
+            );
             let argument = Value::Collection(collection);
             let evaluated = goal
                 .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds, &storage).unwrap(), ()))
@@ -452,6 +454,50 @@ function hasTrue using v(items: Bag<Boolean>[0, 3]): Boolean pure { contains(ite
                 matches!(evaluated, Eval::Val(GoalValue::Defined(Value::Boolean(result)), ()) if result == present)
             );
         }
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_collection_contains_stops_before_a_later_match() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function hasTrue using v(items: Sequence<Boolean>[0, 3]): Boolean pure { contains(items, true) }
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+        let evaluate = |values: Vec<Value>| {
+            let mut values = Some(values);
+            goal.evaluate(|_, site| {
+                let ValueType::Collection(domain) = site.read().domain() else {
+                    panic!("the original argument must be a sequence");
+                };
+                let filament_exact::Outcome::Completed(argument) =
+                    form_collection(domain, values.take().unwrap(), &bounds, &storage)
+                else {
+                    panic!("the original sequence admits unavailable observations");
+                };
+                Eval::Val(argument, ())
+            })
+            .unwrap()
+        };
+        assert!(matches!(
+            evaluate(vec![
+                Value::Boolean(true),
+                Value::UnavailableSequenceOccurrence
+            ]),
+            Eval::Val(GoalValue::Defined(Value::Boolean(true)), ())
+        ));
+        assert!(matches!(
+            evaluate(vec![
+                Value::Boolean(false),
+                Value::UnavailableSequenceOccurrence,
+                Value::Boolean(true),
+            ]),
+            Eval::Incomplete(site, Cause::UnavailableOccurrence(_, 1)) if site == goal.site()
+        ));
     });
 }
 

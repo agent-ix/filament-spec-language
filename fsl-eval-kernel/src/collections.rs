@@ -11,11 +11,13 @@ use std::cmp::Ordering;
 pub use filament_checked::node::Visit;
 use filament_exact::{
     compare_keys, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
-    form, form_grouped, member_equal, Bounds, CollectionKind, CollectionType, CollectionValue,
-    Decimal, DecimalOperation, Integer, IntegerArithmetic, IntegerInterval, MapValue, Needed,
-    PhysicalStop, Rational, RationalArithmetic, Refusal, SemanticStop, Stop, StorageBudget,
-    Undefined, Value, ValueArc, ValueType,
+    form, form_grouped, Bounds, CollectionKind, CollectionType, CollectionValue, Decimal,
+    DecimalOperation, Integer, IntegerArithmetic, IntegerInterval, MapValue, Needed, PhysicalStop,
+    Rational, RationalArithmetic, Refusal, SemanticStop, Stop, StorageBudget, Undefined, Value,
+    ValueArc, ValueType,
 };
+use filament_semantic_value::incomplete::first_admitted_member;
+pub use filament_semantic_value::incomplete::OrderedMemberScan;
 
 use crate::value_stop::{admit_occurrences, into_stop, refused, undefined};
 
@@ -172,29 +174,8 @@ pub fn contains(
     item: &Value,
     collection: &CollectionValue,
     ctx: &impl Scope,
-) -> Result<Value, Stop> {
-    let (bounds, storage) = (ctx.bounds(), ctx.builder());
-    let bag = collection.collection_type().kind() == CollectionKind::Bag;
-    let mut found = false;
-    let mut previous: Option<&Value> = None;
-    for member in collection.elements() {
-        bounds.poll()?;
-        let repeated = match previous {
-            Some(previous) if bag => {
-                compare_keys(previous, member, bounds, storage)? == Some(Ordering::Equal)
-            }
-            Some(_) | None => false,
-        };
-        previous = Some(member);
-        if repeated {
-            continue;
-        }
-        if into_stop(member_equal(item, member, bounds, storage))? {
-            found = true;
-            break;
-        }
-    }
-    Ok(Value::Boolean(found))
+) -> Result<OrderedMemberScan, Stop> {
+    first_admitted_member(collection, item, ctx.bounds(), ctx.builder())
 }
 
 /// Copies of `values`, each admitted under the context's bounds and storage.

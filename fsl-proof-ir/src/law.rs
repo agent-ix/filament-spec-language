@@ -664,7 +664,20 @@ impl ExactApplication<'_> {
         use filament_eval::collection::{
             drop_first_with_bounds, remove_one_admitted, RemovalOutcome,
         };
+        use fsl_eval_kernel::collections::{contains, OrderedMemberScan};
+
         match (self, operands) {
+            (Self::CollectionContains, [Value::Collection(source), probe]) => {
+                let evaluated = match contains(probe, source, &(bounds, storage))? {
+                    OrderedMemberScan::Complete(index) => {
+                        ScalarEvaluation::Value(Value::Boolean(index.is_some()), None)
+                    }
+                    OrderedMemberScan::Incomplete(unavailable) => {
+                        ScalarEvaluation::IncompleteCollection(unavailable.index())
+                    }
+                };
+                return Ok(Some(evaluated));
+            }
             (Self::CollectionDropFirst(_), [Value::Collection(source)]) => {
                 return match drop_first_with_bounds(source, bounds, storage) {
                     Ok(Outcome::Completed(value)) => Ok(Some(ScalarEvaluation::Value(value, None))),
@@ -833,14 +846,6 @@ impl ExactApplication<'_> {
             (Self::CollectionSize, [Value::Map(map)]) => {
                 let size = fsl_eval_kernel::collections::map_size(map);
                 return Ok(Some(Value::Integer(size)));
-            }
-            (Self::CollectionContains, [Value::Collection(collection), item]) => {
-                return fsl_eval_kernel::collections::contains(
-                    item,
-                    collection,
-                    &(bounds, storage),
-                )
-                .map(Some);
             }
             (Self::CollectionContains, [Value::Map(map), key]) => {
                 return fsl_eval_kernel::collections::map_contains(map, key, bounds, storage)
