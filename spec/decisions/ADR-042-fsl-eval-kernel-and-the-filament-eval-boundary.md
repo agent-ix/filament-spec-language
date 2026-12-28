@@ -304,19 +304,29 @@ The migration SHALL proceed in this order:
 5. Switch fixtures and exceptions last, after qualification covers the prior
    steps.
 
-Before a stage is retired or the next stage advances, the full discrete
-qualification SHALL compare the complete product across finite future,
-finite bounded-past and closed-past lasso cases, and across batch,
-incremental and the selected property path. The comparison includes typed
-wire edition and correspondence, authenticated package/occurrence/clock/slot
-binding, atom-to-predicate mapping, the exact finite trace/history or lasso,
-every activation verdict, typed stops with original payload and priority, and
-time/storage budget usage; a matching final Boolean alone is insufficient.
-The suite SHALL exercise the independent `TemporalTrace` comparison and
+Each migration stage SHALL advance only after parity evidence for that
+stage's operation. Evidence SHALL cover the full layer-2 discrete execution
+domain, including ordinary production cases outside FR-527's narrower public
+correspondence admission; it SHALL not use the public finite and closed-past
+lasso rows as the whole qualification population.
+
+For the shared graph/lowering stage, evidence SHALL compare the checked graph
+and typed formula handoff, including authenticated package, occurrence,
+profile, clock and slot binding, atom-to-predicate mapping, and typed stops.
+For the finite and closed-past lasso batch stage, evidence SHALL compare the
+complete batch product: typed wire edition and semantic correspondence,
+input trace/history or lasso, every activation verdict, typed stops with
+original payload and priority, and time/storage budget usage. For stream
+progression, evidence SHALL compare incremental prefix/carry state and its
+complete typed outcomes across the same domain. These stage gates SHALL not
+require parity for a later operation before that operation is introduced.
+
+Before property automata are retired, qualification SHALL compare the
+complete model-by-property product over the full layer-2 domain and SHALL run
 independent replay with TL producer behavior unavailable. A swapped atom, a
 forged classification, a wrong package instance and a broken automaton SHALL
-fail at their intended comparison. Producer switches and removal wait until
-these full-product checks pass.
+fail at their intended comparisons. Fixtures and exception switches stay
+last, after all earlier stage-specific evidence passes.
 
 `TemporalTrace` remains as the independent native checker/reference path after
 producer removal. Each stage retains the authenticated prepare/feed boundary,

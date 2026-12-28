@@ -29,6 +29,9 @@ qualification procedure explicitly requests the independent comparison. That
 differential path uses the same authenticated semantic inputs and SHALL report
 any verdict mismatch as a fault. The native reading is a checker and
 qualification reference, not a second producer in ordinary evaluation.
+`TemporalTrace` SHALL remain required for independent proof checking and
+replay even when an ordinary producer request does not run it as a second
+evaluator.
 Neither a TL classification nor a TL verdict certifies the native result or
 replaces the independent checker/replay path. The `tl_lowering` request in
 FR-931 is an optional formula/classification record and differential interface;
