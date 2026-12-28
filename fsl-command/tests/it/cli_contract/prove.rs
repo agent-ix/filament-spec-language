@@ -1960,13 +1960,19 @@ fn authenticated_native_prove_retains_linked_smt_cross_check_accounting() {
         ProviderParty::FirstParty,
         [
             (Capability::ValueValidity, Mode::Bounded),
+            (Capability::ValueValidity, Mode::Unbounded),
             (Capability::TemporalSatisfaction, Mode::Bounded),
+            (Capability::TemporalSatisfaction, Mode::Unbounded),
         ],
-        Some([DomainKind::Integer].into()),
+        Some([DomainKind::Integer, DomainKind::Collection, DomainKind::Population].into()),
         None,
     )
     .unwrap()
-    .with_obligation_forms([ObligationForm::MathematicalInteger]);
+    .with_obligation_forms([
+        ObligationForm::Quantification,
+        ObligationForm::Induction,
+        ObligationForm::MathematicalInteger,
+    ]);
     let limits = command::RecoveryLimits {
         bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
         meaning_bytes: 257 * 1024 * 1024,
