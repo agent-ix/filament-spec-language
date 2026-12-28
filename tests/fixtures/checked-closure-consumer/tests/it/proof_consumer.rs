@@ -408,9 +408,10 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         .call_result()
         .unwrap();
     assert!(std::ptr::eq(
-        output.view(),
-        frame.result_view.as_ref().unwrap()
+        output.type_subject(),
+        &frame.result_view.as_ref().unwrap().type_id
     ));
+    assert!(std::ptr::eq(output.frame(), frame));
     let goal = program.goals().next().unwrap();
     assert_eq!(goal.condition(), *result);
     assert_ne!(goal.site(), result_site);

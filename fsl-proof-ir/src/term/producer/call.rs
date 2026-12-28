@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Retain a linked invocation and its original result independently of the goal.
 
-use filament_contract_model::CheckedValueView;
-
 use super::*;
 use crate::term::{CallId, SiteEntry, TypedSlot};
 
@@ -53,7 +51,8 @@ impl<'a> CallSite<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct CallResult<'a> {
     call: CallSite<'a>,
-    view: &'a CheckedValueView,
+    frame: &'a CheckedAbstractionFrame,
+    type_subject: &'a CheckedNodeId,
     binding: Option<&'a CheckedNodeId>,
     path: &'a CheckedTerm,
 }
@@ -69,14 +68,14 @@ impl<'a> CallResult<'a> {
         self.call
     }
 
-    /// The admitted original result view.
-    pub const fn view(self) -> &'a CheckedValueView {
-        self.view
+    /// The admitted frame that owns the original result view.
+    pub const fn frame(self) -> &'a CheckedAbstractionFrame {
+        self.frame
     }
 
     /// Exact type subject of the operation result, independent of its uses.
     pub const fn type_subject(self) -> &'a CheckedNodeId {
-        &self.view.type_id
+        self.type_subject
     }
 
     /// The exact result binder used by the selected postcondition, if present.
@@ -91,7 +90,8 @@ impl<'a> CallResult<'a> {
 
     pub(in crate::term) fn same(self, other: Self) -> bool {
         self.call.same(other.call)
-            && std::ptr::eq(self.view, other.view)
+            && std::ptr::eq(self.frame, other.frame)
+            && std::ptr::eq(self.type_subject, other.type_subject)
             && std::ptr::eq(self.path, other.path)
     }
 }
@@ -124,7 +124,10 @@ impl<'a, J, S, A> ProgramBuilder<'a, J, S, A> {
                     .and_then(SiteEntry::value)
                     .and_then(|site| site.read().call_result())
                     .ok_or_else(invalid)?;
-                if !output.call().same(action) || !std::ptr::eq(output.view(), view) {
+                if !output.call().same(action)
+                    || !std::ptr::eq(output.frame(), binding)
+                    || !std::ptr::eq(output.type_subject(), &view.type_id)
+                {
                     return Err(invalid());
                 }
                 Ok(())
@@ -139,13 +142,11 @@ pub(super) fn result<'a>(
     operation: CheckedOperation<'a>,
     kind: RuleKind,
 ) -> Result<Option<CallResult<'a>>, Diagnostic<'a>> {
-    let Some(view) = operation
-        .binding()
-        .and_then(|frame| frame.result_view.as_ref())
-    else {
+    let missing = || Diagnostic::at(DiagnosticCode::MissingMember, original);
+    let frame = operation.binding().ok_or_else(missing)?;
+    let Some(view) = frame.result_view.as_ref() else {
         return Ok(None);
     };
-    let missing = || Diagnostic::at(DiagnosticCode::MissingMember, original);
     let (binding, path) = if kind == RuleKind::Postcondition {
         let CheckedTerm::Application { arguments, .. } = &original.original().body else {
             return Err(missing());
@@ -168,7 +169,8 @@ pub(super) fn result<'a>(
             original,
             operation,
         },
-        view,
+        frame,
+        type_subject: &view.type_id,
         binding,
         path,
     }))
