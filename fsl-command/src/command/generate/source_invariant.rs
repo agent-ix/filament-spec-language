@@ -11,6 +11,7 @@ use fsl_package::proof::{
     ProofSelectionRefusal,
 };
 use fsl_package_base::wire_id::{try_structural_id_bounded, BoundedStructuralIdError};
+use fsl_semantics::check::SourceClockEntry;
 use ix_trace_rs::implements;
 
 use super::proof::GenerateProofAcquisition;
@@ -57,7 +58,7 @@ pub struct NativeInvariantOperation<'a> {
     ordinal: usize,
     declaring: &'a CheckedSemanticNodeV2,
     operation: &'a OperationDeclaration,
-    clock_result: Option<&'a fsl_semantics::model::spelling::SourceClockEntry>,
+    clock_result: Option<&'a SourceClockEntry>,
     anchor: Option<CheckedOperation<'a>>,
 }
 
@@ -78,9 +79,7 @@ impl<'a> NativeInvariantOperation<'a> {
     }
 
     /// The original checked non-value result shape of a clock operation.
-    pub const fn clock_result(
-        &self,
-    ) -> Option<&'a fsl_semantics::model::spelling::SourceClockEntry> {
+    pub const fn clock_result(&self) -> Option<&'a SourceClockEntry> {
         self.clock_result
     }
 
