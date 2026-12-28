@@ -3051,7 +3051,12 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
         first.pointer().as_deref(),
         Some("/family_payload/observation")
     );
-    let crate::spine::clause::DerivationRefusal::Undefined { expression, cause } = &first else {
+    let crate::spine::clause::DerivationRefusal::Undefined {
+        expression,
+        cause,
+        detail,
+    } = &first
+    else {
         panic!("expected the public undefined refusal, got {first:?}");
     };
     // TC-3121 row 5: the clause's domain call that ended undefined, not the
@@ -3075,15 +3080,18 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
         "u(self.versionNumber)"
     );
     assert_eq!(*cause, "division-by-zero");
+    assert_eq!(*detail, None);
     let crate::spine::clause::DerivationRefusal::Undefined {
         expression: repeated_expression,
         cause: repeated_cause,
+        detail: repeated_detail,
     } = second
     else {
         panic!("repeated call changed refusal: {second:?}");
     };
     assert_eq!(&repeated_expression, expression);
     assert_eq!(repeated_cause, *cause);
+    assert_eq!(repeated_detail, *detail);
 
     let (wire, envelope) = replay_case(
         &unit,

@@ -53,6 +53,8 @@ pub enum DerivationRefusal {
         expression: ExpressionLocation,
         /// The native undefined cause.
         cause: &'static str,
+        /// The scanner's scalar index when the cause is malformed-number.
+        detail: Option<fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail>,
     },
     /// The clause evaluated true, so the supplied observation is not a counterexample.
     #[error("invalid_runtime_input/invalid-value at /family_payload/observation")]
@@ -193,7 +195,9 @@ fn classify_clause_outcome(
             | CallOutcome::RelationshipIncomplete(_)
             | CallOutcome::RelationshipLimit(_) => Err(DerivationRefusal::Exhausted),
             CallOutcome::Undefined {
-                reason, location, ..
+                reason,
+                location,
+                detail,
             } => location.map_or_else(
                 || {
                     Err(DerivationRefusal::Fault(InternalFault::new(
@@ -208,6 +212,7 @@ fn classify_clause_outcome(
                     Err(DerivationRefusal::Undefined {
                         expression: stopped_call.unwrap_or(inner),
                         cause: reason,
+                        detail,
                     })
                 },
             ),
@@ -348,7 +353,7 @@ mod tests {
         assert_eq!(error.cause(), Some("division-by-zero"));
         assert!(matches!(
             error,
-            DerivationRefusal::Undefined { expression, cause }
+            DerivationRefusal::Undefined { expression, cause, detail: None }
                 if expression == location && cause == "division-by-zero"
         ));
     }
@@ -356,7 +361,7 @@ mod tests {
     /// TC-3121 row 5: an undefined result inside a called function's body
     /// names the clause's call that ended undefined and keeps the body's
     /// cause.
-    #[ix_trace_rs::trace("TC-3121", "FR-269-AC-7")]
+    #[ix_trace_rs::trace("TC-3121", "FR-269-AC-7", "FSpec-FR-478-AC-13")]
     #[test]
     fn undefined_inside_a_called_body_names_the_clause_call() {
         let inner = ExpressionLocation::at(
@@ -375,8 +380,10 @@ mod tests {
         );
         let error = classify_clause_outcome(
             ClauseDisposition::Evaluate(CallOutcome::Undefined {
-                reason: "division-by-zero",
-                detail: None,
+                reason: "malformed-number",
+                detail: Some(fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail {
+                    scalar_index: fsl_foundation::scalar_wire::U64String(3),
+                }),
                 location: Some(inner),
             }),
             None,
@@ -385,8 +392,8 @@ mod tests {
         .expect_err("an undefined evaluation has no witness");
         assert!(matches!(
             error,
-            DerivationRefusal::Undefined { expression, cause }
-                if expression == call && cause == "division-by-zero"
+            DerivationRefusal::Undefined { expression, cause, detail: Some(detail) }
+                if expression == call && cause == "malformed-number" && detail.scalar_index.0 == 3
         ));
     }
 }
