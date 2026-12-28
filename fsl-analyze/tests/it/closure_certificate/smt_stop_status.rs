@@ -280,7 +280,7 @@ fn linked_temporal_result(
     let mut item = ClaimItem::new(
         &package,
         RequestIndex::new(7),
-        claim,
+        claim: claim.clone(),
         Capability::TemporalSatisfaction,
         ExtentClassification::Bounded,
         exec.bounds(),
