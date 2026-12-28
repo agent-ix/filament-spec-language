@@ -1451,10 +1451,11 @@ pub trait Emit {
     type Plan: PhysicalPlan;
 
     /// Emit from the checked program and its matching physical material.
+    /// A resource stop retains the original budget's typed cause.
     fn emit<'a>(
         &mut self,
         material: &Material<'_, 'a, Self::Plan>,
-    ) -> Result<Self::Out, Diagnostic<'a>>;
+    ) -> Result<Self::Out, ProofRefusal<'a>>;
 }
 
 /// One original checked arena under construction. Only its sealed program

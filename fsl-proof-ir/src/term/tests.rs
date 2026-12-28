@@ -134,7 +134,7 @@ impl<'owner> Emit for TestEmitter<'owner> {
     fn emit<'a>(
         &mut self,
         material: &Material<'_, 'a, Self::Plan>,
-    ) -> Result<Self::Out, Diagnostic<'a>> {
+    ) -> Result<Self::Out, ProofRefusal<'a>> {
         Ok(material.program().id())
     }
 }
