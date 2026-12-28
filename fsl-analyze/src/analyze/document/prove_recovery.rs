@@ -2,7 +2,7 @@
 //! Private recovery data for an acknowledged native proof worker.
 
 use filament_canonical::Encode as _;
-use filament_exact::{Stop, StorageLease};
+use filament_exact::{Needed, PhysicalStop, Stop, StorageClass, StorageLease};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::canonical_json;
@@ -12,7 +12,7 @@ use fsl_replay::{
     Certification, CertificationPolicy, Operation, OutcomeDocument, OutcomeDocumentRead,
     OutcomeItem, OutcomeStage,
 };
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -208,6 +208,12 @@ pub struct VerifiedProof<'a> {
 impl VerifiedProof<'_> {
     pub fn outcome(&self) -> &OutcomeDocumentRead {
         &self.outcome
+    }
+
+    /// Workspace already retained when the private renderer is decoded.
+    #[doc(hidden)]
+    pub fn retained_workspace_bytes(&self) -> u64 {
+        self._storage.bytes() + self._acknowledged.0._storage.bytes()
     }
 }
 
@@ -766,11 +772,15 @@ impl AcknowledgedRecovery {
         if size > limit {
             return Err(RecoveryRefusal::Limit);
         }
-        let storage = reserve_workspace(size, admitted.limits, exec)?;
+        let storage = reserve_terminal_read(
+            bytes,
+            admitted.wire.projected_nodes,
+            admitted._storage.bytes(),
+            admitted.limits,
+            exec,
+        )?;
         require_canonical(bytes, size)?;
         let wire = serde_json::from_slice(bytes).map_err(|_| RecoveryRefusal::Malformed)?;
-        let mut remaining_nodes = admitted.wire.projected_nodes;
-        check_terminal_nodes(&wire, &mut remaining_nodes)?;
         let outcome = fsl_replay::outcome::read_outcome_document_owned(wire)?;
         check_terminal(admitted, &outcome, size, contextual)?;
         Ok((outcome, storage))
@@ -813,10 +823,10 @@ impl AcknowledgedRecovery {
                 .checked_add(structural_echo_workspace(entry, 0)?)
                 .ok_or(RecoveryRefusal::Limit)?;
         }
-        let mut storage = reserve_workspace(0, admitted.limits, &exec)?;
-        grow_workspace(
+        let mut storage = exec.builder().reserve(0).map_err(RecoveryRefusal::Stopped)?;
+        resize_terminal_workspace(
             &mut storage,
-            result_bytes,
+            terminal_workspace(result_bytes, bytes.min(result_bytes.saturating_mul(6))),
             admitted._storage.bytes(),
             admitted.limits,
         )?;
@@ -963,21 +973,6 @@ fn check_terminal(
         return Err(RecoveryRefusal::Malformed);
     }
     Ok(())
-}
-
-// The private reader caps the materialized tree, which conservatively covers
-// the projected evidence counted by the native writer.
-fn check_terminal_nodes(value: &Value, remaining: &mut u64) -> Result<(), RecoveryRefusal> {
-    *remaining = remaining.checked_sub(1).ok_or(RecoveryRefusal::Limit)?;
-    match value {
-        Value::Object(object) => object
-            .values()
-            .try_for_each(|value| check_terminal_nodes(value, remaining)),
-        Value::Array(items) => items
-            .iter()
-            .try_for_each(|value| check_terminal_nodes(value, remaining)),
-        _ => Ok(()),
-    }
 }
 
 fn check_terminal_item(
@@ -1128,11 +1123,155 @@ pub fn reserve_native_terminal(
     limits: RecoveryLimits,
     exec: &EvalContext<'_>,
 ) -> Result<StorageLease, RecoveryRefusal> {
-    reserve_workspace(
-        projection_size(0, structural_echo_workspace(outcome, 0)?)?,
+    let tree = structural_echo_workspace(outcome, 0)?;
+    let mut storage = exec.builder().reserve(0).map_err(RecoveryRefusal::Stopped)?;
+    resize_terminal_workspace(
+        &mut storage,
+        terminal_workspace(tree, limits.bytes.min(tree.saturating_mul(6))),
+        0,
         limits,
-        exec,
-    )
+    )?;
+    Ok(storage)
+}
+
+// Allow for the native or decoded tree, the reader's normalized values and
+// typed context, and the wire buffers, including canonical re-encoding.
+fn terminal_workspace(tree: u64, wire: u64) -> Option<u64> {
+    tree.checked_mul(3)?
+        .checked_add(wire.checked_mul(6)?)?
+        .checked_add(4096)
+}
+
+/// Resize a lease whose requested size already expresses allocated bytes.
+#[doc(hidden)]
+pub fn resize_terminal_workspace(
+    storage: &mut StorageLease,
+    allocated: Option<u64>,
+    retained: u64,
+    limits: RecoveryLimits,
+) -> Result<(), RecoveryRefusal> {
+    let total = allocated.and_then(|size| retained.checked_add(size));
+    let total = total
+        .filter(|size| *size <= limits.workspace_bytes)
+        .ok_or_else(|| {
+            RecoveryRefusal::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Workspace,
+                bound: limits.workspace_bytes,
+                requested: total.map_or(Needed::Unrepresentable, Needed::Exact),
+            }))
+        })?;
+    storage
+        .resize(total - retained)
+        .map_err(RecoveryRefusal::Stopped)
+}
+
+/// Admit measured private terminal decode scratch before owning its tree.
+#[doc(hidden)]
+pub fn reserve_terminal_read(
+    bytes: &[u8],
+    nodes: u64,
+    retained: u64,
+    limits: RecoveryLimits,
+    exec: &EvalContext<'_>,
+) -> Result<StorageLease, RecoveryRefusal> {
+    let size = byte_count(bytes)?;
+    let mut storage = exec.builder().reserve(0).map_err(RecoveryRefusal::Stopped)?;
+    // This pass retains no tree. A JSON string may require decoder scratch
+    // up to the wire size before the visitor sees it.
+    resize_terminal_workspace(
+        &mut storage,
+        size.checked_mul(2)
+            .and_then(|bytes| bytes.checked_add(4096)),
+        retained,
+        limits,
+    )?;
+    let count = terminal_node_count(bytes, nodes)?;
+    resize_terminal_workspace(
+        &mut storage,
+        count
+            .checked_mul(TERMINAL_NODE_BYTES)
+            .and_then(|tree| tree.checked_add(size))
+            .and_then(|tree| terminal_workspace(tree, size)),
+        retained,
+        limits,
+    )?;
+    Ok(storage)
+}
+
+const TERMINAL_NODE_BYTES: u64 = 240;
+
+fn terminal_node_count(bytes: &[u8], maximum: u64) -> Result<u64, RecoveryRefusal> {
+    use serde::de::DeserializeSeed as _;
+
+    let mut remaining = Some(maximum);
+    let mut input = serde_json::Deserializer::from_slice(bytes);
+    if TerminalNodeCounter(&mut remaining).deserialize(&mut input).is_err() {
+        return Err(if remaining.is_none() {
+            RecoveryRefusal::Limit
+        } else {
+            RecoveryRefusal::Malformed
+        });
+    }
+    input.end().map_err(|_| RecoveryRefusal::Malformed)?;
+    Ok(maximum - remaining.ok_or(RecoveryRefusal::Limit)?)
+}
+
+struct TerminalNodeCounter<'a>(&'a mut Option<u64>);
+
+impl<'de> de::DeserializeSeed<'de> for TerminalNodeCounter<'_> {
+    type Value = ();
+
+    fn deserialize<D: de::Deserializer<'de>>(self, input: D) -> Result<(), D::Error> {
+        *self.0 = self.0.and_then(|remaining| remaining.checked_sub(1));
+        if self.0.is_none() {
+            return Err(de::Error::custom("terminal node ceiling"));
+        }
+        input.deserialize_any(self)
+    }
+}
+
+impl<'de> de::Visitor<'de> for TerminalNodeCounter<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON value")
+    }
+
+    fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while map.next_key::<de::IgnoredAny>()?.is_some() {
+            map.next_value_seed(TerminalNodeCounter(self.0))?;
+        }
+        Ok(())
+    }
+
+    fn visit_seq<A: de::SeqAccess<'de>>(self, mut sequence: A) -> Result<(), A::Error> {
+        while sequence.next_element_seed(TerminalNodeCounter(self.0))?.is_some() {}
+        Ok(())
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<(), E> {
+        Ok(())
+    }
 }
 
 fn check_proved_record(record: &Value, require_certified: bool) -> Result<(), RecoveryRefusal> {
@@ -1401,7 +1540,7 @@ fn structural_echo_workspace(value: &Value, depth: u8) -> Result<u64, RecoveryRe
             .ok_or(RecoveryRefusal::Limit)?,
         _ => 1,
     };
-    total.checked_add(240).ok_or(RecoveryRefusal::Limit)
+    total.checked_add(TERMINAL_NODE_BYTES).ok_or(RecoveryRefusal::Limit)
 }
 
 fn spend_wire(remaining: &mut u64, bytes: usize) -> Result<(), RecoveryRefusal> {
@@ -1479,8 +1618,8 @@ fn grow_workspace(
 #[cfg(test)]
 mod tests {
     use super::{
-        check_terminal_nodes, graph_free, held_identity, json, location_free_diagnostic,
-        RecoveryRefusal,
+        graph_free, held_identity, json, location_free_diagnostic, reserve_native_terminal,
+        reserve_terminal_read, terminal_node_count, RecoveryLimits, RecoveryRefusal,
     };
 
     #[test]
@@ -1498,11 +1637,50 @@ mod tests {
 
     #[test]
     fn terminal_projection_obeys_the_admitted_node_ceiling() {
-        let tree = json!({"items": [{"claim_name": "checked"}]});
-        assert!(check_terminal_nodes(&tree, &mut 4).is_ok());
+        let bytes = br#"{"items":[{"claim_name":"checked"}]}"#;
+        assert_eq!(terminal_node_count(bytes, 4).unwrap(), 4);
         assert!(matches!(
-            check_terminal_nodes(&tree, &mut 3),
+            terminal_node_count(bytes, 3),
             Err(RecoveryRefusal::Limit)
+        ));
+    }
+
+    #[test]
+    fn native_trace_workspace_depends_on_measured_wire_and_tree() {
+        use filament_exact::{Cancel, Needed, PhysicalStop, Stop};
+
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        let limits = RecoveryLimits {
+            bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
+            meaning_bytes: 257 * 1024 * 1024,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+            workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
+        };
+        let step = json!({"transition":{"type":"protocol-transition","operation":"review"},
+            "post_state":{"type":"state-key","value":"0123456789abcdef"}});
+        let trace = json!({"counterexample":{"prefix": vec![step; 8192], "loop":[]}});
+        let wire = fsl_foundation::canonical_json::encode_value(&trace).unwrap();
+        assert!(u64::try_from(wire.len()).unwrap() > limits.workspace_bytes / 512);
+        let writing = reserve_native_terminal(&trace, limits, &exec).unwrap();
+        let reading = reserve_terminal_read(&wire, limits.projected_nodes, 0, limits, &exec).unwrap();
+        let bound = reading.bytes() - 1;
+        drop(reading);
+        drop(writing);
+        let constrained = RecoveryLimits {
+            workspace_bytes: bound,
+            ..limits
+        };
+        assert!(matches!(
+            reserve_terminal_read(&wire, limits.projected_nodes, 0, constrained, &exec),
+            Err(RecoveryRefusal::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                bound: actual, requested: Needed::Exact(needed), ..
+            }))) if actual == bound && needed == bound + 1
         ));
     }
 

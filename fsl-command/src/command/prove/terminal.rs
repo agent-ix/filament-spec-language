@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use filament_exact::StorageLease;
 use fsl_analyze::analyze::{
     document::{
-        prove_recovery::{reserve_native_terminal, reserve_workspace},
+        prove_recovery::{reserve_native_terminal, reserve_terminal_read, resize_terminal_workspace},
         EvalContext,
     },
     Counterexample,
@@ -140,10 +140,12 @@ impl OpenedProve {
         let outcome = canonical_json::encode_value_with_limit(&run.document, limits.bytes)
             .map_err(|_| RecoveryRefusal::Limit)?;
         let verified = read_prove_outcome(&run, &outcome, sources.clone())?;
-        let render_storage = reserve_workspace(RENDER_BYTES.min(limits.bytes), limits, exec)?;
+        let mut render_storage = exec.builder().reserve(0).map_err(RecoveryRefusal::Stopped)?;
         let operations = sources.counterexample_operations();
         let mut signatures = BTreeMap::new();
         let mut remaining = RENDER_BYTES.min(limits.bytes);
+        let mut allocated = 4096_u64;
+        resize_terminal_workspace(&mut render_storage, Some(allocated), storage.bytes(), limits)?;
         for (operation, arity) in used_operations(verified.items()) {
             if let Some(parameters) = operations.checked_parameters(operation, arity) {
                 if signatures.contains_key(operation) {
@@ -157,7 +159,18 @@ impl OpenedProve {
                         .and_then(|bytes| bytes.checked_add(32))
                         .ok_or(RecoveryRefusal::Limit)?;
                     remaining = remaining.checked_sub(cost).ok_or(RecoveryRefusal::Limit)?;
+                    // Retain room for the map entry, its serialization
+                    // tree, and the canonical output buffer before insertion.
+                    allocated = allocated
+                        .checked_add(cost.saturating_mul(3).saturating_add(256))
+                        .ok_or(RecoveryRefusal::Limit)?;
                 }
+                resize_terminal_workspace(
+                    &mut render_storage,
+                    Some(allocated),
+                    storage.bytes(),
+                    limits,
+                )?;
                 signatures.insert(operation, parameters);
             }
         }
@@ -208,7 +221,13 @@ pub fn verify_native_prove_terminal<'a>(
         return Err(RecoveryRefusal::Limit);
     }
     let proof = admission.verify_native_worker(outcome, render, expected, exec)?;
-    let storage = reserve_workspace(size, limits, exec)?;
+    let storage = reserve_terminal_read(
+        render,
+        limits.projected_nodes,
+        proof.retained_workspace_bytes(),
+        limits,
+        exec,
+    )?;
     let signatures: BTreeMap<String, Vec<String>> =
         serde_json::from_slice(render).map_err(|_| RecoveryRefusal::Malformed)?;
     if canonical_json::encode(&signatures).map_err(|_| RecoveryRefusal::Malformed)? != render {
