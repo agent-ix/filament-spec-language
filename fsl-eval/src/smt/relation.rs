@@ -891,17 +891,8 @@ impl<'s, 'a> Application<'s, 'a> {
                 self.operation_index,
                 index
             );
-            let position = copy
-                .name()
-                .strip_prefix('s')
-                .unwrap_or(copy.name())
-                .split('.')
-                .next()
-                .unwrap_or(copy.name());
-            let bound = format!(
-                "u{position}.{}.{}.{}",
-                self.receiver, self.operation_index, index
-            );
+            let bound =
+                quantified_parameter_name('u', copy, self.receiver, self.operation_index, *index);
             substitutions.push((free, bound.clone()));
             match sort {
                 FieldSort::Bool => declarations.push(format!("({bound} Bool)")),
@@ -1003,13 +994,6 @@ fn failure_witness_for_symbols(
     if failure.is_truth(false) || symbolic.is_empty() {
         return Ok(failure);
     }
-    let position = copy
-        .name()
-        .strip_prefix('s')
-        .unwrap_or(copy.name())
-        .split('.')
-        .next()
-        .unwrap_or(copy.name());
     let mut declarations = Vec::new();
     let mut ranges = Vec::new();
     let mut body = failure.text(route.0, route.1)?;
@@ -1022,7 +1006,7 @@ fn failure_witness_for_symbols(
             operation_index,
             index
         );
-        let bound = format!("f{position}.a{receiver}.o{operation_index}.p{index}");
+        let bound = quantified_parameter_name('f', copy, receiver, operation_index, *index);
         substitutions.push((free, bound.clone()));
         match sort {
             FieldSort::Bool => declarations.push(format!("({bound} Bool)")),
@@ -1051,6 +1035,22 @@ fn failure_witness_for_symbols(
         "(exists ({}) (and {guard} {body}))",
         declarations.join(" ")
     )))
+}
+
+/// The binder for one operation parameter at `copy`'s state and trace.
+fn quantified_parameter_name(
+    kind: char,
+    copy: &StateCopy,
+    receiver: usize,
+    operation_index: usize,
+    parameter_index: usize,
+) -> String {
+    let position = copy.name().strip_prefix('s').unwrap_or(copy.name());
+    if kind == 'u' {
+        format!("{kind}{position}.{receiver}.{operation_index}.{parameter_index}")
+    } else {
+        format!("{kind}{position}.a{receiver}.o{operation_index}.p{parameter_index}")
+    }
 }
 
 /// Replace complete SMT-LIB symbols, never a prefix inside another symbol.
@@ -1100,7 +1100,10 @@ fn substitute_symbols(source: &str, substitutions: &[(String, String)]) -> Strin
 
 #[cfg(test)]
 mod symbolic_parameter_tests {
-    use super::{failure_witness_for_symbols, substitute_symbols, FieldSort, StateCopy, Term};
+    use super::{
+        failure_witness_for_symbols, quantified_parameter_name, substitute_symbols, FieldSort,
+        StateCopy, Term,
+    };
     use filament_exact::{Integer, StorageBox};
     use ix_trace_rs::trace;
 
@@ -1132,7 +1135,7 @@ mod symbolic_parameter_tests {
         let failure = Term::raw("(= s0.a0.o0.p0 70000)");
         let witness = failure_witness_for_symbols(
             failure,
-            &[(0, FieldSort::Int(Some((lower, upper))))],
+            &[(0, FieldSort::Int(Some((lower.clone(), upper.clone()))))],
             0,
             0,
             "widen",
@@ -1148,6 +1151,38 @@ mod symbolic_parameter_tests {
             .expect("the induction premise prints");
         assert_eq!(premise, format!("(not {expected})"));
         assert!(!text.contains("s0.a0.o0.p0"));
+
+        assert_eq!(
+            quantified_parameter_name('u', &StateCopy::at(1), 0, 0, 0),
+            "u1.0.0.0"
+        );
+        let joint = StateCopy::hyper(1, "a");
+        assert_eq!(
+            quantified_parameter_name('f', &joint, 0, 0, 0),
+            "f1.a.a0.o0.p0"
+        );
+        assert_eq!(
+            quantified_parameter_name('u', &joint, 0, 0, 0),
+            "u1.a.0.0.0"
+        );
+        assert_eq!(
+            quantified_parameter_name('u', &joint, 0, 0, 1),
+            "u1.a.0.0.1"
+        );
+        let hyper_witness = failure_witness_for_symbols(
+            Term::raw("(= s1.a.a0.o0.p0 70000)"),
+            &[(0, FieldSort::Int(Some((lower, upper))))],
+            0,
+            0,
+            "widen",
+            &joint,
+            (&bounds, &storage),
+        )
+        .expect("the hyper copy has a translated bounded parameter");
+        assert_eq!(
+            hyper_witness.text(&bounds, &storage).expect("the witness prints"),
+            "(exists ((f1.a.a0.o0.p0 Int)) (and (and (<= 0 f1.a.a0.o0.p0) (<= f1.a.a0.o0.p0 70000)) (= f1.a.a0.o0.p0 70000)))"
+        );
     }
 }
 
