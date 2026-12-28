@@ -46,8 +46,8 @@ The classification SHALL be one exhaustive `match` over
 | `UnknownLanguage` | `tool failure` (the gate supplies no extracted source) |
 | `MissingName` | `absent` |
 | `NotAPredicate` | `refused` |
-| `Admit(Refused)`, `ArgumentRefusal` without cancellation | `refused` |
-| `Admit(Incomplete)`, `ArgumentRefusal` carrying cancellation | `incomplete` |
+| `Admit(Refused)`, `ArgumentRefusal` carrying neither cancellation nor a stop record | `refused` |
+| `Admit(Incomplete)`, `ArgumentRefusal` carrying cancellation or `RunRefusal::Stopped` | `incomplete` |
 | `Admit(Fault)`, `EvaluateFault` | `tool failure` |
 | `Evaluate(Completed(Boolean(true)))` | `admitted` |
 | `Evaluate(Completed(Boolean(false)))`, `Evaluate(Refused)`, `FrameViolation` | `refused` |
@@ -74,7 +74,7 @@ The classification SHALL be one exhaustive `match` over
 | --- | --- | --- |
 | FR-342-AC-1 | Over FR-109's ConfigVersion fixtures: healthy-parent classifies `admitted` at stage `evaluate`; violating-parent classifies `refused` at `evaluate`; FR-115's forbidden-parent-change frame run classifies `refused` at `evaluate`. | Test (TC-862) |
 | FR-342-AC-2 | A `Clause` selection naming `Absent` classifies `absent` at `select`; a `Function` selection of a function returning `Integer` classifies `refused` at `select`; dangling-parent classifies `refused` at `admit`; a `Function` selection with an argument naming an unknown parameter classifies `refused` at `admit`. | Test (TC-862) |
-| FR-342-AC-3 | incomplete-population classifies `incomplete` at `admit`, naming its cause `incomplete_population`/`incomplete-scope`; argument admission stopped by cancellation classifies `incomplete` at `admit`, with code `cancelled` and the observed cause `requested` or `deadline`; an evaluation stopped by a caller value or storage bound classifies `incomplete` at `evaluate`, preserving the common stop record's setting, bound and needed amount; a run whose compile reaches a type-admission ceiling classifies `incomplete` at `compile`, naming that ceiling and its value. | Test (TC-862) |
+| FR-342-AC-3 | incomplete-population classifies `incomplete` at `admit`, naming its cause `incomplete_population`/`incomplete-scope`; argument admission stopped by cancellation classifies `incomplete` at `admit`, with code `cancelled` and the observed cause `requested` or `deadline`; argument admission carrying `RunRefusal::Stopped` classifies `incomplete` at `admit` and preserves the stop cause, setting, bound and needed amount; an evaluation stopped by a caller value or storage bound classifies `incomplete` at `evaluate`, preserving the common stop record's setting, bound and needed amount; a run whose compile reaches a type-admission ceiling classifies `incomplete` at `compile`, naming that ceiling and its value. | Test (TC-862) |
 | FR-342-AC-4 | An `UnknownLanguage` disposition, an `Admit(Fault)` and an `EvaluateFault` each classify `tool failure`. | Test (TC-862) |
 | FR-342-AC-5 | A run whose compile refuses classifies at stage `compile` with exactly the class FR-341 gives its `CompileRefusal`: `missing-model` (no package supplied) classifies `tool failure` at `compile`. | Test (TC-862) |
 

@@ -899,6 +899,20 @@ fn a_cancelled_argument_refusal_is_incomplete_at_admit() {
             [cause(Code::Cancelled, Some(label))]
         );
     }
+
+    let stop = StopRecord::search_limit("value.integer_bits", 17, 18);
+    report.disposition =
+        ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Stopped(Box::new(stop.clone()))));
+    let classified = assert_run(&report, RefinementClass::Incomplete, ClauseRunStage::Admit);
+    assert_eq!(
+        classified.classification.causes,
+        [RefusalCause {
+            code: Code::ResourceExhausted,
+            cause: None,
+            stop: Some(stop.clone()),
+        }]
+    );
+    assert_eq!(classified.classification.stops(), [stop]);
 }
 
 fn invariant_clause() -> DeclarationKey {

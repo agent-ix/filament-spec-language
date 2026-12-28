@@ -116,10 +116,13 @@ fn classify_disposition(disposition: &ClauseDisposition) -> Classification {
                 Some(record.clone()),
             ),
         },
-        ClauseDisposition::ArgumentRefusal(refusal) if refusal.cancel_cause().is_some() => {
-            one(Incomplete, Code::Cancelled, refusal.execution_cause())
-        }
-        ClauseDisposition::ArgumentRefusal(refusal) => one(Refused, refusal.code(), None),
+        ClauseDisposition::ArgumentRefusal(refusal) => match refusal.as_ref() {
+            RunRefusal::Cancelled(_) => one(Incomplete, Code::Cancelled, refusal.execution_cause()),
+            RunRefusal::Stopped(record) => {
+                stopped_admission(Code::ResourceExhausted, Some((**record).clone()))
+            }
+            _ => one(Refused, refusal.code(), None),
+        },
         ClauseDisposition::Evaluate(outcome) => classify_outcome(outcome),
         ClauseDisposition::FrameViolation(witness) => {
             one(Refused, witness.code, Some(witness.cause))
