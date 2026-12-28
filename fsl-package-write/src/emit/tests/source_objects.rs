@@ -2692,7 +2692,8 @@ fn shared_union_transport_keeps_clock_declarations_separate_from_active_data() {
     let [clock] = armed.clock_payload.as_slice() else { panic!("one declaration-only clock"); };
     assert_eq!(clock.ordinal, 0);
     assert_eq!(clock.member_type.as_ref(), "ix://filament/native/Clock");
-    assert!(matches!(armed.payload.as_slice(), [ValueType::Integer]));
+    assert_eq!(armed.payload.len(), 1);
+    assert!(matches!(armed.payload.first(), Some(ValueType::Integer)));
     assert_eq!(idle.member.identifier(), "idle");
     assert!(idle.clock_payload.is_empty() && idle.payload.is_empty());
     let fields: Vec<Vec<_>> = union.members.iter()
