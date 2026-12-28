@@ -793,7 +793,7 @@ impl PackedValueType {
                 && value.collection_type().kind() == *kind =>
             {
                 let count = u64::try_from(value.elements().len()).unwrap_or(u64::MAX);
-                if !(minimum..=maximum).contains(&count) {
+                if count < *minimum || count > *maximum {
                     return Ok(None);
                 }
                 writer.write(count, *length_bits);
@@ -815,7 +815,7 @@ impl PackedValueType {
                 Value::Map(value),
             ) if value.map_type() == &**map_type => {
                 let count = u64::try_from(value.entries().len()).unwrap_or(u64::MAX);
-                if !(minimum..=maximum).contains(&count) {
+                if count < *minimum || count > *maximum {
                     return Ok(None);
                 }
                 writer.write(count, *length_bits);
@@ -913,7 +913,7 @@ impl PackedValueType {
                 let Some(count) = reader.read(*length_bits) else {
                     return Ok(None);
                 };
-                if !(minimum..=maximum).contains(&count) {
+                if count < *minimum || count > *maximum {
                     return Ok(None);
                 }
                 let Ok(count_usize) = usize::try_from(count) else {
@@ -961,7 +961,7 @@ impl PackedValueType {
                 let Some(count) = reader.read(*length_bits) else {
                     return Ok(None);
                 };
-                if !(minimum..=maximum).contains(&count) {
+                if count < *minimum || count > *maximum {
                     return Ok(None);
                 }
                 let Ok(count_usize) = usize::try_from(count) else {
@@ -996,12 +996,12 @@ impl PackedValueType {
                 if reader.skip(padding).is_none() {
                     return Ok(None);
                 }
-                Some(completed(from_admitted_map(
+                Some(from_admitted_map(
                     map_type.checked_copy(bounds, storage)?,
                     entries,
                     bounds,
                     storage,
-                ))?)
+                )?)
             }
         })
     }
