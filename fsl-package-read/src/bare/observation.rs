@@ -10,8 +10,8 @@ use filament_contract_model::{
     SelectedExactIdentities, SelectedExactIdentity,
 };
 use filament_exact::{
-    Bounds, CardinalityBound, CollectionKind, CollectionType, EffectiveId, FieldValue, Integer,
-    IntegerInterval, ObjectReference, PopulationId, Stop, StorageBudget, ValueType,
+    Bounds, CardinalityBound, CollectionKind, CollectionType, EffectiveId, Integer, IntegerInterval,
+    PopulationId, Stop, StorageBudget, ValueType,
 };
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
@@ -33,7 +33,7 @@ use super::BarePackage;
 use crate::AdmittedProtocolObservation;
 use fsl_proof_ir::shape::{
     Declarations, DeclaredField, DomainSite, FieldInput, Nominal, PopulationObservation,
-    PopulationValues, Presence, ReferenceDomain, ReferenceTypeCatalog, RelationshipDeclaration,
+    Presence, ReferenceDomain, ReferenceTypeCatalog, RelationshipDeclaration,
     RelationshipDirection, RelationshipEnd, RelationshipLink, RelationshipMultiplicity,
 };
 use fsl_proof_ir::term::{
@@ -364,7 +364,7 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
                 environment.population_members_by_declaration(key)?,
                 environment.population_completeness().get(key).copied()?,
             )
-            .with_values(self.original.observation),
+            .with_values(self.original.observation.population_values()),
         )
     }
 
@@ -583,16 +583,6 @@ fn relationship_end<'a>(
             ordered: bound.ordered,
             unique: bound.unique,
         }),
-    }
-}
-
-impl PopulationValues for AdmittedProtocolObservation<'static> {
-    fn field(&self, object: &ObjectReference, position: usize) -> Option<(&str, &FieldValue)> {
-        self.environment()
-            .objects()
-            .object(object)?
-            .iter()
-            .nth(position)
     }
 }
 

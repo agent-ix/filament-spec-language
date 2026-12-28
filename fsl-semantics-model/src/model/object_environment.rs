@@ -1320,6 +1320,14 @@ impl ObjectEnvironment {
         &self.objects
     }
 
+    /// Share the current immutable object closure with read-only consumers.
+    ///
+    /// The shared closure carries the objects and their admitted field order.
+    /// It does not carry the environment's evaluation witness supplier.
+    pub fn object_owner(&self) -> Arc<ObjectClosure> {
+        Arc::clone(&self.objects)
+    }
+
     /// Records `binding`'s admission under its own
     /// [`PopulationBinding::population_id`] -- FR-089's `PopulationId` ->
     /// `PopulationBinding` correspondence `model` mints at binding-admission
