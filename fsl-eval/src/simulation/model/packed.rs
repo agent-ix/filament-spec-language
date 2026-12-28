@@ -9,8 +9,8 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{
     evaluate_integer_arithmetic, form_collection, from_admitted_map, Bounds, CollectionKind,
     CollectionType, EffectiveId, EnumMember, IeeeValue, IeeeWidth, Integer, IntegerArithmetic,
-    MapType, ObjectReference, OptionValue, Outcome, PhysicalStop, Stop, StorageBox, StorageBudget,
-    Value, ValueType,
+    MapType, ObjectReference, OptionType, OptionValue, Outcome, PhysicalStop, Stop, StorageBox,
+    StorageBudget, Value, ValueType,
 };
 use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
@@ -1670,15 +1670,12 @@ mod tests {
                 storage,
             ))
             .expect("nested collection value is admitted");
-            let nested_option = option_value(
-                &nested_payload_type,
-                Some(Value::Collection(nested_collection_value)),
-            );
-            let nested_option_type = ValueType::Option(admitted(
+            let nested_option = option_value(&nested_payload_type, Some(nested_collection_value));
+            let nested_option_type = ValueType::Option(admitted(OptionType::new(
                 nested_payload_type
                     .checked_copy(bounds, storage)
                     .expect("nested option payload copies"),
-            ));
+            )));
             assert_typed_round_trip(nested_option_type, nested_option);
 
             let map_type = MapType::new(range(), range(), bound).expect("leaf map key type");
