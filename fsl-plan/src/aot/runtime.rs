@@ -301,6 +301,9 @@ fn primitive(kind: &Kind) -> Option<RunPrimitive> {
         | Kind::BuildTuple
         | Kind::BuildUnion
         | Kind::BuildCollection
+        | Kind::Present
+        | Kind::OptionValue
+        | Kind::OptionSome { .. }
         | Kind::Field
         | Kind::TupleProject
         | Kind::UnionIsMember { .. }
