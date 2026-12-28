@@ -685,6 +685,7 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
                 let count = self.scalar_count(raw)?;
                 self.bounds.check(LimitKind::TextScalars, count as u64)?;
                 check_count(id, *size, count)?;
+                visit(Occurrence::Exact(value))?;
                 visit(Occurrence::Count(count))?;
                 Children::Text(raw.chars().enumerate())
             }
@@ -692,6 +693,7 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
                 if matches!(domain, Some(ValueType::Bytes)) =>
             {
                 check_count(id, *size, bytes.as_slice().len())?;
+                visit(Occurrence::Exact(value))?;
                 visit(Occurrence::Count(bytes.as_slice().len()))?;
                 Children::Bytes(bytes.as_slice().iter().enumerate())
             }

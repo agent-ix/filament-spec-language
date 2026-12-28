@@ -1161,3 +1161,53 @@ fn binary_utf8_transport_checks_bytes_and_emits_unicode_occurrences() {
     assert_eq!(count, Some(1));
     assert_eq!(observed, ['€']);
 }
+
+#[test]
+#[trace("FSpec-FR-840-AC-2")]
+fn native_string_and_bytes_emit_the_original_payload_before_elements() {
+    use crate::transport::{admit, Occurrence as Event};
+
+    let package = crate::test_support::checked_package();
+    let owner = selected(&package);
+    let bounds = exact_fixture::bounds();
+    let storage = exact_fixture::storage();
+    let boolean = ValueType::Boolean;
+    let domains = [ValueType::String, ValueType::Bytes];
+    let member = Member::inputs(owner, &boolean);
+    let mut draft = Draft::open(&member);
+    let roots = domains.each_ref().map(|domain| {
+        draft.builder.project_shape(
+            ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, domain),
+            &NoDeclarations,
+            &bounds,
+            &storage,
+        ).unwrap()
+    });
+    let prepared = draft.finish();
+    let values = [
+        Value::string("€", &bounds, &storage).unwrap(),
+        Value::bytes(&[0, 255], &bounds, &storage).unwrap(),
+    ];
+    for ((shape, value), length) in roots.into_iter().zip(&values).zip([1, 2]) {
+        let admitted = admit(prepared.program(), shape, value, &bounds, &storage).unwrap();
+        let mut native_seen = false;
+        let mut count = None;
+        admitted.walk(&bounds, &storage, |event| {
+            match event {
+                Event::Exact(native) => {
+                    assert!(count.is_none() && std::ptr::eq(native, value));
+                    native_seen = true;
+                }
+                Event::Count(active) => {
+                    assert!(native_seen);
+                    count = Some(active);
+                }
+                Event::Unicode(_) | Event::Octet(_) => assert!(count.is_some()),
+                _ => {}
+            }
+            Ok(())
+        }).unwrap();
+        assert_eq!(count, Some(length));
+        assert!(admitted.same_observation(&admitted, &bounds, &storage).unwrap());
+    }
+}

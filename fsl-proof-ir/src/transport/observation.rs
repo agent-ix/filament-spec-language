@@ -101,6 +101,11 @@ fn same_native(
                 && same_text(original.as_str(), reconstructed.as_str())?
                 && same_text(left.retained(), right.retained())?)
         }
+        (Value::String(left), Value::String(right)) => same_text(left.as_str(), right.as_str()),
+        (Value::Bytes(left), Value::Bytes(right)) => {
+            compare_bytes(left.as_slice(), right.as_slice(), bounds, storage)
+                .map(|order| order.is_eq())
+        }
         (Value::Reference(left), Value::Reference(right)) => Ok(left == right),
         (Value::ClockReference(left), Value::ClockReference(right)) => {
             Ok(left.universe() == right.universe() && same_text(left.text(), right.text())?)
