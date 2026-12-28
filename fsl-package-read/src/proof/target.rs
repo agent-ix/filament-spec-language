@@ -133,7 +133,14 @@ impl<'a> ProofJob<'a> {
             body: original.original(),
         };
         let record = match self.source() {
-            ProofSource::Function(_) => return Ok(rule(subject, RuleKind::Function, None)),
+            ProofSource::Function(_) => {
+                let kind = if self.function_value_validity {
+                    RuleKind::Value
+                } else {
+                    RuleKind::Function
+                };
+                return Ok(rule(subject, kind, None));
+            }
             ProofSource::Requirement(row) => row.record.as_ref(),
         };
         if matches!(record, Some(RequirementRecord::ValueValidity(_))) {

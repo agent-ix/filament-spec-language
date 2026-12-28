@@ -5,7 +5,8 @@ use filament_contract_model::{
     CheckedAbstractionFrame, CheckedBindingNameKind, CheckedClausePopulation, CheckedLiteralValue,
     CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, CheckedPackageV2, CheckedSemanticNodeV2,
     CheckedTerm, CorrespondenceForm, ExactTypeProjectionBoundedError, FunctionForm, ProtocolForm,
-    RelationForm, RequirementItemRow, RequirementRecord, StateClauseKind, StateForm, TemporalForm,
+    RelationForm, RequirementItemRow, RequirementRecord, ScalarTypeForm, StateClauseKind,
+    StateForm, TemporalForm,
 };
 use filament_exact::{
     Bounds as ExecutionBounds, Needed, PhysicalStop, Stop, StorageBudget, StorageLease,
@@ -227,7 +228,9 @@ pub fn original_reads<'a, Snapshot, Abi>(
             | RuleKind::Constraint,
             CheckedTerm::Application { arguments, .. },
         ) => arguments.last().ok_or_else(missing)?,
-        (RuleKind::Function, function) => checked_function_parts(function).ok_or_else(missing)?.1,
+        (_, function) if matches!(source, MemberOrigin::Function(_)) => {
+            checked_function_parts(function).ok_or_else(missing)?.1
+        }
         (_, body) => body,
     };
     let type_subject = if std::ptr::eq(path, original_term) {
@@ -644,7 +647,8 @@ fn admit_source<'a>(
             admit_requirement(selected, original, bounds).map(Some)
         }
         MemberOrigin::Function(declaration)
-            if rule == RuleKind::Function && declaration.same(original) =>
+            if matches!(rule, RuleKind::Function | RuleKind::Value)
+                && declaration.same(original) =>
         {
             Ok(None)
         }
@@ -755,7 +759,9 @@ fn original_inputs<'a>(
             }
             Ok(Inputs::Terms(inputs.iter()))
         }
-        None if kind == RuleKind::Function => {
+        None if matches!(kind, RuleKind::Function | RuleKind::Value)
+            && original.site().role == CheckedOccurrenceRole::Declaration =>
+        {
             let (parameters, _) =
                 checked_function_parts(&original.original().body).ok_or_else(missing)?;
             if !parameters.iter().all(|term| term_reference(term).is_some()) {
@@ -990,6 +996,17 @@ pub(crate) fn checked_rule(
             ) =>
         {
             role == &CheckedOccurrenceRole::Expression
+        }
+        RuleKind::Value if role == &CheckedOccurrenceRole::Declaration && requirement.is_none() => {
+            matches!(
+                node,
+                Some(CheckedNodeKind::Function(
+                    FunctionForm::PureFunction | FunctionForm::Predicate
+                ))
+            ) && occurrence
+                .package()
+                .node_kind(&occurrence.original().semantic_type)
+                == Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean))
         }
         RuleKind::Value | RuleKind::Graph | RuleKind::TwoRun | RuleKind::StepRelation => {
             claim

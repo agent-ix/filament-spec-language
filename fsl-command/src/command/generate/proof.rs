@@ -268,7 +268,15 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         let original = Occurrence::from_checked(self.package, &key, &site)
             .ok_or(ProofSelectionRefusal::WrongRequirement)?;
         if let Some(function) = &claim.function {
-            return ProofJob::for_function(original, function, self.bounds, self.storage);
+            if kind != filament_checked::model::capability::Capability::ValueValidity {
+                return Err(ProofSelectionRefusal::WrongRequirement);
+            }
+            return ProofJob::for_function_value_validity(
+                original,
+                function,
+                self.bounds,
+                self.storage,
+            );
         }
         let structural = self.package.structural_key(original.node());
         let mut selected = None;

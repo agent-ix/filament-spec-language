@@ -4,14 +4,15 @@
 use filament_contract_model::{
     CapabilityKind, CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, CheckedPackageV2,
     CheckedSemanticNodeV2, CheckedTerm, FunctionForm, ProtocolForm, RequirementItemRow,
+    ScalarTypeForm,
 };
 use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
-use fsl_proof_ir::term::{invariant_members, DiagnosticCode, ProofRefusal};
 pub use fsl_proof_ir::term::{
     checked_operation, CheckedOperation, InvariantProofMember, InvariantProofMembers, Occurrence,
 };
+use fsl_proof_ir::term::{invariant_members, DiagnosticCode, ProofRefusal};
 
 mod protocol_targets;
 mod source_invariant;
@@ -29,6 +30,7 @@ pub use target::{CheckedInvocation, ProofSubject, ProofTarget};
 pub struct ProofJob<'a> {
     original: Occurrence<'a>,
     source: ProofSource<'a>,
+    function_value_validity: bool,
 }
 
 /// The checked requirement or generated body that supplies the proof's terms.
@@ -71,6 +73,7 @@ impl<'a> ProofJob<'a> {
         Ok(Self {
             original,
             source: ProofSource::Requirement(requirement),
+            function_value_validity: false,
         })
     }
 
@@ -134,7 +137,29 @@ impl<'a> ProofJob<'a> {
         Ok(Self {
             original,
             source: ProofSource::Function(declaration),
+            function_value_validity: false,
         })
+    }
+
+    /// Authenticate the body occurrence of a named Boolean value-validity request.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn for_function_value_validity(
+        original: Occurrence<'a>,
+        function: &crate::ValueFunction,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, ProofSelectionRefusal> {
+        let mut job = Self::for_function(original, function, bounds, storage)?;
+        let ProofSource::Function(declaration) = job.source else {
+            return Err(ProofSelectionRefusal::WrongRequirement);
+        };
+        if original.package().node_kind(&declaration.semantic_type)
+            != Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean))
+        {
+            return Err(ProofSelectionRefusal::WrongRequirement);
+        }
+        job.function_value_validity = true;
+        Ok(job)
     }
 
     /// The exact original claim or generated body occurrence.

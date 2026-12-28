@@ -864,6 +864,17 @@ fn with_emitted_generated_goal(
     storage: &StorageBudget,
     check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
 ) {
+    with_emitted_function_goal(emitted, package, RuleKind::Function, bounds, storage, check);
+}
+
+fn with_emitted_function_goal(
+    emitted: &fsl_replay::EmittedUnit,
+    package: &CheckedPackageV2,
+    rule: RuleKind,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+    check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
+) {
     use fsl_package::{EvaluationWitnessSupplier, SourceWitnessSupplier};
 
     let identities = SourceWitnessSupplier::new(emitted.shared_emission())
@@ -871,17 +882,19 @@ fn with_emitted_generated_goal(
         .expect("the emitted checked unit supplies its original witness rows")
         .identities
         .expect("the original fixture has selected exact identities");
-    with_generated_goal(
+    try_with_function_goal(
         package,
         OriginalTypes {
             identities: &identities,
             nominal: None,
             quantity_scope: None,
         },
+        rule,
         bounds,
         storage,
         check,
-    );
+    )
+    .unwrap();
 }
 
 fn with_generated_goal(
@@ -897,6 +910,17 @@ fn with_generated_goal(
 fn try_with_generated_goal(
     package: &CheckedPackageV2,
     types: OriginalTypes<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+    check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
+) -> Result<(), DiagnosticCode> {
+    try_with_function_goal(package, types, RuleKind::Function, bounds, storage, check)
+}
+
+fn try_with_function_goal(
+    package: &CheckedPackageV2,
+    types: OriginalTypes<'_>,
+    rule: RuleKind,
     bounds: &filament_exact::Bounds,
     storage: &StorageBudget,
     check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
@@ -932,7 +956,7 @@ fn try_with_generated_goal(
     let selected = MemberOrigin::Function(original);
     let census = original_reads(
         selected,
-        RuleKind::Function,
+        rule,
         original,
         &Invocation::<&str, Abi>::InputsOnly,
         bounds,
@@ -963,7 +987,7 @@ fn try_with_generated_goal(
         occurrence: original,
         selected,
         types: &types,
-        rule: RuleKind::Function,
+        rule,
         bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
         reads,
         invocation: Invocation::InputsOnly,
@@ -980,7 +1004,14 @@ fn try_with_generated_goal(
     })?;
     assert!(checked.program().requirement().is_none());
     let goal = checked.program().goals().next().unwrap();
-    assert_eq!(goal.kind(), GoalKind::Definedness);
+    assert_eq!(
+        goal.kind(),
+        match rule {
+            RuleKind::Function => GoalKind::Definedness,
+            RuleKind::Value => GoalKind::Truth,
+            _ => panic!("fixture only admits authored functions"),
+        }
+    );
     assert!(std::ptr::eq(goal.origin().original(), function));
     check(goal, input);
     Ok(())

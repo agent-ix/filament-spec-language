@@ -78,6 +78,23 @@ fn generated_claim_origin_stays_with_its_own_function() {
             ProofTarget::Rule { kind: RuleKind::Function, subject, .. }
                 if core::ptr::eq(subject.occurrence().site(), originals[index].site())
         ));
+        let value_job =
+            ProofJob::for_function_value_validity(originals[index], function, &bounds, &storage)
+                .unwrap();
+        assert!(matches!(
+            value_job.target(&bounds, &storage).unwrap(),
+            ProofTarget::Rule { kind: RuleKind::Value, subject, .. }
+                if core::ptr::eq(subject.occurrence().site(), originals[index].site())
+        ));
+        assert!(matches!(
+            ProofJob::for_function_value_validity(
+                originals[1 - index],
+                function,
+                &bounds,
+                &storage
+            ),
+            Err(ProofSelectionRefusal::WrongRequirement)
+        ));
         assert!(matches!(
             ProofJob::for_function(originals[1 - index], function, &bounds, &storage),
             Err(ProofSelectionRefusal::WrongRequirement)

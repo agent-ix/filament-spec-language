@@ -43,6 +43,22 @@ function completed using v(input: Boolean): Boolean pure {
             ));
         }
     });
+    with_emitted_function_goal(
+        compiled.package(),
+        &package,
+        RuleKind::Value,
+        &bounds,
+        &storage,
+        |goal, _| {
+            for input in [false, true] {
+                assert!(matches!(
+                    goal.evaluate(|_, _| Eval::Val(Value::Boolean(input), ()))
+                        .unwrap(),
+                    Eval::Val(GoalValue::Truth(false), ())
+                ));
+            }
+        },
+    );
 }
 
 #[test]
