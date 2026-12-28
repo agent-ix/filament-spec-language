@@ -326,6 +326,120 @@ mod tests {
         }
     }
 
+    fn package_with_protocol_captures(
+        count: usize,
+    ) -> (
+        fsl_package_base::CheckedPackage,
+        std::sync::Arc<fsl_package_base::Emission>,
+    ) {
+        use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+        use fsl_semantics::check::PackageDeclarations;
+
+        let captures = (0..count)
+            .map(|ordinal| format!("capture capture_{ordinal}: Boolean = input;\n"))
+            .collect::<String>();
+        let source = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile p = \"filament.protocol.finite-global/v1\";\n\
+             protocol P using p over (input: Boolean) on origin {{\n\
+             {captures}\
+             run sequence Main {{ }}\n\
+             finish Done as (result: Boolean) {{ true }};\n\
+             }}\n"
+        );
+        let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
+            fsl_foundation::SourceIdentity::new("qsl-5080", "scale"),
+            "scale.native",
+            source.as_bytes(),
+            fsl_cst::SyntaxLimits::default(),
+        )
+        .expect("capture scale source parses");
+        assert!(
+            parsed.is_admissible(),
+            "capture source checks: {:?}",
+            parsed.diagnostics()
+        );
+        let unit = fsl_forms::build_unit(&parsed).expect("capture scale forms build");
+        let (bounds, storage) = crate::term_scan::deep::limits();
+        let graph = PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            "scale".to_owned(),
+            unit,
+            Vec::new(),
+            Vec::new(),
+            &bounds,
+            &storage,
+        )
+        .expect("capture package assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|_| panic!("capture package checks"));
+        let package = fsl_package_base::CheckedPackage::link(graph);
+        let emission = std::sync::Arc::new(
+            fsl_package_write::emit(
+                &package,
+                &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 30)),
+            )
+            .unwrap_or_else(|_| panic!("capture package emits")),
+        );
+        (package, emission)
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn full_protocol_package_read_and_view_scale_at_one_two_and_four_thousand_rows() {
+        use std::time::Instant;
+
+        for count in [1_000, 2_000, 4_000] {
+            let (package, emission) = package_with_protocol_captures(count);
+            let read_limits = fsl_package_base::V2ReadLimits::bounded(1 << 30);
+            let cancel = filament_exact::Cancel::new();
+            let (view_bounds, view_storage) =
+                read_limits.execution_resources(&filament_exact::Cancel::new());
+            let domain_packages = fsl_semantics::model::intake::ModelPackageInput::new();
+            let identity = fsl_semantics::library::LibraryName::new("scale")
+                .expect("the library name is valid");
+            let mut measurements = None;
+            let measured = allocation_counter::measure(|| {
+                let total_started = Instant::now();
+                let decode_started = Instant::now();
+                let read = crate::source_read::read_evaluation_emission(
+                    &package,
+                    &emission,
+                    identity,
+                    &domain_packages,
+                    read_limits,
+                    std::collections::BTreeMap::new(),
+                    crate::source_read::SourceWitnessSupplier::new(&emission),
+                    &cancel,
+                )
+                .unwrap_or_else(|_| panic!("full checked package read succeeds"));
+                let decode = decode_started.elapsed();
+                let rows = read
+                    .admitted()
+                    .checked_term_data()
+                    .map_or(0, |data| data.protocol_locations.len());
+                assert_eq!(rows, count, "the generator emits one row per capture");
+                let view = read
+                    .evaluation_view(&view_bounds, &view_storage)
+                    .unwrap_or_else(|_| panic!("reader view projects every capture"));
+                std::hint::black_box(view);
+                measurements = Some((rows, decode, total_started.elapsed()));
+            });
+            let (rows, decode, total) = measurements.expect("full read metrics are captured");
+            eprintln!(
+                "protocol_package_read rows={rows} peak_bytes={} decode_us={} total_us={}",
+                measured.bytes_max,
+                decode.as_micros(),
+                total.as_micros(),
+            );
+        }
+    }
+
     #[trace("FR-226-AC-13")]
     #[test]
     fn path_cache_rejects_a_row_from_another_origin() {
