@@ -4,7 +4,7 @@
 use super::*;
 use filament_eval::{Evaluation, FamilyOutcome};
 use filament_exact::{
-    admit_text, IeeeFlag, IeeeValue, Outcome, SemanticStop, Stop, TextPayload, Undefined,
+    admit_text, IeeeFlag, IeeeValue, Outcome, Refusal, SemanticStop, Stop, TextPayload, Undefined,
 };
 use filament_semantic_value::loss::ValueLoss;
 use fsl_package::{BarePackage, BareSupply, EvaluationWitnessSupplier, SourceWitnessSupplier};
@@ -17,7 +17,7 @@ struct Conversion {
     target: &'static str,
     operations: [OperationId; 2],
     good: [&'static str; 2],
-    malformed: [&'static str; 2],
+    malformed: [(&'static str, u64); 2],
 }
 
 const CONVERSIONS: [Conversion; 6] = [
@@ -26,49 +26,54 @@ const CONVERSIONS: [Conversion; 6] = [
         target: "Int[0, 99]",
         operations: [OperationId::TextToInteger, OperationId::StringToInteger],
         good: ["４２", "42"],
-        malformed: ["+5", "４２"],
+        malformed: [("+5", 0), ("４２", 0)],
     },
     Conversion {
         name: "decimal",
         target: "Decimal[0, 1000; 0, 2; nearest-even]",
         operations: [OperationId::TextToDecimal, OperationId::StringToDecimal],
         good: ["1.235"; 2],
-        malformed: [".5"; 2],
+        malformed: [(".5", 0); 2],
     },
     Conversion {
         name: "rational",
         target: "Rational[-9, 9; 1, 9]",
         operations: [OperationId::TextToRational, OperationId::StringToRational],
         good: ["6/4"; 2],
-        malformed: ["1/0"; 2],
+        malformed: [("1/0", 2); 2],
     },
     Conversion {
         name: "float32",
         target: "Float32[nearest-even]",
         operations: [OperationId::TextToFloat32, OperationId::StringToFloat32],
         good: ["0.1"; 2],
-        malformed: ["1E3"; 2],
+        malformed: [("1E3", 1); 2],
     },
     Conversion {
         name: "float64",
         target: "Float64[nearest-even]",
         operations: [OperationId::TextToFloat64, OperationId::StringToFloat64],
         good: ["0.1"; 2],
-        malformed: ["1E3"; 2],
+        malformed: [("５e", 2), ("５e", 0)],
     },
     Conversion {
         name: "quantity",
         target: "Quantity<m>",
         operations: [OperationId::TextToQuantity, OperationId::StringToQuantity],
         good: ["3 m"; 2],
-        malformed: ["3 s"; 2],
+        malformed: [("3 s", 2); 2],
     },
 ];
 
 const SOURCE_TYPES: [(&str, &str); 2] = [("text", "Text[0, 64; nfkc]"), ("string", "String")];
 
 #[test]
-#[trace("FSpec-FR-478-AC-2", "FSpec-FR-478-AC-3", "FSpec-FR-840-AC-6")]
+#[trace(
+    "FSpec-FR-478-AC-2",
+    "FSpec-FR-478-AC-3",
+    "FSpec-FR-478-AC-13",
+    "FSpec-FR-840-AC-6"
+)]
 fn original_text_and_string_parse_rows_match_native_completion_loss_and_malformed_stop() {
     let (bounds, storage) = execution();
     let mut source = r#"language "ix:native" edition "1-draft";
@@ -219,6 +224,12 @@ fn parse_input(
     }
 }
 
+enum Expected {
+    Value,
+    Malformed(u64),
+    OutsideIntegerDomain,
+}
+
 fn compare_with_native(
     goal: Goal<'_, '_>,
     input: &ValueType,
@@ -260,7 +271,18 @@ fn compare_with_native(
     let [CheckedTerm::Reference { target: parameter }] = parameters else {
         panic!("one authored conversion argument");
     };
-    for (spelling, completed) in [(case.good[index], true), (case.malformed[index], false)] {
+    let (malformed, scalar_index) = case.malformed[index];
+    let mut inputs = vec![
+        (case.good[index], Expected::Value),
+        (malformed, Expected::Malformed(scalar_index)),
+    ];
+    if case.name == "float64" && index == 0 {
+        inputs.push(("⑩e!", Expected::Malformed(3)));
+    }
+    if case.name == "integer" {
+        inputs.push(("100", Expected::OutsideIntegerDomain));
+    }
+    for (spelling, expected) in inputs {
         let argument = || parse_input(spelling, input, bounds, storage);
         let mut registry = handle.registry();
         let mut context =
@@ -292,7 +314,7 @@ fn compare_with_native(
             )
             .unwrap();
         assert!(read);
-        if completed {
+        if matches!(expected, Expected::Value) {
             let FamilyOutcome::Evaluated(Outcome::Completed(native_value)) = &native.outcome else {
                 panic!(
                     "{case_name} {spelling:?} native failure: {native:?}",
@@ -310,19 +332,47 @@ fn compare_with_native(
             assert_value(native_value, domain, case);
             assert_events(events, native, case);
         } else {
-            let malformed = SemanticStop::Undefined(Undefined::MalformedNumber);
-            assert!(matches!(
-                native.outcome,
-                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(cause))) if cause == malformed
-            ));
-            assert!(native.location.is_some());
-            assert!(matches!(
-                checked,
-                Eval::Undefined(site, Cause::Semantic(law, cause))
-                    if site == conversion.id() && law == *law_id && cause == malformed
-            ));
+            assert_fault(native, checked, expected, conversion.id(), *law_id);
             assert!(events.is_empty());
         }
+    }
+}
+
+fn assert_fault(
+    native: Evaluation,
+    checked: Eval<GoalValue, ()>,
+    expected: Expected,
+    site: fsl_proof_ir::term::SiteId,
+    law: fsl_proof_ir::term::LawId,
+) {
+    assert!(native.location.is_some());
+    let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(native))) = native.outcome else {
+        panic!("the original native conversion must stop");
+    };
+    match (checked, expected) {
+        (
+            Eval::Undefined(reached, Cause::Semantic(reached_law, cause)),
+            Expected::Malformed(scalar_index),
+        ) => {
+            assert_eq!((reached, reached_law), (site, law));
+            assert_eq!(cause, native);
+            assert_eq!(
+                cause,
+                SemanticStop::Undefined(Undefined::MalformedNumber { scalar_index })
+            );
+        }
+        (
+            Eval::Refused(reached, Cause::Semantic(reached_law, cause)),
+            Expected::OutsideIntegerDomain,
+        ) => {
+            assert_eq!((reached, reached_law), (site, law));
+            assert_eq!(cause, native);
+            assert!(matches!(
+                cause,
+                SemanticStop::Refused(Refusal::IntegerOutOfDomain { .. })
+            ));
+        }
+        (other, _) => panic!("unexpected checked conversion outcome: {other:?}"),
     }
 }
 

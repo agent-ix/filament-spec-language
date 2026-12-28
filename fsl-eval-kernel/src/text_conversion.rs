@@ -4,12 +4,13 @@
 use crate::value_stop::{into_stop, membership_stop, refused, undefined};
 use filament_exact::{
     evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic, exact_to_ieee,
-    Bounds, Decimal, DecimalOperation, DecimalType, FloatType, IeeeFlags, IeeeValue, IeeeWidth,
-    Integer, IntegerArithmetic, LimitKind, Needed, Quantity, Rational, RationalArithmetic, Refusal,
-    Stop, StorageBudget, Undefined, Value, ValueType,
+    Bounds, CheckedInvariantCause, Decimal, DecimalOperation, DecimalType, FloatType, IeeeFlags,
+    IeeeValue, IeeeWidth, Integer, IntegerArithmetic, LimitKind, Needed, PhysicalStop, Quantity,
+    Rational, RationalArithmetic, Refusal, Stop, StorageBudget, Undefined, Value, ValueType,
 };
 use filament_semantic_value::loss::ValueLoss;
 use filament_semantic_value::quantity::{UnitScope, UnitTable};
+use ix_trace_rs::implements;
 
 /// The conversion's result: the value and the loss its rounding recorded.
 type Converted = (Value, Option<ValueLoss>);
@@ -20,8 +21,15 @@ struct Scope<'a> {
 }
 
 /// The conversion of text that is not a number of the requested form.
-fn malformed_number() -> Stop {
-    undefined(Undefined::MalformedNumber)
+#[implements("FSpec-FR-478-AC-13")]
+fn malformed_number(scalar_index: u64) -> Stop {
+    undefined(Undefined::MalformedNumber { scalar_index })
+}
+
+fn checked_kind_mismatch() -> Stop {
+    refused(Refusal::CheckedInvariant {
+        cause: CheckedInvariantCause::ValueKindMismatch,
+    })
 }
 
 /// Convert one admitted `Text` or `String` value to its checked numeric target.
@@ -45,17 +53,15 @@ pub fn convert(
             Some(text.text_type().profile()),
         ),
         Value::String(text) => (text.as_str(), text.as_str(), None),
-        _ => return Err(malformed_number()),
+        _ => return Err(checked_kind_mismatch()),
     };
     admit_input(input, text, profile, ctx)?;
     let ceiling = bounds.limits().integer_bits;
 
     match target {
-        ValueType::Integer => Ok(parse_integer(text, ctx)?
-            .map(|value| (Value::Integer(value), None))
-            .ok_or_else(malformed_number)?),
+        ValueType::Integer => Ok((Value::Integer(parse_integer(text, ctx)?), None)),
         ValueType::Int(domain) => {
-            let value = parse_integer(text, ctx)?.ok_or_else(malformed_number)?;
+            let value = parse_integer(text, ctx)?;
             if domain
                 .try_contains_bounded(&value, ceiling, bounds.cancel())
                 .map_err(membership_stop)?
@@ -73,7 +79,7 @@ pub fn convert(
         }
         ValueType::Decimal(domain) => convert_decimal(text, domain, ctx),
         ValueType::Rational(domain) => {
-            let value = parse_rational(text, ctx)?.ok_or_else(malformed_number)?;
+            let value = parse_rational(text, None, ctx)?;
             if domain
                 .try_contains_bounded(&value, ceiling, bounds.cancel())
                 .map_err(membership_stop)?
@@ -91,22 +97,18 @@ pub fn convert(
         }
         ValueType::Float(target) => convert_float(text, target, ctx),
         ValueType::Quantity(unit) => {
-            let (table, scope) = units.ok_or_else(malformed_number)?;
-            let unit_name = declared_unit_name(table, unit).ok_or_else(malformed_number)?;
-            let (magnitude, written_unit) =
-                parse_quantity(text, ctx)?.ok_or_else(malformed_number)?;
-            if written_unit.is_some_and(|written| written != unit_name) {
-                return Err(malformed_number());
-            }
+            let (table, scope) = units.ok_or_else(checked_kind_mismatch)?;
+            let unit_name = declared_unit_name(table, unit).ok_or_else(checked_kind_mismatch)?;
+            let magnitude = parse_rational(text, Some(unit_name), ctx)?;
             if scope.get(unit.clone()).is_none() {
-                return Err(malformed_number());
+                return Err(checked_kind_mismatch());
             }
             Ok((
                 Value::Quantity(Quantity::new(magnitude, unit.clone())),
                 None,
             ))
         }
-        _ => Err(malformed_number()),
+        _ => Err(checked_kind_mismatch()),
     }
 }
 
@@ -154,7 +156,14 @@ fn admit_input(
 }
 
 fn convert_decimal(text: &str, target: &DecimalType, ctx: &Scope<'_>) -> Result<Converted, Stop> {
-    let decimal = parse_decimal(text, ctx)?.ok_or_else(malformed_number)?;
+    let mut scanner = Scanner::new(text);
+    let negative = scanner.take('-');
+    let spelling = scanner.decimal(negative)?;
+    scanner.end()?;
+    if negative && spelling.zero {
+        return Err(scanner.error());
+    }
+    let decimal = spelling.checked_decimal(ctx)?;
     let (bounds, storage) = (ctx.bounds, ctx.storage);
     let result = into_stop(evaluate_decimal(
         DecimalOperation::Round(&decimal),
@@ -174,7 +183,7 @@ fn convert_decimal(text: &str, target: &DecimalType, ctx: &Scope<'_>) -> Result<
 }
 
 fn convert_float(text: &str, target: &FloatType, ctx: &Scope<'_>) -> Result<Converted, Stop> {
-    match parse_float(text, ctx)?.ok_or_else(malformed_number)? {
+    match parse_float(text, ctx)? {
         ParsedFloat::Infinity(negative) => {
             Ok((Value::Float(infinity(target.width(), negative)), None))
         }
@@ -257,106 +266,183 @@ fn multiply(left: &Integer, right: &Integer, ctx: &Scope<'_>) -> Result<Integer,
     ))
 }
 
-/// The canonical integer spelled by `text`, or none for another spelling.
-#[ix_trace_rs::string_edge]
-fn parse_integer(text: &str, ctx: &Scope<'_>) -> Result<Option<Integer>, Stop> {
-    let Some((negative, digits)) = unsigned_body(text) else {
-        return Ok(None);
-    };
-    if !natural(digits) || (negative && digits == "0") {
-        return Ok(None);
-    }
-    Integer::parse_canonical(text, ctx.bounds, ctx.storage).map(Some)
+/// The unread suffix and scalar position in the original retained spelling.
+struct Scanner<'a> {
+    rest: &'a str,
+    scalar_index: u64,
 }
 
-fn parse_decimal(text: &str, ctx: &Scope<'_>) -> Result<Option<Decimal>, Stop> {
-    let Some(parts) = parse_decimal_parts(text, false, ctx)? else {
-        return Ok(None);
-    };
-    Decimal::from_coefficient(parts.coefficient, parts.scale, ctx.bounds, ctx.storage).map(Some)
-}
-
-/// A decimal spelling split into its coefficient and scale.
-struct DecimalParts {
-    coefficient: Integer,
-    scale: u32,
-    negative: bool,
-    /// The decimal digits of the coefficient's magnitude.
-    digits: u64,
-}
-
-fn parse_decimal_parts(
-    text: &str,
-    allow_negative_zero: bool,
-    ctx: &Scope<'_>,
-) -> Result<Option<DecimalParts>, Stop> {
-    let Some((negative, unsigned)) = unsigned_body(text) else {
-        return Ok(None);
-    };
-    let (whole, fraction) = match unsigned.split_once('.') {
-        Some((whole, fraction)) if !fraction.is_empty() => (whole, Some(fraction)),
-        Some(_) => return Ok(None),
-        None => (unsigned, None),
-    };
-    if !natural(whole) || fraction.is_some_and(|fraction| !fraction.bytes().all(ascii_digit)) {
-        return Ok(None);
-    }
-    let digits = fraction.map_or(whole.to_owned(), |fraction| format!("{whole}{fraction}"));
-    let digits = digits.trim_start_matches('0');
-    let digits = if digits.is_empty() { "0" } else { digits };
-    let zero = digits == "0";
-    if negative && zero && !allow_negative_zero {
-        return Ok(None);
-    }
-    let spelling = if negative && !zero {
-        format!("-{digits}")
-    } else {
-        digits.to_owned()
-    };
-    let coefficient = Integer::parse_canonical(&spelling, ctx.bounds, ctx.storage)?;
-    let Ok(scale) = u32::try_from(fraction.map_or(0, str::len)) else {
-        return Ok(None);
-    };
-    Ok(Some(DecimalParts {
-        coefficient,
-        scale,
-        negative,
-        digits: u64::try_from(digits.len()).unwrap_or(u64::MAX),
-    }))
-}
-
-fn parse_rational(text: &str, ctx: &Scope<'_>) -> Result<Option<Rational>, Stop> {
-    if let Some((numerator, denominator)) = text.split_once('/') {
-        if denominator.contains('/') || !positive(denominator) {
-            return Ok(None);
+impl<'a> Scanner<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            rest: text,
+            scalar_index: 0,
         }
-        let Some(numerator) = parse_integer(numerator, ctx)? else {
-            return Ok(None);
+    }
+
+    fn error(&self) -> Stop {
+        malformed_number(self.scalar_index)
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.rest.chars().next()
+    }
+
+    #[ix_trace_rs::string_edge]
+    fn take(&mut self, expected: char) -> bool {
+        let Some(rest) = self.rest.strip_prefix(expected) else {
+            return false;
         };
-        let denominator = Integer::parse_canonical(denominator, ctx.bounds, ctx.storage)?;
-        return rational(&numerator, &denominator, ctx).map(Some);
+        self.rest = rest;
+        self.scalar_index += 1;
+        true
     }
-    let Some(decimal) = parse_decimal(text, ctx)? else {
-        return Ok(None);
-    };
-    decimal
-        .representation()
-        .to_rational(ctx.bounds, ctx.storage)
-        .map(Some)
+
+    fn spelling(&mut self, expected: &str) -> Result<(), Stop> {
+        for scalar in expected.chars() {
+            if !self.take(scalar) {
+                return Err(self.error());
+            }
+        }
+        Ok(())
+    }
+
+    fn end(&self) -> Result<(), Stop> {
+        if self.rest.is_empty() {
+            Ok(())
+        } else {
+            Err(self.error())
+        }
+    }
+
+    fn consumed(&self, previous: &'a str) -> &'a str {
+        &previous[..previous.len() - self.rest.len()]
+    }
+
+    fn digits(&mut self) -> (&'a str, bool) {
+        let previous = self.rest;
+        let mut nonzero = false;
+        while let Some(digit @ '0'..='9') = self.peek() {
+            self.take(digit);
+            nonzero |= digit != '0';
+        }
+        (self.consumed(previous), nonzero)
+    }
+
+    /// Scan a canonical natural, or a strictly positive natural if required.
+    fn natural(&mut self, positive: bool) -> Result<&'a str, Stop> {
+        let previous = self.rest;
+        match self.peek() {
+            Some('0') if !positive => {
+                self.take('0');
+                Ok(self.consumed(previous))
+            }
+            Some('1'..='9') => Ok(self.digits().0),
+            _ => Err(self.error()),
+        }
+    }
+
+    fn decimal(&mut self, negative: bool) -> Result<DecimalText<'a>, Stop> {
+        let whole = self.natural(false)?;
+        let (fraction, fraction_nonzero) = if self.take('.') {
+            let (fraction, nonzero) = self.digits();
+            if fraction.is_empty() {
+                return Err(self.error());
+            }
+            (fraction, nonzero)
+        } else {
+            ("", false)
+        };
+        Ok(DecimalText {
+            whole,
+            fraction,
+            negative,
+            zero: whole == "0" && !fraction_nonzero,
+        })
+    }
 }
 
-fn parse_quantity<'t>(
-    text: &'t str,
-    ctx: &Scope<'_>,
-) -> Result<Option<(Rational, Option<&'t str>)>, Stop> {
-    let (magnitude, unit) = match text.split_once(' ') {
-        Some((magnitude, unit)) if !unit.is_empty() && !unit.contains(' ') => {
-            (magnitude, Some(unit))
-        }
-        Some(_) => return Ok(None),
-        None => (text, None),
+/// The canonical integer spelled by the already admitted operand.
+#[ix_trace_rs::string_edge]
+fn parse_integer(text: &str, ctx: &Scope<'_>) -> Result<Integer, Stop> {
+    let mut scanner = Scanner::new(text);
+    let negative = scanner.take('-');
+    scanner.natural(negative)?;
+    scanner.end()?;
+    Integer::parse_canonical(text, ctx.bounds, ctx.storage)
+}
+
+/// The original spans of a valid decimal significand.
+struct DecimalText<'a> {
+    whole: &'a str,
+    fraction: &'a str,
+    negative: bool,
+    zero: bool,
+}
+
+impl DecimalText<'_> {
+    /// Construct the coefficient once, after the entire spelling is valid.
+    fn checked_parts(&self, ctx: &Scope<'_>) -> Result<(Integer, u32, u64), Stop> {
+        let joined = if self.fraction.is_empty() {
+            self.whole.to_owned()
+        } else {
+            format!("{}{}", self.whole, self.fraction)
+        };
+        let digits = joined.trim_start_matches('0');
+        let digits = if self.zero { "0" } else { digits };
+        let spelling = if self.negative && !self.zero {
+            format!("-{digits}")
+        } else {
+            digits.to_owned()
+        };
+        let coefficient = Integer::parse_canonical(&spelling, ctx.bounds, ctx.storage)?;
+        let scale = u32::try_from(self.fraction.len()).map_err(|_| {
+            Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Exact(filament_exact::length_amount(self.fraction.len())),
+            })
+        })?;
+        Ok((
+            coefficient,
+            scale,
+            filament_exact::length_amount(digits.len()),
+        ))
+    }
+
+    fn checked_decimal(&self, ctx: &Scope<'_>) -> Result<Decimal, Stop> {
+        let (coefficient, scale, _) = self.checked_parts(ctx)?;
+        Decimal::from_coefficient(coefficient, scale, ctx.bounds, ctx.storage)
+    }
+}
+
+fn parse_rational(text: &str, unit_name: Option<&str>, ctx: &Scope<'_>) -> Result<Rational, Stop> {
+    let mut scanner = Scanner::new(text);
+    let negative = scanner.take('-');
+    let spelling = scanner.decimal(negative)?;
+    if negative && spelling.zero {
+        return Err(scanner.error());
+    }
+    let numerator = scanner.consumed(text);
+    let denominator = if spelling.fraction.is_empty() && scanner.take('/') {
+        Some(scanner.natural(true)?)
+    } else {
+        None
     };
-    Ok(parse_rational(magnitude, ctx)?.map(|magnitude| (magnitude, unit)))
+    if let Some(unit_name) = unit_name {
+        if scanner.take(' ') {
+            scanner.spelling(unit_name)?;
+        }
+    }
+    scanner.end()?;
+    if let Some(denominator) = denominator {
+        let numerator = Integer::parse_canonical(numerator, ctx.bounds, ctx.storage)?;
+        let denominator = Integer::parse_canonical(denominator, ctx.bounds, ctx.storage)?;
+        rational(&numerator, &denominator, ctx)
+    } else {
+        spelling
+            .checked_decimal(ctx)?
+            .representation()
+            .to_rational(ctx.bounds, ctx.storage)
+    }
 }
 
 enum ParsedFloat {
@@ -367,97 +453,72 @@ enum ParsedFloat {
 }
 
 #[ix_trace_rs::string_edge]
-fn parse_float(text: &str, ctx: &Scope<'_>) -> Result<Option<ParsedFloat>, Stop> {
-    if text == "inf" {
-        return Ok(Some(ParsedFloat::Infinity(false)));
+fn parse_float(text: &str, ctx: &Scope<'_>) -> Result<ParsedFloat, Stop> {
+    let mut scanner = Scanner::new(text);
+    let negative = scanner.take('-');
+    if scanner.peek() == Some('i') {
+        scanner.spelling("inf")?;
+        scanner.end()?;
+        return Ok(ParsedFloat::Infinity(negative));
     }
-    if text == "-inf" {
-        return Ok(Some(ParsedFloat::Infinity(true)));
+    if !negative && scanner.peek() == Some('n') {
+        scanner.spelling("nan")?;
+        scanner.end()?;
+        return Ok(ParsedFloat::Nan);
     }
-    if text == "nan" {
-        return Ok(Some(ParsedFloat::Nan));
-    }
-    let (mantissa, exponent, extreme_exponent) = match text.split_once('e') {
-        Some((mantissa, exponent)) if !exponent.contains('e') => {
-            let Some((exponent_negative, digits)) = unsigned_body(exponent) else {
-                return Ok(None);
-            };
-            if !natural(digits) || (exponent_negative && digits == "0") {
-                return Ok(None);
-            }
-            match digits.parse::<u64>().ok() {
-                Some(exponent) => (mantissa, Some((exponent_negative, exponent)), None),
-                None => (mantissa, None, Some(exponent_negative)),
-            }
-        }
-        Some(_) => return Ok(None),
-        None => (text, None, None),
+
+    let spelling = scanner.decimal(negative)?;
+    let exponent = if scanner.take('e') {
+        let negative = scanner.take('-');
+        Some((negative, scanner.natural(negative)?.parse::<u64>().ok()))
+    } else {
+        None
     };
-    let Some(parts) = parse_decimal_parts(mantissa, true, ctx)? else {
-        return Ok(None);
-    };
-    let DecimalParts {
-        coefficient,
-        scale,
-        negative,
-        digits,
-    } = parts;
-    if coefficient.is_zero() {
+    scanner.end()?;
+    let (coefficient, scale, digits) = spelling.checked_parts(ctx)?;
+    if spelling.zero {
         let zero = rational(&Integer::zero(), &Integer::one(), ctx)?;
-        return Ok(Some(ParsedFloat::Finite(zero, negative)));
+        return Ok(ParsedFloat::Finite(zero, negative));
     }
-    if let Some(exponent_negative) = extreme_exponent {
-        return Ok(Some(ParsedFloat::Extreme {
+
+    let (bounds, storage) = (ctx.bounds, ctx.storage);
+    let Some((exponent_negative, exponent)) = exponent else {
+        let value = filament_exact::DecimalRepresentation::new(coefficient, scale)
+            .to_rational(bounds, storage)?;
+        return Ok(ParsedFloat::Finite(value, false));
+    };
+    let Some(exponent) = exponent else {
+        return Ok(ParsedFloat::Extreme {
             overflow: !exponent_negative,
             negative,
-        }));
-    }
-    let (bounds, storage) = (ctx.bounds, ctx.storage);
-    let value = if let Some((exponent_negative, exponent)) = exponent {
-        let adjusted = adjusted_exponent(digits, scale, exponent_negative, exponent);
-        if adjusted > 400 {
-            return Ok(Some(ParsedFloat::Extreme {
-                overflow: true,
-                negative: coefficient.is_negative(),
-            }));
-        }
-        if adjusted < -500 {
-            return Ok(Some(ParsedFloat::Extreme {
-                overflow: false,
-                negative: coefficient.is_negative(),
-            }));
-        }
-        let signed_exponent = if exponent_negative {
-            -i128::from(exponent)
-        } else {
-            i128::from(exponent)
-        };
-        let shift = signed_exponent - i128::from(scale);
-        if shift >= 0 {
-            let Ok(shift) = u64::try_from(shift) else {
-                return Ok(None);
-            };
-            let scaled = multiply(
-                &coefficient,
-                &Integer::power_of_ten(shift, bounds, storage)?,
-                ctx,
-            )?;
-            rational(&scaled, &Integer::one(), ctx)?
-        } else {
-            let Ok(shift) = u64::try_from(shift.unsigned_abs()) else {
-                return Ok(None);
-            };
-            rational(
-                &coefficient,
-                &Integer::power_of_ten(shift, bounds, storage)?,
-                ctx,
-            )?
-        }
-    } else {
-        filament_exact::DecimalRepresentation::new(coefficient, scale)
-            .to_rational(bounds, storage)?
+        });
     };
-    Ok(Some(ParsedFloat::Finite(value, false)))
+    let adjusted = adjusted_exponent(digits, scale, exponent_negative, exponent);
+    if adjusted > 400 || adjusted < -500 {
+        return Ok(ParsedFloat::Extreme {
+            overflow: adjusted > 400,
+            negative,
+        });
+    }
+    let signed_exponent = if exponent_negative {
+        -i128::from(exponent)
+    } else {
+        i128::from(exponent)
+    };
+    let shift = signed_exponent - i128::from(scale);
+    let places = u64::try_from(shift.unsigned_abs()).map_err(|_| Stop::ValueLimit {
+        limit: LimitKind::ScaleExpansion,
+        bound: bounds.limits().scale_expansion,
+        needed: Needed::Unrepresentable,
+    })?;
+    let power = Integer::power_of_ten(places, bounds, storage)?;
+    let value = if shift >= 0 {
+        let scaled = multiply(&coefficient, &power, ctx)?;
+        rational(&scaled, &Integer::one(), ctx)?
+    } else {
+        rational(&coefficient, &power, ctx)?
+    };
+    Ok(ParsedFloat::Finite(value, false))
 }
 
 fn adjusted_exponent(
@@ -473,34 +534,6 @@ fn adjusted_exponent(
         exponent
     };
     i128::from(coefficient_digits) - 1 - i128::from(scale) + signed_exponent
-}
-
-fn unsigned_body(text: &str) -> Option<(bool, &str)> {
-    let (negative, digits) = text
-        .strip_prefix('-')
-        .map_or((false, text), |digits| (true, digits));
-    (!digits.starts_with('+') && !digits.is_empty()).then_some((negative, digits))
-}
-
-#[ix_trace_rs::string_edge]
-fn natural(text: &str) -> bool {
-    text == "0"
-        || (text
-            .as_bytes()
-            .first()
-            .is_some_and(|digit| (b'1'..=b'9').contains(digit))
-            && text.bytes().all(ascii_digit))
-}
-
-fn positive(text: &str) -> bool {
-    text.as_bytes()
-        .first()
-        .is_some_and(|digit| (b'1'..=b'9').contains(digit))
-        && text.bytes().all(ascii_digit)
-}
-
-fn ascii_digit(byte: u8) -> bool {
-    byte.is_ascii_digit()
 }
 
 fn infinity(width: IeeeWidth, negative: bool) -> IeeeValue {
@@ -532,10 +565,59 @@ fn negative_zero_value(width: IeeeWidth) -> IeeeValue {
 
 #[cfg(test)]
 mod tests {
-    use super::adjusted_exponent;
+    use super::*;
+    use filament_exact::{
+        admit_text, Cancel, RoundingMode, SemanticStop, StorageClass, TextPayload, TextProfile,
+        TextType, ValueLimits,
+    };
+    use ix_trace_rs::trace;
 
     #[test]
     fn exponent_cancellation_precedes_extreme_classification() {
         assert_eq!(adjusted_exponent(1, 100_000_001, false, 100_000_001), 0);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-478-AC-13")]
+    fn malformed_conversion_carries_the_index_in_the_scanned_spelling() {
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 64,
+                decimal_digits: 32,
+                scale_expansion: 32,
+                text_input_bytes: 32,
+                text_scalars: 8,
+                normalized_scalars: 8,
+                unit_edges: 0,
+                value_occurrences: 8,
+            },
+            Cancel::new(),
+        );
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 16);
+        let text_type = TextType::new(0, 8, TextProfile::Nfkc).unwrap();
+        let target = ValueType::Float(FloatType::new(
+            IeeeWidth::Binary64,
+            RoundingMode::NearestEven,
+        ));
+        for (input, normalized, scalar_index) in
+            [("５e", true, 2), ("５e", false, 0), ("⑩e!", true, 3)]
+        {
+            let value = if normalized {
+                let payload = TextPayload::construct(input, None, &bounds, &storage).unwrap();
+                Value::Text(
+                    admit_text(&payload, &text_type, &bounds, &storage)
+                        .completed()
+                        .unwrap(),
+                )
+            } else {
+                Value::string(input, &bounds, &storage).unwrap()
+            };
+            assert!(matches!(
+                convert(None, &target, &value, &bounds, &storage),
+                Err(Stop::Semantic(SemanticStop::Undefined(Undefined::MalformedNumber {
+                    scalar_index: actual,
+                }))) if actual == scalar_index
+            ));
+        }
     }
 }
