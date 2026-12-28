@@ -881,11 +881,31 @@ impl<'a> ClauseState<'a> {
     /// The stop of a copy; the state is unchanged.
     #[implements("FR-820-AC-3")]
     pub fn mark(&self, ctx: &EvalContext<'_>) -> Result<ClauseMark, ClauseRefusal> {
-        self.mark_in(ctx)
+        self.mark_in(ctx, true)
+    }
+
+    /// Mark an append-only observation without copying an unevaluated tail.
+    /// A late timestamped row at or below the retained watermark can reorder
+    /// that tail, so that case keeps the full rollback snapshot.
+    #[implements("FR-643-AC-29")]
+    pub fn mark_for_observation(
+        &self,
+        stamp: u64,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ClauseMark, ClauseRefusal> {
+        let preserve_tail = self.open.kind == ClauseTraceKind::Timestamped
+            && self
+                .progress
+                .is_some_and(|progress| stamp <= progress.watermark);
+        self.mark_in(ctx, preserve_tail)
     }
 
     /// [`Self::mark`] under the call's route context.
-    fn mark_in(&self, ctx: &EvalContext<'_>) -> Result<ClauseMark, ClauseRefusal> {
+    fn mark_in(
+        &self,
+        ctx: &EvalContext<'_>,
+        preserve_timestamped_tail: bool,
+    ) -> Result<ClauseMark, ClauseRefusal> {
         let values = self
             .values
             .iter()
@@ -928,7 +948,8 @@ impl<'a> ClauseState<'a> {
             undefined_atom: self.undefined_atom,
             first_undefined: self.first_undefined.clone(),
             texts: self.texts.clone(),
-            tail: (self.open.kind == ClauseTraceKind::Timestamped
+            tail: (preserve_timestamped_tail
+                && self.open.kind == ClauseTraceKind::Timestamped
                 && matches!(self.reading, Reading::Observed | Reading::Snapshot))
             .then(|| {
                 let from = self
@@ -1071,7 +1092,11 @@ impl<'a> ClauseState<'a> {
             return self.advance_streamed(position, ctx);
         }
         let index = self.position_count();
-        let mark = self.mark_in(ctx)?;
+        let preserve_tail = self.open.kind == ClauseTraceKind::Timestamped
+            && self
+                .progress
+                .is_some_and(|progress| position.stamp <= progress.watermark);
+        let mark = self.mark_in(ctx, preserve_tail)?;
         self.fresh_snapshot = match &position.value {
             AdmittedValue::Snapshot(_) if self.reading == Reading::Snapshot => None,
             AdmittedValue::Snapshot(bytes) => {
@@ -1143,7 +1168,7 @@ impl<'a> ClauseState<'a> {
         if self.open.kind != ClauseTraceKind::Timed {
             return Err(refusal::fault("timed-stamp-needs-timed-state"));
         }
-        let mark = self.mark_in(ctx)?;
+        let mark = self.mark_in(ctx, false)?;
         self.timed_stamps.push(stamp);
         // A newer observation covers the old boundary strictly, without
         // claiming that all observations at the new stamp are recorded.
@@ -1171,7 +1196,7 @@ impl<'a> ClauseState<'a> {
             return Err(refusal::fault("through-needs-timed-state"));
         }
         cancelled(ctx)?;
-        let mark = self.mark_in(ctx)?;
+        let mark = self.mark_in(ctx, true)?;
         self.through = Some(through);
         match self.evaluate(None, false, ctx) {
             Ok(advance) => Ok(advance),
@@ -1752,7 +1777,7 @@ impl<'a> ClauseState<'a> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Advance, ClauseRefusal> {
         cancelled(ctx)?;
-        let mark = self.mark_in(ctx)?;
+        let mark = self.mark_in(ctx, true)?;
         let advance = match self.evaluate(Some(*progress), true, ctx) {
             Ok(advance) => advance,
             Err(refusal) => {
@@ -2296,10 +2321,12 @@ impl<'a> ClauseState<'a> {
     ) -> Result<Advance, ClauseRefusal> {
         let sample_prefix = self.live_sample_prefix(assertion);
         let reading = sample_prefix.or(assertion);
-        let mark = self.mark_in(ctx)?;
+        let mark = self.mark_in(ctx, asserting_progress || sample_prefix.is_some())?;
         let committed = self.evaluated.map_or(0, |(seen, _)| seen);
         let evaluated = (|| {
-            self.order_covered(ctx)?;
+            if asserting_progress || sample_prefix.is_some() {
+                self.order_covered(ctx)?;
+            }
             let report = {
                 // Observing an uncovered prefix asserts no progress. In
                 // particular, the default open assertion must not regress a

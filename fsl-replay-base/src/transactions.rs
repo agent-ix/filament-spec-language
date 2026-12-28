@@ -19,6 +19,15 @@ pub enum JournalError {
     InvalidRange,
 }
 
+/// Whether an append's reservation or its fallible row construction failed.
+#[derive(Debug)]
+pub enum JournalPushError<E> {
+    /// Journal storage could not be reserved.
+    Reservation(JournalError),
+    /// The caller could not construct the row payload.
+    Payload(E),
+}
+
 /// Reversible changes to one vector. Appends are represented by the original
 /// length; edits to existing rows retain only the affected undo span.
 ///
@@ -87,8 +96,26 @@ impl<T> VecJournal<T> {
     /// Append one row, recording only the transaction's original length.
     #[implements("FR-643-AC-29")]
     pub fn push(&mut self, values: &mut Vec<T>, row: T) -> Result<(), JournalError> {
-        self.reserve_append(values, 1)?;
-        values.push(row);
+        self.push_with(values, || Ok::<_, std::convert::Infallible>(row))
+            .map_err(|error| match error {
+                JournalPushError::Reservation(error) => error,
+                JournalPushError::Payload(never) => match never {},
+            })
+    }
+
+    /// Reserve append capacity before constructing its row payload.
+    #[implements("FR-643-AC-29")]
+    pub fn push_with<E, F>(
+        &mut self,
+        values: &mut Vec<T>,
+        make_row: F,
+    ) -> Result<(), JournalPushError<E>>
+    where
+        F: FnOnce() -> Result<T, E>,
+    {
+        self.reserve_append(values, 1)
+            .map_err(JournalPushError::Reservation)?;
+        values.push(make_row().map_err(JournalPushError::Payload)?);
         Ok(())
     }
 
@@ -288,7 +315,7 @@ impl<T> VecJournal<T> {
 mod tests {
     use ix_trace_rs::trace;
 
-    use super::{JournalError, VecJournal};
+    use super::{JournalError, JournalPushError, VecJournal};
 
     #[test]
     #[trace("FR-643-AC-29")]
@@ -369,6 +396,24 @@ mod tests {
 
         let result = journal.reserve_append(&mut values, usize::MAX);
         assert!(matches!(result, Err(JournalError::Allocation { .. })));
+        assert_eq!(values, [1, 2, 3]);
+
+        journal.rollback(&mut values);
+        assert_eq!(values, [1, 2]);
+    }
+
+    #[test]
+    #[trace("FR-643-AC-29")]
+    fn failed_row_construction_leaves_an_earlier_append_reversible() {
+        let mut values = vec![1, 2];
+        let mut journal = VecJournal::new(&values);
+        journal.push(&mut values, 3).unwrap();
+
+        let result = journal.push_with(&mut values, || Err(JournalError::InvalidRange));
+        assert!(matches!(
+            result,
+            Err(JournalPushError::Payload(JournalError::InvalidRange))
+        ));
         assert_eq!(values, [1, 2, 3]);
 
         journal.rollback(&mut values);

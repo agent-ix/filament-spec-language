@@ -1619,7 +1619,10 @@ impl<'a> MonitorSession<'a> {
                 mark: slot
                     .state
                     .as_ref()
-                    .map(|state| state.mark(context))
+                    .map(|state| match position {
+                        Some(position) => state.mark_for_observation(position.stamp, context),
+                        None => state.mark(context),
+                    })
                     .transpose()
                     .map_err(|refusal| clause_failure(refusal, context))?,
                 dropped: None,

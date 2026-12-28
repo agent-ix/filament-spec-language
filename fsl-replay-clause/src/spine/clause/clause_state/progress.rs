@@ -2,23 +2,21 @@
 //! Metadata-only progress admission for carried monitors.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use filament_semantic_value::catalog::InternalFault;
 use serde::{Deserialize, Serialize};
 
-use super::{
-    canonical_order, AdmittedPosition, ClauseRefusal, ClauseState, ClauseTraceKind, Seen,
-};
+use super::{canonical_order, AdmittedPosition, ClauseRefusal, ClauseState, ClauseTraceKind, Seen};
 use crate::spine::clause::temporal::{progress_refusal, sample_fingerprint_with};
 use crate::spine::clause::ClauseDisposition;
 use fsl_eval::temporal::ProgressLedger;
+use fsl_replay_base::transactions::JournalPushError;
 use fsl_replay_base::transactions::VecJournal;
 use fsl_replay_spine::spine::progress::{LedgerBinding, ObservedPosition, ProgressAssertion};
-use fsl_replay_spine::spine::{NativeConstructionFailure, TemporalTraceRefusal};
-use fsl_replay_spine::spine::trace_input::{
-    document_identity, indexed_sample, sample_index, TimestampedOrderKey,
-};
+use fsl_replay_spine::spine::trace_input::{indexed_sample, TimestampedOrderKey};
 use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
+use fsl_replay_spine::spine::{NativeConstructionFailure, TemporalTraceRefusal};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
@@ -43,6 +41,131 @@ fn journal_failure(error: fsl_replay_base::transactions::JournalError) -> Box<Cl
             )))
         }
     }
+}
+
+fn journal_clause_refusal(error: fsl_replay_base::transactions::JournalError) -> ClauseRefusal {
+    match error {
+        fsl_replay_base::transactions::JournalError::Allocation {
+            requested_bytes, ..
+        } => ClauseRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+            requested: requested_bytes,
+            location: None,
+        }),
+        fsl_replay_base::transactions::JournalError::InvalidRange => {
+            super::refusal::fault("progress-transaction-range-is-valid")
+        }
+    }
+}
+
+fn copy_string(value: &str) -> Result<String, ClauseRefusal> {
+    let mut copy = String::new();
+    copy.try_reserve_exact(value.len()).map_err(|_| {
+        ClauseRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+            requested: value.len(),
+            location: None,
+        })
+    })?;
+    copy.push_str(value);
+    Ok(copy)
+}
+
+fn copy_positions(values: &[u64]) -> Result<Vec<u64>, ClauseRefusal> {
+    let mut copy = Vec::new();
+    let requested = values.len().saturating_mul(std::mem::size_of::<u64>());
+    copy.try_reserve_exact(values.len()).map_err(|_| {
+        ClauseRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+            requested,
+            location: None,
+        })
+    })?;
+    copy.extend_from_slice(values);
+    Ok(copy)
+}
+
+fn copy_reference(reference: &DocumentRef) -> Result<DocumentRef, ClauseRefusal> {
+    Ok(DocumentRef {
+        authority: copy_string(&reference.authority)?,
+        identity: copy_string(&reference.identity)?,
+    })
+}
+
+fn copy_order_key(key: &TimestampedOrderKey) -> Result<TimestampedOrderKey, ClauseRefusal> {
+    Ok(TimestampedOrderKey {
+        authority: copy_string(&key.authority)?,
+        key: key.key,
+    })
+}
+
+fn decimal_digits(mut value: u64) -> usize {
+    let mut digits = 1;
+    while value >= 10 {
+        value /= 10;
+        digits += 1;
+    }
+    digits
+}
+
+fn copy_sample_index(index: u64, fingerprint: &str) -> Result<DocumentRef, ClauseRefusal> {
+    let mut identity = String::new();
+    let requested = decimal_digits(index)
+        .saturating_add(1)
+        .saturating_add(fingerprint.len());
+    identity.try_reserve_exact(requested).map_err(|_| {
+        ClauseRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+            requested,
+            location: None,
+        })
+    })?;
+    write!(&mut identity, "{index}#{fingerprint}")
+        .map_err(|_| super::refusal::fault("sample-index-writes-to-reserved-string"))?;
+    Ok(DocumentRef {
+        authority: copy_string(SAMPLE_AUTHORITY)?,
+        identity,
+    })
+}
+
+fn document_identity(
+    reference: &DocumentRef,
+    canonical_sample_index: Option<u64>,
+) -> Result<String, Box<ClauseDisposition>> {
+    let index = if reference.authority == SAMPLE_AUTHORITY {
+        indexed_sample(reference)
+            .map(|(index, _)| index)
+            .or(canonical_sample_index)
+    } else {
+        None
+    };
+    let identity_len = index.map_or(reference.identity.len(), decimal_digits);
+    let authority_len = reference.authority.len();
+    let requested = decimal_digits(u64::try_from(authority_len).unwrap_or(u64::MAX))
+        .saturating_add(1)
+        .saturating_add(authority_len)
+        .saturating_add(decimal_digits(
+            u64::try_from(identity_len).unwrap_or(u64::MAX),
+        ))
+        .saturating_add(1)
+        .saturating_add(identity_len);
+    let mut identity = String::new();
+    identity
+        .try_reserve_exact(requested)
+        .map_err(|_| allocation_failure(requested))?;
+    write!(&mut identity, "{authority_len}:").map_err(|_| allocation_failure(requested))?;
+    identity.push_str(&reference.authority);
+    write!(&mut identity, "{identity_len}:").map_err(|_| allocation_failure(requested))?;
+    if let Some(index) = index {
+        write!(&mut identity, "{index}").map_err(|_| allocation_failure(requested))?;
+    } else {
+        identity.push_str(&reference.identity);
+    }
+    Ok(identity)
+}
+
+fn copy_string_for_admit(value: &str) -> Result<String, Box<ClauseDisposition>> {
+    let mut copy = String::new();
+    copy.try_reserve_exact(value.len())
+        .map_err(|_| allocation_failure(value.len()))?;
+    copy.push_str(value);
+    Ok(copy)
 }
 
 /// Position metadata retained solely for real progress assertions after
@@ -264,29 +387,25 @@ impl ClauseProgress {
         position: &AdmittedPosition<'_>,
         mark: &mut ClauseProgressMark,
     ) -> Result<(), ClauseRefusal> {
-        let mut absent = position.absent.clone();
-        absent.sort_unstable();
-        absent.dedup();
         mark.positions
-            .push(
-                &mut self.positions,
-                Seen {
-                    reference: position.reference.clone(),
+            .push_with(&mut self.positions, || {
+                let mut absent = copy_positions(&position.absent)?;
+                absent.sort_unstable();
+                absent.dedup();
+                Ok(Seen {
+                    reference: copy_reference(&position.reference)?,
                     stamp: position.stamp,
-                    order_key: position.order_key.clone(),
+                    order_key: position
+                        .order_key
+                        .as_ref()
+                        .map(copy_order_key)
+                        .transpose()?,
                     absent,
-                },
-            )
+                })
+            })
             .map_err(|error| match error {
-                fsl_replay_base::transactions::JournalError::Allocation {
-                    requested_bytes, ..
-                } => ClauseRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
-                    requested: requested_bytes,
-                    location: None,
-                }),
-                fsl_replay_base::transactions::JournalError::InvalidRange => {
-                    super::refusal::fault("progress-transaction-range-is-valid")
-                }
+                JournalPushError::Reservation(error) => journal_clause_refusal(error),
+                JournalPushError::Payload(refusal) => refusal,
             })
     }
 
@@ -298,28 +417,21 @@ impl ClauseProgress {
         position: &AdmittedPosition<'_>,
         mark: &mut ClauseProgressMark,
     ) -> Result<(), ClauseRefusal> {
-        let fingerprint = sample_fingerprint_with(&position.reference.identity, &position.absent)
-            .map_err(ClauseRefusal::Fault)?;
         mark.positions
-            .push(
-                &mut self.positions,
-                Seen {
-                    reference: sample_index(position.stamp, Some(&fingerprint)),
+            .push_with(&mut self.positions, || {
+                let fingerprint =
+                    sample_fingerprint_with(&position.reference.identity, &position.absent)
+                        .map_err(ClauseRefusal::Fault)?;
+                Ok(Seen {
+                    reference: copy_sample_index(position.stamp, &fingerprint)?,
                     stamp: position.stamp,
                     order_key: None,
-                    absent: position.absent.clone(),
-                },
-            )
+                    absent: copy_positions(&position.absent)?,
+                })
+            })
             .map_err(|error| match error {
-                fsl_replay_base::transactions::JournalError::Allocation {
-                    requested_bytes, ..
-                } => ClauseRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
-                    requested: requested_bytes,
-                    location: None,
-                }),
-                fsl_replay_base::transactions::JournalError::InvalidRange => {
-                    super::refusal::fault("progress-transaction-range-is-valid")
-                }
+                JournalPushError::Reservation(error) => journal_clause_refusal(error),
+                JournalPushError::Payload(refusal) => refusal,
             })
     }
 
@@ -363,27 +475,54 @@ impl ClauseProgress {
                     .saturating_mul(std::mem::size_of::<ObservedPosition>()),
             )
         })?;
+        let mut order_keys = Vec::new();
+        order_keys.try_reserve_exact(order.len()).map_err(|_| {
+            allocation_failure(
+                order
+                    .len()
+                    .saturating_mul(std::mem::size_of::<Option<fsl_eval::temporal::OrderKey>>()),
+            )
+        })?;
         for (offset, index) in order.iter().copied().enumerate() {
             let position = &self.positions[index];
-            let reference = if position.reference.authority == SAMPLE_AUTHORITY
+            let canonical_sample_index = if position.reference.authority == SAMPLE_AUTHORITY
                 && indexed_sample(&position.reference).is_none()
             {
-                let fingerprint =
-                    sample_fingerprint_with(&position.reference.identity, &position.absent)
-                        .map_err(|fault| Box::new(ClauseDisposition::EvaluateFault(fault)))?;
-                let index = self
-                    .first
-                    .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
-                sample_index(index, Some(&fingerprint))
+                Some(
+                    self.first
+                        .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX)),
+                )
             } else {
-                position.reference.clone()
+                None
+            };
+            let fingerprint = if canonical_sample_index.is_some() {
+                Some(
+                    sample_fingerprint_with(&position.reference.identity, &position.absent)
+                        .map_err(|fault| Box::new(ClauseDisposition::EvaluateFault(fault)))?,
+                )
+            } else {
+                indexed_sample(&position.reference)
+                    .and_then(|(_, fingerprint)| fingerprint)
+                    .map(copy_string_for_admit)
+                    .transpose()?
             };
             observed.push(ObservedPosition {
-                identity: document_identity(&reference),
+                identity: document_identity(&position.reference, canonical_sample_index)?,
                 stamp: position.stamp,
-                fingerprint: indexed_sample(&reference)
-                    .and_then(|(_, fingerprint)| fingerprint.map(str::to_owned)),
+                fingerprint,
             });
+            order_keys.push(
+                position
+                    .order_key
+                    .as_ref()
+                    .map(|key| {
+                        Ok(fsl_eval::temporal::OrderKey {
+                            authority: copy_string_for_admit(&key.authority)?,
+                            key: key.key,
+                        })
+                    })
+                    .transpose()?,
+            );
         }
         let updated = ledger
             .admit_monitor_window(
@@ -391,17 +530,7 @@ impl ClauseProgress {
                 assertion,
                 self.first,
                 &observed,
-                |offset| {
-                    order
-                        .get(offset)
-                        .and_then(|index| self.positions.get(*index))?
-                        .order_key
-                        .as_ref()
-                        .map(|key| fsl_eval::temporal::OrderKey {
-                            authority: key.authority.clone(),
-                            key: key.key,
-                        })
-                },
+                |offset| order_keys.get_mut(offset).and_then(Option::take),
                 (retained_identities, covered_positions),
             )
             .map_err(progress_refusal)?;
@@ -412,12 +541,7 @@ impl ClauseProgress {
         if self.timestamped {
             let end = self.positions.len();
             mark.positions
-                .permute_then_remove(
-                    &mut self.positions,
-                    self.fixed..end,
-                    &order,
-                    0..covered,
-                )
+                .permute_then_remove(&mut self.positions, self.fixed..end, &order, 0..covered)
                 .map_err(journal_failure)?;
         } else {
             mark.positions

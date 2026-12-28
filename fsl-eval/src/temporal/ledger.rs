@@ -245,7 +245,7 @@ impl ProgressLedger {
         assertion: ProgressAssertion,
         first: u64,
         positions: &[ObservedPosition],
-        order_key_at: impl Fn(usize) -> Option<OrderKey>,
+        mut order_key_at: impl FnMut(usize) -> Option<OrderKey>,
         (limit, covered_positions): (u64, u64),
     ) -> Result<Self, LedgerRefusal> {
         let retained = self.entry(binding);
@@ -638,7 +638,14 @@ mod tests {
             );
             assert_eq!(
                 ledger
-                    .admit_monitor_window(&binding, complete(4), 1, &positions[1..2], |_| None, (4, 4))
+                    .admit_monitor_window(
+                        &binding,
+                        complete(4),
+                        1,
+                        &positions[1..2],
+                        |_| None,
+                        (4, 4)
+                    )
                     .unwrap(),
                 ledger
             );
