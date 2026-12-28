@@ -98,6 +98,13 @@ fn generated_collection_size_matches_native_members_in_each_collection_kind() {
             let ValueType::Collection(domain) = read.site().unwrap().read().domain() else {
                 panic!("the checked input must retain its collection domain");
             };
+            assert!(goal.program().bounds().sizes().is_empty());
+            let (bound, size) = goal
+                .program()
+                .bound(0)
+                .expect("the original collection bound");
+            assert_eq!(bound.ordinal(), 0);
+            assert_eq!(size, Size::Finite(domain.bound().unwrap()));
             let formed = filament_exact::form_collection(
                 domain,
                 vec![Value::Boolean(true), Value::Boolean(true)],

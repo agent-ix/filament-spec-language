@@ -243,6 +243,15 @@ pub struct Bounds {
     steps: Option<u64>,
 }
 
+fn declared_size(shape: &Shape<'_>) -> Option<Size> {
+    match shape {
+        Shape::Seq { size, .. } | Shape::Map { size, .. } | Shape::Population { cap: size, .. } => {
+            Some(*size)
+        }
+        _ => None,
+    }
+}
+
 impl Bounds {
     /// Retain the admitted widths, size bounds and requested depth and steps.
     pub fn admit(
@@ -1089,24 +1098,24 @@ impl<'a> Program<'a> {
 
     /// Borrow an original checked size in the program's bound arena.
     pub fn bound(&self, position: u32) -> Option<(BoundId, Size)> {
-        let size = *self.bounds.sizes.get(position as usize)?;
-        let declared = self
-            .shapes
+        self.indexed_bounds().nth(position as usize)
+    }
+
+    /// All checked size bounds in the original shape arena order.
+    pub fn indexed_bounds(&self) -> impl Iterator<Item = (BoundId, Size)> + '_ {
+        self.shapes
             .iter()
-            .filter_map(|shape| match shape {
-                Shape::Seq { size: declared, .. }
-                | Shape::Map { size: declared, .. }
-                | Shape::Population { cap: declared, .. } => Some(*declared),
-                _ => None,
+            .filter_map(declared_size)
+            .enumerate()
+            .map(|(index, size)| {
+                (
+                    BoundId {
+                        arena: self.id.arena,
+                        index: index as u32,
+                    },
+                    size,
+                )
             })
-            .nth(position as usize)?;
-        (declared == size).then_some((
-            BoundId {
-                arena: self.id.arena,
-                index: position,
-            },
-            size,
-        ))
     }
     /// Every interned shape in arena order.
     pub fn shapes(&self) -> &[Shape<'a>] {
@@ -1793,7 +1802,11 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
 
     /// Select a declared cardinality bound from the original bounds.
     pub fn bound(&self, index: u32) -> Option<BoundId> {
-        self.bounds.sizes.get(index as usize)?;
+        self.shapes
+            .iter()
+            .flatten()
+            .filter_map(declared_size)
+            .nth(index as usize)?;
         Some(BoundId {
             arena: self.arena,
             index,
@@ -2008,7 +2021,15 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             Op::Select(id) => self.require(id.arena, id.index, self.fields.len()),
             Op::Apply(id) => self.require(id.arena, id.index, self.laws.len()),
             Op::Call(id) => self.check_call(*id, entry, input),
-            Op::Iterate(id) => self.require(id.arena, id.index, self.bounds.sizes.len()),
+            Op::Iterate(id) => self.require(
+                id.arena,
+                id.index,
+                self.shapes
+                    .iter()
+                    .flatten()
+                    .filter_map(declared_size)
+                    .count(),
+            ),
             Op::Assert(id)
                 if effect_only && (boolean || self.kind.completion_goal() && operand.is_some()) =>
             {

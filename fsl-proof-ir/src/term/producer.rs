@@ -534,11 +534,13 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
     {
         return Err(invalid().into());
     }
-    for position in 0..prepared.program().bounds().sizes().len() {
+    let mut original_sizes = prepared.program().indexed_bounds();
+    for supplied in scoped.sizes() {
         bounds.poll()?;
-        let position = u32::try_from(position)
-            .map_err(|_| Diagnostic::at(DiagnosticCode::Capacity, occurrence))?;
-        if prepared.program().bound(position).is_none() {
+        if !original_sizes
+            .next()
+            .is_some_and(|(_, original)| *supplied == original)
+        {
             return Err(invalid().into());
         }
     }
