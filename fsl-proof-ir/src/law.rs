@@ -750,12 +750,13 @@ mod tests {
             ExactApplication::RationalNarrow.evaluate(&[value], &target, &bounds, &storage)
         };
         let reduced = exact(6, 4);
-        let (result, observation) = evaluate(&reduced).unwrap().unwrap();
+        let ScalarEvaluation::Value(result, None) = evaluate(&reduced).unwrap().unwrap() else {
+            panic!("rational narrowing returns an exact result without an observation");
+        };
         assert!(matches!((result, reduced),
             (filament_exact::Value::Rational(result), filament_exact::Value::Rational(reduced))
             if result == reduced
         ));
-        assert!(observation.is_none());
         for outside in [exact(4, 1), exact(3, 4)] {
             assert!(matches!(
                 evaluate(&outside),
