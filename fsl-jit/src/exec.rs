@@ -250,6 +250,13 @@ fn invoke_operation(
             frame.failed = 1;
             0
         }
+        Err(KernelHalt::MalformedNumber(stop, operation)) => {
+            let mut stop_record = frame.state.stop_record(Some(&stop));
+            stop_record.operation = Some(operation);
+            frame.halt = Some(Halt::Stop(stop, location, stop_record));
+            frame.failed = 1;
+            0
+        }
         Err(KernelHalt::LocatedStop(stop, location)) => {
             let stop_record = frame.state.stop_record(Some(&stop));
             frame.halt = Some(Halt::Stop(stop, location, stop_record));

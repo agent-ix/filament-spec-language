@@ -13,6 +13,7 @@ use serde_json::Value;
 use super::{limit_wire, LimitWire};
 use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::model_check::counterexample::ObservedTemporalKind;
+use fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::replay_values::{
     GraphReplayResult, GraphReplaySettlement, ProtocolReplayResult, ProtocolReplaySettlement,
@@ -194,7 +195,12 @@ struct ParityWire {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum ExpectedWire {
     Formula,
-    UndefinedEvaluation { locus: Value, cause: &'static str },
+    UndefinedEvaluation {
+        locus: Value,
+        cause: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<MalformedNumberDetail>,
+    },
 }
 
 fn expected_wire(expected: &ObservedTemporalKind) -> Result<ExpectedWire, CauseCodecError> {
@@ -204,6 +210,7 @@ fn expected_wire(expected: &ObservedTemporalKind) -> Result<ExpectedWire, CauseC
             ExpectedWire::UndefinedEvaluation {
                 locus: replay_locus_wire(locus)?,
                 cause: fsl_replay_base::outcome::label::undefined_reason(cause),
+                detail: MalformedNumberDetail::from_cause(cause),
             }
         }
     })

@@ -14,8 +14,8 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
     ModelSystem, ModelTerminalDeclaration, PackageModelInput, TerminalWhen,
 };
-use fsl_eval::temporal::UndefinedCause;
 use fsl_replay_base::outcome::locus::WireLocusExt as _;
+use fsl_replay_base::shared_wire::diagnostic::read_undefined_with_detail;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -488,15 +488,8 @@ fn undefined(
             return Err(invalid("/undefined/where/transition"))
         }
     };
-    let cause = match crate::spine::undefined_cause(&written.cause)
-        .ok_or_else(|| invalid("/undefined/cause"))?
-    {
-        crate::spine::TemporalUndefinedCause::Kernel(kernel) => UndefinedCause::Kernel(kernel),
-        crate::spine::TemporalUndefinedCause::Family(record) => UndefinedCause::Family(record),
-        crate::spine::TemporalUndefinedCause::InsufficientData { .. } => {
-            return Err(invalid("/undefined/cause"))
-        }
-    };
+    let cause = read_undefined_with_detail(&written.cause, written.detail)
+        .ok_or_else(|| invalid("/undefined/cause"))?;
     let locus = if at.locus == WireLocus::of(subject.claim) {
         None
     } else {

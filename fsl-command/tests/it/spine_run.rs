@@ -1187,6 +1187,72 @@ fn tc_450_step_6_libraries_and_models_both_present_runs() {
     );
 }
 
+#[test]
+#[trace("FSpec-FR-478-AC-13", "FR-100-AC-3")]
+fn malformed_number_keeps_reached_conversion_across_equal_import_locations() {
+    const HEADER: &str =
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let program = format!(
+        "{HEADER}\
+         import \"test/text\" as t;\n\
+         import \"test/string\" as s;\n\
+         function from_text using v(x: Text[0, 8; nfc]): Integer pure {{ t::parse(x) }}\n\
+         function from_string using v(x: String): Integer pure {{ s::parse(x) }}\n"
+    );
+    std::fs::write(root.join("program.native"), program).unwrap();
+    for (file, ty) in [
+        ("text.native", "Text[0, 8; nfc]"),
+        ("string.native", "String"),
+    ] {
+        let library = format!(
+            "{HEADER}function parse using v(x: {ty}): Integer pure {{ convert<Integer>(x) }}\n"
+        );
+        std::fs::write(root.join(file), library).unwrap();
+    }
+    let mut location = None;
+    for (function, kind, operation) in [
+        ("from_text", "text", "filament.op.text.to_integer"),
+        ("from_string", "string", "filament.op.string.to_integer"),
+    ] {
+        let request = json!({"format":"native-run/1", "request": {
+            "models": [],
+            "libraries": [
+                {"identity":"test/text", "source":{"file":"text.native","authority":"agent-ix",
+                    "identity":"test:text", "document":"TextLibrary", "formal_revision":1}},
+                {"identity":"test/string", "source":{"file":"string.native","authority":"agent-ix",
+                    "identity":"test:string", "document":"StringLibrary", "formal_revision":1}}
+            ],
+            "program": {"source":program_source()},
+            "call": call(function, json!([{"parameter":"x", "value":{"type":kind, "value":"x"}}]))
+        }});
+        std::fs::write(
+            root.join("request.json"),
+            serde_json::to_vec(&request).unwrap(),
+        )
+        .unwrap();
+        let output = run(root);
+        assert_eq!(
+            output.status.code(),
+            Some(10),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let outcome = &document["outcome"];
+        assert_eq!(outcome["reason"], "malformed-number");
+        assert_eq!(outcome["detail"]["scalar_index"], "0");
+        assert_eq!(outcome["operation"], operation);
+        let reached = &outcome["location"];
+        assert_eq!(reached["origin"]["function"], "parse");
+        if let Some(first) = &location {
+            assert_eq!(first, reached);
+        }
+        location = Some(reached.clone());
+    }
+}
+
 /// FR-100-AC-11 (TC-786 steps 2 and 3): each `run` exit status is FR-285's
 /// exit code of the outcome's category, and `fsl_replay::spine::run` over
 /// the same input reports a category whose exit code equals the command's:

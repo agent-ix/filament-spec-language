@@ -976,7 +976,14 @@ impl<'g> Lower<'g, '_, '_> {
                 right_integer: integer(b),
             },
             NodeKind::ConvertDecimal(_, target) => KernelOp::ConvertDecimal { target },
-            NodeKind::ConvertText(target, _) => KernelOp::ConvertText { target },
+            NodeKind::ConvertText(target, input) => KernelOp::ConvertText {
+                target,
+                operation: filament_checked::node::text_conversion_operation(
+                    node.at(*input).value_type(),
+                    target,
+                )
+                .map_err(|_| outside(node, "text-conversion-catalog-operation"))?,
+            },
             NodeKind::ConvertScalar(operand, input) => KernelOp::ConvertScalar {
                 operand,
                 source_type: node.at(*input).value_type(),
