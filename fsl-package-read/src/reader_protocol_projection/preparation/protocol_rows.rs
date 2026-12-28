@@ -343,6 +343,7 @@ mod tests {
              profile p = \"filament.protocol.finite-global/v1\";\n\
              protocol P using p over (input: Boolean) on origin {{\n\
              {captures}\
+             role R on Boolean;\n\
              run sequence Main {{ }}\n\
              finish Done as (result: Boolean) {{ true }};\n\
              }}\n"
@@ -387,6 +388,125 @@ mod tests {
         (package, emission)
     }
 
+    fn protocol_row_read_refusal(mutate: impl FnOnce(&mut serde_json::Value)) -> String {
+        let source = "language \"ix:native\" edition \"1-draft\";\n\
+             profile p = \"filament.protocol.finite-global/v1\";\n\
+             protocol P using p over (input: Boolean) on origin {\n\
+             capture first: Boolean = input and true;\n\
+             capture second: Boolean = input or false;\n\
+             role R on Boolean;\n\
+             run sequence Main { }\n\
+             finish Done as (result: Boolean) { true };\n\
+             }\n";
+        let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
+            fsl_foundation::SourceIdentity::new("qsl-5080", "mutations"),
+            "mutations.native",
+            source.as_bytes(),
+            fsl_cst::SyntaxLimits::default(),
+        )
+        .expect("mutation source parses");
+        assert!(parsed.is_admissible(), "mutation source checks");
+        let unit = fsl_forms::build_unit(&parsed).expect("mutation forms build");
+        let (bounds, storage) = crate::term_scan::deep::limits();
+        let graph = fsl_semantics::check::PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            "mutations".to_owned(),
+            unit,
+            Vec::new(),
+            Vec::new(),
+            &bounds,
+            &storage,
+        )
+        .expect("mutation package assembles")
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            filament_semantic_value::checking::CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|_| panic!("mutation package checks"));
+        let package = fsl_package_base::CheckedPackage::link(graph);
+        let emission = fsl_package_write::emit(
+            &package,
+            &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 30)),
+        )
+        .unwrap_or_else(|_| panic!("mutation package emits"));
+        let mut bytes: serde_json::Value =
+            serde_json::from_slice(emission.package().bytes()).expect("emission is JSON");
+        mutate(&mut bytes);
+        let emission = std::sync::Arc::new(
+            emission.with_package_bytes(serde_json::to_vec(&bytes).expect("mutated JSON encodes")),
+        );
+        let identity = fsl_semantics::library::LibraryName::new("mutations")
+            .expect("the library name is valid");
+        let error = crate::source_read::read_evaluation_emission(
+            &package,
+            &emission,
+            identity,
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            fsl_package_base::V2ReadLimits::bounded(1 << 30),
+            std::collections::BTreeMap::new(),
+            crate::source_read::SourceWitnessSupplier::new(&emission),
+            &filament_exact::Cancel::new(),
+        )
+        .expect_err("the mutated package must refuse");
+        format!("{error:?}")
+    }
+
+    fn protocol_rows_mutated(value: &mut serde_json::Value) -> &mut Vec<serde_json::Value> {
+        value["checked_term_data"]["protocol_locations"]
+            .as_array_mut()
+            .expect("the emitted package has protocol location rows")
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn full_reader_refuses_missing_and_extra_protocol_visits() {
+        let missing = protocol_row_read_refusal(|value| {
+            let rows = protocol_rows_mutated(value);
+            assert!(rows.len() > 1, "fixture has several protocol rows");
+            rows.pop();
+        });
+        assert!(missing.contains("MissingLocationProjection"), "{missing}");
+
+        let extra = protocol_row_read_refusal(|value| {
+            let rows = protocol_rows_mutated(value);
+            assert!(!rows.is_empty(), "fixture has a protocol row");
+            rows.push(rows[0].clone());
+        });
+        assert!(extra.contains("MissingLocationProjection"), "{extra}");
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn full_reader_refuses_swapped_protocol_application_owners() {
+        let refusal = protocol_row_read_refusal(|value| {
+            let rows = protocol_rows_mutated(value);
+            let pair = (0..rows.len()).find_map(|left| {
+                ((left + 1)..rows.len()).find_map(|right| {
+                    (rows[left]["application"] != rows[right]["application"])
+                        .then_some((left, right))
+                })
+            });
+            let (left, right) = pair.expect("fixture has rows from distinct applications");
+            let first = rows[left]["application"].clone();
+            rows[left]["application"] = rows[right]["application"].clone();
+            rows[right]["application"] = first;
+        });
+        assert!(refusal.contains("MissingLocationProjection"), "{refusal}");
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn full_reader_keeps_protocol_owner_roots_distinct() {
+        let refusal = protocol_row_read_refusal(|value| {
+            for row in protocol_rows_mutated(value) {
+                row["location"]["origin"]["name"] = serde_json::json!("Other");
+            }
+        });
+        assert!(refusal.contains("MissingLocationProjection"), "{refusal}");
+    }
+
     #[trace("FR-226-AC-13")]
     #[test]
     fn full_protocol_package_read_and_view_scale_at_one_two_and_four_thousand_rows() {
@@ -421,7 +541,7 @@ mod tests {
                     .admitted()
                     .checked_term_data()
                     .map_or(0, |data| data.protocol_locations.len());
-                assert_eq!(rows, count, "the generator emits one row per capture");
+                assert!(rows >= count, "the generator emits a row for every capture");
                 let view = read
                     .evaluation_view(&view_bounds, &view_storage)
                     .unwrap_or_else(|_| panic!("reader view projects every capture"));
