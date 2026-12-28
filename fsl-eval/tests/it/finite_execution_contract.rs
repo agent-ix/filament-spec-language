@@ -563,15 +563,19 @@ struct CacheEntry {
 struct PrepareLimits {
     work: u64,
     code_bytes: u64,
-    table_bytes: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum ByteNeed {
+    Exact(u64),
+    Unrepresentable,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum PrepareError {
     BindingMismatch,
     WorkLimit { bound: u64, needed: u64 },
-    CodeLimit { bound: u64, needed: u64 },
-    TableLimit { bound: u64, needed: u64 },
+    CodeLimit { bound: u64, needed: ByteNeed },
     Cancelled,
 }
 
@@ -600,16 +604,16 @@ fn prepare(
             needed: cache.work,
         });
     }
-    if cache.code_bytes > limits.code_bytes {
+    let Some(code_and_table_bytes) = cache.code_bytes.checked_add(cache.table_bytes) else {
         return Err(PrepareError::CodeLimit {
             bound: limits.code_bytes,
-            needed: cache.code_bytes,
+            needed: ByteNeed::Unrepresentable,
         });
-    }
-    if cache.table_bytes > limits.table_bytes {
-        return Err(PrepareError::TableLimit {
-            bound: limits.table_bytes,
-            needed: cache.table_bytes,
+    };
+    if code_and_table_bytes > limits.code_bytes {
+        return Err(PrepareError::CodeLimit {
+            bound: limits.code_bytes,
+            needed: ByteNeed::Exact(code_and_table_bytes),
         });
     }
     Ok(RequestState {
@@ -923,8 +927,7 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
     };
     let limits = PrepareLimits {
         work: 5,
-        code_bytes: 7,
-        table_bytes: 11,
+        code_bytes: 18,
     };
     let mut changed = binding.clone();
     changed.package += 1;
@@ -976,30 +979,35 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
             &binding,
             &binding,
             PrepareLimits {
-                code_bytes: 1,
+                code_bytes: 17,
                 ..limits
             },
             false
         ),
         Err(PrepareError::CodeLimit {
-            bound: 1,
-            needed: 7
+            bound: 17,
+            needed: ByteNeed::Exact(18)
         })
     );
+    let overflowing_cache = CacheEntry {
+        code_bytes: u64::MAX,
+        table_bytes: 1,
+        ..cache.clone()
+    };
     assert_eq!(
         prepare(
-            &cache,
+            &overflowing_cache,
             &binding,
             &binding,
             PrepareLimits {
-                table_bytes: 8,
+                code_bytes: u64::MAX,
                 ..limits
             },
             false
         ),
-        Err(PrepareError::TableLimit {
-            bound: 8,
-            needed: 11
+        Err(PrepareError::CodeLimit {
+            bound: u64::MAX,
+            needed: ByteNeed::Unrepresentable
         })
     );
     assert_eq!(
