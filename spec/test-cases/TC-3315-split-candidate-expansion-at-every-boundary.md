@@ -26,4 +26,5 @@ candidates than one segment can hold, and candidates after that parent.
 Concatenated `StepEventV1` records have byte-identical wire values and the same
 order as the unsplit run. No candidate is omitted or duplicated, and the
 high-fanout parent continues at its next candidate without starting a new
-parent or changing its ordinal.
+parent or changing its ordinal. A partial parent receipt commits no parent;
+only a validated complete parent expansion crosses the commit barrier.

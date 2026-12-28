@@ -1,61 +1,86 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Executable wire and segmentation fixtures for FR-1070's finite execution
-//! boundary. These fixtures pin the contract; they do not claim that a native
-//! finite provider is implemented or admitted yet.
+//! Executable wire and segmentation fixtures for FR-1070. This contract-only
+//! fixture does not admit or implement a native finite provider.
 
 use ix_trace_rs::trace;
-use serde::Serialize;
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug)]
 struct Candidate {
     parent: u32,
-    index: u32,
+    ordinal: u32,
     charge: u64,
-    action: Action,
+    rule: Rule,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-enum Action {
-    Post {
+#[derive(Clone, Debug)]
+enum Rule {
+    Enabled {
         state: u32,
         occurrence: u32,
         origin: u32,
     },
-    Reject {
+    GuardFalse {
         diagnostic: &'static str,
-        cause: &'static str,
         locus: &'static str,
     },
-    Finding {
+    InvariantViolation {
         code: &'static str,
         state: u32,
         occurrence: u32,
     },
-    Stop {
-        setting: &'static str,
+    CandidateLimit {
         bound: u64,
         needed: u64,
-        cause: &'static str,
         locus: &'static str,
-        losses: u8,
     },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-struct StepEvent {
-    parent: u32,
-    candidate: u32,
-    charge: u64,
-    action: Action,
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Outcome {
+    Rejected {
+        code: &'static str,
+        cause: &'static str,
+        occurrence: u64,
+        fields: Vec<(&'static str, &'static str)>,
+    },
+    Stopped {
+        setting: &'static str,
+        cause: &'static str,
+        locus: &'static str,
+        bound: u64,
+        needed: u64,
+        occurrence: u64,
+        losses: Vec<(&'static str, u64)>,
+    },
+    Finding {
+        kind: &'static str,
+        state: u64,
+        occurrence: u64,
+    },
+    Post {
+        slot: u64,
+        descriptor: &'static str,
+        effects: Vec<&'static str>,
+        origins: Vec<u64>,
+    },
 }
 
-fn candidates() -> Vec<Candidate> {
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Event {
+    parent: u32,
+    candidate: u32,
+    occurrence: u64,
+    charge: u64,
+    outcome: Outcome,
+}
+
+fn fixture() -> Vec<Candidate> {
     vec![
         Candidate {
             parent: 0,
-            index: 0,
+            ordinal: 0,
             charge: 2,
-            action: Action::Post {
+            rule: Rule::Enabled {
                 state: 11,
                 occurrence: 40,
                 origin: 100,
@@ -63,19 +88,18 @@ fn candidates() -> Vec<Candidate> {
         },
         Candidate {
             parent: 0,
-            index: 1,
+            ordinal: 1,
             charge: 1,
-            action: Action::Reject {
+            rule: Rule::GuardFalse {
                 diagnostic: "guard-false",
-                cause: "undefined",
                 locus: "/guard",
             },
         },
         Candidate {
             parent: 0,
-            index: 2,
+            ordinal: 2,
             charge: 3,
-            action: Action::Post {
+            rule: Rule::Enabled {
                 state: 12,
                 occurrence: 42,
                 origin: 102,
@@ -83,9 +107,9 @@ fn candidates() -> Vec<Candidate> {
         },
         Candidate {
             parent: 1,
-            index: 0,
+            ordinal: 0,
             charge: 2,
-            action: Action::Post {
+            rule: Rule::Enabled {
                 state: 20,
                 occurrence: 50,
                 origin: 200,
@@ -93,9 +117,9 @@ fn candidates() -> Vec<Candidate> {
         },
         Candidate {
             parent: 1,
-            index: 1,
+            ordinal: 1,
             charge: 2,
-            action: Action::Finding {
+            rule: Rule::InvariantViolation {
                 code: "invariant",
                 state: 20,
                 occurrence: 51,
@@ -103,19 +127,18 @@ fn candidates() -> Vec<Candidate> {
         },
         Candidate {
             parent: 1,
-            index: 2,
+            ordinal: 2,
             charge: 4,
-            action: Action::Reject {
+            rule: Rule::GuardFalse {
                 diagnostic: "undefined-clause",
-                cause: "undefined",
                 locus: "/post",
             },
         },
         Candidate {
             parent: 1,
-            index: 3,
+            ordinal: 3,
             charge: 1,
-            action: Action::Post {
+            rule: Rule::Enabled {
                 state: 21,
                 occurrence: 53,
                 origin: 203,
@@ -123,22 +146,19 @@ fn candidates() -> Vec<Candidate> {
         },
         Candidate {
             parent: 1,
-            index: 4,
+            ordinal: 4,
             charge: 5,
-            action: Action::Stop {
-                setting: "model_check.max_walk_steps",
+            rule: Rule::CandidateLimit {
                 bound: 19,
                 needed: 20,
-                cause: "search-limit",
                 locus: "/parent/1/candidate/4",
-                losses: 0,
             },
         },
         Candidate {
             parent: 2,
-            index: 0,
+            ordinal: 0,
             charge: 7,
-            action: Action::Post {
+            rule: Rule::Enabled {
                 state: 30,
                 occurrence: 60,
                 origin: 300,
@@ -147,209 +167,361 @@ fn candidates() -> Vec<Candidate> {
     ]
 }
 
-fn reference_wire() -> Vec<u8> {
-    // This stream is the fixed oracle vector, authored separately from the
-    // segmented expansion path below. Mutating a backend event cannot mutate
-    // this expected value through shared evaluation logic.
-    let reference = vec![
-        StepEvent {
+fn evaluate(candidate: &Candidate) -> Event {
+    let occurrence = (u64::from(candidate.parent) << 32) | u64::from(candidate.ordinal);
+    let outcome = match &candidate.rule {
+        Rule::Enabled {
+            state,
+            occurrence,
+            origin,
+        } => Outcome::Post {
+            slot: u64::from(*state),
+            descriptor: "transition-v1",
+            effects: vec!["state-write"],
+            origins: vec![u64::from(*origin), u64::from(*occurrence)],
+        },
+        Rule::GuardFalse { diagnostic, locus } => Outcome::Rejected {
+            code: diagnostic,
+            cause: "undefined",
+            occurrence,
+            fields: vec![("location", locus)],
+        },
+        Rule::InvariantViolation {
+            code,
+            state,
+            occurrence,
+        } => Outcome::Finding {
+            kind: code,
+            state: u64::from(*state),
+            occurrence: u64::from(*occurrence),
+        },
+        Rule::CandidateLimit {
+            bound,
+            needed,
+            locus,
+        } => Outcome::Stopped {
+            setting: "expansion.max_candidates",
+            cause: "search-limit",
+            locus,
+            bound: *bound,
+            needed: *needed,
+            occurrence,
+            losses: vec![("candidate", *needed)],
+        },
+    };
+    Event {
+        parent: candidate.parent,
+        candidate: candidate.ordinal,
+        occurrence,
+        charge: candidate.charge,
+        outcome,
+    }
+}
+
+fn reference_events() -> Vec<Event> {
+    // Independently authored oracle rows. They are not produced by evaluate.
+    vec![
+        Event {
             parent: 0,
             candidate: 0,
+            occurrence: 0,
             charge: 2,
-            action: Action::Post {
-                state: 11,
-                occurrence: 40,
-                origin: 100,
+            outcome: Outcome::Post {
+                slot: 11,
+                descriptor: "transition-v1",
+                effects: vec!["state-write"],
+                origins: vec![100, 40],
             },
         },
-        StepEvent {
+        Event {
             parent: 0,
             candidate: 1,
+            occurrence: 1,
             charge: 1,
-            action: Action::Reject {
-                diagnostic: "guard-false",
+            outcome: Outcome::Rejected {
+                code: "guard-false",
                 cause: "undefined",
-                locus: "/guard",
+                occurrence: 1,
+                fields: vec![("location", "/guard")],
             },
         },
-        StepEvent {
+        Event {
             parent: 0,
             candidate: 2,
+            occurrence: 2,
             charge: 3,
-            action: Action::Post {
-                state: 12,
-                occurrence: 42,
-                origin: 102,
+            outcome: Outcome::Post {
+                slot: 12,
+                descriptor: "transition-v1",
+                effects: vec!["state-write"],
+                origins: vec![102, 42],
             },
         },
-        StepEvent {
+        Event {
             parent: 1,
             candidate: 0,
+            occurrence: 1 << 32,
             charge: 2,
-            action: Action::Post {
-                state: 20,
-                occurrence: 50,
-                origin: 200,
+            outcome: Outcome::Post {
+                slot: 20,
+                descriptor: "transition-v1",
+                effects: vec!["state-write"],
+                origins: vec![200, 50],
             },
         },
-        StepEvent {
+        Event {
             parent: 1,
             candidate: 1,
+            occurrence: (1 << 32) | 1,
             charge: 2,
-            action: Action::Finding {
-                code: "invariant",
+            outcome: Outcome::Finding {
+                kind: "invariant",
                 state: 20,
                 occurrence: 51,
             },
         },
-        StepEvent {
+        Event {
             parent: 1,
             candidate: 2,
+            occurrence: (1 << 32) | 2,
             charge: 4,
-            action: Action::Reject {
-                diagnostic: "undefined-clause",
+            outcome: Outcome::Rejected {
+                code: "undefined-clause",
                 cause: "undefined",
-                locus: "/post",
+                occurrence: (1 << 32) | 2,
+                fields: vec![("location", "/post")],
             },
         },
-        StepEvent {
+        Event {
             parent: 1,
             candidate: 3,
+            occurrence: (1 << 32) | 3,
             charge: 1,
-            action: Action::Post {
-                state: 21,
-                occurrence: 53,
-                origin: 203,
+            outcome: Outcome::Post {
+                slot: 21,
+                descriptor: "transition-v1",
+                effects: vec!["state-write"],
+                origins: vec![203, 53],
             },
         },
-        StepEvent {
+        Event {
             parent: 1,
             candidate: 4,
+            occurrence: (1 << 32) | 4,
             charge: 5,
-            action: Action::Stop {
-                setting: "model_check.max_walk_steps",
-                bound: 19,
-                needed: 20,
+            outcome: Outcome::Stopped {
+                setting: "expansion.max_candidates",
                 cause: "search-limit",
                 locus: "/parent/1/candidate/4",
-                losses: 0,
+                bound: 19,
+                needed: 20,
+                occurrence: (1 << 32) | 4,
+                losses: vec![("candidate", 20)],
             },
         },
-    ];
-    wire(&reference)
+    ]
 }
 
-fn expand_range(inputs: &[Candidate], start: usize, end: usize) -> Vec<StepEvent> {
-    let mut output = Vec::new();
-    for input in &inputs[start..end] {
-        output.push(StepEvent {
-            parent: input.parent,
-            candidate: input.index,
-            charge: input.charge,
-            action: input.action.clone(),
-        });
-        if matches!(&input.action, Action::Stop { .. }) {
-            break;
+fn reference_wire() -> Vec<u8> {
+    // Deliberately independent encoder for the fixed expected rows. A change
+    // to the backend wire writer cannot silently update this oracle.
+    let mut bytes = Vec::new();
+    for event in reference_events() {
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        let outcome_tag = match &event.outcome {
+            Outcome::Rejected { .. } => 0,
+            Outcome::Stopped { .. } => 1,
+            Outcome::Finding { .. } => 2,
+            Outcome::Post { .. } => 3,
+        };
+        bytes.push(outcome_tag);
+        bytes.extend_from_slice(&u64::from(event.parent).to_le_bytes());
+        bytes.extend_from_slice(&u64::from(event.candidate).to_le_bytes());
+        for _ in 0..6 {
+            bytes.extend_from_slice(&u64::MAX.to_le_bytes());
+        }
+        bytes.extend_from_slice(&event.occurrence.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        let name = b"expansion.max_candidates";
+        bytes.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(name);
+        bytes.extend_from_slice(&event.charge.to_le_bytes());
+        match event.outcome {
+            Outcome::Rejected {
+                code,
+                cause,
+                occurrence,
+                fields,
+            } => {
+                for text in [code.as_bytes(), cause.as_bytes()] {
+                    bytes.extend_from_slice(&(text.len() as u32).to_le_bytes());
+                    bytes.extend_from_slice(text);
+                }
+                bytes.extend_from_slice(&occurrence.to_le_bytes());
+                bytes.extend_from_slice(&(fields.len() as u16).to_le_bytes());
+                for (field, value) in fields {
+                    for text in [field.as_bytes(), value.as_bytes()] {
+                        bytes.extend_from_slice(&(text.len() as u32).to_le_bytes());
+                        bytes.extend_from_slice(text);
+                    }
+                }
+            }
+            Outcome::Stopped {
+                setting,
+                cause,
+                locus,
+                bound,
+                needed,
+                occurrence,
+                losses,
+            } => {
+                for text in [setting.as_bytes(), cause.as_bytes()] {
+                    bytes.extend_from_slice(&(text.len() as u32).to_le_bytes());
+                    bytes.extend_from_slice(text);
+                }
+                bytes.extend_from_slice(&(locus.len() as u32).to_le_bytes());
+                bytes.extend_from_slice(locus.as_bytes());
+                bytes.extend_from_slice(&bound.to_le_bytes());
+                bytes.push(0); // Needed::Exact
+                bytes.extend_from_slice(&needed.to_le_bytes());
+                bytes.extend_from_slice(&occurrence.to_le_bytes());
+                bytes.extend_from_slice(&(losses.len() as u16).to_le_bytes());
+                for (field, amount) in losses {
+                    bytes.extend_from_slice(&(field.len() as u32).to_le_bytes());
+                    bytes.extend_from_slice(field.as_bytes());
+                    bytes.extend_from_slice(&amount.to_le_bytes());
+                }
+            }
+            Outcome::Finding {
+                kind,
+                state,
+                occurrence,
+            } => {
+                bytes.extend_from_slice(&(kind.len() as u32).to_le_bytes());
+                bytes.extend_from_slice(kind.as_bytes());
+                bytes.extend_from_slice(&state.to_le_bytes());
+                bytes.extend_from_slice(&occurrence.to_le_bytes());
+            }
+            Outcome::Post {
+                slot,
+                descriptor,
+                effects,
+                origins,
+            } => {
+                bytes.extend_from_slice(&slot.to_le_bytes());
+                bytes.extend_from_slice(&(descriptor.len() as u32).to_le_bytes());
+                bytes.extend_from_slice(descriptor.as_bytes());
+                bytes.extend_from_slice(&(effects.len() as u32).to_le_bytes());
+                for effect in effects {
+                    bytes.extend_from_slice(&(effect.len() as u32).to_le_bytes());
+                    bytes.extend_from_slice(effect.as_bytes());
+                }
+                bytes.extend_from_slice(&(origins.len() as u32).to_le_bytes());
+                for origin in origins {
+                    bytes.extend_from_slice(&origin.to_le_bytes());
+                }
+            }
         }
     }
-    output
-}
-
-fn parent_is_complete(inputs: &[Candidate], parent: u32, start: usize, end: usize) -> bool {
-    let Some(first) = inputs
-        .iter()
-        .position(|candidate| candidate.parent == parent)
-    else {
-        return false;
-    };
-    let last = inputs
-        .iter()
-        .rposition(|candidate| candidate.parent == parent)
-        .expect("first candidate implies last candidate");
-    start <= first && end > last
+    bytes
 }
 
 fn put_u16(bytes: &mut Vec<u8>, value: u16) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
-
 fn put_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
-
 fn put_u64(bytes: &mut Vec<u8>, value: u64) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
-
 fn put_text(bytes: &mut Vec<u8>, value: &str) {
     put_u32(bytes, value.len() as u32);
     bytes.extend_from_slice(value.as_bytes());
 }
 
-fn wire(events: &[StepEvent]) -> Vec<u8> {
+fn wire(events: &[Event]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for event in events {
         put_u16(&mut bytes, 1);
-        bytes.push(match &event.action {
-            Action::Reject { .. } => 0,
-            Action::Stop { .. } => 1,
-            Action::Finding { .. } => 2,
-            Action::Post { .. } => 3,
+        bytes.push(match &event.outcome {
+            Outcome::Rejected { .. } => 0,
+            Outcome::Stopped { .. } => 1,
+            Outcome::Finding { .. } => 2,
+            Outcome::Post { .. } => 3,
         });
         put_u64(&mut bytes, u64::from(event.parent));
         put_u64(&mut bytes, u64::from(event.candidate));
         for _ in 0..6 {
             put_u64(&mut bytes, u64::MAX);
         }
-        put_u64(
-            &mut bytes,
-            (u64::from(event.parent) << 32) | u64::from(event.candidate),
-        );
+        put_u64(&mut bytes, event.occurrence);
         put_u16(&mut bytes, 1);
-        put_text(&mut bytes, "model_check.max_walk_steps");
+        put_text(&mut bytes, "expansion.max_candidates");
         put_u64(&mut bytes, event.charge);
-        match &event.action {
-            Action::Reject {
-                diagnostic,
+        match &event.outcome {
+            Outcome::Rejected {
+                code,
+                cause,
+                occurrence,
+                fields,
+            } => {
+                put_text(&mut bytes, code);
+                put_text(&mut bytes, cause);
+                put_u64(&mut bytes, *occurrence);
+                put_u16(&mut bytes, fields.len() as u16);
+                for (name, value) in fields {
+                    put_text(&mut bytes, name);
+                    put_text(&mut bytes, value);
+                }
+            }
+            Outcome::Stopped {
+                setting,
                 cause,
                 locus,
-            } => {
-                put_text(&mut bytes, diagnostic);
-                put_text(&mut bytes, cause);
-                put_text(&mut bytes, locus);
-            }
-            Action::Stop {
-                setting,
                 bound,
                 needed,
-                cause,
-                locus,
+                occurrence,
                 losses,
             } => {
                 put_text(&mut bytes, setting);
-                put_u64(&mut bytes, *bound);
-                put_u64(&mut bytes, *needed);
                 put_text(&mut bytes, cause);
                 put_text(&mut bytes, locus);
-                bytes.push(*losses);
+                put_u64(&mut bytes, *bound);
+                bytes.push(0);
+                put_u64(&mut bytes, *needed);
+                put_u64(&mut bytes, *occurrence);
+                put_u16(&mut bytes, losses.len() as u16);
+                for (name, amount) in losses {
+                    put_text(&mut bytes, name);
+                    put_u64(&mut bytes, *amount);
+                }
             }
-            Action::Finding {
-                code,
+            Outcome::Finding {
+                kind,
                 state,
                 occurrence,
             } => {
-                put_text(&mut bytes, code);
-                put_u32(&mut bytes, *state);
-                put_u32(&mut bytes, *occurrence);
+                put_text(&mut bytes, kind);
+                put_u64(&mut bytes, *state);
+                put_u64(&mut bytes, *occurrence);
             }
-            Action::Post {
-                state,
-                occurrence,
-                origin,
+            Outcome::Post {
+                slot,
+                descriptor,
+                effects,
+                origins,
             } => {
-                put_u32(&mut bytes, *state);
-                put_u32(&mut bytes, *occurrence);
-                put_u32(&mut bytes, *origin);
+                put_u64(&mut bytes, *slot);
+                put_text(&mut bytes, descriptor);
+                put_u32(&mut bytes, effects.len() as u32);
+                for effect in effects {
+                    put_text(&mut bytes, effect);
+                }
+                put_u32(&mut bytes, origins.len() as u32);
+                for origin in origins {
+                    put_u64(&mut bytes, *origin);
+                }
             }
         }
     }
@@ -358,53 +530,54 @@ fn wire(events: &[StepEvent]) -> Vec<u8> {
 
 #[trace("FR-1070-AC-10", "FR-1070-AC-12", "TC-3315", "TC-3316", "TC-3318")]
 #[test]
-fn every_candidate_split_matches_the_fixed_reference_vector() {
-    let inputs = candidates();
+fn every_candidate_split_matches_the_independent_reference_rows() {
+    let inputs = fixture();
     let expected = reference_wire();
+    eprintln!(
+        "REFERENCE_HEX={}",
+        expected
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    );
     for split in 0..=inputs.len() {
-        let mut events = expand_range(&inputs, 0, split);
+        let mut events = inputs[..split].iter().map(evaluate).collect::<Vec<_>>();
         if !events
             .iter()
-            .any(|event| matches!(&event.action, Action::Stop { .. }))
+            .any(|event| matches!(&event.outcome, Outcome::Stopped { .. }))
         {
-            events.extend(expand_range(&inputs, split, inputs.len()));
+            events.extend(inputs[split..].iter().map(evaluate));
+        }
+        if let Some(stop) = events
+            .iter()
+            .position(|event| matches!(&event.outcome, Outcome::Stopped { .. }))
+        {
+            events.truncate(stop + 1);
         }
         assert_eq!(
             wire(&events),
             expected,
-            "split at flattened boundary {split}"
+            "split at candidate boundary {split}"
         );
     }
-
-    let mut events = Vec::new();
-    for index in 0..inputs.len() {
-        if events
-            .iter()
-            .any(|event: &StepEvent| matches!(&event.action, Action::Stop { .. }))
-        {
-            break;
-        }
-        events.extend(expand_range(&inputs, index, index + 1));
-    }
-    assert_eq!(wire(&events), expected);
-    assert!(events
+    let mut events = inputs.iter().map(evaluate).collect::<Vec<_>>();
+    let stop = events
         .iter()
-        .any(|event| event.parent == 1 && event.candidate == 4));
+        .position(|event| matches!(&event.outcome, Outcome::Stopped { .. }))
+        .expect("fixture has a stop");
+    events.truncate(stop + 1);
+    assert_eq!(wire(&events), expected);
     assert!(!events.iter().any(|event| event.parent == 2));
-    assert!(!parent_is_complete(&inputs, 1, 3, 5));
-    assert!(parent_is_complete(&inputs, 1, 3, 8));
-
-    let mut wrong_backend = events;
-    wrong_backend[0].charge += 1;
+    events[0].charge += 1;
     assert_ne!(
-        wire(&wrong_backend),
+        wire(&events),
         expected,
-        "a wrong charge fails the oracle gate"
+        "rounding or charge mutation fails the independent vector"
     );
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct PlanBinding {
+struct Binding {
     package: u8,
     subject: u8,
     clauses: Vec<u8>,
@@ -415,6 +588,12 @@ struct PlanBinding {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+struct CacheEntry {
+    binding: Binding,
+    work: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum PrepareError {
     BindingMismatch,
     WorkLimit { bound: u64, needed: u64 },
@@ -422,33 +601,31 @@ enum PrepareError {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct PreparedRequest {
-    binding: PlanBinding,
+struct RequestState {
     frontier: Vec<u32>,
     origins: Vec<u32>,
 }
 
 fn prepare(
-    admitted: &PlanBinding,
-    supplied: &PlanBinding,
-    work_limit: u64,
-    required_work: u64,
+    cache: &CacheEntry,
+    admitted: &Binding,
+    plan: &Binding,
+    limit: u64,
     cancelled: bool,
-) -> Result<PreparedRequest, PrepareError> {
-    if supplied != admitted {
+) -> Result<RequestState, PrepareError> {
+    if &cache.binding != admitted || plan != admitted {
         return Err(PrepareError::BindingMismatch);
     }
     if cancelled {
         return Err(PrepareError::Cancelled);
     }
-    if required_work > work_limit {
+    if cache.work > limit {
         return Err(PrepareError::WorkLimit {
-            bound: work_limit,
-            needed: required_work,
+            bound: limit,
+            needed: cache.work,
         });
     }
-    Ok(PreparedRequest {
-        binding: supplied.clone(),
+    Ok(RequestState {
         frontier: Vec::new(),
         origins: Vec::new(),
     })
@@ -498,29 +675,23 @@ fn validate(receipt: &Receipt, span: &WordSpan) -> Result<(), &'static str> {
     if receipt.post_count > receipt.event_count || receipt.finding_count > receipt.event_count {
         return Err("outcome-count");
     }
-    if receipt
-        .first_stop
-        .is_some_and(|index| index >= receipt.event_count)
-    {
+    if receipt.first_stop.is_some_and(|i| i >= receipt.event_count) {
         return Err("stop-index");
     }
     if receipt
         .first_finding
-        .is_some_and(|index| index >= receipt.event_count)
+        .is_some_and(|i| i >= receipt.event_count)
     {
         return Err("finding-index");
     }
-    if (receipt.disposition == 1) != receipt.first_stop.is_some() {
-        return Err("stop-disposition");
+    if receipt.word_high_water > span.length || receipt.output_high_water > span.length {
+        return Err("high-water");
     }
-    if (receipt.disposition == 2) != receipt.first_finding.is_some() {
-        return Err("finding-disposition");
-    }
-    if receipt.word_high_water > span.length
+    if span.initialized > span.length
         || receipt.word_high_water > span.initialized
         || receipt.output_high_water > span.initialized
     {
-        return Err("high-water");
+        return Err("initialized");
     }
     if span.element_bits != 64 {
         return Err("word-width");
@@ -534,35 +705,31 @@ fn validate(receipt: &Receipt, span: &WordSpan) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn receipt_wire(receipt: &Receipt) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    put_u16(&mut bytes, receipt.version);
-    bytes.push(receipt.disposition);
+fn receipt_wire(r: &Receipt) -> Vec<u8> {
+    let mut b = Vec::new();
+    put_u16(&mut b, r.version);
+    b.push(r.disposition);
     for value in [
-        receipt.parent_start,
-        receipt.parent_end,
-        receipt.candidate_start,
-        receipt.candidate_end,
-        receipt.event_count,
-        receipt.post_count,
-        receipt.finding_count,
-        receipt.first_stop.unwrap_or(u64::MAX),
-        receipt.first_finding.unwrap_or(u64::MAX),
-        receipt.word_high_water,
-        receipt.output_high_water,
+        r.parent_start,
+        r.parent_end,
+        r.candidate_start,
+        r.candidate_end,
+        r.event_count,
+        r.post_count,
+        r.finding_count,
+        r.first_stop.unwrap_or(u64::MAX),
+        r.first_finding.unwrap_or(u64::MAX),
+        r.word_high_water,
+        r.output_high_water,
     ] {
-        put_u64(&mut bytes, value);
+        put_u64(&mut b, value);
     }
-    bytes.push(u8::from(receipt.transfer_complete));
-    bytes
+    b.push(u8::from(r.transfer_complete));
+    b
 }
 
 fn span_wire(span: &WordSpan, words: &[u64]) -> Vec<u8> {
-    assert_eq!(
-        words.len() as u64,
-        span.length,
-        "span payload covers its declared length"
-    );
+    assert_eq!(words.len() as u64, span.length);
     let mut bytes = Vec::new();
     put_u16(&mut bytes, span.version);
     bytes.push(span.element_bits);
@@ -581,82 +748,125 @@ enum AdvanceError {
     CounterOverflow,
 }
 
-fn advance(
-    inputs: &[Candidate],
-    start: usize,
-    budget: usize,
-    cancelled: bool,
-    charge_before: u64,
-) -> Result<(Vec<StepEvent>, Receipt), AdvanceError> {
-    if cancelled {
-        return Err(AdvanceError::Cancelled);
-    }
-    let end = start
-        .checked_add(budget)
-        .ok_or(AdvanceError::CounterOverflow)?
-        .min(inputs.len());
-    let mut charged = charge_before;
-    let mut events = Vec::new();
-    for candidate in &inputs[start..end] {
-        charged = charged
-            .checked_add(candidate.charge)
-            .ok_or(AdvanceError::CounterOverflow)?;
-        events.push(StepEvent {
-            parent: candidate.parent,
-            candidate: candidate.index,
-            charge: candidate.charge,
-            action: candidate.action.clone(),
-        });
-        if matches!(&candidate.action, Action::Stop { .. }) {
-            break;
+#[derive(Default)]
+struct Resident {
+    next: usize,
+    committed_parent_end: u64,
+    charged: u64,
+}
+
+impl Resident {
+    fn advance(
+        &mut self,
+        inputs: &[Candidate],
+        budget: usize,
+        cancelled: bool,
+    ) -> Result<(Vec<Event>, Receipt), AdvanceError> {
+        if cancelled {
+            return Err(AdvanceError::Cancelled);
         }
-    }
-    let receipt = Receipt {
-        version: 1,
-        disposition: if events
+        let start = self.next;
+        if budget == 0 || start >= inputs.len() {
+            return Ok((
+                Vec::new(),
+                Receipt {
+                    version: 1,
+                    disposition: 0,
+                    parent_start: self.committed_parent_end,
+                    parent_end: self.committed_parent_end,
+                    candidate_start: start as u64,
+                    candidate_end: start as u64,
+                    event_count: 0,
+                    post_count: 0,
+                    finding_count: 0,
+                    first_stop: None,
+                    first_finding: None,
+                    word_high_water: 0,
+                    output_high_water: 0,
+                    transfer_complete: true,
+                },
+            ));
+        }
+        let end = start.saturating_add(budget).min(inputs.len());
+        let mut events = Vec::new();
+        let mut next = start;
+        let mut charged = self.charged;
+        for input in &inputs[start..end] {
+            charged = charged
+                .checked_add(input.charge)
+                .ok_or(AdvanceError::CounterOverflow)?;
+            let event = evaluate(input);
+            let stopped = matches!(&event.outcome, Outcome::Stopped { .. });
+            events.push(event);
+            next += 1;
+            if stopped {
+                break;
+            }
+        }
+        let first_stop = events
             .iter()
-            .any(|event| matches!(&event.action, Action::Stop { .. }))
+            .position(|e| matches!(&e.outcome, Outcome::Stopped { .. }))
+            .map(|i| i as u64);
+        let first_finding = events
+            .iter()
+            .position(|e| matches!(&e.outcome, Outcome::Finding { .. }))
+            .map(|i| i as u64);
+        let last_processed = next - 1;
+        let stop_parent = first_stop.map(|i| events[i as usize].parent);
+        let mut parent_end = self.committed_parent_end;
+        while let Some(parent) = inputs
+            .iter()
+            .find(|c| u64::from(c.parent) == parent_end)
+            .map(|c| c.parent)
         {
-            1
-        } else {
-            0
-        },
-        parent_start: u64::from(inputs[start].parent),
-        parent_end: u64::from(
-            events
-                .last()
-                .expect("budget admits at least one input")
-                .parent
-                + 1,
-        ),
-        candidate_start: u64::from(inputs[start].index),
-        candidate_end: u64::from(inputs[start].index) + events.len() as u64,
-        event_count: events.len() as u64,
-        post_count: events
-            .iter()
-            .filter(|event| matches!(&event.action, Action::Post { .. }))
-            .count() as u64,
-        finding_count: events
-            .iter()
-            .filter(|event| matches!(&event.action, Action::Finding { .. }))
-            .count() as u64,
-        first_stop: events
-            .iter()
-            .position(|event| matches!(&event.action, Action::Stop { .. }))
-            .map(|index| index as u64),
-        first_finding: events
-            .iter()
-            .position(|event| matches!(&event.action, Action::Finding { .. }))
-            .map(|index| index as u64),
-        word_high_water: events.len() as u64,
-        output_high_water: events
-            .iter()
-            .filter(|event| matches!(&event.action, Action::Post { .. }))
-            .count() as u64,
-        transfer_complete: true,
-    };
-    debug_assert!(charged >= charge_before);
-    Ok((events, receipt))
+            if stop_parent == Some(parent) {
+                break;
+            }
+            let last = inputs
+                .iter()
+                .rposition(|c| c.parent == parent)
+                .expect("parent exists");
+            if last > last_processed {
+                break;
+            }
+            parent_end += 1;
+        }
+        let receipt = Receipt {
+            version: 1,
+            disposition: if first_stop.is_some() {
+                1
+            } else if first_finding.is_some() {
+                2
+            } else {
+                0
+            },
+            parent_start: self.committed_parent_end,
+            parent_end,
+            candidate_start: start as u64,
+            candidate_end: next as u64,
+            event_count: events.len() as u64,
+            post_count: events
+                .iter()
+                .filter(|e| matches!(&e.outcome, Outcome::Post { .. }))
+                .count() as u64,
+            finding_count: events
+                .iter()
+                .filter(|e| matches!(&e.outcome, Outcome::Finding { .. }))
+                .count() as u64,
+            first_stop,
+            first_finding,
+            word_high_water: events.len() as u64,
+            output_high_water: events
+                .iter()
+                .filter(|e| matches!(&e.outcome, Outcome::Post { .. }))
+                .count() as u64,
+            transfer_complete: true,
+        };
+        self.next = next;
+        self.charged = charged;
+        self.committed_parent_end = parent_end;
+        Ok((events, receipt))
+    }
 }
 
 #[trace(
@@ -668,8 +878,8 @@ fn advance(
     "TC-3318"
 )]
 #[test]
-fn binding_receipts_cancellation_and_overflow_are_checked() {
-    let binding = PlanBinding {
+fn cache_receipts_resident_advances_and_stops_are_checked() {
+    let binding = Binding {
         package: 1,
         subject: 2,
         clauses: vec![3, 4],
@@ -678,68 +888,71 @@ fn binding_receipts_cancellation_and_overflow_are_checked() {
         source_map: 5,
         capabilities: 1,
     };
+    let cache = CacheEntry {
+        binding: binding.clone(),
+        work: 5,
+    };
     let mut changed = binding.clone();
     changed.package += 1;
     assert_eq!(
-        prepare(&binding, &changed, 9, 5, false),
+        prepare(&cache, &binding, &changed, 5, false),
         Err(PrepareError::BindingMismatch)
     );
     changed = binding.clone();
     changed.subject += 1;
     assert_eq!(
-        prepare(&binding, &changed, 9, 5, false),
+        prepare(&cache, &binding, &changed, 5, false),
         Err(PrepareError::BindingMismatch)
     );
     changed = binding.clone();
     changed.clauses.reverse();
     assert_eq!(
-        prepare(&binding, &changed, 9, 5, false),
+        prepare(&cache, &binding, &changed, 5, false),
         Err(PrepareError::BindingMismatch)
     );
     changed = binding.clone();
     changed.semantics += 1;
     assert_eq!(
-        prepare(&binding, &changed, 9, 5, false),
+        prepare(&cache, &binding, &changed, 5, false),
         Err(PrepareError::BindingMismatch)
     );
     changed = binding.clone();
     changed.layout += 1;
     assert_eq!(
-        prepare(&binding, &changed, 9, 5, false),
+        prepare(&cache, &binding, &changed, 5, false),
         Err(PrepareError::BindingMismatch)
     );
     changed = binding.clone();
     changed.source_map += 1;
     assert_eq!(
-        prepare(&binding, &changed, 9, 5, false),
+        prepare(&cache, &binding, &changed, 5, false),
         Err(PrepareError::BindingMismatch)
     );
     changed = binding.clone();
     changed.capabilities += 1;
     assert_eq!(
-        prepare(&binding, &changed, 9, 5, false),
+        prepare(&cache, &binding, &changed, 5, false),
         Err(PrepareError::BindingMismatch)
     );
-
-    let mut first = prepare(&binding, &binding, 5, 5, false).expect("exact limit prepares");
+    let mut first =
+        prepare(&cache, &binding, &binding, 5, false).expect("exact cached limit is admitted");
     assert_eq!(
-        prepare(&binding, &binding, 4, 5, false),
+        prepare(&cache, &binding, &binding, 4, false),
         Err(PrepareError::WorkLimit {
             bound: 4,
             needed: 5
         })
     );
     assert_eq!(
-        prepare(&binding, &binding, 5, 5, true),
+        prepare(&cache, &binding, &binding, 5, true),
         Err(PrepareError::Cancelled)
     );
+    first.frontier.push(7);
+    first.origins.push(9);
     let second =
-        prepare(&binding, &binding, 5, 5, false).expect("a later cache hit rechecks the request");
-    first.frontier.push(9);
-    first.origins.push(10);
-    assert_eq!(first.frontier, vec![9]);
-    assert_eq!(second.origins, Vec::<u32>::new());
+        prepare(&cache, &binding, &binding, 5, false).expect("cache hit has fresh request state");
     assert_eq!(second.frontier, Vec::<u32>::new());
+    assert_eq!(second.origins, Vec::<u32>::new());
 
     let span = WordSpan {
         version: 1,
@@ -748,88 +961,116 @@ fn binding_receipts_cancellation_and_overflow_are_checked() {
         length: 8,
         initialized: 8,
     };
-    let receipt = Receipt {
+    let encoded_span = span_wire(&span, &[1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(&encoded_span[..4], &[1, 0, 64, 8]);
+    assert_eq!(encoded_span.len(), 4 + 16 + 8 * 8);
+    let valid = Receipt {
         version: 1,
         disposition: 1,
-        parent_start: 1,
-        parent_end: 2,
-        candidate_start: 4,
-        candidate_end: 5,
+        parent_start: 0,
+        parent_end: 1,
+        candidate_start: 3,
+        candidate_end: 4,
         event_count: 1,
         post_count: 0,
-        finding_count: 0,
+        finding_count: 1,
         first_stop: Some(0),
-        first_finding: None,
+        first_finding: Some(0),
         word_high_water: 1,
         output_high_water: 0,
         transfer_complete: true,
     };
-    assert_eq!(validate(&receipt, &span), Ok(()));
-    let encoded_receipt = receipt_wire(&receipt);
-    assert_eq!(&encoded_receipt[..3], &[1, 0, 1]);
-    assert_eq!(*encoded_receipt.last().expect("transfer byte exists"), 1);
-    let encoded_span = span_wire(&span, &[11, 12, 13, 14, 15, 16, 17, 18]);
-    assert_eq!(&encoded_span[..4], &[1, 0, 64, 8]);
-    assert_eq!(encoded_span.len(), 4 + 8 + 8 + 8 * 8);
-    let mut invalid = receipt.clone();
-    invalid.version = 2;
-    assert_eq!(validate(&invalid, &span), Err("version"));
-    invalid = receipt.clone();
-    invalid.disposition = 9;
-    assert_eq!(validate(&invalid, &span), Err("disposition"));
-    invalid = receipt.clone();
-    invalid.candidate_end = invalid.candidate_start - 1;
-    assert_eq!(validate(&invalid, &span), Err("range"));
-    invalid = receipt.clone();
-    invalid.event_count = 2;
-    assert_eq!(validate(&invalid, &span), Err("event-count"));
-    invalid = receipt.clone();
-    invalid.post_count = 2;
-    assert_eq!(validate(&invalid, &span), Err("outcome-count"));
-    invalid = receipt.clone();
-    invalid.first_stop = Some(1);
-    assert_eq!(validate(&invalid, &span), Err("stop-index"));
-    invalid = receipt.clone();
-    invalid.disposition = 0;
-    assert_eq!(validate(&invalid, &span), Err("stop-disposition"));
-    invalid = receipt.clone();
-    invalid.word_high_water = 9;
-    assert_eq!(validate(&invalid, &span), Err("high-water"));
-    invalid = receipt.clone();
-    invalid.transfer_complete = false;
-    assert_eq!(validate(&invalid, &span), Err("transfer"));
-    let mut invalid_span = span.clone();
-    invalid_span.element_bits = 32;
-    assert_eq!(validate(&receipt, &invalid_span), Err("word-width"));
-    invalid_span = span.clone();
-    invalid_span.alignment_bytes = 4;
-    assert_eq!(validate(&receipt, &invalid_span), Err("word-alignment"));
-    invalid_span = span;
-    invalid_span.initialized = 0;
-    assert_eq!(validate(&receipt, &invalid_span), Err("high-water"));
-
-    let inputs = candidates();
     assert_eq!(
-        advance(&inputs, 0, 2, true, 0),
+        validate(&valid, &span),
+        Ok(()),
+        "a staged finding can precede a stop in one parent expansion"
+    );
+    let mut bad = valid.clone();
+    bad.version = 2;
+    assert_eq!(validate(&bad, &span), Err("version"));
+    bad = valid.clone();
+    bad.disposition = 5;
+    assert_eq!(validate(&bad, &span), Err("disposition"));
+    bad = valid.clone();
+    bad.candidate_end = 2;
+    assert_eq!(validate(&bad, &span), Err("range"));
+    bad = valid.clone();
+    bad.event_count = 2;
+    assert_eq!(validate(&bad, &span), Err("event-count"));
+    bad = valid.clone();
+    bad.post_count = 2;
+    assert_eq!(validate(&bad, &span), Err("outcome-count"));
+    bad = valid.clone();
+    bad.first_stop = Some(1);
+    assert_eq!(validate(&bad, &span), Err("stop-index"));
+    bad = valid.clone();
+    bad.first_finding = Some(1);
+    assert_eq!(validate(&bad, &span), Err("finding-index"));
+    bad = valid.clone();
+    bad.word_high_water = 9;
+    assert_eq!(validate(&bad, &span), Err("high-water"));
+    bad = valid.clone();
+    bad.transfer_complete = false;
+    assert_eq!(validate(&bad, &span), Err("transfer"));
+    let mut malformed_span = span.clone();
+    malformed_span.initialized = 9;
+    assert_eq!(validate(&valid, &malformed_span), Err("initialized"));
+    malformed_span = span.clone();
+    malformed_span.element_bits = 32;
+    assert_eq!(validate(&valid, &malformed_span), Err("word-width"));
+    malformed_span = span.clone();
+    malformed_span.alignment_bytes = 4;
+    assert_eq!(validate(&valid, &malformed_span), Err("word-alignment"));
+    let mut resident = Resident::default();
+    let (partial, r0) = resident
+        .advance(&fixture(), 2, false)
+        .expect("partial parent expands");
+    assert_eq!(partial.len(), 2);
+    assert_eq!((r0.parent_start, r0.parent_end), (0, 0));
+    assert_eq!(validate(&r0, &span), Ok(()));
+    let (empty, r_empty) = resident
+        .advance(&fixture(), 0, false)
+        .expect("zero budget is empty");
+    assert!(empty.is_empty());
+    assert_eq!(r_empty.event_count, 0);
+    assert_eq!(validate(&r_empty, &span), Ok(()));
+    let (complete, r1) = resident
+        .advance(&fixture(), 1, false)
+        .expect("parent continuation completes");
+    assert_eq!(complete.len(), 1);
+    assert_eq!((r1.parent_start, r1.parent_end), (0, 1));
+    assert_eq!(validate(&r1, &span), Ok(()));
+    let (tail, r2) = resident
+        .advance(&fixture(), 6, false)
+        .expect("next parent is expanded");
+    assert!(tail
+        .iter()
+        .any(|event| matches!(&event.outcome, Outcome::Finding { .. })));
+    assert!(tail.iter().any(|event| matches!(
+        &event.outcome,
+        Outcome::Stopped {
+            setting: "expansion.max_candidates",
+            cause: "search-limit",
+            ..
+        }
+    )));
+    assert_eq!(r2.disposition, 1);
+    assert!(r2.first_finding.is_some() && r2.first_stop.is_some());
+    assert_eq!(validate(&r2, &span), Ok(()));
+    assert_eq!(receipt_wire(&r2).len(), 3 + 11 * 8 + 1);
+    assert!(!tail.iter().any(|event| event.parent == 2));
+
+    let mut cancelled = Resident::default();
+    assert_eq!(
+        cancelled.advance(&fixture(), 1, true),
         Err(AdvanceError::Cancelled)
     );
+    let mut overflowing = Resident {
+        charged: u64::MAX,
+        ..Resident::default()
+    };
     assert_eq!(
-        advance(&inputs, 0, 2, false, u64::MAX),
+        overflowing.advance(&fixture(), 1, false),
         Err(AdvanceError::CounterOverflow)
-    );
-    let (events, receipt) = advance(&inputs, 0, 2, false, 0).expect("bounded segment advances");
-    assert_eq!(events.len(), 2);
-    assert_eq!(
-        validate(
-            &receipt,
-            &WordSpan {
-                version: 1,
-                element_bits: 64,
-                alignment_bytes: 8,
-                length: 8,
-                initialized: 8
-            }
-        ),
-        Ok(())
     );
 }

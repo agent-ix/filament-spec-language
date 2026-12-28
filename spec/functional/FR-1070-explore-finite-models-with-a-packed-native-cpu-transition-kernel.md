@@ -174,7 +174,18 @@ applicable), checked source-occurrence index `u64`, charge-delta count `u16`,
 then that many `(counter-name, delta)` pairs. A counter name is UTF-8 prefixed
 by a little-endian `u32` byte length; pairs are sorted by counter-name bytes
 and names are unique. All integer fields are little-endian; strings in
-outcome payloads use the same length prefix. The wire discriminants are fixed:
+outcome payloads use the same length prefix. Rejected payloads contain
+diagnostic code, cause, source-occurrence index, and a `u16` count followed by
+field-name/value string pairs sorted by field-name bytes. Stopped payloads
+contain setting name, cause, bound (`u64`), a needed discriminant (`Exact =
+0`, `AtLeast = 1`, `Unrepresentable = 2`, `Unavailable = 3`), a `u64` amount
+for discriminants 0 and 1, stage/locus occurrence index, and a `u16` loss
+count followed by sorted loss-name/amount pairs. Finding payloads contain
+finding-kind string, output-state index (`u64`), and source-occurrence index
+(`u64`). Post-state payloads contain output-slot index (`u64`),
+transition-descriptor string, a `u32` effect count and effect strings in
+semantic order, then a `u32` origin count and origin indices (`u64`) in
+provenance order. The wire discriminants are fixed:
 `Rejected = 0`, `Stopped = 1`, `Finding = 2`, and `PostState = 3`. Unknown
 discriminants are malformed output. A rejected candidate still emits
 its ordered charge/diagnostic event at the same point as the reference
@@ -319,7 +330,7 @@ common stop record and the setting name listed above.
 | FR-1070-AC-7 | A native preparation whose generated executable and immutable-table bytes exceed `model_check.native_prepare_code_bytes` returns an incomplete result with a common stop record naming that setting and its configured bound. `needed` is `Exact(n)` when the full byte count is known, `AtLeast(n)` when only a byte lower bound is known, or `Unrepresentable` on checked counter overflow; each numeric value is a byte count. A request at the exact needed bound prepares successfully, and one below it stops before retaining the denied output bytes. | Test |
 | FR-1070-AC-8 | Cancellation during native preparation returns the typed cancellation outcome before search begins; neither a preparation limit nor cancellation starts a search or falls back to the reference engine. | Test |
 | FR-1070-AC-9 | A finite plan is rejected when any package, subject, selected-clause, semantics, layout, source-map, or capability binding differs from the admitted request; a compatible cache hit revalidates current limits and owns no per-request mutable state. | Test |
-| FR-1070-AC-10 | The serial contract runner splits at every candidate boundary, including rejected candidates and a candidate stream continued within one parent, then reproduces the unsplit ordered events, charges, diagnostics, findings, and stop record byte-for-byte. | Test |
+| FR-1070-AC-10 | The serial contract runner splits at every candidate boundary, including rejected candidates and a candidate stream continued within one parent, then reproduces the unsplit ordered events, charges, diagnostics, findings, and stop record byte-for-byte. No parent commits until its complete expansion validates; earlier canonical findings/stops/failures retain FR-1071-AC-5 precedence. | Test |
 | FR-1070-AC-11 | A segment receipt and every referenced versioned word span are checked for version, range, length, initialized extent, index, discriminant, count, counter, and transfer consistency before use; malformed admitted output is an operational failure and cannot produce a verdict or retry. | Test |
 | FR-1070-AC-12 | Resident advancement returns a versioned receipt with committed ranges, event/post counts, disposition, stop details, and high-water marks; split and unsplit resident runs preserve the same ordered reference result. | Test |
 | FR-1070-AC-13 | Before a route switch, the published restoration matrix demonstrates FR-101 typed-state/key, canonical-byte, identity, order, and provenance restoration, and names the exact CPU/PTX/reference routes and their admission status. | Inspection |
