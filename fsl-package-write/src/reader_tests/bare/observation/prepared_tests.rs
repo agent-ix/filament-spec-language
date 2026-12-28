@@ -1706,7 +1706,7 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             assert!(omitted.model().declaration_key_with_work(
                 unselected.key_ref(), &mut |_| bounds.poll(),
             ).unwrap().is_none());
-            assert!(!omitted.visit_concrete_types(&bounds, &storage, |_| Ok(())).unwrap());
+            assert!(!omitted.visit_concrete_types(&bounds, &storage, &mut |_| Ok(())).unwrap());
             let members = [owner];
             let population = [NativeSnapshotPopulation {
                 population: proof.population(&key).unwrap().population_id(),
