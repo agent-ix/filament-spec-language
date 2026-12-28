@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    evaluate_integer_arithmetic, Bounds, EffectiveId, EnumMember, IeeeValue, IeeeWidth, Integer,
-    IntegerArithmetic, ObjectReference, OptionValue, Outcome, Stop, StorageBox, StorageBudget,
-    Value, ValueType,
+    evaluate_integer_arithmetic, form_collection, from_admitted_map, Bounds, CollectionKind,
+    CollectionType, EffectiveId, EnumMember, IeeeValue, IeeeWidth, Integer, IntegerArithmetic,
+    MapType, ObjectReference, OptionValue, Outcome, Stop, StorageBox, StorageBudget, Value,
+    ValueType,
 };
 use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
@@ -195,6 +196,22 @@ enum PackedValueType {
     Option {
         payload: Box<PackedValueType>,
         payload_type: StorageBox<ValueType>,
+    },
+    Collection {
+        kind: CollectionKind,
+        minimum: u64,
+        maximum: u64,
+        length_bits: u8,
+        element: Box<PackedValueType>,
+        collection_type: StorageBox<CollectionType>,
+    },
+    Map {
+        minimum: u64,
+        maximum: u64,
+        length_bits: u8,
+        key: Box<PackedValueType>,
+        value: Box<PackedValueType>,
+        map_type: StorageBox<MapType>,
     },
 }
 
@@ -608,6 +625,75 @@ impl PackedValueType {
                     )?,
                 })
             }
+            ValueType::Collection(collection) => {
+                let Some(bound) = collection.bound() else {
+                    return Ok(None);
+                };
+                let (minimum, maximum) = (bound.minimum(), bound.maximum());
+                let Some(length_bits) = maximum.checked_add(1).and_then(bits_for_u64) else {
+                    return Ok(None);
+                };
+                let Some(element) = Self::new(
+                    collection.element(),
+                    references,
+                    binary64,
+                    depth + 1,
+                    bounds,
+                    storage,
+                )?
+                else {
+                    return Ok(None);
+                };
+                Some(Self::Collection {
+                    kind: collection.kind(),
+                    minimum,
+                    maximum,
+                    length_bits,
+                    element: Box::new(element),
+                    collection_type: StorageBox::admitted(
+                        collection.checked_copy(bounds, storage)?,
+                        bounds,
+                        storage,
+                    )?,
+                })
+            }
+            ValueType::Map(map) => {
+                let Some(bound) = map.bound() else {
+                    return Ok(None);
+                };
+                let (minimum, maximum) = (bound.minimum(), bound.maximum());
+                let Some(length_bits) = maximum.checked_add(1).and_then(bits_for_u64) else {
+                    return Ok(None);
+                };
+                let Some(key) =
+                    Self::new(map.key(), references, binary64, depth + 1, bounds, storage)?
+                else {
+                    return Ok(None);
+                };
+                let Some(value) = Self::new(
+                    map.values(),
+                    references,
+                    binary64,
+                    depth + 1,
+                    bounds,
+                    storage,
+                )?
+                else {
+                    return Ok(None);
+                };
+                Some(Self::Map {
+                    minimum,
+                    maximum,
+                    length_bits,
+                    key: Box::new(key),
+                    value: Box::new(value),
+                    map_type: StorageBox::admitted(
+                        map.checked_copy(bounds, storage)?,
+                        bounds,
+                        storage,
+                    )?,
+                })
+            }
             _ => None,
         })
     }
@@ -620,6 +706,25 @@ impl PackedValueType {
                 usize::from(*bits)
             }
             Self::Option { payload, .. } => 1usize.checked_add(payload.bit_len()?)?,
+            Self::Collection {
+                maximum,
+                length_bits,
+                element,
+                ..
+            } => usize::try_from(*maximum)
+                .ok()?
+                .checked_mul(element.bit_len()?)?
+                .checked_add(usize::from(*length_bits))?,
+            Self::Map {
+                maximum,
+                length_bits,
+                key,
+                value,
+                ..
+            } => usize::try_from(*maximum)
+                .ok()?
+                .checked_mul(key.bit_len()?.checked_add(value.bit_len()?)?)?
+                .checked_add(usize::from(*length_bits))?,
         })
     }
 
@@ -674,6 +779,56 @@ impl PackedValueType {
                 }
                 None => writer.write_bit(false),
             },
+            (
+                Self::Collection {
+                    kind,
+                    minimum,
+                    maximum,
+                    length_bits,
+                    element,
+                    collection_type,
+                },
+                Value::Collection(value),
+            ) if value.collection_type() == &**collection_type
+                && value.collection_type().kind() == *kind =>
+            {
+                let count = u64::try_from(value.elements().len()).unwrap_or(u64::MAX);
+                if !(minimum..=maximum).contains(&count) {
+                    return Ok(None);
+                }
+                writer.write(count, *length_bits);
+                for item in value.elements() {
+                    if element.pack(item, writer, bounds, storage)?.is_none() {
+                        return Ok(None);
+                    }
+                }
+            }
+            (
+                Self::Map {
+                    minimum,
+                    maximum,
+                    length_bits,
+                    key,
+                    value: item_type,
+                    map_type,
+                },
+                Value::Map(value),
+            ) if value.map_type() == &**map_type => {
+                let count = u64::try_from(value.entries().len()).unwrap_or(u64::MAX);
+                if !(minimum..=maximum).contains(&count) {
+                    return Ok(None);
+                }
+                writer.write(count, *length_bits);
+                for (entry_key, entry_value) in value.entries() {
+                    if key.pack(entry_key, writer, bounds, storage)?.is_none()
+                        || item_type
+                            .pack(entry_value, writer, bounds, storage)?
+                            .is_none()
+                    {
+                        return Ok(None);
+                    }
+                }
+            }
             _ => return Ok(None),
         }
         Ok(Some(()))
@@ -743,6 +898,107 @@ impl PackedValueType {
                 Some(completed(OptionValue::construct(
                     payload_type.checked_copy(bounds, storage)?,
                     payload,
+                    bounds,
+                    storage,
+                ))?)
+            }
+            Self::Collection {
+                minimum,
+                maximum,
+                length_bits,
+                element,
+                collection_type,
+                ..
+            } => {
+                let Some(count) = reader.read(*length_bits) else {
+                    return Ok(None);
+                };
+                if !(minimum..=maximum).contains(&count) {
+                    return Ok(None);
+                }
+                let Ok(count_usize) = usize::try_from(count) else {
+                    return Ok(None);
+                };
+                let Ok(maximum_usize) = usize::try_from(*maximum) else {
+                    return Ok(None);
+                };
+                let mut elements = Vec::new();
+                if elements.try_reserve_exact(count_usize).is_err() {
+                    return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                        requested_bytes: count_usize.saturating_mul(std::mem::size_of::<Value>()),
+                    }));
+                }
+                for _ in 0..count_usize {
+                    let Some(value) = element.unpack(reader, bounds, storage)? else {
+                        return Ok(None);
+                    };
+                    elements.push(value);
+                }
+                let Some(padding) = maximum_usize
+                    .checked_sub(count_usize)
+                    .and_then(|unused| unused.checked_mul(element.bit_len()?))
+                else {
+                    return Ok(None);
+                };
+                if reader.skip(padding).is_none() {
+                    return Ok(None);
+                }
+                Some(completed(form_collection(
+                    collection_type,
+                    elements,
+                    bounds,
+                    storage,
+                ))?)
+            }
+            Self::Map {
+                minimum,
+                maximum,
+                length_bits,
+                key,
+                value,
+                map_type,
+            } => {
+                let Some(count) = reader.read(*length_bits) else {
+                    return Ok(None);
+                };
+                if !(minimum..=maximum).contains(&count) {
+                    return Ok(None);
+                }
+                let Ok(count_usize) = usize::try_from(count) else {
+                    return Ok(None);
+                };
+                let Ok(maximum_usize) = usize::try_from(*maximum) else {
+                    return Ok(None);
+                };
+                let mut entries = Vec::new();
+                if entries.try_reserve_exact(count_usize).is_err() {
+                    return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                        requested_bytes: count_usize
+                            .saturating_mul(std::mem::size_of::<(Value, Value)>()),
+                    }));
+                }
+                for _ in 0..count_usize {
+                    let Some(entry_key) = key.unpack(reader, bounds, storage)? else {
+                        return Ok(None);
+                    };
+                    let Some(entry_value) = value.unpack(reader, bounds, storage)? else {
+                        return Ok(None);
+                    };
+                    entries.push((entry_key, entry_value));
+                }
+                let Some(padding) = maximum_usize.checked_sub(count_usize).and_then(|unused| {
+                    key.bit_len()?
+                        .checked_add(value.bit_len()?)?
+                        .checked_mul(unused)
+                }) else {
+                    return Ok(None);
+                };
+                if reader.skip(padding).is_none() {
+                    return Ok(None);
+                }
+                Some(completed(from_admitted_map(
+                    map_type.checked_copy(bounds, storage)?,
+                    entries,
                     bounds,
                     storage,
                 ))?)
