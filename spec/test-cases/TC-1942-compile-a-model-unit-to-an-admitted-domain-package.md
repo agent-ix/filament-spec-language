@@ -12,7 +12,7 @@ relationships:
 
 Verify that a model unit compiles to a domain package document that FSpec
 FR-154 admits, covering the smallest model, relationships and every
-declaration form. Scope: FR-710-AC-1 to FR-710-AC-3 and FR-710-AC-17 to FR-710-AC-23.
+declaration form. Scope: FR-710-AC-1 to FR-710-AC-3 and FR-710-AC-17 to FR-710-AC-24.
 
 ## Test Procedure
 
@@ -55,6 +55,14 @@ type OrderId = Int[0,99];
    `items: Sequence<Boolean>? [0,3];`; inspect each refusal code, cause and
    source span at the separate field-multiplicity suffix, and confirm no
    document is emitted.
+8. Compile and admit the AC-24 W01-shaped model. Resolve the bounded Int
+   element to its generated alias and check inclusive `min`/`max` constraints
+   and source origins. Resolve `dequeue`'s result `typeRef` to the generated
+   Option node, assert its `inner` is native Boolean and its display name is
+   exactly `Option<Boolean>`. Compile each AC-24 event and process refusal
+   fixture; assert `invalid_model_binding`/`unpreserved-model-meaning` at the
+   second field suffix and no package document. Apply the same shared-route
+   refusal expectation to record, object, machine and store field fixtures.
 
 ## Expected Results
 
@@ -93,3 +101,8 @@ The Set, Bag, OrderedSet, optional Set and singleton Sequence observations
 from AC-23 hold in the same admitted model; no collection wrapper emits a
 separate value-type node, and `[1,1]` has Boolean member meaning under FSpec
 FR-322 regardless of its flags.
+Step 8: the bounded collection element preserves the inclusive integer domain
+and origins; `dequeue` resolves to an admitted Option result with native
+Boolean inner and exact display name `Option<Boolean>`. Event and process
+fixtures refuse at their second suffix with no document, demonstrating that
+the shared preflight covers declaration forms routed through `read_object`.
