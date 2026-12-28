@@ -1096,7 +1096,7 @@ impl<'a> Program<'a> {
         }
         let matches_domain = match validity {
             RepresentationValidity::ExactDomain => matches!(slots.as_ref(), [slot]
-                if self.slot_shape(*slot) == Some(read.shape())),
+                if slot.site() == Some(site) && self.slot_shape(*slot) == Some(read.shape())),
             RepresentationValidity::Block(id) => {
                 if !owns(self.id.arena, id.arena, id.index, self.blocks.len()) {
                     return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));

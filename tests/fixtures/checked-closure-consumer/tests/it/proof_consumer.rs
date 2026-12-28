@@ -760,6 +760,28 @@ fn check_generated_integer_goal(
     };
     assert_eq!(*result_slot, goal.condition());
     assert_eq!(*result_shape, result.site().shape());
+    let input = program
+        .site_instructions()
+        .find(|instruction| matches!(instruction.operation(), Op::Read))
+        .expect("original input instruction");
+    let [(input_slot, input_shape)] = input.outputs() else {
+        panic!("the original input has one typed slot")
+    };
+    assert_eq!(input_shape, result_shape);
+    assert!(program
+        .representation(
+            goal.site(),
+            Box::new([*input_slot]),
+            RepresentationValidity::ExactDomain
+        )
+        .is_err());
+    program
+        .representation(
+            goal.site(),
+            Box::new([*result_slot]),
+            RepresentationValidity::ExactDomain,
+        )
+        .expect("the original result's physical representation");
     assert!(goal
         .reify(goal.evidence(), Eval::Val(Value::Boolean(true), ()))
         .is_err());
