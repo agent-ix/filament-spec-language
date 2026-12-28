@@ -651,7 +651,7 @@ fn exact_model_preserves_decimal_payloads_through_a_native_step() {
     assert!(script.contains("(declare-const s0.c.value Int)\n"));
     assert!(script.contains("(declare-const s0.c.rate Real)\n"));
     assert!(
-        script.contains("(= s0.c.rate.repr 0)") && script.contains("(= s0.c.rate.repr 1)"),
+        script.contains("(= s0.c.rate.repr 1)") && script.contains("(= s0.c.rate.repr 2)"),
         "{script}"
     );
     assert!(script.contains("(= s1.c.rate.repr s0.c.rate.repr)"));
