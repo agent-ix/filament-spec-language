@@ -78,6 +78,7 @@ fn gpu_consumer_observes_shared_cross_word_rows_and_original_candidate_ordinals(
             .rows()
             .iter()
             .map(|row| NativeCandidatePhaseOutcome {
+                parent: row.parent,
                 ordinal: row.ordinal,
                 disposition: NativeCandidatePhaseDisposition::Accepted,
             })

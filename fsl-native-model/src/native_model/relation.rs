@@ -1,0 +1,529 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-120 assignments and FR-851 bounds over admitted packed scalar clauses.
+
+use super::compile::{decimal_cmp, decimal_distance, CompiledClauses};
+use super::provider::{bind_clause_locals, broken, compile_failure, read_bits};
+use fsl_eval::simulation::{
+    ExpansionFailure, NativeClause, NativeExpression as Expr, NativeFrameAction, NativeModelIr,
+    NativeObservation, NativeOperation, NativeValueDomain as Domain,
+};
+use ix_trace_rs::implements;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy)]
+pub(super) struct FieldRange {
+    pub(super) first: u128,
+    pub(super) end: u128,
+    pub(super) stride: u128,
+}
+
+impl FieldRange {
+    fn full(count: u128) -> Self {
+        Self {
+            first: 0,
+            end: count,
+            stride: 1,
+        }
+    }
+
+    pub(super) fn len(self) -> u128 {
+        self.end.saturating_sub(self.first).div_ceil(self.stride)
+    }
+
+    fn intersect(&mut self, other: Self) {
+        self.first = self.first.max(other.first);
+        self.end = self.end.min(other.end);
+        self.stride = self.stride.max(other.stride);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Comparison {
+    Equal,
+    IeeeEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+}
+
+impl Comparison {
+    fn flipped(self) -> Self {
+        match self {
+            Self::Less => Self::Greater,
+            Self::LessEqual => Self::GreaterEqual,
+            Self::Greater => Self::Less,
+            Self::GreaterEqual => Self::LessEqual,
+            equation => equation,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TargetObject {
+    Receiver,
+    Argument(u32),
+}
+
+#[derive(Clone, Copy)]
+struct Target {
+    object: TargetObject,
+    field: u32,
+    comparison: Comparison,
+    right: Right,
+}
+
+#[derive(Clone, Copy)]
+enum Right {
+    Boolean(bool),
+    Node(usize),
+}
+
+fn post_field(clause: &NativeClause, index: usize) -> Option<(TargetObject, u32)> {
+    let Expr::Field {
+        object,
+        field,
+        observation: NativeObservation::Post,
+    } = &clause.nodes.get(index)?.expression
+    else {
+        return None;
+    };
+    let object = if let Some(index) = object {
+        let Expr::Local(slot) = clause.nodes.get(*index)?.expression else {
+            return None;
+        };
+        let parameter = clause
+            .parameters
+            .iter()
+            .find(|parameter| parameter.slot == slot)?;
+        if parameter.name.as_deref() == Some("self") {
+            TargetObject::Receiver
+        } else if matches!(&parameter.domain, Domain::Reference { .. }) {
+            TargetObject::Argument(slot)
+        } else {
+            return None;
+        }
+    } else {
+        TargetObject::Receiver
+    };
+    Some((object, *field))
+}
+
+/// Track whether a shared arena node can be evaluated once per application.
+/// An unwrap that could stop must be left to the full clause.
+fn pre_only(clause: &NativeClause) -> Vec<[bool; 2]> {
+    let mut output = Vec::<[bool; 2]>::with_capacity(clause.nodes.len());
+    for node in &clause.nodes {
+        let known = |index: usize, pre: bool| {
+            output
+                .get(index)
+                .is_some_and(|value| value[usize::from(pre)])
+        };
+        let classify = |pre| match node.expression {
+            Expr::Literal(_) | Expr::Local(_) => true,
+            Expr::Pre(child) => known(child, true),
+            Expr::Field {
+                observation,
+                object,
+                ..
+            } => {
+                let local_receiver = object.is_none_or(|index| {
+                    let Some(Expr::Local(slot)) =
+                        clause.nodes.get(index).map(|node| &node.expression)
+                    else {
+                        return false;
+                    };
+                    clause.parameters.iter().any(|parameter| {
+                        parameter.slot == *slot && parameter.name.as_deref() == Some("self")
+                    })
+                });
+                (pre || observation == NativeObservation::Pre) && local_receiver
+            }
+            Expr::Unwrap(_) => false,
+            Expr::Present(child)
+            | Expr::Some(child)
+            | Expr::Not(child)
+            | Expr::Coerce { value: child, .. } => known(child, pre),
+            Expr::And(left, right)
+            | Expr::Or(left, right)
+            | Expr::Implies(left, right)
+            | Expr::Equal(left, right)
+            | Expr::IeeeEqual(left, right)
+            | Expr::NotEqual(left, right)
+            | Expr::Less(left, right)
+            | Expr::LessEqual(left, right)
+            | Expr::Greater(left, right)
+            | Expr::GreaterEqual(left, right) => known(left, pre) && known(right, pre),
+        };
+        output.push([classify(false), classify(true)]);
+    }
+    output
+}
+
+fn target(clause: &NativeClause, index: usize, pre: &[[bool; 2]]) -> Option<Target> {
+    let boolean = |operand, value| {
+        let (object, field) = post_field(clause, operand)?;
+        (matches!(object, TargetObject::Receiver)
+            && matches!(&clause.nodes.get(operand)?.domain, Domain::Boolean))
+        .then_some(Target {
+            object,
+            field,
+            comparison: Comparison::Equal,
+            right: Right::Boolean(value),
+        })
+    };
+    let (left, right, comparison) = match clause.nodes.get(index)?.expression {
+        Expr::Equal(left, right) => (left, right, Comparison::Equal),
+        Expr::IeeeEqual(left, right) => (left, right, Comparison::IeeeEqual),
+        Expr::Less(left, right) => (left, right, Comparison::Less),
+        Expr::LessEqual(left, right) => (left, right, Comparison::LessEqual),
+        Expr::Greater(left, right) => (left, right, Comparison::Greater),
+        Expr::GreaterEqual(left, right) => (left, right, Comparison::GreaterEqual),
+        Expr::Field { .. } => return boolean(index, true),
+        Expr::Not(operand) => return boolean(operand, false),
+        _ => return None,
+    };
+    let oriented = |left, right, comparison| {
+        let (object, field) = post_field(clause, left)?;
+        let is_argument = matches!(object, TargetObject::Argument(_));
+        if !pre.get(right)?.first().copied()?
+            || (is_argument && !matches!(comparison, Comparison::Equal))
+        {
+            return None;
+        }
+        Some(Target {
+            object,
+            field,
+            comparison,
+            right: Right::Node(right),
+        })
+    };
+    oriented(left, right, comparison).or_else(|| oriented(right, left, comparison.flipped()))
+}
+
+fn plain(clause: &NativeClause, mut index: usize) -> bool {
+    let is_plain_field = |index: usize| {
+        matches!(post_field(clause, index), Some((TargetObject::Receiver, _)))
+            && matches!(
+                &clause.nodes[index].domain,
+                Domain::Boolean | Domain::Enumeration { .. } | Domain::Integer { .. }
+            )
+    };
+    let operand = |index: usize| match clause.nodes[index].expression {
+        Expr::Literal(_) => true,
+        Expr::Local(slot) => clause
+            .parameters
+            .iter()
+            .any(|parameter| parameter.slot == slot && parameter.name.as_deref() != Some("self")),
+        Expr::Pre(child) => is_plain_field(child),
+        _ => is_plain_field(index),
+    };
+    loop {
+        match clause.nodes[index].expression {
+            Expr::Not(child) => index = child,
+            Expr::Literal(_) => return true,
+            Expr::Equal(left, right)
+            | Expr::NotEqual(left, right)
+            | Expr::Less(left, right)
+            | Expr::LessEqual(left, right)
+            | Expr::Greater(left, right)
+            | Expr::GreaterEqual(left, right) => {
+                return operand(left) && operand(right);
+            }
+            _ => return false,
+        }
+    }
+}
+
+pub(super) struct RelationClause {
+    nodes: BTreeMap<usize, usize>,
+    pre: Vec<[bool; 2]>,
+}
+
+impl RelationClause {
+    pub(super) fn compile(clause: &NativeClause, entries: &mut Vec<NativeClause>) -> Self {
+        let pre = pre_only(clause);
+        let mut nodes = BTreeMap::new();
+        let mut retain = |index: usize| {
+            nodes.entry(index).or_insert_with(|| {
+                let entry = entries.len();
+                let mut body = clause.clone();
+                body.nodes.truncate(index + 1);
+                body.root = index;
+                entries.push(body);
+                entry
+            });
+        };
+        let mut pending = vec![clause.root];
+        while let Some(index) = pending.pop() {
+            match clause.nodes[index].expression {
+                Expr::And(left, right) => pending.extend([right, left]),
+                Expr::Or(left, right) | Expr::Implies(left, right) if pre[left][0] => {
+                    retain(left);
+                    pending.push(right);
+                }
+                Expr::Or(left, right) if pre[right][0] => {
+                    retain(right);
+                    pending.push(left);
+                }
+                _ => {
+                    if let Some(Target {
+                        right: Right::Node(value),
+                        ..
+                    }) = target(clause, index, &pre)
+                    {
+                        retain(value);
+                    }
+                }
+            }
+        }
+        Self { nodes, pre }
+    }
+}
+
+type Slot = (usize, u32);
+pub(super) type FieldRanges = BTreeMap<Slot, FieldRange>;
+
+#[implements("FR-120-AC-29", "FR-120-AC-44", "FR-851-AC-6", "FR-851-AC-7")]
+pub(super) fn application_ranges(
+    clauses: &CompiledClauses,
+    plans: &[RelationClause],
+    ir: &NativeModelIr,
+    operation: &NativeOperation,
+    pre: &[u8],
+    arguments: &[u128],
+    receiver: u64,
+) -> Result<FieldRanges, ExpansionFailure> {
+    let mut ranges = FieldRanges::new();
+    let mut assignments = BTreeSet::new();
+    for (plan, clause) in plans.iter().zip(&operation.postconditions) {
+        let locals = bind_clause_locals(clause, Some(operation), arguments, ir, receiver)?;
+        let value = |index| {
+            let index = *plan.nodes.get(&index).ok_or_else(broken)?;
+            clauses
+                .rank(index, pre, &locals, receiver)
+                .map_err(compile_failure)
+        };
+        let mut pending = vec![clause.root];
+        while let Some(index) = pending.pop() {
+            match clause.nodes[index].expression {
+                Expr::And(left, right) => {
+                    pending.extend([right, left]);
+                    continue;
+                }
+                Expr::Or(left, right) | Expr::Implies(left, right) if plan.pre[left][0] => {
+                    let implies = matches!(clause.nodes[index].expression, Expr::Implies(..));
+                    if (value(left)? != 0) == implies {
+                        pending.push(right);
+                    }
+                    continue;
+                }
+                Expr::Or(left, right) if plan.pre[right][0] => {
+                    if value(right)? == 0 {
+                        pending.push(left);
+                    } else if !defined_tree(clause, plan, left) {
+                        break;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            let Some(target) = target(clause, index, &plan.pre) else {
+                if plain(clause, index) {
+                    continue;
+                }
+                break;
+            };
+            let Some(slot) = target_slot(ir, clause, pre, &locals, receiver, target.object)? else {
+                break;
+            };
+            let object = &ir.layout.objects[slot];
+            let variant = usize::try_from(read_bits(
+                pre,
+                object.variant_bit,
+                usize::from(object.variant_width),
+            )?)
+            .map_err(|_| broken())?;
+            let Some(field) = object
+                .variants
+                .get(variant)
+                .ok_or_else(broken)?
+                .fields
+                .iter()
+                .find(|field| field.index == target.field)
+            else {
+                break;
+            };
+            let is_equation =
+                matches!(target.comparison, Comparison::Equal | Comparison::IeeeEqual);
+            if field.optional || !supported(&field.domain, target.object, is_equation) {
+                break;
+            }
+            let key = (slot, target.field);
+            let writable = operation.frame.iter().any(|action| {
+                matches!(action, NativeFrameAction::WriteField { object: fsl_eval::simulation::NativeFrameObject::Receiver(0), field, .. }
+                    if slot as u64 == receiver && *field == target.field)
+            });
+            if !writable {
+                continue;
+            }
+            if is_equation && !assignments.insert(key) {
+                return Ok(FieldRanges::new());
+            }
+            let count = super::odometer::cardinality(&field.domain).ok_or_else(broken)?;
+            let position = match target.right {
+                Right::Boolean(value) => Position::Inside(u128::from(value)),
+                Right::Node(index) => {
+                    position(value(index)?, &clause.nodes[index].domain, &field.domain)?
+                }
+            };
+            let interval = interval(target.comparison, position, count);
+            ranges
+                .entry(key)
+                .or_insert_with(|| FieldRange::full(count))
+                .intersect(interval);
+        }
+    }
+    Ok(ranges)
+}
+
+fn defined_tree(clause: &NativeClause, plan: &RelationClause, root: usize) -> bool {
+    let mut pending = vec![root];
+    while let Some(index) = pending.pop() {
+        match clause.nodes[index].expression {
+            Expr::And(left, right) | Expr::Or(left, right) | Expr::Implies(left, right) => {
+                pending.extend([left, right]);
+            }
+            Expr::Not(child) => pending.push(child),
+            _ if plan.pre[index][0] || plain(clause, index) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn supported(domain: &Domain, object: TargetObject, equation: bool) -> bool {
+    if !equation {
+        return matches!(domain, Domain::Integer { .. });
+    }
+    match domain {
+        Domain::Optional { inner, .. } => {
+            !matches!(inner.as_ref(), Domain::Binary64)
+                && supported(inner, TargetObject::Argument(0), true)
+        }
+        Domain::Binary64 => matches!(object, TargetObject::Receiver),
+        _ => true,
+    }
+}
+
+fn target_slot(
+    ir: &NativeModelIr,
+    clause: &NativeClause,
+    pre: &[u8],
+    locals: &[u128],
+    receiver: u64,
+    object: TargetObject,
+) -> Result<Option<usize>, ExpansionFailure> {
+    let TargetObject::Argument(slot) = object else {
+        return usize::try_from(receiver).map(Some).map_err(|_| broken());
+    };
+    let Some(Domain::Reference { identities, .. }) = clause
+        .parameters
+        .iter()
+        .find(|parameter| parameter.slot == slot)
+        .map(|parameter| &parameter.domain)
+    else {
+        return Ok(None);
+    };
+    let rank =
+        usize::try_from(*locals.get(slot as usize).ok_or_else(broken)?).map_err(|_| broken())?;
+    let reference = identities.get(rank).ok_or_else(broken)?;
+    for (index, object) in ir.layout.objects.iter().enumerate() {
+        if !object.contains_reference(reference) || read_bits(pre, object.presence_bit, 1)? == 0 {
+            continue;
+        }
+        let variant =
+            read_bits(pre, object.variant_bit, usize::from(object.variant_width))? as usize;
+        if object.variants.get(variant).is_some_and(|variant| {
+            variant.effective.as_ref() == Some(reference.reference.object_type())
+        }) {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+enum Position {
+    Below,
+    Inside(u128),
+    Above,
+}
+
+fn position(rank: u128, source: &Domain, field: &Domain) -> Result<Position, ExpansionFailure> {
+    if source == field {
+        return Ok(Position::Inside(rank));
+    }
+    if let (
+        Domain::Reference {
+            identities: source, ..
+        },
+        Domain::Reference {
+            identities: field, ..
+        },
+    ) = (source, field)
+    {
+        let index = usize::try_from(rank).map_err(|_| broken())?;
+        let reference = source.get(index).ok_or_else(broken)?;
+        return Ok(field
+            .iter()
+            .position(|candidate| candidate == reference)
+            .map_or(Position::Above, |index| Position::Inside(index as u128)));
+    }
+    let (Domain::Integer { lower: source, .. }, Domain::Integer { lower: field, .. }) =
+        (source, field)
+    else {
+        return Ok(Position::Above);
+    };
+    if decimal_cmp(source, field).ok_or_else(broken)?.is_lt() {
+        let Some(distance) = decimal_distance(field, source) else {
+            return Ok(Position::Below);
+        };
+        Ok(rank
+            .checked_sub(u128::from(distance))
+            .map_or(Position::Below, Position::Inside))
+    } else {
+        Ok(
+            decimal_distance(source, field).map_or(Position::Above, |distance| {
+                Position::Inside(rank + u128::from(distance))
+            }),
+        )
+    }
+}
+
+fn interval(comparison: Comparison, position: Position, count: u128) -> FieldRange {
+    let pair = match (comparison, position) {
+        (Comparison::IeeeEqual, Position::Inside(rank)) if f64::from_bits(rank as u64).is_nan() => {
+            (0, 0)
+        }
+        (Comparison::IeeeEqual, Position::Inside(rank)) if rank & ((1_u128 << 63) - 1) == 0 => {
+            return FieldRange {
+                first: 0,
+                end: 1_u128 << 64,
+                stride: 1_u128 << 63,
+            };
+        }
+        (Comparison::Equal | Comparison::IeeeEqual, Position::Inside(rank)) => (rank, rank + 1),
+        (Comparison::Less, Position::Inside(rank)) => (0, rank),
+        (Comparison::LessEqual, Position::Inside(rank)) => (0, rank + 1),
+        (Comparison::Greater, Position::Inside(rank)) => (rank + 1, count),
+        (Comparison::GreaterEqual, Position::Inside(rank)) => (rank, count),
+        (Comparison::Greater | Comparison::GreaterEqual, Position::Below)
+        | (Comparison::Less | Comparison::LessEqual, Position::Above) => (0, count),
+        _ => (0, 0),
+    };
+    FieldRange {
+        first: pair.0,
+        end: pair.1.min(count),
+        stride: 1,
+    }
+}

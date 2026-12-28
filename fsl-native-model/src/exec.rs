@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 
 use cranelift_jit::JITModule;
-use cranelift_module::{FuncId, Module};
+use cranelift_module::FuncId;
 
 /// One finalized packed-kernel module. Raw function-address casts and calls
 /// for the native model provider live here, preserving ADR-035's boundary.
@@ -41,9 +41,9 @@ impl PackedModule {
         index: usize,
         pre: &[u8],
         post: &[u8],
-        locals: &[u64],
+        locals: &[u128],
         receiver: u64,
-    ) -> Option<u64> {
+    ) -> Option<u128> {
         if pre.len() < self.state_bytes
             || post.len() < self.state_bytes
             || locals.len() < *self.local_slots.get(index)?
@@ -59,11 +59,21 @@ impl PackedModule {
         let entry = unsafe {
             std::mem::transmute::<
                 *const u8,
-                unsafe extern "C" fn(*const u8, *const u8, *const u64, u64) -> u64,
+                unsafe extern "C" fn(*const u8, *const u8, *const u128, u64, *mut u128),
             >(address)
         };
-        // SAFETY: these slices satisfy the declared ABI and live for the call.
-        Some(unsafe { entry(pre.as_ptr(), post.as_ptr(), locals.as_ptr(), receiver) })
+        let mut result = 0;
+        // SAFETY: the slices and result storage satisfy the ABI for the duration of the call.
+        unsafe {
+            entry(
+                pre.as_ptr(),
+                post.as_ptr(),
+                locals.as_ptr(),
+                receiver,
+                &mut result,
+            )
+        };
+        Some(result)
     }
 
     /// Call a finalized packed frame entry while its code remains alive.
@@ -72,7 +82,7 @@ impl PackedModule {
         index: usize,
         pre: &[u8],
         post: &mut [u8],
-        locals: &[u64],
+        locals: &[u128],
         receiver: u64,
     ) -> Option<u64> {
         if pre.len() < self.state_bytes
@@ -90,7 +100,7 @@ impl PackedModule {
         let entry = unsafe {
             std::mem::transmute::<
                 *const u8,
-                unsafe extern "C" fn(*const u8, *mut u8, *const u64, u64) -> u64,
+                unsafe extern "C" fn(*const u8, *mut u8, *const u128, u64) -> u64,
             >(address)
         };
         // SAFETY: these slices satisfy the declared ABI and live for the call.

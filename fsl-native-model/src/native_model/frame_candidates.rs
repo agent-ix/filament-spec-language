@@ -2,6 +2,7 @@
 //! Ordered candidate enumeration over the compiled native frame ABI.
 
 use super::odometer::{cardinality, Odometer};
+use super::relation::{application_ranges, FieldRanges};
 use super::{
     compile::{CompiledClauses, CompiledFrames},
     CompileError,
@@ -11,20 +12,51 @@ use fsl_eval::simulation::{
     NativeCandidateMeter, NativeCandidateWrite, NativeExpansionOrdinal, NativeFrameAction,
     NativeFrameObject, NativeModelIr, NativeOperation, NativeReferenceIdentity, NativeValueDomain,
 };
-use std::collections::BTreeMap;
 
 #[derive(Clone)]
 struct Dimension {
     slot: u32,
     radix: u128,
     first: u128,
+    stride: u128,
+}
+
+struct FieldDimension<'a> {
+    position: Dimension,
+    write: NativeCandidateWrite,
+    domain: &'a NativeValueDomain,
+    optional: bool,
+}
+
+pub(super) struct FrameTrial<'a> {
+    pub(super) locals: &'a [u128],
+    pub(super) post: Vec<u8>,
+    pub(super) charge: u64,
+    fields: &'a [FieldDimension<'a>],
+}
+
+impl FrameTrial<'_> {
+    pub(super) fn writes(&self) -> Vec<NativeCandidateWrite> {
+        self.fields
+            .iter()
+            .map(|field| field.write.clone())
+            .collect()
+    }
+
+    pub(super) fn field_ranks(&self) -> impl Iterator<Item = (&NativeValueDomain, bool, u128)> {
+        self.fields.iter().map(|field| {
+            (
+                field.domain,
+                field.optional,
+                self.locals[field.position.slot as usize],
+            )
+        })
+    }
 }
 
 /// Enumerate one operation's membership choices followed by its dynamically
 /// ordered final-state field dimensions. The frame itself is emitted by JIT.
-/// The live caller provides its next charge position to account for the
-/// trial before constructing the candidate. Diagnostic phase rows preserve
-/// their existing accounting after the frame has produced bytes.
+/// Every caller charges the trial before constructing the prospective state.
 pub(super) fn for_each_candidate(
     ir: &NativeModelIr,
     operation_index: usize,
@@ -33,15 +65,12 @@ pub(super) fn for_each_candidate(
     frames: &CompiledFrames,
     predecessor: &[u8],
     receiver: u64,
-    parameter_values: &[u64],
+    parameter_values: &[u128],
     meter: &mut NativeCandidateMeter,
-    mut next_charge: Option<&mut NativeExpansionOrdinal>,
+    next_charge: &mut NativeExpansionOrdinal,
     ctx: &mut EvalContext<'_>,
     mut visit: impl FnMut(
-        &[u64],
-        Vec<u8>,
-        Vec<NativeCandidateWrite>,
-        u64,
+        FrameTrial<'_>,
         &mut EvalContext<'_>,
     ) -> Result<(), fsl_eval::simulation::ExpansionFailure>,
 ) -> Result<(), fsl_eval::simulation::ExpansionFailure> {
@@ -58,7 +87,7 @@ pub(super) fn for_each_candidate(
         .ok_or_else(|| fsl_eval::simulation::ExpansionFailure::allocation(usize::MAX))?;
     let mut locals = Vec::new();
     locals.try_reserve_exact(local_len).map_err(|_| {
-        fsl_eval::simulation::ExpansionFailure::allocation(local_len.saturating_mul(8))
+        fsl_eval::simulation::ExpansionFailure::allocation(local_len.saturating_mul(16))
     })?;
     locals.resize(local_len, 0);
     for (slot, value) in parameter_values.iter().copied().enumerate() {
@@ -66,6 +95,15 @@ pub(super) fn for_each_candidate(
         *target = value;
     }
 
+    let ranges = application_ranges(
+        clauses,
+        clauses.relation(operation_index),
+        ir,
+        operation,
+        predecessor,
+        parameter_values,
+        receiver,
+    )?;
     let selection_dimensions = selection_dimensions(ir, operation, predecessor, receiver, &locals)?;
     let selection_radices = selection_dimensions.iter().map(|item| item.radix).collect();
     let Some(mut selections) = Odometer::new(selection_radices) else {
@@ -73,8 +111,7 @@ pub(super) fn for_each_candidate(
     };
     while let Some(digits) = selections.next() {
         for (dimension, digit) in selection_dimensions.iter().zip(digits) {
-            locals[dimension.slot as usize] =
-                u64::try_from(dimension.first + *digit).map_err(|_| broken())?;
+            locals[dimension.slot as usize] = dimension.first + *digit;
         }
         let Some(intermediate) = frames
             .apply(operation_index, predecessor, &locals, receiver)
@@ -82,9 +119,6 @@ pub(super) fn for_each_candidate(
         else {
             continue;
         };
-        let solved = clauses
-            .solved_assignments(operation_index, predecessor, &locals, receiver)
-            .map_err(compile_failure)?;
         let fields = field_dimensions(
             ir,
             operation,
@@ -92,39 +126,33 @@ pub(super) fn for_each_candidate(
             &intermediate,
             receiver,
             &locals,
-            &solved,
+            &ranges,
         )?;
-        let field_radices = fields
-            .iter()
-            .map(|(dimension, _)| dimension.radix)
-            .collect();
+        let field_radices = fields.iter().map(|field| field.position.radix).collect();
         let Some(mut values) = Odometer::new(field_radices) else {
             continue;
         };
         while let Some(digits) = values.next() {
-            for ((dimension, _), digit) in fields.iter().zip(digits) {
-                locals[dimension.slot as usize] =
-                    u64::try_from(dimension.first + *digit).map_err(|_| broken())?;
+            for (field, digit) in fields.iter().zip(digits) {
+                let dimension = &field.position;
+                locals[dimension.slot as usize] = dimension.first + *digit * dimension.stride;
             }
-            if next_charge.is_some() {
-                meter.charge(ctx)?;
-            }
+            meter.charge(ctx)?;
             if let Some(post) = frames
                 .apply(operation_index, predecessor, &locals, receiver)
                 .map_err(compile_failure)?
             {
-                if next_charge.is_none() {
-                    meter.charge(ctx)?;
-                }
-                let writes = fields
-                    .iter()
-                    .map(|(_, write)| write.clone())
-                    .collect::<Vec<_>>();
-                visit(&locals, post, writes, meter.used(), ctx)?;
+                visit(
+                    FrameTrial {
+                        locals: &locals,
+                        post,
+                        charge: meter.used(),
+                        fields: &fields,
+                    },
+                    ctx,
+                )?;
             }
-            if let Some(position) = next_charge.as_deref_mut() {
-                *position = NativeExpansionOrdinal(meter.used());
-            }
+            *next_charge = NativeExpansionOrdinal(meter.used());
         }
     }
     Ok(())
@@ -155,7 +183,7 @@ fn selection_dimensions(
     operation: &NativeOperation,
     predecessor: &[u8],
     receiver: u64,
-    locals: &[u64],
+    locals: &[u128],
 ) -> Result<Vec<Dimension>, fsl_eval::simulation::ExpansionFailure> {
     let mut dimensions = Vec::new();
     for action in &operation.frame {
@@ -200,6 +228,7 @@ fn selection_dimensions(
                     slot: *selection_slot,
                     radix: u128::from(present && (by_type || by_receiver || by_argument)) + 1,
                     first: 0,
+                    stride: 1,
                 });
             }
             NativeFrameAction::Create {
@@ -218,6 +247,7 @@ fn selection_dimensions(
                         variants.len() as u128 + 1
                     },
                     first: 0,
+                    stride: 1,
                 });
             }
             _ => {}
@@ -226,18 +256,17 @@ fn selection_dimensions(
     Ok(dimensions)
 }
 
-fn field_dimensions(
-    ir: &NativeModelIr,
+fn field_dimensions<'a>(
+    ir: &'a NativeModelIr,
     operation: &NativeOperation,
     predecessor: &[u8],
     intermediate: &[u8],
     receiver: u64,
-    locals: &[u64],
-    solved: &BTreeMap<u32, u64>,
-) -> Result<Vec<(Dimension, NativeCandidateWrite)>, fsl_eval::simulation::ExpansionFailure> {
+    locals: &[u128],
+    ranges: &FieldRanges,
+) -> Result<Vec<FieldDimension<'a>>, fsl_eval::simulation::ExpansionFailure> {
     let mut result = Vec::new();
     for (object_index, object) in ir.layout.objects.iter().enumerate() {
-        let is_receiver = u64::try_from(object_index).map_err(|_| broken())? == receiver;
         if read_bits(intermediate, object.presence_bit, 1)? == 0 {
             continue;
         }
@@ -273,18 +302,26 @@ fn field_dimensions(
                     continue;
                 }
                 for field in &created_variant.fields {
-                    result.push((
-                        Dimension {
+                    result.push(FieldDimension {
+                        position: Dimension {
                             slot: field.value_slot,
                             radix: field_cardinality(&field.domain, field.optional)
                                 .ok_or_else(broken)?,
                             first: 0,
+                            stride: 1,
                         },
-                        NativeCandidateWrite {
+                        write: NativeCandidateWrite {
                             object: u32::try_from(object_index).map_err(|_| broken())?,
                             field: field.field,
                         },
-                    ));
+                        domain: &variant
+                            .fields
+                            .iter()
+                            .find(|candidate| candidate.index == field.field)
+                            .ok_or_else(broken)?
+                            .domain,
+                        optional: field.optional,
+                    });
                 }
             }
             continue;
@@ -303,34 +340,28 @@ fn field_dimensions(
                 _ => None,
             });
             if let Some(slot) = slot {
-                result.push((
-                    Dimension {
+                result.push(FieldDimension {
+                    position: Dimension {
                         slot,
-                        radix: match is_receiver.then(|| solved.get(&field.index)).flatten() {
-                            Some(value) => {
-                                let value = u128::from(*value);
-                                let count = field_cardinality(&field.domain, field.optional)
-                                    .ok_or_else(broken)?;
-                                if value >= count {
-                                    return Err(broken());
-                                }
-                                1
-                            }
+                        radix: match ranges.get(&(object_index, field.index)) {
+                            Some(range) => range.len(),
                             None => field_cardinality(&field.domain, field.optional)
                                 .ok_or_else(broken)?,
                         },
-                        first: u128::from(
-                            is_receiver
-                                .then(|| solved.get(&field.index).copied())
-                                .flatten()
-                                .unwrap_or(0),
-                        ),
+                        first: ranges
+                            .get(&(object_index, field.index))
+                            .map_or(0, |range| range.first),
+                        stride: ranges
+                            .get(&(object_index, field.index))
+                            .map_or(1, |range| range.stride),
                     },
-                    NativeCandidateWrite {
+                    write: NativeCandidateWrite {
                         object: u32::try_from(object_index).map_err(|_| broken())?,
                         field: field.index,
                     },
-                ));
+                    domain: &field.domain,
+                    optional: field.optional,
+                });
             }
         }
     }

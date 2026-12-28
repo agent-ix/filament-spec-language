@@ -690,10 +690,14 @@ pub enum NativeExpression {
     And(usize, usize),
     /// Short-circuit disjunction.
     Or(usize, usize),
+    /// Short-circuit implication.
+    Implies(usize, usize),
     /// Scalar equality.
     Equal(usize, usize),
     /// Scalar inequality.
     NotEqual(usize, usize),
+    /// IEEE numerical equality, distinct from exact value identity.
+    IeeeEqual(usize, usize),
     /// Bounded-integer less-than.
     Less(usize, usize),
     /// Bounded-integer less-than or equal.
@@ -1400,16 +1404,16 @@ fn lower_expression<E, Child: Copy>(
                 NativeExpression::Or(child(*left), child(*right))
             }
             filament_checked::node::Connective::Implies => {
-                return Err(NativeIrExportError::Unsupported {
-                    kind: NativeIrUnsupported::Expression,
-                    locus,
-                });
+                NativeExpression::Implies(child(*left), child(*right))
             }
         },
         NodeKind::Equality(operator, _, left, right) => match operator {
             EqualityOperator::Equal => NativeExpression::Equal(child(*left), child(*right)),
             EqualityOperator::NotEqual => NativeExpression::NotEqual(child(*left), child(*right)),
         },
+        NodeKind::IeeeNumericEquality(left, right) => {
+            NativeExpression::IeeeEqual(child(*left), child(*right))
+        }
         NodeKind::Order(operator, kind, left, right)
             if *kind == filament_checked::node::OrderedKind::Integers =>
         {
@@ -1857,30 +1861,23 @@ pub enum NativeParentRangeError {
     RowsNotStrictlyIncreasing,
 }
 
-/// A bounded half-open range over canonical candidate row ordinals.
+/// A bounded page size for a single traversal of the canonical candidate stream.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NativeCandidateRange {
-    start: NativeRowOrdinal,
     row_limit: std::num::NonZeroUsize,
 }
 
 impl NativeCandidateRange {
-    /// Request at most `row_limit` rows beginning at the global candidate ordinal.
+    /// Request at most `row_limit` rows per callback.
     #[must_use]
-    pub const fn new(start: NativeRowOrdinal, row_limit: std::num::NonZeroUsize) -> Self {
-        Self { start, row_limit }
-    }
-
-    /// First candidate ordinal requested from this ordered parent stream.
-    #[must_use]
-    pub const fn start(self) -> NativeRowOrdinal {
-        self.start
+    pub const fn new(row_limit: std::num::NonZeroUsize) -> Self {
+        Self { row_limit }
     }
 
     /// Maximum number of candidate rows returned.
     #[must_use]
-    pub const fn row_limit(self) -> usize {
-        self.row_limit.get()
+    pub const fn row_limit(self) -> std::num::NonZeroUsize {
+        self.row_limit
     }
 }
 
@@ -2007,7 +2004,7 @@ pub enum NativeCandidatePhase {
 pub struct NativePreparedCandidateRow {
     /// Parent row that owns this candidate occurrence.
     pub parent: NativeParentOrdinal,
-    /// Global canonical row identity, stable across all batches.
+    /// Canonical row ordinal within this parent, stable across all its pages.
     pub ordinal: NativeRowOrdinal,
     /// Operation index in the checked native model.
     pub operation: u32,
@@ -2017,8 +2014,8 @@ pub struct NativePreparedCandidateRow {
     pub parameters: Vec<NativeCandidateValue>,
     /// Frame selections and field values in checked candidate order.
     pub frame_values: Vec<NativeCandidateValue>,
-    /// Exact `u64` locals already bound by the CPU provider for the clause.
-    pub bound_locals: Vec<u64>,
+    /// Full-width finite ranks already bound by the CPU provider for the clause.
+    pub bound_locals: Vec<u128>,
     /// Selected checked postcondition identity for clause verification.
     pub postcondition: Option<NativePostconditionIdentity>,
     /// Exact packed predecessor bytes owned and produced by the CPU path.
@@ -2089,6 +2086,8 @@ pub enum NativeCandidatePhaseDisposition {
 /// One verifier result, correlated to its exact global row ordinal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NativeCandidatePhaseOutcome {
+    /// The parent owning the input row.
+    pub parent: NativeParentOrdinal,
     /// The input row this result answers.
     pub ordinal: NativeRowOrdinal,
     /// The candidate's disposition for this phase only.
@@ -2107,7 +2106,9 @@ pub struct NativeCandidatePhaseReply {
 /// Exact existing expansion failure with its originating candidate identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeCandidatePhaseStop {
+    parent: Option<NativeParentOrdinal>,
     ordinal: NativeRowOrdinal,
+    expansion_ordinal: Option<super::native_expansion::NativeExpansionOrdinal>,
     failure: crate::simulation::ExpansionFailure,
 }
 
@@ -2119,10 +2120,47 @@ impl NativeCandidatePhaseStop {
         ordinal: NativeRowOrdinal,
         failure: crate::simulation::ExpansionFailure,
     ) -> Result<Self, NativeCandidateBatchError> {
-        if !batch.rows.iter().any(|row| row.ordinal == ordinal) && batch.next_row != Some(ordinal) {
-            return Err(NativeCandidateBatchError::StopOrdinalMismatch);
+        let row = batch.rows.iter().find(|row| row.ordinal == ordinal);
+        let parent = match row {
+            Some(row) => Some(row.parent),
+            None if batch.next_row == Some(ordinal) => batch.rows.last().map(|row| row.parent),
+            None => return Err(NativeCandidateBatchError::StopOrdinalMismatch),
+        };
+        Ok(Self {
+            parent,
+            ordinal,
+            expansion_ordinal: None,
+            failure,
+        })
+    }
+
+    /// Attribute an enumeration stop before a row could be prepared.
+    #[must_use]
+    pub fn enumeration(
+        parent: NativeParentOrdinal,
+        ordinal: NativeRowOrdinal,
+        stop: super::native_expansion::NativeExpansionStop,
+    ) -> Self {
+        Self {
+            parent: Some(parent),
+            ordinal,
+            expansion_ordinal: Some(stop.ordinal),
+            failure: stop.failure,
         }
-        Ok(Self { ordinal, failure })
+    }
+
+    /// Parent that originated the stop when known.
+    #[must_use]
+    pub const fn parent(&self) -> Option<NativeParentOrdinal> {
+        self.parent
+    }
+
+    /// Exact native expansion charge position, for provider enumeration stops.
+    #[must_use]
+    pub const fn expansion_ordinal(
+        &self,
+    ) -> Option<super::native_expansion::NativeExpansionOrdinal> {
+        self.expansion_ordinal
     }
 
     /// Candidate row that originated this stop.
@@ -2232,7 +2270,7 @@ impl NativePreparedCandidateBatch {
             .rows
             .iter()
             .zip(&reply.outcomes)
-            .any(|(row, outcome)| row.ordinal != outcome.ordinal)
+            .any(|(row, outcome)| row.parent != outcome.parent || row.ordinal != outcome.ordinal)
         {
             return Err(NativeCandidateBatchError::OrdinalMismatch);
         }
@@ -2316,6 +2354,10 @@ pub trait NativeCandidatePhaseVerifier: Send + Sync {
         batch: &NativePostconditionBatch,
     ) -> Result<NativeCandidatePhaseReply, NativeCandidatePhaseStop>;
 }
+
+/// Synchronously consume one bounded page before the provider advances any further.
+pub type NativePostconditionVisitor<'a> =
+    dyn FnMut(&NativePostconditionBatch) -> Result<(), NativeCandidatePhaseStop> + 'a;
 
 /// One invariant outcome in checked invariant order and fixed object order.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2563,10 +2605,12 @@ mod packed_view_tests {
                 phase: NativeCandidatePhase::Precondition,
                 outcomes: vec![
                     NativeCandidatePhaseOutcome {
+                        parent: batch.rows()[0].parent,
                         ordinal: batch.rows()[0].ordinal,
                         disposition: NativeCandidatePhaseDisposition::Accepted,
                     },
                     NativeCandidatePhaseOutcome {
+                        parent: batch.rows()[1].parent,
                         ordinal: batch.rows()[1].ordinal,
                         disposition: NativeCandidatePhaseDisposition::Rejected,
                     },
@@ -2578,10 +2622,12 @@ mod packed_view_tests {
             phase: NativeCandidatePhase::Precondition,
             outcomes: vec![
                 NativeCandidatePhaseOutcome {
+                    parent: batch.rows()[1].parent,
                     ordinal: batch.rows()[1].ordinal,
                     disposition: NativeCandidatePhaseDisposition::Accepted,
                 },
                 NativeCandidatePhaseOutcome {
+                    parent: batch.rows()[0].parent,
                     ordinal: batch.rows()[0].ordinal,
                     disposition: NativeCandidatePhaseDisposition::Accepted,
                 },

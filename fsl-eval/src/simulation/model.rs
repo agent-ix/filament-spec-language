@@ -1738,34 +1738,15 @@ pub trait NativeSuccessorKernel: Send + Sync {
         None
     }
 
-    /// Prepare the first bounded batch of ordered postcondition occurrences
-    /// for a CPU-owned predecessor. Candidate enumeration and frame writes
-    /// remain in the provider; the returned rows are inputs to an optional
-    /// phase verifier only.
-    fn prepare_postcondition_batch(
-        &self,
-        _system: &ModelSystem<'_>,
-        _state: &ModelSimState,
-        _start: native_ir::NativeRowOrdinal,
-        _row_limit: std::num::NonZeroUsize,
-        _ctx: &mut EvalContext<'_>,
-    ) -> Option<Result<native_ir::NativePostconditionBatch, native_ir::NativeCandidatePhaseStop>>
-    {
-        None
-    }
-
-    /// Prepare a bounded postcondition batch across an ordered range of
-    /// already packed parents. Candidate ordinals are global across this
-    /// parent range, and the provider remains responsible for all enumeration,
-    /// writes, charging and exact stop attribution.
-    fn prepare_postcondition_range(
+    /// Visit bounded postcondition pages in parent and candidate order.
+    fn visit_postcondition_range(
         &self,
         _system: &ModelSystem<'_>,
         _parents: &native_ir::NativeParentRange,
         _range: native_ir::NativeCandidateRange,
         _ctx: &mut EvalContext<'_>,
-    ) -> Option<Result<native_ir::NativePostconditionBatch, native_ir::NativeCandidatePhaseStop>>
-    {
+        _visit: &mut native_ir::NativePostconditionVisitor<'_>,
+    ) -> Option<Result<(), native_ir::NativeCandidatePhaseStop>> {
         None
     }
 }
@@ -4461,7 +4442,7 @@ impl<'a> ModelSystem<'a> {
         operation: &native_ir::NativeOperation,
         layout: &NativeStateLayout,
         receiver: u32,
-        encoded_arguments: &[u64],
+        encoded_arguments: &[u128],
         ctx: &EvalContext<'_>,
     ) -> Result<(ModelTransition, Vec<Value>), ExpansionFailure> {
         let application = self
@@ -4556,38 +4537,20 @@ impl<'a> ModelSystem<'a> {
             .and_then(|kernel| kernel.candidate_phase_verifier())
     }
 
-    /// Ask the installed native provider for a bounded, CPU-enumerated batch
-    /// of postcondition inputs beginning at `start`. Pass the previous batch's
-    /// `next_row` to continue the canonical stream. `None` means that provider
-    /// does not publish this optional diagnostic seam.
-    #[implements("FR-1070-AC-5")]
-    pub fn native_prepare_postcondition_batch(
-        &self,
-        state: &ModelSimState,
-        start: native_ir::NativeRowOrdinal,
-        row_limit: std::num::NonZeroUsize,
-        ctx: &mut EvalContext<'_>,
-    ) -> Option<Result<native_ir::NativePostconditionBatch, native_ir::NativeCandidatePhaseStop>>
-    {
-        self.native_successors.get().and_then(|kernel| {
-            kernel.prepare_postcondition_batch(self, state, start, row_limit, ctx)
-        })
-    }
-
-    /// Ask the installed native provider for a bounded, ordered postcondition
-    /// range over caller-owned packed parents. Candidate ordinals are global
-    /// across the supplied parent range and continue through `range.start()`.
-    #[implements("FR-1070-AC-5")]
-    pub fn native_prepare_postcondition_range(
+    /// Visit bounded pages over caller-owned packed parents. Each row's parent
+    /// and row ordinals identify it across pages and parent partitions. The
+    /// callback runs before preparing or charging the next page.
+    #[implements("FR-1070-AC-1")]
+    pub fn native_visit_postcondition_range(
         &self,
         parents: &native_ir::NativeParentRange,
         range: native_ir::NativeCandidateRange,
         ctx: &mut EvalContext<'_>,
-    ) -> Option<Result<native_ir::NativePostconditionBatch, native_ir::NativeCandidatePhaseStop>>
-    {
+        visit: &mut native_ir::NativePostconditionVisitor<'_>,
+    ) -> Option<Result<(), native_ir::NativeCandidatePhaseStop>> {
         self.native_successors
             .get()
-            .and_then(|kernel| kernel.prepare_postcondition_range(self, parents, range, ctx))
+            .and_then(|kernel| kernel.visit_postcondition_range(self, parents, range, ctx, visit))
     }
 
     /// Materialize one fully evaluated native candidate. This path only
@@ -7871,7 +7834,7 @@ fn native_operation_frame<E>(
 fn native_value_from_ordinal(
     value_type: &ValueType,
     domain: &NativeValueDomain,
-    ordinal: u64,
+    ordinal: u128,
     _ctx: &EvalContext<'_>,
 ) -> Result<Value, ExpansionFailure> {
     use native_ir::NativeValueDomain as Domain;
@@ -7880,7 +7843,8 @@ fn native_value_from_ordinal(
         (ValueType::Float(float_type), Domain::Binary64)
             if float_type.width() == filament_exact::IeeeWidth::Binary64 =>
         {
-            Value::Float(filament_exact::IeeeValue::binary64(ordinal))
+            let bits = u64::try_from(ordinal).map_err(|_| ExpansionFailure::fault(BROKEN))?;
+            Value::Float(filament_exact::IeeeValue::binary64(bits))
         }
         (
             ValueType::Int(_),
@@ -7890,8 +7854,9 @@ fn native_value_from_ordinal(
                 ..
             },
         ) => {
+            let offset = u64::try_from(ordinal).map_err(|_| ExpansionFailure::fault(BROKEN))?;
             let value = integer_arithmetic(
-                IntegerArithmetic::Add(lower_value, &Integer::from(ordinal)),
+                IntegerArithmetic::Add(lower_value, &Integer::from(offset)),
                 _ctx,
             )
             .map_err(ExpansionFailure::from_stop)?;

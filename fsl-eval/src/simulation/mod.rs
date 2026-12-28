@@ -49,9 +49,10 @@ pub use model::native_ir::{
     NativePackedParentRow, NativePackedRowError, NativePackedVariantRow, NativePackedWordOrder,
     NativeParameter, NativeParameterIdentityOrder, NativeParentOrdinal, NativeParentRange,
     NativeParentRangeError, NativePostconditionBatch, NativePostconditionIdentity,
-    NativePreparedCandidateRow, NativeRank, NativeReceiverIdentityOrder, NativeReferenceIdentity,
-    NativeRowOrdinal, NativeSourceLocus, NativeStateLayout, NativeSuccessorDuplicatePolicy,
-    NativeSuccessorIdentityOrder, NativeValueDomain, NativeVariantLayout,
+    NativePostconditionVisitor, NativePreparedCandidateRow, NativeRank,
+    NativeReceiverIdentityOrder, NativeReferenceIdentity, NativeRowOrdinal, NativeSourceLocus,
+    NativeStateLayout, NativeSuccessorDuplicatePolicy, NativeSuccessorIdentityOrder,
+    NativeValueDomain, NativeVariantLayout,
 };
 pub use model::NativeCandidateMeter;
 pub use model::{

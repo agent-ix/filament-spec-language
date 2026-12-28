@@ -4,9 +4,12 @@
 //! Clause entries use the immutable packed state as their only state input.
 //! The operation/frame emitter builds on the same value and packed-bit ABI.
 
-use super::{frame_candidates::reference_codes, CompileError};
+use super::{frame_candidates::reference_codes, relation::RelationClause, CompileError};
 use crate::exec::PackedModule;
-use cranelift_codegen::ir::{types, AbiParam, InstBuilder, MemFlagsData, Value};
+use cranelift_codegen::ir::{
+    condcodes::{FloatCC, IntCC},
+    types, AbiParam, InstBuilder, MemFlagsData, Value,
+};
 use cranelift_control::ControlPlane;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
@@ -16,7 +19,6 @@ use fsl_eval::simulation::{
     NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeModelIr, NativeObservation,
     NativeValueDomain,
 };
-use std::collections::BTreeMap;
 
 type ClauseEntry = usize;
 type FrameEntry = usize;
@@ -26,7 +28,7 @@ pub(super) struct CompiledClauses {
     invariants: Vec<usize>,
     preconditions: Vec<Vec<usize>>,
     postconditions: Vec<Vec<usize>>,
-    assignments: BTreeMap<(usize, u32), usize>,
+    relations: Vec<Vec<RelationClause>>,
 }
 
 impl CompiledClauses {
@@ -43,8 +45,8 @@ impl CompiledClauses {
             AbiParam::new(pointer),    // post/current-state packed bytes
             AbiParam::new(pointer),    // local packed ordinals
             AbiParam::new(types::I64), // receiver identity ordinal
+            AbiParam::new(pointer),    // full-width result rank
         ]);
-        signature.returns.push(AbiParam::new(types::I64));
 
         let mut clauses = Vec::new();
         let invariants = (0..ir.invariants.len()).collect::<Vec<_>>();
@@ -59,30 +61,24 @@ impl CompiledClauses {
             clauses.extend(operation.postconditions.iter().cloned());
             postconditions.push((post_start..clauses.len()).collect());
         }
-        let mut assignment_clauses = BTreeMap::new();
-        for (operation_index, operation) in ir.operations.iter().enumerate() {
-            let mut found = BTreeMap::<u32, NativeClause>::new();
-            let mut ambiguous = std::collections::BTreeSet::new();
-            for clause in &operation.postconditions {
-                for (field, value_node) in direct_post_assignments(clause) {
-                    if found.contains_key(&field) {
-                        ambiguous.insert(field);
-                    } else {
-                        let mut value = clause.clone();
-                        value.root = value_node;
-                        found.insert(field, value);
-                    }
+        let relations = ir
+            .operations
+            .iter()
+            .map(|operation| {
+                if operation
+                    .frame
+                    .iter()
+                    .any(|action| !matches!(action, NativeFrameAction::WriteField { .. }))
+                {
+                    return Vec::new();
                 }
-            }
-            for field in ambiguous {
-                found.remove(&field);
-            }
-            for (field, clause) in found {
-                let index = clauses.len();
-                clauses.push(clause);
-                assignment_clauses.insert((operation_index, field), index);
-            }
-        }
+                operation
+                    .postconditions
+                    .iter()
+                    .map(|clause| RelationClause::compile(clause, &mut clauses))
+                    .collect()
+            })
+            .collect();
         let ids = clauses
             .iter()
             .enumerate()
@@ -112,10 +108,7 @@ impl CompiledClauses {
             invariants,
             preconditions,
             postconditions,
-            assignments: assignment_clauses
-                .into_iter()
-                .map(|(key, index)| (key, index))
-                .collect(),
+            relations,
         })
     }
 
@@ -140,7 +133,7 @@ impl CompiledClauses {
         index: usize,
         pre: &[u8],
         post: &[u8],
-        locals: &[u64],
+        locals: &[u128],
         receiver: u64,
     ) -> Result<bool, CompileError> {
         let entry = self.entry(index).ok_or(CompileError::MalformedIr)?;
@@ -150,107 +143,20 @@ impl CompiledClauses {
             .ok_or(CompileError::MalformedIr)
     }
 
-    pub(super) fn solved_assignments(
+    pub(super) fn relation(&self, operation: usize) -> &[RelationClause] {
+        &self.relations[operation]
+    }
+
+    pub(super) fn rank(
         &self,
-        operation: usize,
+        entry: usize,
         pre: &[u8],
-        locals: &[u64],
+        locals: &[u128],
         receiver: u64,
-    ) -> Result<BTreeMap<u32, u64>, CompileError> {
-        let mut solved = BTreeMap::new();
-        for (&(owner, field), &entry) in &self.assignments {
-            if owner != operation {
-                continue;
-            }
-            let value = self
-                .code
-                .call_clause(entry, pre, pre, locals, receiver)
-                .ok_or(CompileError::MalformedIr)?;
-            solved.insert(field, value);
-        }
-        Ok(solved)
-    }
-}
-
-fn direct_post_assignments(clause: &NativeClause) -> Vec<(u32, usize)> {
-    let mut conjuncts = Vec::new();
-    collect_conjuncts(clause, clause.root, &mut conjuncts);
-    let direct = |field_node: usize, value_node: usize| {
-        let field_expression = clause.nodes.get(field_node)?;
-        let NativeExpression::Field {
-            object: None,
-            field,
-            observation: NativeObservation::Post,
-        } = &field_expression.expression
-        else {
-            return None;
-        };
-        let value = clause.nodes.get(value_node)?;
-        (field_expression.domain == value.domain
-            && !reads_post_state(clause, value_node, &mut vec![false; clause.nodes.len()]))
-        .then_some((*field, value_node))
-    };
-    conjuncts
-        .into_iter()
-        .filter_map(|node| {
-            let NativeExpression::Equal(left, right) = &clause.nodes.get(node)?.expression else {
-                return None;
-            };
-            direct(*left, *right).or_else(|| direct(*right, *left))
-        })
-        .collect()
-}
-
-/// Only conjunctions preserve an independently solved assignment. Disjunctions,
-/// negations, and post-state dependencies stay on the full enumerating path.
-fn collect_conjuncts(clause: &NativeClause, node: usize, result: &mut Vec<usize>) {
-    match clause.nodes.get(node).map(|entry| &entry.expression) {
-        Some(NativeExpression::And(left, right)) => {
-            collect_conjuncts(clause, *left, result);
-            collect_conjuncts(clause, *right, result);
-        }
-        Some(_) => result.push(node),
-        None => {}
-    }
-}
-
-fn reads_post_state(clause: &NativeClause, node: usize, visited: &mut [bool]) -> bool {
-    let Some(seen) = visited.get_mut(node) else {
-        return true;
-    };
-    if *seen {
-        return false;
-    }
-    *seen = true;
-    let Some(entry) = clause.nodes.get(node) else {
-        return true;
-    };
-    match &entry.expression {
-        NativeExpression::Field {
-            observation,
-            object,
-            ..
-        } => {
-            *observation != NativeObservation::Pre
-                || object.is_some_and(|child| reads_post_state(clause, child, visited))
-        }
-        NativeExpression::Present(value)
-        | NativeExpression::Unwrap(value)
-        | NativeExpression::Some(value)
-        | NativeExpression::Not(value)
-        | NativeExpression::Coerce { value, .. } => reads_post_state(clause, *value, visited),
-        NativeExpression::Pre(_) => false,
-        NativeExpression::And(left, right)
-        | NativeExpression::Or(left, right)
-        | NativeExpression::Equal(left, right)
-        | NativeExpression::NotEqual(left, right)
-        | NativeExpression::Less(left, right)
-        | NativeExpression::LessEqual(left, right)
-        | NativeExpression::Greater(left, right)
-        | NativeExpression::GreaterEqual(left, right) => {
-            reads_post_state(clause, *left, visited) || reads_post_state(clause, *right, visited)
-        }
-        NativeExpression::Literal(_) | NativeExpression::Local(_) => false,
+    ) -> Result<u128, CompileError> {
+        self.code
+            .call_clause(entry, pre, pre, locals, receiver)
+            .ok_or(CompileError::MalformedIr)
     }
 }
 
@@ -311,7 +217,7 @@ impl CompiledFrames {
         &self,
         operation: usize,
         predecessor: &[u8],
-        locals: &[u64],
+        locals: &[u128],
         receiver: u64,
     ) -> Result<Option<Vec<u8>>, CompileError> {
         let Some(entry) = self.entry(operation) else {
@@ -451,7 +357,7 @@ fn emit_frame(
                         selected_identity,
                         i64::try_from(object_index).map_err(|_| CompileError::MalformedIr)?,
                     );
-                    let selected = load_local(&mut builder, *locals, *selection_slot)?;
+                    let selected = load_word_local(&mut builder, *locals, *selection_slot)?;
                     let selected = builder.ins().icmp_imm(
                         cranelift_codegen::ir::condcodes::IntCC::NotEqual,
                         selected,
@@ -501,7 +407,7 @@ fn emit_frame(
                                         })
                                     });
                                 let Some(rank) = rank else { continue };
-                                let argument = load_local(&mut builder, *locals, *parameter)?;
+                                let argument = load_word_local(&mut builder, *locals, *parameter)?;
                                 let matches = builder.ins().icmp_imm(
                                     cranelift_codegen::ir::condcodes::IntCC::Equal,
                                     argument,
@@ -549,7 +455,7 @@ fn emit_frame(
                     .objects
                     .get(object_index)
                     .ok_or(CompileError::MalformedIr)?;
-                let choice = load_local(&mut builder, *locals, *choice_slot)?;
+                let choice = load_word_local(&mut builder, *locals, *choice_slot)?;
                 let pre_present = read_bits(&mut builder, *pre, layout.presence_bit, 1)?;
                 let absent = builder.ins().icmp_imm(
                     cranelift_codegen::ir::condcodes::IntCC::Equal,
@@ -703,15 +609,19 @@ fn load_local(
     locals: Value,
     slot: u32,
 ) -> Result<Value, CompileError> {
-    let offset = i32::try_from(
-        u64::from(slot)
-            .checked_mul(8)
-            .ok_or(CompileError::MalformedIr)?,
-    )
-    .map_err(|_| CompileError::MalformedIr)?;
+    let offset = i32::try_from(u64::from(slot) * 16).map_err(|_| CompileError::MalformedIr)?;
     Ok(builder
         .ins()
-        .load(types::I64, MemFlagsData::new(), locals, offset))
+        .load(types::I128, MemFlagsData::new(), locals, offset))
+}
+
+fn load_word_local(
+    builder: &mut FunctionBuilder<'_>,
+    locals: Value,
+    slot: u32,
+) -> Result<Value, CompileError> {
+    let value = load_local(builder, locals, slot)?;
+    Ok(builder.ins().ireduce(types::I64, value))
 }
 
 fn frame_object_value(
@@ -724,7 +634,7 @@ fn frame_object_value(
         NativeFrameObject::Fixed(index) => builder.ins().iconst(types::I64, i64::from(*index)),
         NativeFrameObject::Receiver(0) => *receiver,
         NativeFrameObject::Receiver(_) => return Err(CompileError::MalformedIr),
-        NativeFrameObject::Parameter(index) => load_local(builder, *locals, *index)?,
+        NativeFrameObject::Parameter(index) => load_word_local(builder, *locals, *index)?,
     })
 }
 
@@ -748,41 +658,40 @@ fn lower_field_write(
     else {
         return Ok(());
     };
-    if field.optional {
-        let present =
-            builder
-                .ins()
-                .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::NotEqual, value, 0);
-        let present = builder.ins().band(present, guard);
-        let present_value = builder.ins().iconst(types::I64, 1);
-        write_bits_if(builder, output, field.bit_offset, 1, present_value, present)?;
-        let absent =
-            builder
-                .ins()
-                .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::Equal, value, 0);
-        let absent = builder.ins().band(absent, guard);
-        let absent_value = builder.ins().iconst(types::I64, 0);
-        write_bits_if(builder, output, field.bit_offset, 1, absent_value, absent)?;
-        let payload = builder.ins().iadd_imm(value, -1);
-        write_bits_if(
-            builder,
-            output,
-            field.bit_offset + 1,
-            usize::from(field.bit_width) - 1,
-            payload,
-            present,
-        )?;
-    } else {
-        write_bits_if(
-            builder,
-            output,
-            field.bit_offset,
-            usize::from(field.bit_width),
-            value,
-            guard,
-        )?;
+    let options = field_option_depth(field);
+    let mut rank = value;
+    let zero = wide_constant(builder, 0);
+    let mut ancestor_present = builder.ins().iconst(types::I8, 1);
+    for layer in 0..options {
+        let has_rank = builder.ins().icmp(IntCC::NotEqual, rank, zero);
+        ancestor_present = builder.ins().band(ancestor_present, has_rank);
+        let tag = builder.ins().uextend(types::I64, ancestor_present);
+        write_bits_if(builder, output, field.bit_offset + layer, 1, tag, guard)?;
+        let one = wide_constant(builder, 1);
+        let payload = builder.ins().isub(rank, one);
+        rank = builder.ins().select(ancestor_present, payload, zero);
     }
-    Ok(())
+    let payload = builder.ins().ireduce(types::I64, rank);
+    write_bits_if(
+        builder,
+        output,
+        field.bit_offset + options,
+        usize::from(field.bit_width)
+            .checked_sub(options)
+            .ok_or(CompileError::MalformedIr)?,
+        payload,
+        guard,
+    )
+}
+
+fn field_option_depth(field: &fsl_eval::simulation::NativeFieldLayout) -> usize {
+    let mut depth = usize::from(field.optional);
+    let mut domain = &field.domain;
+    while let NativeValueDomain::Optional { inner, .. } = domain {
+        depth += 1;
+        domain = inner;
+    }
+    depth
 }
 
 fn write_bits_if(
@@ -844,7 +753,7 @@ fn emit_clause(
     builder.append_block_params_for_function_params(entry);
     builder.switch_to_block(entry);
     let params = builder.block_params(entry).to_vec();
-    let [pre, post, locals, receiver] = params.as_slice() else {
+    let [pre, post, locals, receiver, result] = params.as_slice() else {
         return Err(CompileError::Abi);
     };
     let mut pre_values = Vec::with_capacity(clause.nodes.len());
@@ -882,7 +791,8 @@ fn emit_clause(
         lowered.push(value);
     }
     let root = *lowered.get(clause.root).ok_or(CompileError::MalformedIr)?;
-    builder.ins().return_(&[root]);
+    builder.ins().store(MemFlagsData::new(), root, *result, 0);
+    builder.ins().return_(&[]);
     builder.seal_all_blocks();
     builder.finalize(module.target_config());
     // Compile into the temporary Cranelift context first. Its code buffer is
@@ -932,7 +842,7 @@ fn lower_expression(
                 builder
                     .ins()
                     .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::NotEqual, value, 0);
-            builder.ins().uextend(types::I64, present)
+            builder.ins().uextend(types::I128, present)
         }
         NativeExpression::Unwrap(value) => {
             let value = prior_value(*value)?;
@@ -946,17 +856,7 @@ fn lower_expression(
             let value = prior_value(*value)?;
             builder.ins().iadd_imm(value, 1)
         }
-        NativeExpression::Local(slot) => {
-            let offset = i32::try_from(
-                u64::from(*slot)
-                    .checked_mul(8)
-                    .ok_or(CompileError::MalformedIr)?,
-            )
-            .map_err(|_| CompileError::MalformedIr)?;
-            builder
-                .ins()
-                .load(types::I64, MemFlagsData::new(), *locals, offset)
-        }
+        NativeExpression::Local(slot) => load_local(builder, *locals, *slot)?,
         NativeExpression::Coerce {
             value,
             lower,
@@ -1007,12 +907,12 @@ fn lower_expression(
             {
                 let offset = decimal_distance(source_lower, target_lower)
                     .ok_or(CompileError::MalformedIr)?;
-                let offset = builder.ins().iconst(types::I64, offset as i64);
+                let offset = wide_constant(builder, u128::from(offset));
                 builder.ins().iadd(value, offset)
             } else {
                 let offset = decimal_distance(target_lower, source_lower)
                     .ok_or(CompileError::MalformedIr)?;
-                let offset = builder.ins().iconst(types::I64, offset as i64);
+                let offset = wide_constant(builder, u128::from(offset));
                 builder.ins().isub(value, offset)
             }
         }
@@ -1031,7 +931,8 @@ fn lower_expression(
                 }
             };
             let selected = if let Some(object) = object {
-                prior_value(*object)?
+                let value = prior_value(*object)?;
+                builder.ins().ireduce(types::I64, value)
             } else {
                 *receiver
             };
@@ -1053,7 +954,7 @@ fn lower_expression(
                 builder
                     .ins()
                     .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::Equal, value, 0);
-            builder.ins().uextend(types::I64, truth)
+            builder.ins().uextend(types::I128, truth)
         }
         NativeExpression::And(left, right) => {
             let left = prior_value(*left)?;
@@ -1067,69 +968,127 @@ fn lower_expression(
                     .ins()
                     .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::NotEqual, right, 0);
             let both = builder.ins().band(left, right);
-            builder.ins().uextend(types::I64, both)
+            builder.ins().uextend(types::I128, both)
         }
-        NativeExpression::Or(left, right) => {
+        NativeExpression::Or(left, right) | NativeExpression::Implies(left, right) => {
             let left = prior_value(*left)?;
             let right = prior_value(*right)?;
-            let left =
-                builder
-                    .ins()
-                    .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::NotEqual, left, 0);
+            let left_condition = if matches!(expression, NativeExpression::Implies(..)) {
+                IntCC::Equal
+            } else {
+                IntCC::NotEqual
+            };
+            let left = builder.ins().icmp_imm(left_condition, left, 0);
             let right =
                 builder
                     .ins()
                     .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::NotEqual, right, 0);
             let either = builder.ins().bor(left, right);
-            builder.ins().uextend(types::I64, either)
+            builder.ins().uextend(types::I128, either)
         }
-        NativeExpression::Equal(left, right) => compare(
-            builder,
-            prior_value(*left)?,
-            prior_value(*right)?,
-            cranelift_codegen::ir::condcodes::IntCC::Equal,
-        ),
-        NativeExpression::NotEqual(left, right) => compare(
-            builder,
-            prior_value(*left)?,
-            prior_value(*right)?,
-            cranelift_codegen::ir::condcodes::IntCC::NotEqual,
-        ),
-        NativeExpression::Less(left, right) => compare(
-            builder,
-            prior_value(*left)?,
-            prior_value(*right)?,
-            cranelift_codegen::ir::condcodes::IntCC::UnsignedLessThan,
-        ),
-        NativeExpression::LessEqual(left, right) => compare(
-            builder,
-            prior_value(*left)?,
-            prior_value(*right)?,
-            cranelift_codegen::ir::condcodes::IntCC::UnsignedLessThanOrEqual,
-        ),
-        NativeExpression::Greater(left, right) => compare(
-            builder,
-            prior_value(*left)?,
-            prior_value(*right)?,
-            cranelift_codegen::ir::condcodes::IntCC::UnsignedGreaterThan,
-        ),
-        NativeExpression::GreaterEqual(left, right) => compare(
-            builder,
-            prior_value(*left)?,
-            prior_value(*right)?,
-            cranelift_codegen::ir::condcodes::IntCC::UnsignedGreaterThanOrEqual,
-        ),
+        NativeExpression::IeeeEqual(left, right) => {
+            let left = prior_value(*left)?;
+            let right = prior_value(*right)?;
+            let equal = lower_ieee_equal(builder, left, right);
+            builder.ins().uextend(types::I128, equal)
+        }
+        NativeExpression::Equal(left, right)
+        | NativeExpression::NotEqual(left, right)
+        | NativeExpression::Less(left, right)
+        | NativeExpression::LessEqual(left, right)
+        | NativeExpression::Greater(left, right)
+        | NativeExpression::GreaterEqual(left, right) => {
+            let condition = match expression {
+                NativeExpression::Equal(..) => IntCC::Equal,
+                NativeExpression::NotEqual(..) => IntCC::NotEqual,
+                NativeExpression::Less(..) => IntCC::UnsignedLessThan,
+                NativeExpression::LessEqual(..) => IntCC::UnsignedLessThanOrEqual,
+                NativeExpression::Greater(..) => IntCC::UnsignedGreaterThan,
+                NativeExpression::GreaterEqual(..) => IntCC::UnsignedGreaterThanOrEqual,
+                _ => return Err(CompileError::MalformedIr),
+            };
+            let left_domain = &clause
+                .nodes
+                .get(*left)
+                .ok_or(CompileError::MalformedIr)?
+                .domain;
+            let right_domain = &clause
+                .nodes
+                .get(*right)
+                .ok_or(CompileError::MalformedIr)?
+                .domain;
+            compare_domains(
+                builder,
+                prior_value(*left)?,
+                prior_value(*right)?,
+                left_domain,
+                right_domain,
+                condition,
+            )?
+        }
     })
 }
 
-fn compare(
+fn compare_domains(
     builder: &mut FunctionBuilder<'_>,
-    left: Value,
-    right: Value,
-    condition: cranelift_codegen::ir::condcodes::IntCC,
-) -> Value {
+    mut left: Value,
+    mut right: Value,
+    left_domain: &NativeValueDomain,
+    right_domain: &NativeValueDomain,
+    condition: IntCC,
+) -> Result<Value, CompileError> {
+    use std::cmp::Ordering;
+    if let (
+        NativeValueDomain::Integer {
+            lower: left_lower, ..
+        },
+        NativeValueDomain::Integer {
+            lower: right_lower, ..
+        },
+    ) = (left_domain, right_domain)
+    {
+        let order = decimal_cmp(left_lower, right_lower).ok_or(CompileError::MalformedIr)?;
+        if order != Ordering::Equal {
+            let distance = if order.is_lt() {
+                decimal_distance(right_lower, left_lower)
+            } else {
+                decimal_distance(left_lower, right_lower)
+            };
+            let Some(distance) = distance else {
+                let truth = match condition {
+                    IntCC::NotEqual => true,
+                    IntCC::UnsignedLessThan | IntCC::UnsignedLessThanOrEqual => order.is_lt(),
+                    IntCC::UnsignedGreaterThan | IntCC::UnsignedGreaterThanOrEqual => order.is_gt(),
+                    _ => false,
+                };
+                return Ok(wide_constant(builder, u128::from(truth)));
+            };
+            let offset = wide_constant(builder, u128::from(distance));
+            if order.is_lt() {
+                right = builder.ins().iadd(right, offset);
+            } else {
+                left = builder.ins().iadd(left, offset);
+            }
+        }
+    }
     let comparison = builder.ins().icmp(condition, left, right);
-    builder.ins().uextend(types::I64, comparison)
+    Ok(builder.ins().uextend(types::I128, comparison))
+}
+
+fn lower_ieee_equal(builder: &mut FunctionBuilder<'_>, left: Value, right: Value) -> Value {
+    let left = builder.ins().ireduce(types::I64, left);
+    let right = builder.ins().ireduce(types::I64, right);
+    let left = builder.ins().bitcast(types::F64, MemFlagsData::new(), left);
+    let right = builder
+        .ins()
+        .bitcast(types::F64, MemFlagsData::new(), right);
+    builder.ins().fcmp(FloatCC::Equal, left, right)
+}
+
+fn wide_constant(builder: &mut FunctionBuilder<'_>, value: u128) -> Value {
+    let low = builder.ins().iconst(types::I64, value as i64);
+    let high = builder.ins().iconst(types::I64, (value >> 64) as i64);
+    builder.ins().iconcat(low, high)
 }
 
 fn literal_value(
@@ -1139,23 +1098,23 @@ fn literal_value(
     ir: &NativeModelIr,
 ) -> Result<Value, CompileError> {
     let value = literal_ordinal(literal, domain, ir)?;
-    Ok(builder.ins().iconst(types::I64, value as i64))
+    Ok(wide_constant(builder, value))
 }
 
 fn literal_ordinal(
     literal: &fsl_eval::simulation::NativeLiteral,
     domain: &NativeValueDomain,
     ir: &NativeModelIr,
-) -> Result<u64, CompileError> {
+) -> Result<u128, CompileError> {
     use fsl_eval::simulation::NativeLiteral as L;
     Ok(match (literal, domain) {
-        (L::Boolean(value), NativeValueDomain::Boolean) => u64::from(*value),
-        (L::Binary64(bits), NativeValueDomain::Binary64) => *bits,
-        (L::Integer(value), NativeValueDomain::Integer { .. }) => *value,
+        (L::Boolean(value), NativeValueDomain::Boolean) => u128::from(*value),
+        (L::Binary64(bits), NativeValueDomain::Binary64) => u128::from(*bits),
+        (L::Integer(value), NativeValueDomain::Integer { .. }) => u128::from(*value),
         (L::EnumMember(value), NativeValueDomain::Enumeration { variants, .. })
             if (*value as usize) < variants.len() =>
         {
-            u64::from(*value)
+            u128::from(*value)
         }
         (L::ObjectIdentity(value), NativeValueDomain::Reference { identities, .. }) => {
             let reference = ir
@@ -1167,7 +1126,7 @@ fn literal_ordinal(
                 .iter()
                 .position(|candidate| candidate == reference)
                 .ok_or(CompileError::MalformedIr)?;
-            u64::try_from(rank).map_err(|_| CompileError::MalformedIr)?
+            rank as u128
         }
         (L::None, NativeValueDomain::Optional { .. }) => 0,
         (L::Some(value), NativeValueDomain::Optional { inner, .. }) => {
@@ -1211,6 +1170,34 @@ pub(super) fn decimal_distance(high: &str, low: &str) -> Option<u64> {
     magnitude.into_iter().try_fold(0_u64, |value, digit| {
         value.checked_mul(10)?.checked_add(u64::from(digit))
     })
+}
+
+pub(super) fn decimal_at_offset(lower: &str, offset: u64) -> Option<String> {
+    let (negative, lower) = decimal_parts(lower)?;
+    let (_, offset) = decimal_parts(&offset.to_string())?;
+    let (negative, digits) = if negative {
+        if compare_magnitude(&lower, &offset).is_gt() {
+            (true, subtract_magnitude(&lower, &offset)?)
+        } else {
+            (false, subtract_magnitude(&offset, &lower)?)
+        }
+    } else {
+        (false, add_magnitude(&lower, &offset)?)
+    };
+    let mut exact = String::with_capacity(digits.len() + usize::from(negative));
+    if negative {
+        exact.push('-');
+    }
+    let first = digits
+        .iter()
+        .position(|digit| *digit != 0)
+        .unwrap_or(digits.len() - 1);
+    exact.extend(
+        digits[first..]
+            .iter()
+            .map(|digit| char::from(b'0' + *digit)),
+    );
+    Some(exact)
 }
 
 fn decimal_parts(value: &str) -> Option<(bool, Vec<u8>)> {
@@ -1286,7 +1273,7 @@ fn lower_field(
     clause: &NativeClause,
     ir: &NativeModelIr,
 ) -> Result<Value, CompileError> {
-    let mut output = builder.ins().iconst(types::I64, 0);
+    let mut output = wide_constant(builder, 0);
     for reference in &ir.layout.references {
         let Some(object_index) = ir
             .layout
@@ -1311,7 +1298,7 @@ fn lower_field(
         );
         let object = &ir.layout.objects[object_index];
         let presence = read_bits(builder, state, object.presence_bit, 1)?;
-        let mut value = builder.ins().iconst(types::I64, 0);
+        let mut value = wide_constant(builder, 0);
         for (variant_index, variant) in object.variants.iter().enumerate() {
             let Some(field) = variant
                 .fields
@@ -1336,24 +1323,22 @@ fn lower_field(
                 presence,
                 0,
             );
-            let mut active = builder.ins().band(present, active);
-            if field.optional {
-                let field_present = read_bits(builder, state, field.bit_offset, 1)?;
-                let field_present = builder.ins().icmp_imm(
-                    cranelift_codegen::ir::condcodes::IntCC::NotEqual,
-                    field_present,
-                    0,
-                );
-                active = builder.ins().band(active, field_present);
-            }
-            let start = field.bit_offset + usize::from(field.optional);
-            let width = usize::from(field.bit_width) - usize::from(field.optional);
+            let active = builder.ins().band(present, active);
+            let options = field_option_depth(field);
+            let start = field.bit_offset + options;
+            let width = usize::from(field.bit_width)
+                .checked_sub(options)
+                .ok_or(CompileError::MalformedIr)?;
             let raw = read_bits(builder, state, start, width)?;
-            let encoded = if field.optional {
-                builder.ins().iadd_imm(raw, 1)
-            } else {
-                raw
-            };
+            let mut encoded = builder.ins().uextend(types::I128, raw);
+            let zero = wide_constant(builder, 0);
+            let one = wide_constant(builder, 1);
+            for layer in (0..options).rev() {
+                let tag = read_bits(builder, state, field.bit_offset + layer, 1)?;
+                let present = builder.ins().icmp_imm(IntCC::NotEqual, tag, 0);
+                let payload = builder.ins().iadd(encoded, one);
+                encoded = builder.ins().select(present, payload, zero);
+            }
             value = builder.ins().select(active, encoded, value);
         }
         output = builder.ins().select(condition, value, output);

@@ -4417,8 +4417,16 @@ impl Run<'_, '_, '_, '_> {
 
 /// Finite, directly solved values for a float assignment. Numeric equality
 /// admits both signed zero encodings, while nonzero values retain their exact
-/// IEEE representation.
+/// IEEE representation. No encoding is numerically equal to NaN.
+#[implements("FR-120-AC-34")]
 fn solved_float_values(value: filament_exact::IeeeValue) -> Vec<Value> {
+    let is_nan = match value.width() {
+        IeeeWidth::Binary32 => f32::from_bits(value.bits() as u32).is_nan(),
+        IeeeWidth::Binary64 => f64::from_bits(value.bits()).is_nan(),
+    };
+    if is_nan {
+        return Vec::new();
+    }
     if value.bits() & float_magnitude_mask(value.width()) != 0 {
         return vec![Value::Float(value)];
     }

@@ -35,7 +35,7 @@ pub struct NativeExpansionCandidate<'a> {
     /// Receiver slot in the packed layout.
     pub receiver: u32,
     /// Finite argument ranks in checked parameter order.
-    pub argument_ranks: &'a [u64],
+    pub argument_ranks: &'a [u128],
     /// Packed parent bytes in the admitted layout.
     pub predecessor: &'a [u8],
     /// Packed successor bytes in the same layout.

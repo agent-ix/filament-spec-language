@@ -5,6 +5,7 @@ mod compile;
 mod frame_candidates;
 mod odometer;
 mod provider;
+mod relation;
 
 use fsl_eval::simulation::NativeKernelCompileError;
 
@@ -51,6 +52,7 @@ mod tests {
         NativeInitialStates, NativeKernelCompiler, NativeKernelPreparationMeter,
         NativeKernelPreparationStopped, NativeModelIr,
     };
+    use ix_trace_rs::trace;
 
     #[derive(Default)]
     struct Meter {
@@ -235,6 +237,28 @@ mod tests {
             frames.apply(0, &[1], &[2], 0).expect("some(true) is valid"),
             Some(vec![0b1101]),
         );
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1")]
+    fn compiled_postcondition_frame_distinguishes_maximum_optional_binary64_rank() {
+        let mut ir = one_field_write_ir(declaration("Counter"), declaration("Counter/setWide"));
+        let field = &mut ir.layout.objects[0].variants[0].fields[0];
+        field.domain = NativeValueDomain::Optional {
+            inner: Box::new(NativeValueDomain::Binary64),
+            depth: 1,
+        };
+        field.bit_width = 65;
+        ir.layout.bit_len = 67;
+        let mut predecessor = [0; 9];
+        predecessor[0] = 1;
+        let mut meter = Meter::default();
+        let frames = compile::CompiledFrames::compile(&ir, &mut meter).unwrap();
+        let rank = 1_u128 << 64;
+        let some = frames.apply(0, &predecessor, &[rank], 0).unwrap().unwrap();
+        assert_eq!(some, [0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x07]);
+        let none = frames.apply(0, &some, &[0], 0).unwrap().unwrap();
+        assert_eq!(none, predecessor);
     }
 
     #[test]

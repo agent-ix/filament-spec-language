@@ -387,6 +387,20 @@ impl World {
             .write(name, self.extra.model.package, vec![population])
     }
 
+    /// Add a one-object initial snapshot with already typed field values.
+    pub(crate) fn add_typed_start(&mut self, key: &str, fields: Json) {
+        let population = json!({
+            "population": self.extra.model.ident(self.extra.model.population),
+            "complete": true,
+            "objects": [{ "key": key, "type": self.extra.model.ident(self.extra.model.object), "fields": fields }],
+        });
+        let name = format!("s{}", self.initial.len());
+        self.initial.push(
+            self.documents
+                .write(&name, self.extra.model.package, vec![population]),
+        );
+    }
+
     /// The binding `analyze` takes over this world's subject, with the
     /// universe `keys` of its population.
     pub(crate) fn binding(&self, keys: &[&str]) -> fsl_analyze::analyze::SubjectBinding<'_> {

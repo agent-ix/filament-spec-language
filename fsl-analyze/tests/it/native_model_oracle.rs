@@ -15,7 +15,7 @@ use fsl_eval::simulation::{
     NativeExpansionParent, NativeExpression, NativeIrExportError, NativeIrUnsupported,
     NativeLiteral, NativePackedParentRow, NativeParentOrdinal, NativeParentRange,
     NativePostconditionBatch, NativePostconditionIdentity, NativePreparedCandidateRow,
-    NativeValueDomain, TransitionSystem,
+    NativeRowOrdinal, NativeValueDomain, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
@@ -191,9 +191,8 @@ fn native_smallest_counter_grid_matches_reference_at_one_worker() {
 }
 
 #[test]
+#[trace("FR-1070-AC-1")]
 fn compiled_postcondition_verifier_returns_same_input_results_with_original_ordinals() {
-    use fsl_eval::simulation::NativeRowOrdinal;
-
     let model = crate::graph_world::Model {
         package: "test/native-postcondition-verifier",
         alias: "M",
@@ -263,40 +262,42 @@ fn compiled_postcondition_verifier_returns_same_input_results_with_original_ordi
     let parents = NativeParentRange::new(vec![
         NativePackedParentRow {
             ordinal: NativeParentOrdinal(5),
-            packed_state: pre.clone(),
+            packed_state: pre[..view.logical_byte_len].to_vec(),
         },
         NativePackedParentRow {
             ordinal: NativeParentOrdinal(9),
-            packed_state: pre.clone(),
+            packed_state: pre[..view.logical_byte_len].to_vec(),
         },
     ])
     .expect("parent ordinals are in canonical range order");
-    let ranged = system
-        .native_prepare_postcondition_range(
+    let mut ids = Vec::new();
+    system
+        .native_visit_postcondition_range(
             &parents,
-            NativeCandidateRange::new(
-                NativeRowOrdinal(0),
-                std::num::NonZeroUsize::new(4).expect("candidate row limit is nonzero"),
-            ),
+            NativeCandidateRange::new(std::num::NonZeroUsize::MIN),
             &mut ctx,
+            &mut |page| {
+                assert_eq!(page.rows().len(), 1);
+                let reply = verifier.verify(page)?;
+                page.validate_reply(&reply)
+                    .expect("the verifier echoes exact identities");
+                ids.extend(
+                    reply
+                        .outcomes
+                        .into_iter()
+                        .map(|outcome| (outcome.parent, outcome.ordinal)),
+                );
+                Ok(())
+            },
         )
         .expect("the compiled CPU provider exposes its ordered parent-range seam")
         .expect("both packed parent rows enumerate successfully");
     assert_eq!(
-        ranged
-            .rows()
-            .iter()
-            .map(|row| row.parent)
-            .collect::<Vec<_>>(),
-        vec![NativeParentOrdinal(5), NativeParentOrdinal(9)]
-    );
-    assert_eq!(
-        ranged
-            .rows()
-            .iter()
-            .map(|row| row.ordinal)
-            .collect::<Vec<_>>(),
-        vec![NativeRowOrdinal(0), NativeRowOrdinal(1)]
+        ids,
+        [
+            (NativeParentOrdinal(5), NativeRowOrdinal(0)),
+            (NativeParentOrdinal(9), NativeRowOrdinal(0))
+        ]
     );
     let accepted_post = pack_single_counter_row(&view, 1);
     let rejected_post = pack_single_counter_row(&view, 0);
@@ -331,10 +332,12 @@ fn compiled_postcondition_verifier_returns_same_input_results_with_original_ordi
         reply.outcomes,
         vec![
             NativeCandidatePhaseOutcome {
+                parent: NativeParentOrdinal(0),
                 ordinal: NativeRowOrdinal(17),
                 disposition: NativeCandidatePhaseDisposition::Accepted,
             },
             NativeCandidatePhaseOutcome {
+                parent: NativeParentOrdinal(0),
                 ordinal: NativeRowOrdinal(29),
                 disposition: NativeCandidatePhaseDisposition::Rejected,
             },
@@ -343,8 +346,8 @@ fn compiled_postcondition_verifier_returns_same_input_results_with_original_ordi
 }
 
 #[test]
-#[trace("FR-1070-AC-5")]
-fn cpu_provider_prepares_bounded_postcondition_batch_for_same_input_verifier() {
+#[trace("FR-1070-AC-1")]
+fn compiled_postcondition_cpu_provider_prepares_bound_rows() {
     let model = crate::graph_world::Model {
         package: "test/native-candidate-batch-source",
         alias: "M",
@@ -402,32 +405,352 @@ fn cpu_provider_prepares_bounded_postcondition_batch_for_same_input_verifier() {
         .try_initial(&mut ctx)
         .expect("the initial state is admitted");
     let state = initial.first().expect("the fixture has one initial state");
-    let batch = system
-        .native_prepare_postcondition_batch(
-            state,
-            fsl_eval::simulation::NativeRowOrdinal(0),
-            std::num::NonZeroUsize::new(2).expect("batch limit is nonzero"),
+    let parents = NativeParentRange::new(vec![NativePackedParentRow {
+        ordinal: NativeParentOrdinal(0),
+        packed_state: system
+            .pack_state(state, &ctx)
+            .unwrap()
+            .unwrap()
+            .native_bytes()
+            .to_vec(),
+    }])
+    .unwrap();
+    let mut count = 0;
+    system
+        .native_visit_postcondition_range(
+            &parents,
+            NativeCandidateRange::new(std::num::NonZeroUsize::new(2).unwrap()),
             &mut ctx,
+            &mut |batch| {
+                assert!(batch.rows().len() <= 2);
+                assert!(batch.rows().iter().all(|row| {
+                    row.postcondition.is_some()
+                        && row.candidate_state.is_some()
+                        && !row.bound_locals.is_empty()
+                }));
+                let verifier = system
+                    .native_candidate_phase_verifier()
+                    .expect("same-input verifier");
+                let reply = verifier.verify(batch)?;
+                batch
+                    .validate_reply(&reply)
+                    .expect("the CPU reply preserves row identity and order");
+                count += batch.rows().len();
+                Ok(())
+            },
         )
         .expect("the native CPU provider publishes its bounded batch source")
         .expect("the finite candidate stream can be prepared");
-    assert!(!batch.rows().is_empty());
-    assert!(batch.rows().len() <= 2);
-    assert!(batch.rows().iter().all(|row| {
-        row.postcondition.is_some() && row.candidate_state.is_some() && !row.bound_locals.is_empty()
-    }));
-    assert!(batch
-        .rows()
-        .windows(2)
-        .all(|pair| pair[0].ordinal < pair[1].ordinal));
-    let reply = system
+    assert_eq!(count, 1, "the checked direct assignment solves the Boolean");
+}
+
+#[test]
+#[trace("FR-120-AC-29", "FR-120-AC-31", "FR-1070-AC-1")]
+fn compiled_postcondition_swap_and_narrowing_preserve_adjacent_charges() {
+    let cell = [("x", &[("a", 3), ("b", 5)][..])];
+    for (clauses, count) in [
+        (
+            "post A using v on M::Cell::step { self.a = pre(self.b) }\n\
+          post B using v on M::Cell::step { self.b = pre(self.a) }\n",
+            2,
+        ),
+        (
+            "post A using v on M::Cell::step { pre(self.a) = 3 implies self.a = pre(self.b) }\n\
+          post B using v on M::Cell::step { self.b > 96 }\n",
+            4,
+        ),
+        (
+            "post A using v on M::Cell::step { self.a = pre(self.b) }\n\
+          post B using v on M::Cell::step { self.a = 1 }\n",
+            10_001,
+        ),
+    ] {
+        let model = crate::graph_world::Model {
+            package: "test/native-compiled-relation",
+            alias: "M",
+            object: "Cell",
+            population: "Cells",
+            symmetric: false,
+            fields: ["a", "b"]
+                .map(|name| crate::graph_world::Field {
+                    name,
+                    range: Some((0, 99)),
+                    boolean: false,
+                })
+                .into(),
+            operations: vec![crate::graph_world::Operation {
+                name: "step",
+                modifies: &["a", "b"],
+            }],
+        };
+        let body = format!(
+            "{clauses}temporal Q using t over (c: M::Cell) on origin {{ always holds(c.a = 3) }}\n"
+        );
+        let world =
+            crate::graph_world::World::with_profiles(model, LIVE_FIXTURE_PROFILE, &body, &[&cell]);
+        let limits = if count == 10_001 {
+            [2, 3]
+        } else {
+            [count - 1, count]
+        };
+        let root = TestRoot::new();
+        for limit in limits {
+            let mut ctx = root.exec();
+            let (reference, native) = prepare_live_fixture(&world, &["x"], limit, &mut ctx);
+            let states = native.try_initial(&mut ctx).unwrap();
+            let parent = &states[0];
+            let mut packed = Vec::new();
+            let actual = native
+                .native_expand_live(
+                    NativeExpansionParent::State(parent),
+                    &mut ctx,
+                    &mut |candidate, _| {
+                        packed.push(candidate.post_state);
+                        Ok(())
+                    },
+                )
+                .expect("native transition provider");
+            let expected = reference.successors(parent, &mut ctx);
+            if limit < count {
+                let stop = actual.expect_err("candidate just beyond capacity must be denied");
+                assert_eq!(stop.ordinal, NativeExpansionOrdinal(limit));
+                assert_eq!(stop.failure, expected.unwrap_err());
+            } else {
+                assert_eq!(actual, Ok(count));
+                let expected = expected
+                    .unwrap()
+                    .successors
+                    .into_iter()
+                    .map(|(_, state)| {
+                        reference
+                            .pack_state(&state, &ctx)
+                            .unwrap()
+                            .unwrap()
+                            .native_bytes()
+                            .to_vec()
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(packed, expected);
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("FR-120-AC-34", "FR-1070-AC-1")]
+fn compiled_postcondition_binary64_numeric_equality_preserves_zero_and_rejects_nan() {
+    let model = crate::graph_world::Model {
+        package: "test/native-compiled-float",
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![crate::graph_world::Field {
+            name: "a",
+            range: None,
+            boolean: false,
+        }],
+        operations: vec![crate::graph_world::Operation {
+            name: "step",
+            modifies: &["a"],
+        }],
+    };
+    let mut document: serde_json::Value = serde_json::from_slice(&model.document()).unwrap();
+    document["types"][0]["fields"][0]["typeRef"] =
+        serde_json::json!("ix://filament/native/Float64");
+    let mut world = crate::graph_world::World::from_model_document(
+        model,
+        serde_json::to_vec(&document).unwrap(),
+        LIVE_FIXTURE_PROFILE,
+        "post A using v on M::Cell::step { self.a = pre(self.a) }\n\
+         temporal Q using t over (c: M::Cell) on origin { always holds(c.a = c.a) }\n",
+        &[],
+        filament_semantic_value::checking::CheckMode::Linked,
+    );
+    world.add_typed_start(
+        "x",
+        serde_json::json!({"a": {"kind": "float64", "bits": "8000000000000000"}}),
+    );
+    world.add_typed_start(
+        "x",
+        serde_json::json!({"a": {"kind": "float64", "bits": "ffffffffffffffff"}}),
+    );
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let (reference, native) = prepare_live_fixture(&world, &["x"], 3, &mut ctx);
+    let states = native.try_initial(&mut ctx).unwrap();
+    let state = &states[0];
+    let expected = reference.successors(state, &mut ctx).unwrap().successors;
+    let expected = expected
+        .into_iter()
+        .map(|(_, state)| {
+            reference
+                .pack_state(&state, &ctx)
+                .unwrap()
+                .unwrap()
+                .native_bytes()
+                .to_vec()
+        })
+        .collect::<Vec<_>>();
+    let mut actual = Vec::new();
+    let charges = native
+        .native_expand_live(
+            NativeExpansionParent::State(state),
+            &mut ctx,
+            &mut |row, _| {
+                actual.push(row.post_state);
+                Ok(())
+            },
+        )
+        .expect("native transition provider");
+    assert_eq!(charges, Ok(3));
+    assert_eq!(actual, expected);
+    assert_eq!(actual.len(), 2);
+    assert_ne!(
+        actual[0], actual[1],
+        "the two zeros retain distinct packed bits"
+    );
+    let nan = &states[1];
+    let expected = reference.successors(nan, &mut ctx).unwrap();
+    assert!(expected.successors.is_empty());
+    assert!(expected.findings.is_empty());
+    let charges = native
+        .native_expand_live(NativeExpansionParent::State(nan), &mut ctx, &mut |_, _| {
+            panic!("NaN has no numerically equal successor")
+        })
+        .unwrap();
+    assert_eq!(
+        charges,
+        Ok(1),
+        "a NaN assignment charges only the invocation"
+    );
+    let ir = native
+        .native_model_ir(&ctx, &mut || Ok::<_, ()>(()))
+        .unwrap()
+        .unwrap();
+    let view = ir.layout.packed_view();
+    let nan = pack_single_counter_row(&view, u64::MAX);
+    let batch = NativePostconditionBatch::new(
+        std::num::NonZeroUsize::MIN,
+        vec![NativePreparedCandidateRow {
+            parent: NativeParentOrdinal(9),
+            ordinal: NativeRowOrdinal(0),
+            operation: 0,
+            receiver: 0,
+            parameters: Vec::new(),
+            frame_values: Vec::new(),
+            bound_locals: vec![0],
+            postcondition: Some(NativePostconditionIdentity {
+                operation: 0,
+                index: 0,
+            }),
+            predecessor_state: nan.clone(),
+            candidate_state: Some(nan),
+        }],
+        None,
+    )
+    .unwrap();
+    let outcome = native
         .native_candidate_phase_verifier()
-        .expect("the compiled CPU provider exposes the same-input verifier")
+        .unwrap()
         .verify(&batch)
-        .expect("the verifier evaluates the exact CPU-prepared rows");
-    batch
-        .validate_reply(&reply)
-        .expect("the CPU reply preserves row identity and order");
+        .unwrap();
+    assert_eq!(
+        outcome.outcomes[0].disposition,
+        NativeCandidatePhaseDisposition::Rejected
+    );
+}
+
+#[test]
+#[trace("FR-1070-AC-1")]
+fn compiled_postcondition_pages_preserve_live_charge_and_stop_parent() {
+    let (model, document) = live_reference_model();
+    let starts = [("z-live", &[("flag", 1)][..])];
+    let world = crate::graph_world::World::from_model_document(
+        model,
+        serde_json::to_vec(&document).unwrap(),
+        LIVE_FIXTURE_PROFILE,
+        "post Keep using v on M::Cell::keep { true }\n\
+         post KeepAgain using v on M::Cell::keep { true }\n\
+         temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }\n",
+        &[&starts],
+        filament_semantic_value::checking::CheckMode::Linked,
+    );
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let keys = &["a-absent", "z-live"];
+    for limit in [1, 2] {
+        let (_, system) = prepare_live_fixture(&world, keys, limit, &mut ctx);
+        let initial = system.try_initial(&mut ctx).unwrap();
+        let row = system
+            .pack_state(&initial[0], &ctx)
+            .unwrap()
+            .unwrap()
+            .native_bytes()
+            .to_vec();
+        let parents = NativeParentRange::new(vec![
+            NativePackedParentRow {
+                ordinal: NativeParentOrdinal(5),
+                packed_state: row.clone(),
+            },
+            NativePackedParentRow {
+                ordinal: NativeParentOrdinal(9),
+                packed_state: row,
+            },
+        ])
+        .unwrap();
+        let mut ids = Vec::new();
+        let result = system
+            .native_visit_postcondition_range(
+                &parents,
+                NativeCandidateRange::new(std::num::NonZeroUsize::MIN),
+                &mut ctx,
+                &mut |page| {
+                    let [row] = page.rows() else {
+                        panic!("the page holds one row")
+                    };
+                    assert_eq!(
+                        row.parameters.len(),
+                        1,
+                        "the operation has a live reference argument"
+                    );
+                    assert_eq!(
+                        row.parameters[0].rank(),
+                        fsl_eval::simulation::NativeRank::Present(1)
+                    );
+                    ids.push((row.parent, row.ordinal));
+                    Ok(())
+                },
+            )
+            .expect("native packed range");
+        if limit == 1 {
+            let stop = result.expect_err("the first frame charge is denied before filling a page");
+            assert!(ids.is_empty());
+            assert_eq!(stop.parent(), Some(NativeParentOrdinal(5)));
+            assert_eq!(stop.expansion_ordinal(), Some(NativeExpansionOrdinal(1)));
+            assert_eq!(stop.ordinal(), NativeRowOrdinal(0));
+            let live = system
+                .native_expand_live(
+                    NativeExpansionParent::State(&initial[0]),
+                    &mut ctx,
+                    &mut |_, _| Ok(()),
+                )
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(stop.failure(), &live.failure);
+        } else {
+            result.expect("only live reference bindings are charged, once per parent");
+            assert_eq!(
+                ids,
+                [
+                    (NativeParentOrdinal(5), NativeRowOrdinal(0)),
+                    (NativeParentOrdinal(5), NativeRowOrdinal(1)),
+                    (NativeParentOrdinal(9), NativeRowOrdinal(0)),
+                    (NativeParentOrdinal(9), NativeRowOrdinal(1)),
+                ]
+            );
+        }
+    }
 }
 
 #[test]
