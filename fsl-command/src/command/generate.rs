@@ -1517,7 +1517,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 == Some(CheckedNodeKind::State(StateForm::StateClause));
             if !state || kind != Capability::OperationContract {
                 return Err(GeneratePackageItemError::AotKindInapplicable {
-                    occurrence: Box::new(context.occurrence),
+                    occurrence: Box::new(context.occurrence().clone()),
                 });
             }
             self.claim_route(name, kind)?;
@@ -1539,10 +1539,9 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 occurrence: Box::new(occurrence),
             });
         }
-        Ok(GenerateClaimContext {
-            occurrence,
-            aot_function: Some(function.node),
-        })
+        let mut context = GenerateClaimContext::from_occurrence(occurrence);
+        context.record_function(function);
+        Ok(context)
     }
 
     /// The occurrence a function claim is carried at: the clause for a form,
@@ -3482,7 +3481,7 @@ fn aot_body_source_map(
 ) -> Result<std::collections::BTreeMap<String, String>, GenerateRunFailure> {
     use filament_contract_model::CheckedBodyLocationCursorError as CursorError;
 
-    let Some(function) = claim.aot_function.as_ref() else {
+    let Some(function) = claim.value_function() else {
         return Ok(std::collections::BTreeMap::new());
     };
     let rows = GeneratePackageRequirementRows::new(package, bounds, storage);
