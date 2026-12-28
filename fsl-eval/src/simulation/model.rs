@@ -3698,32 +3698,24 @@ impl<'a> ModelSystem<'a> {
                     let Some(value) = lookup(&name) else {
                         return Ok(None);
                     };
-                    match (&*field.value_type, value) {
+                    match (&field.value_type, value) {
                         (ValueType::Boolean, Value::Boolean(value)) => Some(Value::Boolean(*value)),
-                        (ValueType::Integer | ValueType::Int(_), Value::Integer(value)) => {
-                            Some(Value::Integer(value.clone()))
-                        }
+                        (ValueType::Integer | ValueType::Int(_), Value::Integer(value)) => Some(
+                            Value::Integer(value.checked_copy(ctx.bounds(), ctx.builder())?),
+                        ),
                         _ => return Ok(None),
                     }
                 } else {
                     None
                 };
-                let Some(objects) = state.state_mut().populations.get_mut(&object.population)
-                else {
+                let value = value
+                    .map(|value| StorageBox::admitted(value, ctx.bounds(), ctx.builder()))
+                    .transpose()?;
+                if state
+                    .write_field(&object.population, &object.key, &field.key, value)
+                    .is_none()
+                {
                     return Ok(None);
-                };
-                let Some(actual) = std::sync::Arc::make_mut(objects).get_mut(object.key.as_str())
-                else {
-                    return Ok(None);
-                };
-                let actual = std::sync::Arc::make_mut(actual);
-                if let Some(value) = value {
-                    actual.fields.insert(
-                        field.key.clone(),
-                        StorageBox::admitted(value, ctx.bounds(), ctx.builder())?,
-                    );
-                } else {
-                    actual.fields.remove(&field.key);
                 }
             }
         }
