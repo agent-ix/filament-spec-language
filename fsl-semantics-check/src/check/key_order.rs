@@ -345,6 +345,7 @@ fn unmetered_ranking_failed(error: SourceUseRefusal<Infallible>) -> ! {
         }
         SourceUseRefusal::MissingRoot
         | SourceUseRefusal::Inconsistent(_)
+        | SourceUseRefusal::UnlocatedOccurrence { .. }
         | SourceUseRefusal::SizeOverflow(_) => {
             panic!("the usize key-order fallback could not rank a valid key")
         }
