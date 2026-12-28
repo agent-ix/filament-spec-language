@@ -12,9 +12,11 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use fsl_eval::simulation::{
-    NativeClause, NativeExpression, NativeFrameAction, NativeFrameObject,
-    NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeModelIr, NativeValueDomain,
+    NativeClause, NativeExpression, NativeExpressionNode, NativeFrameAction, NativeFrameObject,
+    NativeKernelPreparationMeter, NativeKernelPreparationStopped, NativeModelIr, NativeObservation,
+    NativeValueDomain,
 };
+use std::collections::BTreeMap;
 
 type ClauseEntry = usize;
 type FrameEntry = usize;
@@ -24,6 +26,7 @@ pub(super) struct CompiledClauses {
     invariants: Vec<usize>,
     preconditions: Vec<Vec<usize>>,
     postconditions: Vec<Vec<usize>>,
+    assignments: BTreeMap<(usize, u32), usize>,
 }
 
 impl CompiledClauses {
@@ -45,16 +48,40 @@ impl CompiledClauses {
 
         let mut clauses = Vec::new();
         let invariants = (0..ir.invariants.len()).collect::<Vec<_>>();
-        clauses.extend(ir.invariants.iter());
+        clauses.extend(ir.invariants.iter().cloned());
         let mut preconditions = Vec::with_capacity(ir.operations.len());
         let mut postconditions = Vec::with_capacity(ir.operations.len());
         for operation in &ir.operations {
             let pre_start = clauses.len();
-            clauses.extend(operation.preconditions.iter());
+            clauses.extend(operation.preconditions.iter().cloned());
             preconditions.push((pre_start..clauses.len()).collect());
             let post_start = clauses.len();
-            clauses.extend(operation.postconditions.iter());
+            clauses.extend(operation.postconditions.iter().cloned());
             postconditions.push((post_start..clauses.len()).collect());
+        }
+        let mut assignment_clauses = BTreeMap::new();
+        for (operation_index, operation) in ir.operations.iter().enumerate() {
+            let mut found = BTreeMap::<u32, NativeClause>::new();
+            let mut ambiguous = std::collections::BTreeSet::new();
+            for clause in &operation.postconditions {
+                for (field, value_node) in direct_post_assignments(clause) {
+                    if found.contains_key(&field) {
+                        ambiguous.insert(field);
+                    } else {
+                        let mut value = clause.clone();
+                        value.root = value_node;
+                        found.insert(field, value);
+                    }
+                }
+            }
+            for field in ambiguous {
+                found.remove(&field);
+            }
+            for (field, clause) in found {
+                let index = clauses.len();
+                clauses.push(clause);
+                assignment_clauses.insert((operation_index, field), index);
+            }
         }
         let ids = clauses
             .iter()
@@ -85,6 +112,10 @@ impl CompiledClauses {
             invariants,
             preconditions,
             postconditions,
+            assignments: assignment_clauses
+                .into_iter()
+                .map(|(key, index)| (key, index))
+                .collect(),
         })
     }
 
@@ -117,6 +148,109 @@ impl CompiledClauses {
             .call_clause(entry, pre, post, locals, receiver)
             .map(|result| result != 0)
             .ok_or(CompileError::MalformedIr)
+    }
+
+    pub(super) fn solved_assignments(
+        &self,
+        operation: usize,
+        pre: &[u8],
+        locals: &[u64],
+        receiver: u64,
+    ) -> Result<BTreeMap<u32, u64>, CompileError> {
+        let mut solved = BTreeMap::new();
+        for (&(owner, field), &entry) in &self.assignments {
+            if owner != operation {
+                continue;
+            }
+            let value = self
+                .code
+                .call_clause(entry, pre, pre, locals, receiver)
+                .ok_or(CompileError::MalformedIr)?;
+            solved.insert(field, value);
+        }
+        Ok(solved)
+    }
+}
+
+fn direct_post_assignments(clause: &NativeClause) -> Vec<(u32, usize)> {
+    let mut conjuncts = Vec::new();
+    collect_conjuncts(clause, clause.root, &mut conjuncts);
+    let direct = |field_node: usize, value_node: usize| {
+        let field_expression = clause.nodes.get(field_node)?;
+        let NativeExpression::Field {
+            object: None,
+            field,
+            observation: NativeObservation::Post,
+        } = &field_expression.expression
+        else {
+            return None;
+        };
+        let value = clause.nodes.get(value_node)?;
+        (field_expression.domain == value.domain
+            && !reads_post_state(clause, value_node, &mut vec![false; clause.nodes.len()]))
+        .then_some((*field, value_node))
+    };
+    conjuncts
+        .into_iter()
+        .filter_map(|node| {
+            let NativeExpression::Equal(left, right) = &clause.nodes.get(node)?.expression else {
+                return None;
+            };
+            direct(*left, *right).or_else(|| direct(*right, *left))
+        })
+        .collect()
+}
+
+/// Only conjunctions preserve an independently solved assignment. Disjunctions,
+/// negations, and post-state dependencies stay on the full enumerating path.
+fn collect_conjuncts(clause: &NativeClause, node: usize, result: &mut Vec<usize>) {
+    match clause.nodes.get(node).map(|entry| &entry.expression) {
+        Some(NativeExpression::And(left, right)) => {
+            collect_conjuncts(clause, *left, result);
+            collect_conjuncts(clause, *right, result);
+        }
+        Some(_) => result.push(node),
+        None => {}
+    }
+}
+
+fn reads_post_state(clause: &NativeClause, node: usize, visited: &mut [bool]) -> bool {
+    let Some(seen) = visited.get_mut(node) else {
+        return true;
+    };
+    if *seen {
+        return false;
+    }
+    *seen = true;
+    let Some(entry) = clause.nodes.get(node) else {
+        return true;
+    };
+    match &entry.expression {
+        NativeExpression::Field {
+            observation,
+            object,
+            ..
+        } => {
+            *observation != NativeObservation::Pre
+                || object.is_some_and(|child| reads_post_state(clause, child, visited))
+        }
+        NativeExpression::Present(value)
+        | NativeExpression::Unwrap(value)
+        | NativeExpression::Some(value)
+        | NativeExpression::Not(value)
+        | NativeExpression::Coerce { value, .. } => reads_post_state(clause, *value, visited),
+        NativeExpression::Pre(_) => false,
+        NativeExpression::And(left, right)
+        | NativeExpression::Or(left, right)
+        | NativeExpression::Equal(left, right)
+        | NativeExpression::NotEqual(left, right)
+        | NativeExpression::Less(left, right)
+        | NativeExpression::LessEqual(left, right)
+        | NativeExpression::Greater(left, right)
+        | NativeExpression::GreaterEqual(left, right) => {
+            reads_post_state(clause, *left, visited) || reads_post_state(clause, *right, visited)
+        }
+        NativeExpression::Literal(_) | NativeExpression::Local(_) => false,
     }
 }
 

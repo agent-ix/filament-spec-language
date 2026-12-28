@@ -26,6 +26,7 @@ pub(crate) struct NativeKernel {
     ir: NativeModelIr,
     clauses: CompiledClauses,
     frames: CompiledFrames,
+    receiver_orders: Vec<Vec<usize>>,
 }
 
 impl NativeKernel {
@@ -35,10 +36,16 @@ impl NativeKernel {
     ) -> Result<Self, CompileError> {
         let clauses = CompiledClauses::compile(&ir, meter)?;
         let frames = CompiledFrames::compile(&ir, meter)?;
+        let receiver_orders = ir
+            .operations
+            .iter()
+            .map(|operation| receiver_order(&ir, operation))
+            .collect();
         Ok(Self {
             ir,
             clauses,
             frames,
+            receiver_orders,
         })
     }
 }
@@ -122,7 +129,10 @@ impl NativeKernel {
             // order before advancing its argument odometer. The packed object
             // slots are a separate layout order, so recover this sequence from
             // the layout's canonical reference universe.
-            let receiver_indices = receiver_order(&self.ir, operation);
+            let receiver_indices = self
+                .receiver_orders
+                .get(operation_index)
+                .ok_or_else(broken)?;
             let parameter_ranks = operation
                 .parameters
                 .iter()
@@ -165,6 +175,7 @@ impl NativeKernel {
                     &self.ir,
                     operation_index,
                     operation,
+                    &self.clauses,
                     &self.frames,
                     predecessor,
                     receiver,
@@ -245,7 +256,11 @@ impl NativeKernel {
         let mut failure_ordinal = None;
 
         'operations: for (operation_index, operation) in self.ir.operations.iter().enumerate() {
-            let receiver_indices = receiver_order(&self.ir, operation);
+            let receiver_indices = self
+                .receiver_orders
+                .get(operation_index)
+                .ok_or_else(broken_stop)
+                .map_err(|failure| batch_stop(row_limit, rows.clone(), ordinal, failure))?;
             let parameter_radices = operation
                 .parameters
                 .iter()
@@ -285,6 +300,7 @@ impl NativeKernel {
                     &self.ir,
                     operation_index,
                     operation,
+                    &self.clauses,
                     &self.frames,
                     predecessor,
                     receiver,

@@ -2,17 +2,22 @@
 //! Ordered candidate enumeration over the compiled native frame ABI.
 
 use super::odometer::{cardinality, Odometer};
-use super::{compile::CompiledFrames, CompileError};
+use super::{
+    compile::{CompiledClauses, CompiledFrames},
+    CompileError,
+};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
     NativeCandidateMeter, NativeCandidateWrite, NativeExpansionOrdinal, NativeFrameAction,
     NativeFrameObject, NativeModelIr, NativeOperation, NativeReferenceIdentity, NativeValueDomain,
 };
+use std::collections::BTreeMap;
 
 #[derive(Clone)]
 struct Dimension {
     slot: u32,
     radix: u128,
+    first: u128,
 }
 
 /// Enumerate one operation's membership choices followed by its dynamically
@@ -24,6 +29,7 @@ pub(super) fn for_each_candidate(
     ir: &NativeModelIr,
     operation_index: usize,
     operation: &NativeOperation,
+    clauses: &CompiledClauses,
     frames: &CompiledFrames,
     predecessor: &[u8],
     receiver: u64,
@@ -67,7 +73,8 @@ pub(super) fn for_each_candidate(
     };
     while let Some(digits) = selections.next() {
         for (dimension, digit) in selection_dimensions.iter().zip(digits) {
-            locals[dimension.slot as usize] = *digit as u64;
+            locals[dimension.slot as usize] =
+                u64::try_from(dimension.first + *digit).map_err(|_| broken())?;
         }
         let Some(intermediate) = frames
             .apply(operation_index, predecessor, &locals, receiver)
@@ -75,8 +82,18 @@ pub(super) fn for_each_candidate(
         else {
             continue;
         };
-        let fields =
-            field_dimensions(ir, operation, predecessor, &intermediate, receiver, &locals)?;
+        let solved = clauses
+            .solved_assignments(operation_index, predecessor, &locals, receiver)
+            .map_err(compile_failure)?;
+        let fields = field_dimensions(
+            ir,
+            operation,
+            predecessor,
+            &intermediate,
+            receiver,
+            &locals,
+            &solved,
+        )?;
         let field_radices = fields
             .iter()
             .map(|(dimension, _)| dimension.radix)
@@ -86,7 +103,8 @@ pub(super) fn for_each_candidate(
         };
         while let Some(digits) = values.next() {
             for ((dimension, _), digit) in fields.iter().zip(digits) {
-                locals[dimension.slot as usize] = *digit as u64;
+                locals[dimension.slot as usize] =
+                    u64::try_from(dimension.first + *digit).map_err(|_| broken())?;
             }
             if next_charge.is_some() {
                 meter.charge(ctx)?;
@@ -181,6 +199,7 @@ fn selection_dimensions(
                 dimensions.push(Dimension {
                     slot: *selection_slot,
                     radix: u128::from(present && (by_type || by_receiver || by_argument)) + 1,
+                    first: 0,
                 });
             }
             NativeFrameAction::Create {
@@ -198,6 +217,7 @@ fn selection_dimensions(
                     } else {
                         variants.len() as u128 + 1
                     },
+                    first: 0,
                 });
             }
             _ => {}
@@ -213,9 +233,11 @@ fn field_dimensions(
     intermediate: &[u8],
     receiver: u64,
     locals: &[u64],
+    solved: &BTreeMap<u32, u64>,
 ) -> Result<Vec<(Dimension, NativeCandidateWrite)>, fsl_eval::simulation::ExpansionFailure> {
     let mut result = Vec::new();
     for (object_index, object) in ir.layout.objects.iter().enumerate() {
+        let is_receiver = u64::try_from(object_index).map_err(|_| broken())? == receiver;
         if read_bits(intermediate, object.presence_bit, 1)? == 0 {
             continue;
         }
@@ -256,6 +278,7 @@ fn field_dimensions(
                             slot: field.value_slot,
                             radix: field_cardinality(&field.domain, field.optional)
                                 .ok_or_else(broken)?,
+                            first: 0,
                         },
                         NativeCandidateWrite {
                             object: u32::try_from(object_index).map_err(|_| broken())?,
@@ -283,8 +306,25 @@ fn field_dimensions(
                 result.push((
                     Dimension {
                         slot,
-                        radix: field_cardinality(&field.domain, field.optional)
-                            .ok_or_else(broken)?,
+                        radix: match is_receiver.then(|| solved.get(&field.index)).flatten() {
+                            Some(value) => {
+                                let value = u128::from(*value);
+                                let count = field_cardinality(&field.domain, field.optional)
+                                    .ok_or_else(broken)?;
+                                if value >= count {
+                                    return Err(broken());
+                                }
+                                1
+                            }
+                            None => field_cardinality(&field.domain, field.optional)
+                                .ok_or_else(broken)?,
+                        },
+                        first: u128::from(
+                            is_receiver
+                                .then(|| solved.get(&field.index).copied())
+                                .flatten()
+                                .unwrap_or(0),
+                        ),
                     },
                     NativeCandidateWrite {
                         object: u32::try_from(object_index).map_err(|_| broken())?,
