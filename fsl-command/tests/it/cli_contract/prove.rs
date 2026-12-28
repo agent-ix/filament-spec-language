@@ -577,51 +577,6 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
 #[test]
 #[trace("FSpec-FR-833-AC-20", "FR-865-AC-27")]
 fn authenticated_native_prove_retains_checked_incident_refutation() {
-    struct IncidentNegotiation;
-
-    impl fsl_analyze::analyze::document::Negotiate for IncidentNegotiation {
-        fn negotiate(
-            &mut self,
-            item: &fsl_analyze::analyze::ClaimItem,
-            candidates: &fsl_route::CandidateOutcome,
-            bounds: &filament_exact::Bounds,
-            storage: &filament_exact::StorageBudget,
-            cancel: &Cancel,
-        ) -> Result<
-            (
-                fsl_route::routing::RouteDisposition,
-                Option<fsl_analyze::analyze::DispositionDiagnostic>,
-            ),
-            filament_exact::Stop,
-        > {
-            if item.request_index.get() == 2 {
-                // Let prove check the option against the negotiated backend
-                // after it records the checked request echo.
-                assert!(item.backend.is_none());
-                let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
-                    panic!("the checked sibling must reach backend negotiation");
-                };
-                let en1 = set
-                    .candidates()
-                    .iter()
-                    .find(|candidate| candidate.id().as_str() == "en-1")
-                    .expect("EN-1 must be a candidate for the checked temporal sibling");
-                return Ok((
-                    fsl_route::routing::RouteDisposition::Supported(en1.clone()),
-                    None,
-                ));
-            }
-            fsl_analyze::analyze::document::Negotiate::negotiate(
-                &mut crate::negotiation::Fr290,
-                item,
-                candidates,
-                bounds,
-                storage,
-                cancel,
-            )
-        }
-    }
-
     let case = Case::new();
     case.write(
         "model.fsl",
@@ -652,9 +607,7 @@ post Reviews using values on R::Incident::retest { self.status = R::Status::InRe
 temporal NeverInReview using paths over (c: R::Incident) clock "model-steps" on origin {
   always holds(c.status != R::Status::InReview)
 }
-temporal CheckedSibling using paths over (c: R::Incident) clock "model-steps" on origin {
-  always holds(c.status != R::Status::InReview)
-}
+function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
 "#);
     case.json(
         "start.json",
@@ -681,7 +634,8 @@ temporal CheckedSibling using paths over (c: R::Incident) clock "model-steps" on
             "items":[
                 {"claim":"NeverInReview"},
                 {"claim":"Missing","kind":"value-validity"},
-                {"claim":"CheckedSibling","options":{"unpublished-option":"1"}}
+                {"claim":"CheckedSibling","kind":"value-validity","backend":"kani",
+                 "options":{"crate":"proof-crate/Cargo.toml"}}
             ]
         }}),
     );
@@ -707,11 +661,12 @@ temporal CheckedSibling using paths over (c: R::Incident) clock "model-steps" on
     )
     .unwrap();
     let mut accepted = None;
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
     let terminal = opened
         .settle_native_terminal(
             &caller,
-            &mut IncidentNegotiation,
-            Vec::new(),
+            &mut crate::negotiation::Fr290,
+            vec![proof_backend("kani", Arc::clone(&recorded))],
             &ProviderOptions::default(),
             None,
             &mut |admission| {
@@ -745,6 +700,7 @@ temporal CheckedSibling using paths over (c: R::Incident) clock "model-steps" on
             &exec,
         )
         .unwrap();
+    assert!(recorded.lock().unwrap().is_empty());
     let accepted = accepted.unwrap();
     let proof = command::verify_native_prove_terminal(
         &accepted,
@@ -762,7 +718,8 @@ temporal CheckedSibling using paths over (c: R::Incident) clock "model-steps" on
     assert_eq!(sibling["claim_name"], "Missing");
     assert_eq!(sibling["record"]["diagnostic"]["cause"], "unknown-claim");
     assert_eq!(checked["claim_name"], "CheckedSibling");
-    assert_eq!(checked["record"]["diagnostic"]["cause"], "unknown-option");
+    assert_eq!(checked["record"]["diagnostic"]["cause"], "missing-member");
+    assert_eq!(checked["record"]["diagnostic"]["detail"]["option"], "toolchain");
     let held_claim = &checked["request"]["claim"]["node"];
     assert!(
         held_claim["path"]
