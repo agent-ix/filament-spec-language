@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The exact bare operation census and existing signature evidence.
 
-use std::collections::BTreeMap;
-
 use filament_checked::{construct, model::operation::OperationDeclaration};
 use filament_contract_model::{
     ApplicationOperator, CapabilityKind, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
     CheckedTerm, OperationBody, SelectedSourceObjectMember, SelectedSourceObjectOperation,
     StateClauseKind, StateForm,
 };
-use filament_exact::{length_amount, Bounds, PhysicalStop, Stop, StorageBudget};
+use filament_exact::{
+    length_amount, Bounds, EffectiveId, PhysicalStop, Stop, StorageBudget, StorageLease,
+};
 use fsl_foundation::eval_storage::LeasedVec;
 use fsl_foundation::exec::StorageOwner;
 use ix_trace_rs::implements;
@@ -222,9 +222,10 @@ impl<'a> BareInvariantMembers<'a> {
                 }
                 _ => ProofSelectionRefusal::Target,
             })?;
-        let mut table = construct::operation_table();
-        let mut sources = BTreeMap::new();
         let mut lease = storage.reserve(0).map_err(ProofSelectionRefusal::Stopped)?;
+        let mut table = construct::operation_table();
+        let owner = StorageOwner::new(storage.clone(), "storage.builder_bytes");
+        let mut sources = LeasedVec::new(&owner).map_err(ProofSelectionRefusal::Stopped)?;
         for row in identity_rows.source_objects() {
             bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
             let key = package
@@ -232,12 +233,7 @@ impl<'a> BareInvariantMembers<'a> {
                 .ok_or(ProofSelectionRefusal::Target)?;
             let declaring = effective.get(key).ok_or(ProofSelectionRefusal::Target)?;
             let mut declarations = Vec::new();
-            let bytes = row
-                .operations
-                .len()
-                .saturating_mul(std::mem::size_of::<OperationDeclaration>());
-            lease
-                .resize(lease.bytes().saturating_add(length_amount(bytes)))
+            let bytes = reserve_census_slots(&mut lease, row.operations.len())
                 .map_err(ProofSelectionRefusal::Stopped)?;
             declarations
                 .try_reserve_exact(row.operations.len())
@@ -266,19 +262,23 @@ impl<'a> BareInvariantMembers<'a> {
                     Default::default(),
                 ));
             }
+            sources
+                .push((declaring, row))
+                .map_err(ProofSelectionRefusal::Stopped)?;
             construct::declare_operations(&mut table, declaring.clone(), declarations);
-            sources.insert(declaring, row);
         }
+        let sources = sources.as_mut_slice();
+        sources.sort_unstable_by_key(|(declaring, _)| *declaring);
         let ordered = table
             .effective(world.types(), target.clone(), bounds, storage)
             .map_err(ProofSelectionRefusal::Stopped)?;
-        let owner = StorageOwner::new(storage.clone(), "storage.builder_bytes");
         let mut operations = LeasedVec::new(&owner).map_err(ProofSelectionRefusal::Stopped)?;
         for (index, (declaring, operation)) in ordered.into_iter().enumerate() {
             bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
-            let original_row = sources
-                .get(&declaring)
-                .ok_or(ProofSelectionRefusal::Target)?;
+            let source_index = sources
+                .binary_search_by(|(key, _)| (*key).cmp(&declaring))
+                .map_err(|_| ProofSelectionRefusal::Target)?;
+            let (_, original_row) = sources[source_index];
             let row = joined
                 .read(package, &original_row.structural_node)
                 .ok_or(ProofSelectionRefusal::ForeignPackage)?;
@@ -369,9 +369,46 @@ impl<'a> BareInvariantMembers<'a> {
     }
 }
 
+/// Reserve record storage before adding an object to the checked operation table.
+#[implements("FR-277-AC-1", "FSpec-FR-610-AC-10")]
+fn reserve_census_slots(lease: &mut StorageLease, operation_count: usize) -> Result<usize, Stop> {
+    let bytes = operation_count.saturating_mul(std::mem::size_of::<OperationDeclaration>());
+    // Reserve a complete branching node for the table entry, including its
+    // unused slots, links and allocation overhead. A zero-operation row
+    // still inserts an object and a vector header.
+    let entry = std::mem::size_of::<(EffectiveId, Vec<OperationDeclaration>)>()
+        .saturating_mul(16)
+        .saturating_add(256);
+    lease.resize(
+        lease
+            .bytes()
+            .saturating_add(length_amount(entry.saturating_add(bytes))),
+    )?;
+    Ok(bytes)
+}
+
 fn refused(stop: Option<&Stop>) -> ProofSelectionRefusal {
     stop.cloned().map_or(
         ProofSelectionRefusal::Target,
         ProofSelectionRefusal::Stopped,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::StorageClass;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-277-AC-1", "FSpec-FR-610-AC-10")]
+    fn a_zero_operation_object_respects_the_census_storage_limit() {
+        let storage = StorageBudget::new(StorageClass::Workspace, 0);
+        let mut lease = storage.reserve(0).unwrap();
+        assert!(matches!(
+            reserve_census_slots(&mut lease, 0),
+            Err(Stop::Physical(PhysicalStop::WorkspaceLimit { .. }))
+        ));
+        assert_eq!(lease.bytes(), 0);
+    }
 }
