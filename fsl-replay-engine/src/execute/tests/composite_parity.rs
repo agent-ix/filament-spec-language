@@ -92,7 +92,7 @@ fn unit() -> Unit {
     let limits = SpineLimits::default();
     let fixture = FixtureContext::new();
     let exec = fixture.exec();
-    let compiled = recompile_request::<fsl_package::UseEmissionBudget>(CompileRequest::new(
+    let (compiled, _) = recompile_request::<fsl_package::UseEmissionBudget>(CompileRequest::new(
         CompileUnit {
             source: identity.clone(),
             package_name: "fixture".to_owned(),

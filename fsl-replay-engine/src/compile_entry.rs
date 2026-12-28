@@ -55,7 +55,7 @@ pub fn acquire_checked_closure(
     replay_limits: ReplayLimits,
     exec: &Exec<'_>,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let compiled = recompile_request::<UseEmissionBudget>(
+    let (compiled, limits) = recompile_request::<UseEmissionBudget>(
         CompileRequest::new(unit, packages, dependencies, limits, replay_limits),
         exec,
     )?;
@@ -63,6 +63,7 @@ pub fn acquire_checked_closure(
         &compiled.checked,
         compiled.emitted,
         compiled.package,
+        limits,
         exec,
     )
 }
@@ -82,7 +83,7 @@ pub fn compile_admitted(
     request: CompileRequest<'_>,
     exec: &Exec<'_>,
 ) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
-    let compiled = recompile_request::<UseEmissionBudget>(request, exec)?;
+    let (compiled, _) = recompile_request::<UseEmissionBudget>(request, exec)?;
     let context = context_of(
         compiled.checked.package(),
         &compiled.package,
@@ -105,7 +106,7 @@ pub fn acquire_checked_closure_with_integer_division(
     replay_limits: ReplayLimits,
     exec: &Exec<'_>,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let compiled = recompile_request::<UseEmissionBudget>(
+    let (compiled, limits) = recompile_request::<UseEmissionBudget>(
         CompileRequest {
             integer_division: Some(integer_division),
             ..CompileRequest::new(unit, packages, dependencies, limits, replay_limits)
@@ -116,6 +117,7 @@ pub fn acquire_checked_closure_with_integer_division(
         &compiled.checked,
         compiled.emitted,
         compiled.package,
+        limits,
         exec,
     )
 }

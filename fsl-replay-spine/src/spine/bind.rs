@@ -79,11 +79,8 @@ pub fn admission_evidence<W: super::SourceWriter>(
     cancel: &filament_exact::Cancel,
 ) -> Result<CheckedPackageEvidence, Box<RunRefusal>> {
     let mut evidence = emitted.evidence().clone();
-    for (identity, document) in models.packages().iter() {
-        evidence
-            .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
-            .map_err(|_| fault("domain-package-documents-do-not-conflict"))?;
-    }
+    supply_model_admission_documents(models.packages(), &mut evidence)
+        .map_err(|_| fault("domain-package-documents-do-not-conflict"))?;
     let emissions = W::dependencies(checked.package(), emit, None)
         .map_err(|_| fault("dependency-closure-reads-back"))?;
     fsl_package_read::source_read::supply_closure(
@@ -99,6 +96,18 @@ pub fn admission_evidence<W: super::SourceWriter>(
         None => fault("dependency-closure-reads-back"),
     })?;
     Ok(evidence)
+}
+
+/// Supply the domain documents retained by the original model admission.
+#[doc(hidden)]
+pub fn supply_model_admission_documents(
+    models: &fsl_semantics::model::intake::ModelPackageInput,
+    evidence: &mut CheckedPackageEvidence,
+) -> Result<(), filament_contract_model::CheckedPackageEvidenceInsertionError> {
+    for (identity, document) in models.iter() {
+        evidence.insert_domain_package_document(identity.as_str(), document.to_json_bytes())?;
+    }
+    Ok(())
 }
 
 /// The run refusal for what stopped a strict read on its own storage owner.

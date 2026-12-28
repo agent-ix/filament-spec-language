@@ -52,6 +52,14 @@ pub trait EmitProbe {
     fn repeated_compile_index_rewrites(&self) -> bool {
         false
     }
+    #[cfg(test)]
+    fn override_consuming_source_map(
+        &mut self,
+        _keys: &[filament_exact::NodeKey],
+        _rows: &[filament_contract_model::CheckedSourceMapEntry],
+    ) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>> {
+        None
+    }
     fn event(&mut self, event: EmitProbeEvent<'_>);
 }
 

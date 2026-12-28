@@ -5,12 +5,13 @@ use filament_contract_model::{
     CheckedPackageV2, CheckedPackageV2ReadResult,
 };
 use fsl_proof_ir::rule::RuleKind;
+use fsl_proof_ir::term::DiagnosticCode;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
 use super::{clause_item, fixture, limits, package_in_domain};
+use crate::proof::{Occurrence, ProofJob, ProofSelectionRefusal, ProofSource, ProofTarget};
 use crate::CheckedPackage;
-use fsl_proof_ir::term::{invariant_members, Occurrence};
 
 const CLAUSES: &str = "\
     invariant Safe using v on M::Leaf at current { self.f >= 0 }\n\
@@ -84,14 +85,37 @@ fn invariant_proof_members_keep_initialization_then_the_checked_operation_order(
     let constraint = occurrence(&checked, &source, "Limited");
     let row = requirement_row(&checked, original);
     let (bounds, storage) = limits();
-    let members = invariant_members(
+    let job = ProofJob::select(
+        &checked,
         original,
-        &checked.requirement_items()[row],
-        Some(constraint),
+        row,
+        CapabilityKind::OperationContract,
         &bounds,
-        &storage,
     )
-    .expect("complete census");
+    .expect("the source-backed requirement selects");
+    assert!(matches!(
+        job.source(),
+        ProofSource::Requirement(requirement)
+            if core::ptr::eq(requirement, &checked.requirement_items()[row])
+    ));
+    let ProofTarget::Invariant {
+        subject, members, ..
+    } = job.target(&bounds, &storage).unwrap()
+    else {
+        panic!("the original requirement selects the invariant rule");
+    };
+    assert!(core::ptr::eq(subject.occurrence().site(), original.site()));
+    assert_eq!(
+        members
+            .iter()
+            .map(|member| member.kind())
+            .collect::<Vec<_>>(),
+        [RuleKind::Initial, RuleKind::Preserved, RuleKind::Preserved]
+    );
+    drop(members);
+    let members = job
+        .invariant_members(Some(constraint), (&bounds, &storage))
+        .expect("complete census");
     let members: Vec<_> = members.iter().collect();
 
     assert_eq!(
@@ -140,22 +164,59 @@ fn invariant_proof_selection_refuses_substituted_rows_owners_and_constraints() {
     let original = occurrence(&checked, &source, "Safe");
     let other = occurrence(&checked, &source, "Other");
     let (bounds, storage) = limits();
-    let row = &checked.requirement_items()[requirement_row(&checked, original)];
-    let other_row = &checked.requirement_items()[requirement_row(&checked, other)];
-    assert!(invariant_members(original, other_row, None, &bounds, &storage).is_err());
-    assert!(invariant_members(
-        occurrence(&other_package, &source, "Safe"),
-        row,
-        None,
-        &bounds,
-        &storage
-    )
-    .is_err());
-    for wrong in [
-        other,
-        occurrence(&checked, &source, "Foreign"),
-        occurrence(&other_package, &source, "Limited"),
+    let owner = (&bounds, &storage);
+    let select = |original, row| {
+        ProofJob::select(
+            &checked,
+            original,
+            row,
+            CapabilityKind::OperationContract,
+            &bounds,
+        )
+    };
+    let row = requirement_row(&checked, original);
+
+    assert!(matches!(
+        select(original, requirement_row(&checked, other)),
+        Err(ProofSelectionRefusal::WrongRequirement)
+    ));
+    assert!(matches!(
+        select(occurrence(&other_package, &source, "Safe"), row),
+        Err(ProofSelectionRefusal::ForeignPackage)
+    ));
+    for wrong_site in [
+        CheckedOccurrence {
+            role: CheckedOccurrenceRole::Claim,
+            ordinal: original.site().ordinal + 1,
+        },
+        CheckedOccurrence {
+            role: CheckedOccurrenceRole::Anchor,
+            ordinal: original.site().ordinal,
+        },
     ] {
-        assert!(invariant_members(original, row, Some(wrong), &bounds, &storage).is_err());
+        if let Some(wrong) = Occurrence::from_checked(&checked, original.node(), &wrong_site) {
+            assert!(matches!(
+                select(wrong, row),
+                Err(ProofSelectionRefusal::WrongRequirement)
+            ));
+        }
     }
+
+    let job = select(original, row).expect("the original still selects after each refusal");
+    assert!(matches!(
+        job.invariant_members(Some(other), owner),
+        Err(ProofSelectionRefusal::InvariantOperationCensus(
+            DiagnosticCode::InvalidProgram
+        ))
+    ));
+    assert!(matches!(
+        job.invariant_members(Some(occurrence(&checked, &source, "Foreign")), owner),
+        Err(ProofSelectionRefusal::InvariantOperationCensus(
+            DiagnosticCode::InvalidProgram
+        ))
+    ));
+    assert!(matches!(
+        job.invariant_members(Some(occurrence(&other_package, &source, "Limited")), owner),
+        Err(ProofSelectionRefusal::ForeignPackage)
+    ));
 }
