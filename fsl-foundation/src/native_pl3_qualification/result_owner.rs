@@ -375,6 +375,7 @@ struct WireIncomplete {
     fields_available: bool,
     occurrence_index: Option<usize>,
     value_path: Option<RuntimeValuePath>,
+    _path_storage: Option<StorageLease>,
 }
 
 impl IncompleteCoded for WireIncomplete {
@@ -612,8 +613,11 @@ impl filament_eval::result_wire::ResultLeaf<filament_eval::FamilyResult> for Fam
                 )?))
             }
             FamilyResultCategory::Incomplete => {
-                let (fields_available, occurrence_index, value_path) =
+                let (fields_available, occurrence_index, value_path, path_storage) =
                     self.read_incomplete_extra(extra, scope)?;
+                if !fields_available && !definition.fields.is_empty() {
+                    return Err(ResultWireError::Invalid);
+                }
                 Ok(filament_eval::FamilyResult::Incomplete(retain_box(
                     scope,
                     WireIncomplete {
@@ -622,6 +626,7 @@ impl filament_eval::result_wire::ResultLeaf<filament_eval::FamilyResult> for Fam
                         fields_available,
                         occurrence_index,
                         value_path,
+                        _path_storage: path_storage,
                     },
                 )?))
             }
@@ -635,7 +640,12 @@ impl FamilyResultOwner<'_> {
         node: NodeRef<'_>,
         scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
     ) -> Result<
-        (bool, Option<usize>, Option<RuntimeValuePath>),
+        (
+            bool,
+            Option<usize>,
+            Option<RuntimeValuePath>,
+            Option<StorageLease>,
+        ),
         filament_eval::result_wire::ResultWireError,
     > {
         use filament_eval::result_wire::ResultWireError;
@@ -652,65 +662,37 @@ impl FamilyResultOwner<'_> {
             _ => return Err(ResultWireError::Invalid),
         };
         let occurrence_index = read_optional_index(index)?;
-        let value_path = if matches!(path.node(), Node::Null) {
-            None
+        let (value_path, path_storage) = if matches!(path.node(), Node::Null) {
+            (None, None)
         } else {
-            // Keep path transport scratch in a local lease. It must not be
-            // retained as result metadata after the decoded path is returned.
-            scope.bounds().poll()?;
-            let mut scratch = self.storage.reserve(filament_exact::length_amount(1024))?;
-            struct Count(usize);
-            impl filament_canonical::Sink for Count {
-                fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
-                    self.0 = self.0.checked_add(bytes.len()).ok_or(
-                        filament_canonical::Error::Protocol(
-                            filament_canonical::ProtocolViolation::Incomplete,
-                        ),
-                    )?;
-                    Ok(())
-                }
-            }
-            let mut count = Count(0);
-            filament_canonical::encode(
-                &mut count,
-                &path,
-                filament_canonical::Limits::new(self.bounds.limits().text_input_bytes),
-            )
-            .map_err(ResultWireError::Canonical)?;
-            let count_bytes = filament_exact::length_amount(count.0);
-            scratch.resize(
-                filament_exact::length_amount(1024)
-                    .checked_add(count_bytes)
-                    .ok_or(ResultWireError::Invalid)?,
-            )?;
-            let bytes = filament_canonical::to_vec(
-                &path,
-                filament_canonical::Limits::new(self.bounds.limits().text_input_bytes),
-            )
-            .map_err(ResultWireError::Canonical)?;
-            let reserve = bytes.len().checked_mul(8).ok_or(ResultWireError::Invalid)?;
-            scratch.resize(
-                filament_exact::length_amount(1024)
-                    .checked_add(count_bytes)
-                    .and_then(|amount| amount.checked_add(filament_exact::length_amount(reserve)))
-                    .ok_or(ResultWireError::Invalid)?,
-            )?;
-            let wire: crate::runtime_value_path_wire::RuntimeValuePathWire =
-                serde_json::from_slice(&bytes).map_err(|_| ResultWireError::Invalid)?;
-            Some(
-                wire.read(crate::value_wire::ValueWireContext::new(
-                    self.types,
-                    WireLimits::new(scope.bounds(), scope.storage()),
-                ))
+            let bounds = scope.bounds();
+            let storage = scope.storage();
+            let mut path_storage = storage.reserve(0)?;
+            let mut retained = 0_usize;
+            let value_path =
+                crate::runtime_value_path_wire::RuntimeValuePathWire::read_admitted_node(
+                    path,
+                    crate::value_wire::ValueWireContext::new(
+                        self.types,
+                        WireLimits::new(bounds, storage),
+                    ),
+                    &mut |bytes| {
+                        retained = retained
+                            .checked_add(bytes)
+                            .ok_or(ResultWireError::Invalid)?;
+                        path_storage.resize(filament_exact::length_amount(retained))?;
+                        Ok(())
+                    },
+                )
                 .map_err(|error| match error {
-                    crate::value_wire::ValueWireError::Stopped(stop) => {
-                        ResultWireError::Stopped(stop)
+                    crate::runtime_value_path_wire::PathProjectionError::Admission(error) => error,
+                    crate::runtime_value_path_wire::PathProjectionError::Wire(error) => {
+                        value_wire_error(error)
                     }
-                    _ => ResultWireError::Invalid,
-                })?,
-            )
+                })?;
+            (Some(value_path), Some(path_storage))
         };
-        Ok((fields_available, occurrence_index, value_path))
+        Ok((fields_available, occurrence_index, value_path, path_storage))
     }
 }
 
