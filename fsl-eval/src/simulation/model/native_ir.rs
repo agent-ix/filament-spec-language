@@ -294,6 +294,10 @@ pub struct NativePackedLayoutView {
     pub format_version: u16,
     /// Exact state bit count, excluding no padding at the end.
     pub bit_len: usize,
+    /// Number of logical bytes carrying bits in the state.
+    pub logical_byte_len: usize,
+    /// Physical row stride in bytes, rounded up to complete 64-bit words.
+    pub row_stride_bytes: usize,
     /// Packed byte order.
     pub byte_order: NativePackedByteOrder,
     /// Bit order within each packed byte.
@@ -306,12 +310,93 @@ pub struct NativePackedLayoutView {
     pub word_count: usize,
     /// Zero padding bits in the final logical word.
     pub trailing_word_padding_bits: u8,
+    /// Zero padding bits in the final logical byte, if the state is not byte-aligned.
+    pub trailing_byte_padding_bits: u8,
+    /// Zero padding bytes between the logical bytes and the next row stride.
+    pub trailing_row_padding_bytes: usize,
     /// Object records, not whole-state words, in canonical `(population, key)` order.
     pub objects: Vec<NativePackedObjectRow>,
     /// Admitted reference codes in canonical identity order.
     pub references: Vec<NativeReferenceIdentity>,
     /// Successor identity and enumeration order shared by backends.
     pub successor_order: NativeSuccessorIdentityOrder,
+}
+
+/// A packed state row did not match its logical or padded ABI length.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativePackedRowError {
+    /// The descriptor's logical length exceeds its declared row stride.
+    InvalidLayout,
+    /// Logical state bytes did not have the exact byte length declared by the view.
+    LogicalLength { expected: usize, actual: usize },
+    /// Padded state bytes did not have the exact row stride declared by the view.
+    RowStrideLength { expected: usize, actual: usize },
+    /// A padding bit or byte was nonzero.
+    NonzeroPadding,
+}
+
+impl NativePackedLayoutView {
+    fn has_valid_row_dimensions(&self) -> bool {
+        let logical_byte_len = self.bit_len / 8 + usize::from(self.bit_len % 8 != 0);
+        let word_count = self.bit_len / 64 + usize::from(self.bit_len % 64 != 0);
+        let row_stride_bytes = word_count * (64 / 8);
+        self.logical_byte_len == logical_byte_len
+            && self.word_count == word_count
+            && self.row_stride_bytes == row_stride_bytes
+            && self.trailing_byte_padding_bits == (8 - self.bit_len % 8) as u8 % 8
+            && self.trailing_row_padding_bytes == row_stride_bytes - logical_byte_len
+    }
+
+    /// Copy one logical state row into its zero-padded fixed ABI stride.
+    ///
+    /// This performs only ABI padding; finite-value encoding remains owned by
+    /// `NativeStateLayout` and its single CPU packer.
+    pub fn pad_logical_row(&self, logical: &[u8]) -> Result<Vec<u8>, NativePackedRowError> {
+        if !self.has_valid_row_dimensions() {
+            return Err(NativePackedRowError::InvalidLayout);
+        }
+        if logical.len() != self.logical_byte_len {
+            return Err(NativePackedRowError::LogicalLength {
+                expected: self.logical_byte_len,
+                actual: logical.len(),
+            });
+        }
+        if self.trailing_byte_padding_bits > 0
+            && logical
+                .last()
+                .is_some_and(|last| *last >> (8 - self.trailing_byte_padding_bits) != 0)
+        {
+            return Err(NativePackedRowError::NonzeroPadding);
+        }
+        let mut padded = vec![0; self.row_stride_bytes];
+        padded[..logical.len()].copy_from_slice(logical);
+        Ok(padded)
+    }
+
+    /// Validate exact row stride and the zero-padding portion of one row.
+    pub fn validate_padded_row(&self, row: &[u8]) -> Result<(), NativePackedRowError> {
+        if !self.has_valid_row_dimensions() {
+            return Err(NativePackedRowError::InvalidLayout);
+        }
+        if row.len() != self.row_stride_bytes {
+            return Err(NativePackedRowError::RowStrideLength {
+                expected: self.row_stride_bytes,
+                actual: row.len(),
+            });
+        }
+        if self.trailing_byte_padding_bits > 0
+            && self.logical_byte_len > 0
+            && row
+                .get(self.logical_byte_len - 1)
+                .is_some_and(|last| *last >> (8 - self.trailing_byte_padding_bits) != 0)
+        {
+            return Err(NativePackedRowError::NonzeroPadding);
+        }
+        if row[self.logical_byte_len..].iter().any(|byte| *byte != 0) {
+            return Err(NativePackedRowError::NonzeroPadding);
+        }
+        Ok(())
+    }
 }
 
 /// One immutable object row in the stable packed-layout view.
@@ -399,6 +484,9 @@ impl NativeStateLayout {
     /// backend view. No packing or state bytes are generated here.
     #[must_use]
     pub fn packed_view(&self) -> NativePackedLayoutView {
+        let logical_byte_len = self.bit_len / 8 + usize::from(self.bit_len % 8 != 0);
+        let word_count = self.bit_len / 64 + usize::from(self.bit_len % 64 != 0);
+        let row_stride_bytes = word_count * (64 / 8);
         let mut objects: Vec<NativePackedObjectRow> = self
             .objects
             .iter()
@@ -434,13 +522,18 @@ impl NativeStateLayout {
         NativePackedLayoutView {
             format_version: 1,
             bit_len: self.bit_len,
+            logical_byte_len,
+            row_stride_bytes,
             byte_order: NativePackedByteOrder::LittleEndian,
             bit_order: NativePackedBitOrder::LeastSignificantBitFirst,
             word_width_bits: 64,
             word_order: NativePackedWordOrder::LeastSignificantChunkFirst,
-            word_count: self.bit_len / 64 + usize::from(self.bit_len % 64 != 0),
+            word_count,
             trailing_word_padding_bits: u8::try_from((64 - self.bit_len % 64) % 64)
                 .expect("word padding is below 64 bits"),
+            trailing_byte_padding_bits: u8::try_from((8 - self.bit_len % 8) % 8)
+                .expect("byte padding is below 8 bits"),
+            trailing_row_padding_bytes: row_stride_bytes - logical_byte_len,
             objects,
             references: self.references.clone(),
             successor_order: NativeSuccessorIdentityOrder {
@@ -1392,9 +1485,43 @@ pub enum NativeOptionalValue {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeCandidateValue {
     /// Full-width rank for this dimension, or `Absent` when no value exists.
-    pub rank: NativeRank,
+    rank: NativeRank,
     /// Typed payload, with every optional layer represented explicitly.
-    pub value: NativeFiniteValue,
+    value: NativeFiniteValue,
+}
+
+/// A rank does not agree with its typed optional-presence payload.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeCandidateValueError;
+
+impl NativeCandidateValue {
+    /// Construct a finite value while enforcing outer optional rank/presence
+    /// agreement. A nested optional payload carries its own independent rank.
+    pub fn new(
+        rank: NativeRank,
+        value: NativeFiniteValue,
+    ) -> Result<Self, NativeCandidateValueError> {
+        let absent_payload = matches!(
+            &value,
+            NativeFiniteValue::Optional(NativeOptionalValue::Absent)
+        );
+        if matches!(rank, NativeRank::Absent) != absent_payload {
+            return Err(NativeCandidateValueError);
+        }
+        Ok(Self { rank, value })
+    }
+
+    /// Full-width canonical rank, or `Absent` for an absent option.
+    #[must_use]
+    pub const fn rank(&self) -> NativeRank {
+        self.rank
+    }
+
+    /// Typed payload with explicit presence at each option nesting level.
+    #[must_use]
+    pub const fn value(&self) -> &NativeFiniteValue {
+        &self.value
+    }
 }
 
 /// Candidate work represented by one prepared batch. These are provider
@@ -1470,6 +1597,8 @@ pub enum NativeCandidateBatchError {
     ExtraOutcome,
     /// An outcome did not echo the corresponding input ordinal in order.
     OrdinalMismatch,
+    /// A stop did not echo an input row or the first omitted row ordinal.
+    StopOrdinalMismatch,
 }
 
 /// The result of checking one prepared candidate row in a provider phase.
@@ -1497,6 +1626,40 @@ pub struct NativeCandidatePhaseReply {
     pub phase: NativeCandidatePhase,
     /// One outcome per input row, in the exact input order.
     pub outcomes: Vec<NativeCandidatePhaseOutcome>,
+}
+
+/// Exact existing expansion failure with its originating candidate identity.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeCandidatePhaseStop {
+    ordinal: NativeRowOrdinal,
+    failure: crate::simulation::ExpansionFailure,
+}
+
+impl NativeCandidatePhaseStop {
+    /// Attribute the existing typed expansion failure to a row in this batch
+    /// or to its exact first omitted continuation ordinal.
+    pub fn new(
+        batch: &NativePreparedCandidateBatch,
+        ordinal: NativeRowOrdinal,
+        failure: crate::simulation::ExpansionFailure,
+    ) -> Result<Self, NativeCandidateBatchError> {
+        if !batch.rows.iter().any(|row| row.ordinal == ordinal) && batch.next_row != Some(ordinal) {
+            return Err(NativeCandidateBatchError::StopOrdinalMismatch);
+        }
+        Ok(Self { ordinal, failure })
+    }
+
+    /// Candidate row that originated this stop.
+    #[must_use]
+    pub const fn ordinal(&self) -> NativeRowOrdinal {
+        self.ordinal
+    }
+
+    /// The exact existing EN-1 expansion failure and limit identity.
+    #[must_use]
+    pub const fn failure(&self) -> &crate::simulation::ExpansionFailure {
+        &self.failure
+    }
 }
 
 impl NativePreparedCandidateBatch {
@@ -1583,14 +1746,14 @@ impl NativePreparedCandidateBatch {
 /// order and exact ordinals. They do not enumerate candidates, apply writes,
 /// charge or settle work, materialize EN-1 results, or replay counterexamples.
 /// Their phase reply is a verification result; the CPU path remains the
-/// authority for final successor results. A stop returns the existing exact
-/// expansion failure identity unchanged.
+/// authority for final successor results. A stop echoes its originating row
+/// ordinal and wraps the existing exact expansion failure identity unchanged.
 pub trait NativeCandidatePhaseVerifier: Send + Sync {
     /// Verify one bounded batch, returning one ordered outcome for each row.
     fn verify(
         &self,
         batch: &NativePreparedCandidateBatch,
-    ) -> Result<NativeCandidatePhaseReply, crate::simulation::ExpansionFailure>;
+    ) -> Result<NativeCandidatePhaseReply, NativeCandidatePhaseStop>;
 }
 
 /// One invariant outcome in checked invariant order and fixed object order.
@@ -1640,6 +1803,8 @@ pub struct NativeCandidateResult {
 mod packed_view_tests {
     use super::*;
     use ix_trace_rs::trace;
+    #[path = "../../../../tests/support/native_packed_layout_abi.rs"]
+    mod shared_native_packed_layout_abi;
 
     fn declaration(node: &str) -> DeclarationKey {
         DeclarationKey {
@@ -1688,6 +1853,11 @@ mod packed_view_tests {
         };
         let view = layout.packed_view();
         assert_eq!(view.format_version, 1);
+        assert_eq!(view.bit_len, 6);
+        assert_eq!(view.logical_byte_len, 1);
+        assert_eq!(view.row_stride_bytes, 8);
+        assert_eq!(view.trailing_byte_padding_bits, 2);
+        assert_eq!(view.trailing_row_padding_bytes, 7);
         assert_eq!(view.byte_order, NativePackedByteOrder::LittleEndian);
         assert_eq!(
             view.bit_order,
@@ -1728,6 +1898,21 @@ mod packed_view_tests {
                 duplicates: NativeSuccessorDuplicatePolicy::PreserveOccurrences,
             }
         );
+        let padded = view
+            .pad_logical_row(&[0b0010_1101])
+            .expect("logical bits fit and padding bytes are added");
+        assert_eq!(padded, [0b0010_1101, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(view.validate_padded_row(&padded), Ok(()));
+        assert_eq!(
+            view.pad_logical_row(&[0b1100_0000]),
+            Err(NativePackedRowError::NonzeroPadding)
+        );
+        let mut bad_row = padded;
+        bad_row[7] = 1;
+        assert_eq!(
+            view.validate_padded_row(&bad_row),
+            Err(NativePackedRowError::NonzeroPadding)
+        );
     }
 
     #[test]
@@ -1736,14 +1921,16 @@ mod packed_view_tests {
             ordinal: NativeRowOrdinal(ordinal),
             operation: 3,
             receiver: 8,
-            parameters: vec![NativeCandidateValue {
-                rank: NativeRank::Present(u128::from(u64::MAX) + 1),
-                value: NativeFiniteValue::Integer("18446744073709551616".to_owned()),
-            }],
-            frame_values: vec![NativeCandidateValue {
-                rank: NativeRank::Absent,
-                value: NativeFiniteValue::Optional(NativeOptionalValue::Absent),
-            }],
+            parameters: vec![NativeCandidateValue::new(
+                NativeRank::Present(u128::from(u64::MAX) + 1),
+                NativeFiniteValue::Integer("18446744073709551616".to_owned()),
+            )
+            .expect("present integer rank carries an integer")],
+            frame_values: vec![NativeCandidateValue::new(
+                NativeRank::Absent,
+                NativeFiniteValue::Optional(NativeOptionalValue::Absent),
+            )
+            .expect("absent rank carries absent optional presence")],
             predecessor_state: vec![0x12],
             candidate_state: None,
         };
@@ -1796,6 +1983,26 @@ mod packed_view_tests {
             batch.validate_reply(&bad_reply),
             Err(NativeCandidateBatchError::OrdinalMismatch)
         );
+        let stop = NativeCandidatePhaseStop::new(
+            &batch,
+            batch.rows()[1].ordinal,
+            crate::simulation::ExpansionFailure::allocation(42),
+        )
+        .expect("stop keeps its originating row ordinal");
+        assert_eq!(stop.ordinal(), batch.rows()[1].ordinal);
+        assert_eq!(
+            stop.failure(),
+            &crate::simulation::ExpansionFailure::allocation(42)
+        );
+        assert_eq!(
+            NativeCandidatePhaseStop::new(
+                &batch,
+                NativeRowOrdinal(1),
+                crate::simulation::ExpansionFailure::allocation(42),
+            )
+            .err(),
+            Some(NativeCandidateBatchError::StopOrdinalMismatch)
+        );
     }
 
     #[test]
@@ -1830,5 +2037,111 @@ mod packed_view_tests {
             .err(),
             Some(NativeCandidateBatchError::RowsNotStrictlyIncreasing)
         );
+    }
+
+    #[test]
+    fn candidate_values_keep_nested_presence_and_binary64_bits_exact() {
+        let nested_none = NativeCandidateValue::new(
+            NativeRank::Absent,
+            NativeFiniteValue::Optional(NativeOptionalValue::Absent),
+        )
+        .expect("inner None has no rank");
+        let outer_some_inner_none = NativeCandidateValue::new(
+            NativeRank::Present(0),
+            NativeFiniteValue::Optional(NativeOptionalValue::Present(Box::new(nested_none))),
+        )
+        .expect("outer Some has a rank independent of the inner None");
+        assert_eq!(outer_some_inner_none.rank(), NativeRank::Present(0));
+        assert!(matches!(
+            outer_some_inner_none.value(),
+            NativeFiniteValue::Optional(NativeOptionalValue::Present(inner))
+                if inner.rank() == NativeRank::Absent
+                    && matches!(inner.value(), NativeFiniteValue::Optional(NativeOptionalValue::Absent))
+        ));
+
+        let bits = 0x7ff8_1234_5678_9abc;
+        let binary64 = NativeCandidateValue::new(
+            NativeRank::Present(u128::from(bits)),
+            NativeFiniteValue::Binary64Bits(bits),
+        )
+        .expect("Binary64 payload and its rank stay separately represented");
+        assert_eq!(binary64.rank(), NativeRank::Present(u128::from(bits)));
+        assert_eq!(binary64.value(), &NativeFiniteValue::Binary64Bits(bits));
+
+        assert_eq!(
+            NativeCandidateValue::new(NativeRank::Absent, NativeFiniteValue::Boolean(true)).err(),
+            Some(NativeCandidateValueError)
+        );
+        assert_eq!(
+            NativeCandidateValue::new(
+                NativeRank::Present(1),
+                NativeFiniteValue::Optional(NativeOptionalValue::Absent),
+            )
+            .err(),
+            Some(NativeCandidateValueError)
+        );
+    }
+
+    #[test]
+    fn packed_rows_share_logical_length_stride_and_zero_padding_contract() {
+        let layout = NativeStateLayout {
+            objects: Vec::new(),
+            references: Vec::new(),
+            bit_len: 74,
+        }
+        .packed_view();
+        assert_eq!(layout.logical_byte_len, 10);
+        assert_eq!(layout.row_stride_bytes, 16);
+        assert_eq!(layout.trailing_byte_padding_bits, 6);
+        assert_eq!(layout.trailing_row_padding_bytes, 6);
+        let logical = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
+        let padded = layout
+            .pad_logical_row(&logical)
+            .expect("74 logical bits pad to two complete words");
+        assert_eq!(&padded[..10], &logical);
+        assert_eq!(&padded[10..], &[0; 6]);
+        assert_eq!(layout.validate_padded_row(&padded), Ok(()));
+    }
+
+    #[test]
+    fn shared_cross_word_fixture_preserves_fields_rows_and_ordinals() {
+        use shared_native_packed_layout_abi::FieldDomain;
+
+        let fixture = shared_native_packed_layout_abi::fixture();
+        let crossing = fixture
+            .fields
+            .iter()
+            .find(|field| field.name == "cross_word")
+            .expect("fixture includes the crossing field");
+        assert_eq!((crossing.bit_offset, crossing.bit_width), (62, 12));
+        assert!(crossing.bit_offset % 64 + usize::from(crossing.bit_width) > 64);
+        assert_eq!(fixture.fields[0].domain, FieldDomain::OptionalBoolean);
+        assert_eq!(fixture.fields[1].domain, FieldDomain::OptionalReference);
+        let layout = NativeStateLayout {
+            objects: Vec::new(),
+            references: Vec::new(),
+            bit_len: fixture.bit_len,
+        }
+        .packed_view();
+        assert_eq!((layout.logical_byte_len, layout.row_stride_bytes), (10, 16));
+        assert_eq!(
+            fixture
+                .successors
+                .iter()
+                .map(|row| row.ordinal)
+                .collect::<Vec<_>>(),
+            vec![17_u128, 29_u128]
+        );
+        for row in &fixture.successors {
+            assert_eq!(row.logical_state.len(), layout.logical_byte_len);
+            let padded = layout
+                .pad_logical_row(&row.logical_state)
+                .expect("shared row follows the logical byte length and padding contract");
+            assert_eq!(padded.len(), layout.row_stride_bytes);
+            assert_eq!(&padded[layout.logical_byte_len..], &[0; 6]);
+            layout
+                .validate_padded_row(&padded)
+                .expect("every stride padding byte is zero");
+        }
     }
 }

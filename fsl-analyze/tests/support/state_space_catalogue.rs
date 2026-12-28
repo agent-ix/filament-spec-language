@@ -522,13 +522,14 @@ impl Case {
                             .find(|(field, _)| *field == index)
                             .map(|(_, expression)| expression.as_str());
                         match expression {
-                            // Arithmetic widens to Integer; narrow each post
-                            // value to the declared field domain so the native
-                            // exporter can admit this finite fixture.
-                            Some(expression) => format!(
-                                "self.f{index} = convert<Int[0, {}]>({expression})",
-                                self.bounds[index]
-                            ),
+                            // Express the small finite arithmetic relations as
+                            // bounded predecessor/result pairs. This keeps the
+                            // checked postcondition well typed and avoids
+                            // widening a finite field to unbounded Integer.
+                            Some(expression) => {
+                                finite_arithmetic_relation(index, expression, self.bounds[index])
+                                    .unwrap_or_else(|| format!("self.f{index} = {expression}"))
+                            }
                             None => format!("self.f{index} = pre(self.f{index})"),
                         }
                     })
@@ -565,6 +566,33 @@ impl Case {
         }
         cloned
     }
+}
+
+fn finite_arithmetic_relation(index: usize, expression: &str, upper: i64) -> Option<String> {
+    let previous = format!("pre(self.f{index})");
+    let increment = format!("{previous} + 1");
+    let decrement = format!("{previous} - 1");
+    let operation = if expression == increment {
+        Some((1_i64, None))
+    } else if expression == decrement {
+        Some((-1_i64, None))
+    } else {
+        let modular_prefix = format!("({increment}) mod ");
+        expression
+            .strip_prefix(&modular_prefix)
+            .and_then(|modulus| modulus.parse::<i64>().ok())
+            .map(|modulus| (1_i64, Some(modulus)))
+    }?;
+    let (delta, modulus) = operation;
+    let alternatives = (0..=upper)
+        .filter_map(|before| {
+            let after = before.checked_add(delta)?;
+            let after = modulus.map_or(after, |modulus| after.rem_euclid(modulus));
+            (0 <= after && after <= upper)
+                .then(|| format!("(pre(self.f{index}) = {before} and self.f{index} = {after})"))
+        })
+        .collect::<Vec<_>>();
+    (!alternatives.is_empty()).then(|| alternatives.join(" or "))
 }
 
 fn counter_rules(fields: usize, max: i64, wraps: bool) -> Vec<Rule> {
