@@ -3,11 +3,11 @@
 
 use filament_contract_model::{
     CheckedOccurrenceRole, ExactTypeProjectionBoundedError, SelectedExactIdentities,
-    SelectedExactIdentity,
+    SelectedExactIdentity, SelectedSourceUnionRow,
 };
 use filament_exact::{
     Bounds, CardinalityBound, Needed, NodeKey, PhysicalStop, PopulationId, Stop, StorageBudget,
-    StorageLease, ValueType,
+    StorageLease, UnionMember, ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -144,7 +144,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             work.bounds.poll()?;
             work.position = position;
             let shape = work.shape(ty)?;
-            work.builder.define_shape(id, shape)?;
+            work.builder.define_projected_shape(id, ty, shape)?;
         }
         if let Some(owner) = &mut work.builder.shape_storage {
             owner
@@ -284,29 +284,34 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     ]),
                 }
             }
-            ShapeInput::Composite(key) => match self.nominal(key)? {
-                Nominal::Product(declaration, fields) => Shape::Product {
-                    declaration,
-                    fields: self.fields(fields, self.position)?,
-                },
-                Nominal::Sum(declaration, members) => {
-                    retain::<super::Arm>(&mut self.retained, members.len())?;
-                    let mut arms = Vec::new();
-                    for (position, arm) in members.iter().enumerate() {
-                        let ordinal = u32::try_from(position)
-                            .map_err(|_| Diagnostic::new(DiagnosticCode::Capacity))?;
-                        let position =
-                            self.position(DomainStep::Alternative(ordinal), self.position)?;
-                        let fields = self.fields(arm.fields, Some(position))?;
-                        let arm = self.builder.arm(ordinal, fields)?;
-                        push(&mut arms, arm, &mut self.scratch, self.storage)?;
-                    }
-                    Shape::Sum {
+            ShapeInput::Composite(key) => {
+                match self.nominal(self.declarations.exact_identities(), key)? {
+                    (Nominal::Product(declaration, fields), _) => Shape::Product {
                         declaration,
-                        arms: arms.into_boxed_slice(),
+                        fields: self.fields(fields, self.position)?,
+                    },
+                    (Nominal::Sum(declaration, members), Some(original)) => {
+                        retain::<super::Arm>(&mut self.retained, members.len())?;
+                        let mut arms = Vec::new();
+                        for (position, arm) in members.iter().enumerate() {
+                            let ordinal = u32::try_from(position)
+                                .map_err(|_| Diagnostic::new(DiagnosticCode::Capacity))?;
+                            let position =
+                                self.position(DomainStep::Alternative(ordinal), self.position)?;
+                            let fields = self.fields(arm.fields, Some(position))?;
+                            let mut arm = self.builder.arm(ordinal, fields)?;
+                            arm.member =
+                                Some(self.copy_member(&original.members[ordinal as usize].member)?);
+                            push(&mut arms, arm, &mut self.scratch, self.storage)?;
+                        }
+                        Shape::Sum {
+                            declaration,
+                            arms: arms.into_boxed_slice(),
+                        }
                     }
+                    (Nominal::Sum(..), None) => return Err(missing().into()),
                 }
-            },
+            }
             ShapeInput::Collection(domain) => Shape::Seq {
                 elem: self.child(domain.element(), DomainStep::Element)?,
                 size: size(domain.bound()),
@@ -352,7 +357,11 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         })
     }
 
-    fn nominal(&self, key: &NodeKey) -> Result<'a, Nominal<'a>> {
+    fn nominal<'id>(
+        &self,
+        identities: &'id SelectedExactIdentities,
+        key: &NodeKey,
+    ) -> Result<'a, (Nominal<'a>, Option<&'id SelectedSourceUnionRow>)> {
         let missing = || Diagnostic::new(DiagnosticCode::MissingMember);
         let invalid = || Diagnostic::new(DiagnosticCode::InvalidProgram);
         let nominal = self.declarations.nominal(key).ok_or_else(missing)?;
@@ -370,7 +379,6 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             return Err(invalid().into());
         }
         self.builder.require_origin(declaration)?;
-        let identities = self.declarations.exact_identities();
         for row in identities.source_record_rows() {
             self.bounds.poll()?;
             if &row.record_key == key {
@@ -407,7 +415,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                         return Err(invalid().into());
                     }
                 }
-                return Ok(nominal);
+                return Ok((nominal, None));
             }
         }
         for row in identities.source_tuple_rows() {
@@ -439,7 +447,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                         return Err(invalid().into());
                     }
                 }
-                return Ok(nominal);
+                return Ok((nominal, None));
             }
         }
         for row in identities.source_union_rows() {
@@ -474,7 +482,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                         }
                     }
                 }
-                return Ok(nominal);
+                return Ok((nominal, Some(row)));
             }
         }
         for row in identities.declaration_rows() {
@@ -523,9 +531,31 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     return Err(invalid().into());
                 }
             }
-            return Ok(nominal);
+            return Ok((nominal, None));
         }
         Err(missing().into())
+    }
+
+    fn copy_member(&self, member: &UnionMember) -> Result<'a, UnionMember> {
+        let name = member.identifier();
+        let _scratch = self.storage.reserve(name.len() as u64)?;
+        let mut copy = String::new();
+        copy.try_reserve_exact(name.len()).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: name.len(),
+            })
+        })?;
+        // Poll while copying instead of relying on one potentially large memcpy.
+        for character in name.chars() {
+            self.bounds.poll()?;
+            copy.push(character);
+        }
+        Ok(UnionMember::construct(
+            member.declaration().clone(),
+            copy,
+            self.bounds,
+            self.storage,
+        )?)
     }
 
     fn sequence(&mut self, scalar: ScalarLaw<'a>, size: Size) -> Result<'a, Shape<'a>> {
@@ -545,6 +575,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
 
     fn reserve_shape(&mut self) -> Result<'a, ShapeId> {
         retain::<Shape<'_>>(&mut self.retained, 1)?;
+        retain::<Option<&ValueType>>(&mut self.retained, 1)?;
         Ok(self.builder.reserve_shape()?)
     }
 

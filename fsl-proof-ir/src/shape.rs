@@ -4,7 +4,7 @@
 use filament_exact::{
     BoundedQuantityType, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType,
     DecimalType, EffectiveId, EnumShape, FloatType, IntegerInterval, MapType, NodeKey,
-    PopulationId, RationalDomain, TextType, UnitId, ValueType,
+    PopulationId, RationalDomain, TextType, UnionMember, UnitId, ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -167,6 +167,7 @@ impl Field {
 pub struct Arm {
     pub(crate) tag: Tag,
     pub(crate) payload: Box<[Field]>,
+    pub(crate) member: Option<UnionMember>,
 }
 
 impl Arm {
@@ -177,6 +178,10 @@ impl Arm {
     /// The ordered payload of this arm.
     pub fn payload(&self) -> &[Field] {
         &self.payload
+    }
+    /// The original admitted member of a nominal union.
+    pub fn member(&self) -> Option<&UnionMember> {
+        self.member.as_ref()
     }
 }
 

@@ -436,3 +436,89 @@ fn recursive_walk_keeps_arm_order_and_original_storage_owner() {
         )))
     ));
 }
+
+#[test]
+#[trace("FSpec-FR-840-AC-2", "FSpec-FR-840-AC-5")]
+fn active_transport_preserves_nested_options_and_foreign_shapes_refuse() {
+    use crate::transport::{admit, FieldState, Occurrence as Event, TransportError};
+    use filament_exact::OptionValue;
+
+    let package = crate::test_support::checked_package();
+    let owner = selected(&package);
+    let bounds = exact_fixture::bounds();
+    let storage = exact_fixture::storage();
+    let boolean = ValueType::Boolean;
+    let payload = ValueType::option(ValueType::Boolean, &bounds, &storage).unwrap();
+    let domain = ValueType::option(
+        payload.checked_copy(&bounds, &storage).unwrap(),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let member = Member::inputs(owner, &boolean);
+    let mut draft = Draft::open(&member);
+    let root = draft
+        .builder
+        .project_shape(
+            ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &domain),
+            &NoDeclarations,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+    let prepared = draft.finish();
+    let program = prepared.program();
+    assert!(std::ptr::eq(program.shape_domain(root).unwrap(), &domain));
+
+    let inner = OptionValue::construct(ValueType::Boolean, None, &bounds, &storage)
+        .completed()
+        .unwrap();
+    let value = OptionValue::construct(payload, Some(inner), &bounds, &storage)
+        .completed()
+        .unwrap();
+    let admitted = admit(program, root, &value, &bounds, &storage).unwrap();
+    let mut arms = Vec::new();
+    let mut present = 0;
+    admitted
+        .walk(&bounds, &storage, |event| {
+            match event {
+                Event::Arm(tag) => arms.push(tag.position()),
+                Event::Field(_, FieldState::Present) => present += 1,
+                _ => {}
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(arms, [1, 0]);
+    assert_eq!(present, 1);
+
+    let replacement = Value::Boolean(false);
+    assert!(matches!(
+        admit(program, root, &replacement, &bounds, &storage),
+        Err(TransportError::Domain(shape)) if shape == root
+    ));
+    let foreign = Draft::open(&member).finish();
+    assert!(matches!(
+        admit(foreign.program(), root, &value, &bounds, &storage),
+        Err(TransportError::ForeignShape(shape)) if shape == root
+    ));
+    assert!(matches!(
+        admit(
+            program,
+            root,
+            &value,
+            &bounds,
+            &StorageBudget::new(StorageClass::Retained, 0),
+        ),
+        Err(TransportError::Stopped(Stop::Physical(
+            PhysicalStop::WorkspaceLimit { .. }
+        )))
+    ));
+
+    assert_eq!(program.read_site_ids().len(), 1);
+    for (id, site) in program.indexed_sites() {
+        assert_eq!(id, program.read_site_ids()[0]);
+        assert!(std::ptr::eq(site, program.site(id).unwrap()));
+        assert!(foreign.program().site(id).is_none());
+    }
+}

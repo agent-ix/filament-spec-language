@@ -850,6 +850,7 @@ pub struct Program<'a> {
     invariant_member: Option<InvariantProofMember<'a>>,
     operation: Option<CheckedOperation<'a>>,
     shapes: Box<[Shape<'a>]>,
+    shape_domains: Box<[Option<&'a ValueType>]>,
     sites: Box<[Site<'a>]>,
     reads: Box<[SiteId]>,
     fields: Box<[FieldInput<'a>]>,
@@ -934,6 +935,14 @@ impl<'a> Program<'a> {
     pub fn shapes(&self) -> &[Shape<'a>] {
         &self.shapes
     }
+    /// The original Exact type of a projected shape, when it has one.
+    ///
+    /// Internal children of native Text, Bytes and JSON do not have separate
+    /// Exact value types.
+    pub fn shape_domain(&self, id: ShapeId) -> Option<&'a ValueType> {
+        self.shape(id)?;
+        self.shape_domains[id.index as usize]
+    }
 
     /// Whether physical planning needs the concrete original observation.
     pub fn requires_observation(&self) -> bool {
@@ -954,6 +963,22 @@ impl<'a> Program<'a> {
     /// Every typed site in arena order.
     pub fn sites(&self) -> &[Site<'a>] {
         &self.sites
+    }
+    /// Every typed site with its checked ID, in arena order.
+    pub fn indexed_sites(&self) -> impl ExactSizeIterator<Item = (SiteId, &Site<'a>)> + '_ {
+        self.sites.iter().enumerate().map(|(index, site)| {
+            (
+                SiteId {
+                    arena: self.id.arena,
+                    index: index as u32,
+                },
+                site,
+            )
+        })
+    }
+    /// The original read IDs, in checked order.
+    pub fn read_site_ids(&self) -> &[SiteId] {
+        &self.reads
     }
     /// The complete original read census, in checked order.
     pub fn reads(&self) -> impl ExactSizeIterator<Item = &Site<'a>> + '_ {
@@ -1287,6 +1312,7 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     bounds: &'a Bounds,
     kind: RuleKind,
     shapes: Vec<Option<Shape<'a>>>,
+    shape_domains: Vec<Option<&'a ValueType>>,
     sites: Vec<Site<'a>>,
     reads: Vec<SiteId>,
     expected_reads: &'a [ReadSite<'a>],
@@ -1323,6 +1349,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             kind: member.kind(),
             bounds: member.bounds(),
             shapes: Vec::new(),
+            shape_domains: Vec::new(),
             sites: Vec::new(),
             reads: Vec::new(),
             expected_reads: member.reads(),
@@ -1347,10 +1374,22 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     pub fn reserve_shape(&mut self) -> Result<ShapeId, Diagnostic<'a>> {
         let index = self.next(self.shapes.len())?;
         self.shapes.push(None);
+        self.shape_domains.push(None);
         Ok(ShapeId {
             arena: self.arena,
             index,
         })
+    }
+
+    pub(crate) fn define_projected_shape(
+        &mut self,
+        id: ShapeId,
+        domain: &'a ValueType,
+        shape: Shape<'a>,
+    ) -> Result<(), Diagnostic<'a>> {
+        self.define_shape(id, shape)?;
+        self.shape_domains[id.index as usize] = Some(domain);
+        Ok(())
     }
 
     /// Complete a reserved semantic shape, preserving the original arena topology.
@@ -1415,6 +1454,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         Ok(crate::shape::Arm {
             tag: crate::shape::Tag(position),
             payload,
+            member: None,
         })
     }
 
@@ -1848,6 +1888,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             invariant_member: self.invariant_member,
             operation: self.operation,
             shapes,
+            shape_domains: self.shape_domains.into_boxed_slice(),
             sites: self.sites.into(),
             reads: self.reads.into(),
             fields: self.fields.into(),
