@@ -8,6 +8,8 @@ use thiserror::Error;
 pub mod framing;
 #[path = "native_pl3_qualification/native_call.rs"]
 pub mod native_call;
+#[path = "native_pl3_qualification/result_owner.rs"]
+pub mod result_owner;
 
 const VERSION: &str = "filament.aot-plan/v1";
 

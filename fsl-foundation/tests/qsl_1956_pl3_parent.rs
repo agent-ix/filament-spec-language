@@ -27,7 +27,7 @@ mod native_parent;
 mod process_fixture;
 
 use framing::{write_native_request, Binding, FrameBudget, Kind};
-use gateway_fixture::{bounds, exchange_budget, Owners, FUNCTION, REQUEST_ID};
+use gateway_fixture::{bounds, exchange_budget, owners as make_owners, FUNCTION, REQUEST_ID};
 use native_call::NativeCallCodec;
 use native_parent::{
     run_parent, ChildLimits, MonotonicDeadline, ParentError, ParentLimits, RequestBuffer,
@@ -213,7 +213,8 @@ fn parent_process_retains_the_real_childs_typed_input_refusal() {
     let bounds = bounds(cancel.clone());
     let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
     let wire = WireLimits::new(&bounds, &storage);
-    let owners = Owners::default();
+    let types = filament_semantic_value::declaration::TypeEnvironment::default();
+    let owners = make_owners(&bounds, &storage, &types);
     let codec = NativeCallCodec::new(&owners, wire);
     let binding = native_binding(&wire);
     let baseline = storage.live();
@@ -255,7 +256,7 @@ fn parent_process_retains_the_real_childs_typed_input_refusal() {
     // Success from run_parent means the child has been reaped. Only the
     // funded reply is live before decoding the response from its pipe.
     assert_eq!(storage.live(), baseline + reply_capacity as u64);
-    assert_eq!(owners.reads.get(), 0);
+    assert_eq!(owners.leaves().reads.get(), 0);
     let result = codec
         .receive(&mut reply.as_bytes(), &mut budget, REQUEST_ID, &binding)
         .unwrap();
@@ -264,7 +265,7 @@ fn parent_process_retains_the_real_childs_typed_input_refusal() {
         result.as_result(),
         Err(CallFailure::Input(InputRefusal::UnknownFunction(name))) if name == FUNCTION
     ));
-    assert_eq!(owners.reads.get(), 1);
+    assert_eq!(owners.leaves().reads.get(), 1);
     assert_eq!(storage.live(), baseline + FUNCTION.len() as u64);
     drop(result);
     assert_eq!(storage.live(), baseline);

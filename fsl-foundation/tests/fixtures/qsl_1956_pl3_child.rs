@@ -116,7 +116,7 @@ fn serve_native(
     use fsl_foundation::identity_text::WireLimits;
 
     use framing::FrameError;
-    use gateway_fixture::{bounds, exchange_budget, Owners, FUNCTION};
+    use gateway_fixture::{bounds, exchange_budget, owners, FUNCTION};
     use native_call::NativeCallCodec;
     use process_fixture::native_binding;
 
@@ -124,7 +124,8 @@ fn serve_native(
     let storage = StorageBudget::new(StorageClass::Workspace, child_bytes);
     let bounds = bounds(Cancel::new());
     let wire = WireLimits::new(&bounds, &storage);
-    let owners = Owners::default();
+    let types = filament_semantic_value::declaration::TypeEnvironment::default();
+    let owners = owners(&bounds, &storage, &types);
     let codec = NativeCallCodec::new(&owners, wire);
     let binding = native_binding(&wire);
     let mut reader = io::Cursor::new([first_header_byte]).chain(input);

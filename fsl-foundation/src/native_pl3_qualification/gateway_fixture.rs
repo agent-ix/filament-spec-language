@@ -5,10 +5,10 @@ use std::cell::Cell;
 
 use filament_canonical::{NodeRef, Sink, Writer};
 use filament_eval::result_wire::{
-    read_input_refusal, write_input_refusal, FaultIdentity, ResultLeaf, ResultOwners,
-    ResultReadScope, ResultWireError,
+    read_input_refusal, write_input_refusal, FaultIdentity, ResultLeaf, ResultReadScope,
+    ResultWireError,
 };
-use filament_eval::{CallAdmissionFailure, FamilyResult, UnsupportedEntry};
+use filament_eval::{CallAdmissionFailure, UnsupportedEntry};
 use filament_exact::{
     Bounds, Cancel, CheckedInvariantCause, Location, NodeKey, Origin, PathSegment, Role, Stop,
     StopRecord, Value, ValueLimits,
@@ -23,19 +23,25 @@ use filament_semantic_value::{
 };
 use fsl_foundation::identity_text::WireLimits;
 
+use fsl_foundation::native_pl3::result_owner::{
+    FamilyResultOwner, FamilyResultRegistry, NativeResultLeafAuthorities, NativeResultOwners,
+};
+
 use super::{Binding, ContentDigest, FrameBudget};
 
 pub(super) const REQUEST_ID: u64 = u64::MAX;
 pub(super) const FUNCTION: &str = "missing-function";
 
 #[derive(Default)]
-pub(super) struct Owners {
+pub(super) struct LeafOwners {
     pub(super) reads: Cell<usize>,
 }
 
+pub(super) type Owners<'a> = NativeResultOwners<'a, LeafOwners>;
+
 macro_rules! unsupported_leaves {
     ($($leaf:ty),+ $(,)?) => {
-        $(impl ResultLeaf<$leaf> for Owners {
+        $(impl ResultLeaf<$leaf> for LeafOwners {
             fn write<S: Sink + ?Sized>(
                 &self,
                 _: &$leaf,
@@ -64,7 +70,6 @@ unsupported_leaves!(
     Stop,
     StopRecord,
     CheckedInvariantCause,
-    FamilyResult,
     CallAdmissionFailure,
     EnvironmentFailure,
     SuppliedStop,
@@ -72,7 +77,7 @@ unsupported_leaves!(
     UnsupportedEntry,
 );
 
-impl ResultLeaf<InputRefusal> for Owners {
+impl ResultLeaf<InputRefusal> for LeafOwners {
     fn write<S: Sink + ?Sized>(
         &self,
         value: &InputRefusal,
@@ -91,10 +96,33 @@ impl ResultLeaf<InputRefusal> for Owners {
     }
 }
 
-impl ResultOwners for Owners {
+impl NativeResultLeafAuthorities for LeafOwners {
     fn fault_identity(&self, _: &str, _: &str) -> Option<FaultIdentity> {
         None
     }
+}
+
+pub(super) fn owners<'a>(
+    bounds: &'a Bounds,
+    storage: &'a filament_exact::StorageBudget,
+    types: &'a filament_semantic_value::declaration::TypeEnvironment,
+) -> Owners<'a> {
+    owners_with_registry(
+        bounds,
+        storage,
+        types,
+        FamilyResultRegistry::new(&[]).expect("empty fixture registry is valid"),
+    )
+}
+
+pub(super) fn owners_with_registry<'a>(
+    bounds: &'a Bounds,
+    storage: &'a filament_exact::StorageBudget,
+    types: &'a filament_semantic_value::declaration::TypeEnvironment,
+    registry: FamilyResultRegistry<'a>,
+) -> Owners<'a> {
+    let family = FamilyResultOwner::new(registry, bounds, storage, types);
+    NativeResultOwners::new(LeafOwners::default(), family)
 }
 
 pub(super) fn bounds(cancel: Cancel) -> Bounds {
