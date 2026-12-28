@@ -304,6 +304,20 @@ The migration SHALL proceed in this order:
 5. Switch fixtures and exceptions last, after qualification covers the prior
    steps.
 
+Before a stage is retired or the next stage advances, the full discrete
+qualification SHALL compare the complete product across finite future,
+finite bounded-past and closed-past lasso cases, and across batch,
+incremental and the selected property path. The comparison includes typed
+wire edition and correspondence, authenticated package/occurrence/clock/slot
+binding, atom-to-predicate mapping, the exact finite trace/history or lasso,
+every activation verdict, typed stops with original payload and priority, and
+time/storage budget usage; a matching final Boolean alone is insufficient.
+The suite SHALL exercise the independent `TemporalTrace` comparison and
+independent replay with TL producer behavior unavailable. A swapped atom, a
+forged classification, a wrong package instance and a broken automaton SHALL
+fail at their intended comparison. Producer switches and removal wait until
+these full-product checks pass.
+
 `TemporalTrace` remains as the independent native checker/reference path after
 producer removal. Each stage retains the authenticated prepare/feed boundary,
 typed cells and host stops, independent FSL-supplied time and storage budgets,

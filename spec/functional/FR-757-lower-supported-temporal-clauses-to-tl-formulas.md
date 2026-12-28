@@ -18,13 +18,16 @@ relationships:
 
 For a temporal clause that FR-527 classifies as supported under a versioned
 TL correspondence, FSL SHALL lower the clause's checked formula to the
-correspondence's `tl-syntax` formula edition. For ordinary supported discrete
-FSL evaluation, `tl-mltl` SHALL evaluate the lowered formula as the producer,
-whether or not the caller requests a lowering record. FSL SHALL evaluate its
-native `TemporalTrace` reading only when a `tl_lowering.cross_evaluate` request
-or a qualification procedure explicitly requests the independent comparison.
-That differential path uses the same authenticated semantic inputs and SHALL
-report any verdict mismatch as a fault. The native reading is a checker and
+correspondence's `tl-syntax` formula edition. Ordinary supported discrete FSL
+evaluation uses TL production across its execution domain, whether or not the
+caller requests a lowering record. FR-527's classification is the narrower
+public correspondence admission: an `Unsupported` disposition withholds that
+correspondence formula and record; it does not assert that TL cannot execute
+the clause through ordinary evaluation. FSL SHALL evaluate its native
+`TemporalTrace` reading only when a `tl_lowering.cross_evaluate` request or a
+qualification procedure explicitly requests the independent comparison. That
+differential path uses the same authenticated semantic inputs and SHALL report
+any verdict mismatch as a fault. The native reading is a checker and
 qualification reference, not a second producer in ordinary evaluation.
 Neither a TL classification nor a TL verdict certifies the native result or
 replaces the independent checker/replay path. The `tl_lowering` request in
@@ -33,13 +36,16 @@ it does not enable the TL production route.
 
 ## Inputs
 
-A checked temporal clause, its FR-527 classification with its authenticated
-selection, and, for cross-evaluation, a finite trace of the clause's subject.
+A checked temporal clause. Public correspondence admission additionally
+requires its FR-527 classification with authenticated selection. Differential
+cross-evaluation takes a finite trace for finite correspondences or an exact
+lasso trace for `mltl.infinite-trace/v1`.
 
 ## Outputs
 
-The lowered `tl-syntax` formula with the correspondence identity (for
-example `mltl.closed-trace/v1`) and its atom table mapping each TL atom to
+The typed, owner-admitted `tl-syntax` formula passed to the TL evaluator, its
+correspondence identity (for example `mltl.closed-trace/v1`) and its atom
+table mapping each TL atom to
 the atom text of the clause's `holds` leaf (FR-931 "Atom text", printed from
 the leaf's checked expression, never sliced from source); or the classification's own
 unsupported disposition, unchanged.
@@ -61,6 +67,10 @@ unsupported disposition, unchanged.
   `mltl.origin-complete-history/v1`.
 - The closed-past-only infinite-trace correspondence SHALL emit
   `tl-syntax.formula-unbounded/v1` and use `mltl.infinite-trace/v1`.
+- Public infinite-trace correspondence admission SHALL require at least one
+  temporal operator, only closed-interval FR-092 past operators, and no
+  reachable future operator. Its differential input SHALL preserve the exact
+  lasso prefix and loop.
 - Formula-v1, Formula-v2 and formula-unbounded/v1 identify wire editions; each
   `mltl.*` identifier names its semantic profile. The correspondence profile
   does not change the wire edition or authorize a second FSL lowering route.

@@ -60,6 +60,10 @@ omitted when absent and never written as `null`. A refused request writes the
 `fsl_command::command::read_tl_lowering_result` returns either form, the
 record or the command error.
 
+The record's `formula` member is display text rendered from the typed,
+owner-admitted formula. The execution path SHALL pass that typed formula value
+to `tl-mltl`; it SHALL NOT reparse display text as execution authority.
+
 ## Behavior
 
 ### The member
@@ -103,10 +107,10 @@ record or the command error.
   `mltl.infinite-trace/v1` and whose clock is the event position, each
   closed past interval `[a, b]` lowered to the same closed interval; it is
   evaluated by `tl-mltl`'s infinite-trace evaluator (`tl-mltl` FR-031), which
-  `fsl-command` enables through that crate's `infinite-trace` feature. The
+  `fsl-analyze` enables through that crate's `infinite-trace` feature. The
   lowering relies on that evaluator reading a closed past interval that
   reaches before position 0 as FSpec FR-092 "Positions before the origin"
-  states, the reading `tl-mltl` adopted in tl-mltl #186; `fsl-command`'s
+  states, the reading `tl-mltl` adopted in tl-mltl #186; `fsl-analyze`'s
   `tl-mltl` dependency SHALL be a release or revision that holds it.
 - When the classification is supported and its target equals the named
   correspondence (or none is named), the lowering SHALL proceed as FR-757
@@ -584,9 +588,10 @@ field order; a reference literal as `Q#"key"`.
   ADR-043; `fsl-command` delegates to that adapter. During the extraction, the
   existing command implementation may remain until that move lands. Once the
   move is complete, `fsl-analyze` is the only FSL production crate with direct
-  `tl-syntax` and `tl-mltl` dependencies. Command-level integration tests may
-  exercise the public request through `fsl-command` without making it the
-  owner of temporal production or comparison semantics.
+  `tl-syntax` and `tl-mltl` dependencies and enables `tl-mltl`'s
+  `infinite-trace` feature. `fsl-command` SHALL name those crates only as
+  dev-dependencies for command-level integration tests, which exercise the
+  public request through the `fsl-analyze` adapter.
 - The TL libraries SHALL remain consumable without an FSL dependency. FSL's
   native `TemporalTrace` and replay checker SHALL remain independent of TL
   formula production, monitor/property automata, and compiled atom
@@ -609,7 +614,7 @@ field order; a reference literal as `Q#"key"`.
 | FR-931-AC-2 | For `Low`, `"correspondence": "mltl.online-prefix/v1"` returns `supported` under `mltl.online-prefix/v1`; `"correspondence": "mltl.origin-complete-history/v1"` returns `unsupported`, `classified` `mltl.closed-trace/v1`, `dimensions` `["direction"]`, no `formula`, exit 21. For a past-only clause `on origin { historically [0, 2] holds(c.versionNumber <= 2) }` the default is `mltl.origin-complete-history/v1`. The timed form of `Low`, over the ConfigVersion model timed by `dimension Time; unit ms : Time = rational(1, 1); time Config dense unit ms;` (FR-233-AC-5), under `filament.temporal.timed/v1` with no `clock` member (its default binding `model-time`, FR-233) and the body `always [0 ms, 3 ms] holds(c.versionNumber <= 2)`, checks and returns `unsupported` with no `classified` and no `formula`, exit 21. | Test (TC-2601) |
 | FR-931-AC-3 | `"correspondence": "mltl.closed-trace/v2"` refuses `unknown_profile`/`unsupported-selection` naming `tl_lowering.correspondence` and the value, exit 20; `"correspondence": 1`, `"correspondence": null`, a missing `clause`, an unknown member `formula`, `cross_evaluate` with both `trace` and `initial`, with neither, with `max_steps` 0, with a `timestamped` trace, and with a `lasso` trace (refused after classification, because `Low`'s default target reads a finite trace) each refuse `invalid-request` at stage `request`, exit 20, naming the member; `"clause": "Nothing"` refuses `missing_declaration`/`missing-name` naming `tl_lowering.clause`. No refusal writes a result document. The first refusal's `details` are `{"member": "tl_lowering.correspondence", "value": "mltl.closed-trace/v2"}` and `"Nothing"`'s are `{"member": "tl_lowering.clause", "name": "Nothing"}`, and `read_native_run_result` and `read_tl_lowering_result` each read either as a command error. | Test (TC-2602) |
 | FR-931-AC-4 | `Low` with `cross_evaluate` `{"initial": S, "max_steps": 2}`, `S` AC-6's snapshot (config versions `a` and `b`, each with `versionNumber` 0, anchored at an initialization as FR-120 requires of an initial state, over the ConfigVersion model with `versionNumber: Int[0, 3]` and AC-6's `bump`, so each application enumerates at most 16 candidates), returns `cross_evaluation` with `traces` at least 2, `positions` at least `traces`, `agree` true and `faults` `[]`, exit 0; FR-757-AC-2's deliberately mis-mapped atom table (`p0` mapped to the negated leaf, supplied at the `fsl-command` library entry, never through the request) renders through the same record writer as one `correspondence-loss` fault naming `Low`, the trace index, the position and both verdicts, `agree` false, exit 30. | Test (TC-2603) |
-| FR-931-AC-5 | After the ADR-043 adapter move, only `fsl-analyze`'s production manifest among FSL workspace crates names `tl-syntax` or `tl-mltl`; `fsl-command` continues to expose the public request and may retain command-level integration tests, but delegates production and comparison to `fsl-analyze`. | Inspection (TC-2603) |
+| FR-931-AC-5 | After the ADR-043 adapter move, only `fsl-analyze`'s production manifest among FSL workspace crates names `tl-syntax` or `tl-mltl` and enables `tl-mltl`'s `infinite-trace` feature; `fsl-command` names those crates only as dev-dependencies for integration tests and delegates production and comparison to `fsl-analyze`. | Inspection (TC-2603) |
 | FR-931-AC-6 | `Low` with `cross_evaluate` `{"initial": S, "max_steps": 2}`, `S` a snapshot anchored at an initialization holding config versions `a` and `b`, each with `versionNumber` 0, over the ConfigVersion model with `versionNumber: Int[0, 3]`, whose model steps `bump` (`versionNumber + 1`): the run evaluates both instances, `a` then `b`, and each behaviour of 1 and of 2 steps as its own closed trace of 2 and 3 states, so `traces` is the number of instances, 2, times the number of 1- and 2-step paths from `S` in FR-120's order, `positions` at least `traces`, and `agree` true, exit 0. | Test (TC-2962) |
 | FR-931-AC-7 | `cross_evaluate` with `initial` and `over` refuses `invalid-request` naming `tl_lowering.cross_evaluate.over`, exit 20; a snapshot whose `ConfigVersion` population is marked incomplete settles `incomplete_population`, category incomplete, naming it, exit 22 (ADR-029 CB-4); a snapshot whose population holds no object gives `traces` 0, `positions` 0, exit 0. | Test (TC-2962) |
 | FR-931-AC-8 | Over every trace of FR-932's corpus, each past case's supported record carries `classification` `{"correspondence": "mltl.origin-complete-history/v1", "fragment": "bounded-past"}` and each future case's `{"correspondence": "mltl.closed-trace/v1", "fragment": "bounded-future"}`, equal to the native classification of the clause (its record's `correspondence` and its operators' direction); the future clause `always[0,3] holds(c.level <= 2)` over FR-932's `Counter` record under `"correspondence": "mltl.online-prefix/v1"` carries `{"correspondence": "mltl.online-prefix/v1", "fragment": "bounded-future"}`; the mixed case `eventually[1,1] once[1,1] not p` returns `unsupported` with no `classification`. A lowered formula stamped with the wrong correspondence (the future clause `always[0,2] holds(c.level = 1)` lowered with its formula's profile replaced by `mltl.origin-complete-history/v1`, supplied at the `fsl-command` library entry and never through the request) yields a record with no `classification` and a `classification_fault` of kind `classification-loss` naming the clause `C`, the native classification `{"correspondence": "mltl.closed-trace/v1", "fragment": "bounded-future"}` and the lowered one `{"correspondence": "mltl.origin-complete-history/v1", "fragment": "bounded-future"}`, exit 30; the same entry with no replacement gives the native classification, exit 0. | Test (TC-2979) |
