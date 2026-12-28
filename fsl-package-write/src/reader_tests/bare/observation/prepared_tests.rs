@@ -663,7 +663,7 @@ fn observed_member_material_borrows_the_original_admission() {
             .fields_shared(declaration, &bounds, &storage)
             .unwrap()
             .unwrap();
-        let changed = filament_exact::FieldValue::Present(Value::Integer(Integer::from(2)));
+        let changed = filament_exact::FieldValue::Present(Value::Integer(Integer::from(2_i64)));
         let absent = filament_exact::FieldValue::Absent;
         let attributes = fields
             .iter()
@@ -681,7 +681,7 @@ fn observed_member_material_borrows_the_original_admission() {
             reified.environment().objects().object(reference).unwrap().iter()
                 .find(|(name, _)| *name == "versionNumber"),
             Some((_, filament_exact::FieldValue::Present(Value::Integer(value))))
-                if *value == Integer::from(2)
+                if *value == Integer::from(2_i64)
         ));
         let wrong_fields = [NativeSnapshotObject { attributes: &attributes[1..], ..objects[0] }];
         let invalid = NativeSnapshotCandidate { objects: &wrong_fields, ..candidate };
