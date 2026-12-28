@@ -21,6 +21,12 @@ use ix_trace_rs::implements;
 
 use super::{CommandLimits, RunError, RunLimits};
 
+mod terminal;
+pub use fsl_analyze::analyze::document::prove_recovery::NativeTerminalCommitment;
+pub use terminal::{
+    verify_native_prove_terminal, NativeProofError, NativeProofTerminal, VerifiedNativeProof,
+};
+
 /// The supervisor's request bytes, interpreted by the native prove decoder
 /// without opening any paths named by the request.
 #[doc(hidden)]
@@ -172,10 +178,29 @@ impl OpenedProve {
         require_certified: Option<bool>,
         observer: &mut dyn FnMut(ProveAdmission<'_, '_>) -> bool,
     ) -> Result<ProveResult, Box<RunError>> {
+        let (run, sources) = self.settle_run(
+            caller,
+            negotiate,
+            providers,
+            options,
+            require_certified,
+            observer,
+        )?;
+        finish_prove(run, sources)
+    }
+
+    fn settle_run(
+        self,
+        caller: &CommandLimits,
+        negotiate: &mut dyn Negotiate,
+        providers: Vec<Engine>,
+        options: &ProviderOptions,
+        require_certified: Option<bool>,
+        observer: &mut dyn FnMut(ProveAdmission<'_, '_>) -> bool,
+    ) -> Result<(SettledRun, crate::Sources), Box<RunError>> {
         super::analyze::require_prove_limits(caller)?;
         let certification = require_certified.map(certification_override);
-        let (run, sources) = self
-            .deadline
+        self.deadline
             .run_supervised(|deadline| {
                 deadline.shorten(Some(caller.deadline_ms()));
                 super::analyze::run_prove_bytes(
@@ -193,8 +218,7 @@ impl OpenedProve {
                 )
             })
             .map_err(|cause| RunError::unlocated(fsl_replay::Operation::Prove, cause))
-            .map_err(prove_request_refusal)?;
-        finish_prove(run, sources)
+            .map_err(prove_request_refusal)
     }
 }
 

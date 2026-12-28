@@ -43,6 +43,37 @@ pub struct RecoveryCommitment {
     resolved_members: usize,
 }
 
+impl RecoveryCommitment {
+    pub fn binding(&self) -> RecoveryBinding {
+        self.binding
+    }
+}
+
+/// The private worker's terminal commitment, carried by the authenticated
+/// post-ACK transport. The worker emits this only after native settlement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeTerminalCommitment {
+    admission: RecoveryCommitment,
+    outcome_sha256: [u8; 32],
+    render_sha256: [u8; 32],
+}
+
+impl NativeTerminalCommitment {
+    #[doc(hidden)]
+    pub fn for_verified_native(
+        admission: RecoveryCommitment,
+        outcome: &[u8],
+        render: &[u8],
+    ) -> Self {
+        Self {
+            admission,
+            outcome_sha256: Sha256::digest(outcome).into(),
+            render_sha256: Sha256::digest(render).into(),
+        }
+    }
+}
+
 /// Caller-authorized receipt and publication ceilings.
 #[derive(Clone, Copy)]
 pub struct RecoveryLimits {
@@ -593,6 +624,33 @@ impl AdmittedRecovery {
 }
 
 impl AcknowledgedRecovery {
+    /// The expected commitment must come from the FSL-owned terminal of the
+    /// authenticated worker, following the ACK of this exact admission.
+    pub fn verify_native_worker(
+        &self,
+        bytes: &[u8],
+        render: &[u8],
+        expected: NativeTerminalCommitment,
+        exec: &EvalContext<'_>,
+    ) -> Result<VerifiedProof<'_>, RecoveryRefusal> {
+        if byte_count(bytes)? > self.0.wire.replay_bytes
+            || byte_count(render)? > self.0.wire.replay_bytes
+        {
+            return Err(RecoveryRefusal::Limit);
+        }
+        if NativeTerminalCommitment::for_verified_native(self.0.commitment, bytes, render)
+            != expected
+        {
+            return Err(RecoveryRefusal::Association);
+        }
+        let (outcome, storage) = self.read_terminal(bytes, expected.admission, true, exec)?;
+        Ok(VerifiedProof {
+            outcome,
+            _storage: storage,
+            _acknowledged: self,
+        })
+    }
+
     /// Verify the authenticated terminal without consuming recovery custody.
     /// The supervisor checks the original first stop before verification and
     /// before publication. If a stop wins, drop the verification and settle
@@ -603,7 +661,7 @@ impl AcknowledgedRecovery {
         echoed: RecoveryCommitment,
         exec: &EvalContext<'_>,
     ) -> Result<VerifiedProof<'_>, RecoveryRefusal> {
-        let (outcome, storage) = self.read_terminal(bytes, echoed, exec)?;
+        let (outcome, storage) = self.read_terminal(bytes, echoed, false, exec)?;
         Ok(VerifiedProof {
             outcome,
             _storage: storage,
@@ -630,7 +688,7 @@ impl AcknowledgedRecovery {
                 recovery: Box::new(self),
             });
         }
-        let terminal = self.read_terminal(bytes, echoed, exec);
+        let terminal = self.read_terminal(bytes, echoed, false, exec);
         if let Some(stop) = check_stop(&mut first_stop) {
             return Err(RecoveryRefusal::TerminalStopped {
                 stop,
@@ -649,6 +707,7 @@ impl AcknowledgedRecovery {
         &self,
         bytes: &[u8],
         echoed: RecoveryCommitment,
+        contextual: bool,
         exec: &EvalContext<'_>,
     ) -> Result<(OutcomeDocumentRead, StorageLease), RecoveryRefusal> {
         let admitted = &self.0;
@@ -666,7 +725,7 @@ impl AcknowledgedRecovery {
         let mut remaining_nodes = admitted.wire.projected_nodes;
         check_terminal_nodes(&wire, &mut remaining_nodes)?;
         let outcome = fsl_replay::outcome::read_outcome_document_owned(wire)?;
-        check_terminal(admitted, &outcome, size)?;
+        check_terminal(admitted, &outcome, size, contextual)?;
         Ok((outcome, storage))
     }
 
@@ -764,6 +823,7 @@ fn check_terminal(
     admitted: &AdmittedRecovery,
     outcome: &OutcomeDocumentRead,
     bytes: u64,
+    contextual: bool,
 ) -> Result<(), RecoveryRefusal> {
     let receipt = &admitted.wire;
     if outcome.operation() != Operation::Prove
@@ -799,7 +859,7 @@ fn check_terminal(
                 return Err(RecoveryRefusal::Association);
             }
         } else {
-            check_terminal_item(member, item, bytes, receipt.require_certified)?;
+            check_terminal_item(member, item, bytes, receipt.require_certified, contextual)?;
             let accounting = outcome
                 .accounting(position)
                 .ok_or(RecoveryRefusal::Malformed)?;
@@ -869,6 +929,7 @@ fn check_terminal_item(
     item: &Value,
     bytes: u64,
     require_certified: bool,
+    contextual: bool,
 ) -> Result<(), RecoveryRefusal> {
     let request = item.get("request").filter(|value| !value.is_null());
     if request
@@ -894,9 +955,18 @@ fn check_terminal_item(
         }
     }
     let members = item.as_object().ok_or(RecoveryRefusal::Malformed)?;
+    let native_refutation = contextual
+        && member.backend.as_deref() == Some("en-1")
+        && member.kind.as_deref() == Some("temporal-satisfaction")
+        && item["record"]["result"] == "refuted"
+        && item["replay"]["reproduced"] == true
+        && item["counterexample"].is_object();
     // A held operand in the exact hash-checked request echo was derived by the
     // admitted graph owner. Other payloads have no such authority.
     if members.iter().any(|(name, value)| {
+        if native_refutation && matches!(name.as_str(), "counterexample" | "replay") {
+            return false;
+        }
         name != "request"
             && (held_identity::needs_hold(value)
                 || has_held_operand(value)
@@ -928,6 +998,20 @@ fn check_terminal_item(
         return Err(RecoveryRefusal::Association);
     }
     Ok(())
+}
+
+/// Admit native terminal encoding scratch from the actual settled tree.
+#[doc(hidden)]
+pub fn reserve_native_terminal(
+    outcome: &Value,
+    limits: RecoveryLimits,
+    exec: &EvalContext<'_>,
+) -> Result<StorageLease, RecoveryRefusal> {
+    reserve_workspace(
+        projection_size(0, structural_echo_workspace(outcome, 0)?)?,
+        limits,
+        exec,
+    )
 }
 
 fn check_proved_record(record: &Value, require_certified: bool) -> Result<(), RecoveryRefusal> {

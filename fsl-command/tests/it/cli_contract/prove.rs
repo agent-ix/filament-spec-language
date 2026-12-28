@@ -575,6 +575,165 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
 }
 
 #[test]
+#[trace("FSpec-FR-833-AC-20", "FR-865-AC-27")]
+fn authenticated_native_prove_retains_checked_incident_refutation() {
+    let case = Case::new();
+    case.write(
+        "model.fsl",
+        br#"
+language "ix:native" edition "1-draft";
+domain "example/review";
+enum Status { Planned, Blocked, InReview }
+enum Image { First, Second }
+object Incident identity (id) {
+  id: Int[0, 9];
+  status: Status;
+  reviewed: Boolean;
+  operation to_blocked(): Boolean modifies self.status;
+  operation retest(image: Image, passes: Boolean): Boolean modifies self.status, self.reviewed;
+}
+population changes: Incident;
+"#,
+    );
+    case.write("program.fsl", br#"
+language "ix:native" edition "1-draft";
+profile values = "filament.value.complete/v1";
+profile paths = "filament.temporal.infinite-trace/v1";
+model R = "example/review";
+pre CanBlock using values on R::Incident::to_blocked { self.status = R::Status::Planned }
+post Blocks using values on R::Incident::to_blocked { self.status = R::Status::Blocked }
+pre CanReview using values on R::Incident::retest { self.status = R::Status::Blocked and image = R::Image::First and passes }
+post Reviews using values on R::Incident::retest { self.status = R::Status::InReview and self.reviewed }
+temporal NeverInReview using paths over (c: R::Incident) clock "model-steps" on origin {
+  always holds(c.status != R::Status::InReview)
+}
+"#);
+    case.json(
+        "start.json",
+        &json!({
+            "format":"filament.state.snapshot/v1",
+            "identity":{"authority":"agent-ix","identity":"test:review:start"},
+            "model":{"identity":"example/review"},"observation":"current",
+            "anchor":{"kind":"initialization","name":"start"},
+            "populations":[{"population":"ix://example/review/changes","complete":true,
+                "objects":[{"key":"incident","type":"ix://example/review/Incident","fields":{
+                    "id":{"integer":"1"},"reviewed":{"boolean":false},
+                    "status":{"variant":{"type":"ix://example/review/Status","case":"Planned"}}
+                }}]
+            }]
+        }),
+    );
+    let source = |file: &str| json!({"file":file,"authority":"agent-ix","identity":format!("test:review:{file}"),"document":file,"formal_revision":1});
+    let path = case.json(
+        "incident-proof.json",
+        &json!({"format":"native-prove/1","request":{
+            "models":[{"format":"native-model-unit/1","source":source("model.fsl")}],
+            "documents":[{"file":"start.json"}],
+            "program":{"source":source("program.fsl")},
+            "items":[{"claim":"NeverInReview"},{"claim":"Missing","kind":"value-validity"}]
+        }}),
+    );
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &cancel,
+    );
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let limits = command::RecoveryLimits {
+        bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
+        meaning_bytes: 257 * 1024 * 1024,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
+    };
+    let caller = CommandLimits::prove();
+    let opened = command::OpenedProve::open(
+        &path,
+        RunLimits::default(),
+        &caller,
+        &cancel,
+        exec.builder(),
+    )
+    .unwrap();
+    let mut accepted = None;
+    let terminal = opened
+        .settle_native_terminal(
+            &caller,
+            &mut crate::negotiation::Fr290,
+            Vec::new(),
+            &ProviderOptions::default(),
+            None,
+            &mut |admission| {
+                let request = command::RecoveryRequest::from_retained(
+                    admission.opened_request_bytes(),
+                    [11; 32],
+                    limits,
+                    &exec,
+                )
+                .unwrap();
+                let receipt = admission
+                    .project_recovery(request.binding(), limits, &exec)
+                    .unwrap();
+                let commitment = receipt.commitment();
+                accepted = Some(
+                    request
+                        .admit(receipt.bytes(), commitment, limits, &exec)
+                        .unwrap()
+                        .acknowledge(|echo| {
+                            assert_eq!(echo, commitment);
+                            Ok::<(), ()>(())
+                        })
+                        .unwrap(),
+                );
+                Some(commitment)
+            },
+            limits,
+            &exec,
+        )
+        .unwrap();
+    let accepted = accepted.unwrap();
+    let proof = command::verify_native_prove_terminal(
+        &accepted,
+        terminal.outcome_bytes(),
+        terminal.render_bytes(),
+        terminal.commitment(),
+        limits,
+        &exec,
+    )
+    .unwrap();
+    let [refuted, sibling] = proof.outcome().items() else {
+        panic!("expected temporal and pre-engine rows");
+    };
+    assert_eq!(refuted["record"]["result"], "refuted");
+    assert_eq!(sibling["claim_name"], "Missing");
+    assert_eq!(sibling["record"]["diagnostic"]["cause"], "unknown-claim");
+    let lines = proof
+        .render_sources()
+        .counterexample_lines(&refuted["counterexample"])
+        .unwrap();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Incident::retest(image = First, passes = true)")),
+        "{lines:?}"
+    );
+    let mut changed = proof.outcome().as_json();
+    changed["items"][0]["counterexample"]["prefix"][0]["transition"]["operation"] =
+        "unrelated".into();
+    let changed = fsl_foundation::canonical_json::encode(&changed).unwrap();
+    assert!(matches!(
+        command::verify_native_prove_terminal(
+            &accepted,
+            &changed,
+            terminal.render_bytes(),
+            terminal.commitment(),
+            limits,
+            &exec,
+        ),
+        Err(command::RecoveryRefusal::Association)
+    ));
+}
+
+#[test]
 #[trace("FSpec-FR-833-AC-2", "FR-1044-AC-1")]
 fn prove_observer_retains_the_component_owners_of_composition_members() {
     let (case, _) = prepare_source_case();
