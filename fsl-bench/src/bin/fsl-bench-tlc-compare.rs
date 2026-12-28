@@ -466,7 +466,8 @@ fn usage() -> ExitCode {
         "usage: fsl-bench-tlc-compare matrix\n\
          one case: fsl-bench-tlc-compare case <family> <3|5|7> [split|full-frame|no-op]\n\
          safety: fsl-bench-tlc-compare safety two-phase-commit <12|14>\n\
-         isolated QSL safety: fsl-bench-tlc-compare safety-qsl two-phase-commit <12|14>"
+         isolated QSL safety: fsl-bench-tlc-compare safety-qsl two-phase-commit <12|14>\n\
+         isolated TLC safety: fsl-bench-tlc-compare tlc-safety two-phase-commit <12|14>"
     );
     ExitCode::from(2)
 }
@@ -480,6 +481,7 @@ fn main() -> ExitCode {
         Some("case") => run_case(&mut arguments),
         Some("safety") => run_safety_case(&mut arguments),
         Some("safety-qsl") => run_safety_qsl_case(&mut arguments),
+        Some("tlc-safety") => run_tlc_safety_case(&mut arguments),
         _ => usage(),
     }
 }
@@ -649,6 +651,88 @@ fn run_safety_qsl_case(arguments: &mut impl Iterator<Item = String>) -> ExitCode
             eprintln!("QSL safety({size}) failed: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn run_tlc_safety_case(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
+    let Some(Family::TwoPhaseCommit) = arguments.next().as_deref().and_then(Family::parse) else {
+        return usage();
+    };
+    let Some(size) = arguments
+        .next()
+        .and_then(|value| value.parse::<usize>().ok())
+    else {
+        return usage();
+    };
+    if arguments.next().is_some() || !SAFETY_SIZES.contains(&size) {
+        return usage();
+    }
+    let (_jar_directory, jar) = match download_tlc_jar() {
+        Ok(download) => download,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match run_tlc_safety_pair(size, &jar) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("TLC safety({size}) failed: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_tlc_safety_pair(size: usize, jar: &Path) -> Result<(), String> {
+    eprintln!("stage=tlc_safety_start n={size} mode=ordinary workers=1");
+    let ordinary = run_tlc(Family::TwoPhaseCommit, size, jar, TlcTier::Ordinary)?;
+    eprintln!(
+        "stage=tlc_safety_done n={size} mode=ordinary states={} successors={} wall_s={:.3}",
+        ordinary.states, ordinary.edges, ordinary.elapsed_secs
+    );
+    eprintln!("stage=tlc_safety_start n={size} mode=c1 workers=1");
+    let c1 = run_tlc(Family::TwoPhaseCommit, size, jar, TlcTier::C1)?;
+    eprintln!(
+        "stage=tlc_safety_done n={size} mode=c1 states={} successors={} wall_s={:.3}",
+        c1.states, c1.edges, c1.elapsed_secs
+    );
+    let matches = ordinary.states == c1.states && ordinary.edges == c1.edges;
+    println!(
+        "family,n,tool,states,successors,wall_s,states_s,peak_rss_kib,workers,tlc_version,jvm_image,options"
+    );
+    for (mode, measurement, options) in [
+        (
+            "ordinary",
+            &ordinary,
+            "default-tiered;-workers=1;-deadlock;-cleanup",
+        ),
+        (
+            "c1",
+            &c1,
+            "-XX:TieredStopAtLevel=1;-workers=1;-deadlock;-cleanup",
+        ),
+    ] {
+        println!(
+            "two-phase-commit-safety,{size},{mode},{},{},{:.3},{:.3},{},1,{},{},{}",
+            measurement.states,
+            measurement.edges,
+            measurement.elapsed_secs,
+            measurement.states_per_second(),
+            measurement
+                .peak_rss_kib
+                .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
+            measurement.version.as_deref().unwrap_or("unknown"),
+            TEMURIN_IMAGE,
+            options,
+        );
+    }
+    if matches {
+        Ok(())
+    } else {
+        Err(format!(
+            "TLC ordinary/C1 mismatch: ordinary {} states/{} successors, C1 {} states/{} successors",
+            ordinary.states, ordinary.edges, c1.states, c1.edges
+        ))
     }
 }
 
