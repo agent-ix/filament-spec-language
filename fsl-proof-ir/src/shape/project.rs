@@ -17,7 +17,8 @@ use super::{
     ScalarLaw, Shape, ShapeInput, Size, SumDeclaration, UnicodeProfile,
 };
 use crate::term::{
-    Diagnostic, DiagnosticCode, Occurrence, ProgramBuilder, ProofRefusal, ReadSite, ShapeId,
+    Diagnostic, DiagnosticCode, Occurrence, ProgramBuilder, ProofRefusal, ReadBinding, ReadSite,
+    ShapeId,
 };
 
 /// One original declared field, including its Exact positional type.
@@ -129,6 +130,15 @@ pub trait Declarations<'a> {
         &self,
         site: DomainSite<'_, 'a>,
     ) -> Result<'a, Option<(&'a ValueType, &'a PopulationId)>>;
+
+    /// Borrow the original member reference domain for a named population
+    /// read from the checked clause's bounds.
+    fn named_population(
+        &self,
+        _: DomainSite<'_, 'a>,
+    ) -> Result<'a, Option<ReferenceDomain<'a>>> {
+        Ok(None)
+    }
 
     /// The original observed live keys for this exact population identity.
     fn population_observation(&self, _: &PopulationId) -> Option<PopulationObservation<'a>> {
@@ -442,26 +452,50 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 Shape::Ref(domain)
             }
             ShapeInput::Population(cap) => {
-                let (object, key) = self
-                    .declarations
-                    .population(self.site(ty))?
-                    .ok_or_else(missing)?;
-                let ValueType::Reference(target) = object else {
-                    return Err(missing().into());
-                };
-                let objects = self.population_objects(key, target)?;
-                let relationships = self.population_relationships(key, target)?;
-                Shape::Population {
-                    object: self.child(object, DomainStep::PopulationObject)?,
-                    cap: size(cap.map(|max| {
-                        CardinalityBound::new(0, max).expect("valid population capacity")
-                    })),
-                    key,
-                    observation: self.declarations.population_observation(key),
-                    objects,
-                    relationships,
+                if self.position.is_none()
+                    && self.read.binding().and_then(ReadBinding::population).is_some()
+                {
+                    let domain = self
+                        .declarations
+                        .named_population(self.site(ty))?
+                        .ok_or_else(missing)?;
+                    self.population_shape(domain.population(), domain.target(), cap, |work| {
+                        work.finish(Shape::Ref(domain))
+                    })?
+                } else {
+                    let (object, key) = self
+                        .declarations
+                        .population(self.site(ty))?
+                        .ok_or_else(missing)?;
+                    let ValueType::Reference(target) = object else {
+                        return Err(missing().into());
+                    };
+                    self.population_shape(key, target, cap, |work| {
+                        work.child(object, DomainStep::PopulationObject)
+                    })?
                 }
             }
+        })
+    }
+
+    fn population_shape(
+        &mut self,
+        key: &'a PopulationId,
+        target: &EffectiveId,
+        capacity: Option<u64>,
+        object: impl FnOnce(&mut Self) -> Result<'a, ShapeId>,
+    ) -> Result<'a, Shape<'a>> {
+        let objects = self.population_objects(key, target)?;
+        let relationships = self.population_relationships(key, target)?;
+        Ok(Shape::Population {
+            object: object(self)?,
+            cap: size(capacity.map(|max| {
+                CardinalityBound::new(0, max).expect("valid population capacity")
+            })),
+            key,
+            observation: self.declarations.population_observation(key),
+            objects,
+            relationships,
         })
     }
 

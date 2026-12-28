@@ -707,6 +707,70 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
             })
     }
 
+    #[implements("FSpec-FR-840-AC-5", "FR-391-AC-7")]
+    fn named_population(
+        &self,
+        site: DomainSite<'_, 'a>,
+    ) -> Result<Option<ReferenceDomain<'a>>, ProofRefusal<'a>> {
+        let read = site.read();
+        let selected = read.occurrence();
+        if !std::ptr::eq(selected.package(), self.original.package) {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, selected).into());
+        }
+        let Some(population) = read.binding().and_then(fsl_proof_ir::term::ReadBinding::population)
+        else {
+            return Ok(None);
+        };
+        if site.steps().next().is_some()
+            || !matches!(site.domain(), ValueType::Population(Some(maximum)) if *maximum == population.maximum)
+        {
+            return Err(Diagnostic::at(DiagnosticCode::InvalidProgram, selected).into());
+        }
+        let Some(RequirementRecord::OperationContract(scope)) = &self.requirement.record else {
+            return Ok(None);
+        };
+        let model = self.original.prepared.model();
+        let environment = self.original.observation.environment();
+        for binding in environment.retained_population_provenance() {
+            self.bounds.poll()?;
+            let declaration = binding.declaration();
+            if declaration.package != population.model || declaration.node != population.population {
+                continue;
+            }
+            let Some(domain) = model.population_domain_for_declaration(declaration) else {
+                return Ok(None);
+            };
+            let target = domain.object();
+            for original in &scope.populations {
+                self.bounds.poll()?;
+                if usize::try_from(original.ordinal).ok() != Some(domain.ordinal())
+                    || original.maximum != Some(population.maximum)
+                {
+                    continue;
+                }
+                let Some(member) = self.original.package.structural_key(&original.member_type) else {
+                    continue;
+                };
+                for witness in self.exact_identities().declaration_rows() {
+                    self.bounds.poll()?;
+                    if &witness.structural_node == member
+                        && matches!(&witness.exact_identity, SelectedExactIdentity::Object(identity) if identity == &target)
+                    {
+                        let object = model.type_environment().object_type_ref(&target);
+                        return Ok(object.map(|object| ReferenceDomain::project_members(
+                            object.key_ref(),
+                            binding.population_id(),
+                            binding.member_types(),
+                            self.original.prepared,
+                        )));
+                    }
+                }
+            }
+            return Ok(None);
+        }
+        Ok(None)
+    }
+
     fn population_observation(
         &self,
         identity: &filament_exact::PopulationId,

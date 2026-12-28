@@ -673,6 +673,76 @@ fn an_ancestor_slot_roundtrips_the_concrete_record_and_its_fields() {
 }
 
 #[test]
+#[trace("FSpec-FR-840-AC-5", "FR-531-AC-34")]
+fn union_clock_declarations_are_not_exact_payload_slots() {
+    use crate::transport::{
+        admit, reify_node, ActiveField, ActiveNode, Occurrence as TransportEvent, ReifiedValue,
+    };
+    use filament_exact::{PathSegment, UnionMember};
+
+    let package = crate::test_support::checked_package();
+    let original = selected(&package);
+    let bounds = exact_fixture::bounds();
+    let storage = exact_fixture::storage();
+    let boolean_type = ValueType::Boolean;
+    let member = Member::inputs(original, &boolean_type);
+    let mut draft = Draft::open(&member);
+    let field = draft
+        .builder
+        .field(FieldInput::BuiltinPayload(0), draft.boolean, Presence::Required)
+        .unwrap();
+    let field_id = field.name();
+    let boolean = draft.boolean;
+    let key = exact_fixture::node_key(
+        "clock-union",
+        vec![PathSegment::Text("Union".into())],
+        0,
+    ).unwrap();
+    let mut mixed = draft.builder.arm(0, Box::new([field])).unwrap();
+    mixed.member = Some(UnionMember::construct(
+        key.clone(), "mixed".to_owned(), &bounds, &storage,
+    ).unwrap());
+    mixed.clock_places = Box::new([0]);
+    let tag = mixed.tag();
+    let mut empty = draft.builder.arm(1, Box::new([])).unwrap();
+    empty.member = Some(UnionMember::construct(
+        key, "empty".to_owned(), &bounds, &storage,
+    ).unwrap());
+    let root = draft.builder.reserve_shape().unwrap();
+    draft.builder.define_shape(
+        root,
+        Shape::Sum {
+            declaration: SumDeclaration::Union(original),
+            arms: Box::new([mixed, empty]),
+        },
+    ).unwrap();
+    let prepared = draft.finish();
+    let program = prepared.program();
+    let exact = ReifiedValue::leaf(program, boolean, Value::Boolean(true), &bounds, &storage).unwrap();
+    let value = reify_node(
+        program,
+        root,
+        ActiveNode::Arm(tag, &[ActiveField::Present(field_id, &exact)]),
+        &bounds,
+        &storage,
+    ).unwrap();
+    assert!(matches!(value.exact(), Value::Union(union)
+        if union.member().identifier() == "mixed"
+            && matches!(union.payload(), [Value::Boolean(true)])
+    ));
+    let mut payloads = 0;
+    admit(program, root, value.exact(), &bounds, &storage).unwrap().walk(
+        &bounds, &storage, |event| {
+            if matches!(event, TransportEvent::Exact(Value::Boolean(true))) {
+                payloads += 1;
+            }
+            Ok(())
+        },
+    ).unwrap();
+    assert_eq!(payloads, 1);
+}
+
+#[test]
 #[trace("FSpec-FR-840-AC-2")]
 fn canonical_json_walk_visits_recursive_active_arms_and_original_number_text() {
     use crate::transport::{admit, Occurrence as Event};

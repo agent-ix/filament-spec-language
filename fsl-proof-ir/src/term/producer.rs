@@ -2,12 +2,14 @@
 //! Construct the checked-read program of a selected obligation.
 
 use filament_contract_model::{
-    CheckedAbstractionFrame, CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeId,
-    CheckedNodeKind, CheckedOccurrenceRole, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
-    CorrespondenceForm, ExactTypeProjectionBoundedError, FunctionForm, ProtocolForm, RelationForm,
-    RequirementItemRow, RequirementRecord, StateClauseKind, StateForm, TemporalForm,
+    CheckedAbstractionFrame, CheckedBindingNameKind, CheckedClausePopulation, CheckedLiteralValue,
+    CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, CheckedPackageV2, CheckedSemanticNodeV2,
+    CheckedTerm, CorrespondenceForm, ExactTypeProjectionBoundedError, FunctionForm, ProtocolForm,
+    RelationForm, RequirementItemRow, RequirementRecord, StateClauseKind, StateForm, TemporalForm,
 };
-use filament_exact::{Bounds as ExecutionBounds, Stop, StorageBudget};
+use filament_exact::{
+    Bounds as ExecutionBounds, Needed, PhysicalStop, Stop, StorageBudget, StorageLease,
+};
 use ix_trace_rs::implements;
 
 use super::{
@@ -32,26 +34,36 @@ pub enum MemberOrigin<'a> {
 /// Read coordinates derived from the original checked selection.
 pub struct ReadCensus<'a> {
     inputs: Inputs<'a>,
+    populations: Vec<CheckedClausePopulation<'a>>,
     condition: ReadCondition<'a>,
     requirement: Option<&'a RequirementItemRow>,
     operation: Option<CheckedOperation<'a>>,
+    _population_storage: Option<StorageLease>,
 }
 
 impl<'a> ReadCensus<'a> {
-    /// Input targets in original checked binding order.
-    pub fn inputs(&self) -> impl Iterator<Item = &'a CheckedNodeId> + Clone + use<'a> {
-        self.inputs.clone()
+    /// Input targets in binding order, followed by original named bounds.
+    pub fn inputs(&self) -> impl Iterator<Item = &'a CheckedNodeId> + Clone + use<'_, 'a> {
+        self.bindings().map(ReadBinding::target)
     }
 
     /// The original binding inputs, independently of their potential uses.
-    pub fn bindings(&self) -> impl Iterator<Item = ReadBinding<'a>> + Clone + use<'a> {
+    pub fn bindings(&self) -> impl Iterator<Item = ReadBinding<'a>> + Clone + use<'_, 'a> {
         let original = self.condition.original();
-        self.inputs()
+        self.inputs
+            .clone()
+            .map(|target| (target, None))
+            .chain(
+                self.populations
+                    .iter()
+                    .map(|population| (population.bound, Some(*population))),
+            )
             .enumerate()
-            .map(move |(position, target)| ReadBinding {
+            .map(move |(position, (target, population))| ReadBinding {
                 original,
                 target,
                 position,
+                population,
             })
     }
 
@@ -70,6 +82,7 @@ pub struct ReadBinding<'a> {
     original: Occurrence<'a>,
     target: &'a CheckedNodeId,
     position: usize,
+    population: Option<CheckedClausePopulation<'a>>,
 }
 
 impl<'a> ReadBinding<'a> {
@@ -88,8 +101,22 @@ impl<'a> ReadBinding<'a> {
         self.position
     }
 
+    /// A named authored population bound owned by this checked clause.
+    pub const fn population(self) -> Option<CheckedClausePopulation<'a>> {
+        self.population
+    }
+
+    /// The Exact domain supplied by the checked named population guard.
+    pub fn population_domain(self) -> Option<ValueType> {
+        self.population
+            .map(|population| ValueType::Population(Some(population.maximum)))
+    }
+
     /// Read this binding at entry with the adapter's original Exact type loan.
     pub fn project(self, domain: &'a ValueType) -> Result<ReadSite<'a>, Diagnostic<'a>> {
+        if self.population_domain().is_some_and(|original| &original != domain) {
+            return Err(Diagnostic::at(DiagnosticCode::InvalidProgram, self.original));
+        }
         let path = self
             .original
             .package()
@@ -107,6 +134,9 @@ impl<'a> ReadBinding<'a> {
     fn admits_read(self, read: ReadSite<'a>) -> bool {
         if let Some(binding) = read.binding() {
             return self.same(binding);
+        }
+        if self.population.is_some() {
+            return false;
         }
         let original = read.occurrence();
         original.original().occurrences.len() == 1
@@ -189,8 +219,11 @@ pub fn original_reads<'a, Snapshot, Abi>(
         term_reference(path).ok_or_else(invalid)?
     };
     let operation = admit_invocation(original, requirement, kind, invocation, bounds, storage)?;
+    let (populations, population_storage) =
+        original_population_bounds(original, requirement, bounds, storage)?;
     Ok(ReadCensus {
         inputs: original_inputs(original, requirement, kind, operation)?,
+        populations,
         condition: ReadCondition {
             original,
             path,
@@ -199,7 +232,58 @@ pub fn original_reads<'a, Snapshot, Abi>(
         },
         requirement,
         operation,
+        _population_storage: population_storage,
     })
+}
+
+fn original_population_bounds<'a>(
+    original: Occurrence<'a>,
+    requirement: Option<&RequirementItemRow>,
+    bounds: &ExecutionBounds,
+    storage: &StorageBudget,
+) -> Result<(Vec<CheckedClausePopulation<'a>>, Option<StorageLease>), ProofRefusal<'a>> {
+    if !matches!(
+        requirement.and_then(|row| row.record.as_ref()),
+        Some(RequirementRecord::OperationContract(_))
+    ) {
+        return Ok((Vec::new(), None));
+    }
+    let package = original.package();
+    let Some(data) = package.checked_term_data() else {
+        return Ok((Vec::new(), None));
+    };
+    for row in &data.clause_population_bounds {
+        bounds.poll()?;
+        if &row.occurrence != original.site() || !same_node(original, &row.clause, original.node()) {
+            continue;
+        }
+        if row.bounds.is_empty() {
+            break;
+        }
+        let invalid = || Diagnostic::at(DiagnosticCode::InvalidProgram, original);
+        let borrowed = package
+            .clause_population_bounds(original.node(), original.site())
+            .ok_or_else(invalid)?;
+        let bytes = std::mem::size_of::<CheckedClausePopulation<'_>>()
+            .checked_mul(row.bounds.len())
+            .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }))?;
+        let held = storage.reserve(bytes as u64)?;
+        let mut populations = Vec::new();
+        populations.try_reserve_exact(row.bounds.len()).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation { requested_bytes: bytes })
+        })?;
+        for population in borrowed {
+            bounds.poll()?;
+            populations.push(population);
+        }
+        if populations.len() != row.bounds.len() {
+            return Err(invalid().into());
+        }
+        return Ok((populations, Some(held)));
+    }
+    Ok((Vec::new(), None))
 }
 
 /// Prepare the shared checked-read program from its original selected member.
@@ -276,27 +360,33 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         if read.lane() != 0 || !std::ptr::eq(read.occurrence().package(), package) {
             return Err(invalid().into());
         }
-        let type_subject = if condition {
-            condition_spec.type_subject()
+        let (type_subject, population_domain) = if condition {
+            (condition_spec.type_subject(), None)
         } else {
             let input = inputs.next().ok_or_else(invalid)?;
             if goal.is_some() || read.phase() != Phase::Entry || !input.admits_read(*read) {
                 return Err(invalid().into());
             }
-            input.target()
+            (input.target(), input.population_domain())
         };
-        let original_type = package
-            .project_exact_type_bounded(
-                type_subject,
-                declarations.exact_identities(),
-                bounds,
-                storage,
-            )
-            .map_err(|error| match error {
-                ExactTypeProjectionBoundedError::Refused(_) => ProofRefusal::Admission(invalid()),
-                ExactTypeProjectionBoundedError::Stopped(stop) => ProofRefusal::Stopped(stop),
-            })?;
-        if original_type.value_type() != read.domain() {
+        let exact_type;
+        let original_domain = if let Some(domain) = &population_domain {
+            domain
+        } else {
+            exact_type = package
+                .project_exact_type_bounded(
+                    type_subject,
+                    declarations.exact_identities(),
+                    bounds,
+                    storage,
+                )
+                .map_err(|error| match error {
+                    ExactTypeProjectionBoundedError::Refused(_) => ProofRefusal::Admission(invalid()),
+                    ExactTypeProjectionBoundedError::Stopped(stop) => ProofRefusal::Stopped(stop),
+                })?;
+            exact_type.value_type()
+        };
+        if original_domain != read.domain() {
             return Err(invalid().into());
         }
         let shape = builder.project_shape(*read, declarations, bounds, storage)?;

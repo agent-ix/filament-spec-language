@@ -509,7 +509,7 @@ fn reified_snapshot_keeps_authored_link_ends_when_populations_share_objects() {
 }
 
 #[test]
-#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6", "FR-391-AC-7")]
 fn observed_member_material_borrows_the_original_admission() {
     use filament_contract_model::{
         CheckedNodeKind, CheckedOccurrenceRole, SelectedExactIdentities, StateForm,
@@ -530,7 +530,7 @@ fn observed_member_material_borrows_the_original_admission() {
         selected: MemberOrigin<'a>,
         types: Types<'a>,
         bounds: Bounds,
-        reads: [ReadSite<'a>; 2],
+        reads: [ReadSite<'a>; 3],
     }
 
     impl<'a> MemberSource<'a, (), ()> for Original<'a> {
@@ -613,7 +613,12 @@ fn observed_member_material_borrows_the_original_admission() {
 
     let (bounds, storage) = crate::emit::tests::execution();
     let packages = fsl_model_intake::package_input([DOCUMENT], &bounds, &storage).unwrap();
-    let text = format!("{HEADER} invariant Safe using v on Config::ConfigVersion at current {{ self.versionNumber >= 0 }}");
+    let text = format!(
+        "{HEADER} bound Capacity on Config::config_history [4]\n\
+         invariant Safe using v on Config::ConfigVersion at current {{ \
+         self.versionNumber >= 0 and \
+         forall(c in allInstances<Config::ConfigVersion>(Config::config_history) : c.versionNumber >= 0) }}"
+    );
     with_bare("prepared-proof-member", &text, &packages, |bare| {
         let world = bare.world(&bounds, &storage).unwrap();
         let selections = [selection()];
@@ -670,6 +675,11 @@ fn observed_member_material_borrows_the_original_admission() {
         .unwrap();
         let mut inputs = census.bindings();
         let receiver = inputs.next().expect("the original receiver binding");
+        let population = inputs.next().expect("the original named population");
+        let named = population.population().unwrap();
+        assert_eq!((named.model, named.population, named.maximum), (MODEL, POPULATION, 4));
+        assert_eq!(receiver.position(), 0);
+        assert_eq!(population.position(), 1);
         assert!(inputs.next().is_none());
         let domain = package
             .project_exact_type_bounded(receiver.target(), identities, &bounds, &storage)
@@ -678,6 +688,8 @@ fn observed_member_material_borrows_the_original_admission() {
         let boolean = package
             .project_exact_type_bounded(condition.type_subject(), identities, &bounds, &storage)
             .unwrap();
+        let population_type = population.population_domain().unwrap();
+        assert!(population.project(&ValueType::Population(Some(5))).is_err());
         let original = Original {
             claim,
             selected: selection,
@@ -685,6 +697,7 @@ fn observed_member_material_borrows_the_original_admission() {
             bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
             reads: [
                 receiver.project(domain.value_type()).unwrap(),
+                population.project(&population_type).unwrap(),
                 ReadSite::project(
                     condition.original(), condition.phase(), 0, condition.path(), boolean.value_type(),
                 ),
@@ -721,7 +734,18 @@ fn observed_member_material_borrows_the_original_admission() {
             NativeSnapshotPopulation,
         };
         let binding = borrowed.population(&key).unwrap();
-        let reference = &first.environment().population_members(&key).unwrap()[0];
+        let population_shape = program.reads().nth(1).unwrap().shape();
+        let Some(Shape::Population { key, cap, .. }) = program.shape(population_shape) else {
+            panic!("the original named population is a checked read")
+        };
+        assert!(std::ptr::eq(*key, binding.population_id()));
+        assert!(matches!(cap, fsl_proof_ir::shape::Size::Finite(bound) if bound.maximum() == 4));
+        let handle = Value::Population(binding.population_id().clone());
+        let observed = fsl_proof_ir::transport::admit(
+            program, population_shape, &handle, &bounds, &storage,
+        ).unwrap();
+        let population_key = PopulationKey::decode(POPULATION.to_owned());
+        let reference = &first.environment().population_members(&population_key).unwrap()[0];
         let population_members = [reference];
         let populations = [NativeSnapshotPopulation {
             population: binding.population_id(),
@@ -752,6 +776,17 @@ fn observed_member_material_borrows_the_original_admission() {
         let reified = bare.admit_native_proof_snapshot(scope, program, candidate).unwrap();
         let reified = reified.authority().expect("the changed native field re-admits");
         assert!(!scope.observation().same(reified));
+        let rows = borrowed.candidate_rows(reified).unwrap();
+        let mut changed_seen = false;
+        observed.walk_snapshot(&rows, &bounds, &storage, |event| {
+            if matches!(event, fsl_proof_ir::transport::Occurrence::Exact(Value::Integer(value))
+                if *value == Integer::from(2_i64))
+            {
+                changed_seen = true;
+            }
+            Ok(())
+        }).unwrap();
+        assert!(changed_seen);
         assert!(matches!(
             reified.environment().objects().object(reference).unwrap().iter()
                 .find(|(name, _)| *name == "versionNumber"),
@@ -1069,6 +1104,8 @@ fn proof_record_families_follow_the_original_model_conformance_table() {
     document["types"].as_array_mut().unwrap().retain(|declaration| {
         keys.iter().any(|key| declaration["identity"] == key.as_str())
     });
+    document["constructs"].as_array_mut().unwrap().truncate(1);
+    document["populations"] = json!([]);
     let document = crate::emit::tests::wire_bytes(&document).unwrap();
     let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let text = format!(
