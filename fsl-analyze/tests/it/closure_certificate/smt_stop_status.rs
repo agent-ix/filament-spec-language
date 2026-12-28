@@ -796,7 +796,8 @@ fn linked_temporal_wide_parameter_refutation_settles_and_replays_exactly() {
     document["types"][1]["operations"][0]["frame"]["modifies"][0] =
         serde_json::json!("ix://test/counter/Counter/hit");
     let document = serde_json::to_vec(&document).expect("wide parameter document");
-    let body = "post SetTo using v on M::Counter::setTo { self.hit = (n = 70000) }\n";
+    let body = "pre CanSet using v on M::Counter::setTo { not self.hit }\n\
+                post SetTo using v on M::Counter::setTo { self.hit = (n = 70000) }\n";
     let property = "always[0,1] holds(c.hit = false)";
     let package = std::sync::Arc::new(crate::counter::bounded_package_with_body_and_clauses(
         &document,
@@ -834,7 +835,7 @@ fn linked_temporal_wide_parameter_refutation_settles_and_replays_exactly() {
             check_mode: CheckMode::Linked,
         },
     };
-    let model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool true)\n (define-fun h2 () Bool true)\n (define-fun h3 () Bool true)\n (define-fun s0.c.hit () Bool false)\n (define-fun s1.c.hit () Bool true)\n (define-fun s2.c.hit () Bool true)\n (define-fun s3.c.hit () Bool true)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
+    let model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun h2 () Bool true)\n (define-fun h3 () Bool true)\n (define-fun s0.c.hit () Bool false)\n (define-fun s1.c.hit () Bool true)\n (define-fun s2.c.hit () Bool true)\n (define-fun s3.c.hit () Bool true)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
     let letters = HitLetters;
     let result = linked_temporal_result_in_world(
         world,
