@@ -14,6 +14,8 @@ use crate::executor_data::OperandMeta;
 pub enum ExecutionHalt {
     /// A kernel stop with the operation location, frame stack and dispatch.
     Stop(Stop, ExpressionLocation, Box<StopRecord>),
+    /// A malformed text conversion with its checked catalog identity.
+    MalformedNumber(Stop, &'static str, ExpressionLocation, Box<StopRecord>),
     /// A semantic refusal owned by an evaluation family.
     FamilyRefused(Box<dyn CatalogCoded>, ExpressionLocation, Box<StopRecord>),
     /// A semantic incomplete result from a collection operation.
@@ -45,6 +47,12 @@ impl Executor<'_, '_> {
         }
         operation(self).map_err(|halt| match halt {
             Halt::Stop(stop) => stopped(self, stop, location),
+            Halt::MalformedNumber(stop, operation) => ExecutionHalt::MalformedNumber(
+                stop,
+                operation,
+                location.clone(),
+                self.stop_record(None),
+            ),
             Halt::LocatedStop(stop, location) => stopped(self, stop, &location),
             Halt::FamilyRefused(cause) => {
                 ExecutionHalt::FamilyRefused(cause, location.clone(), self.stop_record(None))

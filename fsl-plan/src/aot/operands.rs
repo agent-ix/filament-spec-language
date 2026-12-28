@@ -30,6 +30,7 @@ pub(super) struct Site<'g, Child> {
     pub(super) kind: &'g NodeKind<Child>,
     pub(super) value_type: &'g ValueType,
     pub(super) scalar_source_type: Option<&'g ValueType>,
+    pub(super) conversion_source_type: Option<&'g ValueType>,
     pub(super) population: Option<&'g NodeKind<Child>>,
 }
 
@@ -43,6 +44,10 @@ impl<'g, Child> Site<'g, Child> {
             NodeKind::ConvertScalar(_, index) => child(index).map(|(_, value_type)| value_type),
             _ => None,
         };
+        let conversion_source_type = match kind {
+            NodeKind::ConvertText(_, index) => child(index).map(|(_, value_type)| value_type),
+            _ => None,
+        };
         let population = match kind {
             NodeKind::AllInstances { population } => child(population).map(|(kind, _)| kind),
             _ => None,
@@ -51,6 +56,7 @@ impl<'g, Child> Site<'g, Child> {
             kind,
             value_type,
             scalar_source_type,
+            conversion_source_type,
             population,
         }
     }
@@ -593,7 +599,12 @@ fn conversion<'g, Child: 'g>(
             }))
         }
         (Kind::ConvertText, NodeKind::ConvertText(target, _)) => {
-            let data = ConvertTextData { target };
+            let source_type = node
+                .conversion_source_type
+                .ok_or_else(|| unavailable("text conversion input", location))?;
+            let operation = filament_checked::node::text_conversion_operation(source_type, target)
+                .map_err(|_| unavailable("text conversion catalog identity", location))?;
+            let data = ConvertTextData { target, operation };
             let location = location.clone();
             Ok(Box::new(move |state, repr, a, _| {
                 state.run_convert_text(&data, &location, repr, a)
