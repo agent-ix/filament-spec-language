@@ -2685,9 +2685,9 @@ fn shared_union_transport_keeps_clock_declarations_separate_from_active_data() {
     let (bounds, storage) = crate::emit::tests::execution();
     let rows = crate::ReadIdentityRows::read(&bytes, &package, &bounds, &storage).unwrap();
     let identities = rows.selected(&package, &bounds, &storage).unwrap();
-    let [union] = identities.source_union_rows() else {
-        panic!("the source has one checked clock union");
-    };
+    let mut unions = identities.source_union_rows();
+    let union = unions.next().expect("the source's checked clock union");
+    assert!(unions.next().is_none());
     let declaration = |id| {
         let node = package.resolved_graph().nodes.iter().find(|node| {
             &node.node_id == id || package.structural_key(&node.node_id) == Some(id)
