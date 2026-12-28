@@ -32,6 +32,10 @@ pub fn finish(
         Err(ExecutionHalt::Stop(stop, location, record)) => {
             stopped(stop, Some(location), record, peak_live_occurrences)
         }
+        Err(ExecutionHalt::MalformedNumber(stop, operation, location, mut record)) => {
+            record.operation = Some(operation);
+            stopped(stop, Some(location), record, peak_live_occurrences)
+        }
         Err(ExecutionHalt::FamilyRefused(cause, location, record)) => Ok(Evaluation {
             outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)),
             location: Some(location),
