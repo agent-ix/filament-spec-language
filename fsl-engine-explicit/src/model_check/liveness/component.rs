@@ -60,11 +60,15 @@ impl<S: LiveSubject> Run<'_, S> {
         if instances.len() != explored.len() {
             return Err(fault("every-binding-is-an-instance"));
         }
-        let mut interned = BTreeMap::<ProductStateRef, Arc<ProductStateRef>>::new();
+        let mut interned = BTreeSet::<Arc<ProductStateRef>>::new();
         let mut refs = Vec::with_capacity(explored.len());
         for (run, instance) in explored.iter().zip(&instances) {
             refs.push(self.product_refs(run, instance, &mut interned)?);
         }
+        // The refs own the canonical shared states needed by the component
+        // witnesses. The lookup index is only scratch for constructing them;
+        // release it before universe construction and fairness analysis.
+        drop(interned);
         let universe = self.universe(explored)?;
         let identity = |transition: &Tr<S>| {
             let key = self
@@ -116,7 +120,7 @@ impl<S: LiveSubject> Run<'_, S> {
         &self,
         run: &Explored<'_, S>,
         instance: &Instance,
-        interned: &mut BTreeMap<ProductStateRef, Arc<ProductStateRef>>,
+        interned: &mut BTreeSet<Arc<ProductStateRef>>,
     ) -> Result<Refs, ModelCheckRefusal> {
         let Translation::Liveness(translation) = &instance.translation else {
             return Err(fault("a-liveness-instance-has-a-liveness-translation"));
@@ -143,7 +147,7 @@ impl<S: LiveSubject> Run<'_, S> {
                     Ok(Arc::clone(shared))
                 } else {
                     let shared = Arc::new(state);
-                    interned.insert((*shared).clone(), Arc::clone(&shared));
+                    interned.insert(Arc::clone(&shared));
                     Ok(shared)
                 }
             })
