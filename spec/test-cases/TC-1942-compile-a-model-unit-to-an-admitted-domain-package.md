@@ -59,7 +59,7 @@ type OrderId = Int[0,99];
    element to its generated alias and check inclusive `min`/`max` constraints
    and source origins. Resolve `dequeue`'s result `typeRef` to the generated
    Option node, assert its `inner` is native Boolean, exact display name and
-   owner/operation-scoped identity. Resolve the admitted `dequeue` operation
+   length-delimited owner/operation identity. Resolve the admitted `dequeue` operation
    and assert its `returns.typeRef` resolves to this same Option node. Admit
    record and interface collection-field fixtures and assert their element
    type and multiplicity. On the interface fixture, check Set and OrderedSet
@@ -108,8 +108,8 @@ separate value-type node, and `[1,1]` has Boolean member meaning under FSpec
 FR-322 regardless of its flags.
 Step 8: the bounded collection element preserves the inclusive integer domain
 and origins; `dequeue` resolves to an admitted Option result with native
-Boolean inner, exact display name `Option<Boolean>` and an owner/operation-
-scoped identity, and the admitted operation returns that same node. Record
+Boolean inner, exact display name `Option<Boolean>` and a length-delimited
+owner/operation identity, and the admitted operation returns that same node. Record
 and interface collection fields retain element type and multiplicity;
 interface Set and OrderedSet flags remain intact, while plain interface field
 uniqueness remains false. Event and process fixtures refuse at their second
