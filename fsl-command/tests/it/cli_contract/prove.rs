@@ -241,6 +241,7 @@ fn prove_observer_acknowledges_the_complete_native_inventory_before_launch() {
 fn assert_prove_worker_terminal(path: &std::path::Path) {
     use fsl_foundation::canonical_json::encode;
     use fsl_foundation::stop_record::{StopCause, StopRecord, StopUnit};
+    use sha2::{Digest, Sha256};
 
     let cancel = Cancel::new();
     let bounds = fsl_replay_spine::route::route_bounds(
@@ -255,7 +256,7 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
         workspace_bytes: 160 * 1024 * 1024,
     };
     let raw = std::fs::read(path).unwrap();
-    let request = command::RecoveryRequest::from_retained(&raw, [9; 32], limits, &exec).unwrap();
+    let original_digest: [u8; 32] = Sha256::digest(&raw).into();
     let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut commitment = None;
     let mut acknowledgments = Vec::new();
@@ -272,7 +273,12 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
         },
         &mut |admission| {
             assert!(recorded.lock().unwrap().is_empty());
+            let opened = admission.opened_request_bytes();
+            assert_eq!(opened, raw.as_slice());
             let binding = admission.recovery_binding([9; 32]);
+            assert_eq!(binding.request_sha256, original_digest);
+            let request = command::RecoveryRequest::from_retained(opened, [9; 32], limits, &exec)
+                .expect("the supervisor decodes the original worker-acquired bytes");
             assert_eq!(binding, request.binding());
             let receipt = admission.project_recovery(binding, limits, &exec).unwrap();
             commitment = Some(receipt.commitment());
@@ -435,8 +441,6 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
         workspace_bytes: 160 * 1024 * 1024,
     };
     let request_bytes = std::fs::read(path).unwrap();
-    let request = command::RecoveryRequest::from_retained(&request_bytes, [7; 32], limits, &exec)
-        .expect("the retained native request identifies its explicit members");
     let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut recovery = None;
     let normal = command::prove_with_admission_observer(
@@ -451,6 +455,10 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
             cancel: &cancel,
         },
         &mut |admission| {
+            let opened = admission.opened_request_bytes();
+            assert_eq!(opened, request_bytes.as_slice());
+            let request = command::RecoveryRequest::from_retained(opened, [7; 32], limits, &exec)
+                .expect("the retained native request identifies its explicit members");
             let insufficient_meaning = command::RecoveryLimits {
                 meaning_bytes: 1,
                 ..limits
@@ -466,7 +474,7 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
                 });
             let commitment = receipt.commitment();
             let wrong =
-                command::RecoveryRequest::from_retained(&request_bytes, [8; 32], limits, &exec)
+                command::RecoveryRequest::from_retained(opened, [8; 32], limits, &exec)
                     .expect("a separate supervisor can bind the same raw request");
             assert!(matches!(
                 wrong.admit(receipt.bytes(), commitment, limits, &exec),

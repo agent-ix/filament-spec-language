@@ -2309,6 +2309,10 @@ impl<'a> AnalyzeExecution<'a> {
         }
     }
 
+    pub(super) fn opened_request_bytes(&self) -> &[u8] {
+        self.request_bytes
+    }
+
     /// The existing nominal package identity as canonical structural JSON text.
     /// This is the existing name/lock identity, never a content digest.
     ///

@@ -105,6 +105,15 @@ pub struct ProveAdmission<'a, 'run> {
 }
 
 impl ProveAdmission<'_, '_> {
+    /// Borrow the bounded raw request retained by this native acquisition.
+    /// The private supervisor can check these bytes against the binding and
+    /// the independently vouched receipt commitment from the authenticated
+    /// worker. The borrow lasts only for this admission.
+    #[doc(hidden)]
+    pub fn opened_request_bytes(&self) -> &[u8] {
+        self.execution.opened_request_bytes()
+    }
+
     /// Bind the private session to the exact bytes this native worker read.
     #[doc(hidden)]
     pub fn recovery_binding(&self, run: [u8; 32]) -> RecoveryBinding {
