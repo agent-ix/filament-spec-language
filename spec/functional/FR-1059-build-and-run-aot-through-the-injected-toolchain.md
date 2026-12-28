@@ -143,18 +143,17 @@ reproducibility to the admitted inputs.
   before accepting the result. The child boundary exposes no Rust layout
   or Cranelift calling convention.
 - The parent SHALL retain its existing storage owner and caller bounds across
- The parent SHALL retain its existing storage owner and caller bounds across
- calls. Before starting a child, the parent SHALL derive the child's byte
- limit and deadline from its remaining allowance and reserve the child byte
- limit with that owner. The request SHALL carry that cap and deadline with the
- applicable value-size, live-frame and search bounds. The parent SHALL hold
- the reservation until the child returns or is reaped. The child SHALL enforce
- its assigned byte limit and deadline and observe the request's semantic value
- and search bounds and cancellation. Child-reported resource use is
- diagnostic only. The parent SHALL release the reservation after reaping and
- admit a returned result using the existing owner before publication. A
- failed or cancelled exchange SHALL publish no result and release transient
- reservations before returning.
+  calls. Before starting a child, the parent SHALL derive the child's byte
+  limit and deadline from its remaining allowance and reserve the child byte
+  limit with that owner. The request SHALL carry that cap and deadline with the
+  applicable value-size, live-frame and search bounds. The parent SHALL hold
+  the reservation until the child returns or is reaped. The child SHALL enforce
+  its assigned byte limit and deadline and observe the request's semantic value
+  and search bounds and cancellation. Child-reported resource use is
+  diagnostic only. The parent SHALL release the reservation after reaping and
+  admit a returned result using the existing owner before publication. A
+  failed or cancelled exchange SHALL publish no result and release transient
+  reservations before returning.
 - While a call is running, the parent SHALL propagate cancellation to the child. The
   parent SHALL terminate and reap a cancelled child before
   returning, and SHALL NOT reuse its partial response as a value.
