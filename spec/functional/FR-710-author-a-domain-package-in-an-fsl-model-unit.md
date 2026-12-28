@@ -193,9 +193,14 @@ family-specific parsing or lowering routes.
 For example, `slots: Sequence<Option<Boolean>>[2,2];` SHALL compile as a field
 whose type reference resolves to the admitted sequence type, whose `items`
 resolves to the admitted option type, and whose option `inner` is the native
-Boolean type. The field's admitted multiplicity SHALL retain the inclusive
-bounds `[2,2]`, ordered and non-unique. The generated type nodes, member and
-their origins SHALL retain the model unit's source identity and source spans.
+Boolean type. The sequence type SHALL retain collection bounds `[2,2]` in its
+type representation (and in the corresponding collection descriptor where
+FR-531 records source-object identity); these are the sequence value's
+inclusive cardinality bounds. They SHALL NOT be copied into the object's
+field-slot multiplicity. Since the field declares no separate multiplicity,
+its admitted slot multiplicity SHALL remain the default `[1,1]`. The generated
+type nodes, member and their origins SHALL retain the model unit's source
+identity and source spans.
 
 An invariant declared on a model-unit type is a type-level invariant under
 FR-366. A run request selects it with a `value_invariants` entry inside
@@ -470,7 +475,7 @@ checked package (FR-810).
 | FR-710-AC-18 | A model unit that opens with a line comment or blank lines before `language` is a model unit: supplied as `native-model-unit/1` it compiles, and its document equals that of the unit without the comment up to the source spans. | Test (TC-1942) |
 | FR-710-AC-19 | With `enum E { A, B }`, `object O { e: E; operation f() modifies self.e { pre p { self.e = N::E::A }; } }` and `namespace N { members O; }`, the unit is admitted and the clause checks. With `self.e = E::A` in that unit, and in the unit with no `namespace`, the clause refuses `missing_declaration`/`missing-name` at the first segment, and the message gives the spelling `N::E::A`. | Test (TC-1942) |
 | FR-710-AC-20 | A model unit declaring a field `role` and operations `release`, `send` and `clock` is admitted, and a consuming unit reads `self.role` and names `M::Order::release` in a state clause. | Test (TC-1942) |
-| FR-710-AC-21 | The W01 Ring model field `slots: Sequence<Option<Boolean>>[2,2];` compiles to a document admitted by FSpec FR-154. Its field `typeRef` resolves to a sequence type whose `items` resolves to an option type whose `inner` is `ix://filament/native/Boolean`; the field multiplicity preserves lower and upper `2`, ordered `true`, unique `false`. The field and generated type nodes retain the source identity and source spans, and repeated compilation gives equal bytes. | Test (TC-1942) |
+| FR-710-AC-21 | The W01 Ring model field `slots: Sequence<Option<Boolean>>[2,2];` compiles to a document admitted by FSpec FR-154. Its field `typeRef` resolves to a sequence type whose collection bounds are lower `2`, upper `2`, ordered `true`, unique `false`; its `items` resolves to an option type whose `inner` is `ix://filament/native/Boolean`. The object's field slot multiplicity remains the default `[1,1]`, distinct from the sequence value's `[2,2]` cardinality. Where FR-531 source-object identity is emitted, the `slots` member retains sequence `member_type` and a collection descriptor with kind `sequence`, minimum `2` and maximum `2`. The field and generated type nodes retain the source identity and source spans, and repeated compilation gives equal bytes. | Test (TC-1942) |
 
 ## Dependencies
 
