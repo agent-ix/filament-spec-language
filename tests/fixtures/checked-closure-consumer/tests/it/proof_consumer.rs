@@ -1233,6 +1233,8 @@ mod linked_result;
 mod map_ops;
 #[path = "proof_consumer/model_union.rs"]
 mod model_union;
+#[path = "proof_consumer/option.rs"]
+mod option;
 #[path = "proof_consumer/quantity.rs"]
 mod quantity;
 #[path = "proof_consumer/quantity_sum.rs"]
