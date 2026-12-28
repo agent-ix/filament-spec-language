@@ -1085,3 +1085,7 @@ mod conversion_domains;
 mod lazy;
 #[path = "proof_consumer/linked_result.rs"]
 mod linked_result;
+#[path = "proof_consumer/model_union.rs"]
+mod model_union;
+#[path = "proof_consumer/union_constructor.rs"]
+mod union_constructor;
