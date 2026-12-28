@@ -117,8 +117,8 @@ pub use outcome::{
 pub use position::{PositionRefusal, TemporalPosition};
 pub use stream::{evaluate_observed_root, observed_root_atom, ClauseStream, StreamStop};
 pub use tape::{
-    read_object_letter, read_sample_letter, share_value, LetterTape, TapeEntry, TapeLetter,
-    TapeReading,
+    read_object_letter, read_sample_letter, share_value, LetterTape, PreparedTapePermutation,
+    TapeEntry, TapeJournal, TapeJournalError, TapeLetter, TapeReading,
 };
 pub use tick_monitor::{
     definitely_before, within_bound, TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome,

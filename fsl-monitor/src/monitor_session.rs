@@ -1332,7 +1332,7 @@ impl<'a> MonitorSession<'a> {
             cancel,
             context,
             checkpoint,
-            |index, state, _, context| {
+            |index, state, mark, _, context| {
                 let Some(position) = positions.get_mut(index).and_then(Option::take) else {
                     return Err(ClauseRefusal::Fault(InternalFault::new(
                         "monitor",
@@ -1340,8 +1340,8 @@ impl<'a> MonitorSession<'a> {
                     )));
                 };
                 match timed_stamp {
-                    Some(stamp) => state.advance_timed(position, stamp, context),
-                    None => state.advance(position, context),
+                    Some(stamp) => state.advance_timed_marked(position, stamp, context, mark),
+                    None => state.advance_marked(position, context, mark),
                 }
             },
         );
@@ -1431,7 +1431,7 @@ impl<'a> MonitorSession<'a> {
             cancel,
             context,
             checkpoint,
-            |_, state, _, context| state.assert_through(through, context),
+            |_, state, _, _, context| state.assert_through(through, context),
         ) {
             Ok((priors, ledger)) => self.commit(priors, ledger),
             Err(failure) => {
@@ -1482,7 +1482,7 @@ impl<'a> MonitorSession<'a> {
             cancel,
             context,
             checkpoint,
-            |_, state, _, context| state.assert_progress(&progress, context),
+            |_, state, _, _, context| state.assert_progress(&progress, context),
         )?;
         self.assertion = Some(progress);
         self.commit(priors, ledger)
@@ -1508,6 +1508,7 @@ impl<'a> MonitorSession<'a> {
         F: FnMut(
             usize,
             &mut ClauseState<'a>,
+            &mut ClauseMark,
             &Cancel,
             &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<fsl_replay::spine::Advance, ClauseRefusal>,
@@ -1585,6 +1586,7 @@ impl<'a> MonitorSession<'a> {
         F: FnMut(
             usize,
             &mut ClauseState<'a>,
+            &mut ClauseMark,
             &Cancel,
             &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<fsl_replay::spine::Advance, ClauseRefusal>,
@@ -1723,7 +1725,11 @@ impl<'a> MonitorSession<'a> {
             } else {
                 reading_ledger
             });
-            let advanced = call(index, state, cancel, context)
+            let mark = priors
+                .last_mut()
+                .and_then(|prior| prior.mark.as_mut())
+                .ok_or_else(|| state_fault("live-clause-has-transaction-mark"))?;
+            let advanced = call(index, state, mark, cancel, context)
                 .map_err(|refusal| clause_failure(refusal, context))?;
             let snapshot_failed = position.is_some()
                 && seen > 0

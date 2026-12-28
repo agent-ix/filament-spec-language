@@ -42,6 +42,9 @@ pub struct VecJournal<T> {
 }
 
 enum Undo<T> {
+    Inserted {
+        at: usize,
+    },
     Removed {
         at: usize,
         rows: Vec<T>,
@@ -54,6 +57,20 @@ enum Undo<T> {
         range: Range<usize>,
         swaps: Vec<(usize, usize)>,
     },
+}
+
+/// A stable permutation prepared without changing its vector. Its inverse
+/// swaps and the journal slot have already been reserved.
+pub struct PreparedVecPermutation {
+    range: Range<usize>,
+    swaps: Vec<(usize, usize)>,
+}
+
+impl PreparedVecPermutation {
+    /// The admitted inverse swaps, relative to the prepared range.
+    pub fn swaps(&self) -> &[(usize, usize)] {
+        &self.swaps
+    }
 }
 
 fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), JournalError> {
@@ -93,6 +110,13 @@ impl<T> VecJournal<T> {
         }
     }
 
+    /// Save a transaction savepoint. Edits after it can be reversed while
+    /// preserving earlier appends and edits in the same transaction.
+    #[implements("FR-643-AC-29")]
+    pub fn checkpoint(&self) -> usize {
+        self.undo.len()
+    }
+
     /// Append one row, recording only the transaction's original length.
     #[implements("FR-643-AC-29")]
     pub fn push(&mut self, values: &mut Vec<T>, row: T) -> Result<(), JournalError> {
@@ -116,6 +140,20 @@ impl<T> VecJournal<T> {
         self.reserve_append(values, 1)
             .map_err(JournalPushError::Reservation)?;
         values.push(make_row().map_err(JournalPushError::Payload)?);
+        Ok(())
+    }
+
+    /// Insert one row while retaining only the inverse removal. Both vector
+    /// and journal capacity are reserved before the insertion.
+    #[implements("FR-643-AC-29")]
+    pub fn insert(&mut self, values: &mut Vec<T>, at: usize, row: T) -> Result<(), JournalError> {
+        if at > values.len() {
+            return Err(JournalError::InvalidRange);
+        }
+        reserve(&mut self.undo, 1)?;
+        reserve_geometric(values, 1)?;
+        values.insert(at, row);
+        self.undo.push(Undo::Inserted { at });
         Ok(())
     }
 
@@ -167,6 +205,24 @@ impl<T> VecJournal<T> {
     where
         F: FnMut(&T, &T) -> std::cmp::Ordering,
     {
+        let prepared = self.prepare_sort_by(values, range, compare)?;
+        self.apply_permutation(values, prepared);
+        Ok(())
+    }
+
+    /// Reserve and calculate a stable permutation without changing `values`.
+    /// Callers that coordinate multiple vectors can prepare every journal
+    /// before applying any of them.
+    #[implements("FR-643-AC-29")]
+    pub fn prepare_sort_by<F>(
+        &mut self,
+        values: &[T],
+        range: Range<usize>,
+        mut compare: F,
+    ) -> Result<PreparedVecPermutation, JournalError>
+    where
+        F: FnMut(&T, &T) -> std::cmp::Ordering,
+    {
         if range.start > range.end || range.end > values.len() {
             return Err(JournalError::InvalidRange);
         }
@@ -190,13 +246,69 @@ impl<T> VecJournal<T> {
         for at in 0..length {
             while inverse[at] != at {
                 let other = inverse[at];
-                values.swap(range.start + at, range.start + other);
                 inverse.swap(at, other);
                 swaps.push((at, other));
             }
         }
-        self.undo.push(Undo::Sorted { range, swaps });
-        Ok(())
+        Ok(PreparedVecPermutation { range, swaps })
+    }
+
+    /// Prepare a permutation supplied by another vector's ordering pass.
+    /// `order[new]` is the old absolute vector index within `range`; this
+    /// avoids sorting the same rows twice when two vectors share their ordering.
+    #[implements("FR-643-AC-29")]
+    pub fn prepare_permutation(
+        &mut self,
+        values: &[T],
+        range: Range<usize>,
+        order: &[usize],
+    ) -> Result<PreparedVecPermutation, JournalError> {
+        if range.start > range.end || range.end > values.len() || order.len() != range.len() {
+            return Err(JournalError::InvalidRange);
+        }
+        reserve(&mut self.undo, 1)?;
+        let length = range.len();
+        let mut inverse = Vec::new();
+        reserve(&mut inverse, length)?;
+        inverse.resize(length, usize::MAX);
+        let mut swaps = Vec::new();
+        reserve(&mut swaps, length)?;
+        for (new, old) in order.iter().copied().enumerate() {
+            let Some(old) = old.checked_sub(range.start) else {
+                return Err(JournalError::InvalidRange);
+            };
+            let Some(slot) = inverse.get_mut(old) else {
+                return Err(JournalError::InvalidRange);
+            };
+            if *slot != usize::MAX {
+                return Err(JournalError::InvalidRange);
+            }
+            *slot = new;
+        }
+        if inverse.contains(&usize::MAX) {
+            return Err(JournalError::InvalidRange);
+        }
+        for at in 0..length {
+            while inverse[at] != at {
+                let other = inverse[at];
+                inverse.swap(at, other);
+                swaps.push((at, other));
+            }
+        }
+        Ok(PreparedVecPermutation { range, swaps })
+    }
+
+    /// Apply a permutation whose scratch and undo capacity are already
+    /// reserved. This operation cannot allocate or fail.
+    #[implements("FR-643-AC-29")]
+    pub fn apply_permutation(&mut self, values: &mut [T], prepared: PreparedVecPermutation) {
+        for &(left, right) in &prepared.swaps {
+            values.swap(prepared.range.start + left, prepared.range.start + right);
+        }
+        self.undo.push(Undo::Sorted {
+            range: prepared.range,
+            swaps: prepared.swaps,
+        });
     }
 
     /// Stable-sort a range and remove a prefix as one failure-atomic edit.
@@ -289,11 +401,16 @@ impl<T> VecJournal<T> {
         Ok(())
     }
 
-    /// Restore every edit in reverse order and discard appended rows.
-    pub fn rollback(mut self, values: &mut Vec<T>) {
-        for undo in self.undo.drain(..).rev() {
+    /// Restore edits after `checkpoint` in reverse order, preserving earlier
+    /// edits and the vector's current length.
+    #[implements("FR-643-AC-29")]
+    pub fn rollback_to(&mut self, values: &mut Vec<T>, checkpoint: usize) {
+        for undo in self.undo.drain(checkpoint..).rev() {
             match undo {
                 Undo::Removed { at, rows } => drop(values.splice(at..at, rows)),
+                Undo::Inserted { at } => {
+                    values.remove(at);
+                }
                 Undo::Replaced { at, row } => {
                     let _ = std::mem::replace(&mut values[at], row);
                 }
@@ -304,6 +421,12 @@ impl<T> VecJournal<T> {
                 }
             };
         }
+    }
+
+    /// Restore every edit in reverse order and discard appended rows.
+    #[implements("FR-643-AC-29")]
+    pub fn rollback(&mut self, values: &mut Vec<T>) {
+        self.rollback_to(values, 0);
         values.truncate(self.original_len);
     }
 
@@ -385,6 +508,23 @@ mod tests {
         journal.remove(&mut values, 0..1).unwrap();
         journal.commit();
         assert_eq!(values, [2, 3]);
+    }
+
+    #[test]
+    #[trace("FR-643-AC-29")]
+    fn insertions_rollback_to_a_savepoint_without_reverting_prior_edits() {
+        let mut values = vec![1, 3];
+        let mut journal = VecJournal::new(&values);
+        journal.push(&mut values, 5).unwrap();
+        let checkpoint = journal.checkpoint();
+        journal.insert(&mut values, 1, 2).unwrap();
+        journal.insert(&mut values, 3, 4).unwrap();
+        assert_eq!(values, [1, 2, 3, 4, 5]);
+
+        journal.rollback_to(&mut values, checkpoint);
+        assert_eq!(values, [1, 3, 5]);
+        journal.rollback(&mut values);
+        assert_eq!(values, [1, 3]);
     }
 
     #[test]

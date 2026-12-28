@@ -12,6 +12,7 @@ use filament_checked::model::temporal::{Activation, FormulaNode};
 use filament_exact::{ObjectReference, StorageBox, Value};
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use ix_trace_rs::implements;
 
 use super::letters::{AtomReading, CaptureReading, LetterStop, TemporalLetters, UndefinedCause};
 use super::observed::{ObservedLetters, ObservedPositions};
@@ -131,6 +132,246 @@ pub struct LetterTape {
     held: u64,
 }
 
+/// Why a reversible tape edit could not reserve or validate its undo span.
+#[derive(Debug)]
+pub enum TapeJournalError {
+    /// A journal or permutation buffer could not be reserved.
+    Allocation { requested_bytes: usize },
+    /// A requested tail or replacement position is outside the tape.
+    InvalidRange,
+}
+
+enum TapeUndo {
+    Sorted {
+        from: usize,
+        swaps: Vec<(usize, usize)>,
+    },
+    Replaced {
+        at: usize,
+        entry: TapeEntry,
+    },
+}
+
+/// Reversible tape edits for one carried monitor transaction.
+#[implements("FR-643-AC-29")]
+pub struct TapeJournal {
+    original_len: usize,
+    undo: Vec<TapeUndo>,
+}
+
+/// A permutation whose scratch and undo capacity are reserved before it is
+/// applied to a tape.
+pub struct PreparedTapePermutation {
+    from: usize,
+    swaps: Vec<(usize, usize)>,
+}
+
+impl TapeJournal {
+    /// Start a journal over the tape's current length.
+    #[implements("FR-643-AC-29")]
+    pub fn new(tape: &LetterTape) -> Self {
+        Self {
+            original_len: tape.entries.len(),
+            undo: Vec::new(),
+        }
+    }
+
+    /// Save a transaction savepoint.
+    #[implements("FR-643-AC-29")]
+    pub fn checkpoint(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Prepare a stable tail permutation without changing the tape.
+    /// `order[new]` is the old absolute trace position to move to that
+    /// position.
+    #[implements("FR-643-AC-29")]
+    pub fn prepare_permutation(
+        &mut self,
+        tape: &LetterTape,
+        from: usize,
+        order: &[usize],
+    ) -> Result<PreparedTapePermutation, TapeJournalError> {
+        let Some(offset) = from.checked_sub(tape.base) else {
+            return Err(TapeJournalError::InvalidRange);
+        };
+        let Some(tail) = tape.entries.get(offset..) else {
+            return Err(TapeJournalError::InvalidRange);
+        };
+        if order.len() != tail.len() {
+            return Err(TapeJournalError::InvalidRange);
+        }
+        let bytes = order
+            .len()
+            .checked_mul(std::mem::size_of::<usize>())
+            .unwrap_or(usize::MAX);
+        let mut inverse = Vec::new();
+        inverse
+            .try_reserve_exact(order.len())
+            .map_err(|_| TapeJournalError::Allocation {
+                requested_bytes: bytes,
+            })?;
+        inverse.resize(order.len(), usize::MAX);
+        let swaps_bytes = order
+            .len()
+            .checked_mul(std::mem::size_of::<(usize, usize)>())
+            .unwrap_or(usize::MAX);
+        let mut swaps = Vec::new();
+        swaps
+            .try_reserve_exact(order.len())
+            .map_err(|_| TapeJournalError::Allocation {
+                requested_bytes: swaps_bytes,
+            })?;
+        self.undo
+            .try_reserve(1)
+            .map_err(|_| TapeJournalError::Allocation {
+                requested_bytes: self
+                    .undo
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<TapeUndo>()),
+            })?;
+        for (new, old) in order.iter().copied().enumerate() {
+            let Some(old) = old.checked_sub(from) else {
+                return Err(TapeJournalError::InvalidRange);
+            };
+            let Some(slot) = inverse.get_mut(old) else {
+                return Err(TapeJournalError::InvalidRange);
+            };
+            if *slot != usize::MAX {
+                return Err(TapeJournalError::InvalidRange);
+            }
+            *slot = new;
+        }
+        if inverse.contains(&usize::MAX) {
+            return Err(TapeJournalError::InvalidRange);
+        }
+        for at in 0..inverse.len() {
+            while inverse[at] != at {
+                let other = inverse[at];
+                inverse.swap(at, other);
+                swaps.push((at, other));
+            }
+        }
+        Ok(PreparedTapePermutation {
+            from: offset,
+            swaps,
+        })
+    }
+
+    /// Prepare the same inverse swaps admitted by another aligned vector.
+    /// Reserves this journal's undo copy before either vector is mutated.
+    #[implements("FR-643-AC-29")]
+    pub fn prepare_swaps(
+        &mut self,
+        tape: &LetterTape,
+        from: usize,
+        length: usize,
+        swaps: &[(usize, usize)],
+    ) -> Result<PreparedTapePermutation, TapeJournalError> {
+        let Some(offset) = from.checked_sub(tape.base) else {
+            return Err(TapeJournalError::InvalidRange);
+        };
+        if offset.saturating_add(length) > tape.entries.len()
+            || swaps
+                .iter()
+                .any(|(left, right)| *left >= length || *right >= length)
+        {
+            return Err(TapeJournalError::InvalidRange);
+        }
+        self.undo
+            .try_reserve(1)
+            .map_err(|_| TapeJournalError::Allocation {
+                requested_bytes: self
+                    .undo
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<TapeUndo>()),
+            })?;
+        let requested_bytes = swaps
+            .len()
+            .checked_mul(std::mem::size_of::<(usize, usize)>())
+            .unwrap_or(usize::MAX);
+        let mut copied = Vec::new();
+        copied
+            .try_reserve_exact(swaps.len())
+            .map_err(|_| TapeJournalError::Allocation { requested_bytes })?;
+        copied.extend_from_slice(swaps);
+        Ok(PreparedTapePermutation {
+            from: offset,
+            swaps: copied,
+        })
+    }
+
+    /// Apply a previously reserved tail permutation without allocating.
+    #[implements("FR-643-AC-29")]
+    pub fn apply_permutation(&mut self, tape: &mut LetterTape, prepared: PreparedTapePermutation) {
+        for (left, right) in &prepared.swaps {
+            tape.entries
+                .swap(prepared.from + *left, prepared.from + *right);
+        }
+        self.undo.push(TapeUndo::Sorted {
+            from: prepared.from,
+            swaps: prepared.swaps,
+        });
+    }
+
+    /// Replace one entry, keeping the old entry for rollback.
+    #[implements("FR-643-AC-29")]
+    pub fn replace(
+        &mut self,
+        tape: &mut LetterTape,
+        at: usize,
+        entry: TapeEntry,
+    ) -> Result<(), TapeJournalError> {
+        if at < tape.base || at.saturating_sub(tape.base) >= tape.entries.len() {
+            return Err(TapeJournalError::InvalidRange);
+        }
+        self.undo
+            .try_reserve(1)
+            .map_err(|_| TapeJournalError::Allocation {
+                requested_bytes: self
+                    .undo
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<TapeUndo>()),
+            })?;
+        let old = tape
+            .replace_and_return(at, entry)
+            .ok_or(TapeJournalError::InvalidRange)?;
+        self.undo.push(TapeUndo::Replaced { at, entry: old });
+        Ok(())
+    }
+
+    /// Reverse edits after `checkpoint`, preserving earlier transaction edits.
+    #[implements("FR-643-AC-29")]
+    pub fn rollback_to(&mut self, tape: &mut LetterTape, checkpoint: usize) {
+        for undo in self.undo.drain(checkpoint..).rev() {
+            match undo {
+                TapeUndo::Sorted { from, swaps } => {
+                    for (left, right) in swaps.into_iter().rev() {
+                        tape.entries.swap(from + left, from + right);
+                    }
+                }
+                TapeUndo::Replaced { at, entry } => {
+                    let _ = tape.replace_and_return(at, entry);
+                }
+            }
+        }
+    }
+
+    /// Restore the tape to its original length and undo every edit.
+    #[implements("FR-643-AC-29")]
+    pub fn rollback(&mut self, tape: &mut LetterTape) {
+        self.rollback_to(tape, 0);
+        tape.truncate(tape.base.saturating_add(self.original_len));
+    }
+
+    /// Discard undo spans after the surrounding operation commits.
+    #[implements("FR-643-AC-29")]
+    pub fn commit(self) {}
+}
+
 impl LetterTape {
     /// An empty tape whose first recorded entry will have absolute index `base`.
     pub fn starting_at(base: usize) -> Self {
@@ -211,20 +452,26 @@ impl LetterTape {
     /// position read into its letter after it was held). An index past the
     /// tape changes nothing.
     pub fn replace(&mut self, index: usize, entry: TapeEntry) {
+        let _ = self.replace_and_return(index, entry);
+    }
+
+    /// Replace `entry` and return the prior value, if present.
+    fn replace_and_return(&mut self, index: usize, entry: TapeEntry) -> Option<TapeEntry> {
         let Some(slot) = index
             .checked_sub(self.base)
             .and_then(|index| self.entries.get_mut(index))
         else {
-            return;
+            return None;
         };
         let was_held = !matches!(slot, TapeEntry::Read(_));
         let held = !matches!(entry, TapeEntry::Read(_));
-        *slot = entry;
+        let old = std::mem::replace(slot, entry);
         match (was_held, held) {
             (true, false) => self.held = self.held.saturating_sub(1),
             (false, true) => self.held = self.held.saturating_add(1),
             _ => {}
         }
+        Some(old)
     }
 
     /// The number of positions held by value.
@@ -310,6 +557,44 @@ pub fn read_object_letter(
     match read {
         Some(letter) => TapeEntry::Read(letter),
         None => TapeEntry::Object(Box::new(environment)),
+    }
+}
+
+#[cfg(test)]
+mod journal_tests {
+    use ix_trace_rs::trace;
+
+    use super::{LetterTape, TapeEntry, TapeJournal, TapeLetter, TapeReading};
+
+    fn letter(reading: TapeReading) -> TapeEntry {
+        TapeEntry::Read(TapeLetter::new(vec![(0, reading)], None, false))
+    }
+
+    #[test]
+    #[trace("FR-643-AC-29")]
+    fn tape_permutation_and_replacement_rollback_restore_exact_letters() {
+        let mut tape = LetterTape::new();
+        tape.push(letter(TapeReading::True));
+        tape.push(letter(TapeReading::False));
+        let mut journal = TapeJournal::new(&tape);
+
+        let prepared = journal
+            .prepare_permutation(&tape, 0, &[1, 0])
+            .expect("the admitted permutation fits the tape");
+        journal.apply_permutation(&mut tape, prepared);
+        journal
+            .replace(&mut tape, 0, letter(TapeReading::True))
+            .expect("the replacement has a reserved undo row");
+
+        journal.rollback(&mut tape);
+        assert!(matches!(
+            tape.entry(0),
+            Some(TapeEntry::Read(letter)) if letter.atom(0) == Some(TapeReading::True)
+        ));
+        assert!(matches!(
+            tape.entry(1),
+            Some(TapeEntry::Read(letter)) if letter.atom(0) == Some(TapeReading::False)
+        ));
     }
 }
 

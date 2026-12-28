@@ -19,7 +19,7 @@ use filament_checked::model::temporal::{Activation, FormulaNode, FormulaNodeId, 
 use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::{
     descend_positions, push_object, read_object_letter, read_object_stop, ClauseStream,
-    DecisiveAtom, DescentSlice, ObservedRun, TapeEntry, TapeReading,
+    DecisiveAtom, DescentSlice, ObservedRun, TapeEntry, TapeJournal, TapeReading,
 };
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
@@ -181,6 +181,7 @@ impl<'a> ClauseState<'a> {
 
     /// FR-820: admit the snapshot at `index` once and put it on the tape as
     /// its environment; [`Self::read_pending`] reads it into its letter.
+    #[implements("FR-350-AC-35", "FR-643-AC-29")]
     pub(super) fn push_snapshot(
         &mut self,
         index: u64,
@@ -194,12 +195,14 @@ impl<'a> ClauseState<'a> {
         }
         match self.admit_snapshot(reference, bytes, ctx)? {
             Ok(environment) => {
-                self.objects.bytes.insert(index, bytes.to_vec());
+                let slot = self.position_slot(index);
+                self.objects.bytes.insert(slot, bytes.to_vec());
                 self.tape.push(TapeEntry::Object(Box::new(environment)));
             }
             Err(failure) => {
-                self.objects.bytes.insert(index, bytes.to_vec());
-                self.objects.failed.insert(index, failure);
+                let slot = self.position_slot(index);
+                self.objects.bytes.insert(slot, bytes.to_vec());
+                self.objects.failed.insert(slot, failure);
                 // The position keeps its place on the tape; nothing reads it.
                 self.tape
                     .push(TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()));
@@ -212,17 +215,14 @@ impl<'a> ClauseState<'a> {
     /// holds as environments in trace order, into their letters and the
     /// stream, resolving `over` at position 0, and drop the bytes no decisive
     /// record can read any more.
-    #[implements("FR-350-AC-35")]
+    #[implements("FR-350-AC-35", "FR-643-AC-29")]
     pub(super) fn read_pending(
         &mut self,
         from: u64,
         ctx: &mut EvalContext<'_>,
+        tape_journal: &mut TapeJournal,
     ) -> Result<(), ClauseRefusal> {
-        let admission_failure_at = self
-            .objects
-            .failed
-            .first_key_value()
-            .map(|(position, _)| *position);
+        let admission_failure_at = self.first_failed_position();
         let len = u64::try_from(self.tape.len()).unwrap_or(u64::MAX);
         let end = admission_failure_at.map_or(len, |position| position.min(len));
         for index in from..end {
@@ -253,16 +253,22 @@ impl<'a> ClauseState<'a> {
             let Some(Ok(over)) = self.objects.over.clone() else {
                 // `over` did not resolve: nothing is read. Keep position 0
                 // and any later FR-106 failure so its refusal remains first.
-                self.objects.bytes.retain(|position, _| {
-                    *position == 0 || Some(*position) == admission_failure_at
-                });
-                self.tape.truncate(position);
-                for _ in position..usize::try_from(len).unwrap_or(usize::MAX) {
-                    self.tape
-                        .push(TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()));
+                let origin_slot = self.position_slot(0);
+                let failure_slot = admission_failure_at.map(|at| self.position_slot(at));
+                self.objects
+                    .bytes
+                    .retain(|slot, _| *slot == origin_slot || Some(*slot) == failure_slot);
+                for at in position..usize::try_from(len).unwrap_or(usize::MAX) {
+                    tape_journal
+                        .replace(
+                            &mut self.tape,
+                            at,
+                            TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()),
+                        )
+                        .map_err(super::tape_journal_refusal)?;
                 }
                 if let Some(first) = admission_failure_at {
-                    self.retain_failed_position(first);
+                    self.retain_failed_position(first, tape_journal)?;
                 }
                 return Ok(());
             };
@@ -284,12 +290,16 @@ impl<'a> ClauseState<'a> {
                         ),
                     )?;
                     if let Some(failure) = failure {
-                        self.objects.failed.insert(index, failure);
-                        self.tape.replace(
-                            position,
-                            TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()),
-                        );
-                        self.retain_failed_position(index);
+                        let slot = self.position_slot(index);
+                        self.objects.failed.insert(slot, failure);
+                        tape_journal
+                            .replace(
+                                &mut self.tape,
+                                position,
+                                TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()),
+                            )
+                            .map_err(super::tape_journal_refusal)?;
+                        self.retain_failed_position(index, tape_journal)?;
                         return Ok(());
                     }
                 }
@@ -309,10 +319,12 @@ impl<'a> ClauseState<'a> {
                 continue;
             }
             let entry = read_object_letter(self.package, self.node, *environment, &over, ctx);
-            self.tape.replace(position, entry);
+            tape_journal
+                .replace(&mut self.tape, position, entry)
+                .map_err(super::tape_journal_refusal)?;
         }
         if let Some(first) = admission_failure_at {
-            self.retain_failed_position(first);
+            self.retain_failed_position(first, tape_journal)?;
             return Ok(());
         }
         self.drop_unread_bytes();
@@ -321,26 +333,36 @@ impl<'a> ClauseState<'a> {
 
     /// FR-820: retain only the first refusal's bytes and replace later
     /// unread environments with empty letters so the checkpoint can restore.
-    #[implements("FR-350-AC-35")]
-    fn retain_failed_position(&mut self, first: u64) {
-        self.objects.failed.retain(|position, _| *position == first);
+    #[implements("FR-350-AC-35", "FR-643-AC-29")]
+    fn retain_failed_position(
+        &mut self,
+        first: u64,
+        tape_journal: &mut TapeJournal,
+    ) -> Result<(), ClauseRefusal> {
+        let first_slot = self.position_slot(first);
+        let origin_slot = self.position_slot(0);
+        self.objects.failed.retain(|slot, _| *slot == first_slot);
         self.objects
             .bytes
-            .retain(|position, _| *position == first || *position == 0);
+            .retain(|slot, _| *slot == first_slot || *slot == origin_slot);
         let Some(start) = usize::try_from(first.saturating_add(1)).ok() else {
-            return;
+            return Ok(());
         };
         for position in start..self.tape.len() {
             if matches!(
                 self.tape.entry(u64::try_from(position).unwrap_or(u64::MAX)),
                 Some(TapeEntry::Object(_))
             ) {
-                self.tape.replace(
-                    position,
-                    TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()),
-                );
+                tape_journal
+                    .replace(
+                        &mut self.tape,
+                        position,
+                        TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()),
+                    )
+                    .map_err(super::tape_journal_refusal)?;
             }
         }
+        Ok(())
     }
 
     /// The first position a decisive descent can still read: the stream's
@@ -358,6 +380,7 @@ impl<'a> ClauseState<'a> {
     /// atom false.
     /// Once the decisive atom of the activation violated for good is found and
     /// no earlier activation is open, only its position is read again.
+    #[implements("FR-350-AC-35", "FR-643-AC-29")]
     pub(super) fn drop_unread_bytes(&mut self) {
         let floor = self.descent_floor();
         let found = match (self.stream.as_ref(), *self.snapshot_cache.borrow()) {
@@ -368,15 +391,24 @@ impl<'a> ClauseState<'a> {
             }
             _ => None,
         };
-        let tape = &self.tape;
-        self.objects.bytes.retain(|position, _| {
-            let entry = tape.entry(*position);
+        for (offset, seen) in self
+            .streamed_identities
+            .iter()
+            .chain(self.seen.iter())
+            .enumerate()
+        {
+            let position = self
+                .identity_base
+                .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+            let entry = self.tape.entry(position);
             let readable = match found {
-                Some(decisive) => decisive == Some(*position),
-                None => floor.is_some_and(|floor| *position >= floor && reads_false(entry)),
+                Some(decisive) => decisive == Some(position),
+                None => floor.is_some_and(|floor| position >= floor && reads_false(entry)),
             };
-            *position == 0 || matches!(entry, Some(TapeEntry::Object(_))) || readable
-        });
+            if position != 0 && !matches!(entry, Some(TapeEntry::Object(_))) && !readable {
+                self.objects.bytes.remove(&seen.slot);
+            }
+        }
     }
 
     /// FR-330's decisive descent from the violated activation `at` over a
@@ -511,8 +543,10 @@ impl<'a> ClauseState<'a> {
             self.record(run, atom, ctx)
         };
         body(SnapshotTape {
-            failure: self.objects.failed.values().next(),
-            failure_at: self.objects.failed.first_key_value().map(|(at, _)| *at),
+            failure: self
+                .first_failed_position()
+                .and_then(|at| self.objects.failed.get(&self.position_slot(at))),
+            failure_at: self.first_failed_position(),
             over: match self.objects.over.as_ref() {
                 Some(Ok(over)) => Ok(over),
                 Some(Err(miss)) => Err(miss),
@@ -544,9 +578,17 @@ impl<'a> ClauseState<'a> {
             usage: ClauseRunUsage::default(),
             ..super::pending_report()
         };
-        if let Some((at, failure)) = self.objects.failed.first_key_value() {
+        if let Some(at) = self.first_failed_position() {
+            let Some(failure) = self.objects.failed.get(&self.position_slot(at)) else {
+                return finish(ClauseDisposition::EvaluateFault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "clause-state",
+                        "snapshot-failure-has-a-stable-slot",
+                    ),
+                ));
+            };
             let mut report = finish(ClauseDisposition::Admit(failure.clone()));
-            report.refused_at = Some(*at);
+            report.refused_at = Some(at);
             return report;
         }
         let over = match (self.objects.over.as_ref(), self.open.over.as_ref()) {
@@ -661,7 +703,8 @@ impl ClauseState<'_> {
             Some(text) => {
                 let bytes = text.into_bytes();
                 let admitted = self.admit_snapshot(reference, &bytes, ctx)?;
-                self.objects.bytes.insert(index, bytes);
+                let slot = self.position_slot(index);
+                self.objects.bytes.insert(slot, bytes);
                 Some(admitted)
             }
             None => None,
@@ -715,7 +758,8 @@ impl ClauseState<'_> {
             (serde_json::Value::Null, _) => return Err(mismatch()),
             (letter, admitted) => {
                 if let Some(Err(failure)) = admitted {
-                    self.objects.failed.insert(index, failure);
+                    let slot = self.position_slot(index);
+                    self.objects.failed.insert(slot, failure);
                 }
                 TapeEntry::Read(super::letter_of(letter).ok_or_else(mismatch)?)
             }
@@ -738,7 +782,10 @@ impl ClauseState<'_> {
             let readmitted;
             let environment = match self.tape.entry(0) {
                 Some(TapeEntry::Object(environment)) => Some(&**environment),
-                _ => match (self.seen.first(), self.objects.bytes.get(&0)) {
+                _ => match (
+                    self.seen.first(),
+                    self.objects.bytes.get(&self.position_slot(0)),
+                ) {
                     (Some(first), Some(bytes)) => {
                         readmitted = self
                             .admit_snapshot(&first.reference, bytes, ctx)?
