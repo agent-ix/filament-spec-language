@@ -462,27 +462,43 @@ fn reified_snapshot_keeps_authored_link_ends_when_populations_share_objects() {
         let candidate = NativeSnapshotCandidate { objects: &objects, populations: &populations, relationships: &[] };
         let origin = NativeFieldReference {
             owner: first,
+            holder_population: bindings[0].population_id(),
             field: &fields.iter().find(|field| field.name == "parent").unwrap().key,
             path: &[],
             map_key: None,
             population: bindings[1].population_id(),
         };
+        let alternate = NativeFieldReference {
+            holder_population: bindings[1].population_id(),
+            population: bindings[0].population_id(),
+            ..origin
+        };
         let restore = |origins: &[NativeFieldReference<'_>]| {
             admit_native_snapshot(prepared.model(), initial.observation(), candidate, origins, &bounds, &storage)
         };
         assert!(matches!(restore(&[]), Err(AdmissionFailure::Incomplete(_))));
-        let restored = restore(&[origin]).expect("the supplied alias authenticates the field reference");
+        assert!(matches!(restore(&[origin]), Err(AdmissionFailure::Incomplete(_))));
+        let restored = restore(&[origin, alternate])
+            .expect("each holder's supplied alias authenticates its field reference");
         let parent = FieldRef::new(first.object_type().clone(), "parent");
         assert_eq!(
             restored.environment.field_reference_origins(bindings[0].node(), "c1", &parent)
                 .unwrap().population(),
             Some(bindings[1].node())
         );
+        assert_eq!(
+            restored.environment.field_reference_origins(bindings[1].node(), "c1", &parent)
+                .unwrap().population(),
+            Some(bindings[0].node())
+        );
         let dependencies = restored.environment.population_reference_closure(
             &PopulationKey::decode(POPULATION.to_owned()),
         ).unwrap();
         assert!(dependencies.iter().any(|population| population.as_str() == ALIAS));
-        assert!(matches!(restore(&[origin, origin]), Err(AdmissionFailure::Refused(_))));
+        assert!(matches!(
+            restore(&[origin, alternate, origin]),
+            Err(AdmissionFailure::Refused(_))
+        ));
     });
 }
 

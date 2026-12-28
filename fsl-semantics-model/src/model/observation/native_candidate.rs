@@ -75,6 +75,8 @@ pub struct NativeSnapshotCandidate<'a> {
 pub struct NativeFieldReference<'a> {
     /// The object whose effective field holds the reference.
     pub owner: &'a ObjectReference,
+    /// The listed population in which this occurrence of the object is read.
+    pub holder_population: &'a PopulationId,
     /// The original declaration key of that field.
     pub field: &'a DeclarationKey,
     /// The exact typed path to the reference, or to the map for a map key.
@@ -250,27 +252,31 @@ pub fn admit_native_snapshot(
         bounds,
         storage,
     };
-    for object in candidate.objects {
-        for (position, field) in object.attributes.iter().enumerate() {
+    for holder in candidate.populations {
+        let holder_name = population_name(scope, holder.population)?;
+        for object in candidate.objects {
             bounds.poll()?;
-            if let FieldValue::Present(value) = field.value {
+            if holder.members.binary_search(&object.reference).is_err() {
+                continue;
+            }
+            for (position, field) in object.attributes.iter().enumerate() {
+                bounds.poll()?;
+                let FieldValue::Present(value) = field.value else {
+                    continue;
+                };
                 let mut attributed = LeasedVec::new(&owner)?;
                 let mut occurrences = Vec::new();
                 let mut dependency = |target: &PopulationId| {
-                    for source in candidate.populations {
-                        bounds.poll()?;
-                        if source.members.binary_search(&object.reference).is_ok() {
-                            edges.push((
-                                population_name(scope, source.population)?,
-                                population_name(scope, target)?,
-                            ))?;
-                        }
-                    }
+                    bounds.poll()?;
+                    edges.push((holder_name, population_name(scope, target)?))?;
                     Ok(())
                 };
                 for claim in supplied_origins {
                     bounds.poll()?;
-                    if claim.owner != object.reference || claim.field != field.declaration {
+                    if claim.owner != object.reference
+                        || claim.holder_population != holder.population
+                        || claim.field != field.declaration
+                    {
                         continue;
                     }
                     let reference = custody.reference_at(value, claim)?;
@@ -309,21 +315,16 @@ pub fn admit_native_snapshot(
                         .iter()
                         .nth(position)
                         .ok_or_else(|| invalid("wrong-field-owner"))?;
-                    for population in candidate.populations {
-                        bounds.poll()?;
-                        if population.members.binary_search(&object.reference).is_ok() {
-                            let field = filament_semantic_value::declaration::FieldRef::new(
-                                attribute.owner().checked_copy(bounds, storage)?,
-                                attribute.field().name(),
-                            );
-                            field_origins.push((
-                                population.population.node().clone(),
-                                object.reference.object().as_str().to_owned(),
-                                field,
-                                origins.clone(),
-                            ))?;
-                        }
-                    }
+                    let field = filament_semantic_value::declaration::FieldRef::new(
+                        attribute.owner().checked_copy(bounds, storage)?,
+                        attribute.field().name(),
+                    );
+                    field_origins.push((
+                        holder.population.node().clone(),
+                        object.reference.object().as_str().to_owned(),
+                        field,
+                        origins,
+                    ))?;
                 }
                 check_field_references(
                     value,
@@ -469,9 +470,14 @@ fn check_field_references<'a>(
                         }
                     }
                 }
-                if let Some(holder) = holder {
-                    visit(holder)?;
-                }
+                let holder = holder.ok_or_else(|| {
+                    if populations.iter().any(|population| !population.complete) {
+                        unavailable("field-reference-population")
+                    } else {
+                        dangling(reference.object().as_str())
+                    }
+                })?;
+                visit(holder)?;
             }
             Value::ClockReference(place) => clock(place.universe(), place.text(), None)?,
             Value::Population(_) => return Err(invalid("nested-population-binding")),
