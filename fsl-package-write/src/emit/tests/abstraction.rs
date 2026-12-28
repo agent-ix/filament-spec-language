@@ -554,6 +554,10 @@ const SOURCE_BINDING_ADAPTERS: &str = r#"abstraction WalletLink using v {
         Base_id to "id" means Integer;
         f to get "Account::balance" via "to_model" inverse "from_model" means Integer;
     };
+    type M::ConfigVersion to "Version" {
+        version to get "Version::value" means Integer;
+    };
+    population M::configs to "state::configs";
     operation M::ConfigVersion::attemptUpdate to "Version::debit" receiver "self" (
         n to "n" means Integer, m to "m" means Integer
     ) result means M::Outcome { success to "Ok"; short to "Short"; }
@@ -588,8 +592,11 @@ fn source_binding_adapters_reach_the_admitted_package() {
         ["f", "Base_id"]
     );
     let field = &bindings.object_fields(&object).unwrap()["f"];
-    assert!(field.field_ident.is_none());
-    assert_eq!(field.getter.as_ref().unwrap()[1].as_ref(), "balance");
+    let filament_contract_model::CheckedAbstractionFieldSelector::Getter(getter) = &field.selector
+    else {
+        panic!("a getter-backed field");
+    };
+    assert_eq!(getter[1].as_ref(), "balance");
     assert_eq!(
         field.conversion.as_ref().unwrap().inverse[0].as_ref(),
         "from_model"
@@ -611,6 +618,81 @@ fn source_binding_adapters_reach_the_admitted_package() {
     );
     assert_eq!(frame.effects.as_ref().unwrap()[0].as_ref(), "version");
     assert_eq!(frame.executor.as_ref().unwrap()[0].as_ref(), "run");
+
+    let (bounds, storage) = crate::emit::tests::execution();
+    let items = emitted
+        .package
+        .checker_record()
+        .requirements()
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
+    let exported =
+        fsl_package_read::export::export_bindings(&emitted.package, &items, &bounds, &storage)
+            .expect("the export completes");
+    let bindings = || {
+        exported
+            .iter()
+            .filter_map(|item| item.as_ref().ok())
+            .flat_map(|item| &item.bindings)
+    };
+    let checked_frame = bindings()
+        .find_map(|(key, binding)| match (key, binding) {
+            (AbstractionKey::Frame(key), fsl_semantics::check::CheckedBinding::Frame(binding))
+                if key.operation.as_str() == "attemptUpdate" =>
+            {
+                Some(binding.binding())
+            }
+            _ => None,
+        })
+        .expect("the operation item retains its frame binding");
+    assert_eq!(
+        checked_frame.adapters.executor.as_ref().unwrap().as_str(),
+        "run"
+    );
+    assert_eq!(checked_frame.adapters.outcomes.as_ref().unwrap().len(), 2);
+    let checked_object = bindings()
+        .find_map(|(key, binding)| match (key, binding) {
+            (
+                AbstractionKey::Object(key),
+                fsl_semantics::check::CheckedBinding::Object(binding),
+            ) if key == &declaration("ConfigVersion") => Some(binding),
+            _ => None,
+        })
+        .expect("the operation item retains its receiver binding");
+    assert_eq!(
+        checked_object.adapters.getters[&identifier("version")].as_str(),
+        "Version::value"
+    );
+
+    let mut wrong = emitted.wire.clone();
+    let relation = wrong["semantic_graph"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["semantic_form"] == "abstraction_relation")
+        .unwrap();
+    let outcomes = &mut relation["body"]["frames"][0]["outcomes"];
+    outcomes[1]["path"] = outcomes[0]["path"].clone();
+    let refused = read_v2(
+        &jcs(&wrong),
+        library(),
+        V2ReadLimits::fixture(),
+        &emitted.evidence,
+    );
+    let Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, .. }) = refused else {
+        panic!("the strict reader must reject an overlapping outcome path: {refused:#?}");
+    };
+    assert_eq!(
+        refusal.code,
+        filament_contract_model::CheckedPackageRefusalCode::InvalidModelBinding
+    );
+    assert!(refusal.loci[0]
+        .path
+        .as_ref()
+        .unwrap()
+        .as_str()
+        .ends_with("/body/frames/0/outcomes/1/path"));
 }
 
 #[trace("FSpec-FR-450-AC-13", "FSpec-FR-450-AC-14")]

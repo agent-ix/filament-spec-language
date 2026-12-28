@@ -21,7 +21,8 @@ use std::{
 use filament_contract_model::{
     encode_checked_package_v2_with_protocol_requirement_occurrences, ApplicationOperator,
     CheckedAbstractionConstructor, CheckedAbstractionConversion, CheckedAbstractionField,
-    CheckedAbstractionFrame, CheckedAbstractionIdentity, CheckedAbstractionObject,
+    CheckedAbstractionFieldSelector, CheckedAbstractionFrame, CheckedAbstractionIdentity,
+    CheckedAbstractionObject,
     CheckedAbstractionOutcome, CheckedAbstractionParameter, CheckedAbstractionPopulation,
     CheckedAbstractionRelationship, CheckedArtifactRef, CheckedCapability,
     CheckedCapabilityDisposition, CheckedComponentClause, CheckedCompositionComponent,
@@ -2240,6 +2241,20 @@ fn abstraction_term(
                 fields: object
                     .field_names()
                     .map(|(name, rust_field)| {
+                        let getter = object
+                            .adapters()
+                            .getters
+                            .iter()
+                            .find(|(field, _)| field.as_str() == name);
+                        let selector = match (rust_field, getter) {
+                            (Some(field), None) => {
+                                CheckedAbstractionFieldSelector::Field(field.into())
+                            }
+                            (None, Some((_, getter))) => {
+                                CheckedAbstractionFieldSelector::Getter(adapter_path(getter))
+                            }
+                            _ => return Err(EmitRefusal::SourceMapInvariant),
+                        };
                         let view_data = wire_value_view(
                             ids,
                             object
@@ -2252,13 +2267,7 @@ fn abstraction_term(
                             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
                         Ok(CheckedAbstractionField {
                             name: name.into(),
-                            field_ident: rust_field.map(Into::into),
-                            getter: object
-                                .adapters()
-                                .getters
-                                .iter()
-                                .find(|(field, _)| field.as_str() == name)
-                                .map(|(_, path)| adapter_path(path)),
+                            selector,
                             conversion: object
                                 .adapters()
                                 .conversions
