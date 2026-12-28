@@ -728,6 +728,8 @@ fn live_packed_expansion_uses_the_active_variant_reference_universe() {
     other["operations"] = serde_json::json!([]);
     document["types"].as_array_mut().unwrap().insert(0, other);
     document["populations"][0]["members"] = serde_json::json!([first, cell]);
+    document["types"][1]["operations"][0]["frame"]["deletes_parameters"] =
+        serde_json::json!(["argument"]);
     let starts = [("z-live", &[("flag", 1)][..])];
     let world = crate::graph_world::World::from_model_document(
         model,
@@ -740,9 +742,9 @@ fn live_packed_expansion_uses_the_active_variant_reference_universe() {
     );
     let root = TestRoot::new();
     let mut ctx = root.exec();
-    let (reference, native) = prepare_live_fixture(&world, &["a-absent", "z-live"], 2, &mut ctx);
+    let (reference, native) = prepare_live_fixture(&world, &["a-absent", "z-live"], 3, &mut ctx);
     let starts = native.try_initial(&mut ctx).unwrap();
-    let mut visited = 0;
+    let mut ordinals = Vec::new();
     assert_eq!(
         native.native_expand_live(
             NativeExpansionParent::State(&starts[0]),
@@ -758,17 +760,37 @@ fn live_packed_expansion_uses_the_active_variant_reference_universe() {
                 let argument = &identities[row.argument_ranks[0] as usize].reference;
                 assert_eq!(argument.object().as_str(), "z-live");
                 assert_ne!(slot.identity.universe.as_ref(), Some(argument.universe()));
-                visited += 1;
+                ordinals.push(row.ordinal);
                 Ok(())
             },
         ),
-        Some(Ok(2)),
+        Some(Ok(3)),
     );
-    assert_eq!(visited, 1);
+    assert_eq!(
+        ordinals,
+        [NativeExpansionOrdinal(1), NativeExpansionOrdinal(2)]
+    );
     let expected = reference.successors(&starts[0], &mut ctx).unwrap();
     let actual = native.successors(&starts[0], &mut ctx).unwrap();
-    assert_eq!(expected.successors.len(), 1);
-    assert_eq!(actual.successors[0].0, expected.successors[0].0);
+    assert_eq!(
+        expected.successors.len(),
+        2,
+        "keep or delete the live argument"
+    );
+    assert_eq!(actual.successors.len(), expected.successors.len());
+    let identity = native.identity_limits();
+    for ((actual_step, actual_post), (expected_step, expected_post)) in
+        actual.successors.iter().zip(&expected.successors)
+    {
+        assert_eq!(actual_step, expected_step);
+        assert_eq!(
+            native.state_key(actual_post, identity, &ctx).unwrap().1,
+            reference
+                .state_key(expected_post, identity, &ctx)
+                .unwrap()
+                .1,
+        );
+    }
 }
 
 #[test]
@@ -816,6 +838,45 @@ fn live_packed_expansion_refuses_missing_subtype_reference_codes_before_search()
             },
         )
     );
+    let letters = NativeFlagLetters {
+        world: &world,
+        flag_value: true,
+    };
+    let request = |reference| {
+        let mut subject = world.subject(&["x", "y"]);
+        if reference {
+            subject.simulation.input = subject
+                .simulation
+                .input
+                .with_reference_successors_for_test();
+        }
+        ModelCheckRequest {
+            native_prepare_limits: Default::default(),
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            item: ModelCheckItem::Clause {
+                clause: world.package.checked().temporal_clauses()[0].clause(),
+                letters: &letters,
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            reductions: Reductions::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        }
+    };
+    assert_eq!(
+        prepare_native_successors(&request(false), &system, &mut ctx).unwrap(),
+        NativePreparationRoute::ReferenceRefused(
+            fsl_engine_explicit::model_check::NativePreparationRefusal::from_export(kind, locus),
+        ),
+    );
+    let routed = check_model(request(false), &mut root.exec()).expect("exact fallback settles");
+    let reference = check_model(request(true), &mut root.exec()).expect("reference settles");
+    assert_eq!(format!("{routed:?}"), format!("{reference:?}"));
 }
 
 #[test]

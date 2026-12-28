@@ -4,7 +4,7 @@
 //! Clause entries use the immutable packed state as their only state input.
 //! The operation/frame emitter builds on the same value and packed-bit ABI.
 
-use super::CompileError;
+use super::{frame_candidates::reference_codes, CompileError};
 use crate::exec::PackedModule;
 use cranelift_codegen::ir::{types, AbiParam, InstBuilder, MemFlagsData, Value};
 use cranelift_control::ControlPlane;
@@ -329,41 +329,14 @@ fn emit_frame(
                         present,
                         0,
                     );
-                    let mut bound_match = None;
+                    let mut receiver_match = None;
                     if *can_delete_receiver {
                         let same = builder.ins().icmp_imm(
                             cranelift_codegen::ir::condcodes::IntCC::Equal,
                             *receiver,
                             i64::try_from(object_index).map_err(|_| CompileError::MalformedIr)?,
                         );
-                        bound_match = Some(same);
-                    }
-                    for parameter in arguments {
-                        let value = load_local(&mut builder, *locals, *parameter)?;
-                        for (reference_index, reference) in ir.layout.references.iter().enumerate()
-                        {
-                            let Some(identity_index) = ir
-                                .layout
-                                .objects
-                                .iter()
-                                .position(|candidate| candidate.contains_reference(reference))
-                            else {
-                                continue;
-                            };
-                            if identity_index != object_index {
-                                continue;
-                            }
-                            let matches_reference = builder.ins().icmp_imm(
-                                cranelift_codegen::ir::condcodes::IntCC::Equal,
-                                value,
-                                i64::try_from(reference_index)
-                                    .map_err(|_| CompileError::MalformedIr)?,
-                            );
-                            bound_match = Some(match bound_match {
-                                Some(current) => builder.ins().bor(current, matches_reference),
-                                None => matches_reference,
-                            });
-                        }
+                        receiver_match = Some(same);
                     }
                     for (variant_index, variant) in layout.variants.iter().enumerate() {
                         let tag = read_bits(
@@ -383,6 +356,28 @@ fn emit_frame(
                         let can_delete = if can_delete_by_type {
                             is_variant
                         } else {
+                            let mut bound_match = receiver_match;
+                            for parameter in arguments {
+                                let rank =
+                                    reference_codes(operation, *parameter).and_then(|codes| {
+                                        codes.iter().position(|reference| {
+                                            layout.contains_reference(reference)
+                                                && variant.effective.as_ref()
+                                                    == Some(reference.reference.object_type())
+                                        })
+                                    });
+                                let Some(rank) = rank else { continue };
+                                let argument = load_local(&mut builder, *locals, *parameter)?;
+                                let matches = builder.ins().icmp_imm(
+                                    cranelift_codegen::ir::condcodes::IntCC::Equal,
+                                    argument,
+                                    i64::try_from(rank).map_err(|_| CompileError::MalformedIr)?,
+                                );
+                                bound_match = Some(match bound_match {
+                                    Some(current) => builder.ins().bor(current, matches),
+                                    None => matches,
+                                });
+                            }
                             let Some(bound) = bound_match else { continue };
                             bound
                         };
@@ -796,7 +791,7 @@ fn lower_expression(
 ) -> Result<Value, CompileError> {
     let prior_value = |index: usize| prior.get(index).copied().ok_or(CompileError::MalformedIr);
     Ok(match expression {
-        NativeExpression::Literal(literal) => literal_value(builder, literal, domain)?,
+        NativeExpression::Literal(literal) => literal_value(builder, literal, domain, ir)?,
         NativeExpression::Present(value) => {
             let value = prior_value(*value)?;
             let present =
@@ -1007,14 +1002,16 @@ fn literal_value(
     builder: &mut FunctionBuilder<'_>,
     literal: &fsl_eval::simulation::NativeLiteral,
     domain: &NativeValueDomain,
+    ir: &NativeModelIr,
 ) -> Result<Value, CompileError> {
-    let value = literal_ordinal(literal, domain)?;
+    let value = literal_ordinal(literal, domain, ir)?;
     Ok(builder.ins().iconst(types::I64, value as i64))
 }
 
 fn literal_ordinal(
     literal: &fsl_eval::simulation::NativeLiteral,
     domain: &NativeValueDomain,
+    ir: &NativeModelIr,
 ) -> Result<u64, CompileError> {
     use fsl_eval::simulation::NativeLiteral as L;
     Ok(match (literal, domain) {
@@ -1026,14 +1023,21 @@ fn literal_ordinal(
         {
             u64::from(*value)
         }
-        (L::ObjectIdentity(value), NativeValueDomain::Reference { identities, .. })
-            if (*value as usize) < identities.len() =>
-        {
-            u64::from(*value)
+        (L::ObjectIdentity(value), NativeValueDomain::Reference { identities, .. }) => {
+            let reference = ir
+                .layout
+                .references
+                .get(*value as usize)
+                .ok_or(CompileError::MalformedIr)?;
+            let rank = identities
+                .iter()
+                .position(|candidate| candidate == reference)
+                .ok_or(CompileError::MalformedIr)?;
+            u64::try_from(rank).map_err(|_| CompileError::MalformedIr)?
         }
         (L::None, NativeValueDomain::Optional { .. }) => 0,
         (L::Some(value), NativeValueDomain::Optional { inner, .. }) => {
-            literal_ordinal(value, inner)?
+            literal_ordinal(value, inner, ir)?
                 .checked_add(1)
                 .ok_or(CompileError::MalformedIr)?
         }

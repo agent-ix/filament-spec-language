@@ -830,13 +830,16 @@ fn bind_clause_locals(
     let receiver_layout = ir.layout.objects.get(receiver_index).ok_or_else(broken)?;
     for parameter in &clause.parameters {
         let value = if parameter.name.as_deref() == Some("self") {
-            let fsl_eval::simulation::NativeValueDomain::Reference {
-                target: effective, ..
-            } = &parameter.domain
+            let fsl_eval::simulation::NativeValueDomain::Reference { identities, .. } =
+                &parameter.domain
             else {
                 return Err(broken());
             };
-            reference_ordinal(ir, receiver_layout, effective)?
+            let rank = identities
+                .iter()
+                .position(|reference| receiver_layout.contains_reference(reference))
+                .ok_or_else(broken)?;
+            u64::try_from(rank).map_err(|_| broken())?
         } else if let Some(operation) = operation {
             let operation_parameter = operation
                 .parameters
@@ -851,22 +854,6 @@ fn bind_clause_locals(
         *target = value;
     }
     Ok(locals)
-}
-
-fn reference_ordinal(
-    ir: &NativeModelIr,
-    object: &fsl_eval::simulation::NativeObjectLayout,
-    effective: &filament_exact::EffectiveId,
-) -> Result<u64, ExpansionFailure> {
-    let reference_index = ir
-        .layout
-        .references
-        .iter()
-        .position(|reference| {
-            reference.reference.object_type() == effective && object.contains_reference(reference)
-        })
-        .ok_or_else(broken)?;
-    u64::try_from(reference_index).map_err(|_| broken())
 }
 
 fn object_is_operation_receiver(

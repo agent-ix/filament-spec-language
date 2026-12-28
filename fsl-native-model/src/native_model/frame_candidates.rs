@@ -6,7 +6,7 @@ use super::{compile::CompiledFrames, CompileError};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
     NativeCandidateMeter, NativeCandidateWrite, NativeExpansionOrdinal, NativeFrameAction,
-    NativeFrameObject, NativeModelIr, NativeOperation, NativeValueDomain,
+    NativeFrameObject, NativeModelIr, NativeOperation, NativeReferenceIdentity, NativeValueDomain,
 };
 
 #[derive(Clone)]
@@ -168,18 +168,16 @@ fn selection_dimensions(
                     .iter()
                     .any(|target| variant.conforms_to.contains(target));
                 let by_receiver = *can_delete_receiver && receiver == u64::from(*object_index);
-                let by_argument =
-                    arguments.iter().any(|parameter| {
-                        let value = locals.get(*parameter as usize).copied().unwrap_or(u64::MAX);
-                        ir.layout.references.iter().enumerate().any(
-                            |(reference_index, reference)| {
-                                value == reference_index as u64
-                                    && layout.contains_reference(reference)
-                                    && variant.effective.as_ref()
-                                        == Some(reference.reference.object_type())
-                            },
-                        )
-                    });
+                let by_argument = arguments.iter().any(|parameter| {
+                    let reference = locals
+                        .get(*parameter as usize)
+                        .and_then(|rank| usize::try_from(*rank).ok())
+                        .and_then(|rank| reference_codes(operation, *parameter)?.get(rank));
+                    reference.is_some_and(|reference| {
+                        layout.contains_reference(reference)
+                            && variant.effective.as_ref() == Some(reference.reference.object_type())
+                    })
+                });
                 dimensions.push(Dimension {
                     slot: *selection_slot,
                     radix: u128::from(present && (by_type || by_receiver || by_argument)) + 1,
@@ -297,6 +295,18 @@ fn field_dimensions(
         }
     }
     Ok(result)
+}
+
+pub(super) fn reference_codes(
+    operation: &NativeOperation,
+    parameter: u32,
+) -> Option<&[NativeReferenceIdentity]> {
+    let NativeValueDomain::Reference { identities, .. } =
+        &operation.parameters.get(parameter as usize)?.domain
+    else {
+        return None;
+    };
+    Some(identities)
 }
 
 fn object_selector_matches(selector: &NativeFrameObject, object: usize, receiver: u64) -> bool {
