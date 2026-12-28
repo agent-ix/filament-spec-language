@@ -27,6 +27,7 @@ impl<'a> Draft<'a> {
     fn open(member: &'a Member<'a>) -> Self {
         let original = member.original();
         let mut builder = ProgramBuilder::new(member).unwrap();
+        builder.evaluation = Some((&member.execution, &member.storage));
         let boolean = builder.reserve_shape().unwrap();
         builder.define_shape(boolean, Shape::Bool).unwrap();
         let predicate = builder.slot(boolean).unwrap();
@@ -61,7 +62,9 @@ impl<'a> Draft<'a> {
         self.try_finish().unwrap()
     }
 
-    fn try_finish(mut self) -> Result<PreparedMember<'a, Member<'a>, String, ()>, Diagnostic<'a>> {
+    fn try_finish(
+        mut self,
+    ) -> Result<PreparedMember<'a, Member<'a>, String, ()>, ProofRefusal<'a>> {
         self.builder.record_read(self.read).unwrap();
         let read = self
             .builder
@@ -163,6 +166,8 @@ fn material_always_carries_the_program_from_the_concrete_plan() {
 struct Member<'a> {
     original: Occurrence<'a>,
     bounds: Bounds,
+    execution: ExecutionBounds,
+    storage: StorageBudget,
     reads: Vec<ReadSite<'a>>,
     invocation: Invocation<'a, String, ()>,
     alternate: Option<Invocation<'a, String, ()>>,
@@ -174,6 +179,8 @@ impl<'a> Member<'a> {
         Self {
             original,
             bounds: Bounds::admit(Box::new([]), Box::new([]), 5, None).unwrap(),
+            execution: crate::test_support::execution_bounds(),
+            storage: StorageBudget::new(StorageClass::Workspace, 1_000_000),
             reads: vec![ReadSite::project(
                 original,
                 Phase::Entry,
@@ -275,7 +282,7 @@ fn prepared_member_uses_its_owners_reads_and_invocation() {
     ));
     assert!(matches!(
         Draft::open(&two_reads).try_finish(),
-        Err(refusal) if refusal.code() == DiagnosticCode::InvalidProgram
+        Err(ProofRefusal::Admission(refusal)) if refusal.code() == DiagnosticCode::InvalidProgram
     ));
     let other_package = crate::test_support::checked_package();
     let foreign = selected(&other_package);
@@ -364,10 +371,51 @@ fn assertion_requires_one_boolean_and_cannot_be_omitted() {
         .builder
         .define_block(draft.entry, Box::new([]), Box::new([]), exit)
         .unwrap();
-    assert_eq!(
-        draft.builder.seal(draft.entry).unwrap_err().code(),
-        DiagnosticCode::MissingMember
-    );
+    assert!(matches!(
+        draft.builder.seal(draft.entry),
+        Err(ProofRefusal::Admission(refusal)) if refusal.code() == DiagnosticCode::MissingMember
+    ));
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-6", "FR-277-AC-1")]
+fn validation_stops_under_the_original_storage_and_cancellation_owners() {
+    let package = crate::test_support::checked_package();
+    let domain = ValueType::Boolean;
+    let occurrence = selected(&package);
+    let mut tiny = Member::inputs(occurrence, &domain);
+    tiny.storage = StorageBudget::new(StorageClass::Workspace, 0);
+    let mut draft = Draft::open(&tiny);
+    let exit = draft.instruction(Op::Return, Box::new([])).unwrap();
+    assert!(matches!(
+        draft
+            .builder
+            .define_block(draft.entry, Box::new([]), Box::new([]), exit),
+        Err(ProofRefusal::Stopped(Stop::Physical(
+            PhysicalStop::WorkspaceLimit { .. }
+        )))
+    ));
+    assert_eq!(tiny.storage.live(), 0);
+
+    let member = Member::inputs(occurrence, &domain);
+    let mut draft = Draft::open(&member);
+    let exit = draft.instruction(Op::Return, Box::new([])).unwrap();
+    draft
+        .builder
+        .define_block(draft.entry, Box::new([]), Box::new([]), exit)
+        .unwrap();
+    assert_eq!(member.storage.live(), 0);
+    member
+        .execution
+        .cancel()
+        .cancel(filament_exact::CancelCause::Requested);
+    assert!(matches!(
+        draft.builder.seal(draft.entry),
+        Err(ProofRefusal::Stopped(Stop::Cancelled {
+            cause: filament_exact::CancelCause::Requested
+        }))
+    ));
+    assert_eq!(member.storage.live(), 0);
 }
 
 #[test]

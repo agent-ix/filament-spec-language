@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Validate dominance, ordered block joins and proof goals before sealing.
+
+use ix_trace_rs::implements;
+
+use super::{
+    storage, Block, BlockId, DiagnosticCode, EffectSet, GoalRecord, Instruction, Op,
+    PreparedMember, Program, ProgramBuilder, ProgramId, ProofRefusal, TypedSlot,
+};
+
+impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
+    /// Define a reserved block, checking dominance and single assignment in region order.
+    #[implements("FSpec-FR-840-AC-6", "FR-277-AC-1")]
+    pub fn define_block(
+        &mut self,
+        block: BlockId,
+        params: Box<[TypedSlot]>,
+        body: Box<[Instruction<'a>]>,
+        exit: Instruction<'a>,
+    ) -> Result<(), ProofRefusal<'a>> {
+        self.require(block.arena, block.index, self.blocks.len())?;
+        let (bounds, owner) = self
+            .evaluation
+            .ok_or_else(|| self.diagnostic(DiagnosticCode::MissingMember))?;
+        bounds.poll()?;
+        let mut scratch = owner.reserve(0)?;
+        let mut defined = storage::marks(self.slots.len(), bounds, &mut scratch, owner)?;
+        for &(slot, shape) in &params {
+            bounds.poll()?;
+            self.check_typed_slot(slot, shape)?;
+            if std::mem::replace(&mut defined[slot.index as usize], true) {
+                return Err(self.diagnostic(DiagnosticCode::DuplicateMember).into());
+            }
+        }
+        for instruction in body.iter().chain(std::iter::once(&exit)) {
+            bounds.poll()?;
+            self.require(
+                instruction.site.arena,
+                instruction.site.index,
+                self.sites.len(),
+            )?;
+            for slot in instruction.inputs.iter().chain(
+                instruction
+                    .children
+                    .iter()
+                    .flat_map(|(_, args)| args.iter()),
+            ) {
+                bounds.poll()?;
+                if !defined[slot.index as usize] {
+                    return Err(self.diagnostic(DiagnosticCode::InvalidProgram).into());
+                }
+            }
+            for (slot, _) in &instruction.outputs {
+                bounds.poll()?;
+                if std::mem::replace(&mut defined[slot.index as usize], true) {
+                    return Err(self.diagnostic(DiagnosticCode::DuplicateMember).into());
+                }
+            }
+        }
+        if !matches!(
+            exit.operation,
+            Op::Return | Op::Undefined(_) | Op::Refused(_)
+        ) {
+            return Err(self.diagnostic(DiagnosticCode::InvalidProgram).into());
+        }
+        for instruction in &body {
+            bounds.poll()?;
+            if matches!(
+                instruction.operation,
+                Op::Return | Op::Undefined(_) | Op::Refused(_)
+            ) {
+                return Err(self.diagnostic(DiagnosticCode::InvalidProgram).into());
+            }
+        }
+        let slot = &mut self.blocks[block.index as usize];
+        if slot.is_some() {
+            return Err(self.diagnostic(DiagnosticCode::DuplicateMember).into());
+        }
+        *slot = Some(Block { params, body, exit });
+        Ok(())
+    }
+
+    /// Finalize the internal checked lowerer's program.
+    #[allow(
+        dead_code,
+        reason = "the checked semantic lowerer owns this transition"
+    )]
+    #[implements("FSpec-FR-840-AC-6")]
+    pub(crate) fn seal(
+        self,
+        entry: BlockId,
+    ) -> Result<PreparedMember<'a, Job, Snapshot, Abi>, ProofRefusal<'a>> {
+        self.require(entry.arena, entry.index, self.blocks.len())?;
+        let missing = self.diagnostic(DiagnosticCode::MissingMember);
+        let invalid = self.diagnostic(DiagnosticCode::InvalidProgram);
+        let duplicate = self.diagnostic(DiagnosticCode::DuplicateMember);
+        let foreign = self.diagnostic(DiagnosticCode::ForeignOwner);
+        let (bounds, owner) = self.evaluation.ok_or(missing)?;
+        bounds.poll()?;
+        if self.goals == 0 {
+            return Err(missing.into());
+        }
+        let prepared = self.shape_storage.is_some();
+        let mut retained = self.shape_storage.unwrap_or(owner.reserve(0)?);
+        let mut scratch = owner.reserve(0)?;
+        let (shapes, shape_overlap) = storage::seal(self.shapes, bounds, owner)?.ok_or(missing)?;
+        if prepared {
+            drop(shape_overlap);
+        } else {
+            retained.merge(shape_overlap).map_err(|_| foreign)?;
+        }
+        let (blocks, block_overlap) = storage::seal(self.blocks, bounds, owner)?.ok_or(missing)?;
+        if prepared {
+            drop(block_overlap);
+        } else {
+            retained.merge(block_overlap).map_err(|_| foreign)?;
+        }
+        let mut reached = storage::marks(blocks.len(), bounds, &mut scratch, owner)?;
+        let mut reads = storage::marks(self.sites.len(), bounds, &mut scratch, owner)?;
+        let mut read_count = 0;
+        let mut goals = Vec::new();
+        storage::reserve(&mut goals, self.goals as usize, &mut scratch, owner)?;
+        for _ in 0..self.goals {
+            bounds.poll()?;
+            goals.push(None);
+        }
+        let mut pending = Vec::new();
+        storage::push(&mut pending, entry, &mut scratch, owner)?;
+        while let Some(id) = pending.pop() {
+            bounds.poll()?;
+            if std::mem::replace(&mut reached[id.index as usize], true) {
+                continue;
+            }
+            let block = &blocks[id.index as usize];
+            for instruction in block.body.iter().chain(std::iter::once(&block.exit)) {
+                bounds.poll()?;
+                if let Op::Assert(goal) = instruction.operation {
+                    let [condition] = instruction.inputs.as_ref() else {
+                        return Err(invalid.into());
+                    };
+                    let record = GoalRecord {
+                        id: goal,
+                        block: id,
+                        condition: *condition,
+                        site: instruction.site,
+                        origin: instruction.origin,
+                    };
+                    if goals[goal.index as usize].replace(record).is_some() {
+                        return Err(duplicate.into());
+                    }
+                }
+                if matches!(instruction.operation, Op::Read)
+                    && !std::mem::replace(&mut reads[instruction.site.index as usize], true)
+                {
+                    read_count += 1;
+                }
+                for (child, _) in &instruction.children {
+                    bounds.poll()?;
+                    storage::push(&mut pending, *child, &mut scratch, owner)?;
+                }
+            }
+        }
+        let (goals, goal_storage) = storage::seal(goals, bounds, owner)?.ok_or(missing)?;
+        retained.merge(goal_storage).map_err(|_| foreign)?;
+        if read_count != self.reads.len() {
+            return Err(missing.into());
+        }
+        let mut expected = self
+            .expected_reads
+            .iter()
+            .copied()
+            .filter(|read| self.computed_goal.is_none_or(|goal| !goal.same(*read)));
+        for site in &self.reads {
+            bounds.poll()?;
+            if !reads[site.index as usize] {
+                return Err(missing.into());
+            }
+            if !expected
+                .next()
+                .is_some_and(|original| self.sites[site.index as usize].read().same(original))
+            {
+                return Err(invalid.into());
+            }
+        }
+        if expected.next().is_some() {
+            return Err(invalid.into());
+        }
+        let mut definitions = storage::marks(self.slots.len(), bounds, &mut scratch, owner)?;
+        for block in &blocks {
+            bounds.poll()?;
+            for (slot, _) in block
+                .params
+                .iter()
+                .chain(block.body.iter().flat_map(|op| op.outputs.iter()))
+            {
+                bounds.poll()?;
+                if std::mem::replace(&mut definitions[slot.index as usize], true) {
+                    return Err(duplicate.into());
+                }
+            }
+            for instruction in block.body.iter().chain(std::iter::once(&block.exit)) {
+                bounds.poll()?;
+                for (child, arguments) in &instruction.children {
+                    bounds.poll()?;
+                    let child = &blocks[child.index as usize];
+                    let parameters = child.params();
+                    if parameters.len() != arguments.len() {
+                        return Err(invalid.into());
+                    }
+                    for ((_, shape), argument) in parameters.iter().zip(arguments.iter()) {
+                        bounds.poll()?;
+                        if self.slots[argument.index as usize] != *shape {
+                            return Err(invalid.into());
+                        }
+                    }
+                    if matches!(instruction.operation, Op::Branch | Op::Switch(_))
+                        && matches!(child.exit().operation(), Op::Return)
+                    {
+                        let results = child.exit().inputs();
+                        if results.len() != instruction.outputs.len() {
+                            return Err(invalid.into());
+                        }
+                        for (result, (_, shape)) in results.iter().zip(&instruction.outputs) {
+                            bounds.poll()?;
+                            if self.slots[result.index as usize] != *shape {
+                                return Err(invalid.into());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let program = Program {
+            id: ProgramId {
+                arena: self.arena,
+                index: 0,
+            },
+            original: self.original,
+            requirement: self.requirement,
+            invariant_member: self.invariant_member,
+            operation: self.operation,
+            shapes,
+            sites: self.sites.into(),
+            reads: self.reads.into(),
+            fields: self.fields.into(),
+            laws: self.laws.into(),
+            blocks,
+            entry,
+            kind: self.kind,
+            calls: self.calls.into(),
+            dependencies: self.dependencies.into(),
+            goals,
+            products: self.products.into(),
+            constants: self.constants.into(),
+            bounds: self.bounds,
+            slots: self.slots.into(),
+            effects: EffectSet {
+                sites: self.effects.into(),
+            },
+            evaluation: self.evaluation,
+            original_observation: self.original_observation,
+            _shape_storage: Some(retained),
+        };
+        Ok(PreparedMember {
+            job: self.member,
+            invocation: self.invocation,
+            program,
+        })
+    }
+}

@@ -16,23 +16,7 @@ use fsl_proof_ir::term::{
 use ix_trace_rs::trace;
 
 mod support;
-
-fn execution_bounds() -> filament_exact::Bounds {
-    use filament_exact::{Bounds, Cancel, ValueLimits};
-    Bounds::new(
-        ValueLimits {
-            integer_bits: 1000,
-            decimal_digits: 1000,
-            scale_expansion: 1000,
-            text_input_bytes: 1000,
-            text_scalars: 1000,
-            normalized_scalars: 1000,
-            unit_edges: 1000,
-            value_occurrences: 1000,
-        },
-        Cancel::new(),
-    )
-}
+use support::execution_bounds;
 
 #[test]
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]

@@ -4,6 +4,23 @@ use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2,
 };
+use filament_exact::{Bounds, Cancel, ValueLimits};
+
+pub fn execution_bounds() -> Bounds {
+    Bounds::new(
+        ValueLimits {
+            integer_bits: 1000,
+            decimal_digits: 1000,
+            scale_expansion: 1000,
+            text_input_bytes: 1000,
+            text_scalars: 1000,
+            normalized_scalars: 1000,
+            unit_edges: 1000,
+            value_occurrences: 1000,
+        },
+        Cancel::new(),
+    )
+}
 
 pub fn checked_package() -> Box<CheckedPackageV2> {
     let bytes =

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Charge shared Program allocations before growing their backing storage.
 
-use filament_exact::{Needed, PhysicalStop, Stop, StorageBudget, StorageLease};
+use filament_exact::{Bounds, Needed, PhysicalStop, Stop, StorageBudget, StorageLease};
 
 fn capacity() -> Stop {
     Stop::Physical(PhysicalStop::Capacity {
@@ -50,6 +50,46 @@ pub(crate) fn push<T>(
     reserve(items, 1, held, storage)?;
     items.push(value);
     Ok(())
+}
+
+pub(super) fn marks(
+    count: usize,
+    bounds: &Bounds,
+    held: &mut StorageLease,
+    storage: &StorageBudget,
+) -> Result<Vec<bool>, Stop> {
+    let mut marks = Vec::new();
+    reserve(&mut marks, count, held, storage)?;
+    for _ in 0..count {
+        bounds.poll()?;
+        marks.push(false);
+    }
+    Ok(marks)
+}
+
+/// Move the completed arena entries while charging the overlap with the draft.
+pub(super) fn seal<T>(
+    draft: Vec<Option<T>>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<(Box<[T]>, StorageLease)>, Stop> {
+    let count = draft.len();
+    let requested = bytes::<T>(count)?;
+    let lease = storage.reserve(u64::try_from(requested).map_err(|_| capacity())?)?;
+    let mut entries = Vec::new();
+    entries.try_reserve_exact(count).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: requested,
+        })
+    })?;
+    for entry in draft {
+        bounds.poll()?;
+        let Some(entry) = entry else {
+            return Ok(None);
+        };
+        entries.push(entry);
+    }
+    Ok(Some((entries.into_boxed_slice(), lease)))
 }
 
 /// Retain exactly the checked entries of a fixed instruction operand list.
