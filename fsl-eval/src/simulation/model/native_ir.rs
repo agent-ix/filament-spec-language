@@ -1564,10 +1564,23 @@ pub struct NativePreparedCandidateRow {
     pub parameters: Vec<NativeCandidateValue>,
     /// Frame selections and field values in checked candidate order.
     pub frame_values: Vec<NativeCandidateValue>,
+    /// Exact `u64` locals already bound by the CPU provider for the clause.
+    pub bound_locals: Vec<u64>,
+    /// Selected checked postcondition identity for clause verification.
+    pub postcondition: Option<NativePostconditionIdentity>,
     /// Exact packed predecessor bytes owned and produced by the CPU path.
     pub predecessor_state: Vec<u8>,
     /// Exact packed candidate bytes when this phase has a post-state.
     pub candidate_state: Option<Vec<u8>>,
+}
+
+/// Stable identity of one checked operation postcondition.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativePostconditionIdentity {
+    /// Operation index in the checked native model.
+    pub operation: u32,
+    /// Postcondition index in that operation's checked clause order.
+    pub index: u32,
 }
 
 /// A bounded, ordered set of CPU-prepared candidate rows.
@@ -1599,6 +1612,14 @@ pub enum NativeCandidateBatchError {
     OrdinalMismatch,
     /// A stop did not echo an input row or the first omitted row ordinal.
     StopOrdinalMismatch,
+    /// A postcondition batch row omitted its selected checked clause.
+    MissingPostconditionIdentity,
+    /// A non-postcondition row carried a postcondition identity.
+    UnexpectedPostconditionIdentity,
+    /// The row and selected postcondition named different operations.
+    PostconditionOperationMismatch,
+    /// A postcondition row omitted its exact packed candidate state.
+    MissingCandidateState,
 }
 
 /// The result of checking one prepared candidate row in a provider phase.
@@ -1682,6 +1703,27 @@ impl NativePreparedCandidateBatch {
         if next_row.is_some_and(|next| rows.last().is_some_and(|last| next <= last.ordinal)) {
             return Err(NativeCandidateBatchError::ContinuationNotAfterRows);
         }
+        for row in &rows {
+            match (phase, row.postcondition) {
+                (NativeCandidatePhase::Postcondition, Some(identity))
+                    if identity.operation == row.operation =>
+                {
+                    if row.candidate_state.is_none() {
+                        return Err(NativeCandidateBatchError::MissingCandidateState);
+                    }
+                }
+                (NativeCandidatePhase::Postcondition, Some(_)) => {
+                    return Err(NativeCandidateBatchError::PostconditionOperationMismatch);
+                }
+                (NativeCandidatePhase::Postcondition, None) => {
+                    return Err(NativeCandidateBatchError::MissingPostconditionIdentity);
+                }
+                (_, Some(_)) => {
+                    return Err(NativeCandidateBatchError::UnexpectedPostconditionIdentity);
+                }
+                (_, None) => {}
+            }
+        }
         Ok(Self {
             phase,
             row_limit,
@@ -1740,6 +1782,66 @@ impl NativePreparedCandidateBatch {
     }
 }
 
+/// Explicitly postcondition-only bounded candidate batch.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativePostconditionBatch {
+    batch: NativePreparedCandidateBatch,
+}
+
+impl NativePostconditionBatch {
+    /// Construct an ordered, bounded postcondition batch with clause identity
+    /// and candidate post-state checked on every row.
+    pub fn new(
+        row_limit: std::num::NonZeroUsize,
+        rows: Vec<NativePreparedCandidateRow>,
+        next_row: Option<NativeRowOrdinal>,
+    ) -> Result<Self, NativeCandidateBatchError> {
+        Ok(Self {
+            batch: NativePreparedCandidateBatch::new(
+                NativeCandidatePhase::Postcondition,
+                row_limit,
+                rows,
+                next_row,
+            )?,
+        })
+    }
+
+    /// Explicit maximum row count.
+    #[must_use]
+    pub const fn row_limit(&self) -> usize {
+        self.batch.row_limit()
+    }
+
+    /// Rows in canonical occurrence order.
+    #[must_use]
+    pub fn rows(&self) -> &[NativePreparedCandidateRow] {
+        self.batch.rows()
+    }
+
+    /// Exact first omitted occurrence ordinal, or `None` for a complete stream.
+    #[must_use]
+    pub const fn next_row(&self) -> Option<NativeRowOrdinal> {
+        self.batch.next_row()
+    }
+
+    /// Attribute an existing typed stop to an input row or exact continuation.
+    pub fn stop_at(
+        &self,
+        ordinal: NativeRowOrdinal,
+        failure: crate::simulation::ExpansionFailure,
+    ) -> Result<NativeCandidatePhaseStop, NativeCandidateBatchError> {
+        NativeCandidatePhaseStop::new(&self.batch, ordinal, failure)
+    }
+
+    /// Validate an ordered reply against this input batch.
+    pub fn validate_reply(
+        &self,
+        reply: &NativeCandidatePhaseReply,
+    ) -> Result<(), NativeCandidateBatchError> {
+        self.batch.validate_reply(reply)
+    }
+}
+
 /// Optional verifier for CPU-prepared candidate work.
 ///
 /// Implementations may check only the named phase and must preserve the row
@@ -1749,10 +1851,11 @@ impl NativePreparedCandidateBatch {
 /// authority for final successor results. A stop echoes its originating row
 /// ordinal and wraps the existing exact expansion failure identity unchanged.
 pub trait NativeCandidatePhaseVerifier: Send + Sync {
-    /// Verify one bounded batch, returning one ordered outcome for each row.
+    /// Verify one bounded postcondition batch, returning one ordered outcome
+    /// for each row using the same-input compiled predicate result.
     fn verify(
         &self,
-        batch: &NativePreparedCandidateBatch,
+        batch: &NativePostconditionBatch,
     ) -> Result<NativeCandidatePhaseReply, NativeCandidatePhaseStop>;
 }
 
@@ -1803,8 +1906,12 @@ pub struct NativeCandidateResult {
 mod packed_view_tests {
     use super::*;
     use ix_trace_rs::trace;
-    #[path = "../../../../tests/support/native_packed_layout_abi.rs"]
-    mod shared_native_packed_layout_abi;
+    mod shared_native_packed_layout_abi {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/support/native_packed_layout_abi.rs"
+        ));
+    }
 
     fn declaration(node: &str) -> DeclarationKey {
         DeclarationKey {
@@ -1926,6 +2033,8 @@ mod packed_view_tests {
                 NativeFiniteValue::Integer("18446744073709551616".to_owned()),
             )
             .expect("present integer rank carries an integer")],
+            bound_locals: Vec::new(),
+            postcondition: None,
             frame_values: vec![NativeCandidateValue::new(
                 NativeRank::Absent,
                 NativeFiniteValue::Optional(NativeOptionalValue::Absent),
@@ -2012,6 +2121,8 @@ mod packed_view_tests {
             operation: 0,
             receiver: 0,
             parameters: Vec::new(),
+            bound_locals: Vec::new(),
+            postcondition: None,
             frame_values: Vec::new(),
             predecessor_state: Vec::new(),
             candidate_state: None,

@@ -480,6 +480,7 @@ impl Case {
             .map(|(index, high)| Field {
                 name: FIELD_NAMES[index],
                 range: Some((0, *high)),
+                boolean: false,
             })
             .collect();
         Model {

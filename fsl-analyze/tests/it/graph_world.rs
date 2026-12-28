@@ -51,6 +51,7 @@ use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 pub(crate) struct Field {
     pub(crate) name: &'static str,
     pub(crate) range: Option<(i64, i64)>,
+    pub(crate) boolean: bool,
 }
 
 /// One parameterless operation and the fields of its receiver its frame
@@ -166,9 +167,13 @@ impl Model {
                 let identity = self.ident(&format!("{}/{}", self.object, field.name));
                 json!({
                     "identity": identity, "name": field.name,
-                    "typeRef": match field.range {
-                        Some(_) => self.ident(&format!("{}Range", field.name)),
-                        None => "ix://filament/native/Integer".to_owned(),
+                    "typeRef": if field.boolean {
+                        "ix://filament/native/Boolean".to_owned()
+                    } else {
+                        match field.range {
+                            Some(_) => self.ident(&format!("{}Range", field.name)),
+                            None => "ix://filament/native/Integer".to_owned(),
+                        }
                     },
                     "presence": "required", "nullable": false, "defaultKind": "none",
                     "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
@@ -326,8 +331,8 @@ impl World {
                 false,
             )
             .unwrap_or_else(|refusal| panic!("{body}: the unit checks: {refusal:?}"));
-        let package = fsl_package::link_prepared(graph, owner)
-            .expect("the original source-use owner links");
+        let package =
+            fsl_package::link_prepared(graph, owner).expect("the original source-use owner links");
         let mut world = Self {
             package: std::sync::Arc::new(package),
             documents: ModelDocuments {
@@ -359,7 +364,18 @@ impl World {
                 let fields: serde_json::Map<String, Json> = fields
                     .iter()
                     .map(|(field, value)| {
-                        ((*field).to_owned(), json!({"integer": value.to_string()}))
+                        let is_boolean = self
+                            .extra
+                            .model
+                            .fields
+                            .iter()
+                            .any(|candidate| candidate.name == *field && candidate.boolean);
+                        let value = if is_boolean {
+                            json!({"boolean": *value != 0})
+                        } else {
+                            json!({"integer": value.to_string()})
+                        };
+                        ((*field).to_owned(), value)
                     })
                     .collect();
                 json!({"key": key, "type": object_type, "fields": fields})
@@ -1011,6 +1027,23 @@ impl World {
             other => panic!("{key}.{field} is not an integer: {other:?}"),
         }
     }
+
+    /// The Boolean value of `field` on `key` at `state`.
+    pub(crate) fn boolean(&self, state: &ModelSimState, key: &str, field: &str) -> bool {
+        match state.state().populations[&self.extra.model.key(self.extra.model.population)][key]
+            .fields
+            .get(
+                &self
+                    .extra
+                    .model
+                    .key(&format!("{}/{field}", self.extra.model.object)),
+            )
+            .map(AsRef::as_ref)
+        {
+            Some(Value::Boolean(value)) => *value,
+            other => panic!("{key}.{field} is not a Boolean: {other:?}"),
+        }
+    }
 }
 
 /// ADR-022 §7.1's `ConfigVersion`: `attemptUpdate` advances `versionNumber`
@@ -1026,6 +1059,7 @@ pub(crate) fn config_version() -> Model {
         fields: vec![Field {
             name: "versionNumber",
             range: Some((0, 3)),
+            boolean: false,
         }],
         operations: vec![Operation {
             name: "attemptUpdate",
@@ -1135,6 +1169,7 @@ pub(crate) fn counter_kernel_world(aliases: &str, body: &str) -> World {
         fields: vec![Field {
             name: "value",
             range: Some((0, 3)),
+            boolean: false,
         }],
         operations: vec![Operation {
             name: "inc",
@@ -1176,6 +1211,7 @@ pub(crate) fn por_reachestwo_world() -> World {
         fields: vec![Field {
             name: "v",
             range: Some((0, 2)),
+            boolean: false,
         }],
         operations: vec![Operation {
             name: "bump",
@@ -1266,6 +1302,7 @@ pub(crate) fn game(count: bool, restart: bool) -> Model {
     let mut fields = vec![Field {
         name: "phase",
         range: Some((0, 3)),
+        boolean: false,
     }];
     let mut operations = vec![
         Operation {
@@ -1285,6 +1322,7 @@ pub(crate) fn game(count: bool, restart: bool) -> Model {
         fields.push(Field {
             name: "n",
             range: Some((0, 50)),
+            boolean: false,
         });
         operations.push(Operation {
             name: "celebrate",
@@ -1378,6 +1416,7 @@ pub(crate) fn job(reset: bool) -> Model {
     let flag = |name| Field {
         name,
         range: Some((0, 1)),
+        boolean: false,
     };
     Model {
         package: "test/job",
@@ -1524,6 +1563,7 @@ fn moves_world_mode(
         fields: vec![Field {
             name: "pos",
             range: Some((0, high)),
+            boolean: false,
         }],
         operations: moves
             .iter()

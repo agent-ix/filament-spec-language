@@ -1712,6 +1712,14 @@ pub trait NativeSuccessorKernel: Send + Sync {
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionFailure>;
+
+    /// Optional object-safe capability for bounded CPU-prepared postcondition
+    /// checks. Providers without this capability refuse by default; it grants
+    /// no authority over frame enumeration, writes, charging, settlement or
+    /// counterexample replay.
+    fn candidate_phase_verifier(&self) -> Option<&dyn native_ir::NativeCandidatePhaseVerifier> {
+        None
+    }
 }
 
 /// A safe compiler for a completely admitted native finite-model profile.
@@ -4440,6 +4448,17 @@ impl<'a> ModelSystem<'a> {
         kernel: std::sync::Arc<dyn NativeSuccessorKernel>,
     ) -> Result<(), std::sync::Arc<dyn NativeSuccessorKernel>> {
         self.native_successors.set(kernel)
+    }
+
+    /// The already-installed native provider's optional prepared-phase
+    /// verifier, if it supports bounded postcondition checks.
+    #[must_use]
+    pub fn native_candidate_phase_verifier(
+        &self,
+    ) -> Option<&dyn native_ir::NativeCandidatePhaseVerifier> {
+        self.native_successors
+            .get()
+            .and_then(|kernel| kernel.candidate_phase_verifier())
     }
 
     /// Materialize one fully evaluated native candidate. This path only

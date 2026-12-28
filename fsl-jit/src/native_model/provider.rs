@@ -10,9 +10,11 @@ use super::{
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
     model::{ModelFinding, ModelSimState, ModelSystem},
-    Expansion, ExpansionFailure, NativeClause, NativeInvariantOutcome, NativeKernelCompileError,
+    Expansion, ExpansionFailure, NativeCandidatePhase, NativeCandidatePhaseDisposition,
+    NativeCandidatePhaseOutcome, NativeCandidatePhaseReply, NativeCandidatePhaseStop,
+    NativeCandidatePhaseVerifier, NativeClause, NativeInvariantOutcome, NativeKernelCompileError,
     NativeKernelCompiler, NativeKernelPreparationMeter, NativeModelIr, NativeOperation,
-    NativeSuccessorKernel,
+    NativePostconditionBatch, NativeSuccessorKernel,
 };
 
 pub(crate) struct NativeKernel {
@@ -49,6 +51,10 @@ impl NativeKernelCompiler for super::NativeModelCompiler {
 }
 
 impl NativeSuccessorKernel for NativeKernel {
+    fn candidate_phase_verifier(&self) -> Option<&dyn NativeCandidatePhaseVerifier> {
+        Some(self)
+    }
+
     fn successors(
         &self,
         system: &ModelSystem<'_>,
@@ -171,6 +177,71 @@ impl NativeSuccessorKernel for NativeKernel {
         Ok(Expansion {
             successors,
             findings,
+        })
+    }
+}
+
+impl NativeCandidatePhaseVerifier for NativeKernel {
+    fn verify(
+        &self,
+        batch: &NativePostconditionBatch,
+    ) -> Result<NativeCandidatePhaseReply, NativeCandidatePhaseStop> {
+        let packed_view = self.ir.layout.packed_view();
+        let mut outcomes = Vec::with_capacity(batch.rows().len());
+        for row in batch.rows() {
+            let stop = |failure| {
+                batch
+                    .stop_at(row.ordinal, failure)
+                    .expect("the prepared row ordinal belongs to the batch")
+            };
+            if packed_view
+                .validate_padded_row(&row.predecessor_state)
+                .is_err()
+            {
+                return Err(stop(broken()));
+            }
+            let Some(candidate_state) = &row.candidate_state else {
+                return Err(stop(broken()));
+            };
+            if packed_view.validate_padded_row(candidate_state).is_err() {
+                return Err(stop(broken()));
+            }
+            let Some(identity) = row.postcondition else {
+                return Err(stop(broken()));
+            };
+            let Ok(operation_index) = usize::try_from(identity.operation) else {
+                return Err(stop(broken()));
+            };
+            let Ok(clause_index) = usize::try_from(identity.index) else {
+                return Err(stop(broken()));
+            };
+            let Some(compiled_index) = self
+                .clauses
+                .postcondition_indices(operation_index)
+                .and_then(|indices| indices.get(clause_index))
+                .copied()
+            else {
+                return Err(stop(broken()));
+            };
+            let receiver = u64::from(row.receiver);
+            let pre = &row.predecessor_state[..packed_view.logical_byte_len];
+            let post = &candidate_state[..packed_view.logical_byte_len];
+            let accepted = self
+                .clauses
+                .evaluate(compiled_index, pre, post, &row.bound_locals, receiver)
+                .map_err(|error| stop(compile_failure(error)))?;
+            outcomes.push(NativeCandidatePhaseOutcome {
+                ordinal: row.ordinal,
+                disposition: if accepted {
+                    NativeCandidatePhaseDisposition::Accepted
+                } else {
+                    NativeCandidatePhaseDisposition::Rejected
+                },
+            });
+        }
+        Ok(NativeCandidatePhaseReply {
+            phase: NativeCandidatePhase::Postcondition,
+            outcomes,
         })
     }
 }

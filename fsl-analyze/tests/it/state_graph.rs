@@ -2004,6 +2004,7 @@ fn the_deadlock_item_and_the_subject_refusals() {
         fields: vec![Field {
             name: "value",
             range: None,
+            boolean: false,
         }],
         operations: vec![Operation {
             name: "set",
@@ -3905,6 +3906,7 @@ fn terminal_alias_world(terminals: &str, possible_item: &str, extra_functions: &
         fields: vec![Field {
             name: "l",
             range: Some((0, 1)),
+            boolean: false,
         }],
         operations: vec![Operation {
             name: "step",

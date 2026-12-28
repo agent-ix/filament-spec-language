@@ -1289,6 +1289,7 @@ dependencies = [
  "fsl-forms",
  "fsl-foundation",
  "fsl-hybrid-reference",
+ "fsl-jit",
  "fsl-model-intake",
  "fsl-monitor",
  "fsl-package",
@@ -1916,6 +1917,7 @@ name = "fsl-jit"
 version = "0.1.0"
 dependencies = [
  "cranelift-codegen",
+ "cranelift-control",
  "cranelift-frontend",
  "cranelift-jit",
  "cranelift-module",

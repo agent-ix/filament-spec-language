@@ -34,6 +34,8 @@ fn gpu_consumer_observes_shared_cross_word_rows_and_original_candidate_ordinals(
                 operation: successor.operation,
                 receiver: successor.receiver,
                 parameters: Vec::new(),
+                bound_locals: Vec::new(),
+                postcondition: None,
                 frame_values: vec![
                     optional_boolean(successor.maybe_flag),
                     optional_reference(successor.maybe_reference_rank),

@@ -1626,6 +1626,7 @@ fn counter_with_idle(claim: &str) -> crate::graph_world::World {
         fields: vec![Field {
             name: "value",
             range: Some((0, 5)),
+            boolean: false,
         }],
         operations: vec![
             Operation {

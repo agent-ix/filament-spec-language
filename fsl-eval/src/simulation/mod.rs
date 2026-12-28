@@ -31,17 +31,22 @@ mod key;
 pub use key::{IdentityMap, IdentitySet, StateKeyMap, StateKeySet};
 pub mod model;
 pub use model::native_ir::{
-    NativeCandidateResult, NativeCandidateStep, NativeCandidateWrite, NativeClause,
-    NativeClausePhase, NativeCreateVariant, NativeExpression, NativeExpressionNode,
-    NativeFieldLayout, NativeFiniteCode, NativeFrameAction, NativeFrameCandidateIdentityOrder,
+    NativeCandidateBatchError, NativeCandidatePhase, NativeCandidatePhaseDisposition,
+    NativeCandidatePhaseOutcome, NativeCandidatePhaseReply, NativeCandidatePhaseStop,
+    NativeCandidatePhaseVerifier, NativeCandidateResult, NativeCandidateStep, NativeCandidateValue,
+    NativeCandidateValueError, NativeCandidateWrite, NativeClause, NativeClausePhase,
+    NativeCreateVariant, NativeExpression, NativeExpressionNode, NativeFieldLayout,
+    NativeFiniteCode, NativeFiniteValue, NativeFrameAction, NativeFrameCandidateIdentityOrder,
     NativeFrameObject, NativeInitialStates, NativeInvariantOutcome, NativeIrExportError,
     NativeIrNodeIdentity, NativeIrUnsupported, NativeLiteral, NativeModelIr, NativeObjectIdentity,
     NativeObjectLayout, NativeObservation, NativeOperation, NativeOperationIdentityOrder,
-    NativePackedBitOrder, NativePackedByteOrder, NativePackedFieldCode, NativePackedLayoutView,
-    NativePackedObjectRow, NativePackedVariantRow, NativePackedWordOrder, NativeParameter,
-    NativeParameterIdentityOrder, NativeReceiverIdentityOrder, NativeReferenceIdentity,
-    NativeSourceLocus, NativeStateLayout, NativeSuccessorDuplicatePolicy,
-    NativeSuccessorIdentityOrder, NativeValueDomain, NativeVariantLayout,
+    NativeOptionalValue, NativePackedBitOrder, NativePackedByteOrder, NativePackedFieldCode,
+    NativePackedLayoutView, NativePackedObjectRow, NativePackedRowError, NativePackedVariantRow,
+    NativePackedWordOrder, NativeParameter, NativeParameterIdentityOrder, NativePostconditionBatch,
+    NativePostconditionIdentity, NativePreparedCandidateRow, NativeRank,
+    NativeReceiverIdentityOrder, NativeReferenceIdentity, NativeRowOrdinal, NativeSourceLocus,
+    NativeStateLayout, NativeSuccessorDuplicatePolicy, NativeSuccessorIdentityOrder,
+    NativeValueDomain, NativeVariantLayout,
 };
 pub use model::NativeCandidateMeter;
 pub use model::{

@@ -277,6 +277,7 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
             fields: vec![crate::graph_world::Field {
                 name: "versionNumber",
                 range: Some((0, 3)),
+                boolean: false,
             }],
             operations: vec![crate::graph_world::Operation {
                 name: "mutate",
