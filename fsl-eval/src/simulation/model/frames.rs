@@ -1828,17 +1828,17 @@ pub(super) fn apply_exact(
     arguments
         .try_reserve_exact(parameters.len())
         .map_err(|_| room_stop::<(String, Value)>(parameters.len()))?;
-    let mut ctx = walk.ctx();
     for ((name, value_type), value) in parameters.iter().zip(values) {
-        let admitted = value_type
-            .admits(value, ctx.bounds(), ctx.builder())
-            .map_err(ExpansionFailure::from_stop)?;
+        let admitted = {
+            let mut ctx = walk.ctx();
+            value_type.admits(value, ctx.bounds(), ctx.builder())
+        }
+        .map_err(ExpansionFailure::from_stop)?;
         if !admitted {
             return Ok(());
         }
         arguments.push((name.clone(), copied(walk, value)?));
     }
-    drop(ctx);
     budget.charge(&mut walk.ctx())?;
     apply_argument(
         walk,
