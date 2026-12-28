@@ -220,6 +220,20 @@ fn registered_family_results_round_trip_every_public_field() {
         }
     }
 
+    #[derive(Debug)]
+    struct UnavailableIncomplete;
+    impl IncompleteCoded for UnavailableIncomplete {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("unavailable_observation", "missing-required-valuation")
+        }
+        fn project_incomplete_fields(
+            &self,
+            _: &mut projection::FieldFormatter<'_>,
+        ) -> Result<Option<()>, projection::ProjectionFailure> {
+            Ok(None)
+        }
+    }
+
     const DEFINITIONS: &[FamilyResultDefinition] = &[
         FamilyResultDefinition {
             category: FamilyResultCategory::Refused,
@@ -241,6 +255,13 @@ fn registered_family_results_round_trip_every_public_field() {
             cause: "missing-input",
             prefix: None,
             fields: &["index"],
+        },
+        FamilyResultDefinition {
+            category: FamilyResultCategory::Incomplete,
+            code: "unavailable_observation",
+            cause: "missing-required-valuation",
+            prefix: None,
+            fields: &[],
         },
     ];
 
@@ -365,6 +386,34 @@ fn registered_family_results_round_trip_every_public_field() {
     assert_eq!(projected.get("index"), Some("9"));
     drop(retained);
 
+    let retained = round_trip(
+        "incomplete unavailable fields",
+        &owners,
+        make_eval(FamilyResult::Incomplete(Box::new(UnavailableIncomplete))),
+        &bounds,
+        &storage,
+    );
+    let Ok(evaluation) = retained.as_result() else {
+        panic!("unavailable incomplete changed to a call failure");
+    };
+    let FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(incomplete)) = &evaluation.outcome
+    else {
+        panic!("unavailable incomplete category changed");
+    };
+    assert_eq!(
+        incomplete.catalog_code(),
+        CatalogCode::new("unavailable_observation", "missing-required-valuation",)
+    );
+    assert!(
+        projection::incomplete_fields(incomplete.as_ref(), &bounds, &storage, &mut |_| {
+            Ok::<_, filament_exact::Stop>(())
+        })
+        .unwrap()
+        .unwrap()
+        .is_none()
+    );
+    drop(retained);
+
     let expected_path = RuntimeValuePath {
         observation: ObservationIdentity {
             authority: "fixture-authority".to_owned(),
@@ -381,7 +430,7 @@ fn registered_family_results_round_trip_every_public_field() {
             ValuePathStep::MapKey(filament_exact::Value::Integer(
                 filament_exact::Integer::one(),
             )),
-            ValuePathStep::Index(3),
+            ValuePathStep::Index(9_007_199_254_740_992),
         ],
     };
     let retained = round_trip(
@@ -417,7 +466,7 @@ fn registered_family_results_round_trip_every_public_field() {
         path.steps.as_slice(),
         [
             ValuePathStep::MapKey(filament_exact::Value::Integer(value)),
-            ValuePathStep::Index(3)
+            ValuePathStep::Index(9_007_199_254_740_992)
         ] if *value == filament_exact::Integer::one()
     ));
 }
