@@ -2195,6 +2195,45 @@ fn bounded_rational_bag_min_max_reductions_are_permutation_invariant() {
 
 // ---------------------------------------------------------------- negatives
 
+#[trace("FSpec-TC-188", "FSpec-FR-143-AC-1", "FSpec-FR-143-AC-5")]
+#[test]
+fn authored_record_and_tuple_equality_keep_names_and_positions() {
+    let declarations = "record Reading { first: Int[0, 2]; second: Int[0, 2]; }\n\
+                        tuple Pair(Int[0, 2], Int[0, 2]);\n";
+    let source = |body| {
+        unit(
+            None,
+            declarations,
+            "x: Int[0, 2], y: Int[0, 2]",
+            "Boolean",
+            body,
+        )
+    };
+    let inputs = [Arg::Int(1), Arg::Int(2)];
+
+    for (healthy, mutant) in [
+        (
+            "Reading { first: x, second: y } = Reading { second: y, first: x }",
+            "Reading { first: x, second: y } = Reading { second: x, first: x }",
+        ),
+        ("Pair(x, y) = Pair(x, y)", "Pair(x, y) = Pair(y, x)"),
+    ] {
+        for (body, expected) in [(healthy, true), (mutant, false)] {
+            let package = try_compile(&source(body), CheckMode::Linked)
+                .unwrap_or_else(|error| panic!("{body}: {error}"));
+            assert_eq!(evaluate(&package, &inputs), Ok(show(&Rv::Bool(expected))));
+        }
+    }
+
+    let mixed = source("Reading { first: x, second: y } = Pair(x, y)");
+    let Err(Failure::Refused(refusals)) = compile(&mixed, CheckMode::Linked) else {
+        panic!("the checker must refuse equality across distinct declared shapes");
+    };
+    assert_eq!(refusals.len(), 1);
+    assert_eq!(refusals[0].cause.code().as_str(), "ill_typed");
+    assert_eq!(refusals[0].cause.cause(), Some("type-mismatch"));
+}
+
 #[test]
 fn reference_mutation_is_caught() {
     let mut config = prop::config(1000);
