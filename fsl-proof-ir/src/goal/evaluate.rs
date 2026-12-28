@@ -4,7 +4,7 @@
 use filament_exact::{Bounds, SemanticStop, Stop, Value};
 use ix_trace_rs::implements;
 
-use crate::law::{Law, OperationId};
+use crate::law::{Law, OperationId, ScalarObservation};
 use crate::term::storage as memory;
 use crate::term::{
     Block, Cause, Child, Diagnostic, DiagnosticCode, Eval, Instruction, Op, Program, ProofRefusal,
@@ -79,10 +79,31 @@ impl<'program, 'source> Goal<'program, 'source> {
     ///
     /// The caller supplies values only at actual original read instructions.
     /// Completion and truth use the same evaluation and goal projection.
+    /// Use [`Self::evaluate_observing`] for operations with scalar observations.
     #[implements("FSpec-FR-840-AC-6")]
     pub fn evaluate(
         self,
+        read: impl FnMut(SiteId, &Site<'source>) -> Eval<Value, ()>,
+    ) -> Result<Eval<GoalValue, ()>, ProofRefusal<'source>> {
+        self.evaluate_program(read, None)
+    }
+
+    /// Evaluate the same selected goal and retain native scalar observations
+    /// at their original reached sites, in order. The observer receives each
+    /// event before evaluation can proceed to a later instruction or stop.
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+    pub fn evaluate_observing(
+        self,
+        read: impl FnMut(SiteId, &Site<'source>) -> Eval<Value, ()>,
+        mut observe: impl FnMut(SiteId, ScalarObservation) -> Result<(), Stop>,
+    ) -> Result<Eval<GoalValue, ()>, ProofRefusal<'source>> {
+        self.evaluate_program(read, Some(&mut observe))
+    }
+
+    fn evaluate_program(
+        self,
         mut read: impl FnMut(SiteId, &Site<'source>) -> Eval<Value, ()>,
+        mut observe: Option<&mut dyn FnMut(SiteId, ScalarObservation) -> Result<(), Stop>>,
     ) -> Result<Eval<GoalValue, ()>, ProofRefusal<'source>> {
         let program = self.program();
         let at = |code| Diagnostic::at(code, program.original());
@@ -230,7 +251,19 @@ impl<'program, 'source> Goal<'program, 'source> {
                         _ => return Err(invalid().into()),
                     };
                     match value {
-                        Ok(value) => value.ok_or_else(invalid)?,
+                        Ok(value) => {
+                            let (value, observation) = value.ok_or_else(invalid)?;
+                            if let Some(observation) = observation {
+                                let observe = observe.as_mut().ok_or_else(|| {
+                                    Diagnostic::at(
+                                        DiagnosticCode::MissingMember,
+                                        instruction.origin(),
+                                    )
+                                })?;
+                                observe(instruction.site(), observation)?;
+                            }
+                            value
+                        }
                         Err(Stop::Semantic(SemanticStop::Undefined(_))) => {
                             let cause = Cause::Domain(*law_id);
                             return self.reify(

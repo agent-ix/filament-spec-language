@@ -4,12 +4,24 @@
 use filament_contract_model::{CheckedApplicationOperation, LawRole};
 use filament_exact::{
     divide, evaluate_integer_arithmetic, modulo, order_numbers, Bounds, DivisionMember,
-    DivisionProfile, IntegerArithmetic, IntegerDomain, OrderedOperands, OrderingOperator, Outcome,
-    Stop, StorageBudget, Value, ValueType,
+    DivisionProfile, IeeeExactLoss, IeeeFlags, IntegerArithmetic, IntegerDomain, OrderedOperands,
+    OrderingOperator, Outcome, Stop, StorageBudget, Value, ValueType,
 };
 use ix_trace_rs::implements;
 
 use crate::term::{Instantiation, Occurrence, Profile, ShapeId};
+
+mod ieee;
+use ieee::IeeeConversion;
+
+/// An observation retained by a reached scalar primitive in the proof program.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScalarObservation {
+    /// The IEEE operation's nonempty exception flags.
+    IeeeFlags(IeeeFlags),
+    /// Information lost when converting an IEEE value to an exact rational.
+    IeeeExactLoss(IeeeExactLoss),
+}
 
 /// The semantic recipes in ADR-005 §5.2.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -154,6 +166,12 @@ impl<'a> CatalogLaw<'a> {
 
     pub(crate) fn exact_application(&self) -> Option<ExactApplication> {
         match self.operation {
+            OperationId::IeeeToFloat32
+            | OperationId::IeeeToFloat64
+            | OperationId::IeeeToRational
+            | OperationId::IeeeFromExact => {
+                IeeeConversion::from_checked(self).map(ExactApplication::Ieee)
+            }
             OperationId::IntegerDiv | OperationId::IntegerRem => {
                 let [law] = self.checked.read().ok()?.laws else {
                     return None;
@@ -189,6 +207,7 @@ pub(crate) enum ExactApplication {
     IntegerDivision(DivisionProfile, DivisionMember),
     IntegerModulus,
     BooleanNot,
+    Ieee(IeeeConversion),
 }
 
 #[derive(Clone, Copy)]
@@ -224,10 +243,33 @@ impl ExactApplication {
                     && operands.len() == 1
                     && operands.next() == Some(&ValueType::Boolean)
             }
+            Self::Ieee(conversion) => {
+                operands.len() == 1
+                    && operands
+                        .next()
+                        .is_some_and(|source| conversion.admits(source, result))
+            }
         }
     }
 
     pub(crate) fn evaluate(
+        self,
+        operands: &[&Value],
+        target: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<(Value, Option<ScalarObservation>)>, Stop> {
+        if let Self::Ieee(conversion) = self {
+            let [operand] = operands else {
+                return Ok(None);
+            };
+            return conversion.evaluate(operand, target, bounds, storage);
+        }
+        self.evaluate_value(operands, target, bounds, storage)
+            .map(|result| result.map(|value| (value, None)))
+    }
+
+    fn evaluate_value(
         self,
         operands: &[&Value],
         target: &ValueType,

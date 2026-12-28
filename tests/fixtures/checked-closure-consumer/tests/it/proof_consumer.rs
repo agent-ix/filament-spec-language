@@ -11,7 +11,7 @@ use filament_exact::{
     ValueType,
 };
 use filament_semantic_value::checking::CheckMode;
-use fsl_proof_ir::goal::{EvidenceIdentity, GoalKind, GoalValue};
+use fsl_proof_ir::goal::{EvidenceIdentity, Goal, GoalKind, GoalValue};
 use fsl_proof_ir::inventory::ProofTool;
 use fsl_proof_ir::rule::RuleKind;
 use fsl_proof_ir::shape::{
@@ -716,11 +716,11 @@ fn compile_division_fixture(
     }
 }
 
-fn check_generated_integer_goal(
+fn with_generated_scalar_goal(
     package: &CheckedPackageV2,
     bounds: &filament_exact::Bounds,
     storage: &StorageBudget,
-    cases: &[(i64, Option<i64>)],
+    check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
 ) {
     let function = package
         .resolved_graph()
@@ -790,7 +790,26 @@ fn check_generated_integer_goal(
     let goal = checked.program().goals().next().unwrap();
     assert_eq!(goal.kind(), GoalKind::Definedness);
     assert!(std::ptr::eq(goal.origin().original(), function));
-    let program = checked.program();
+    check(goal, input);
+}
+
+fn check_generated_integer_goal(
+    package: &CheckedPackageV2,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+    cases: &[(i64, Option<i64>)],
+) {
+    with_generated_scalar_goal(package, bounds, storage, |goal, binding| {
+        assert_generated_integer_goal(goal, binding, cases);
+    });
+}
+
+fn assert_generated_integer_goal(
+    goal: Goal<'_, '_>,
+    binding: &filament_contract_model::CheckedNodeId,
+    cases: &[(i64, Option<i64>)],
+) {
+    let program = goal.program();
     let bindings = program.indexed_sites().collect::<Vec<_>>();
     for instruction in program.site_instructions() {
         let (id, site) = bindings[instruction.id().ordinal() as usize];
@@ -845,7 +864,10 @@ fn check_generated_integer_goal(
         let evaluated = goal
             .evaluate(|_, site| {
                 reads += 1;
-                assert!(std::ptr::eq(site.read().binding().unwrap().target(), input));
+                assert!(std::ptr::eq(
+                    site.read().binding().unwrap().target(),
+                    binding
+                ));
                 Eval::Val(Value::Integer(Integer::from(input)), ())
             })
             .unwrap();
@@ -855,7 +877,6 @@ fn check_generated_integer_goal(
                 assert_eq!(value, Integer::from(expected));
             }
             (Eval::Undefined(site, fsl_proof_ir::term::Cause::Domain(law)), None) => {
-                let program = checked.program();
                 let instruction = program.blocks()[0]
                     .body()
                     .iter()
@@ -871,5 +892,60 @@ fn check_generated_integer_goal(
     }
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_ieee_conversion_preserves_reached_flags_at_the_checked_site() {
+    use filament_exact::{IeeeFlag, IeeeFlags};
+    use fsl_proof_ir::law::ScalarObservation;
+
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function narrow using v(input: Integer): Float32[nearest-even] pure {
+    convert<Float32[nearest-even]>(input)
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_generated_scalar_goal(&package, &bounds, &storage, |goal, binding| {
+        for input in [16_777_216_i64, 16_777_217] {
+            let mut flags = Vec::new();
+            let evaluated = goal
+                .evaluate_observing(
+                    |_, site| {
+                        assert!(std::ptr::eq(
+                            site.read().binding().unwrap().target(),
+                            binding
+                        ));
+                        Eval::Val(Value::Integer(Integer::from(input)), ())
+                    },
+                    |site, observation| {
+                        flags.push((site, observation));
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            assert!(matches!(evaluated,
+                Eval::Val(GoalValue::Defined(Value::Float(value)), ()) if value.bits() == 0x4b80_0000
+            ));
+            if input == 16_777_216 {
+                assert!(flags.is_empty());
+            } else {
+                let [(site, ScalarObservation::IeeeFlags(flags))] = flags.as_slice() else {
+                    panic!("inexact conversion retains one observation")
+                };
+                assert_eq!(*site, goal.site());
+                assert_ne!(*flags, IeeeFlags::EMPTY);
+                assert_eq!(flags.iter().collect::<Vec<_>>(), [IeeeFlag::Inexact]);
+                assert!(goal
+                    .evaluate(|_, _| Eval::Val(Value::Integer(Integer::from(input)), ()))
+                    .is_err());
+            }
+        }
+    });
+}
+
 #[path = "proof_consumer/lazy.rs"]
 mod lazy;
+#[path = "proof_consumer/linked_result.rs"]
+mod linked_result;
