@@ -356,7 +356,7 @@ mod tests {
         use fsl_semantics::check::PackageDeclarations;
 
         let captures = (0..count)
-            .map(|ordinal| format!("capture capture_{ordinal}: M::Widget = input;\n"))
+            .map(|ordinal| format!("capture capture_{ordinal}: Integer = input.code;\n"))
             .collect::<String>();
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
@@ -425,8 +425,8 @@ mod tests {
              profile m = \"filament.model.complete/v1\";\n\
              model M = \"acme/orders\";\n\
              protocol P using p over (input: M::Widget) on origin {\n\
-             capture Alpha: M::Widget = input;\n\
-             capture Beta: M::Widget = input;\n\
+             capture Alpha: Integer = input.code;\n\
+             capture Beta: Integer = input.code;\n\
              role R on M::Widget;\n\
              run sequence Main { }\n\
              finish Done as (answer: Boolean) { true };\n\
