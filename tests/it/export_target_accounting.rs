@@ -594,15 +594,14 @@ fn tla_conditional_prelude_steps_have_an_exact_boundary() {
     assert_eq!(exit, 22, "{under}");
     assert_eq!(under["export"]["status"], "incomplete", "{under}");
     assert_eq!(under["export"]["records"], json!([]), "{under}");
-    assert_eq!(under["export"]["cause"]["type"], "limit-reached", "{under}");
-    assert_eq!(under["export"]["cause"]["limit"], "steps", "{under}");
     assert_eq!(
-        under["export"]["cause"]["value"],
-        exact_steps - 1,
-        "{under}"
-    );
-    assert_eq!(
-        under["export"]["cause"]["setting"], "export.steps",
+        under["export"]["cause"],
+        json!({
+            "type": "limit-reached",
+            "limit": "steps",
+            "value": exact_steps - 1,
+            "setting": "export.steps"
+        }),
         "{under}"
     );
     assert!(under["export"].get("target_text").is_none(), "{under}");
