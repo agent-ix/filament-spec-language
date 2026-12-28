@@ -97,7 +97,7 @@ pub mod export;
 #[doc(hidden)]
 pub mod introduced_binders;
 #[cfg(feature = "std")]
-pub use introduced_binders::original_query_binder;
+pub use introduced_binders::{original_query_binder, original_query_binders};
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod model_input_form;

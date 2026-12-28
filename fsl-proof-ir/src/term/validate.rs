@@ -225,7 +225,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                         let Law::Catalog(law) = &self.laws[law.index as usize] else {
                             return Err(invalid.into());
                         };
-                        let [source] = instruction.inputs() else {
+                        let [source, seed @ ..] = instruction.inputs() else {
                             return Err(invalid.into());
                         };
                         let source = self.slots[source.index as usize];
@@ -238,7 +238,26 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                         let result_shape = self.slots[result.index as usize];
                         let result_domain = &shapes[result_shape.index as usize];
                         let output = instruction.outputs()[0].1;
-                        let valid_result = if law.operation() == OperationId::CollectionFlatMap {
+                        let valid_result = if law.accumulation() {
+                            let seed = match (law.operation(), seed) {
+                                (OperationId::CollectionFold, [seed]) => {
+                                    self.slots[seed.index as usize]
+                                }
+                                (OperationId::CollectionReduce, []) => *elem,
+                                _ => return Err(invalid.into()),
+                            };
+                            match (
+                                self.shape_domains[seed.index as usize],
+                                self.shape_domains[result_shape.index as usize],
+                                self.shape_domains[output.index as usize],
+                            ) {
+                                (Some(seed), Some(body), Some(result)) => {
+                                    seed.try_eq_bounded(result, bounds, owner)?
+                                        && body.try_eq_bounded(result, bounds, owner)?
+                                }
+                                _ => false,
+                            }
+                        } else if law.operation() == OperationId::CollectionFlatMap {
                             match (
                                 self.shape_domains[source.index as usize],
                                 self.shape_domains[result_shape.index as usize],
@@ -275,18 +294,24 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                         } else {
                             matches!(result_domain, Shape::Bool)
                         };
+                        let formal_shapes = [output, *elem];
+                        let formal_shapes = &formal_shapes[usize::from(!law.accumulation())..];
+                        let formals = parameters.get(arguments.len()..).ok_or(invalid)?;
                         if !instruction
                             .checked_application()
                             .is_some_and(|checked| std::ptr::eq(checked, law.checked()))
                             || !matches!(child.exit().operation(), Op::Return)
                             || !valid_result
-                            || !parameters
-                                .last()
-                                .is_some_and(|(slot, shape)| slot.site().is_none() && shape == elem)
+                            || formals.len() != formal_shapes.len()
+                            || !formals.iter().zip(formal_shapes).all(
+                                |((slot, shape), expected)| {
+                                    slot.site().is_none() && shape == expected
+                                },
+                            )
                         {
                             return Err(invalid.into());
                         }
-                        1
+                        formal_shapes.len()
                     } else if let Op::Switch(tags) = instruction.operation() {
                         let [source] = instruction.inputs() else {
                             return Err(invalid.into());

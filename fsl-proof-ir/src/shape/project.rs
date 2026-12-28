@@ -27,6 +27,20 @@ use crate::term::{
 
 mod model_union;
 
+/// Original lexical parameters reached in a checked collection body.
+#[derive(Clone, Copy, Debug)]
+pub enum QueryBinders<'a> {
+    /// An ordinary query's optional element parameter.
+    Element(Option<&'a CheckedNodeId>),
+    /// An accumulation's parameters, in formal order.
+    Accumulation {
+        /// The prior total, when reached by the body.
+        accumulator: Option<&'a CheckedNodeId>,
+        /// The current source element, when reached by the body.
+        element: Option<&'a CheckedNodeId>,
+    },
+}
+
 /// One original declared field, including its Exact positional type.
 #[derive(Clone, Copy, Debug)]
 pub struct DeclaredField<'a> {
@@ -133,7 +147,7 @@ pub trait Declarations<'a> {
     ) -> Option<&'a ValueType> {
         None
     }
-    /// Read the original lexical binder of this checked query.
+    /// Read the original lexical binder of this single-binder checked query.
     /// An unused binder has no reached parameter node.
     fn query_binder(
         &self,
@@ -143,6 +157,17 @@ pub trait Declarations<'a> {
         _storage: &StorageBudget,
     ) -> Result<'a, Option<&'a CheckedNodeId>> {
         Ok(None)
+    }
+    /// Read the original introduced binders in the checked query's order.
+    fn query_binders(
+        &self,
+        original: Occurrence<'a>,
+        query: &'a CheckedTerm,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<'a, QueryBinders<'a>> {
+        self.query_binder(original, query, bounds, storage)
+            .map(QueryBinders::Element)
     }
     /// The original declaration of a named type, if it is available.
     fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>>;

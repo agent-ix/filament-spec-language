@@ -687,6 +687,16 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         crate::original_query_binder(original, query, bounds, storage)
     }
 
+    fn query_binders(
+        &self,
+        original: Occurrence<'a>,
+        query: &'a CheckedTerm,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<fsl_proof_ir::shape::QueryBinders<'a>, ProofRefusal<'a>> {
+        crate::original_query_binders(original, query, bounds, storage)
+    }
+
     fn nominal(&self, key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
         self.declarations.nominal(key)
     }

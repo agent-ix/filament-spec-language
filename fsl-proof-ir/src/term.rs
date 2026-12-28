@@ -2043,14 +2043,20 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             Op::Call(id) => self.check_call(*id, entry, input),
             Op::Iterate(bound, law) => {
                 self.require(law.arena, law.index, self.laws.len())?;
-                let [source] = input.inputs.as_ref() else {
+                let Law::Catalog(law) = &self.laws[law.index as usize] else {
                     return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
                 };
+                let [source, seed @ ..] = input.inputs.as_ref() else {
+                    return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
+                };
+                let expected_seeds =
+                    usize::from(law.operation() == crate::law::OperationId::CollectionFold);
                 if children == 1
                     && input.outputs.len() == 1
+                    && seed.len() == expected_seeds
                     && matches!(operand, Some(Shape::Seq { .. }))
                     && self.shape_bound(self.slots[source.index as usize]) == Some(*bound)
-                    && matches!(&self.laws[law.index as usize], Law::Catalog(law) if law.collection_visit().is_some())
+                    && (law.collection_visit().is_some() || law.accumulation())
                 {
                     Ok(())
                 } else {

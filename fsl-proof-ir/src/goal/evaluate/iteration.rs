@@ -22,7 +22,7 @@ pub(super) struct State<'program, 'source> {
 }
 
 pub(super) enum Step<'program, 'source> {
-    Visit(State<'program, 'source>, Value),
+    Visit(State<'program, 'source>, Option<Value>, Value),
     Observed(State<'program, 'source>, DecimalLoss),
     Complete(Value),
 }
@@ -34,13 +34,15 @@ impl<'program, 'source> State<'program, 'source> {
         spec: Spec<'source>,
         source: ValueArc<CollectionValue>,
         flat_map: Option<(&'source CollectionType, &'source ValueType)>,
+        seed: Option<Value>,
         scope: (&Bounds, &StorageBudget),
     ) -> Result<Self, ValueCollectionHalt> {
+        let reduce = spec.shape() == Shape::Fold && seed.is_none();
         Ok(Self {
             instruction,
             law,
             spec,
-            native: Iteration::start(&spec, source, None, false, &scope)?,
+            native: Iteration::start(&spec, source, seed, reduce, &scope)?,
             flat_map,
             kept: scope.1.reserve(0)?,
         })
@@ -80,7 +82,19 @@ impl<'program, 'source> State<'program, 'source> {
             }
         }
         match self.native.next(&scope)? {
-            Flow::Visit { element, .. } => Ok(Step::Visit(self, element)),
+            Flow::Visit { element, .. } => {
+                let accumulator = if self.spec.shape() == Shape::Fold {
+                    Some(
+                        self.native
+                            .accumulator()
+                            .ok_or(ValueCollectionHalt::Fault("fold-accumulator-missing"))?
+                            .checked_copy(scope.0, scope.1)?,
+                    )
+                } else {
+                    None
+                };
+                Ok(Step::Visit(self, accumulator, element))
+            }
             Flow::Exhausted => {
                 let value = if let Some((outer, body)) = self.flat_map {
                     // Form the map first. Its collection kind determines the checked

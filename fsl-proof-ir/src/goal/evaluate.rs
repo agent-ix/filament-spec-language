@@ -249,16 +249,21 @@ impl<'program, 'source> Goal<'program, 'source> {
                         observe(reached, ScalarObservation::DecimalLoss(loss))?;
                         advancing = Some((state, None));
                     }
-                    Ok(iteration::Step::Visit(state, element)) => {
+                    Ok(iteration::Step::Visit(state, accumulator, element)) => {
                         let [body] = instruction.children() else {
                             return Err(invalid().into());
                         };
+                        let single = usize::from(accumulator.is_none());
+                        let values = [accumulator, Some(element)]
+                            .into_iter()
+                            .skip(single)
+                            .map(|argument| Ok(argument.expect("filled iteration formal")));
                         let next = enter_region(
                             program,
                             body,
                             &[],
                             (&mut slots, &mut entered),
-                            std::iter::once(Ok(element)),
+                            values,
                             bounds,
                             invalid(),
                         )?;
@@ -512,19 +517,24 @@ impl<'program, 'source> Goal<'program, 'source> {
                     let Some(Law::Catalog(catalog)) = program.law(*law) else {
                         return Err(invalid().into());
                     };
-                    let visit = catalog.collection_visit().ok_or_else(invalid)?;
-                    if !matches!(
-                        visit,
-                        CollectionVisit::Count
-                            | CollectionVisit::Exists
-                            | CollectionVisit::Forall
-                            | CollectionVisit::Filter
-                            | CollectionVisit::Map
-                            | CollectionVisit::Sum
-                    ) {
-                        return Ok(Eval::Incomplete(instruction.site(), Cause::Unsupported));
-                    }
-                    let [source_slot] = instruction.inputs() else {
+                    let shape = if catalog.accumulation() {
+                        QueryShape::Fold
+                    } else {
+                        let visit = catalog.collection_visit().ok_or_else(invalid)?;
+                        if !matches!(
+                            visit,
+                            CollectionVisit::Count
+                                | CollectionVisit::Exists
+                                | CollectionVisit::Forall
+                                | CollectionVisit::Filter
+                                | CollectionVisit::Map
+                                | CollectionVisit::Sum
+                        ) {
+                            return Ok(Eval::Incomplete(instruction.site(), Cause::Unsupported));
+                        }
+                        QueryShape::Query(visit)
+                    };
+                    let [source_slot, seed @ ..] = instruction.inputs() else {
                         return Err(invalid().into());
                     };
                     let (_, Value::Collection(source)) =
@@ -542,7 +552,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                         return Err(invalid().into());
                     }
                     let target = program.site(instruction.site()).ok_or_else(invalid)?;
-                    let spec = Spec::new(QueryShape::Query(visit), target.read().domain());
+                    let spec = Spec::new(shape, target.read().domain());
                     let flat_map = if catalog.operation() == OperationId::CollectionFlatMap {
                         let domain = |slot| {
                             program
@@ -564,12 +574,24 @@ impl<'program, 'source> Goal<'program, 'source> {
                     } else {
                         None
                     };
+                    let seed = match (catalog.operation(), seed) {
+                        (OperationId::CollectionFold, [seed]) => Some(
+                            value_at(&slots, *seed, bounds, invalid())?
+                                .1
+                                .checked_copy(bounds, storage)?,
+                        ),
+                        (OperationId::CollectionFold, _) | (_, [_, ..]) => {
+                            return Err(invalid().into())
+                        }
+                        (_, []) => None,
+                    };
                     match iteration::State::start(
                         instruction,
                         *law,
                         spec,
                         source.clone(),
                         flat_map,
+                        seed,
                         (bounds, storage),
                     ) {
                         Ok(state) => advancing = Some((state, None)),

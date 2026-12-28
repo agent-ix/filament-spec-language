@@ -211,8 +211,15 @@ impl<'a> CatalogLaw<'a> {
             quantity: None,
             collection_types: None,
         };
-        law.collection_visit()?;
-        Some(law)
+        (law.collection_visit().is_some() || law.accumulation()).then_some(law)
+    }
+
+    /// Whether the original collection application accumulates a total.
+    pub fn accumulation(&self) -> bool {
+        matches!(
+            self.operation,
+            OperationId::CollectionFold | OperationId::CollectionReduce
+        )
     }
 
     /// The checked query's native visit, including the map stage of `flatMap`.

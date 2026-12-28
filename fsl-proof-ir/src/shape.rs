@@ -15,7 +15,9 @@ use crate::term::{Declaration, FieldId, ShapeId};
 mod project;
 pub use fsl_package_base::unit_world::AdmittedUnitWorld;
 pub(crate) use project::copy_member;
-pub use project::{Declarations, DeclaredArm, DeclaredField, DomainSite, DomainStep, Nominal};
+pub use project::{
+    Declarations, DeclaredArm, DeclaredField, DomainSite, DomainStep, Nominal, QueryBinders,
+};
 
 /// The mathematical integer carrier before physical realization.
 #[derive(Clone, Copy, Debug)]

@@ -138,14 +138,14 @@ impl<'a> Declarations<'a> for OriginalTypes<'a> {
         let (original, types) = self.type_environment?;
         std::ptr::eq(package, original).then_some(types)
     }
-    fn query_binder(
+    fn query_binders(
         &self,
         original: Occurrence<'a>,
         query: &'a CheckedTerm,
         bounds: &filament_exact::Bounds,
         storage: &StorageBudget,
-    ) -> Result<Option<&'a filament_contract_model::CheckedNodeId>, ProofRefusal<'a>> {
-        fsl_package::original_query_binder(original, query, bounds, storage)
+    ) -> Result<fsl_proof_ir::shape::QueryBinders<'a>, ProofRefusal<'a>> {
+        fsl_package::original_query_binders(original, query, bounds, storage)
     }
     fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>> {
         self.nominal
@@ -1161,6 +1161,8 @@ function narrow using v(input: Float64): Float32 pure {
     });
 }
 
+#[path = "proof_consumer/accumulation.rs"]
+mod accumulation;
 #[path = "proof_consumer/chained_conversion.rs"]
 mod chained_conversion;
 #[path = "proof_consumer/collections.rs"]

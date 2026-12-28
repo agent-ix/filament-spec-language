@@ -123,7 +123,7 @@ enum Step<'a> {
         target: Target<'a>,
         first: usize,
         child: Child,
-        binder: Option<&'a CheckedNodeId>,
+        locals: usize,
     },
     SelectCase {
         term: &'a CheckedTerm,
@@ -258,9 +258,9 @@ pub(super) fn condition<'a, J, S, A>(
                 target,
                 first,
                 child,
-                binder,
+                locals,
             } => {
-                compiler.end_query(term, law, target, first, (child, binder))?;
+                compiler.end_query(term, law, target, first, child, locals)?;
             }
             Step::SelectCase {
                 term,
@@ -457,20 +457,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     return self.begin_binding(term, law, target, first);
                 }
                 if let Some(law) = CatalogLaw::collection_query(operation) {
-                    let [source, CheckedTerm::Binding { .. }] = arguments.as_slice() else {
-                        return Err(self.invalid());
-                    };
-                    self.enqueue(Step::BeginQuery {
-                        term,
-                        law,
-                        target,
-                        first,
-                    })?;
-                    self.enqueue(Step::Visit {
-                        term: source,
-                        placement: Placement::Inferred,
-                    })?;
-                    return Ok(());
+                    return self.queue_query(term, law, target, first);
                 }
                 if let Some(demand) = control::conditional(operation) {
                     if arguments.len() != demand.arity {

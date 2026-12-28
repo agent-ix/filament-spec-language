@@ -3,18 +3,68 @@
 
 use super::*;
 use crate::law::CollectionVisit;
+use crate::shape::QueryBinders;
 
-fn query_body(term: &CheckedTerm) -> Option<&CheckedTerm> {
+struct Query<'a> {
+    source: &'a CheckedTerm,
+    body: &'a CheckedTerm,
+    seed: Option<&'a CheckedTerm>,
+}
+
+fn query_parts<'a>(term: &'a CheckedTerm, law: &CatalogLaw<'a>) -> Option<Query<'a>> {
     let CheckedTerm::Application { arguments, .. } = term else {
         return None;
     };
-    let [_, CheckedTerm::Binding { value, .. }] = arguments.as_slice() else {
+    let [source, CheckedTerm::Binding { value, .. }, rest @ ..] = arguments.as_slice() else {
         return None;
     };
-    Some(value)
+    let seed = match (law.operation(), rest) {
+        (OperationId::CollectionFold, [seed]) => Some(seed),
+        (OperationId::CollectionFold, _) | (_, [_, ..]) => return None,
+        (_, []) => None,
+    };
+    let body = if law.accumulation() {
+        let CheckedTerm::Aggregate { members, .. } = value.as_ref() else {
+            return None;
+        };
+        let [CheckedTerm::Binding { value: body, .. }] = members.as_slice() else {
+            return None;
+        };
+        body
+    } else {
+        value
+    };
+    Some(Query { source, body, seed })
 }
 
 impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
+    pub(super) fn queue_query(
+        &mut self,
+        term: &'a CheckedTerm,
+        law: CatalogLaw<'a>,
+        target: Target<'a>,
+        first: usize,
+    ) -> Result<(), ProofRefusal<'a>> {
+        let query = query_parts(term, &law).ok_or_else(|| self.invalid())?;
+        self.enqueue(Step::BeginQuery {
+            term,
+            law,
+            target,
+            first,
+        })?;
+        if let Some(seed) = query.seed {
+            self.enqueue(Step::Visit {
+                term: seed,
+                placement: Placement::Inferred,
+            })?;
+        }
+        self.enqueue(Step::Visit {
+            term: query.source,
+            placement: Placement::Inferred,
+        })?;
+        Ok(())
+    }
+
     pub(super) fn begin_query(
         &mut self,
         term: &'a CheckedTerm,
@@ -22,16 +72,25 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         target: Target<'a>,
         first: usize,
     ) -> Result<(), ProofRefusal<'a>> {
-        let body = query_body(term).ok_or_else(|| self.invalid())?;
-        let binder = self.declarations.query_binder(
+        let query = query_parts(term, &law).ok_or_else(|| self.invalid())?;
+        let body = query.body;
+        let binders = self.declarations.query_binders(
             self.original.occurrence(),
             term,
             self.bounds,
             self.storage,
         )?;
-        let [source] = &self.operands[first..] else {
+        let [source, seed @ ..] = &self.operands[first..] else {
             return Err(self.invalid());
         };
+        match (law.operation(), seed) {
+            (OperationId::CollectionFold, [seed])
+                if seed
+                    .domain
+                    .try_eq_bounded(target.2, self.bounds, self.storage)? => {}
+            (OperationId::CollectionFold, _) | (_, [_, ..]) => return Err(self.invalid()),
+            (_, []) => {}
+        }
         let source_type = source.domain;
         let ValueType::Collection(source_domain) = source_type else {
             return Err(self.invalid());
@@ -43,12 +102,29 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         };
         let element = *elem;
         let domain = source_domain.element();
-        if let Some(binder) = binder {
-            if !self.project_type(binder)?.value_type().try_eq_bounded(
-                domain,
-                self.bounds,
-                self.storage,
-            )? {
+        let (accumulator, binder) = match (binders, law.accumulation()) {
+            (QueryBinders::Element(binder), false) => (None, binder),
+            (
+                QueryBinders::Accumulation {
+                    accumulator,
+                    element: binder,
+                },
+                true,
+            ) => (accumulator, binder),
+            _ => return Err(self.invalid()),
+        };
+        let first_formal = usize::from(!law.accumulation());
+        let formals = [(accumulator, target.2), (binder, domain)];
+        let formals = &formals[first_formal..];
+        for (binder, domain) in formals.iter().copied() {
+            if let Some(binder) = binder {
+                if self.project_type(binder)?.value_type().try_eq_bounded(
+                    domain,
+                    self.bounds,
+                    self.storage,
+                )? {
+                    continue;
+                }
                 return Err(self.invalid());
             }
         }
@@ -70,6 +146,10 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 ValueType::Collection(result) if source_domain.kind() == result.kind()
             ),
             Some(CollectionVisit::Sum) => fsl_eval_kernel::collections::is_exact_sum(target.2),
+            None if law.operation() == OperationId::CollectionFold => true,
+            None if law.operation() == OperationId::CollectionReduce => {
+                domain.try_eq_bounded(target.2, self.bounds, self.storage)?
+            }
             _ => false,
         };
         if !valid_result {
@@ -77,6 +157,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         }
         let flat_map = law.operation() == OperationId::CollectionFlatMap;
         let result = match law.collection_visit() {
+            None if law.accumulation() => self.query_body_site(body, target.2)?,
             Some(visit) if visit == CollectionVisit::Sum || flat_map => {
                 let package = self.original.occurrence().package();
                 let subject = match body {
@@ -118,26 +199,33 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             }
         };
         let child = self.child(None)?;
-        self.open_region(child.0, result, None, &[element])?;
-        let (slot, _) = self
-            .arms
-            .last()
-            .and_then(|arm| arm.params.last())
-            .copied()
-            .ok_or_else(|| self.invalid())?;
-        memory::push(
-            &mut self.locals,
-            (binder, Operand { slot, domain }),
-            &mut self.scratch,
-            self.storage,
-        )?;
+        let shapes = [target.1, element];
+        self.open_region(child.0, result, None, &shapes[first_formal..])?;
+        let parameters = &self.arms.last().ok_or_else(|| self.invalid())?.params;
+        let locals = self.locals.len();
+        for ((binder, domain), (slot, _)) in
+            formals.iter().copied().zip(&parameters[child.1.len()..])
+        {
+            memory::push(
+                &mut self.locals,
+                (
+                    binder,
+                    Operand {
+                        slot: *slot,
+                        domain,
+                    },
+                ),
+                &mut self.scratch,
+                self.storage,
+            )?;
+        }
         self.enqueue(Step::EndQuery {
             term,
             law,
             target,
             first,
             child,
-            binder,
+            locals,
         })?;
         self.enqueue(Step::EndArm)?;
         self.enqueue(Step::Visit {
@@ -172,24 +260,29 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         law: CatalogLaw<'a>,
         target: Target<'a>,
         first: usize,
-        (child, binder): (Child, Option<&'a CheckedNodeId>),
+        child: Child,
+        locals: usize,
     ) -> Result<(), ProofRefusal<'a>> {
-        if !self.locals.pop().is_some_and(|(active, _)| {
-            active.map(std::ptr::from_ref) == binder.map(std::ptr::from_ref)
-        }) {
+        let formal_count = if law.accumulation() { 2 } else { 1 };
+        if self.locals.len().checked_sub(locals) != Some(formal_count) {
             return Err(self.invalid());
         }
-        let [source] = &self.operands[first..] else {
+        self.locals.truncate(locals);
+        let [source, ..] = &self.operands[first..] else {
             return Err(self.invalid());
         };
         let source = source.slot;
+        let inputs = memory::boxed(
+            self.operands[first..].iter().map(|operand| operand.slot),
+            self.retained,
+            self.storage,
+        )?;
         self.operands.truncate(first);
         let shape = self.builder.slots[source.ordinal() as usize];
         let bound = self
             .builder
             .shape_bound(shape)
             .ok_or_else(|| self.invalid())?;
-        let inputs = memory::boxed(std::iter::once(source), self.retained, self.storage)?;
         let children = memory::boxed(std::iter::once(child), self.retained, self.storage)?;
         memory::reserve(&mut self.builder.laws, 1, self.retained, self.storage)?;
         let law = self.builder.law(Law::Catalog(law))?;
