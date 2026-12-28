@@ -363,8 +363,8 @@ impl PackedLayout {
         let byte_len = self
             .schema
             .bit_len
-            .checked_add(7)
-            .map(|bits| bits / 8)
+            .checked_add(63)
+            .and_then(|bits| (bits / 64).checked_mul(8))
             .ok_or_else(|| {
                 Stop::Physical(filament_exact::PhysicalStop::Allocation {
                     requested_bytes: usize::MAX,
@@ -375,7 +375,7 @@ impl PackedLayout {
         let Ok(lease) = storage.reserve(u64::try_from(lease_bytes).unwrap_or(u64::MAX)) else {
             return Ok(None);
         };
-        let Ok(mut writer) = BitWriter::with_capacity(byte_len) else {
+        let Ok(mut writer) = BitWriter::with_capacity(self.schema.bit_len) else {
             return Ok(None);
         };
         for population in &self.schema.populations {
@@ -453,6 +453,9 @@ impl PackedLayout {
         {
             return Ok(None);
         }
+        if writer.failed {
+            return Ok(None);
+        }
         let id = match self.rows.intern_owned_leased(writer.bytes, lease) {
             Ok(id) => id,
             Err(ModelRowError::Allocation) => return Ok(None),
@@ -503,7 +506,9 @@ impl PackedLayout {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<ModelState>, Stop> {
-        let mut reader = BitReader::new(bytes, self.schema.bit_len);
+        let Some(mut reader) = BitReader::new(bytes, self.schema.bit_len) else {
+            return Ok(None);
+        };
         let mut populations = BTreeMap::new();
         for population in &self.schema.populations {
             bounds.poll()?;
@@ -1167,38 +1172,93 @@ fn bits_for_u64(count: u64) -> Option<u8> {
 struct BitWriter {
     bytes: Vec<u8>,
     bit_len: usize,
+    bit_capacity: usize,
+    failed: bool,
 }
 
 impl BitWriter {
-    fn with_capacity(bytes: usize) -> Result<Self, ()> {
-        let mut storage = Vec::new();
-        storage.try_reserve_exact(bytes).map_err(|_| ())?;
+    #[implements("FR-101-AC-21")]
+    fn with_capacity(bit_capacity: usize) -> Result<Self, ()> {
+        let byte_len = bit_capacity
+            .checked_add(63)
+            .and_then(|bits| (bits / 64).checked_mul(8))
+            .ok_or(())?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(byte_len).map_err(|_| ())?;
+        bytes.resize(byte_len, 0);
         Ok(Self {
-            bytes: storage,
+            bytes,
             bit_len: 0,
+            bit_capacity,
+            failed: false,
         })
     }
 
+    #[implements("FR-101-AC-21")]
     fn write_bit(&mut self, value: bool) {
-        if self.bit_len.is_multiple_of(8) {
-            self.bytes.push(0);
-        }
-        if value {
-            self.bytes[self.bit_len / 8] |= 1 << (self.bit_len % 8);
-        }
-        self.bit_len += 1;
+        self.write(u64::from(value), 1);
     }
 
-    fn write(&mut self, value: u64, bits: u8) {
-        for bit in 0..bits {
-            self.write_bit((value & (1 << bit)) != 0);
+    #[implements("FR-101-AC-21")]
+    fn write(&mut self, mut value: u64, bits: u8) {
+        let mut remaining = usize::from(bits);
+        while remaining > 0 {
+            let word_index = self.bit_len / 64;
+            let bit_offset = self.bit_len % 64;
+            let count = remaining.min(64 - bit_offset);
+            let Some(next_bit_len) = self.bit_len.checked_add(count) else {
+                self.failed = true;
+                return;
+            };
+            if next_bit_len > self.bit_capacity {
+                self.failed = true;
+                return;
+            }
+            let Some(byte_offset) = word_index.checked_mul(8) else {
+                self.failed = true;
+                return;
+            };
+            let Some(word_bytes) = byte_offset
+                .checked_add(8)
+                .and_then(|end| self.bytes.get_mut(byte_offset..end))
+            else {
+                self.failed = true;
+                return;
+            };
+            let Ok(old_word) = <[u8; 8]>::try_from(&*word_bytes) else {
+                self.failed = true;
+                return;
+            };
+            let mask = if count == 64 {
+                u64::MAX
+            } else {
+                (1_u64 << count) - 1
+            };
+            let inserted = (value & mask) << bit_offset;
+            word_bytes.copy_from_slice(&(u64::from_le_bytes(old_word) | inserted).to_le_bytes());
+            let Some(next) = self.bit_len.checked_add(count) else {
+                self.failed = true;
+                return;
+            };
+            self.bit_len = next;
+            remaining -= count;
+            if count < 64 {
+                value >>= count;
+            }
         }
     }
 
+    #[implements("FR-101-AC-21")]
     fn write_zeroes(&mut self, bits: usize) {
-        for _ in 0..bits {
-            self.write_bit(false);
+        let Some(next) = self.bit_len.checked_add(bits) else {
+            self.failed = true;
+            return;
+        };
+        if next > self.bit_capacity {
+            self.failed = true;
+            return;
         }
+        self.bit_len = next;
     }
 }
 
@@ -1209,36 +1269,55 @@ struct BitReader<'a> {
 }
 
 impl<'a> BitReader<'a> {
-    fn new(bytes: &'a [u8], bit_len: usize) -> Self {
-        Self {
+    #[implements("FR-101-AC-21")]
+    fn new(bytes: &'a [u8], bit_len: usize) -> Option<Self> {
+        let byte_len = bit_len.checked_add(63)?.checked_div(64)?.checked_mul(8)?;
+        (bytes.len() == byte_len).then_some(Self {
             bytes,
             bit_len,
             bit_index: 0,
-        }
+        })
     }
 
+    #[implements("FR-101-AC-21")]
     fn read_bit(&mut self) -> Option<bool> {
-        if self.bit_index >= self.bit_len {
+        self.read(1).map(|bit| bit != 0)
+    }
+
+    #[implements("FR-101-AC-21")]
+    fn read(&mut self, bits: u8) -> Option<u64> {
+        let end = self.bit_index.checked_add(usize::from(bits))?;
+        if end > self.bit_len {
             return None;
         }
-        let value = *self.bytes.get(self.bit_index / 8)? & (1 << (self.bit_index % 8)) != 0;
-        self.bit_index += 1;
-        Some(value)
-    }
-
-    fn read(&mut self, bits: u8) -> Option<u64> {
-        let mut value = 0;
-        for bit in 0..bits {
-            if self.read_bit()? {
-                value |= 1 << bit;
-            }
+        let mut result = 0_u64;
+        let mut result_offset = 0_usize;
+        let mut remaining = usize::from(bits);
+        while remaining > 0 {
+            let word_index = self.bit_index / 64;
+            let bit_offset = self.bit_index % 64;
+            let count = remaining.min(64 - bit_offset);
+            let byte_offset = word_index.checked_mul(8)?;
+            let word_bytes = self.bytes.get(byte_offset..byte_offset.checked_add(8)?)?;
+            let word = u64::from_le_bytes(word_bytes.try_into().ok()?);
+            let mask = if count == 64 {
+                u64::MAX
+            } else {
+                (1_u64 << count) - 1
+            };
+            let fragment = (word >> bit_offset) & mask;
+            result |= fragment.checked_shl(u32::try_from(result_offset).ok()?)?;
+            self.bit_index = self.bit_index.checked_add(count)?;
+            result_offset = result_offset.checked_add(count)?;
+            remaining -= count;
         }
-        Some(value)
+        Some(result)
     }
 
+    #[implements("FR-101-AC-21")]
     fn skip(&mut self, bits: usize) -> Option<()> {
-        self.bit_index = self.bit_index.checked_add(bits)?;
-        (self.bit_index <= self.bit_len).then_some(())
+        let next = self.bit_index.checked_add(bits)?;
+        (next <= self.bit_len).then(|| self.bit_index = next)
     }
 }
 
@@ -1345,6 +1424,33 @@ mod tests {
             Some(packed),
             "restored value preserves its exact packed identity"
         );
+    }
+
+    #[trace("FR-101-AC-21")]
+    #[test]
+    fn packed_word_codec_is_little_endian_and_checks_fragments() {
+        let mut writer = BitWriter::with_capacity(69).expect("two-word row allocation");
+        writer.write(0x0123_4567_89ab_cdef, 64);
+        writer.write(0b1_0101, 5);
+        assert!(!writer.failed);
+        assert_eq!(writer.bit_len, 69);
+        assert_eq!(
+            writer.bytes.get(0..8),
+            Some(&0x0123_4567_89ab_cdef_u64.to_le_bytes()[..])
+        );
+        assert_eq!(writer.bytes.get(8..16), Some(&0x15_u64.to_le_bytes()[..]));
+
+        let mut reader = BitReader::new(&writer.bytes, 69).expect("word-sized row");
+        assert_eq!(reader.read(64), Some(0x0123_4567_89ab_cdef));
+        assert_eq!(reader.read(5), Some(0b1_0101));
+        assert_eq!(reader.read(1), None);
+        assert_eq!(reader.skip(usize::MAX), None);
+        assert!(BitReader::new(&writer.bytes[..8], 69).is_none());
+
+        let mut short_writer = BitWriter::with_capacity(3).expect("one-word row allocation");
+        short_writer.write(0b1111, 4);
+        assert!(short_writer.failed);
+        assert_eq!(short_writer.bit_len, 0);
     }
 
     #[trace("TC-1417", "FR-101-AC-21")]
@@ -1488,7 +1594,13 @@ mod tests {
             let float_restored = unpack(&float_layout, &float_packed).expect("float map restores");
             assert_eq!(pack(&float_layout, &float_restored), Some(float_packed));
 
-            let row_bytes = map_layout.schema.bit_len.saturating_add(7) / 8;
+            let row_bytes = map_layout
+                .schema
+                .bit_len
+                .saturating_add(63)
+                .checked_div(64)
+                .unwrap_or(usize::MAX)
+                .saturating_mul(8);
             let row_lease = ModelRowArena::one_row_storage_bytes(row_bytes);
             let order_lease = 2 * std::mem::size_of::<usize>();
             let bounded = StorageBudget::new(
