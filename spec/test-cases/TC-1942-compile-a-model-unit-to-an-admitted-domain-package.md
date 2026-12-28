@@ -46,9 +46,10 @@ type OrderId = Int[0,99];
 5. Compile the AC-17 to AC-20 units: the refused `domain` strings, a unit
    opening with comments, the `N::E::case` and `E::case` clause spellings,
    and reserved words as member names used by a consuming unit.
-6. Compile the W01 Ring model field `slots: Sequence<Option<Boolean>>[2,2];`
-   and inspect the element type-reference chain and the field multiplicity
-   encoding of the outer collection.
+6. Compile the W01 Ring model fields `slots: Sequence<Option<Boolean>>[2,2];`
+   and `unboundedMembers: Bag<Boolean>;`; inspect the element type-reference
+   chain, bounded collection multiplicity, unbounded collection default and
+   field presence.
 
 ## Expected Results
 
@@ -74,6 +75,8 @@ order changes the generated identity or permits silent replacement.
 Step 6: admitted with the `slots` field type reference resolving to the
 Option type whose `inner` edge resolves to native Boolean; no Sequence
 value-type node is emitted. The field multiplicity is `{lower: 2, upper: 2,
-ordered: true, unique: false}`, and field presence is required. Origins
-identify the W01 model source and the generated chain retains its authored
-spans. Repeated compilation produces equal bytes.
+ordered: true, unique: false}`, and field presence is required. The
+`unboundedMembers` field's type is native Boolean, its multiplicity is
+`{lower: 0, upper: null, ordered: false, unique: false}`, and its presence is
+required. Origins identify the W01 model source and the generated chain
+retains its authored spans. Repeated compilation produces equal bytes.
