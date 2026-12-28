@@ -12,7 +12,7 @@
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod linux {
     use libloading::Library;
-    use std::ffi::{c_void, CString};
+    use std::ffi::{c_char, c_void, CStr, CString};
     use std::ptr;
     use std::time::Instant;
 
@@ -23,6 +23,9 @@ mod linux {
     struct Driver {
         _library: Library,
         init: unsafe extern "C" fn(u32) -> CudaResult,
+        device_count: unsafe extern "C" fn(*mut i32) -> CudaResult,
+        device_name: unsafe extern "C" fn(*mut c_char, i32, i32) -> CudaResult,
+        device_capability: unsafe extern "C" fn(*mut i32, *mut i32, i32) -> CudaResult,
         retain: unsafe extern "C" fn(*mut Context, i32) -> CudaResult,
         set_current: unsafe extern "C" fn(Context) -> CudaResult,
         alloc: unsafe extern "C" fn(*mut DevicePtr, usize) -> CudaResult,
@@ -49,6 +52,9 @@ mod linux {
             unsafe {
                 Ok(Self {
                     init: symbol(&library, b"cuInit\0")?,
+                    device_count: symbol(&library, b"cuDeviceGetCount\0")?,
+                    device_name: symbol(&library, b"cuDeviceGetName\0")?,
+                    device_capability: symbol(&library, b"cuDeviceComputeCapability\0")?,
                     retain: symbol(&library, b"cuDevicePrimaryCtxRetain\0")?,
                     set_current: symbol(&library, b"cuCtxSetCurrent\0")?,
                     alloc: symbol(&library, b"cuMemAlloc_v2\0")?,
@@ -143,7 +149,9 @@ mod linux {
     impl Drop for HostBuffer {
         fn drop(&mut self) {
             if let HostMemory::Pinned { pointer, free } = &self.memory {
-                // SAFETY: pointer came from cuMemHostAlloc and is freed exactly once.
+                // SAFETY: pointer came from cuMemHostAlloc and is freed exactly
+                // once. Every path synchronizes before dropping, so the driver
+                // no longer accesses this host allocation.
                 unsafe { (*free)((*pointer).cast()) };
             }
         }
@@ -163,6 +171,8 @@ mod linux {
         bytes_per_group: usize,
         groups: usize,
         return_bytes: usize,
+        selected_name: &str,
+        selected_capability: (i32, i32),
     ) -> Result<(), String> {
         let words_per_group = bytes_per_group / std::mem::size_of::<u32>();
         let ptx = CString::new(
@@ -171,6 +181,13 @@ mod linux {
     .map_err(|error| error.to_string())?;
         let device = fsl_gpu::GpuDevice::probe()
             .map_err(|error| format!("{endpoint} public dispatch device: {error}"))?;
+        let public_capability = device.capability();
+        if (public_capability.major, public_capability.minor) != selected_capability {
+            return Err(format!(
+                "{endpoint} public dispatch selected capability {:?}, expected {:?}",
+                public_capability, selected_capability
+            ));
+        }
         let cancel = filament_exact::Cancel::new();
         // SAFETY: this PTX obeys the documented four-argument U32 ABI and copies
         // one input word to every in-range output slot.
@@ -211,18 +228,51 @@ mod linux {
                 return Err(format!("{endpoint} public dispatch changed group {group}"));
             }
         }
-        println!("public_dispatch_control endpoint={endpoint} total_bytes={return_bytes} bytes_each_direction={} calls_each_direction={groups} bytes_per_call={bytes_per_group} route=fsl-gpu::PreparedU32Kernel kernel=synthetic_identity_copy pageable=true exact_parity=true total_synchronous_api_dispatch_elapsed_us={elapsed:.3}", bytes_per_group * groups);
+        println!("public_dispatch_control gpu_ordinal=0 gpu_name={selected_name:?} compute_capability={}.{} endpoint={endpoint} total_bytes={return_bytes} bytes_each_direction={} calls_each_direction={groups} bytes_per_call={bytes_per_group} route=fsl-gpu::PreparedU32Kernel kernel=synthetic_identity_copy pageable=true exact_parity=true total_synchronous_api_dispatch_elapsed_us={elapsed:.3}", selected_capability.0, selected_capability.1, bytes_per_group * groups);
         Ok(())
     }
 
     pub(super) fn run() -> Result<(), String> {
         let driver = Driver::load()?;
+        // SAFETY: cuInit is process-global initialization and accepts zero flags.
         Driver::check(unsafe { (driver.init)(0) }, "initialization")?;
+        let mut device_count = 0;
+        // SAFETY: the driver writes one i32 count to this live, exclusive slot.
+        Driver::check(
+            unsafe { (driver.device_count)(&mut device_count) },
+            "visible device count",
+        )?;
+        if device_count != 1 {
+            return Err(format!(
+                "expected exactly one visible CUDA device, found {device_count}"
+            ));
+        }
+        let mut name = [0 as c_char; 256];
+        // SAFETY: device ordinal 0 is visible and `name` provides 256 writable bytes.
+        Driver::check(
+            unsafe { (driver.device_name)(name.as_mut_ptr(), name.len() as i32, 0) },
+            "visible device name",
+        )?;
+        // SAFETY: cuDeviceGetName returned a NUL-terminated name in this array.
+        let gpu_name = unsafe { CStr::from_ptr(name.as_ptr()) }
+            .to_string_lossy()
+            .into_owned();
+        let (mut major, mut minor) = (0, 0);
+        // SAFETY: the driver writes the compute capability of visible ordinal 0.
+        Driver::check(
+            unsafe { (driver.device_capability)(&mut major, &mut minor, 0) },
+            "visible device capability",
+        )?;
+        println!("selected_gpu ordinal=0 name={gpu_name:?} compute_capability={major}.{minor} visible_devices=1");
         let mut context = ptr::null_mut();
+        // SAFETY: ordinal 0 was confirmed as the only visible device; `context`
+        // is a live exclusive out-pointer for a retained primary context.
         Driver::check(
             unsafe { (driver.retain)(&mut context, 0) },
             "primary context retain",
         )?;
+        // SAFETY: the retained context belongs to this process and is made
+        // current on the same thread that owns all following driver calls.
         Driver::check(
             unsafe { (driver.set_current)(context) },
             "set current context",
@@ -238,22 +288,31 @@ mod linux {
                 bytes_per_call,
                 calls_per_direction,
                 total_transfer_bytes,
+                &gpu_name,
+                (major, minor),
             )?;
             for pinned in [false, true] {
                 let mut source = HostBuffer::allocate(&driver, bytes_each_direction, pinned)?;
                 let mut result = HostBuffer::allocate(&driver, bytes_each_direction, pinned)?;
                 let poison = vec![0xa5_u8; bytes_each_direction];
                 let mut device = 0;
+                // SAFETY: the selected context is current; the out-pointer is
+                // exclusive and the positive allocation size is bounded by the
+                // already checked transfer shape.
                 Driver::check(
                     unsafe { (driver.alloc)(&mut device, bytes_each_direction) },
                     "device allocation",
                 )?;
+                // SAFETY: `device` owns `bytes_each_direction` bytes and the
+                // initialized source allocation is live for the whole copy.
                 Driver::check(
                     unsafe {
                         (driver.upload)(device, source.const_pointer().cast(), bytes_each_direction)
                     },
                     "warm upload",
                 )?;
+                // SAFETY: the selected context is current; this synchronization
+                // completes the warm upload before the source is rewritten.
                 Driver::check(unsafe { (driver.synchronize)() }, "warm synchronize")?;
                 let mut h2d = Vec::with_capacity(11);
                 let mut d2h = Vec::with_capacity(11);
@@ -271,6 +330,8 @@ mod linux {
                     let start = Instant::now();
                     for group in 0..calls_per_direction {
                         let offset = group * bytes_per_call;
+                        // SAFETY: `offset + bytes_per_call <= bytes_each_direction`
+                        // for every group; source and device allocation remain live.
                         Driver::check(
                             unsafe {
                                 (driver.upload)(
@@ -282,6 +343,8 @@ mod linux {
                             "upload",
                         )?;
                     }
+                    // SAFETY: the selected context remains current; sync waits
+                    // for every upload before the D2H measurement begins.
                     Driver::check(unsafe { (driver.synchronize)() }, "upload synchronize")?;
                     h2d.push(elapsed_us(start));
 
@@ -289,6 +352,9 @@ mod linux {
                     let start = Instant::now();
                     for group in 0..calls_per_direction {
                         let offset = group * bytes_per_call;
+                        // SAFETY: the destination segment is uniquely borrowed
+                        // and within its allocation; the corresponding device
+                        // segment was initialized by the preceding uploads.
                         Driver::check(
                             unsafe {
                                 (driver.download)(
@@ -300,6 +366,8 @@ mod linux {
                             "download",
                         )?;
                     }
+                    // SAFETY: all submitted downloads target `result`; sync
+                    // completes them before host-side parity reads below.
                     Driver::check(unsafe { (driver.synchronize)() }, "download synchronize")?;
                     d2h.push(elapsed_us(start));
                     if result.bytes() != expected {
@@ -309,12 +377,16 @@ mod linux {
                         ));
                     }
 
+                    // SAFETY: poison covers the full live device allocation and
+                    // its host source remains immutably available until sync.
                     Driver::check(
                         unsafe {
                             (driver.upload)(device, poison.as_ptr().cast(), bytes_each_direction)
                         },
                         "full-return device poison",
                     )?;
+                    // SAFETY: the selected context is current and this waits for
+                    // the poisoning upload before the measured round trip.
                     Driver::check(
                         unsafe { (driver.synchronize)() },
                         "full-return poison synchronize",
@@ -323,6 +395,8 @@ mod linux {
                     let start = Instant::now();
                     for group in 0..calls_per_direction {
                         let offset = group * bytes_per_call;
+                        // SAFETY: source and device ranges are live and the
+                        // offset segment lies within both allocations.
                         Driver::check(
                             unsafe {
                                 (driver.upload)(
@@ -333,6 +407,8 @@ mod linux {
                             },
                             "full-return upload",
                         )?;
+                        // SAFETY: result has exclusive access, the device segment
+                        // was just written, and both offsets are in bounds.
                         Driver::check(
                             unsafe {
                                 (driver.download)(
@@ -344,6 +420,8 @@ mod linux {
                             "full-return download",
                         )?;
                     }
+                    // SAFETY: synchronization completes every upload/download
+                    // before parity reads or later device reuse/free.
                     Driver::check(unsafe { (driver.synchronize)() }, "full-return synchronize")?;
                     full_return.push(elapsed_us(start));
                     if result.bytes() != expected {
@@ -358,6 +436,8 @@ mod linux {
                 if pinned { "pinned" } else { "pageable" },
                 median(&mut h2d), median(&mut d2h), median(&mut full_return),
             );
+                // SAFETY: this thread's context is current and the previous
+                // synchronization completed all work using this allocation.
                 Driver::check(unsafe { (driver.free)(device) }, "device free")?;
             }
         }
