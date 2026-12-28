@@ -43,8 +43,7 @@ fn generated_quantity_conversion_uses_original_units_and_observes_carrier_loss()
                 &storage,
             )
             .unwrap();
-        let world = bare.world(&bounds, &storage).unwrap();
-        let units = UnitScope::new(world.types().units());
+        let units = bare.admitted_unit_world(&bounds, &storage).unwrap();
         let identities = SourceWitnessSupplier::new(emission)
             .supply(&package, &bounds, &storage)
             .unwrap()
@@ -53,8 +52,31 @@ fn generated_quantity_conversion_uses_original_units_and_observes_carrier_loss()
         let types = OriginalTypes {
             identities: &identities,
             nominal: None,
-            quantity_scope: Some((&package, world.types(), &units)),
+            quantity_scope: Some(&units),
+            type_environment: None,
         };
+        let independent = read_fixture(&compiled, None);
+        let independent_identities = SourceWitnessSupplier::new(emission)
+            .supply(&independent, &bounds, &storage)
+            .unwrap()
+            .identities
+            .unwrap();
+        assert!(!units.belongs_to(&independent));
+        assert_eq!(
+            try_with_generated_goal(
+                &independent,
+                OriginalTypes {
+                    identities: &independent_identities,
+                    nominal: None,
+                    quantity_scope: Some(&units),
+                    type_environment: None,
+                },
+                &bounds,
+                &storage,
+                |_, _| panic!("an independently admitted package cannot borrow this unit world"),
+            ),
+            Err(DiagnosticCode::ForeignOwner)
+        );
         with_generated_goal(&package, types, &bounds, &storage, |goal, _| {
             let mut events = Vec::new();
             let result = goal

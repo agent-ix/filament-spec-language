@@ -982,7 +982,7 @@ dependencies = [
 [[package]]
 name = "filament-checked"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=3a154763a33bbb3f2b0c66390b24dd257bd0490a#3a154763a33bbb3f2b0c66390b24dd257bd0490a"
+source = "git+https://github.com/agent-ix/filament-eval?rev=ce5a91a72597fe7bc83148f067644c5e8a12555f#ce5a91a72597fe7bc83148f067644c5e8a12555f"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
@@ -1021,7 +1021,7 @@ dependencies = [
 [[package]]
 name = "filament-eval"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=3a154763a33bbb3f2b0c66390b24dd257bd0490a#3a154763a33bbb3f2b0c66390b24dd257bd0490a"
+source = "git+https://github.com/agent-ix/filament-eval?rev=ce5a91a72597fe7bc83148f067644c5e8a12555f#ce5a91a72597fe7bc83148f067644c5e8a12555f"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -1035,7 +1035,7 @@ dependencies = [
 [[package]]
 name = "filament-eval-corpus"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=3a154763a33bbb3f2b0c66390b24dd257bd0490a#3a154763a33bbb3f2b0c66390b24dd257bd0490a"
+source = "git+https://github.com/agent-ix/filament-eval?rev=ce5a91a72597fe7bc83148f067644c5e8a12555f#ce5a91a72597fe7bc83148f067644c5e8a12555f"
 dependencies = [
  "filament-eval",
  "filament-exact",
@@ -2169,10 +2169,12 @@ name = "fsl-proof-ir"
 version = "0.1.0"
 dependencies = [
  "filament-contract-model",
+ "filament-eval",
  "filament-exact",
  "filament-semantic-value",
  "filament-verification-contracts",
  "fsl-eval-kernel",
+ "fsl-package-base",
  "ix-trace-rs",
  "serde",
  "serde_json",

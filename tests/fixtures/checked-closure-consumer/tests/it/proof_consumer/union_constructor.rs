@@ -129,6 +129,7 @@ fn with_union_goal(
             Nominal::Sum(SumDeclaration::Union(declaration), &arms),
         )),
         quantity_scope: None,
+        type_environment: None,
     };
     with_generated_goal(package, types, bounds, storage, |goal, binding| {
         check(goal, binding, row);

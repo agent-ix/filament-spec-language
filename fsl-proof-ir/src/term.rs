@@ -209,6 +209,8 @@ pub enum Cause {
     Domain(LawId),
     /// The semantic reason retained by a reached checked law.
     Semantic(LawId, filament_exact::SemanticStop),
+    /// The checked collection operation reached an unavailable source occurrence.
+    UnavailableOccurrence(LawId, usize),
     /// The checked site has no matching implementation binding.
     Binding(SiteId),
     /// The original checked occurrence has no supported reading in this route.

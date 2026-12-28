@@ -1512,13 +1512,18 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         claim: &fsl_analyze::analyze::document::ValueClaim,
     ) -> Result<fsl_semantics::family::ClaimExtent, GeneratePackageItemError> {
-        use fsl_analyze::analyze::document::ValueClaim;
+        use fsl_analyze::analyze::document::{
+            clause_target, package_value_claim, ClauseTarget, ValueClaim,
+        };
         use fsl_package_read::input_preparation::InputPreparation;
         use fsl_package_read::CallableReadFailure;
         use fsl_semantics::family::requirements::{classify_extent, ClassifyFailure};
         use fsl_semantics::family::ClaimExtent;
 
-        let ValueClaim::Clause { function, .. } = claim else {
+        let ValueClaim::Clause {
+            function, claim, ..
+        } = claim
+        else {
             return Ok(ClaimExtent::Bounded);
         };
         let unread = |reason: String| GeneratePackageItemError::FunctionClauseUnread {
@@ -1566,6 +1571,26 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 self.storage,
             )
             .map_err(|failure| native_join(Box::new(failure)))?;
+        let original_clause =
+            package_value_claim(&bare, &function.name, None, self.bounds, self.storage)?;
+        if !matches!(original_clause, Some(ValueClaim::Clause { claim: original, .. }) if original == *claim)
+        {
+            return match clause_target(&bare, function, claim, self.bounds, self.storage) {
+                ClauseTarget::Target(target) => Ok(target
+                    .clause_extent()
+                    .cloned()
+                    .unwrap_or(ClaimExtent::Bounded)),
+                ClauseTarget::NotAForm => Err(GeneratePackageItemError::FunctionNotAForm {
+                    function: function.name.clone(),
+                }),
+                ClauseTarget::Unread(fsl_replay::value_check::PackageSelection::Selection(
+                    fsl_replay::value_check::ValueCheckSelection::Stopped(stop),
+                )) => Err(GeneratePackageItemError::Stopped(stop)),
+                ClauseTarget::Unread(_) => Err(unread(
+                    "the selected function claim is not a package form yet".to_owned(),
+                )),
+            };
+        }
         let declaration = self.occurrence(
             self.required_node_key(&function.node)?,
             function.declaration.role.as_wire(),

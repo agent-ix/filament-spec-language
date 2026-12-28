@@ -783,14 +783,26 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             }
         }
         if matches!(exact, ExactApplication::QuantityConvert(_)) {
-            let [operand] = operands else {
-                return Err(self.invalid());
-            };
+            let operand = operands.first().ok_or_else(|| self.invalid())?;
             let scope = self
                 .declarations
                 .quantity_scope(self.original.occurrence().package())
                 .ok_or_else(|| self.missing())?;
+            if !scope.belongs_to(self.original.occurrence().package()) {
+                return Err(Diagnostic::at(
+                    DiagnosticCode::ForeignOwner,
+                    self.original.occurrence(),
+                )
+                .into());
+            }
             law.bind_quantity(operand.domain, scope);
+        }
+        if matches!(exact, ExactApplication::CollectionRemoveOne(_)) {
+            let types = self
+                .declarations
+                .type_environment(self.original.occurrence().package())
+                .ok_or_else(|| self.missing())?;
+            law.bind_collection_types(types);
         }
         let CheckedTerm::Application {
             operation,

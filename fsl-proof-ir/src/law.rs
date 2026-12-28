@@ -33,6 +33,7 @@ pub enum ScalarObservation {
 pub(crate) enum ScalarEvaluation {
     Value(Value, Option<ScalarObservation>),
     Quantity(fsl_eval_kernel::quantity_conversion::QuantityConversion),
+    IncompleteCollection(usize),
 }
 
 impl ScalarEvaluation {
@@ -43,6 +44,7 @@ impl ScalarEvaluation {
     ) -> Result<Option<ScalarObservation>, Stop> {
         match self {
             Self::Value(_, event) => Ok(event.take()),
+            Self::IncompleteCollection(_) => Ok(None),
             Self::Quantity(conversion) => Ok(conversion
                 .copy_loss(bounds, storage)?
                 .map(ScalarObservation::DecimalLoss)),
@@ -56,6 +58,9 @@ impl ScalarEvaluation {
     ) -> Result<Value, Stop> {
         match self {
             Self::Value(value, _) => Ok(value),
+            Self::IncompleteCollection(_) => {
+                unreachable!("the original incomplete collection is settled first")
+            }
             Self::Quantity(conversion) => conversion
                 .into_quantity(bounds, storage)
                 .map(Value::Quantity),
@@ -150,6 +155,7 @@ pub struct CatalogLaw<'a> {
     checked: &'a CheckedApplicationOperation,
     profile: Option<Profile>,
     quantity: Option<QuantitySource<'a>>,
+    collection_types: Option<&'a filament_semantic_value::declaration::TypeEnvironment>,
 }
 
 impl<'a> CatalogLaw<'a> {
@@ -165,6 +171,7 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: Some(profile),
             quantity: None,
+            collection_types: None,
         })
     }
 
@@ -177,6 +184,7 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: None,
             quantity: None,
+            collection_types: None,
         };
         law.exact_application()?;
         Some(law)
@@ -190,6 +198,7 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: None,
             quantity: None,
+            collection_types: None,
         })
     }
 
@@ -200,6 +209,7 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: None,
             quantity: None,
+            collection_types: None,
         };
         law.collection_visit()?;
         Some(law)
@@ -263,22 +273,25 @@ impl<'a> CatalogLaw<'a> {
     pub(crate) fn bind_quantity(
         &mut self,
         domain: &'a ValueType,
-        (types, units): (
-            &'a filament_semantic_value::declaration::TypeEnvironment,
-            &'a filament_semantic_value::quantity::UnitScope<'a>,
-        ),
+        units: &'a fsl_package_base::unit_world::AdmittedUnitWorld<'a>,
     ) {
-        self.quantity = Some(QuantitySource {
-            domain,
-            types,
-            units,
-        });
+        self.quantity = Some(QuantitySource { domain, units });
+    }
+
+    pub(crate) fn bind_collection_types(
+        &mut self,
+        types: &'a filament_semantic_value::declaration::TypeEnvironment,
+    ) {
+        self.collection_types = Some(types);
     }
 
     pub(crate) fn exact_application(&self) -> Option<ExactApplication<'a>> {
         match self.operation {
             OperationId::QuantityConvert => {
                 QuantityApplication::from_checked(self).map(ExactApplication::QuantityConvert)
+            }
+            OperationId::CollectionRemoveOne => {
+                Some(ExactApplication::CollectionRemoveOne(self.collection_types))
             }
             OperationId::IeeeToFloat32
             | OperationId::IeeeToFloat64
@@ -329,6 +342,8 @@ pub(crate) enum ExactApplication<'a> {
     CollectionContains,
     CollectionConvert,
     CollectionFlatten,
+    CollectionDropFirst(CollectionKind),
+    CollectionRemoveOne(Option<&'a filament_semantic_value::declaration::TypeEnvironment>),
     Ieee(IeeeConversion),
 }
 
@@ -429,6 +444,35 @@ impl ExactApplication<'_> {
                 }
                 _ => false,
             },
+            Self::CollectionDropFirst(kind) if operands.len() == 1 => {
+                match (operands.next(), result) {
+                    (Some(ValueType::Collection(source)), ValueType::Collection(target)) => {
+                        source.kind() == kind
+                            && target.kind() == kind
+                            && source
+                                .element()
+                                .try_eq_bounded(target.element(), bounds, storage)?
+                    }
+                    _ => false,
+                }
+            }
+            Self::CollectionRemoveOne(_) if operands.len() == 2 => {
+                match (operands.next(), operands.next(), result) {
+                    (
+                        Some(ValueType::Collection(source)),
+                        Some(probe),
+                        ValueType::Collection(target),
+                    ) => {
+                        source.kind() == target.kind()
+                            && source
+                                .element()
+                                .try_eq_bounded(target.element(), bounds, storage)?
+                            && source.element().try_eq_bounded(probe, bounds, storage)?
+                    }
+                    _ => false,
+                }
+            }
+            Self::CollectionDropFirst(_) | Self::CollectionRemoveOne(_) => false,
             Self::CollectionContains | Self::CollectionConvert | Self::CollectionFlatten => false,
             Self::Ieee(conversion) => {
                 operands.len() == 1
@@ -446,6 +490,31 @@ impl ExactApplication<'_> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<ScalarEvaluation>, Stop> {
+        use filament_eval::collection::{
+            drop_first_with_bounds, remove_one_with_bounds, RemovalOutcome,
+        };
+        match (self, operands) {
+            (Self::CollectionDropFirst(_), [Value::Collection(source)]) => {
+                return match drop_first_with_bounds(source, bounds, storage) {
+                    Ok(Outcome::Completed(value)) => Ok(Some(ScalarEvaluation::Value(value, None))),
+                    Ok(Outcome::Stopped(stop)) => Err(stop),
+                    Err(_) => Ok(None),
+                };
+            }
+            (Self::CollectionRemoveOne(Some(types)), [Value::Collection(source), probe]) => {
+                return match remove_one_with_bounds(source, probe, types, bounds, storage) {
+                    Ok(RemovalOutcome::Kernel(Outcome::Completed(value))) => {
+                        Ok(Some(ScalarEvaluation::Value(value, None)))
+                    }
+                    Ok(RemovalOutcome::Kernel(Outcome::Stopped(stop))) => Err(stop),
+                    Ok(RemovalOutcome::Incomplete(unavailable)) => Ok(Some(
+                        ScalarEvaluation::IncompleteCollection(unavailable.index()),
+                    )),
+                    Err(_) => Ok(None),
+                };
+            }
+            _ => {}
+        }
         if let Self::QuantityConvert(conversion) = self {
             let [operand] = operands else {
                 return Ok(None);
@@ -669,6 +738,14 @@ const STRICT_EXACT: &[(OperationId, ExactApplication<'static>)] = &[
     (
         OperationId::CollectionFlatten,
         ExactApplication::CollectionFlatten,
+    ),
+    (
+        OperationId::CollectionSequenceDropFirst,
+        ExactApplication::CollectionDropFirst(CollectionKind::Sequence),
+    ),
+    (
+        OperationId::CollectionOrderedSetDropFirst,
+        ExactApplication::CollectionDropFirst(CollectionKind::OrderedSet),
     ),
 ];
 

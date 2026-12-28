@@ -654,14 +654,19 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
     fn quantity_scope(
         &self,
         package: &'a CheckedPackageV2,
-    ) -> Option<(
-        &'a filament_semantic_value::declaration::TypeEnvironment,
-        &'a filament_semantic_value::quantity::UnitScope<'a>,
-    )> {
+    ) -> Option<&'a fsl_proof_ir::shape::AdmittedUnitWorld<'a>> {
         if !std::ptr::eq(package, self.original.package) {
             return None;
         }
         self.declarations.quantity_scope(package)
+    }
+
+    fn type_environment(
+        &self,
+        package: &'a CheckedPackageV2,
+    ) -> Option<&'a filament_semantic_value::declaration::TypeEnvironment> {
+        std::ptr::eq(package, self.original.package)
+            .then(|| self.original.prepared.model().type_environment())
     }
 
     fn inferred_type(
