@@ -3,8 +3,8 @@
 
 use filament_contract_model::CheckedApplicationOperation;
 use filament_exact::{
-    order_numbers, Bounds, OrderedOperands, OrderingOperator, Outcome, Stop, StorageBudget, Value,
-    ValueType,
+    evaluate_integer_arithmetic, order_numbers, Bounds, IntegerArithmetic, OrderedOperands,
+    OrderingOperator, Outcome, Stop, StorageBudget, Value, ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -145,7 +145,16 @@ impl<'a> CatalogLaw<'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum ExactApplication {
     IntegerOrder(OrderingOperator),
+    IntegerNegate,
+    IntegerBinary(IntegerBinary),
     BooleanNot,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum IntegerBinary {
+    Add,
+    Subtract,
+    Multiply,
 }
 
 impl ExactApplication {
@@ -154,16 +163,23 @@ impl ExactApplication {
         mut operands: impl ExactSizeIterator<Item = &'a ValueType>,
         result: &ValueType,
     ) -> bool {
-        if result != &ValueType::Boolean {
-            return false;
-        }
+        let is_integer =
+            |operand: &ValueType| matches!(operand, ValueType::Integer | ValueType::Int(_));
         match self {
             Self::IntegerOrder(_) => {
-                operands.len() == 2
-                    && operands
-                        .all(|operand| matches!(operand, ValueType::Integer | ValueType::Int(_)))
+                result == &ValueType::Boolean && operands.len() == 2 && operands.all(is_integer)
             }
-            Self::BooleanNot => operands.len() == 1 && operands.next() == Some(&ValueType::Boolean),
+            Self::IntegerNegate => {
+                result == &ValueType::Integer && operands.len() == 1 && operands.all(is_integer)
+            }
+            Self::IntegerBinary(_) => {
+                result == &ValueType::Integer && operands.len() == 2 && operands.all(is_integer)
+            }
+            Self::BooleanNot => {
+                result == &ValueType::Boolean
+                    && operands.len() == 1
+                    && operands.next() == Some(&ValueType::Boolean)
+            }
         }
     }
 
@@ -174,9 +190,9 @@ impl ExactApplication {
         storage: &StorageBudget,
     ) -> Result<Option<Value>, Stop> {
         bounds.poll()?;
-        match (self, operands) {
+        let arithmetic = match (self, operands) {
             (Self::IntegerOrder(operator), [Value::Integer(left), Value::Integer(right)]) => {
-                match order_numbers(
+                return match order_numbers(
                     operator,
                     OrderedOperands::Integers(left, right),
                     bounds,
@@ -184,15 +200,40 @@ impl ExactApplication {
                 ) {
                     Outcome::Completed(value) => Ok(Some(Value::Boolean(value))),
                     Outcome::Stopped(stop) => Err(stop),
+                };
+            }
+            (Self::BooleanNot, [Value::Boolean(value)]) => return Ok(Some(Value::Boolean(!value))),
+            (Self::IntegerNegate, [Value::Integer(operand)]) => IntegerArithmetic::Negate(operand),
+            (Self::IntegerBinary(operator), [Value::Integer(left), Value::Integer(right)]) => {
+                match operator {
+                    IntegerBinary::Add => IntegerArithmetic::Add(left, right),
+                    IntegerBinary::Subtract => IntegerArithmetic::Subtract(left, right),
+                    IntegerBinary::Multiply => IntegerArithmetic::Multiply(left, right),
                 }
             }
-            (Self::BooleanNot, [Value::Boolean(value)]) => Ok(Some(Value::Boolean(!value))),
-            _ => Ok(None),
+            _ => return Ok(None),
+        };
+        match evaluate_integer_arithmetic(arithmetic, None, bounds, storage) {
+            Outcome::Completed(value) => Ok(Some(Value::Integer(value))),
+            Outcome::Stopped(stop) => Err(stop),
         }
     }
 }
 
 const STRICT_EXACT: &[(OperationId, ExactApplication)] = &[
+    (OperationId::IntegerNegate, ExactApplication::IntegerNegate),
+    (
+        OperationId::IntegerAdd,
+        ExactApplication::IntegerBinary(IntegerBinary::Add),
+    ),
+    (
+        OperationId::IntegerSub,
+        ExactApplication::IntegerBinary(IntegerBinary::Subtract),
+    ),
+    (
+        OperationId::IntegerMul,
+        ExactApplication::IntegerBinary(IntegerBinary::Multiply),
+    ),
     (
         OperationId::IntegerLt,
         ExactApplication::IntegerOrder(OrderingOperator::Less),

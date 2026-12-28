@@ -633,4 +633,17 @@ function advance using v(input: Integer): Integer pure { input + 1 }
         goal.reify(goal.evidence(), Eval::Val(Value::Integer(Integer::from(4_u64)), ())),
         Ok(Eval::Val(GoalValue::Defined(Value::Integer(value)), ())) if value.to_u64() == Some(4)
     ));
+    let mut reads = 0;
+    let evaluated = goal
+        .evaluate(|_, site| {
+            reads += 1;
+            assert!(std::ptr::eq(site.read().occurrence().original(), input_node));
+            Eval::Val(Value::Integer(Integer::from(3_u64)), ())
+        })
+        .unwrap();
+    assert_eq!(reads, 1);
+    assert!(matches!(
+        evaluated,
+        Eval::Val(GoalValue::Defined(Value::Integer(value)), ()) if value.to_u64() == Some(4)
+    ));
 }
