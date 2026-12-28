@@ -6,7 +6,7 @@ use crate::value_wire::{
     validate_element_shape, ValueWireContext, ValueWireError,
 };
 use alloc::{borrow::ToOwned, boxed::Box, string::String, vec::Vec};
-use filament_canonical::{Encode, Sink, Writer};
+use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use filament_exact::{NodeKey, Origin, PathSegmentView, Role};
 use filament_semantic_value::{
     provenance::OccurrenceKey,
@@ -171,85 +171,7 @@ fn deserialize_map_key<'de, D>(decoder: D) -> Result<Box<RawValue>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    struct UniqueJson(serde_json::Value);
-    impl<'de> serde::Deserialize<'de> for UniqueJson {
-        fn deserialize<D>(decoder: D) -> Result<Self, D::Error>
-        where
-            D: serde::Deserializer<'de>,
-        {
-            struct UniqueVisitor;
-            impl<'de> serde::de::Visitor<'de> for UniqueVisitor {
-                type Value = UniqueJson;
-
-                fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                    formatter.write_str("a JSON value without duplicate object members")
-                }
-
-                fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
-                    Ok(UniqueJson(serde_json::Value::Null))
-                }
-
-                fn visit_bool<E: serde::de::Error>(self, value: bool) -> Result<Self::Value, E> {
-                    Ok(UniqueJson(serde_json::Value::Bool(value)))
-                }
-
-                fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Self::Value, E> {
-                    Ok(UniqueJson(serde_json::Value::Number(value.into())))
-                }
-
-                fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Self::Value, E> {
-                    Ok(UniqueJson(serde_json::Value::Number(value.into())))
-                }
-
-                fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<Self::Value, E> {
-                    serde_json::Number::from_f64(value)
-                        .map(serde_json::Value::Number)
-                        .map(UniqueJson)
-                        .ok_or_else(|| E::custom("non-finite JSON number"))
-                }
-
-                fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
-                    Ok(UniqueJson(serde_json::Value::String(value.to_owned())))
-                }
-
-                fn visit_string<E: serde::de::Error>(
-                    self,
-                    value: String,
-                ) -> Result<Self::Value, E> {
-                    Ok(UniqueJson(serde_json::Value::String(value)))
-                }
-
-                fn visit_seq<A: serde::de::SeqAccess<'de>>(
-                    self,
-                    mut sequence: A,
-                ) -> Result<Self::Value, A::Error> {
-                    let mut values = Vec::new();
-                    while let Some(value) = sequence.next_element::<UniqueJson>()? {
-                        values.push(value.0);
-                    }
-                    Ok(UniqueJson(serde_json::Value::Array(values)))
-                }
-
-                fn visit_map<A: serde::de::MapAccess<'de>>(
-                    self,
-                    mut map: A,
-                ) -> Result<Self::Value, A::Error> {
-                    let mut values = serde_json::Map::new();
-                    while let Some((key, value)) = map.next_entry::<String, UniqueJson>()? {
-                        if values.insert(key, value.0).is_some() {
-                            return Err(serde::de::Error::custom("duplicate JSON object member"));
-                        }
-                    }
-                    Ok(UniqueJson(serde_json::Value::Object(values)))
-                }
-            }
-            decoder.deserialize_any(UniqueVisitor)
-        }
-    }
-
-    let value = UniqueJson::deserialize(decoder)?.0;
-    let text = serde_json::to_string(&value).map_err(serde::de::Error::custom)?;
-    RawValue::from_string(text).map_err(serde::de::Error::custom)
+    Box::<RawValue>::deserialize(decoder)
 }
 
 // Wire equality compares the retained canonical element text; native semantic
@@ -286,6 +208,60 @@ impl filament_canonical::FixedShape for RuntimeIndexWire {
 }
 
 impl RuntimeValuePathWire {
+    /// Decode a path directly from an admitted canonical node. Map keys are
+    /// handed to the iterative typed-value reader without serde buffering.
+    pub(crate) fn read_admitted_node<E>(
+        node: NodeRef<'_>,
+        keys: ValueWireContext<'_>,
+        before: &mut impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<RuntimeValuePath, PathProjectionError<E>> {
+        let limits = keys.limits();
+        limits
+            .bounds
+            .poll()
+            .map_err(ValueWireError::from)
+            .map_err(PathProjectionError::Wire)?;
+        let [kind, root, steps] = path_object_fields(node, ["kind", "root", "steps"])?;
+        if path_node_text(kind)? != "runtime_value" {
+            return Err(ValueWireError::Shape("path kind").into());
+        }
+        let [observation, subject] = path_object_fields(root, ["observation", "subject"])?;
+        let [authority, identity] = path_object_fields(observation, ["authority", "identity"])?;
+        let authority = path_owned_text(authority, before)?;
+        let identity = path_owned_text(identity, before)?;
+        let subject = path_read_subject(subject, keys, before)?;
+        let Node::Array(mut step_nodes) = steps.node() else {
+            return Err(ValueWireError::Shape("path steps").into());
+        };
+        let mut decoded_steps = Vec::new();
+        let step_bytes = step_nodes
+            .len()
+            .checked_mul(core::mem::size_of::<ValuePathStep>())
+            .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
+        before(step_bytes).map_err(PathProjectionError::Admission)?;
+        decoded_steps
+            .try_reserve_exact(step_nodes.len())
+            .map_err(|_| {
+                ValueWireError::Stopped(filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::Allocation {
+                        requested_bytes: step_bytes,
+                    },
+                ))
+            })?;
+        for step in &mut step_nodes {
+            limits.bounds.poll().map_err(ValueWireError::from)?;
+            decoded_steps.push(path_read_step(step, keys, before)?);
+        }
+        Ok(RuntimeValuePath {
+            observation: ObservationIdentity {
+                authority,
+                identity,
+            },
+            subject,
+            steps: decoded_steps,
+        })
+    }
+
     /// Write the canonical path while treating map-key JSON as a canonical
     /// value tree. `serde_json::RawValue`'s private marker is not part of the
     /// canonical wire protocol and must never cross this boundary.
@@ -709,6 +685,220 @@ impl RuntimeValuePathWire {
                 })
                 .collect::<Result<_, ValueWireError>>()?,
         })
+    }
+}
+
+fn path_object_fields<'a, const N: usize>(
+    node: NodeRef<'a>,
+    expected: [&str; N],
+) -> Result<[NodeRef<'a>; N], ValueWireError> {
+    let Node::Object(mut members) = node.node() else {
+        return Err(ValueWireError::Shape("path object"));
+    };
+    if members.len() != N {
+        return Err(ValueWireError::Shape("path object field count"));
+    }
+    let mut fields = [node; N];
+    for ((field, expected), (name, value)) in fields.iter_mut().zip(expected).zip(&mut members) {
+        if name != expected {
+            return Err(ValueWireError::Shape("path object member"));
+        }
+        *field = value;
+    }
+    Ok(fields)
+}
+
+fn path_node_text(node: NodeRef<'_>) -> Result<&str, ValueWireError> {
+    match node.node() {
+        Node::String(value) => Ok(value),
+        _ => Err(ValueWireError::Shape("path text")),
+    }
+}
+
+fn path_field<'a>(node: NodeRef<'a>, name: &str) -> Result<NodeRef<'a>, ValueWireError> {
+    node.get(name)
+        .ok_or(ValueWireError::Shape("missing path field"))
+}
+
+fn path_owned_text<E>(
+    node: NodeRef<'_>,
+    before: &mut impl FnMut(usize) -> Result<(), E>,
+) -> Result<String, PathProjectionError<E>> {
+    let text = path_node_text(node)?;
+    before(text.len()).map_err(PathProjectionError::Admission)?;
+    Ok(text.to_owned())
+}
+
+fn path_read_subject<E>(
+    node: NodeRef<'_>,
+    keys: ValueWireContext<'_>,
+    before: &mut impl FnMut(usize) -> Result<(), E>,
+) -> Result<ValuePathSubject, PathProjectionError<E>> {
+    let tag = path_node_text(path_field(node, "tag")?)?;
+    let w = keys.limits();
+    match tag {
+        "object" => {
+            path_validate_fields(node, &["object_identity", "tag", "type", "universe"])?;
+            let reference = reference_of(
+                keys,
+                path_node_text(path_field(node, "universe")?)?,
+                path_node_text(path_field(node, "type")?)?,
+                path_owned_text(path_field(node, "object_identity")?, before)?,
+            )?;
+            Ok(ValuePathSubject::Object(reference))
+        }
+        "population" => {
+            path_validate_fields(node, &["tag", "universe"])?;
+            Ok(ValuePathSubject::Population(spelled(
+                crate::identity_text::universe_from_text(
+                    path_node_text(path_field(node, "universe")?)?,
+                    &w,
+                ),
+                "universe",
+            )?))
+        }
+        "built" => {
+            path_validate_fields(node, &["occurrence", "tag"])?;
+            let occurrence = path_field(node, "occurrence")?;
+            path_validate_fields(occurrence, &["node_id", "ordinal", "role"])?;
+            let occurrence = OccurrenceWire {
+                node_id: path_owned_text(path_field(occurrence, "node_id")?, before)?,
+                role: path_owned_text(path_field(occurrence, "role")?, before)?,
+                ordinal: path_runtime_index(path_field(occurrence, "ordinal")?)?,
+            };
+            Ok(ValuePathSubject::Built(occurrence.read(&w)?))
+        }
+        "invocation" => {
+            let has_parameter = node.get("parameter").is_some();
+            if has_parameter {
+                path_validate_fields(node, &["binding", "invocation", "parameter", "tag"])?;
+            } else {
+                path_validate_fields(node, &["binding", "invocation", "tag"])?;
+            }
+            let binding = match (
+                path_node_text(path_field(node, "binding")?)?,
+                node.get("parameter"),
+            ) {
+                ("parameter", Some(parameter)) => {
+                    InvocationBinding::Parameter(path_owned_text(parameter, before)?)
+                }
+                ("result", None) => InvocationBinding::Result,
+                ("receiver", None) => InvocationBinding::Receiver,
+                _ => return Err(ValueWireError::Shape("invocation binding").into()),
+            };
+            let invocation = path_field(node, "invocation")?;
+            let invocation = if let Some(namespace) = invocation.get("revision_namespace") {
+                path_validate_fields(
+                    invocation,
+                    &["authority", "identity", "revision", "revision_namespace"],
+                )?;
+                InvocationIdentity::Document(InvocationDocumentRef {
+                    authority: path_owned_text(path_field(invocation, "authority")?, before)?,
+                    identity: path_owned_text(path_field(invocation, "identity")?, before)?,
+                    revision_namespace: path_owned_text(namespace, before)?,
+                    revision: path_owned_text(path_field(invocation, "revision")?, before)?,
+                })
+            } else {
+                path_validate_fields(invocation, &["authority", "identity"])?;
+                InvocationIdentity::Observation(ObservationIdentity {
+                    authority: path_owned_text(path_field(invocation, "authority")?, before)?,
+                    identity: path_owned_text(path_field(invocation, "identity")?, before)?,
+                })
+            };
+            Ok(ValuePathSubject::Invocation {
+                invocation,
+                binding,
+            })
+        }
+        _ => Err(ValueWireError::Shape("path subject tag").into()),
+    }
+}
+
+fn path_read_step<E>(
+    node: NodeRef<'_>,
+    keys: ValueWireContext<'_>,
+    before: &mut impl FnMut(usize) -> Result<(), E>,
+) -> Result<ValuePathStep, PathProjectionError<E>> {
+    let tag = path_node_text(path_field(node, "tag")?)?;
+    match tag {
+        "field" => {
+            path_validate_fields(node, &["name", "tag"])?;
+            Ok(ValuePathStep::Field(path_owned_text(
+                path_field(node, "name")?,
+                before,
+            )?))
+        }
+        "member" => {
+            path_validate_fields(node, &["name", "tag"])?;
+            Ok(ValuePathStep::Member(path_owned_text(
+                path_field(node, "name")?,
+                before,
+            )?))
+        }
+        "option_value" => {
+            path_validate_fields(node, &["tag"])?;
+            Ok(ValuePathStep::OptionValue)
+        }
+        "index" => {
+            path_validate_fields(node, &["index", "tag"])?;
+            Ok(ValuePathStep::Index(path_runtime_index(path_field(
+                node, "index",
+            )?)?))
+        }
+        "map_key" => {
+            path_validate_fields(node, &["key", "tag"])?;
+            Ok(ValuePathStep::MapKey(crate::value_wire::decode_element(
+                path_field(node, "key")?,
+                keys,
+            )?))
+        }
+        "reference" => {
+            path_validate_fields(node, &["object", "tag"])?;
+            let object = path_field(node, "object")?;
+            path_validate_fields(object, &["object_identity", "type", "universe"])?;
+            Ok(ValuePathStep::Reference(reference_of(
+                keys,
+                path_node_text(path_field(object, "universe")?)?,
+                path_node_text(path_field(object, "type")?)?,
+                path_owned_text(path_field(object, "object_identity")?, before)?,
+            )?))
+        }
+        _ => Err(ValueWireError::Shape("path step tag").into()),
+    }
+}
+
+fn path_validate_fields(node: NodeRef<'_>, expected: &[&str]) -> Result<(), ValueWireError> {
+    let Node::Object(mut members) = node.node() else {
+        return Err(ValueWireError::Shape("path object"));
+    };
+    if members.len() != expected.len() {
+        return Err(ValueWireError::Shape("path object field count"));
+    }
+    for expected in expected {
+        let Some((name, _)) = members.next() else {
+            return Err(ValueWireError::Shape("path object member"));
+        };
+        if name != *expected {
+            return Err(ValueWireError::Shape("path object member"));
+        }
+    }
+    Ok(())
+}
+
+fn path_runtime_index(node: NodeRef<'_>) -> Result<u64, ValueWireError> {
+    match node.node() {
+        Node::Number(number) => number
+            .text()
+            .parse::<u64>()
+            .ok()
+            .filter(|value| *value <= 9_007_199_254_740_991)
+            .ok_or(ValueWireError::Integer("path index")),
+        Node::String(text) => text
+            .parse::<u64>()
+            .ok()
+            .filter(|value| *value > 9_007_199_254_740_991 && value.to_string() == text)
+            .ok_or(ValueWireError::Integer("path index")),
+        _ => Err(ValueWireError::Shape("path index")),
     }
 }
 
