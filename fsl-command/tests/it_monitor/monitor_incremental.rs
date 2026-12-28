@@ -2073,7 +2073,7 @@ fn later_timestamped_progress_refusal_rolls_back_sorted_and_drained_prefix() {
     let base = limits(DEFAULT_RETAINED_POSITIONS);
     let bounded = MonitorLimits {
         clause: fsl_replay::spine::CarriedClauseLimits {
-            covered_positions: 5,
+            covered_positions: 6,
             ..base.clause
         },
         ..base
@@ -2103,6 +2103,7 @@ fn later_timestamped_progress_refusal_rolls_back_sorted_and_drained_prefix() {
     let three = text(3);
     let four = text(4);
     let five = text(5);
+    let six = text(9);
     let mut failed = open();
     let mut uninterrupted = open();
     for session in [&mut failed, &mut uninterrupted] {
@@ -2119,22 +2120,25 @@ fn later_timestamped_progress_refusal_rolls_back_sorted_and_drained_prefix() {
         let settled = session.step(at(&two, 4, 0), &cancel).unwrap();
         assert!(settled.statuses[0].1.is_settled());
         assert!(!settled.statuses[1].1.is_settled());
+        let settled = session.step(at(&six, 5, 0), &cancel).unwrap();
+        assert!(settled.statuses.iter().all(|(_, status)| status.is_settled()));
     }
     let before = failed.checkpoint().unwrap();
     assert_eq!(before.as_bytes(), uninterrupted.checkpoint().unwrap().as_bytes());
 
-    let Err(StageFailure::Limit(limit)) = failed.assert_progress(progress(4), &cancel) else {
+    let Err(StageFailure::Limit(limit)) = failed.assert_progress(progress(5), &cancel) else {
         panic!("the later clause's prior covered row pushes it over the ledger limit");
     };
     assert_eq!(limit.setting(), fsl_foundation::Setting::ProgressCoveredPositions);
-    assert_eq!(limit.configured_bound(), 5);
-    assert_eq!(limit.actual(), 6);
+    assert_eq!(limit.configured_bound(), 6);
+    assert_eq!(limit.actual(), 7);
     assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
 
-    // The accepted lower watermark leaves only the tied suffix. Its stored
-    // order proves the earlier slot sorted and drained before the refusal.
-    let recovered = failed.assert_progress(progress(3), &cancel).unwrap();
-    let control = uninterrupted.assert_progress(progress(3), &cancel).unwrap();
+    // The accepted lower watermark leaves the tied suffix and next record.
+    // Their stored order proves the earlier slot sorted and drained before
+    // the refusal.
+    let recovered = failed.assert_progress(progress(4), &cancel).unwrap();
+    let control = uninterrupted.assert_progress(progress(4), &cancel).unwrap();
     assert_eq!(
         recovered
             .statuses
@@ -2157,11 +2161,12 @@ fn later_timestamped_progress_refusal_rolls_back_sorted_and_drained_prefix() {
     )
     .unwrap();
     let retained = progress_state["positions"].as_array().unwrap();
-    assert_eq!(retained.len(), 2);
+    assert_eq!(retained.len(), 3);
     assert_eq!(retained[0]["stamp"], 4);
     assert_eq!(retained[0]["order"]["key"], 0);
     assert_eq!(retained[1]["stamp"], 4);
     assert_eq!(retained[1]["order"]["key"], 9);
+    assert_eq!(retained[2]["stamp"], 5);
 
     let next_failed = failed.step(at(&zero, 5, 0), &cancel).unwrap();
     let next_control = uninterrupted.step(at(&zero, 5, 0), &cancel).unwrap();
