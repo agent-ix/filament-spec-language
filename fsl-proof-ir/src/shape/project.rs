@@ -10,7 +10,8 @@ use filament_exact::{
     Bounds, CardinalityBound, EffectiveId, Needed, NodeKey, PhysicalStop, PopulationId, Stop,
     StorageBudget, StorageLease, UnionMember, ValueType,
 };
-use filament_semantic_value::{declaration::TypeEnvironment, quantity::UnitScope};
+use filament_semantic_value::declaration::TypeEnvironment;
+use fsl_package_base::unit_world::AdmittedUnitWorld;
 use ix_trace_rs::implements;
 
 use super::{
@@ -113,11 +114,12 @@ impl<'path, 'a> DomainSite<'path, 'a> {
 pub trait Declarations<'a> {
     /// The existing FSL identity rows used to project checked term domains.
     fn exact_identities(&self) -> &SelectedExactIdentities;
-    /// Borrow the selected package's original declaration and unit scope.
-    fn quantity_scope(
-        &self,
-        _package: &'a CheckedPackageV2,
-    ) -> Option<(&'a TypeEnvironment, &'a UnitScope<'a>)> {
+    /// Borrow the selected package's original authenticated unit scope.
+    fn quantity_scope(&self, _package: &'a CheckedPackageV2) -> Option<&'a AdmittedUnitWorld<'a>> {
+        None
+    }
+    /// Borrow the original type environment for collection membership.
+    fn type_environment(&self, _package: &'a CheckedPackageV2) -> Option<&'a TypeEnvironment> {
         None
     }
     /// A retained Exact type for the checked intermediate node in this package.

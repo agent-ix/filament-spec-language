@@ -5,7 +5,7 @@ use filament_exact::{Bounds, SemanticStop, Stop, Value};
 use fsl_eval_kernel::collections::{Shape as QueryShape, Spec, ValueCollectionHalt};
 use ix_trace_rs::implements;
 
-use crate::law::{CollectionVisit, Law, OperationId, Recipe, ScalarObservation};
+use crate::law::{CollectionVisit, Law, OperationId, Recipe, ScalarEvaluation, ScalarObservation};
 use crate::shape::Size;
 use crate::term::storage as memory;
 use crate::term::{
@@ -426,6 +426,15 @@ impl<'program, 'source> Goal<'program, 'source> {
                     let value = match value {
                         Ok(value) => {
                             let mut value = value.ok_or_else(invalid)?;
+                            if let ScalarEvaluation::IncompleteCollection(index) = value {
+                                return self.reify(
+                                    self.evidence(),
+                                    Eval::Incomplete(
+                                        instruction.site(),
+                                        Cause::UnavailableOccurrence(*law_id, index),
+                                    ),
+                                );
+                            }
                             if let Some(observation) = value.take_observation(bounds, storage)? {
                                 let observe = observe.as_mut().ok_or_else(|| {
                                     Diagnostic::at(

@@ -92,7 +92,7 @@ pub struct BarePackage<'p> {
     equality: crate::reader_protocol_projection::EqualityDecisions,
     /// The source-owned units' definitions the supply's equality rows select
     /// (FR-533), empty when the rows select none.
-    pub(crate) units: crate::bare_units::UnitDefinitions,
+    pub(crate) units: crate::bare_units::UnitDefinitions<'p>,
     /// The identity an observation this package admits carries (FR-533
     /// "Observation admission"); one per value, never copied.
     owner: std::sync::Arc<()>,
@@ -378,7 +378,7 @@ impl<'p> BarePackage<'p> {
     /// unit projection independently of the joined evidence path.
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
-    pub fn replace_units_for_test(&mut self, units: crate::bare_units::UnitDefinitions) {
+    pub fn replace_units_for_test(&mut self, units: crate::bare_units::UnitDefinitions<'p>) {
         self.units = units;
     }
 
@@ -394,7 +394,7 @@ impl<'p> BarePackage<'p> {
             joined: None,
             projections: BTreeMap::new(),
             equality: BTreeMap::new(),
-            units: crate::bare_units::UnitDefinitions::default(),
+            units: crate::bare_units::UnitDefinitions::empty_for_package(package),
             owner: std::sync::Arc::new(()),
             objects: Ok(Vec::new()),
             model_clock_types: None,
@@ -754,11 +754,11 @@ impl<'p> BarePackage<'p> {
     ) -> Result<
         (
             Result<SelectedExactIdentities, IdentityWitnessRefusal>,
-            crate::bare_units::UnitDefinitions,
+            crate::bare_units::UnitDefinitions<'p>,
         ),
         fsl_package_base::NativeJoinFailure,
     > {
-        let none = crate::bare_units::UnitDefinitions::default();
+        let none = crate::bare_units::UnitDefinitions::empty_for_package(self.package);
         // Another package's rows are the equality stage's refusal to report.
         let Some(equality) = equality.filter(|equality| {
             equality.package_name() == self.package.name() && !equality.source_units().is_empty()

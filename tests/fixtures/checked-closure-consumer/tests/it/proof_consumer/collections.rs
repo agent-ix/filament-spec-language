@@ -5,12 +5,135 @@ use super::*;
 
 #[test]
 #[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_drop_first_keeps_the_native_survivor_order_and_bound() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function tail using v(items: Sequence<Boolean>[0, 3]): Sequence<Boolean>[0, 2] pure {
+    dropFirst(items)
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+        for (items, expected) in [
+            (&[][..], &[][..]),
+            (&[true, false, true][..], &[false, true][..]),
+        ] {
+            let result = goal
+                .evaluate(|_, site| {
+                    let ValueType::Collection(domain) = site.read().domain() else {
+                        panic!("the original argument must be a sequence");
+                    };
+                    let filament_exact::Outcome::Completed(argument) = form_collection(
+                        domain,
+                        items.iter().copied().map(Value::Boolean).collect(),
+                        &bounds,
+                        &storage,
+                    ) else {
+                        panic!("argument must admit at its original bound");
+                    };
+                    Eval::Val(argument, ())
+                })
+                .unwrap();
+            let Eval::Val(GoalValue::Defined(Value::Collection(value)), ()) = result else {
+                panic!("tail must complete with a sequence");
+            };
+            assert_eq!(value.elements().len(), expected.len());
+            assert!(value.elements().iter().zip(expected).all(
+                |(item, expected)| matches!(item, Value::Boolean(actual) if actual == expected)
+            ));
+            assert_eq!(value.collection_type().bound().unwrap().maximum(), 2);
+        }
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_remove_one_preserves_the_first_match_and_unavailable_position() {
+    use fsl_package::{BarePackage, BareSupply};
+    use fsl_proof_ir::term::Cause;
+
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function removeFalse using v(items: Sequence<Boolean>[0, 3]): Sequence<Boolean>[0, 3] pure {
+    removeOne(items, false)
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    let emission = compiled.package().shared_emission();
+    let rows = fsl_package::identity_rows(emission, &package, &bounds, &storage).unwrap();
+    let equality = fsl_package::equality_witness(emission, &package, &bounds, &storage).unwrap();
+    let bare = BarePackage::new(&package)
+        .with_supply(
+            BareSupply {
+                identities: &rows,
+                equality: Some(&equality),
+            },
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+    let world = bare.world(&bounds, &storage).unwrap();
+    let identities = bare.identities().unwrap();
+    let types = OriginalTypes {
+        identities,
+        nominal: None,
+        quantity_scope: None,
+        type_environment: Some((&package, world.types())),
+    };
+    with_generated_goal(&package, types, &bounds, &storage, |goal, _| {
+        let evaluate = |values: Vec<Value>| {
+            let mut values = Some(values);
+            goal.evaluate(|_, site| {
+                let ValueType::Collection(domain) = site.read().domain() else {
+                    panic!("the original argument must be a sequence");
+                };
+                let filament_exact::Outcome::Completed(argument) =
+                    form_collection(domain, values.take().unwrap(), &bounds, &storage)
+                else {
+                    panic!("the original sequence admits unavailable observations");
+                };
+                Eval::Val(argument, ())
+            })
+            .unwrap()
+        };
+        let after_match = evaluate(vec![
+            Value::Boolean(false),
+            Value::UnavailableSequenceOccurrence,
+            Value::Boolean(false),
+        ]);
+        let Eval::Val(GoalValue::Defined(Value::Collection(survivors)), ()) = after_match else {
+            panic!("the first match must stop the search");
+        };
+        assert!(matches!(
+            survivors.elements(),
+            [Value::UnavailableSequenceOccurrence, Value::Boolean(false)]
+        ));
+        let before_match = evaluate(vec![
+            Value::Boolean(true),
+            Value::UnavailableSequenceOccurrence,
+            Value::Boolean(false),
+        ]);
+        assert!(matches!(
+            before_match,
+            Eval::Incomplete(site, Cause::UnavailableOccurrence(_, 1))
+                if site == goal.site()
+        ));
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
 fn generated_collection_sum_uses_the_exact_native_accumulator() {
     let (bounds, storage) = execution();
     let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
+type Total = Integer;
 function total using v(items: Sequence<Integer>[0, 3]): Integer pure {
-    sum<Integer>(element in items: element)
+    sum<Total>(element in items: element)
 }
 "#;
     let compiled = compile_fixture(source, None, &bounds, &storage);
@@ -96,6 +219,7 @@ fn generated_collection_quantifier_repeats_the_body_and_short_circuits_before_a_
     let (bounds, storage) = execution();
     let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
+profile divLaw = "filament.value.integer-division.truncating/v1";
 function allPositive using v(items: Sequence<Integer>[0, 4]): Boolean pure {
     forall(element in items: if element < 0 then false else 8 div element > 0)
 }

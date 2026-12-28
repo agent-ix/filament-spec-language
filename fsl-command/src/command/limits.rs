@@ -756,6 +756,7 @@ mod tests {
 
     const SOURCE_PACKAGE: &[&str] = &[
         "evaluation.deadline_ms",
+        "evaluation.live_occurrences",
         "s1.input_bytes",
         "s1.tokens",
         "s1.nodes",

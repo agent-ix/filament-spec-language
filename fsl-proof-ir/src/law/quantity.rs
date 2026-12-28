@@ -15,8 +15,7 @@ use super::{CatalogLaw, ScalarEvaluation};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct QuantitySource<'a> {
-    pub(super) types: &'a TypeEnvironment,
-    pub(super) units: &'a UnitScope<'a>,
+    pub(super) units: &'a fsl_package_base::unit_world::AdmittedUnitWorld<'a>,
     pub(super) domain: &'a ValueType,
 }
 
@@ -66,10 +65,11 @@ impl<'a> QuantityApplication<'a> {
         let Some(source) = self.source else {
             return Ok(None);
         };
+        let units = UnitScope::new(source.units.table());
         if matches!(source.domain, ValueType::CarriedQuantity(_))
             || matches!(target, ValueType::CarriedQuantity(_))
         {
-            return match convert(source.domain, target, value, source.units, bounds, storage) {
+            return match convert(source.domain, target, value, &units, bounds, storage) {
                 Ok(conversion) => Ok(Some(ScalarEvaluation::Quantity(conversion))),
                 Err(QuantityConversionError::Kernel(stop)) => Err(stop),
                 Err(_) => Ok(None),
@@ -79,11 +79,19 @@ impl<'a> QuantityApplication<'a> {
             source.domain.checked_copy(bounds, storage)?,
             target.checked_copy(bounds, storage)?,
         );
-        let value =
-            match operand_value(source.types, &operand, value, source.units, bounds, storage)? {
-                OperandValue::Borrowed(value) => value.checked_copy(bounds, storage)?,
-                OperandValue::Owned(value) => value,
-            };
+        // The semantic-value operand reader checks the Quantity leaf with
+        // Exact membership. Its original UnitScope supplies the conversion.
+        let value = match operand_value(
+            &TypeEnvironment::default(),
+            &operand,
+            value,
+            &units,
+            bounds,
+            storage,
+        )? {
+            OperandValue::Borrowed(value) => value.checked_copy(bounds, storage)?,
+            OperandValue::Owned(value) => value,
+        };
         Ok(Some(ScalarEvaluation::Value(value, None)))
     }
 }
