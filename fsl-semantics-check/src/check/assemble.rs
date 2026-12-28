@@ -4105,6 +4105,7 @@ fn resolve_source_object_members(
                 &clock_declarations,
                 &object_names,
                 unit,
+                models,
             ) {
                 Ok(result) => result,
                 Err(error) => {

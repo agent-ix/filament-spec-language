@@ -11,7 +11,7 @@ use ix_trace_rs::implements;
 
 use super::{
     clock_forms, resolution_error, source_member_declaration_key, AssemblyCause, AssemblyError,
-    ModelSpellings, Names, RawSourceRef, SelectedModel, Unit,
+    ModelSpellings, Names, RawSourceRef, SelectedModel, Unit, UnitNames,
 };
 use crate::check::exact_ops::Exact;
 use crate::check::type_form::{resolve_form, TypeNames};
@@ -54,8 +54,9 @@ pub(super) fn build_for_models(
 pub(super) fn operation_result(
     form: Option<&TypeForm>,
     declarations: &BTreeMap<&str, &DeclarationForm>,
-    names: &impl TypeNames,
+    names: &UnitNames<'_>,
     unit: &Unit,
+    models: &[SelectedModel],
 ) -> Result<
     (
         Option<ValueType>,
@@ -66,8 +67,23 @@ pub(super) fn operation_result(
     let Some(form) = form else {
         return Ok((None, None));
     };
-    let clock =
-        clock_forms::clock_result(form, declarations, names).map_err(|stop| AssemblyError {
+    let clock = clock_forms::clock_result(form, declarations, names, |name| {
+        let [alias, member] = name.segments.as_ref() else {
+            return Ok(None);
+        };
+        let Some(selection) = names.spellings.selection(names.unit, alias) else {
+            return Ok(None);
+        };
+        for model in models {
+            names.exact().bounds().poll()?;
+            let package = model.view.domain_package();
+            if &package.model_selection == selection {
+                return clock_forms::selected_clock_result(&package.records, member, names.exact());
+            }
+        }
+        Ok(None)
+    })
+        .map_err(|stop| AssemblyError {
             cause: AssemblyCause::Stopped(stop),
             span: form.span,
         })?;

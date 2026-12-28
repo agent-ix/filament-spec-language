@@ -286,13 +286,13 @@ pub fn clock_field_member_type(field: &crate::model::domain_package::FieldMember
 /// The declared name of a scalar map key. Unsupported references return
 /// `None` so a clock-place path is omitted instead of borrowing the map type's
 /// identity as its key rendering.
-fn rendered_map_key_name(
-    records: &BTreeMap<DeclarationKey, DomainPackageRecord>,
+fn rendered_map_key_name<'a>(
+    record: impl Fn(&DeclarationKey) -> Option<&'a DomainPackageRecord>,
     value_type: &ValueTypeRef,
 ) -> Option<String> {
     match value_type {
         ValueTypeRef::Native(native) => Some(native.as_str().to_owned()),
-        ValueTypeRef::Package(key) => match records.get(key) {
+        ValueTypeRef::Package(key) => match record(key) {
             Some(
                 DomainPackageRecord::AliasType(_)
                 | DomainPackageRecord::ScalarType(_)
@@ -305,6 +305,26 @@ fn rendered_map_key_name(
     }
 }
 
+pub(crate) fn write_clock_map_prefix<'a>(
+    output: &mut String,
+    record: impl Fn(&DeclarationKey) -> Option<&'a DomainPackageRecord>,
+    key_type: &ValueTypeRef,
+) -> bool {
+    let Some(key) = rendered_map_key_name(record, key_type) else {
+        return false;
+    };
+    output.push_str("Map<");
+    output.push_str(&key);
+    output.push_str(", ");
+    true
+}
+
+pub(crate) fn clock_map_shape(
+    map: &crate::model::domain_package::MapTypeRecord,
+) -> ClockCollectionShape {
+    filament_checked::construct::clock_collection_shape(false, true, map.lower, map.upper, true)
+}
+
 /// Test-only: the production walk writes the same text in one pass.
 #[cfg(test)]
 fn rendered_map_type(
@@ -314,7 +334,7 @@ fn rendered_map_type(
 ) -> Option<String> {
     Some(format!(
         "Map<{}, {value_type}>",
-        rendered_map_key_name(records, key_type)?
+        rendered_map_key_name(|key| records.get(key), key_type)?
     ))
 }
 
@@ -2322,12 +2342,9 @@ impl AdmittedModel {
         let base = (0..wrappers).fold(base, |inner, _| format!("Sequence<{inner}>"));
         let mut text = String::with_capacity(base.len() + 8 * maps.len());
         for keys in &maps {
-            text.push_str("Map<");
-            let Some(key) = rendered_map_key_name(&self.declarations.records, keys) else {
+            if !write_clock_map_prefix(&mut text, |key| self.declarations.records.get(key), keys) {
                 return Ok(None);
-            };
-            text.push_str(&key);
-            text.push_str(", ");
+            }
         }
         text.push_str(&base);
         text.extend(std::iter::repeat_n('>', maps.len()));
@@ -2607,11 +2624,7 @@ impl AdmittedModel {
             // no place id.
             Some(DomainPackageRecord::MapType(map)) if !visiting.contains(&key) => {
                 visiting.push(key);
-                at.path.push(ClockPlaceStep::Slot(
-                    filament_checked::construct::clock_collection_shape(
-                        false, true, map.lower, map.upper, true,
-                    ),
-                ));
+                at.path.push(ClockPlaceStep::Slot(clock_map_shape(map)));
                 let Some(values) = self.rendered(&map.values, exact)? else {
                     visiting.pop();
                     return Ok(Entered::Done(()));

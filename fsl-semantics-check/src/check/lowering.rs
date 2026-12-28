@@ -117,7 +117,7 @@ pub(crate) use hyper::{
     finish_step_relation, FiniteHyperClauseInput, HyperClauseInput, LoweredFiniteHyperClause,
     LoweredHyperClause, LoweredStepRelation, StepRelationInput,
 };
-pub(crate) use model::ParentSlotFailure;
+pub(crate) use model::{clock_map_shape, write_clock_map_prefix, ParentSlotFailure};
 pub(crate) use model::{
     bound_origin, clock_type_identity, equivalence_origin, quantity_origin, strictly_below,
     QuantityKind, SourceClockLayout, SourceClockPlace,
