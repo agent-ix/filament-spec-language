@@ -381,36 +381,6 @@ impl<'a> ProofObservation<'a> {
         Ok(())
     }
 
-    /// Visit proper by-value record descendants from this original model's
-    /// admitted transitive conformance table, in its declaration key order.
-    ///
-    /// # Errors
-    /// The first caller stop or refused declaration visit.
-    #[implements("FSpec-FR-840-AC-5", "FR-359-AC-9")]
-    pub fn visit_record_descendants(
-        self,
-        ancestor: &filament_exact::NodeKey,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-        mut visit: impl FnMut(filament_exact::NodeKey) -> Result<(), ProofRefusal<'a>>,
-    ) -> Result<(), ProofRefusal<'a>> {
-        let types = self.prepared.model().type_environment();
-        for concrete in types.composites() {
-            bounds.poll()?;
-            if !matches!(
-                concrete.shape(),
-                filament_semantic_value::declaration::CompositeShape::Record(_)
-            ) {
-                continue;
-            }
-            let key = concrete.key();
-            if &key != ancestor && types.composite_conforms(&key, ancestor, bounds, storage)? {
-                visit(key)?;
-            }
-        }
-        Ok(())
-    }
-
     fn scoped_population(
         self,
         site: DomainSite<'_, 'a>,
@@ -670,8 +640,10 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         bounds: &Bounds,
         storage: &StorageBudget,
         visit: &mut dyn FnMut(filament_exact::NodeKey) -> Result<(), ProofRefusal<'a>>,
-    ) -> Result<(), ProofRefusal<'a>> {
-        self.original.visit_record_descendants(ancestor, bounds, storage, visit)
+    ) -> Result<bool, ProofRefusal<'a>> {
+        self.original
+            .prepared
+            .visit_record_descendants(ancestor, bounds, storage, visit)
     }
 
     fn reference(
@@ -998,6 +970,43 @@ impl PreparedProtocolModel {
     #[implements("FR-226-AC-9", "FR-533-AC-5")]
     pub fn clock_declarations(&self) -> &ClockDeclarationTable {
         &self.clock_declarations
+    }
+
+    /// Visit proper by-value record descendants from this model's admitted
+    /// transitive conformance table in declaration key order. False means
+    /// this model does not own the requested record declaration.
+    ///
+    /// # Errors
+    /// The first caller stop or refused declaration visit.
+    #[implements("FSpec-FR-840-AC-5", "FR-359-AC-9")]
+    pub fn visit_record_descendants<E: From<Stop>>(
+        &self,
+        ancestor: &filament_exact::NodeKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        mut visit: impl FnMut(filament_exact::NodeKey) -> Result<(), E>,
+    ) -> Result<bool, E> {
+        use filament_semantic_value::declaration::CompositeShape;
+
+        bounds.poll()?;
+        let types = self.model.type_environment();
+        let ancestor = match types.composite(ancestor, bounds, storage)? {
+            Some(declaration) if matches!(declaration.shape(), CompositeShape::Record(_)) => {
+                declaration.key()
+            }
+            _ => return Ok(false),
+        };
+        for concrete in types.composites() {
+            bounds.poll()?;
+            if !matches!(concrete.shape(), CompositeShape::Record(_)) {
+                continue;
+            }
+            let key = concrete.key();
+            if key != ancestor && types.composite_conforms(&key, &ancestor, bounds, storage)? {
+                visit(key)?;
+            }
+        }
+        Ok(true)
     }
 }
 

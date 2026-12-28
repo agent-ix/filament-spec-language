@@ -111,14 +111,16 @@ pub trait Declarations<'a> {
     fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>>;
     /// Visit proper record descendants from the original declaration
     /// owner's conformance table, in that table's original order.
+    /// Return true after visiting the complete table, including an empty
+    /// table. Return false if this projection has no original model owner.
     fn record_descendants(
         &self,
         _: &NodeKey,
         _: &Bounds,
         _: &StorageBudget,
         _: &mut dyn FnMut(NodeKey) -> Result<'a, ()>,
-    ) -> Result<'a, ()> {
-        Ok(())
+    ) -> Result<'a, bool> {
+        Ok(false)
     }
     /// The original population of this positional reference type.
     fn reference(&self, site: DomainSite<'_, 'a>) -> Result<'a, Option<ReferenceDomain<'a>>>;
@@ -225,6 +227,12 @@ struct Projection<'work, 'a, J, S, A, D> {
     position: Option<usize>,
     scratch: StorageLease,
     retained: StorageLease,
+}
+
+enum NominalOrigin<'id> {
+    ClosedProduct,
+    ModelRecord,
+    Union(&'id SelectedSourceUnionRow),
 }
 
 impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
@@ -359,14 +367,17 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             }
             ShapeInput::Composite(key) => {
                 match self.nominal(self.declarations.exact_identities(), key)? {
-                    (Nominal::Product(ProductDeclaration::Record(declaration), fields), _) => {
-                        self.record_family(key, declaration, fields)?
+                    (
+                        Nominal::Product(ProductDeclaration::Record(declaration), fields),
+                        NominalOrigin::ModelRecord,
+                    ) => self.record_family(key, declaration, fields)?,
+                    (Nominal::Product(declaration, fields), NominalOrigin::ClosedProduct) => {
+                        Shape::Product {
+                            declaration,
+                            fields: self.fields(fields, self.position)?,
+                        }
                     }
-                    (Nominal::Product(declaration, fields), _) => Shape::Product {
-                        declaration,
-                        fields: self.fields(fields, self.position)?,
-                    },
-                    (Nominal::Sum(declaration, members), Some(original)) => {
+                    (Nominal::Sum(declaration, members), NominalOrigin::Union(original)) => {
                         retain::<super::Arm>(&mut self.retained, members.len())?;
                         let mut arms = Vec::new();
                         for (position, arm) in members.iter().enumerate() {
@@ -398,7 +409,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                             arms: arms.into_boxed_slice(),
                         }
                     }
-                    (Nominal::Sum(..), None) => return Err(missing().into()),
+                    _ => return Err(missing().into()),
                 }
             }
             ShapeInput::Collection(domain) => Shape::Seq {
@@ -535,7 +546,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         &self,
         identities: &'id SelectedExactIdentities,
         key: &NodeKey,
-    ) -> Result<'a, (Nominal<'a>, Option<&'id SelectedSourceUnionRow>)> {
+    ) -> Result<'a, (Nominal<'a>, NominalOrigin<'id>)> {
         let missing = || Diagnostic::new(DiagnosticCode::MissingMember);
         let invalid = || Diagnostic::new(DiagnosticCode::InvalidProgram);
         let nominal = self.declarations.nominal(key).ok_or_else(missing)?;
@@ -590,7 +601,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                         return Err(invalid().into());
                     }
                 }
-                return Ok((nominal, None));
+                // The checked source grammar gives record declarations only
+                // fields. Inherited by-value records come from selected models.
+                return Ok((nominal, NominalOrigin::ClosedProduct));
             }
         }
         for row in identities.source_tuple_rows() {
@@ -622,7 +635,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                         return Err(invalid().into());
                     }
                 }
-                return Ok((nominal, None));
+                return Ok((nominal, NominalOrigin::ClosedProduct));
             }
         }
         for row in identities.source_union_rows() {
@@ -655,7 +668,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                         }
                     }
                 }
-                return Ok((nominal, Some(row)));
+                return Ok((nominal, NominalOrigin::Union(row)));
             }
         }
         for row in identities.declaration_rows() {
@@ -704,7 +717,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     return Err(invalid().into());
                 }
             }
-            return Ok((nominal, None));
+            return Ok((nominal, NominalOrigin::ModelRecord));
         }
         Err(missing().into())
     }
@@ -722,7 +735,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             });
         }
         let mut descendants = Vec::new();
-        self.declarations.record_descendants(
+        let complete = self.declarations.record_descendants(
             original,
             self.bounds,
             self.storage,
@@ -748,6 +761,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 Ok(())
             },
         )?;
+        if !complete {
+            return Err(Diagnostic::at(DiagnosticCode::MissingMember, declaration).into());
+        }
         if descendants.is_empty() {
             return Ok(Shape::Product {
                 declaration: ProductDeclaration::Record(declaration),

@@ -1061,6 +1061,7 @@ fn native_candidate_admits_exact_map_fields_of_a_checked_source_object() {
 fn proof_record_families_follow_the_original_model_conformance_table() {
     use crate::emit::tests::child_composite::fixture;
     use filament_contract_model::SelectedExactIdentity;
+    use filament_exact::Stop;
 
     let (bounds, storage) = crate::emit::tests::execution();
     let document = crate::emit::tests::wire_bytes(&fixture::document()).unwrap();
@@ -1081,16 +1082,6 @@ fn proof_record_families_follow_the_original_model_conformance_table() {
             &world, ModelSelections::new(&selections, &[]), &packages,
             ModelNormalizationLimits::default(), &bounds, &storage,
         ).unwrap();
-        let state = ModelState {
-            populations: prepared.model().populations().into_iter().map(|population| {
-                (population.key, std::sync::Arc::new(BTreeMap::new()))
-            }).collect(),
-            extents: Vec::new(),
-        };
-        let original = bare.admit_prepared_protocol_state(
-            &prepared, &selections[0], &state, identity(), &bounds, &storage,
-        ).unwrap();
-        let proof = bare.proof_observation(&prepared, original.authority().unwrap()).unwrap();
         let identities = bare.identities().unwrap();
         let key = |name: &str| {
             let requested = fixture::id(name);
@@ -1105,18 +1096,26 @@ fn proof_record_families_follow_the_original_model_conformance_table() {
         let express = key("ExpressOrderPlaced");
         let rush = key("RushOrderPlaced");
         let mut descendants = Vec::new();
-        proof.visit_record_descendants(ancestor, &bounds, &storage, |key| {
+        assert!(prepared.visit_record_descendants(ancestor, &bounds, &storage, |key| {
             descendants.push(key);
-            Ok(())
-        }).unwrap();
+            Ok::<_, Stop>(())
+        }).unwrap());
         assert_eq!(descendants.len(), 2);
         assert!(descendants.contains(express) && descendants.contains(rush));
         let mut leaf = Vec::new();
-        proof.visit_record_descendants(rush, &bounds, &storage, |key| {
+        assert!(prepared.visit_record_descendants(rush, &bounds, &storage, |key| {
             leaf.push(key);
-            Ok(())
-        }).unwrap();
+            Ok::<_, Stop>(())
+        }).unwrap());
         assert!(leaf.is_empty());
+        let package = bare.package();
+        let function = package.resolved_graph().nodes.iter().find(|node| {
+            fsl_proof_ir::term::checked_function_parts(&node.body).is_some()
+        }).unwrap();
+        let foreign = package.structural_key(&function.node_id).unwrap();
+        assert!(!prepared.visit_record_descendants(foreign, &bounds, &storage, |_| {
+            panic!("a source function key has no model record catalogue")
+        }).unwrap_or_else(|stop: Stop| panic!("{stop:?}")));
     });
 }
 
