@@ -658,7 +658,7 @@ fn decode_structural_induction_values(
     for parameter in 0..arity {
         let lookup = |symbol: &str| match values.get(symbol) {
             Some(StructuralModelScalar::Boolean(value)) => {
-                Some(fsl_eval::smt::InductionValueModel::Boolean(*value))
+                Some(fsl_eval::smt::InductionValueModel::Boolean(value))
             }
             Some(StructuralModelScalar::Integer(value)) => {
                 Some(fsl_eval::smt::InductionValueModel::Integer(value))
@@ -729,7 +729,7 @@ fn parse_model_rational(
     if denominator.is_zero() {
         return Ok(None);
     }
-    filament_exact::Rational::from_parts(numerator, denominator, exec.bounds(), exec.builder())
+    filament_exact::Rational::from_parts(&numerator, &denominator, exec.bounds(), exec.builder())
         .map(Some)
 }
 
