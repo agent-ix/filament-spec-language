@@ -1631,7 +1631,11 @@ pub(crate) fn checked_atom_classes_from_ids<'a>(
     checked_ids: impl Iterator<Item = &'a NodeKey>,
     ctx: &mut EvalContext<'_>,
 ) -> AtomClasses {
-    checked_atom_classes_with_keys(formula_nodes, checked_ids.map(Some), ctx)
+    let atom_ids = formula_nodes
+        .iter()
+        .zip(checked_ids)
+        .filter_map(|(node, checked_id)| matches!(node, FormulaNode::Holds).then_some(checked_id));
+    checked_atom_classes_with_keys(formula_nodes, atom_ids, ctx)
 }
 
 /// The package-read temporal view points repeated formula uses at the one
@@ -1640,19 +1644,15 @@ pub(crate) fn checked_atom_classes_from_ids<'a>(
 /// re-encoding checked paths.
 pub(crate) fn checked_atom_classes_from_checked_ids<'a>(
     formula_nodes: &[FormulaNode],
-    checked_ids: impl Iterator<Item = Option<&'a filament_contract_model::CheckedNodeId>>,
+    checked_ids: impl Iterator<Item = &'a filament_contract_model::CheckedNodeId>,
     ctx: &mut EvalContext<'_>,
 ) -> AtomClasses {
-    checked_atom_classes_with_keys(
-        formula_nodes,
-        checked_ids.map(|checked_id| checked_id.map(std::ptr::from_ref)),
-        ctx,
-    )
+    checked_atom_classes_with_keys(formula_nodes, checked_ids.map(std::ptr::from_ref), ctx)
 }
 
 fn checked_atom_classes_with_keys<K>(
     formula_nodes: &[FormulaNode],
-    checked_ids: impl Iterator<Item = Option<K>>,
+    checked_ids: impl Iterator<Item = K>,
     ctx: &mut EvalContext<'_>,
 ) -> AtomClasses
 where
@@ -1773,18 +1773,18 @@ where
                 ))),
             };
         };
-        let Some(checked_id) = checked_ids.next().flatten() else {
-            return AtomClasses {
-                values: Vec::new(),
-                lease: Some(lease),
-                stop: Some(LetterStop::Fault(InternalFault::new(
-                    "temporal.observed",
-                    "checked-formula-node-identity-count",
-                ))),
-            };
-        };
         let is_holds = matches!(formula_nodes.get(index), Some(FormulaNode::Holds));
         *destination = if is_holds {
+            let Some(checked_id) = checked_ids.next() else {
+                return AtomClasses {
+                    values: Vec::new(),
+                    lease: Some(lease),
+                    stop: Some(LetterStop::Fault(InternalFault::new(
+                        "temporal.observed",
+                        "checked-formula-node-identity-count",
+                    ))),
+                };
+            };
             *seen.entry(checked_id).or_insert(index)
         } else {
             index

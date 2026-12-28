@@ -5269,20 +5269,9 @@ impl ModelEvaluator for BarePackage<'_> {
                 };
             }
         };
-        let mut predicate_leaves = subject.predicate_leaves().iter();
-        let checked_ids = subject.formula_graph().iter().map(|entry| {
-            if matches!(
-                entry.kind(),
-                Some(fsl_package_read::checked_views::FormulaOperation::Holds)
-            ) {
-                predicate_leaves.next()
-            } else {
-                Some(entry.node)
-            }
-        });
         crate::temporal::checked_atom_classes_from_checked_ids(
             clause.formula().nodes(),
-            checked_ids,
+            subject.predicate_leaves().iter(),
             ctx,
         )
     }
