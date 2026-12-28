@@ -5655,6 +5655,25 @@ mod helpers {
         )?)
     }
 
+    /// Reconstitute an unlisted clock owner in the population's declared
+    /// member order. An unconstructible member does not mask a caller stop.
+    #[implements("FR-106-AC-73")]
+    pub(super) fn recover_clock_owner(
+        members: impl IntoIterator<Item = Option<Result<ObjectReference, AdmissionFailure>>>,
+        bounds: &Bounds,
+    ) -> Result<Option<ObjectReference>, Stop> {
+        let mut members = members.into_iter();
+        loop {
+            bounds.poll()?;
+            match members.next() {
+                None => return Ok(None),
+                Some(Some(Ok(owner))) => return Ok(Some(owner)),
+                Some(Some(Err(AdmissionFailure::Stopped(stop)))) => return Err(stop),
+                Some(Some(Err(_)) | None) => {}
+            }
+        }
+    }
+
     pub(crate) fn admission_record(code: Code, cause: &'static str) -> AdmissionRecord {
         super::admission_record(code, cause)
     }

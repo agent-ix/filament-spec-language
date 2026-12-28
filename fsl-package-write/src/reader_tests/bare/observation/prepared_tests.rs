@@ -505,6 +505,117 @@ fn reified_snapshot_keeps_authored_link_ends_when_populations_share_objects() {
             restore(&[origin, alternate, origin]),
             Err(AdmissionFailure::Refused(_))
         ));
+
+        let replay_storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Workspace, 1 << 20,
+        );
+        admit_native_snapshot(
+            prepared.model(), initial.observation(), candidate, &[origin, alternate],
+            &bounds, &replay_storage,
+        ).expect("the short keys and their two qualified origins fit the replay workspace");
+        let authored = "k".repeat(1 << 20);
+        let long = filament_exact::ObjectReference::construct(
+            first.universe().clone(), first.object_type().clone(),
+            filament_exact::ObjectId::construct(authored, &bounds, &storage).unwrap(),
+            &bounds, &storage,
+        ).unwrap();
+        let long_refs = [second, &long];
+        let long_members = populations.map(|membership| NativeSnapshotPopulation {
+            members: &long_refs, ..membership
+        });
+        let long_objects = [NativeSnapshotObject { reference: &long, ..objects[0] }, objects[1]];
+        let long_candidate = NativeSnapshotCandidate {
+            objects: &long_objects, populations: &long_members, relationships: &[],
+        };
+        let no_origin_objects = [NativeSnapshotObject { attributes: &attributes[1], ..long_objects[0] }, long_objects[1]];
+        admit_native_snapshot(
+            prepared.model(), initial.observation(),
+            NativeSnapshotCandidate { objects: &no_origin_objects, ..long_candidate },
+            &[], &bounds, &replay_storage,
+        ).expect("long membership keys are borrowed when no authored origin needs an owned copy");
+        let long_origin = NativeFieldReference { owner: &long, ..origin };
+        let long_alternate = NativeFieldReference { owner: &long, ..alternate };
+        assert!(matches!(
+            admit_native_snapshot(
+                prepared.model(), initial.observation(), long_candidate, &[long_origin, long_alternate],
+                &bounds, &replay_storage,
+            ),
+            Err(AdmissionFailure::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { .. }
+            )))
+        ));
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn explicit_child_population_admits_compatible_ancestor_references() {
+    use filament_checked::key::DeclarationKey;
+    use filament_exact::{ObjectId, ObjectReference};
+
+    const CHILD: &str = "ix://example/config-version/Child";
+    const SIBLING: &str = "ix://example/config-version/Sibling";
+    const CHILDREN: &str = "ix://example/config-version/children";
+    let (bounds, storage) = crate::emit::tests::execution();
+    let mut document: serde_json::Value = serde_json::from_slice(DOCUMENT).unwrap();
+    let base = document["types"][1].clone();
+    for (key, name) in [(CHILD, "Child"), (SIBLING, "Sibling")] {
+        let mut child = base.clone();
+        child["identity"] = json!(key);
+        child["displayName"] = json!(name);
+        child["origin"]["generated"]["generatorIdentity"] = json!(key);
+        child["origin"]["generated"]["inputIdentities"] = json!([key]);
+        child["supertypes"] = json!([OBJECT]);
+        child["fields"] = json!([]);
+        child["operations"] = json!([]);
+        document["types"].as_array_mut().unwrap().push(child);
+    }
+    let mut children = document["populations"][0].clone();
+    children["identity"] = json!(CHILDREN);
+    children["displayName"] = json!("children");
+    children["origin"]["generated"]["generatorIdentity"] = json!(CHILDREN);
+    children["origin"]["generated"]["inputIdentities"] = json!([CHILDREN]);
+    children["members"] = json!([CHILD]);
+    document["populations"].as_array_mut().unwrap().push(children);
+    let document = crate::emit::tests::wire_bytes(&document).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
+    let text = format!(
+        "{HEADER} invariant ChildSafe using v on Config::Child at current {{ self.versionNumber >= 0 }}\n\
+         invariant SiblingSafe using v on Config::Sibling at current {{ self.versionNumber >= 0 }}"
+    );
+    with_bare("prepared-child-population", &text, &packages, |bare| {
+        let world = bare.world(&bounds, &storage).unwrap();
+        let selections = [selection()];
+        let prepared = bare.prepare_protocol_model(
+            &world, ModelSelections::new(&selections, &[]), &packages,
+            ModelNormalizationLimits::default(), &bounds, &storage,
+        ).unwrap();
+        let original = bare.admit_prepared_protocol_state(
+            &prepared, &selections[0], &admit_state(&prepared, None),
+            identity(), &bounds, &storage,
+        ).unwrap();
+        let proof = bare.proof_observation(&prepared, original.authority().unwrap()).unwrap();
+        let target = |id: &str| prepared.model().type_identity(&DeclarationKey {
+            package: MODEL.to_owned(), node: id.to_owned(),
+        }).unwrap();
+        let base = target(OBJECT);
+        let child = target(CHILD);
+        let sibling = target(SIBLING);
+        let key = PopulationKey::decode(CHILDREN.to_owned());
+        let provenance = proof.population(&key).unwrap();
+        let [(declared, universe)] = provenance.member_types() else {
+            panic!("the named population declares only Child");
+        };
+        assert_eq!(declared, &child);
+        let domain = proof.reference(&key, &base, &bounds, &storage).unwrap().unwrap();
+        let concrete = |object_type| ObjectReference::construct(
+            universe.clone(), object_type,
+            ObjectId::construct("c1".to_owned(), &bounds, &storage).unwrap(),
+            &bounds, &storage,
+        ).unwrap();
+        assert_eq!(domain.admits(&concrete(child), &bounds, &storage).unwrap(), Some(true));
+        assert_eq!(domain.admits(&concrete(sibling.clone()), &bounds, &storage).unwrap(), Some(false));
+        assert!(proof.reference(&key, &sibling, &bounds, &storage).unwrap().is_none());
     });
 }
 
@@ -515,7 +626,7 @@ fn observed_member_material_borrows_the_original_admission() {
 }
 
 #[test]
-#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6", "FR-391-AC-7")]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn named_population_material_replays_through_the_original_bounded_read() {
     check_observed_member(true);
 }
@@ -818,6 +929,63 @@ fn check_observed_member(uses_named_population: bool) {
             bare.admit_native_proof_snapshot(scope, program, invalid),
             Ok(ObservationAdmission::Refused(_))
         ));
+        if uses_named_population {
+            use fsl_package_read::{EnvironmentRelationship, EnvironmentRelationshipEnd,
+                EnvironmentRelationshipInstance, ProofSnapshotCandidate};
+            use fsl_semantics::model::observation::{EnvironmentObject, EnvironmentPopulation, SnapshotValue};
+
+            let document_populations = [EnvironmentPopulation {
+                population: key.clone(),
+                complete: true,
+                objects: vec![EnvironmentObject {
+                    key: reference.object().as_str().to_owned(),
+                    type_identity: declaration.clone(),
+                    fields: vec![
+                        ("versionNumber".to_owned(), SnapshotValue::integer("1")),
+                        ("parent".to_owned(), SnapshotValue::absent()),
+                    ],
+                }],
+            }];
+            let limits = ObservationLimits { values_per_document: 8, ..ObservationLimits::default() };
+            let document = bare.admit_proof_snapshot(
+                borrowed,
+                ProofSnapshotCandidate { populations: &document_populations, relationships: &[] },
+                limits, &bounds, &storage,
+            ).unwrap();
+            let document = document.authority().unwrap();
+            let first_scope = bare.proof_observation(&prepared_model, document).unwrap()
+                .member(&original, &bounds, &storage).unwrap();
+            let first_program = bare.prepare_observed_member(&first_scope).unwrap();
+            let first_scope = first_scope.population_scope();
+            assert_eq!(first_scope.relationship_rows(), Some(8));
+            let successor = bare.admit_native_proof_snapshot(first_scope, first_program.program(), candidate)
+                .unwrap();
+            let successor = successor.authority().unwrap();
+            let second_scope = bare.proof_observation(&prepared_model, successor).unwrap()
+                .member(&original, &bounds, &storage).unwrap();
+            let second_program = bare.prepare_observed_member(&second_scope).unwrap();
+            let second_scope = second_scope.population_scope();
+            assert_eq!(second_scope.relationship_rows(), Some(8));
+
+            let endpoint = EnvironmentRelationshipEnd { population: POPULATION, key: "c1" };
+            let instances = [EnvironmentRelationshipInstance {
+                ends: [endpoint, endpoint],
+                positions: [None, None],
+            }; 9];
+            let relationships = [EnvironmentRelationship {
+                relationship: "unresolved",
+                complete: true,
+                instances: &instances,
+            }];
+            let refused = bare.admit_native_proof_snapshot(
+                second_scope, second_program.program(),
+                NativeSnapshotCandidate { relationships: &relationships, ..candidate },
+            ).unwrap();
+            let ObservationAdmission::Refused(record) = refused else {
+                panic!("the inherited preflight ceiling must refuse these rows");
+            };
+            assert_eq!(record.catalog.cause(), "values-per-document-exceeded");
+        }
         assert!(matches!(
             program.shape(program.reads().next().unwrap().shape()),
             Some(Shape::Ref(_))
@@ -1539,6 +1707,54 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             let clock_field = fields.iter().position(|field| field.name == "r").unwrap();
             attributes[clock_field].value = &foreign;
             assert!(matches!(restore(&attributes), Err(AdmissionFailure::Refused(_))));
+
+            use fsl_package_read::ProofSnapshotCandidate;
+            use fsl_semantics::model::observation::{
+                EnvironmentObject, EnvironmentPopulation, SelectedObject, SnapshotValue,
+            };
+            let FieldValue::Present(Value::ClockReference(unlisted)) = &foreign else { unreachable!() };
+            let document_rows = [EnvironmentPopulation {
+                population: key.clone(),
+                complete: false,
+                objects: vec![EnvironmentObject {
+                    key: owner.object().as_str().to_owned(),
+                    type_identity: concrete.clone(),
+                    fields: vec![
+                        ("versionNumber".to_owned(), SnapshotValue::integer("1")),
+                        ("parent".to_owned(), SnapshotValue::absent()),
+                        ("r".to_owned(), SnapshotValue::reference(SelectedObject {
+                            population: key.clone(),
+                            key: unlisted.text().to_owned(),
+                        })),
+                    ],
+                }],
+            }];
+            let document = bare.admit_proof_snapshot(
+                proof, ProofSnapshotCandidate { populations: &document_rows, relationships: &[] },
+                ObservationLimits::default(), &bounds, &storage,
+            ).unwrap();
+            let admitted = document.authority().expect("FR-106 admits an unlisted clock owner");
+            let held = admitted.environment().objects().object(owner).unwrap();
+            let (_, clock) = held.iter().find(|(name, _)| *name == "r").unwrap();
+            assert_eq!(clock, &foreign);
+            attributes[clock_field].value = clock;
+            let objects = [NativeSnapshotObject { reference: owner, attributes: &attributes }];
+            for complete in [false, true] {
+                let populations = [NativeSnapshotPopulation { complete, ..population[0] }];
+                let outcome = admit_native_snapshot(
+                    prepared.model(), admitted.observation(),
+                    NativeSnapshotCandidate { objects: &objects, populations: &populations, relationships: &[] },
+                    &[], &bounds, &storage,
+                );
+                if complete {
+                    assert!(matches!(outcome, Err(AdmissionFailure::Refused(record))
+                        if record.catalog.cause() == "absent-target-in-complete-population"));
+                } else {
+                    let observation = outcome.expect("native replay retains the admitted unlisted clock owner");
+                    let object = observation.environment.objects().object(owner).unwrap();
+                    assert!(object.iter().any(|(name, field)| name == "r" && field == clock));
+                }
+            }
         }
         let original_model = std::ptr::from_ref(prepared.model());
         for _ in 0..2 {

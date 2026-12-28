@@ -284,24 +284,18 @@ impl<'a> ProofObservation<'a> {
         let Some(binding) = self.population(key) else {
             return Ok(None);
         };
-        for (member, _) in binding.member_types() {
-            bounds.poll()?;
-            if target == member
-                || self
-                    .prepared
-                    .model()
-                    .types
-                    .conforms(target, member, bounds, storage)?
-            {
-                return Ok(Some(ReferenceDomain::project_members(
-                    target,
-                    binding.population_id(),
-                    binding.member_types(),
-                    self.prepared,
-                )));
-            }
-        }
-        Ok(None)
+        let domain = ReferenceDomain::project_members(
+            target,
+            binding.population_id(),
+            binding.member_types(),
+            self.prepared,
+        );
+        let mut compatible = false;
+        let complete = domain.visit_concrete_members(bounds, storage, |_, _| {
+            compatible = true;
+            Ok(())
+        })?;
+        Ok((complete && compatible).then_some(domain))
     }
 
     /// Visit the original population-qualified concrete type and universe
@@ -1317,7 +1311,7 @@ impl<'package> BarePackage<'package> {
             Ok(observation) => observation,
             Err(failure) => return not_admitted(failure),
         };
-        let authority = AdmittedProtocolObservation::admitted_by_bare(
+        let mut authority = AdmittedProtocolObservation::admitted_by_bare(
             self.owner(),
             original.observation.model_selection().clone(),
             original.observation.identity().clone(),
@@ -1325,6 +1319,9 @@ impl<'package> BarePackage<'package> {
             fsl_semantics::model::observation::AdmissionUsage::default(),
         )
         .owned_by_preparation(&original.prepared.instance);
+        if let Some(limits) = original.observation.snapshot_limits() {
+            authority = authority.with_snapshot_limits(limits);
+        }
         let rows = ProofPopulationSnapshot { original, candidate: &authority };
         match check_population_snapshot(program, &rows, bounds, storage) {
             Ok(()) => Ok(ObservationAdmission::Admitted(authority)),

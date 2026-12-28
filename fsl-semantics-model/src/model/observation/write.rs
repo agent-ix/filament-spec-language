@@ -491,7 +491,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[trace("FSpec-FR-840-AC-6", "FR-106-AC-72")]
+    #[trace("FSpec-FR-840-AC-6")]
     fn candidate_relationships_preserve_supplied_endpoint_names_order_and_positions() {
         let cancel = Cancel::new();
         let bounds = Bounds::new(crate::value::limits::VALUE_LIMITS_UNLIMITED, cancel);

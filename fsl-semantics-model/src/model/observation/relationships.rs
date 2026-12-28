@@ -10,6 +10,7 @@
 
 use super::{admission_record, AdmissionRecordExt};
 use ix_trace_rs::implements;
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 use std::sync::Arc;
@@ -820,7 +821,7 @@ impl<'a> DocumentRelationshipExtent<'a> {
 }
 
 /// The objects a snapshot lists, by population and key.
-pub(super) type Listed = BTreeMap<String, BTreeMap<String, ObjectReference>>;
+pub(super) type Listed<K = String> = BTreeMap<K, BTreeMap<K, ObjectReference>>;
 
 fn record(cause: &'static str, relationship: &str, instance: usize) -> AdmissionRecord {
     admission_record(Code::InvalidRuntimeInput, cause)
@@ -839,11 +840,11 @@ fn escape_pointer_segment(segment: &str) -> String {
 ///
 /// The first failing condition in walk order.
 #[ix_trace_rs::string_edge]
-pub(super) fn check_entries(
+pub(super) fn check_entries<K: Borrow<str> + Ord>(
     types: &TypeEnvironment,
     facts: &ModelFacts,
     entries: &[RawEntry],
-    listed: &Listed,
+    listed: &Listed<K>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Vec<CheckedExtent>, AdmissionFailure> {
@@ -1031,13 +1032,13 @@ pub(super) fn check_entries(
     Ok(admitted)
 }
 
-fn checked_end(end: &RawEnd, listed: &Listed) -> CheckedEnd {
+fn checked_end<K: Borrow<str> + Ord>(end: &RawEnd, listed: &Listed<K>) -> CheckedEnd {
     CheckedEnd {
         population: end.population.as_str().to_owned(),
         key: end.key.clone(),
         reference: listed
             .get(end.population.as_str())
-            .and_then(|objects| objects.get(&end.key))
+            .and_then(|objects| objects.get(end.key.as_str()))
             .cloned(),
     }
 }
@@ -1109,14 +1110,14 @@ fn end_record(
 /// # Errors
 ///
 /// `Incomplete` naming the first such end's population.
-pub(super) fn check_unlisted_ends(
+pub(super) fn check_unlisted_ends<K: Borrow<str> + Ord>(
     extents: &[CheckedExtent],
-    completeness: &BTreeMap<String, bool>,
+    completeness: &BTreeMap<K, bool>,
 ) -> Result<(), AdmissionFailure> {
     for extent in extents {
         for (index, instance) in extent.instances.iter().enumerate() {
             for (side, end) in ends_of(instance) {
-                if end.reference.is_none() && completeness.get(&end.population) != Some(&true) {
+                if end.reference.is_none() && completeness.get(end.population.as_str()) != Some(&true) {
                     return Err(incomplete(end_record(
                         admission_record(Code::IncompletePopulation, "incomplete-scope"),
                         extent,
@@ -1201,7 +1202,7 @@ pub(super) fn admit_native_candidate_extents(
     types: &TypeEnvironment,
     facts: &ModelFacts,
     entries: &[super::EnvironmentRelationship<'_>],
-    listed: &Listed,
+    listed: &Listed<&str>,
     completeness: &BTreeMap<PopulationKey, bool>,
     bounds: &Bounds,
     storage: &StorageBudget,
@@ -1257,17 +1258,13 @@ pub(super) fn admit_native_candidate_extents(
         })));
     }
     let checked = check_entries(types, facts, &raw, listed, bounds, storage)?;
-    let completeness: BTreeMap<_, _> = completeness
-        .iter()
-        .map(|(key, complete)| (key.as_str().to_owned(), *complete))
-        .collect();
-    check_unlisted_ends(&checked, &completeness)?;
+    check_unlisted_ends(&checked, completeness)?;
     check_dangling_ends(&checked)?;
 
     let complete = facts
         .populations
         .iter()
-        .filter(|population| completeness.get(&population.key.node) == Some(&true))
+        .filter(|population| completeness.get(population.key.node.as_str()) == Some(&true))
         .map(|population| population.key.clone())
         .collect();
     let extents = admit_supplied_extents(

@@ -135,7 +135,8 @@ pub fn admit_native_snapshot(
         {
             return Err(invalid("population-cardinality"));
         }
-        summary_bytes += supplied.members.len() as u128 * size_of::<ObjectReference>() as u128;
+        summary_bytes += supplied.members.len() as u128
+            * (size_of::<ObjectReference>() + size_of::<(&str, ObjectReference)>()) as u128;
         summary_bytes += 4 * name.len() as u128;
     }
     let mut summary_storage =
@@ -146,7 +147,7 @@ pub fn admit_native_snapshot(
             .population_provenance(supplied.population.node())
             .ok_or_else(|| invalid("wrong-population-binding"))?;
         let name = &binding.declaration().node;
-        if listed.contains_key(name) {
+        if listed.contains_key(name.as_str()) {
             return Err(invalid("conflicting-identity"));
         }
         let key = PopulationKey::decode(name.clone());
@@ -173,7 +174,7 @@ pub fn admit_native_snapshot(
             }
             if !fits
                 || local
-                    .insert(reference.object().as_str().to_owned(), reference.clone())
+                    .insert(reference.object().as_str(), reference.clone())
                     .is_some()
             {
                 return Err(invalid("wrong-object-membership"));
@@ -183,7 +184,7 @@ pub fn admit_native_snapshot(
         sizes.insert(key.clone(), active);
         members.insert(key.clone(), ordered);
         completeness.insert(key, supplied.complete);
-        listed.insert(name.clone(), local);
+        listed.insert(name.as_str(), local);
     }
     let mut object_keys = BTreeMap::new();
     for supplied in candidate.objects {
@@ -315,13 +316,16 @@ pub fn admit_native_snapshot(
                         .iter()
                         .nth(position)
                         .ok_or_else(|| invalid("wrong-field-owner"))?;
+                    let field_name = origin_text(attribute.field().name(), &mut summary_storage)?;
+                    let object_key =
+                        origin_text(object.reference.object().as_str(), &mut summary_storage)?;
                     let field = filament_semantic_value::declaration::FieldRef::new(
                         attribute.owner().checked_copy(bounds, storage)?,
-                        attribute.field().name(),
+                        field_name,
                     );
                     field_origins.push((
                         holder.population.node().clone(),
-                        object.reference.object().as_str().to_owned(),
+                        object_key,
                         field,
                         origins,
                     ))?;
@@ -525,7 +529,7 @@ fn check_field_references<'a>(
 struct CandidateReferences<'a> {
     model: &'a StateModel,
     original: &'a ObjectEnvironment,
-    listed: &'a Listed,
+    listed: &'a Listed<&'a str>,
     completeness: &'a BTreeMap<PopulationKey, bool>,
     bounds: &'a Bounds,
     storage: &'a StorageBudget,
@@ -602,7 +606,7 @@ impl CandidateReferences<'_> {
         let name = &binding.declaration().node;
         let members = self
             .listed
-            .get(name)
+            .get(name.as_str())
             .ok_or_else(|| unavailable("field-reference-population"))?;
         for (member, universe) in binding.member_types() {
             self.bounds.poll()?;
@@ -623,10 +627,7 @@ impl CandidateReferences<'_> {
                     Err(invalid("field-reference-type"))
                 };
             }
-            let complete = self
-                .completeness
-                .iter()
-                .find_map(|(key, complete)| (key.as_str() == name).then_some(*complete));
+            let complete = self.completeness.get(name.as_str()).copied();
             return match complete {
                 Some(false) => Ok(false),
                 Some(true) => Err(dangling(reference.object().as_str())),
@@ -642,6 +643,7 @@ impl CandidateReferences<'_> {
         use crate::model::clock_reference::{
             has_valid_selectors, is_declared_owner_scope, is_declared_template,
         };
+        use super::helpers::{object_reference_with_universe, recover_clock_owner};
 
         let bounds = self.bounds;
         let storage = self.storage;
@@ -678,20 +680,35 @@ impl CandidateReferences<'_> {
                 continue;
             }
             let name = &population.declaration().node;
-            let owner = self
+            let listed_owner = self
                 .listed
-                .get(name)
+                .get(name.as_str())
                 .and_then(|objects| objects.get(identity.owner.as_str()));
-            let Some(owner) = owner else {
-                let listed = self
-                    .completeness
-                    .iter()
-                    .find(|(key, _)| key.as_str() == name)
-                    .map(|(_, complete)| *complete);
-                return Err(match listed {
-                    Some(true) => dangling(&identity.owner),
-                    _ => unavailable("clock-owner"),
-                });
+            let recovered;
+            let owner = match listed_owner {
+                Some(owner) => owner,
+                None => {
+                    let complete = self.completeness.get(name.as_str()).copied();
+                    match complete {
+                        Some(true) => return Err(dangling(&identity.owner)),
+                        None => return Err(unavailable("clock-owner")),
+                        Some(false) => {}
+                    }
+                    let key_bytes = u64::try_from(identity.owner.len()).map_err(|_| capacity())?;
+                    let _key_storage = storage.reserve(key_bytes)?;
+                    let candidates = population.member_types().iter().map(|(member, universe)| {
+                        Some(object_reference_with_universe(
+                            member.clone(),
+                            &identity.owner,
+                            universe.clone(),
+                            bounds,
+                            storage,
+                        ))
+                    });
+                    recovered = recover_clock_owner(candidates, bounds)?
+                        .ok_or_else(|| invalid("clock-place-declaration"))?;
+                    &recovered
+                }
             };
             let types = self.model.type_environment();
             if universe != owner.universe()
@@ -716,6 +733,17 @@ impl CandidateReferences<'_> {
         }
         Err(invalid("clock-population-declaration"))
     }
+}
+
+fn origin_text(text: &str, storage: &mut filament_exact::StorageLease) -> Result<String, Stop> {
+    // The origin index retains this text both as a lookup key and in the
+    // occurrence locus. Admit both copies before constructing either.
+    let bytes = u64::try_from(2 * text.len() as u128).map_err(|_| capacity())?;
+    storage.resize(storage.bytes().checked_add(bytes).ok_or_else(capacity)?)?;
+    let mut owned = String::new();
+    owned.try_reserve_exact(text.len()).map_err(|_| allocation_for::<u8>(text.len()))?;
+    owned.push_str(text);
+    Ok(owned)
 }
 
 fn own_path(

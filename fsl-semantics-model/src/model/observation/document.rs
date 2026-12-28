@@ -17,7 +17,7 @@ use filament_exact::{
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
 
-use super::helpers::object_reference;
+use super::helpers::{object_reference, recover_clock_owner};
 use super::tree::{read_raw_value, Json, Object};
 use super::{
     check_document_valid, collection_tag, completed, fault, incomplete, population_universe,
@@ -1651,33 +1651,20 @@ impl<'a> References<'a> {
                     .get(reference.population.as_str())
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                let mut typed = None;
-                for member in members {
-                    let Some(effective) = self
+                let candidates = members.iter().map(|member| {
+                    let effective = self
                         .views
                         .iter()
-                        .find_map(|view| view.view.type_identities().get(member))
-                    else {
-                        continue;
-                    };
-                    match object_reference(
+                        .find_map(|view| view.view.type_identities().get(member))?;
+                    Some(object_reference(
                         self.views,
                         effective.clone(),
                         &identity.owner,
                         bounds,
                         storage,
-                    ) {
-                        Ok(owner) => {
-                            typed = Some(owner);
-                            break;
-                        }
-                        Err(AdmissionFailure::Stopped(stop)) => {
-                            return Err(RecordFailure::Stopped(stop))
-                        }
-                        Err(_) => {}
-                    }
-                }
-                typed.ok_or_else(invalid)?
+                    ))
+                });
+                recover_clock_owner(candidates, bounds)?.ok_or_else(invalid)?
             }
             None => return refused(dangling()),
         };
