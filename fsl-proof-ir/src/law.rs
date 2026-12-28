@@ -163,7 +163,6 @@ pub struct CatalogLaw<'a> {
     checked: &'a CheckedApplicationOperation,
     profile: Option<Profile>,
     quantity: Option<QuantitySource<'a>>,
-    collection_types: Option<&'a filament_semantic_value::declaration::TypeEnvironment>,
     enum_members: Option<AdmittedEnumMembers<'a>>,
 }
 
@@ -180,7 +179,6 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: Some(profile),
             quantity: None,
-            collection_types: None,
             enum_members: None,
         })
     }
@@ -194,7 +192,6 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: None,
             quantity: None,
-            collection_types: None,
             enum_members: None,
         };
         law.exact_application()?;
@@ -209,7 +206,6 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: None,
             quantity: None,
-            collection_types: None,
             enum_members: None,
         })
     }
@@ -221,7 +217,6 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: None,
             quantity: None,
-            collection_types: None,
             enum_members: None,
         };
         (law.collection_visit().is_some() || law.accumulation()).then_some(law)
@@ -392,13 +387,6 @@ impl<'a> CatalogLaw<'a> {
         units: &'a fsl_package_base::unit_world::AdmittedUnitWorld<'a>,
     ) {
         self.quantity = Some(QuantitySource { domain, units });
-    }
-
-    pub(crate) fn bind_collection_types(
-        &mut self,
-        types: &'a filament_semantic_value::declaration::TypeEnvironment,
-    ) {
-        self.collection_types = Some(types);
     }
 
     pub(crate) fn bind_enum_members(&mut self, members: AdmittedEnumMembers<'a>) {
