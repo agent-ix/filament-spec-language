@@ -28,6 +28,29 @@ pub enum ScalarObservation {
     DecimalLoss(filament_exact::DecimalLoss),
 }
 
+pub(crate) enum ScalarEvaluation<'scope> {
+    Value(Value, Option<ScalarObservation>),
+    Quantity(fsl_eval_kernel::quantity_conversion::QuantityConversion<'scope>),
+}
+
+impl ScalarEvaluation<'_> {
+    pub(crate) fn take_observation(&mut self) -> Result<Option<ScalarObservation>, Stop> {
+        match self {
+            Self::Value(_, event) => Ok(event.take()),
+            Self::Quantity(conversion) => {
+                Ok(conversion.copy_loss()?.map(ScalarObservation::DecimalLoss))
+            }
+        }
+    }
+
+    pub(crate) fn into_value(self) -> Result<Value, Stop> {
+        match self {
+            Self::Value(value, _) => Ok(value),
+            Self::Quantity(conversion) => conversion.into_quantity().map(Value::Quantity),
+        }
+    }
+}
+
 /// The semantic recipes in ADR-005 §5.2.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Recipe {
@@ -352,13 +375,13 @@ impl ExactApplication<'_> {
         })
     }
 
-    pub(crate) fn evaluate(
+    pub(crate) fn evaluate<'scope>(
         self,
         operands: &[&Value],
         target: &ValueType,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<Option<(Result<Value, Stop>, Option<ScalarObservation>)>, Stop> {
+        bounds: &'scope Bounds,
+        storage: &'scope StorageBudget,
+    ) -> Result<Option<ScalarEvaluation<'scope>>, Stop> {
         if let Self::QuantityConvert(conversion) = self {
             let [operand] = operands else {
                 return Ok(None);
@@ -371,10 +394,12 @@ impl ExactApplication<'_> {
             };
             return conversion
                 .evaluate(operand, target, bounds, storage)
-                .map(|result| result.map(|(value, observation)| (Ok(value), observation)));
+                .map(|result| {
+                    result.map(|(value, observation)| ScalarEvaluation::Value(value, observation))
+                });
         }
         self.evaluate_value(operands, target, bounds, storage)
-            .map(|result| result.map(|value| (Ok(value), None)))
+            .map(|result| result.map(|value| ScalarEvaluation::Value(value, None)))
     }
 
     fn evaluate_value(

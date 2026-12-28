@@ -270,8 +270,8 @@ impl<'program, 'source> Goal<'program, 'source> {
                     };
                     let value = match value {
                         Ok(value) => {
-                            let (value, observation) = value.ok_or_else(invalid)?;
-                            if let Some(observation) = observation {
+                            let mut value = value.ok_or_else(invalid)?;
+                            if let Some(observation) = value.take_observation()? {
                                 let observe = observe.as_mut().ok_or_else(|| {
                                     Diagnostic::at(
                                         DiagnosticCode::MissingMember,
@@ -280,7 +280,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                                 })?;
                                 observe(instruction.site(), observation)?;
                             }
-                            value
+                            value.into_value()
                         }
                         Err(stop) => Err(stop),
                     };

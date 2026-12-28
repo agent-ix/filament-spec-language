@@ -11,7 +11,7 @@ use filament_semantic_value::{
 };
 use fsl_eval_kernel::quantity_conversion::{convert, QuantityConversionError};
 
-use super::{CatalogLaw, ScalarObservation};
+use super::{CatalogLaw, ScalarEvaluation};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct QuantitySource<'a> {
@@ -56,13 +56,13 @@ impl<'a> QuantityApplication<'a> {
             }
     }
 
-    pub(super) fn evaluate(
+    pub(super) fn evaluate<'scope>(
         self,
         value: &Value,
         target: &ValueType,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<Option<(Result<Value, Stop>, Option<ScalarObservation>)>, Stop> {
+        bounds: &'scope Bounds,
+        storage: &'scope StorageBudget,
+    ) -> Result<Option<ScalarEvaluation<'scope>>, Stop> {
         let Some(source) = self.source else {
             return Ok(None);
         };
@@ -70,11 +70,7 @@ impl<'a> QuantityApplication<'a> {
             || matches!(target, ValueType::CarriedQuantity(_))
         {
             return match convert(source.domain, target, value, source.units, bounds, storage) {
-                Ok(conversion) => {
-                    let observation = conversion.copy_loss()?.map(ScalarObservation::DecimalLoss);
-                    let value = conversion.into_quantity().map(Value::Quantity);
-                    Ok(Some((value, observation)))
-                }
+                Ok(conversion) => Ok(Some(ScalarEvaluation::Quantity(conversion))),
                 Err(QuantityConversionError::Kernel(stop)) => Err(stop),
                 Err(_) => Ok(None),
             };
@@ -88,6 +84,6 @@ impl<'a> QuantityApplication<'a> {
                 OperandValue::Borrowed(value) => value.checked_copy(bounds, storage)?,
                 OperandValue::Owned(value) => value,
             };
-        Ok(Some((Ok(value), None)))
+        Ok(Some(ScalarEvaluation::Value(value, None)))
     }
 }
