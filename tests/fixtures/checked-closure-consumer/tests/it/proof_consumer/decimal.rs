@@ -197,3 +197,34 @@ fn generated_decimal_order_compares_values_across_retained_scales() {
         });
     }
 }
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-5")]
+fn generated_decimal_literals_keep_their_coefficient_and_scale() {
+    let (bounds, storage) = execution();
+    let source = r#"
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+type D = Decimal[0, 100;0, 0;exact];
+function probe using v(): D pure { 0.0 + 1.0 }
+"#;
+    let package = compile_typed_value_fixture(&source, CheckMode::Kernel, None, &bounds, &storage);
+    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+        let constants: Vec<_> = goal.program().constants().collect();
+        assert_eq!(constants.len(), 2);
+        for (value, expected) in constants.iter().zip([0, 1]) {
+            let Value::Decimal(value) = value else {
+                panic!("the checked Decimal literal is retained as Decimal: {value:?}");
+            };
+            assert_eq!(value.representation().coefficient(), &Integer::from(expected));
+            assert_eq!(value.representation().scale(), 0);
+        }
+        let (result, events) = goal.evaluate(|_, _| panic!("literal-only body has no reads"));
+        assert!(events.is_empty());
+        let Eval::Val(GoalValue::Defined(Value::Decimal(result)), ()) = result else {
+            panic!("the literal expression returns a Decimal: {result:?}");
+        };
+        assert_eq!(result.representation().coefficient(), &Integer::from(1));
+        assert_eq!(result.representation().scale(), 0);
+    });
+}
