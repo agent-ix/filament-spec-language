@@ -679,6 +679,27 @@ pub fn checked_operation<'a>(
     }))
 }
 
+/// Resolve a selected operation and its exact package-owned abstraction frame.
+///
+/// This supplies the checked binding before the caller resolves its concrete
+/// Rust invocation. Preparing the member checks the actual invocation against
+/// the same frame.
+#[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+pub fn original_operation<'a>(
+    source: MemberOrigin<'a>,
+    kind: RuleKind,
+    original: Occurrence<'a>,
+    bounds: &ExecutionBounds,
+    storage: &StorageBudget,
+) -> Result<Option<CheckedOperation<'a>>, ProofRefusal<'a>> {
+    bounds.poll()?;
+    let requirement = admit_source(source, kind, original, bounds)?;
+    if !checked_rule(kind, original, requirement) {
+        return Err(Diagnostic::at(DiagnosticCode::InvalidProgram, original).into());
+    }
+    resolve_operation(original, requirement, bounds, storage)
+}
+
 fn admit_invocation<'a, Snapshot, Abi>(
     original: Occurrence<'a>,
     requirement: Option<&'a RequirementItemRow>,
@@ -687,20 +708,42 @@ fn admit_invocation<'a, Snapshot, Abi>(
     bounds: &ExecutionBounds,
     storage: &StorageBudget,
 ) -> Result<Option<CheckedOperation<'a>>, ProofRefusal<'a>> {
-    let missing = || Diagnostic::at(DiagnosticCode::MissingMember, original);
-    let invalid = || Diagnostic::at(DiagnosticCode::InvalidProgram, original);
+    let Some(checked) = resolve_operation(original, requirement, bounds, storage)? else {
+        return match invocation {
+            Invocation::InputsOnly => Ok(None),
+            Invocation::Call(..) => {
+                Err(Diagnostic::at(DiagnosticCode::MissingMember, original).into())
+            }
+        };
+    };
+    match (kind, invocation, checked.binding) {
+        (RuleKind::Precondition, Invocation::InputsOnly, _) => Ok(None),
+        (_, Invocation::InputsOnly, None) => Ok(None),
+        (_, Invocation::Call(_, proposal), Some(binding))
+            if std::ptr::eq(proposal.frame(), binding) =>
+        {
+            Ok(Some(checked))
+        }
+        _ => Err(Diagnostic::at(DiagnosticCode::InvalidProgram, original).into()),
+    }
+}
+
+fn resolve_operation<'a>(
+    original: Occurrence<'a>,
+    requirement: Option<&'a RequirementItemRow>,
+    bounds: &ExecutionBounds,
+    storage: &StorageBudget,
+) -> Result<Option<CheckedOperation<'a>>, ProofRefusal<'a>> {
     let anchor = requirement.and_then(|row| match &row.record {
         Some(RequirementRecord::OperationContract(record)) => record.operation.as_ref(),
         _ => None,
     });
     let Some(anchor) = anchor else {
-        return match invocation {
-            Invocation::InputsOnly => Ok(None),
-            Invocation::Call(..) => Err(missing().into()),
-        };
+        return Ok(None);
     };
     let package = original.package();
-    let mut checked = checked_operation(package, anchor, bounds, storage)?.ok_or_else(missing)?;
+    let mut checked = checked_operation(package, anchor, bounds, storage)?
+        .ok_or_else(|| Diagnostic::at(DiagnosticCode::MissingMember, original))?;
     for node in &package.resolved_graph().nodes {
         bounds.poll()?;
         if let CheckedTerm::AbstractionRelation { frames, .. } = &node.body {
@@ -710,21 +753,12 @@ fn admit_invocation<'a, Snapshot, Abi>(
                     && frame.operation.as_ref() == checked.operation()
                     && checked.binding.replace(frame).is_some()
                 {
-                    return Err(invalid().into());
+                    return Err(Diagnostic::at(DiagnosticCode::InvalidProgram, original).into());
                 }
             }
         }
     }
-    match (kind, invocation, checked.binding) {
-        (RuleKind::Precondition, Invocation::InputsOnly, _) => Ok(None),
-        (_, Invocation::InputsOnly, None) => Ok(None),
-        (_, Invocation::Call(_, proposal), Some(binding))
-            if std::ptr::eq(proposal.frame(), binding) =>
-        {
-            Ok(Some(checked))
-        }
-        _ => Err(invalid().into()),
-    }
+    Ok(Some(checked))
 }
 
 pub(crate) fn checked_rule(

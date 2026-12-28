@@ -18,10 +18,10 @@ use fsl_proof_ir::shape::{
     ReferenceDomain, Shape, Size,
 };
 use fsl_proof_ir::term::{
-    checked_function_parts, prepare_member, BoundId, Bounds, CheckedOperation, DiagnosticCode,
-    Encoding, Eval, Invocation, MemberOrigin, MemberSource, Occurrence, Op, Phase, PhysicalPlan,
-    Program, ProgramId, ProofRefusal, ReadSite, Receipt, Representation, RepresentationValidity,
-    Resolved,
+    checked_function_parts, original_operation, prepare_member, BoundId, Bounds, CheckedOperation,
+    DiagnosticCode, Encoding, Eval, Invocation, MemberOrigin, MemberSource, Occurrence, Op, Phase,
+    PhysicalPlan, Program, ProgramId, ProofRefusal, ReadSite, Receipt, Representation,
+    RepresentationValidity, Resolved,
 };
 use fsl_proof_ir::transport::{
     admit, decode, FieldState, Occurrence as ValueOccurrence, TransportError,
@@ -278,6 +278,16 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
             _ => None,
         })
         .expect("original admitted binding");
+    let original_operation = original_operation(
+        MemberOrigin::Requirement(requirement),
+        RuleKind::Postcondition,
+        occurrence,
+        &bounds,
+        &storage,
+    )
+    .expect("checked operation selection")
+    .expect("the selected claim owes an operation");
+    assert!(std::ptr::eq(original_operation.binding().unwrap(), frame));
     let CheckedTerm::Application { arguments, .. } = &occurrence.original().body else {
         panic!("postcondition application")
     };
