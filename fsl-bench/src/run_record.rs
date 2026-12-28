@@ -1,0 +1,493 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Machine-readable facts for one benchmark or analysis-route observation.
+
+use serde::{Deserialize, Serialize};
+
+/// A measurement that was observed, does not apply, or was not collected.
+/// Uncollected evidence is never represented as numeric zero.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "availability", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Metric<T> {
+    /// The value was directly measured or counted by the named route.
+    Observed { value: T },
+    /// The metric does not apply to this row.
+    NotApplicable { reason: String },
+    /// The metric was relevant but this run did not collect it.
+    NotMeasured { reason: String },
+    /// The owner could not obtain the metric from this route.
+    Unavailable { reason: String },
+}
+
+/// Whether counters or allocation instrumentation were enabled for the run.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Instrumentation {
+    /// Ordinary execution with no measurement counters enabled.
+    CounterFree,
+    /// Caller-owned semantic-route counters were enabled.
+    RouteCounters,
+    /// Caller-owned engine-work counters were enabled.
+    EngineCounters,
+    /// Allocation request and live-byte accounting was enabled.
+    AllocationProfile,
+}
+
+/// Whether a row asks the exact engine or the diagnostic fingerprint route.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentityMode {
+    /// Exact identity and exact verdict obligations.
+    Exact,
+    /// Fingerprint identity; never a proof or exact-result row.
+    Fingerprint,
+}
+
+/// Process and request reuse state for a measurement.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionMode {
+    /// A new process and a cold request.
+    FreshProcessColdRequest,
+    /// A reused process serving a first request.
+    ReusedProcessColdRequest,
+    /// A reused process serving a repeated request.
+    ReusedProcessWarmRequest,
+}
+
+/// A corpus family that can be used to group an explicit census denominator.
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CorpusFamily {
+    /// A hand-written graph with an independent closed-form oracle.
+    HandWrittenGraphOracle,
+    /// A checked, user-shaped source request.
+    CustomerSource,
+    /// A conformance request with a named expected result.
+    Conformance,
+    /// A published example request.
+    Example,
+    /// A request selected because it has a long execution duration.
+    LongRunning,
+    /// A generated benchmark-only input.
+    Synthetic,
+}
+
+/// One immutable row identity in the corpus census.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CorpusRow {
+    /// Stable identifier from the source corpus or benchmark definition.
+    pub id: String,
+    /// Explicit semantic-family denominator for this row.
+    pub family: CorpusFamily,
+    /// Whether a verdict obligation is stated for this row.
+    pub verdict_obligation: Metric<String>,
+    /// Baseline wall share, measured over the named census population.
+    pub baseline_wall_share_ppm: Metric<u32>,
+    /// Backend selected during negotiation.
+    pub selected_backend: Metric<String>,
+    /// Backend that actually executed the operation, if any.
+    pub executed_backend: Metric<String>,
+}
+
+/// One named phase in a complete request or engine run.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    /// Parse and admit the outer request.
+    Intake,
+    /// Prepare models, packages, plans, or backend code.
+    Preparation,
+    /// Generate candidate transitions, edges, or work items.
+    Enumeration,
+    /// Evaluate properties, calls, or clause bodies.
+    Evaluation,
+    /// Build exact identities and deterministic ordering.
+    IdentityOrder,
+    /// Deduplicate and merge candidate or edge results.
+    Merge,
+    /// Evaluate invariant or other property obligations.
+    Property,
+    /// Retain parent, witness, or counterexample paths.
+    ParentRetention,
+    /// Move work or payloads across process or device boundaries.
+    Transfer,
+    /// Settle route results into their owner outcome.
+    Settlement,
+    /// Encode or write output artifacts.
+    Serialization,
+    /// Independently check a certificate or replay a witness.
+    IndependentChecking,
+}
+
+/// Time observed for one named phase. Intervals can overlap.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhaseObservation {
+    /// Phase of the request or engine route.
+    pub phase: Phase,
+    /// Elapsed nanoseconds measured for this phase.
+    pub elapsed_ns: u128,
+    /// Whether this interval can overlap another recorded phase.
+    pub may_overlap: bool,
+}
+
+/// Counts at the request and backend seams, in original request order.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteCounters {
+    /// Items for which a route attempt began.
+    pub attempted: u64,
+    /// Items admitted far enough to select a route.
+    pub admitted: u64,
+    /// Items with a concrete route selected during negotiation.
+    pub selected: u64,
+    /// Items for which the selected route returned an execution result.
+    pub executed: Metric<u64>,
+    /// Items that fell back to a distinct route after selection.
+    pub fallbacks: Metric<u64>,
+}
+
+/// Engine work and resource counts. Each unavailable metric carries a reason.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkCounters {
+    /// Raw candidates generated before duplicate suppression.
+    pub candidates: Metric<u64>,
+    /// Edges or results accepted by the engine.
+    pub edges: Metric<u64>,
+    /// Distinct states or products retained by the engine.
+    pub distinct_states: Metric<u64>,
+    /// Duplicate candidate or edge count.
+    pub duplicates: Metric<u64>,
+    /// Candidate-count histogram by expansion width.
+    pub width_histogram: Metric<Vec<u64>>,
+    /// Materialized semantic values or states.
+    pub materializations: Metric<u64>,
+    /// Logical storage or work charged by the owning limit system.
+    pub logical_charges: Metric<u64>,
+    /// Number of worker threads the route actually used.
+    pub workers_used: Metric<u64>,
+    /// Allocation requests from a separately instrumented allocation run.
+    pub allocation_requests: Metric<u64>,
+    /// Peak live allocation bytes, distinct from process RSS and logical charge.
+    pub peak_live_allocation_bytes: Metric<u64>,
+    /// Peak process resident set size for the complete request.
+    pub process_peak_rss_bytes: Metric<u64>,
+    /// Retained state bytes reported by the engine, when available.
+    pub stored_state_bytes: Metric<u64>,
+    /// Encoded witness or certificate evidence bytes.
+    pub evidence_bytes: Metric<u64>,
+}
+
+/// Outcome and first refusal from one request observation.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum RunOutcome {
+    /// The complete exact request finished with its declared positive verdict.
+    Success,
+    /// The complete exact request found its declared counterexample.
+    Violation,
+    /// The request was refused before an answer.
+    Refused {
+        /// Stable typed refusal or stop code.
+        code: String,
+        /// Exact source or request locus, when available.
+        locus: Metric<String>,
+    },
+    /// The selected route does not support this construct or backend.
+    Unsupported {
+        /// Stable unsupported code.
+        code: String,
+        /// Original source or request locus, when available.
+        locus: Metric<String>,
+    },
+    /// The run ended without a complete verdict.
+    Incomplete {
+        /// Stable stop or incomplete code.
+        code: String,
+        /// Original source or request locus, when available.
+        locus: Metric<String>,
+    },
+    /// The run failed before a typed product outcome was available.
+    Error {
+        /// Stable failure kind or process exit category.
+        code: String,
+    },
+}
+
+/// Reproducible build identity for FSL and the benchmark harness.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildIdentity {
+    /// FSL source revision.
+    pub fsl_revision: String,
+    /// Benchmark harness source revision.
+    pub harness_revision: String,
+    /// Locked dependency graph identity.
+    pub lockfile_sha256: String,
+    /// Compiler identity, including its version.
+    pub toolchain: String,
+    /// Release, debug, or custom profile details.
+    pub build_profile: String,
+}
+
+/// Host conditions recorded alongside wall and work measurements.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostConditions {
+    /// Operating-system and kernel identity.
+    pub operating_system: String,
+    /// Processor model.
+    pub cpu: String,
+    /// One-minute load before the run, as a decimal string for portability.
+    pub load_before: Metric<String>,
+    /// One-minute load after the run, as a decimal string for portability.
+    pub load_after: Metric<String>,
+    /// Other active benchmark or build clients.
+    pub competing_clients: Metric<Vec<String>>,
+}
+
+/// One raw per-process benchmark observation.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunRecord {
+    /// Stable schema marker.
+    pub schema: String,
+    /// Versioned wire schema revision.
+    pub version: u16,
+    /// Unique observation id within its paired collection.
+    pub observation_id: String,
+    /// Corpus row id; never a subjective feature-overlap label.
+    pub corpus_row: String,
+    /// Explicit corpus family.
+    pub family: CorpusFamily,
+    /// Exact or fingerprint identity mode.
+    pub identity_mode: IdentityMode,
+    /// Instrumentation was separated from ordinary wall runs.
+    pub instrumentation: Instrumentation,
+    /// Fresh or reused process and cold or warm request.
+    pub execution_mode: ExecutionMode,
+    /// Random seed, when the workload uses one.
+    pub seed: Metric<u64>,
+    /// Source and build identity.
+    pub build: BuildIdentity,
+    /// Machine and concurrent-load metadata.
+    pub host: HostConditions,
+    /// Selected and actually executed routes, counted independently.
+    pub routes: RouteCounters,
+    /// Name of the backend negotiated before execution.
+    pub selected_backend: Metric<String>,
+    /// Name of the backend with an execution receipt.
+    pub executed_backend: Metric<String>,
+    /// Engine counters from the route that actually executed.
+    pub work: WorkCounters,
+    /// Overall call wall time, including all work in the defined scope.
+    pub request_wall_ns: u128,
+    /// Critical-path duration, excluding only explicitly overlapping waits.
+    pub critical_path_ns: Metric<u128>,
+    /// Named phase observations; do not sum overlapping intervals.
+    pub phases: Vec<PhaseObservation>,
+    /// Structured result and original first refusal, if any.
+    pub outcome: RunOutcome,
+    /// Exact encoded output artifact size.
+    pub artifact_bytes: Metric<u64>,
+}
+
+impl RunRecord {
+    /// The public schema marker every producer writes.
+    pub const SCHEMA: &'static str = "fsl-bench/run-record";
+    /// The first machine-readable schema version.
+    pub const VERSION: u16 = 1;
+
+    /// Whether this record uses this implementation's schema version.
+    pub fn is_current_schema(&self) -> bool {
+        self.schema == Self::SCHEMA && self.version == Self::VERSION
+    }
+}
+
+/// One baseline/candidate pair from the same alternating session.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairedObservation {
+    /// One baseline record id.
+    pub baseline_observation: String,
+    /// One candidate record id from the same host and round.
+    pub candidate_observation: String,
+    /// Candidate minus baseline wall time, in nanoseconds.
+    pub paired_difference_ns: i128,
+    /// Whether this pair completed the exact verdict obligation.
+    pub exact_obligation_completed: bool,
+}
+
+/// Aggregate facts computed only from raw observations in one session.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairedSummary {
+    /// Observation ids in the same-session baseline set.
+    pub baseline_observations: Vec<String>,
+    /// Observation ids in the same-session candidate set.
+    pub candidate_observations: Vec<String>,
+    /// Median wall time for the baseline side, in nanoseconds.
+    pub baseline_median_ns: u128,
+    /// Baseline interquartile range, in nanoseconds.
+    pub baseline_iqr_ns: u128,
+    /// Median wall time for the candidate side, in nanoseconds.
+    pub candidate_median_ns: u128,
+    /// Candidate interquartile range, in nanoseconds.
+    pub candidate_iqr_ns: u128,
+    /// Paired observations from the same alternating session.
+    pub pairs: Vec<PairedObservation>,
+    /// Session noise measured from this same session.
+    pub session_noise_ppm: u32,
+    /// Number of timeouts, refusals, unsupported cases, and other censored
+    /// negative runs retained in this summary.
+    pub censored_negatives: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_engine_metrics_are_not_serialized_as_zero() {
+        let work = WorkCounters {
+            candidates: Metric::Observed { value: 10 },
+            edges: Metric::Observed { value: 8 },
+            distinct_states: Metric::Observed { value: 5 },
+            duplicates: Metric::Observed { value: 2 },
+            width_histogram: Metric::NotMeasured {
+                reason: "this route exposes no frontier histogram".to_owned(),
+            },
+            materializations: Metric::NotMeasured {
+                reason: "the engine does not expose materialization counts".to_owned(),
+            },
+            logical_charges: Metric::NotMeasured {
+                reason: "not exposed by this entry point".to_owned(),
+            },
+            workers_used: Metric::Observed { value: 1 },
+            allocation_requests: Metric::NotMeasured {
+                reason: "allocation instrumentation was disabled".to_owned(),
+            },
+            peak_live_allocation_bytes: Metric::NotMeasured {
+                reason: "allocation instrumentation was disabled".to_owned(),
+            },
+            process_peak_rss_bytes: Metric::NotMeasured {
+                reason: "process RSS was not sampled for this unit fixture".to_owned(),
+            },
+            stored_state_bytes: Metric::NotMeasured {
+                reason: "the engine does not expose stored state bytes".to_owned(),
+            },
+            evidence_bytes: Metric::NotMeasured {
+                reason: "this engine unit fixture emits no evidence artifact".to_owned(),
+            },
+        };
+
+        let encoded = serde_json::to_value(work).expect("work counters serialize");
+        assert_eq!(encoded["candidates"]["value"], 10);
+        assert_eq!(encoded["width_histogram"]["availability"], "not_measured");
+        assert_eq!(encoded["width_histogram"]["value"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn route_selection_and_execution_are_distinct_fields() {
+        let counts = RouteCounters {
+            attempted: 3,
+            admitted: 2,
+            selected: 1,
+            executed: Metric::NotMeasured {
+                reason: "route execution receipts are not available at this seam".to_owned(),
+            },
+            fallbacks: Metric::NotMeasured {
+                reason: "fallback receipts are not exposed at this seam".to_owned(),
+            },
+        };
+
+        let encoded = serde_json::to_value(counts).expect("route counts serialize");
+        assert_eq!(encoded["attempted"], 3);
+        assert_eq!(encoded["selected"], 1);
+        assert_eq!(encoded["executed"]["availability"], "not_measured");
+    }
+
+    #[test]
+    fn record_schema_is_versioned_and_refuses_unknown_fields() {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct VersionedSchema {
+            schema: String,
+            version: u16,
+        }
+
+        let current: VersionedSchema = serde_json::from_value(serde_json::json!({
+            "schema": RunRecord::SCHEMA,
+            "version": RunRecord::VERSION,
+        }))
+        .expect("current discriminator decodes");
+        assert_eq!(current.schema, RunRecord::SCHEMA);
+        assert_eq!(current.version, RunRecord::VERSION);
+
+        let extra = serde_json::from_value::<VersionedSchema>(serde_json::json!({
+            "schema": RunRecord::SCHEMA,
+            "version": RunRecord::VERSION,
+            "work": {},
+        }));
+        assert!(
+            extra.is_err(),
+            "unknown fields cannot silently change the schema"
+        );
+    }
+}
+
+/// Counters visible at `with_analyze_execution`'s passive post-intake seam.
+///
+/// This snapshot does not run a provider or infer execution from a selected
+/// backend. The command API currently exposes the admitted request list and
+/// negotiated provider list at this seam, but no per-item execution receipt.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnalyzeRouteSnapshot {
+    /// Effective request items present after command intake.
+    pub admitted_items: u64,
+    /// Items with a negotiated backend at the observation seam.
+    pub selected_items: u64,
+    /// Execution receipts are unavailable before the one-shot continuation runs.
+    pub executed_items: Metric<u64>,
+}
+
+impl AnalyzeRouteSnapshot {
+    /// Take a passive snapshot from the same selection used by command execution.
+    ///
+    /// This must run inside `fsl_command::command::with_analyze_execution`'s
+    /// callback. It only reads the already admitted selection.
+    pub fn from_selection(
+        selection: &fsl_analyze::analyze::document::AnalyzeSelection<'_>,
+    ) -> Self {
+        let admitted_items =
+            u64::try_from(selection.requests().len()).expect("request item count fits in u64");
+        let selected_items = u64::try_from(selection.indexed_providers().count())
+            .expect("selected item count fits in u64");
+        Self {
+            admitted_items,
+            selected_items,
+            executed_items: Metric::NotMeasured {
+                reason: "the passive pre-execution API exposes no per-item execution receipt"
+                    .to_owned(),
+            },
+        }
+    }
+
+    /// Represent the observed route prefix in a full run record.
+    pub fn route_counters(&self) -> RouteCounters {
+        RouteCounters {
+            // The selection callback is entered after request admission; it
+            // cannot count pre-intake refusals.
+            attempted: self.admitted_items,
+            admitted: self.admitted_items,
+            selected: self.selected_items,
+            executed: self.executed_items.clone(),
+            fallbacks: Metric::NotMeasured {
+                reason: "the passive Analyze API exposes no fallback receipt".to_owned(),
+            },
+        }
+    }
+}
