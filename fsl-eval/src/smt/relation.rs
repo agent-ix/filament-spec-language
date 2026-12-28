@@ -29,7 +29,7 @@ use crate::smt::layout::{
     dummy_terms, translated_sort, value_terms, FieldSort, FieldTerms, StateCopy, StateLayout,
     StateRef,
 };
-use crate::smt::script::{ChargedTerms, Script, Sort, Term};
+use crate::smt::script::{ChargedTerms, ChargedTextBuilder, Script, Sort, Term};
 use crate::smt::{Measure, Refusal, SmtEncodingRefusal};
 
 /// One application: a receiver, an operation of it and an argument vector.
@@ -938,7 +938,6 @@ impl<'s, 'a> Application<'s, 'a> {
         if symbolic.is_empty() {
             return Ok(Term::not(enabled, route.0, route.1)?);
         }
-        let mut declarations = Vec::new();
         let mut ranges = Vec::new();
         let body = enabled.text(route.0, route.1)?;
         let mut substitutions = Vec::new();
@@ -954,9 +953,8 @@ impl<'s, 'a> Application<'s, 'a> {
                 quantified_parameter_name('u', copy, self.receiver, self.operation_index, *index);
             substitutions.push((free, bound.clone()));
             match sort {
-                FieldSort::Bool => declarations.push(format!("({bound} Bool)")),
+                FieldSort::Bool => {}
                 FieldSort::Int(range) => {
-                    declarations.push(format!("({bound} Int)"));
                     if let Some((lower, upper)) = range {
                         ranges.push(
                             Term::constant(&bound, route.0, route.1)?
@@ -977,18 +975,32 @@ impl<'s, 'a> Application<'s, 'a> {
                 }
             }
         }
-        // Two-phase symbol substitution prevents generated binders from
-        // becoming inputs to a later replacement.
-        let body = substitute_symbols(body.as_str(), &substitutions);
         let guard = Term::all(ranges, route.0, route.1)?.text(route.0, route.1)?;
-        Ok(Term::raw(
-            format!(
-                "(forall ({}) (=> {guard} (not {body})))",
-                declarations.join(" ")
-            ),
-            route.0,
-            route.1,
-        )?)
+        let mut formula = ChargedTextBuilder::new(route.1)?;
+        formula.push_str("(forall (", route.0)?;
+        for (declaration_index, (index, sort)) in symbolic.iter().enumerate() {
+            if declaration_index != 0 {
+                formula.push_str(" ", route.0)?;
+            }
+            let bound =
+                quantified_parameter_name('u', copy, self.receiver, self.operation_index, *index);
+            formula.push_str("(", route.0)?;
+            formula.push_str(&bound, route.0)?;
+            formula.push_str(
+                match sort {
+                    FieldSort::Bool => " Bool)",
+                    FieldSort::Int(_) => " Int)",
+                    _ => unreachable!(),
+                },
+                route.0,
+            )?;
+        }
+        formula.push_str(") (=> ", route.0)?;
+        formula.push_str(guard.as_str(), route.0)?;
+        formula.push_str(" (not ", route.0)?;
+        append_substituted(body.as_str(), &substitutions, &mut formula, route.0)?;
+        formula.push_str(")))", route.0)?;
+        Ok(Term::raw_charged(formula.finish(), route.0, route.1)?)
     }
 
     /// The application's step disjunct between `from` and `to`, as one
@@ -1063,7 +1075,6 @@ fn failure_witness_for_symbols(
     if failure.is_truth(false) || symbolic.is_empty() {
         return Ok(failure);
     }
-    let mut declarations = Vec::new();
     let mut ranges = Vec::new();
     let body = failure.text(route.0, route.1)?;
     let mut substitutions = Vec::new();
@@ -1078,9 +1089,8 @@ fn failure_witness_for_symbols(
         let bound = quantified_parameter_name('f', copy, receiver, operation_index, *index);
         substitutions.push((free, bound.clone()));
         match sort {
-            FieldSort::Bool => declarations.push(format!("({bound} Bool)")),
+            FieldSort::Bool => {}
             FieldSort::Int(range) => {
-                declarations.push(format!("({bound} Int)"));
                 if let Some((lower, upper)) = range {
                     ranges.push(
                         Term::constant(&bound, route.0, route.1)?
@@ -1101,13 +1111,31 @@ fn failure_witness_for_symbols(
             }
         }
     }
-    let body = substitute_symbols(body.as_str(), &substitutions);
     let guard = Term::all(ranges, route.0, route.1)?.text(route.0, route.1)?;
-    Ok(Term::raw(
-        format!("(exists ({}) (and {guard} {body}))", declarations.join(" ")),
-        route.0,
-        route.1,
-    )?)
+    let mut formula = ChargedTextBuilder::new(route.1)?;
+    formula.push_str("(exists (", route.0)?;
+    for (declaration_index, (index, sort)) in symbolic.iter().enumerate() {
+        if declaration_index != 0 {
+            formula.push_str(" ", route.0)?;
+        }
+        let bound = quantified_parameter_name('f', copy, receiver, operation_index, *index);
+        formula.push_str("(", route.0)?;
+        formula.push_str(&bound, route.0)?;
+        formula.push_str(
+            match sort {
+                FieldSort::Bool => " Bool)",
+                FieldSort::Int(_) => " Int)",
+                _ => unreachable!(),
+            },
+            route.0,
+        )?;
+    }
+    formula.push_str(") (and ", route.0)?;
+    formula.push_str(guard.as_str(), route.0)?;
+    formula.push_str(" ", route.0)?;
+    append_substituted(body.as_str(), &substitutions, &mut formula, route.0)?;
+    formula.push_str("))", route.0)?;
+    Ok(Term::raw_charged(formula.finish(), route.0, route.1)?)
 }
 
 /// The binder for one operation parameter at `copy`'s state and trace.
@@ -1126,57 +1154,48 @@ fn quantified_parameter_name(
     }
 }
 
-/// Replace complete SMT-LIB symbols, never a prefix inside another symbol.
-fn replace_symbol(source: &str, needle: &str, replacement: &str) -> String {
-    let mut result = String::with_capacity(source.len());
-    let mut rest = source;
-    while let Some(at) = rest.find(needle) {
-        let end = at + needle.len();
-        let before_is_delimiter = at == 0
-            || rest[..at]
-                .chars()
-                .next_back()
-                .is_some_and(|character| character.is_whitespace() || "()".contains(character));
-        let after_is_delimiter = end == rest.len()
-            || rest[end..]
-                .chars()
-                .next()
-                .is_some_and(|character| character.is_whitespace() || "()".contains(character));
-        result.push_str(&rest[..at]);
-        if before_is_delimiter && after_is_delimiter {
-            result.push_str(replacement);
-        } else {
-            result.push_str(needle);
+/// Append one token-aware simultaneous substitution directly into a charged
+/// formula buffer. SMT-LIB symbols in this encoding are separated by spaces
+/// and parentheses, so no intermediate formula-sized string is needed.
+fn append_substituted(
+    source: &str,
+    substitutions: &[(String, String)],
+    output: &mut ChargedTextBuilder,
+    bounds: &Bounds,
+) -> Result<(), Stop> {
+    let mut token_start = 0;
+    for (index, character) in source.char_indices() {
+        if character.is_whitespace() || "()".contains(character) {
+            if token_start < index {
+                let token = &source[token_start..index];
+                let replacement = substitutions
+                    .iter()
+                    .find_map(|(free, bound)| (free == token).then_some(bound.as_str()))
+                    .unwrap_or(token);
+                output.push_str(replacement, bounds)?;
+            }
+            output.push_str(&source[index..index + character.len_utf8()], bounds)?;
+            token_start = index + character.len_utf8();
         }
-        rest = &rest[end..];
     }
-    result.push_str(rest);
-    result
-}
-
-/// Replace a set of symbols simultaneously using temporary names.
-fn substitute_symbols(source: &str, substitutions: &[(String, String)]) -> String {
-    let placeholders: Vec<(String, String)> = substitutions
-        .iter()
-        .enumerate()
-        .map(|(index, (free, _))| (free.clone(), format!("__smt_substitution_{index}__")))
-        .collect();
-    let mut body = source.to_owned();
-    for (free, placeholder) in &placeholders {
-        body = replace_symbol(&body, free, placeholder);
+    if token_start < source.len() {
+        let token = &source[token_start..];
+        let replacement = substitutions
+            .iter()
+            .find_map(|(free, bound)| (free == token).then_some(bound.as_str()))
+            .unwrap_or(token);
+        output.push_str(replacement, bounds)?;
     }
-    for ((_, bound), (_, placeholder)) in substitutions.iter().zip(&placeholders) {
-        body = replace_symbol(&body, placeholder, bound);
-    }
-    body
+    Ok(())
 }
 
 #[cfg(test)]
 mod symbolic_parameter_tests {
     use super::{
-        failure_witness_for_symbols, quantified_parameter_name, substitute_symbols, FieldSort,
+        append_substituted, failure_witness_for_symbols, quantified_parameter_name, FieldSort,
         StateCopy, Term,
     };
+    use crate::smt::script::ChargedTextBuilder;
     use filament_exact::{Integer, StorageBox};
     use ix_trace_rs::trace;
 
@@ -1184,14 +1203,16 @@ mod symbolic_parameter_tests {
     #[test]
     fn terminal_binder_substitution_keeps_parameter_indices_distinct() {
         let source = "(and (= s0.a0.o0.p1 1) (= s0.a0.o0.p10 2))";
-        let bound = substitute_symbols(
-            source,
-            &[
-                ("s0.a0.o0.p1".to_owned(), "u0.0.0.1".to_owned()),
-                ("s0.a0.o0.p10".to_owned(), "u0.0.0.10".to_owned()),
-            ],
-        );
-        assert_eq!(bound, "(and (= u0.0.0.1 1) (= u0.0.0.10 2))");
+        let substitutions = [
+            ("s0.a0.o0.p1".to_owned(), "u0.0.0.1".to_owned()),
+            ("s0.a0.o0.p10".to_owned(), "u0.0.0.10".to_owned()),
+        ];
+        let (bounds, storage) = crate::test_support::context();
+        let mut output = ChargedTextBuilder::new(&storage).expect("builder is admitted");
+        append_substituted(source, &substitutions, &mut output, &bounds)
+            .expect("substitution is admitted");
+        let bound = output.finish();
+        assert_eq!(bound.as_str(), "(and (= u0.0.0.1 1) (= u0.0.0.10 2))");
     }
 
     /// FR-315-AC-70: the final failure is existential over its own bounded

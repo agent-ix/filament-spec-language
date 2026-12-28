@@ -3228,12 +3228,31 @@ impl StateLayout {
                 let terms = self
                     .terms(copy, object_index, field_index, bounds, storage)?
                     .expect("indices came from this layout's object and field iterators");
-                ranges.extend(Self::sort_constraints(
+                let constraints = Self::sort_constraints(&field.sort, &terms, bounds, storage)?;
+                let structured = matches!(
                     &field.sort,
-                    &terms,
-                    bounds,
-                    storage,
-                )?);
+                    FieldSort::Product(_)
+                        | FieldSort::Union(_)
+                        | FieldSort::Collection { .. }
+                        | FieldSort::Map { .. }
+                        | FieldSort::Text { .. }
+                        | FieldSort::Option(_)
+                        | FieldSort::Slot(_)
+                );
+                if field.optional && structured {
+                    if let Some(present) = terms.present {
+                        ranges.extend(
+                            constraints
+                                .into_iter()
+                                .map(|constraint| {
+                                    present.clone().implies(constraint, bounds, storage)
+                                })
+                                .collect::<Result<Vec<_>, _>>()?,
+                        );
+                    }
+                } else {
+                    ranges.extend(constraints);
+                }
             }
         }
         Ok(ranges)
@@ -3707,6 +3726,60 @@ impl StateLayout {
             }
         }
         Ok(frames)
+    }
+}
+
+#[cfg(test)]
+mod optional_structured_range_tests {
+    use super::{FieldLayout, FieldSort, ObjectLayout, StateCopy, StateLayout};
+    use crate::smt::script::Term;
+    use ix_trace_rs::trace;
+
+    /// An absent optional exact-size map does not have to satisfy the
+    /// payload's length or distinct-key constraints.
+    #[trace("TC-900", "FR-315-AC-4")]
+    #[test]
+    fn absent_optional_exact_map_is_not_constrained_by_payload_ranges() {
+        let (bounds, storage) = crate::test_support::context();
+        let layout = StateLayout {
+            objects: vec![ObjectLayout {
+                key: "c".to_owned(),
+                fields: vec![FieldLayout {
+                    name: "lookup".to_owned(),
+                    optional: true,
+                    sort: FieldSort::Map {
+                        minimum: 3,
+                        maximum: 3,
+                        key: Box::new(FieldSort::Bool),
+                        value: Box::new(FieldSort::Bool),
+                    },
+                }],
+            }],
+        };
+        let ranges = layout
+            .ranges(&StateCopy::at(0), &bounds, &storage)
+            .expect("map range terms are admitted");
+        assert!(!ranges.is_empty());
+        let printed = ranges
+            .iter()
+            .map(|range| range.text(&bounds, &storage).expect("range prints"))
+            .collect::<Vec<_>>();
+        assert!(printed
+            .iter()
+            .all(|range| { range.as_str().starts_with("(=> s0.c.lookup.present ") }));
+        let absent = Term::not(
+            Term::constant("s0.c.lookup.present", &bounds, &storage)
+                .expect("presence constant admitted"),
+            &bounds,
+            &storage,
+        )
+        .expect("absence condition admitted");
+        let formula = Term::all(std::iter::once(absent).chain(ranges), &bounds, &storage)
+            .expect("absent payload constraints are admitted")
+            .text(&bounds, &storage)
+            .expect("absent payload formula prints");
+        assert!(formula.as_str().contains("(not s0.c.lookup.present)"));
+        assert!(formula.as_str().contains("(=> s0.c.lookup.present"));
     }
 }
 

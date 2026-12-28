@@ -266,6 +266,32 @@ impl ChargedText {
     }
 }
 
+/// A growing text buffer whose capacity is reserved before allocation.
+pub(crate) struct ChargedTextBuilder {
+    value: String,
+    payload: StorageLease,
+}
+
+impl ChargedTextBuilder {
+    pub(crate) fn new(storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(Self {
+            value: String::new(),
+            payload: storage.reserve(0)?,
+        })
+    }
+
+    pub(crate) fn push_str(&mut self, text: &str, bounds: &Bounds) -> Result<(), Stop> {
+        bounds.poll()?;
+        grow_text(&mut self.value, &mut self.payload, text.len())?;
+        self.value.push_str(text);
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> ChargedText {
+        ChargedText::from_parts(self.value, self.payload)
+    }
+}
+
 impl Borrow<str> for ChargedText {
     fn borrow(&self) -> &str {
         &self.value
@@ -691,6 +717,23 @@ impl Term {
             StoredText {
                 value,
                 _payload: payload,
+            },
+            bounds,
+            storage,
+        )
+        .map(Self::Raw)
+    }
+
+    pub(crate) fn raw_charged(
+        text: ChargedText,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        bounds.poll()?;
+        StorageBox::admitted(
+            StoredText {
+                value: text.value,
+                _payload: text._payload,
             },
             bounds,
             storage,

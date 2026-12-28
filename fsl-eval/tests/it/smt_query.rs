@@ -701,8 +701,8 @@ fn exact_model_preserves_decimal_payloads_through_a_native_step() {
         ("s1.c.value", integer(1_i64)),
         ("s0.c.rate", ExactModelValue::Real(real())),
         ("s1.c.rate", ExactModelValue::Real(real())),
-        ("s0.c.rate.repr", integer(0_i64)),
-        ("s1.c.rate.repr", integer(0_i64)),
+        ("s0.c.rate.repr", integer(1_i64)),
+        ("s1.c.rate.repr", integer(2_i64)),
     ]);
     let prefix = query
         .recover(|name| model.get(name), &mut crate::ctx())
