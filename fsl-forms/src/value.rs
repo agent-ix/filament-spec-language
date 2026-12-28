@@ -1664,6 +1664,14 @@ impl<'c> Mapping<'c> {
             | Production::ValueView
             | Production::ValueViewMember
             | Production::ResultView
+            | Production::BindingConstructor
+            | Production::BindingGetter
+            | Production::BindingConversion
+            | Production::BindingOutcomes
+            | Production::BindingOutcome
+            | Production::BindingTypeArguments
+            | Production::BindingEffects
+            | Production::BindingExecutor
             | Production::ExtensionDeclaration => Err(unexpected(node)),
         }
     }
@@ -2604,6 +2612,14 @@ impl<'c> Mapping<'c> {
             | Production::ValueView
             | Production::ValueViewMember
             | Production::ResultView
+            | Production::BindingConstructor
+            | Production::BindingGetter
+            | Production::BindingConversion
+            | Production::BindingOutcomes
+            | Production::BindingOutcome
+            | Production::BindingTypeArguments
+            | Production::BindingEffects
+            | Production::BindingExecutor
             | Production::ExtensionDeclaration => Err(unexpected(child)),
         }
     }

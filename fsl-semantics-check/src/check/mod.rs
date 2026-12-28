@@ -121,8 +121,8 @@ pub use abstraction::{
     CheckedAbstractionRelation, CheckedBinding, CheckedFrameBinding,
     CheckedOperationContractReferences, CheckedOperationPopulation, FrameBinding,
     FrameBindingAdapters, FrameNodes, MalformedEntry, ObjectBinding, ObjectBindingAdapters,
-    PopulationBinding, RustField, RustIdentifier, RustMemberName, RustParameter, RustPath,
-    RustReceiver, ValueView, ValueViewMember,
+    PopulationBinding, RustField, RustFieldSelector, RustIdentifier, RustMemberName, RustParameter,
+    RustPath, RustReceiver, ValueView, ValueViewMember,
 };
 pub use abstraction::{AbstractionNodeRefusal, AbstractionNodes};
 pub use clock_order::{

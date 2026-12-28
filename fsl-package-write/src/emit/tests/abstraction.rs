@@ -555,7 +555,7 @@ const SOURCE_BINDING_ADAPTERS: &str = r#"abstraction WalletLink using v {
         f to get "Account::balance" via "to_model" inverse "from_model" means Integer;
     };
     type M::ConfigVersion to "Version" {
-        version to get "Version::value" means Integer;
+        version to get "Version::version";
     };
     population M::configs to "state::configs";
     operation M::ConfigVersion::attemptUpdate to "Version::debit" receiver "self" (
@@ -602,7 +602,16 @@ fn source_binding_adapters_reach_the_admitted_package() {
         "from_model"
     );
     let frame = bindings.frame(&frame, "attemptUpdate").unwrap();
-    assert_eq!(frame.outcomes.as_ref().unwrap()[0].tag.as_ref(), "short");
+    let short_outcome = &frame.outcomes.as_ref().unwrap()[0];
+    assert_eq!(short_outcome.tag.as_ref(), "short");
+    assert_eq!(
+        short_outcome
+            .path
+            .iter()
+            .map(Box::as_ref)
+            .collect::<Vec<_>>(),
+        ["Err", "Short"]
+    );
     let result = frame.result_view.as_ref().unwrap();
     let [short, success] = result.members.as_slice() else {
         panic!("the complete result arm view must survive admission");
@@ -662,8 +671,12 @@ fn source_binding_adapters_reach_the_admitted_package() {
         .expect("the operation item retains its receiver binding");
     assert_eq!(
         checked_object.adapters.getters[&identifier("version")].as_str(),
-        "Version::value"
+        "Version::version"
     );
+    let receiver_id: CheckedNodeId =
+        serde_json::from_value(emitted.object_type("ConfigVersion")["node_id"].clone()).unwrap();
+    let version_view = &bindings.object_fields(&receiver_id).unwrap()["version"].view;
+    assert!(version_view.members.is_empty());
 
     let mut wrong = emitted.wire.clone();
     let relation = wrong["semantic_graph"]["nodes"]
@@ -723,6 +736,70 @@ fn source_binding_adapters_refuse_incomplete_or_wrong_model_selections() {
         cause,
         AbstractionRefusal::ValueViewTypeMismatch { .. }
     ));
+
+    let nullary_mapping = SOURCE_BINDING_ADAPTERS.replace(
+        r#"short to "Short";"#,
+        r#"short to "Short" means M::Outcome { success to "Other"; };"#,
+    );
+    let refusal =
+        checked_with_abstraction_result_type(&nullary_mapping, Some(&fixture::id("Outcome")))
+            .expect_err("a nullary arm cannot carry nested payload mappings");
+    assert!(matches!(
+        single_abstraction_refusal(refusal),
+        AbstractionRefusal::InvalidAdapter {
+            component: "nullary outcome payload",
+            span: Some(_),
+            ..
+        }
+    ));
+}
+
+#[trace("FSpec-FR-451-AC-7")]
+#[test]
+fn source_binding_duplicate_getters_keep_both_conflicting_selectors_and_spans() {
+    for (first_clause, first_path, second_clause, second_path) in [
+        (
+            r#"f to "first";"#,
+            "first",
+            r#"f to get "Account::second";"#,
+            "Account::second",
+        ),
+        (
+            r#"f to get "Account::first";"#,
+            "Account::first",
+            r#"f to "second";"#,
+            "second",
+        ),
+        (
+            r#"f to get "Account::first";"#,
+            "Account::first",
+            r#"f to get "Account::second";"#,
+            "Account::second",
+        ),
+    ] {
+        let text = format!(
+            r#"abstraction Link using v {{ type M::Base to "Account" {{ {first_clause} {second_clause} }}; }}"#,
+        );
+        let refusal = checked_with_abstraction(&text).expect_err("duplicate model field");
+        let cause = single_abstraction_refusal(refusal);
+        assert_eq!(cause.cause(), "conflicting-binding");
+        let AbstractionRefusal::ConflictingField {
+            field,
+            first,
+            second,
+            first_span,
+            second_span,
+            ..
+        } = cause
+        else {
+            panic!("expected both field entries: {cause:#?}");
+        };
+        assert_eq!(field.as_str(), "f");
+        assert_eq!((first.as_str(), second.as_str()), (first_path, second_path));
+        assert_eq!(first_span.end - first_span.start, first_clause.len());
+        assert_eq!(second_span.end - second_span.start, second_clause.len());
+        assert!(first_span.end < second_span.start);
+    }
 }
 
 impl Emitted {

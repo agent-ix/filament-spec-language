@@ -89,6 +89,25 @@ macro_rules! lexical_key {
 }
 lexical_key!(RustPath, RustField, RustParameter, RustIdentifier);
 
+/// The selected Rust field or getter in an authored object mapping.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RustFieldSelector {
+    /// Direct field.
+    Field(RustField),
+    /// Getter method path.
+    Getter(RustPath),
+}
+
+impl RustFieldSelector {
+    /// The selector's Rust spelling.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Field(field) => field.as_str(),
+            Self::Getter(path) => path.as_str(),
+        }
+    }
+}
+
 /// A Rust target for a member of a value view: ordinary variants and named
 /// fields are identifiers; tuple positions are Rust field indices.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -599,12 +618,12 @@ pub enum AbstractionRefusal {
         key: AbstractionKey,
         /// The field.
         field: Identifier,
-        /// The first binding's Rust field.
-        first: RustField,
+        /// The first binding's Rust selector.
+        first: RustFieldSelector,
         /// The span of the first field binding.
         first_span: Span,
-        /// The second binding's Rust field.
-        second: RustField,
+        /// The second binding's Rust selector.
+        second: RustFieldSelector,
         /// The span of the second field binding.
         second_span: Span,
     },
@@ -1236,6 +1255,16 @@ impl SourceCheckedGraph {
                     entry,
                 }));
             };
+            if !member.view.members.is_empty()
+                && self.selected_union(expected_type).is_some_and(|union| {
+                    union.cases.iter().any(|case| {
+                        case.name.as_ref() == name
+                            && matches!(case.payload, SelectedModelUnionPayload::None)
+                    })
+                })
+            {
+                return Err(invalid_adapter(key, "nullary outcome payload", None));
+            }
             self.validate_value_view(key, member_type, &member.view, exact)?;
         }
         Ok(())
@@ -1515,16 +1544,24 @@ impl SourceCheckedGraph {
                 }));
             }
             let nested_form = explicit.and_then(|member| member.view.as_ref());
-            let union_type = self
+            let union_case = self
                 .selected_union(type_node)
-                .and_then(|union| union.cases.iter().find(|case| case.name.as_ref() == name))
-                .and_then(|case| match &case.payload {
-                    SelectedModelUnionPayload::None => Some(expected_type),
-                    SelectedModelUnionPayload::Data { original_type, .. } => Some(original_type),
-                    SelectedModelUnionPayload::Clock => None,
-                });
-            let resolved_type = match union_type {
-                Some(ty) => Some(ty.checked_copy(exact.bounds(), exact.storage())?),
+                .and_then(|union| union.cases.iter().find(|case| case.name.as_ref() == name));
+            let resolved_type = match union_case.map(|case| &case.payload) {
+                Some(SelectedModelUnionPayload::None) => {
+                    if nested_form.is_some_and(|view| !view.members.is_empty()) {
+                        return Err(invalid_adapter(
+                            key,
+                            "nullary outcome payload",
+                            Some(source_span),
+                        ));
+                    }
+                    Some(expected_type.checked_copy(exact.bounds(), exact.storage())?)
+                }
+                Some(SelectedModelUnionPayload::Data { original_type, .. }) => {
+                    Some(original_type.checked_copy(exact.bounds(), exact.storage())?)
+                }
+                Some(SelectedModelUnionPayload::Clock) => None,
                 None => self.composite_member_type(expected_type, &name, exact)?,
             };
             let child_value_type = resolved_type.ok_or_else(|| {
@@ -1695,19 +1732,37 @@ impl SourceCheckedGraph {
                 }
                 let mut fields = BTreeMap::new();
                 let mut adapters = ObjectBindingAdapters::default();
-                let mut written: BTreeMap<Identifier, (RustField, Span)> = BTreeMap::new();
+                let mut written: BTreeMap<Identifier, (RustFieldSelector, Span)> = BTreeMap::new();
                 for field in &form.fields {
                     let name = identifier(&field.field)?;
-                    if adapters.getters.contains_key(&name)
-                        || (fields.contains_key(&name)
-                            && matches!(field.selector, FieldSelectorForm::Getter(_)))
-                    {
-                        return Err(invalid_adapter(
-                            &abstraction_key,
-                            "getter",
-                            Some(field.field.span),
-                        ));
+                    let selector = match &field.selector {
+                        FieldSelectorForm::Field(spelling) => {
+                            if let Some(defect) = super::field_defect(&spelling.text) {
+                                return Err(invalid_rust_spelling(
+                                    abstraction_key.clone(),
+                                    spelling,
+                                    defect,
+                                ));
+                            }
+                            RustFieldSelector::Field(RustField::new(&spelling.text))
+                        }
+                        FieldSelectorForm::Getter(spelling) => RustFieldSelector::Getter(
+                            checked_adapter_path(&abstraction_key, spelling)?,
+                        ),
+                    };
+                    if let Some((first, first_span)) = written.get(&name) {
+                        // FSpec FR-450 rule 4: a field bound twice, equal or
+                        // not.
+                        return Err(Box::new(AbstractionRefusal::ConflictingField {
+                            key: AbstractionKey::Object(key),
+                            field: name,
+                            first: first.clone(),
+                            first_span: *first_span,
+                            second: selector,
+                            second_span: field.span,
+                        }));
                     }
+                    written.insert(name.clone(), (selector.clone(), field.span));
                     if let Some([forward, inverse]) = &field.conversion {
                         adapters.conversions.insert(
                             name.clone(),
@@ -1717,37 +1772,14 @@ impl SourceCheckedGraph {
                             ],
                         );
                     }
-                    let spelling = match &field.selector {
-                        FieldSelectorForm::Field(spelling) => spelling,
-                        FieldSelectorForm::Getter(spelling) => {
-                            adapters
-                                .getters
-                                .insert(name, checked_adapter_path(&abstraction_key, spelling)?);
-                            continue;
+                    match selector {
+                        RustFieldSelector::Field(field) => {
+                            fields.insert(name, field);
                         }
-                    };
-                    if let Some(defect) = super::field_defect(&spelling.text) {
-                        return Err(invalid_rust_spelling(
-                            abstraction_key.clone(),
-                            spelling,
-                            defect,
-                        ));
+                        RustFieldSelector::Getter(path) => {
+                            adapters.getters.insert(name, path);
+                        }
                     }
-                    let rust = RustField::new(&spelling.text);
-                    if let Some((first, first_span)) = written.get(&name) {
-                        // FSpec FR-450 rule 4: a field bound twice, equal or
-                        // not.
-                        return Err(Box::new(AbstractionRefusal::ConflictingField {
-                            key: AbstractionKey::Object(key),
-                            field: name,
-                            first: first.clone(),
-                            first_span: *first_span,
-                            second: rust,
-                            second_span: field.span,
-                        }));
-                    }
-                    written.insert(name.clone(), (rust.clone(), field.span));
-                    fields.insert(name, rust);
                 }
                 let identity = form
                     .identity
@@ -1848,7 +1880,9 @@ impl SourceCheckedGraph {
                         })?;
                     let renamed = match &field.selector {
                         FieldSelectorForm::Field(rust) => name.as_str() != rust.text,
-                        FieldSelectorForm::Getter(_) => true,
+                        FieldSelectorForm::Getter(getter) => {
+                            getter.text.rsplit("::").next() != Some(name.as_str())
+                        }
                     };
                     if value_view_required(value_type, renamed) && field.view.is_none() {
                         let spelling = self.exact_value_type_spelling(
@@ -3114,7 +3148,12 @@ fn validate_binding_rust_syntax(binding: &AuthoredBinding) -> Result<(), Box<Abs
                     return Err(invalid_adapter(&key, "outcome coverage", None));
                 }
                 for parts in outcomes.keys() {
-                    if let Some(defect) = super::path_defect(&parts.join("::")) {
+                    if parts.is_empty() {
+                        return Err(invalid_adapter(&key, "outcome path", None));
+                    }
+                    if let Some(defect) =
+                        parts.iter().find_map(|part| super::identifier_defect(part))
+                    {
                         return Err(invalid(defect));
                     }
                 }
@@ -3184,6 +3223,40 @@ mod syntax_tests {
                 AbstractionRefusal::InvalidRustSpelling { span: None, .. }
             ));
         }
+    }
+
+    #[ix_trace_rs::trace("FSpec-FR-451-AC-13")]
+    #[test]
+    fn abstraction_outcome_paths_validate_each_wire_segment() {
+        let binding = |path| AuthoredBinding::Frame {
+            key: OperationKey {
+                declaring: DeclarationKey {
+                    package: "example/shop".to_owned(),
+                    node: "Order".to_owned(),
+                },
+                operation: crate::check::test_exact::identifier("pay"),
+            },
+            value: FrameBinding {
+                function: RustPath::new("Order::pay"),
+                receiver: RustReceiver::SelfValue,
+                parameters: BTreeMap::new(),
+                adapters: FrameBindingAdapters {
+                    outcomes: Some(BTreeMap::from([(
+                        path,
+                        crate::check::test_exact::identifier("short"),
+                    )])),
+                    ..FrameBindingAdapters::default()
+                },
+            },
+        };
+        validate_binding_rust_syntax(&binding(vec!["Err".to_owned(), "Short".to_owned()])).unwrap();
+        let invalid = validate_binding_rust_syntax(&binding(vec!["Err::Short".to_owned()]))
+            .expect_err("a retained segment must be one Rust identifier");
+        assert!(matches!(
+            *invalid,
+            AbstractionRefusal::InvalidRustSpelling { segment, span: None, .. }
+                if segment == "Err::Short"
+        ));
     }
 }
 
