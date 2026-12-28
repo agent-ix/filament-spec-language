@@ -407,9 +407,9 @@ fn invariant_proof_members_keep_initialization_then_the_checked_operation_order(
 fn postcondition_member_joins_the_original_linked_frame() {
     let domain = fixture::document();
     let source = super::package(
-        "post Updated using v on M::ConfigVersion::attemptUpdate { true }\n\
+        "post Updated using v on M::ConfigVersion::attemptUpdate { result == true }\n\
          abstraction A using v {\n\
-           operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"store\" (n to \"count\" means Integer, m to \"limit\" means Integer);\n\
+           operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"store\" (n to \"count\" means Integer, m to \"limit\" means Integer) result means Boolean;\n\
          }\n",
     );
     let (emission, _evidence, checked) = emit_checked(&source, &domain);
@@ -488,6 +488,10 @@ fn postcondition_member_joins_the_original_linked_frame() {
         .site_entries()
         .iter()
         .any(|entry| matches!(entry, SiteEntry::Call(_))));
+    assert!(prepared
+        .program()
+        .reads()
+        .any(|site| site.read().call_result().is_some()));
 
     let mut substituted_frame = frame.clone();
     substituted_frame.operation = "differentOperation".into();
