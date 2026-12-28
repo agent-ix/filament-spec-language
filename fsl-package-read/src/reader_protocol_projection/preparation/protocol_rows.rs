@@ -332,7 +332,7 @@ mod tests {
     }
 
     fn model_input() -> fsl_semantics::model::intake::ModelPackageInput {
-        let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+        let bytes = include_bytes!("../../../../tests/fixtures/spine-model.semantic-ir.json");
         let document: serde_json::Value =
             serde_json::from_slice(bytes).expect("the admitted model fixture is JSON");
         let mut packages = fsl_semantics::model::intake::ModelPackageInput::new();
