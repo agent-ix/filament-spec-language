@@ -5,6 +5,7 @@ use filament_contract_model::{
     CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
 use fsl_proof_ir::rule::RuleKind;
+use fsl_proof_ir::shape::Declarations;
 use fsl_proof_ir::term::{
     prepare_member, Bounds as ProofBounds, DiagnosticCode, Invocation, MemberSource,
 };
@@ -15,7 +16,7 @@ use super::{clause_item, fixture, limits, package_in_domain};
 use crate::proof::{
     CheckedProofMember, Occurrence, ProofJob, ProofSelectionRefusal, ProofSource, ProofTarget,
 };
-use crate::{BarePackage, BareSupply, CheckedPackage};
+use crate::{AnalysisView as _, BarePackage, BareSupply, CheckedPackage};
 
 const CLAUSES: &str = "\
     invariant Safe using v on M::Leaf at current { self.f >= 0 }\n\
