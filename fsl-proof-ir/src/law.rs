@@ -433,6 +433,8 @@ pub(crate) enum ExactApplication<'a> {
     IntegerDivision(DivisionProfile, DivisionMember),
     IntegerModulus,
     BooleanNot,
+    OptionPresent,
+    OptionValue,
     Rational(RationalApplication),
     RationalNarrow,
     Decimal(DecimalApplication),
@@ -484,6 +486,17 @@ impl ExactApplication<'_> {
                     && operands.len() == 1
                     && operands.next() == Some(&ValueType::Boolean)
             }
+            Self::OptionPresent => {
+                result == &ValueType::Boolean
+                    && operands.len() == 1
+                    && matches!(operands.next(), Some(ValueType::Option(_)))
+            }
+            Self::OptionValue if operands.len() == 1 => match operands.next() {
+                Some(ValueType::Option(option)) => {
+                    option.payload().try_eq_bounded(result, bounds, storage)?
+                }
+                _ => false,
+            },
             Self::Rational(application) => application.admits(operands, result),
             Self::Decimal(application) => {
                 return application.admits(operands, result, bounds, storage);
@@ -585,7 +598,10 @@ impl ExactApplication<'_> {
                 }
             }
             Self::CollectionDropFirst(_) | Self::CollectionRemoveOne => false,
-            Self::CollectionContains | Self::CollectionConvert | Self::CollectionFlatten => false,
+            Self::OptionValue
+            | Self::CollectionContains
+            | Self::CollectionConvert
+            | Self::CollectionFlatten => false,
             Self::Ieee(conversion) => {
                 operands.len() == 1
                     && operands
@@ -696,6 +712,15 @@ impl ExactApplication<'_> {
                 };
             }
             (Self::BooleanNot, [Value::Boolean(value)]) => return Ok(Some(Value::Boolean(!value))),
+            (Self::OptionPresent, [Value::Option(option)]) => {
+                return Ok(Some(Value::Boolean(option.payload().is_some())));
+            }
+            (Self::OptionValue, [Value::Option(option)]) => {
+                let payload = option.payload().ok_or(Stop::Semantic(SemanticStop::Undefined(
+                    filament_exact::Undefined::NoneValue,
+                )))?;
+                return payload.checked_copy(bounds, storage).map(Some);
+            }
             (Self::Rational(application), operands) => {
                 return application.evaluate(operands, target, bounds, storage);
             }
@@ -829,6 +854,8 @@ const STRICT_EXACT: &[(OperationId, ExactApplication<'static>)] = &[
         ExactApplication::IntegerOrder(OrderingOperator::GreaterOrEqual),
     ),
     (OperationId::BooleanNot, ExactApplication::BooleanNot),
+    (OperationId::OptionPresent, ExactApplication::OptionPresent),
+    (OperationId::OptionValue, ExactApplication::OptionValue),
     (OperationId::IntegerMod, ExactApplication::IntegerModulus),
     (
         OperationId::RationalNarrow,

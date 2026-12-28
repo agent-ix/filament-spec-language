@@ -468,7 +468,12 @@ impl<'program, 'source> Goal<'program, 'source> {
                             | Recipe::Decimal,
                             _,
                         )
-                        | (_, OperationId::RationalNarrow | OperationId::NumericConvertRounding) => {
+                        | (
+                            _,
+                            OperationId::RationalNarrow
+                            | OperationId::NumericConvertRounding
+                            | OperationId::OptionValue,
+                        ) => {
                             Cause::Semantic(*law_id, reason)
                         }
                         _ => Cause::Domain(*law_id),
