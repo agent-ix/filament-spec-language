@@ -704,11 +704,16 @@ fn bounded_agrees(body: &str, longest: usize) {
 fn the_published_k_sweep_matches_closed_temporal_traces() {
     let oracle = published_oracle();
     let sweep = oracle["k_sweep"].as_array().expect("the X7 k sweep");
-    assert_eq!(sweep.len(), 4);
+    let sweep: Vec<usize> = sweep
+        .iter()
+        .map(|k| usize::try_from(k.as_u64().expect("integer k")).expect("small k"))
+        .collect();
+    assert_eq!(sweep, [1, 2, 4, 8], "the required X7 horizon values");
     for k in sweep {
-        let k = usize::try_from(k.as_u64().expect("integer k")).expect("small k");
         let body = format!("eventually[0,{k}] holds(p)");
-        let compared = agree(&bounded(&body), k + 2);
+        let subject = bounded(&body);
+        assert_eq!(subject.property.kind(), AutomatonKind::Bounded, "{body}");
+        let compared = agree(&subject, k + 2);
         assert!(compared > 0, "{body}: no finite words were compared");
     }
 }
