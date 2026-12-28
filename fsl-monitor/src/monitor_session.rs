@@ -45,7 +45,8 @@ use fsl_replay::spine::{
 };
 use fsl_replay_clause::spine::clause::ClauseRunReport;
 use fsl_replay_clause::spine::clause::{
-    authenticate_package_trace, ClauseMark, ClauseOpen, ClauseProgress, ClauseState,
+    authenticate_package_trace, ClauseMark, ClauseOpen, ClauseProgress, ClauseProgressMark,
+    ClauseState,
 };
 use fsl_replay_spine::spine::{read_ledger, write_ledger, TimestampedWindow, TraceInput};
 
@@ -345,7 +346,8 @@ impl MonitorCounts {
 /// until the call commits (FR-643: a refused or cancelled call leaves the
 /// session unchanged).
 struct Prior<'a> {
-    record: MonitorRecord,
+    /// The original record is moved here only if this call replaces it.
+    record: Option<MonitorRecord>,
     settlement: Option<MonitorSettlement>,
     limited: Option<&'static str>,
     usage: MonitorUsage,
@@ -353,7 +355,15 @@ struct Prior<'a> {
     mark: Option<ClauseMark>,
     /// The state of a clause the call settled, which it would drop.
     dropped: Option<ClauseState<'a>>,
-    progress: Option<ClauseProgress>,
+    progress: Option<ClauseProgressMark>,
+}
+
+fn replace_record(current: &mut MonitorRecord, prior: &mut Prior<'_>, record: MonitorRecord) {
+    if prior.record.is_some() {
+        *current = record;
+    } else {
+        prior.record = Some(std::mem::replace(current, record));
+    }
 }
 
 /// FR-643's stepping monitor.
@@ -1528,14 +1538,21 @@ impl<'a> MonitorSession<'a> {
     }
 
     /// Put back the members each slot had before the call `priors` records.
+    #[implements("FR-643-AC-29")]
     fn rollback(&mut self, priors: Vec<Prior<'a>>) {
         for (slot, prior) in self.slots.iter_mut().zip(priors) {
-            slot.record = prior.record;
+            if let Some(record) = prior.record {
+                slot.record = record;
+            }
             slot.settlement = prior.settlement;
             slot.limited = prior.limited;
             slot.usage = prior.usage;
-            slot.progress = prior.progress;
             slot.later.clear();
+            match (prior.progress, slot.progress.as_mut()) {
+                (Some(mark), Some(progress)) => progress.restore(mark),
+                (Some(_), None) => unreachable!("a marked progress tracker remains in its slot"),
+                (None, _) => slot.progress = None,
+            }
             if let Some(state) = prior.dropped {
                 slot.state = Some(state);
             }
@@ -1552,7 +1569,7 @@ impl<'a> MonitorSession<'a> {
 
     /// [`Self::advance`]'s pass over the slots, recording each slot's prior
     /// members in `priors` before it changes the slot.
-    #[implements("FR-643-AC-10", "FR-643-AC-11", "FR-350-AC-35")]
+    #[implements("FR-643-AC-10", "FR-643-AC-11", "FR-350-AC-35", "FR-643-AC-29")]
     #[implements("FR-255-AC-62", "FR-643-AC-16")]
     fn advance_slots<F>(
         &mut self,
@@ -1595,7 +1612,7 @@ impl<'a> MonitorSession<'a> {
                 && fsl_eval::temporal::observed_root_atom(clause).is_some();
             let slot = &mut self.slots[index];
             priors.push(Prior {
-                record: slot.record.clone(),
+                record: None,
                 settlement: slot.settlement.clone(),
                 limited: slot.limited,
                 usage: slot.usage.clone(),
@@ -1606,10 +1623,14 @@ impl<'a> MonitorSession<'a> {
                     .transpose()
                     .map_err(|refusal| clause_failure(refusal, context))?,
                 dropped: None,
-                progress: slot.progress.clone(),
+                progress: slot.progress.as_ref().map(ClauseProgress::mark),
             });
             let reading_ledger = ledger.clone();
             if let Some(progress) = slot.progress.as_mut() {
+                let progress_mark = priors
+                    .last_mut()
+                    .and_then(|prior| prior.progress.as_mut())
+                    .ok_or_else(|| state_fault("progress-tracker-has-transaction-mark"))?;
                 if let Some(position) = position {
                     let capacity = self.limits.clause.covered_positions;
                     if progress.retained() >= capacity {
@@ -1620,10 +1641,11 @@ impl<'a> MonitorSession<'a> {
                         )));
                     }
                     if observed_root {
-                        progress.observe_record_position(position)
+                        progress.observe_record_position(position, progress_mark)
                             .map_err(|refusal| clause_failure(refusal, context))?;
                     } else {
-                        progress.observe(position);
+                        progress.observe(position, progress_mark)
+                            .map_err(|refusal| clause_failure(refusal, context))?;
                     }
                 }
                 if let Some(assertion) = assertion.filter(|_| retain_ledger) {
@@ -1648,6 +1670,7 @@ impl<'a> MonitorSession<'a> {
                             &binding,
                             assertion,
                             (self.limits.retained_identities, self.limits.clause.covered_positions),
+                            progress_mark,
                         )
                         .map_err(|disposition| match &*disposition {
                             ClauseDisposition::ProgressContradiction(_) => {
@@ -1782,12 +1805,17 @@ impl<'a> MonitorSession<'a> {
                 }
                 continue;
             }
-            slot.record = record_of(
+            let record = record_of(
                 self.package,
                 self.request.sources,
                 name,
                 Arc::clone(&advanced.report),
             )?;
+            replace_record(
+                &mut slot.record,
+                priors.last_mut().expect("slot prior was pushed"),
+                record,
+            );
             // Explicit closure can decide a whole clause from its closed B(k)
             // report. The carried evaluator also supplies open-scope decisions.
             let decided = if closed_event_clause
@@ -1839,12 +1867,17 @@ impl<'a> MonitorSession<'a> {
                 // `incomplete`, and its state is dropped.
                 match over_limit(&self.limits, state) {
                     Some((setting, value)) => {
-                        slot.record = record_of(
+                        let record = record_of(
                             self.package,
                             self.request.sources,
                             name,
                             limit_report(setting, value),
                         )?;
+                        replace_record(
+                            &mut slot.record,
+                            priors.last_mut().expect("slot prior was pushed"),
+                            record,
+                        );
                         slot.limited = Some(setting);
                         Some((SettleTrigger::Limit, None))
                     }
@@ -1989,13 +2022,17 @@ impl<'a> MonitorSession<'a> {
     ) -> Result<MonitorStep, Failure> {
         let mut changed = Vec::new();
         for (index, slot) in self.slots.iter().enumerate() {
+            let before_record = priors
+                .get(index)
+                .and_then(|before| before.record.as_ref())
+                .unwrap_or(&slot.record);
             let same = match priors.get(index) {
                 Some(before)
                     if slot.announced
                         && slot.later.is_empty()
                         && before.settlement == slot.settlement =>
                 {
-                    same_disposition(before.record.report(), slot.record.report())?
+                    same_disposition(before_record.report(), slot.record.report())?
                 }
                 _ => false,
             };

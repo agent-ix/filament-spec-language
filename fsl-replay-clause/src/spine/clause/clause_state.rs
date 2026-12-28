@@ -26,7 +26,7 @@ mod progress;
 mod refusal;
 mod snapshot;
 
-pub use progress::ClauseProgress;
+pub use progress::{ClauseProgress, ClauseProgressMark};
 pub use refusal::ClauseRefusal;
 
 use std::cell::{OnceCell, RefCell};

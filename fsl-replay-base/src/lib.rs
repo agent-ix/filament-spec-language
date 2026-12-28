@@ -82,6 +82,7 @@ pub mod source_provision;
 pub mod supplied_limits;
 pub mod target;
 pub mod task_transition;
+pub mod transactions;
 #[cfg(test)]
 mod test_clock_reference;
 pub mod timed;

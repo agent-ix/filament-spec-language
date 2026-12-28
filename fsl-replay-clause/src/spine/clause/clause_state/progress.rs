@@ -3,12 +3,14 @@
 
 use std::collections::BTreeSet;
 
+use filament_semantic_value::catalog::InternalFault;
 use serde::{Deserialize, Serialize};
 
 use super::{canonical_order, AdmittedPosition, ClauseRefusal, ClauseState, ClauseTraceKind, Seen};
 use crate::spine::clause::temporal::{progress_refusal, sample_fingerprint_with};
 use crate::spine::clause::ClauseDisposition;
 use fsl_eval::temporal::ProgressLedger;
+use fsl_replay_base::transactions::VecJournal;
 use fsl_replay_spine::spine::progress::{LedgerBinding, ObservedPosition, ProgressAssertion};
 use fsl_replay_spine::spine::trace_input::{
     document_identity, indexed_sample, sample_index, TimestampedOrderKey,
@@ -25,6 +27,14 @@ pub struct ClauseProgress {
     first: u64,
     fixed: usize,
     positions: Vec<Seen>,
+}
+
+/// The progress scalars and vector undo spans needed to restore one monitor
+/// call that later refused or was cancelled.
+pub struct ClauseProgressMark {
+    first: u64,
+    fixed: usize,
+    positions: VecJournal<Seen>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -55,6 +65,24 @@ struct OrderWire {
 }
 
 impl ClauseProgress {
+    /// Record the current state so a later failed monitor call can restore it.
+    #[implements("FR-643-AC-29")]
+    pub fn mark(&self) -> ClauseProgressMark {
+        ClauseProgressMark {
+            first: self.first,
+            fixed: self.fixed,
+            positions: VecJournal::new(&self.positions),
+        }
+    }
+
+    /// Restore the state recorded by [`Self::mark`].
+    #[implements("FR-643-AC-29")]
+    pub fn restore(&mut self, mark: ClauseProgressMark) {
+        self.first = mark.first;
+        self.fixed = mark.fixed;
+        mark.positions.rollback(&mut self.positions);
+    }
+
     pub(super) fn new(state: &ClauseState<'_>) -> Self {
         let covered = state.progress.map_or(0, |progress| {
             state
@@ -204,31 +232,49 @@ impl ClauseProgress {
     }
 
     /// Append an already admitted observation, without reading its value.
-    pub fn observe(&mut self, position: &AdmittedPosition<'_>) {
+    #[implements("FR-643-AC-29")]
+    pub fn observe(
+        &mut self,
+        position: &AdmittedPosition<'_>,
+        mark: &mut ClauseProgressMark,
+    ) -> Result<(), ClauseRefusal> {
         let mut absent = position.absent.clone();
         absent.sort_unstable();
         absent.dedup();
-        self.positions.push(Seen {
-            reference: position.reference.clone(),
-            stamp: position.stamp,
-            order_key: position.order_key.clone(),
-            absent,
-        });
+        mark.positions
+            .push(
+                &mut self.positions,
+                Seen {
+                    reference: position.reference.clone(),
+                    stamp: position.stamp,
+                    order_key: position.order_key.clone(),
+                    absent,
+                },
+            )
+            .map_err(|_| super::refusal::fault("progress-transaction-reserves-before-append"))
     }
 
     /// Retain an indexed record observation for a later real progress
     /// assertion without keeping its sample text.
-    #[implements("FR-643-AC-25")]
-    pub fn observe_record_position(&mut self, position: &AdmittedPosition<'_>) -> Result<(), ClauseRefusal> {
+    #[implements("FR-643-AC-25", "FR-643-AC-29")]
+    pub fn observe_record_position(
+        &mut self,
+        position: &AdmittedPosition<'_>,
+        mark: &mut ClauseProgressMark,
+    ) -> Result<(), ClauseRefusal> {
         let fingerprint = sample_fingerprint_with(&position.reference.identity, &position.absent)
             .map_err(ClauseRefusal::Fault)?;
-        self.positions.push(Seen {
-            reference: sample_index(position.stamp, Some(&fingerprint)),
-            stamp: position.stamp,
-            order_key: None,
-            absent: position.absent.clone(),
-        });
-        Ok(())
+        mark.positions
+            .push(
+                &mut self.positions,
+                Seen {
+                    reference: sample_index(position.stamp, Some(&fingerprint)),
+                    stamp: position.stamp,
+                    order_key: None,
+                    absent: position.absent.clone(),
+                },
+            )
+            .map_err(|_| super::refusal::fault("progress-transaction-reserves-before-append"))
     }
 
     /// Validate a real assertion using FR-502's existing admission, retaining
@@ -237,6 +283,7 @@ impl ClauseProgress {
     /// # Errors
     /// The native progress contradiction, capacity limit, or fingerprint fault.
     /// Neither this tracker nor the input ledger changes on refusal.
+    #[implements("FR-643-AC-29")]
     #[ix_trace_rs::string_edge]
     pub fn admit(
         &mut self,
@@ -244,13 +291,30 @@ impl ClauseProgress {
         binding: &LedgerBinding,
         assertion: ProgressAssertion,
         (retained_identities, covered_positions): (u64, u64),
+        mark: &mut ClauseProgressMark,
     ) -> Result<ProgressLedger, Box<ClauseDisposition>> {
-        let mut positions = self.positions.clone();
+        let mut order = Vec::new();
+        order.try_reserve(self.positions.len()).map_err(|_| {
+            Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
+                "clause-state",
+                "progress-transaction-reserves-order-index",
+            )))
+        })?;
+        order.extend(0..self.positions.len());
         if self.timestamped {
-            positions[self.fixed..].sort_by(canonical_order);
+            order[self.fixed..].sort_by(|left, right| {
+                canonical_order(&self.positions[*left], &self.positions[*right])
+            });
         }
-        let mut observed = Vec::with_capacity(positions.len());
-        for (offset, position) in positions.iter().enumerate() {
+        let mut observed = Vec::new();
+        observed.try_reserve(order.len()).map_err(|_| {
+            Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
+                "clause-state",
+                "progress-transaction-reserves-observations",
+            )))
+        })?;
+        for (offset, index) in order.iter().copied().enumerate() {
+            let position = &self.positions[index];
             let reference = if position.reference.authority == SAMPLE_AUTHORITY
                 && indexed_sample(&position.reference).is_none()
             {
@@ -278,25 +342,46 @@ impl ClauseProgress {
                 self.first,
                 &observed,
                 |offset| {
-                    positions.get(offset)?.order_key.as_ref().map(|key| {
-                        fsl_eval::temporal::OrderKey {
+                    order
+                        .get(offset)
+                        .and_then(|index| self.positions.get(*index))?
+                        .order_key
+                        .as_ref()
+                        .map(|key| fsl_eval::temporal::OrderKey {
                             authority: key.authority.clone(),
                             key: key.key,
-                        }
-                    })
+                        })
                 },
                 (retained_identities, covered_positions),
             )
             .map_err(progress_refusal)?;
-        let covered = positions
+        let covered = order
             .iter()
-            .take_while(|p| p.stamp <= assertion.watermark)
+            .take_while(|index| self.positions[**index].stamp <= assertion.watermark)
             .count();
+        if self.timestamped {
+            let end = self.positions.len();
+            mark.positions
+                .sort_by(&mut self.positions, self.fixed..end, canonical_order)
+                .map_err(|_| {
+                    Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
+                        "clause-state",
+                        "progress-transaction-reserves-sort-undo",
+                    )))
+                })?;
+        }
+        mark.positions
+            .remove(&mut self.positions, 0..covered)
+            .map_err(|_| {
+                Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
+                    "clause-state",
+                    "progress-transaction-reserves-removal-undo",
+                )))
+            })?;
         self.first = self
             .first
             .saturating_add(u64::try_from(covered).unwrap_or(u64::MAX));
         self.fixed = 0;
-        self.positions = positions.into_iter().skip(covered).collect();
         Ok(updated)
     }
 
