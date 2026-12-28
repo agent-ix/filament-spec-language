@@ -18,16 +18,18 @@ relationships:
 
 For a temporal clause that FR-527 classifies as supported under a versioned
 TL correspondence, FSL SHALL lower the clause's checked formula to the
-correspondence's `tl-syntax` formula edition and SHALL evaluate that formula
-with `tl-mltl` beside FSL's native `TemporalTrace` reading on the same
-semantic inputs. For ordinary supported discrete FSL evaluation, the TL
-evaluator is the producer whether or not the caller requests a lowering
-record. FSL's native `TemporalTrace` remains an independent reference for
-differential qualification, not a second producer in ordinary evaluation. A
-disagreement is a fault. Neither a TL classification nor a TL verdict
-certifies a result or replaces the independent checker/replay path. The
-`tl_lowering` request in FR-931 is the optional formula/classification record
-and cross-evaluation interface; it does not enable the TL production route.
+correspondence's `tl-syntax` formula edition. For ordinary supported discrete
+FSL evaluation, `tl-mltl` SHALL evaluate the lowered formula as the producer,
+whether or not the caller requests a lowering record. FSL SHALL evaluate its
+native `TemporalTrace` reading only when a `tl_lowering.cross_evaluate` request
+or a qualification procedure explicitly requests the independent comparison.
+That differential path uses the same authenticated semantic inputs and SHALL
+report any verdict mismatch as a fault. The native reading is a checker and
+qualification reference, not a second producer in ordinary evaluation.
+Neither a TL classification nor a TL verdict certifies the native result or
+replaces the independent checker/replay path. The `tl_lowering` request in
+FR-931 is an optional formula/classification record and differential interface;
+it does not enable the TL production route.
 
 ## Inputs
 

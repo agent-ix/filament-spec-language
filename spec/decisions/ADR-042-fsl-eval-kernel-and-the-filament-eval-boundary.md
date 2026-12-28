@@ -293,9 +293,14 @@ The migration SHALL proceed in this order:
 
 1. Establish the shared checked graph/lowering boundary and remove the
    duplicate graph/lowering implementation.
-2. Switch the finite evaluator to the qualified TL correspondence.
+2. Switch the finite evaluator and closed-past lasso batch path to their
+   qualified TL correspondences.
 3. Switch stream progression to the qualified TL incremental path.
-4. Move property automata to the qualified TL property path.
+4. Move property automata to the selected property placement: the TL
+   libraries' property API, or a separate AGPL adapter above those libraries.
+   If the AGPL adapter is selected, route through its FSL-facing feature edge;
+   if TL owns the property API, route through the direct TL edge. Both choices
+   retain the same prepared boundary and no reverse dependency into FSL.
 5. Switch fixtures and exceptions last, after qualification covers the prior
    steps.
 
