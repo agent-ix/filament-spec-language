@@ -1114,8 +1114,64 @@ fn native_candidate_admits_exact_map_fields_of_a_checked_source_object() {
 #[trace("FSpec-FR-840-AC-5", "FR-359-AC-3", "FR-359-AC-9")]
 fn proof_record_families_follow_the_original_model_conformance_table() {
     use crate::emit::tests::child_composite::fixture;
-    use filament_contract_model::SelectedExactIdentity;
-    use filament_exact::Stop;
+    use filament_contract_model::{CheckedOccurrenceRole, SelectedExactIdentities, SelectedExactIdentity};
+    use filament_exact::{NodeKey, PopulationId, Stop, ValueType};
+    use filament_semantic_value::declaration::CompositeShape;
+    use fsl_proof_ir::rule::RuleKind;
+    use fsl_proof_ir::shape::{
+        Declarations, DeclaredField, DomainSite, FieldInput, Nominal, Presence, ProductDeclaration,
+        ReferenceDomain,
+    };
+    use fsl_proof_ir::term::{
+        Bounds, Invocation, MemberSource, Occurrence, Phase, ProgramBuilder, ProofRefusal, ReadSite,
+    };
+
+    struct Record<'a> {
+        key: &'a NodeKey,
+        declaration: Occurrence<'a>,
+        fields: Vec<DeclaredField<'a>>,
+    }
+
+    struct Records<'a> {
+        identities: &'a SelectedExactIdentities,
+        model: &'a PreparedProtocolModel,
+        records: &'a [Record<'a>],
+        bounds: Bounds,
+    }
+
+    impl<'a> Declarations<'a> for Records<'a> {
+        fn exact_identities(&self) -> &SelectedExactIdentities { self.identities }
+        fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>> {
+            let record = self.records.iter().find(|record| record.key == key)?;
+            Some(Nominal::Product(ProductDeclaration::Record(record.declaration), &record.fields))
+        }
+        fn record_descendants(
+            &self,
+            ancestor: &NodeKey,
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
+            visit: &mut dyn FnMut(NodeKey) -> Result<(), ProofRefusal<'a>>,
+        ) -> Result<bool, ProofRefusal<'a>> {
+            self.model.visit_record_descendants(ancestor, bounds, storage, visit)
+        }
+        fn reference(&self, _: DomainSite<'_, 'a>) -> Result<Option<ReferenceDomain<'a>>, ProofRefusal<'a>> {
+            Ok(None)
+        }
+        fn population(&self, _: DomainSite<'_, 'a>) -> Result<Option<(&'a ValueType, &'a PopulationId)>, ProofRefusal<'a>> {
+            Ok(None)
+        }
+    }
+
+    impl<'a> MemberSource<'a, (), ()> for Records<'a> {
+        type Declarations = Self;
+
+        fn declarations(&self) -> &Self { self }
+        fn original(&self) -> Occurrence<'a> { self.records[0].declaration }
+        fn kind(&self) -> RuleKind { RuleKind::Function }
+        fn bounds(&self) -> &Bounds { &self.bounds }
+        fn reads(&self) -> &[ReadSite<'a>] { &[] }
+        fn invocation(&self) -> &Invocation<'a, (), ()> { &Invocation::InputsOnly }
+    }
 
     let (bounds, storage) = crate::emit::tests::execution();
     let keys = ["OrderPlaced", "ExpressOrderPlaced", "RushOrderPlaced"].map(fixture::id);
@@ -1145,18 +1201,39 @@ fn proof_record_families_follow_the_original_model_conformance_table() {
             ModelNormalizationLimits::default(), &bounds, &storage,
         ).unwrap();
         let identities = bare.identities().unwrap();
-        let key = |name: &str| {
-            let requested = fixture::id(name);
-            identities.declaration_rows().find_map(|row| {
-                match &row.exact_identity {
-                    SelectedExactIdentity::Record(key) if row.original_identity.as_ref() == requested => Some(key),
-                    _ => None,
-                }
-            }).expect("the selected model record declaration")
-        };
-        let ancestor = key("OrderPlaced");
-        let express = key("ExpressOrderPlaced");
-        let rush = key("RushOrderPlaced");
+        let package = bare.package();
+        let types = prepared.model().type_environment();
+        let mut records = keys.iter().map(|requested| {
+            let row = identities.declaration_rows().find(|row| row.original_identity.as_ref() == requested.as_str())
+                .expect("the admitted model record identity");
+            let SelectedExactIdentity::Record(key) = &row.exact_identity else {
+                panic!("the identity has the exact record form")
+            };
+            let node = package.resolved_graph().nodes.iter().find(|node| {
+                package.structural_key(&node.node_id) == Some(&row.structural_node)
+            }).unwrap();
+            let site = node.occurrences.iter()
+                .find(|site| site.role == CheckedOccurrenceRole::Generated).unwrap();
+            let declaration = Occurrence::from_checked(package, &node.node_id, site).unwrap();
+            let composite = types.composite(key, &bounds, &storage).unwrap().unwrap();
+            let CompositeShape::Record(fields) = composite.shape() else {
+                panic!("the original runtime record layout")
+            };
+            let fields = fields.iter().enumerate().map(|(position, field)| DeclaredField {
+                identity: FieldInput::Named {
+                    declaration, name: field.name(), position: u32::try_from(position).unwrap(),
+                },
+                ty: field.value_type(),
+                presence: match field.presence() {
+                    filament_exact::Presence::Required => Presence::Required,
+                    filament_exact::Presence::Optional => Presence::OptionalNullable,
+                },
+            }).collect();
+            Record { key, declaration, fields }
+        }).collect::<Vec<_>>();
+        let ancestor = records[0].key;
+        let express = records[1].key;
+        let rush = records[2].key;
         let mut descendants = Vec::new();
         assert!(prepared.visit_record_descendants(ancestor, &bounds, &storage, |key| {
             descendants.push(key);
@@ -1174,6 +1251,33 @@ fn proof_record_families_follow_the_original_model_conformance_table() {
         assert!(!prepared.visit_record_descendants(foreign, &bounds, &storage, |_| {
             panic!("a source tuple key has no model record catalogue")
         }).unwrap_or_else(|stop: Stop| panic!("{stop:?}")));
+
+        let declaration = records[0].declaration;
+        let domain = ValueType::Composite(ancestor.clone());
+        let read = ReadSite::project(
+            declaration, Phase::Entry, 0, &declaration.original().body, &domain,
+        );
+        let project = |records| {
+            let source = Records {
+                identities, model: &prepared, records,
+                bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
+            };
+            ProgramBuilder::new(&source).unwrap().project_shape(read, &source, &bounds, &storage)
+                .map_err(|failure| match failure {
+                    ProofRefusal::Admission(diagnostic) => diagnostic.code(),
+                    ProofRefusal::Stopped(stop) => panic!("the record projection stopped: {stop:?}"),
+                })
+        };
+        assert!(project(&records).is_ok(), "the shared projection admits the original model slot order");
+        let ancestor = &mut records[0];
+        ancestor.fields.reverse();
+        for (position, field) in ancestor.fields.iter_mut().enumerate() {
+            let FieldInput::Named { name, .. } = field.identity else { unreachable!() };
+            field.identity = FieldInput::Named {
+                declaration, name, position: u32::try_from(position).unwrap(),
+            };
+        }
+        assert!(project(&records).is_err(), "changing the original slot order refuses the family");
     });
 }
 

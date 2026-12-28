@@ -2,8 +2,8 @@
 //! Admit the children of each Exact type in the existing program arena.
 
 use filament_contract_model::{
-    CheckedOccurrenceRole, ExactTypeProjectionBoundedError, SelectedExactIdentities,
-    SelectedExactIdentity, SelectedSourceUnionRow,
+    CheckedNodeOwner, CheckedOccurrenceRole, ExactTypeProjectionBoundedError,
+    SelectedExactIdentities, SelectedExactIdentity, SelectedRecordView, SelectedSourceUnionRow,
 };
 use filament_exact::{
     Bounds, CardinalityBound, EffectiveId, Needed, NodeKey, PhysicalStop, PopulationId, Stop,
@@ -595,9 +595,6 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 _,
             ) => return Err(invalid().into()),
         };
-        if declaration.site().role != CheckedOccurrenceRole::Declaration {
-            return Err(invalid().into());
-        }
         self.builder.require_origin(declaration)?;
         for row in identities.source_record_rows() {
             self.bounds.poll()?;
@@ -606,7 +603,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 else {
                     return Err(invalid().into());
                 };
-                if declaration.package().structural_key(declaration.node())
+                if declaration.site().role != CheckedOccurrenceRole::Declaration
+                    || declaration.package().structural_key(declaration.node())
                     != Some(&row.structural_node)
                     || fields.len() != row.members.len()
                 {
@@ -647,7 +645,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 else {
                     return Err(invalid().into());
                 };
-                if declaration.package().structural_key(declaration.node())
+                if declaration.site().role != CheckedOccurrenceRole::Declaration
+                    || declaration.package().structural_key(declaration.node())
                     != Some(&row.structural_node)
                     || fields.len() != row.positions.len()
                 {
@@ -678,7 +677,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 let Nominal::Sum(SumDeclaration::Union(declaration), arms) = nominal else {
                     return Err(invalid().into());
                 };
-                if declaration.package().structural_key(declaration.node())
+                if declaration.site().role != CheckedOccurrenceRole::Declaration
+                    || declaration.package().structural_key(declaration.node())
                     != Some(&row.structural_node)
                     || arms.len() != row.members.len()
                 {
@@ -714,8 +714,13 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             let Nominal::Product(ProductDeclaration::Record(declaration), fields) = nominal else {
                 return Err(invalid().into());
             };
-            if declaration.package().structural_key(declaration.node())
-                != Some(&row.structural_node)
+            if declaration.site().role != CheckedOccurrenceRole::Generated
+                || !matches!(
+                    &declaration.original().owner,
+                    Some(CheckedNodeOwner::Model { identity, node })
+                        if identity == &row.selected_document && node == &row.original_identity
+                )
+                || declaration.package().structural_key(declaration.node()) != Some(&row.structural_node)
             {
                 return Err(invalid().into());
             }
@@ -734,26 +739,56 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     }
                 })?;
             let original = projected.record_view().ok_or_else(missing)?;
-            if original.fields().len() != fields.len() {
-                return Err(invalid().into());
-            }
-            for (position, (field, original)) in fields.iter().zip(original.fields()).enumerate() {
-                self.bounds.poll()?;
-                let presence = match original.presence() {
-                    filament_exact::Presence::Required => Presence::Required,
-                    filament_exact::Presence::Optional => Presence::OptionalNullable,
-                };
-                if field.ty != original.value_type()
-                    || field.presence != presence
-                    || !matches!(field.identity, FieldInput::Named { declaration: owner, name, position: ordinal }
-                        if owner.same(declaration) && name == original.name() && ordinal as usize == position)
-                {
-                    return Err(invalid().into());
-                }
-            }
+            self.model_record_fields(declaration, fields, original)?;
             return Ok((nominal, NominalOrigin::ModelRecord));
         }
         Err(missing().into())
+    }
+
+    fn model_record_fields(
+        &self,
+        declaration: Occurrence<'a>,
+        fields: &[DeclaredField<'a>],
+        original: &SelectedRecordView,
+    ) -> Result<'a, ()> {
+        let invalid = || Diagnostic::at(DiagnosticCode::InvalidProgram, declaration);
+        if original.fields().len() != fields.len() {
+            return Err(invalid().into());
+        }
+        let mut previous = None;
+        for (position, field) in fields.iter().enumerate() {
+            self.bounds.poll()?;
+            let FieldInput::Named { declaration: owner, name, position: ordinal } = field.identity
+            else {
+                return Err(invalid().into());
+            };
+            if !owner.same(declaration) || ordinal as usize != position {
+                return Err(invalid().into());
+            }
+            let mut found = None;
+            for declared in original.fields() {
+                self.bounds.poll()?;
+                if declared.name() == name {
+                    found = Some(declared);
+                    break;
+                }
+            }
+            let declared = found.ok_or_else(invalid)?;
+            // Native Exact record slots use each effective field's original
+            // declaration key, including inherited fields and redefinitions.
+            if previous.is_some_and(|previous| previous >= declared.ir_identity()) {
+                return Err(invalid().into());
+            }
+            previous = Some(declared.ir_identity());
+            let presence = match declared.presence() {
+                filament_exact::Presence::Required => Presence::Required,
+                filament_exact::Presence::Optional => Presence::OptionalNullable,
+            };
+            if field.ty != declared.value_type() || field.presence != presence {
+                return Err(invalid().into());
+            }
+        }
+        Ok(())
     }
 
     fn record_family(
