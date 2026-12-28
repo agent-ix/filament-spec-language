@@ -117,13 +117,11 @@ pub(super) fn with_roles<'p, T>(
     )
 }
 
-#[cfg(feature = "test-support")]
 pub(super) struct ExactSelection {
     pub(super) domain: filament_exact::ValueType,
     pub(super) roles: [fsl_package_read::reader_protocol_projection::ReaderProtocolProjection; 4],
 }
 
-#[cfg(feature = "test-support")]
 impl ExactSelection {
     pub(super) fn of(
         bare: &BarePackage<'_>,
@@ -135,12 +133,11 @@ impl ExactSelection {
 
         if bare.identities().is_none() || bare.supply().and_then(|supply| supply.equality).is_none()
         {
-            eprintln!("exact authored-induction checker requires joined original identity and equality evidence");
             return Err(Refusal);
         }
         with_roles(bare.package(), occurrence, meter, |nodes, roles, meter| {
             let mut read = Vec::with_capacity(4);
-            for (role, role_name) in roles.into_iter().zip(["property", "base", "step", "rank"]) {
+            for role in roles {
                 meter.visit()?;
                 let (name, occurrence) = exact_role_source(&nodes, role)?;
                 let name_bytes = name.iter().fold(0u64, |total, part| {
@@ -156,22 +153,7 @@ impl ExactSelection {
                     .project_value_function(&function, meter.route.bounds(), meter.route.storage())
                     .map_err(|failure| match failure.into_stop() {
                         Ok(stop) => AuthoredQueryFailure::Stopped(stop),
-                        Err(error) => {
-                            use fsl_package_read::BareSelectionFailure as ReadFailure;
-                            let kind = match error {
-                                ReadFailure::Identity(_) => "identity witness",
-                                ReadFailure::Equality(_) => "equality witness",
-                                ReadFailure::FunctionParameterType { .. } => {
-                                    "checked parameter type"
-                                }
-                                ReadFailure::FunctionResultType { .. } => "checked result type",
-                                _ => "checked body",
-                            };
-                            eprintln!(
-                                "exact authored-induction checker refused {role_name} {kind}"
-                            );
-                            Refusal
-                        }
+                        Err(_) => Refusal,
                     })?
                     .ok_or(Refusal)?;
                 let expected = bare
@@ -213,7 +195,6 @@ impl ExactSelection {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
 fn exact_role_source<'a, Body>(
     nodes: &BTreeMap<&CheckedNodeId, &'a CheckedSemanticNodeV2<Body>>,
     role: &CheckedNodeId,
