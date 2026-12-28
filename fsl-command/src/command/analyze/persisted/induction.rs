@@ -75,19 +75,18 @@ pub(super) fn verify_certificate(
                 ctx,
             )
         }
-        super::Package::Admitted(package, bytes, dependencies, _) => {
-            AuthoredInductionScope::from_input(
-                target,
-                index,
-                package.name(),
-                bytes,
-                dependencies
-                    .iter()
-                    .map(|dependency| (dependency.identity.as_str(), dependency.bytes.as_ref())),
-                graph,
-                ctx,
-            )
-        }
+        super::Package::Admitted(package, bytes, supply, _) => AuthoredInductionScope::from_input(
+            target,
+            index,
+            package.name(),
+            bytes,
+            supply
+                .dependencies
+                .iter()
+                .map(|dependency| (dependency.identity.as_str(), dependency.bytes.as_ref())),
+            graph,
+            ctx,
+        ),
     }
     .map_err(evidence_error)?;
     if certificate.identity != scope.certificate_identity(target).map_err(evidence_error)? {
