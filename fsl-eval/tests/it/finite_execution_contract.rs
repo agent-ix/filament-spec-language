@@ -649,7 +649,13 @@ struct WordSpan {
     initialized: u64,
 }
 
-fn validate(receipt: &Receipt, span: &WordSpan) -> Result<(), &'static str> {
+fn validate(
+    receipt: &Receipt,
+    span: &WordSpan,
+    events: &[Event],
+    parent_count: u64,
+    candidate_count: u64,
+) -> Result<(), &'static str> {
     if receipt.version != 1 || span.version != 1 {
         return Err("version");
     }
@@ -660,7 +666,13 @@ fn validate(receipt: &Receipt, span: &WordSpan) -> Result<(), &'static str> {
     {
         return Err("range");
     }
+    if receipt.parent_end > parent_count || receipt.candidate_end > candidate_count {
+        return Err("request-range");
+    }
     if receipt.event_count != receipt.candidate_end - receipt.candidate_start {
+        return Err("event-count");
+    }
+    if receipt.event_count != events.len() as u64 {
         return Err("event-count");
     }
     if receipt.post_count > receipt.event_count || receipt.finding_count > receipt.event_count {
@@ -692,6 +704,40 @@ fn validate(receipt: &Receipt, span: &WordSpan) -> Result<(), &'static str> {
     }
     if span.alignment_bytes < 8 {
         return Err("word-alignment");
+    }
+    let first_stop = events
+        .iter()
+        .position(|event| matches!(&event.outcome, Outcome::Stopped { .. }))
+        .map(|index| index as u64);
+    let first_finding = events
+        .iter()
+        .position(|event| matches!(&event.outcome, Outcome::Finding { .. }))
+        .map(|index| index as u64);
+    if receipt.first_stop != first_stop || receipt.first_finding != first_finding {
+        return Err("event-index");
+    }
+    let post_count = events
+        .iter()
+        .filter(|event| matches!(&event.outcome, Outcome::Post { .. }))
+        .count() as u64;
+    let finding_count = events
+        .iter()
+        .filter(|event| matches!(&event.outcome, Outcome::Finding { .. }))
+        .count() as u64;
+    if receipt.post_count != post_count || receipt.finding_count != finding_count {
+        return Err("outcome-count");
+    }
+    let mut output_high_water = 0;
+    for event in events {
+        if let Outcome::Post { slot, .. } = &event.outcome {
+            if *slot >= span.initialized {
+                return Err("output-slot");
+            }
+            output_high_water = output_high_water.max(*slot + 1);
+        }
+    }
+    if receipt.output_high_water != output_high_water {
+        return Err("high-water");
     }
     if !receipt.transfer_complete {
         return Err("transfer");
@@ -1044,6 +1090,7 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
     let encoded_span = span_wire(&span, &[11, 0, 12, 20, 0, 0, 21, 0]);
     assert_eq!(&encoded_span[..4], &[1, 0, 64, 8]);
     assert_eq!(encoded_span.len(), 4 + 16 + 8 * 8);
+    let valid_events = reference_events();
     let valid = Receipt {
         version: 1,
         disposition: 1,
@@ -1061,49 +1108,109 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
         transfer_complete: true,
     };
     assert_eq!(
-        validate(&valid, &span),
+        validate(
+            &valid,
+            &span,
+            &valid_events[3..8],
+            3,
+            valid_events.len() as u64
+        ),
         Ok(()),
         "a staged finding can precede a stop in one parent expansion"
     );
     let mut bad = valid.clone();
     bad.version = 2;
-    assert_eq!(validate(&bad, &span), Err("version"));
+    assert_eq!(
+        validate(&bad, &span, &valid_events[3..8], 3, 9),
+        Err("version")
+    );
     bad = valid.clone();
     bad.disposition = 5;
-    assert_eq!(validate(&bad, &span), Err("disposition"));
+    assert_eq!(
+        validate(&bad, &span, &valid_events[3..8], 3, 9),
+        Err("disposition")
+    );
     bad = valid.clone();
     bad.candidate_end = 2;
-    assert_eq!(validate(&bad, &span), Err("range"));
+    assert_eq!(
+        validate(&bad, &span, &valid_events[3..8], 3, 9),
+        Err("range")
+    );
     bad = valid.clone();
     bad.event_count = 2;
-    assert_eq!(validate(&bad, &span), Err("event-count"));
+    assert_eq!(
+        validate(&bad, &span, &valid_events[3..8], 3, 9),
+        Err("event-count")
+    );
     bad = valid.clone();
     bad.post_count = 6;
-    assert_eq!(validate(&bad, &span), Err("outcome-count"));
+    assert_eq!(
+        validate(&bad, &span, &valid_events[3..8], 3, 9),
+        Err("outcome-count")
+    );
     bad = valid.clone();
     bad.first_stop = Some(5);
-    assert_eq!(validate(&bad, &span), Err("stop-index"));
+    assert_eq!(
+        validate(&bad, &span, &valid_events[3..8], 3, 9),
+        Err("stop-index")
+    );
     bad = valid.clone();
     bad.first_finding = Some(5);
-    assert_eq!(validate(&bad, &span), Err("finding-index"));
+    assert_eq!(
+        validate(&bad, &span, &valid_events[3..8], 3, 9),
+        Err("finding-index")
+    );
     bad = valid.clone();
     bad.first_finding = bad.first_stop;
-    assert_eq!(validate(&bad, &span), Err("overlapping-outcomes"));
+    assert_eq!(
+        validate(&bad, &span, &valid_events[3..8], 3, 9),
+        Err("overlapping-outcomes")
+    );
     bad = valid.clone();
     bad.word_high_water = 9;
-    assert_eq!(validate(&bad, &span), Err("high-water"));
+    assert_eq!(
+        validate(&bad, &span, &valid_events[3..8], 3, 9),
+        Err("high-water")
+    );
     bad = valid.clone();
     bad.transfer_complete = false;
-    assert_eq!(validate(&bad, &span), Err("transfer"));
+    assert_eq!(
+        validate(&bad, &span, &valid_events[3..8], 3, 9),
+        Err("transfer")
+    );
     let mut malformed_span = span.clone();
     malformed_span.initialized = 9;
-    assert_eq!(validate(&valid, &malformed_span), Err("initialized"));
+    assert_eq!(
+        validate(&valid, &malformed_span, &valid_events[3..8], 3, 9),
+        Err("initialized")
+    );
     malformed_span = span.clone();
     malformed_span.element_bits = 32;
-    assert_eq!(validate(&valid, &malformed_span), Err("word-width"));
+    assert_eq!(
+        validate(&valid, &malformed_span, &valid_events[3..8], 3, 9),
+        Err("word-width")
+    );
     malformed_span = span.clone();
     malformed_span.alignment_bytes = 4;
-    assert_eq!(validate(&valid, &malformed_span), Err("word-alignment"));
+    assert_eq!(
+        validate(&valid, &malformed_span, &valid_events[3..8], 3, 9),
+        Err("word-alignment")
+    );
+    assert_eq!(
+        validate(&valid, &span, &valid_events[3..8], 1, 9),
+        Err("request-range")
+    );
+    let mut forged_events = valid_events[3..8].to_vec();
+    forged_events[0].outcome = Outcome::Post {
+        slot: 99,
+        descriptor: "transition-v1",
+        effects: vec!["state-write"],
+        origins: vec![200, 50],
+    };
+    assert_eq!(
+        validate(&valid, &span, &forged_events, 3, 9),
+        Err("output-slot")
+    );
     let mut split_finding = Resident::default();
     let (_, before_parent_commit) = split_finding
         .advance(&fixture(), 5, false)
@@ -1171,19 +1278,19 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
         .expect("partial parent expands");
     assert_eq!(partial.len(), 2);
     assert_eq!((r0.parent_start, r0.parent_end), (0, 0));
-    assert_eq!(validate(&r0, &span), Ok(()));
+    assert_eq!(validate(&r0, &span, &partial, 3, 9), Ok(()));
     let (empty, r_empty) = resident
         .advance(&fixture(), 0, false)
         .expect("zero budget is empty");
     assert!(empty.is_empty());
     assert_eq!(r_empty.event_count, 0);
-    assert_eq!(validate(&r_empty, &span), Ok(()));
+    assert_eq!(validate(&r_empty, &span, &empty, 3, 9), Ok(()));
     let (complete, r1) = resident
         .advance(&fixture(), 1, false)
         .expect("parent continuation completes");
     assert_eq!(complete.len(), 1);
     assert_eq!((r1.parent_start, r1.parent_end), (0, 1));
-    assert_eq!(validate(&r1, &span), Ok(()));
+    assert_eq!(validate(&r1, &span, &complete, 3, 9), Ok(()));
     let (tail, r2) = resident
         .advance(&fixture(), 6, false)
         .expect("next parent is expanded");
@@ -1200,7 +1307,7 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
     )));
     assert_eq!(r2.disposition, 1);
     assert!(r2.first_finding.is_some() && r2.first_stop.is_some());
-    assert_eq!(validate(&r2, &span), Ok(()));
+    assert_eq!(validate(&r2, &span, &tail, 3, 9), Ok(()));
     assert_eq!(receipt_wire(&r2).len(), 3 + 11 * 8 + 1);
     assert!(!tail.iter().any(|event| event.parent == 2));
     assert_eq!(
