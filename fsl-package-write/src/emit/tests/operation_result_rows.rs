@@ -2,8 +2,8 @@
 //! Source operation signatures in the existing handoff identities file.
 
 use super::*;
-use filament_contract_model::{CapabilityKind, OperationBody};
-use fsl_package_read::proof::{Occurrence, ProofJob, ReadOperationResult};
+use filament_contract_model::{CapabilityKind, CheckedSourceOperationReadErrorCode, OperationBody};
+use fsl_package_read::proof::{Occurrence, ProofJob, ProofSelectionRefusal, ReadOperationResult};
 use fsl_package_read::BareSupply;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -129,9 +129,7 @@ fn bare_result_recovery_keeps_the_effective_operation_census_without_fr790() {
     let mut historical = identities.clone();
     for row in historical["source_objects"].as_array_mut().unwrap() {
         for operation in row["operations"].as_array_mut().unwrap() {
-            if ["Sub::measure", "Order::reset", "Order::tally"]
-                .contains(&operation["identity"].as_str().unwrap())
-            {
+            if operation["identity"] == "Sub::measure" {
                 operation.as_object_mut().unwrap().remove("result");
             }
         }
@@ -201,15 +199,11 @@ fn bare_result_recovery_keeps_the_effective_operation_census_without_fr790() {
         );
         assert_ne!(measure.declaring(), tally.declaring());
         assert!(tally.anchor().is_none());
+        assert!(matches!(reset.result(), ReadOperationResult::NoResult));
+        assert!(matches!(tally.result(), ReadOperationResult::Declared(_)));
         if file == &identities {
-            assert!(matches!(reset.result(), ReadOperationResult::NoResult));
             assert!(matches!(measure.result(), ReadOperationResult::Declared(_)));
-            assert!(matches!(tally.result(), ReadOperationResult::Declared(_)));
         } else {
-            assert!(matches!(
-                reset.result(),
-                ReadOperationResult::MissingSignature
-            ));
             let graph = &package.resolved_graph().nodes;
             let declaring = graph
                 .iter()
@@ -236,10 +230,6 @@ fn bare_result_recovery_keeps_the_effective_operation_census_without_fr790() {
                 "{case}: {:?}",
                 measure.result()
             );
-            assert!(matches!(
-                tally.result(),
-                ReadOperationResult::MissingSignature
-            ));
         }
         if body_rows {
             assert!(matches!(tally.body(), Some(OperationBody::NoBody)));
@@ -248,6 +238,36 @@ fn bare_result_recovery_keeps_the_effective_operation_census_without_fr790() {
                 .operations()
                 .iter()
                 .all(|operation| operation.body().is_none()));
+            for (operation, query) in [(reset, false), (tally, true)] {
+                let mut legacy = historical.clone();
+                let entry = legacy["source_objects"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .flat_map(|row| row["operations"].as_array_mut().unwrap())
+                    .find(|entry| entry["identity"] == operation.declaration().identity.as_ref())
+                    .unwrap();
+                assert_eq!(entry["query"], query);
+                assert!(entry.as_object_mut().unwrap().remove("result").is_some());
+                let rows = read_identity_file(&legacy, package).unwrap();
+                let refusal = subject.bare_members(
+                    BareSupply {
+                        identities: &rows,
+                        equality: None,
+                    },
+                    &bounds,
+                    &storage,
+                );
+                let Err(ProofSelectionRefusal::MissingOperationResult(missing)) = refusal else {
+                    panic!("omitting the result of {} must refuse", operation.name());
+                };
+                assert_eq!(
+                    missing.code(),
+                    CheckedSourceOperationReadErrorCode::UnavailableSignature
+                );
+                assert_eq!(missing.declaring.as_ref(), operation.declaring());
+                assert_eq!(missing.ordinal, operation.ordinal());
+            }
         }
     }
 }

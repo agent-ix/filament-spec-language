@@ -18,7 +18,8 @@ mod source_invariant;
 mod target;
 pub use protocol_targets::{ProtocolCall, ProtocolVisit};
 pub use source_invariant::{
-    BareInvariantMembers, BareInvariantOperation, ReadOperationResult, SourceInvariantSelection,
+    BareInvariantMembers, BareInvariantOperation, MissingOperationResult, ReadOperationResult,
+    SourceInvariantSelection,
 };
 pub use target::{CheckedInvocation, ProofSubject, ProofTarget};
 
@@ -307,6 +308,9 @@ pub enum ProofSelectionRefusal {
     /// The shared checked producer refused the complete invariant member census.
     #[error("the invariant operation census was refused: {0:?}")]
     InvariantOperationCensus(DiagnosticCode),
+    /// An original bare preservation member lacks its required result signature.
+    #[error(transparent)]
+    MissingOperationResult(#[from] MissingOperationResult),
     /// The selected checked subject cannot lend the required target.
     #[error("the selected checked occurrence has no matching proof target")]
     Target,

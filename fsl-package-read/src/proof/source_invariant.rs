@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The exact bare operation census and existing signature evidence.
 
+use std::sync::Arc;
+
 use filament_checked::{construct, model::operation::OperationDeclaration};
 use filament_contract_model::{
     ApplicationOperator, CapabilityKind, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
-    CheckedTerm, OperationBody, SelectedSourceObjectMember, SelectedSourceObjectOperation,
-    StateClauseKind, StateForm,
+    CheckedOccurrence, CheckedSourceOperationReadErrorCode, CheckedTerm, OperationBody,
+    SelectedSourceObjectMember, SelectedSourceObjectOperation, StateClauseKind, StateForm,
 };
 use filament_exact::{
     length_amount, Bounds, EffectiveId, PhysicalStop, Stop, StorageBudget, StorageLease,
@@ -86,7 +88,12 @@ impl<'a> SourceInvariantSelection<'a> {
     }
 
     /// Borrow all effective operations from the original package and its joined identity supply.
-    #[implements("FSpec-FR-610-AC-10", "FSpec-FR-610-AC-11", "FSpec-FR-610-AC-12")]
+    #[implements(
+        "FSpec-FR-610-AC-10",
+        "FSpec-FR-610-AC-11",
+        "FSpec-FR-610-AC-12",
+        "FSpec-FR-610-AC-13"
+    )]
     pub fn bare_members(
         self,
         supply: BareSupply<'a>,
@@ -94,6 +101,32 @@ impl<'a> SourceInvariantSelection<'a> {
         storage: &StorageBudget,
     ) -> Result<BareInvariantMembers<'a>, ProofSelectionRefusal> {
         BareInvariantMembers::select(self.original, self.context, supply, bounds, storage)
+    }
+}
+
+/// The original preservation member whose result signature is unavailable.
+#[derive(Debug, thiserror::Error)]
+#[error("{cause} for {operation} (member {ordinal}) in package {package}", package = .declaring.package)]
+pub struct MissingOperationResult {
+    /// The exact admitted declaring-object key, including its package identity.
+    pub declaring: Arc<CheckedNodeId>,
+    /// The original source operation identity.
+    pub operation: String,
+    /// The original position in the effective census, after initialization at zero.
+    pub ordinal: usize,
+    /// The invariant claim's exact admitted structural key.
+    pub claim: Arc<CheckedNodeId>,
+    /// The original invariant occurrence's role and ordinal.
+    pub occurrence: CheckedOccurrence,
+    #[source]
+    cause: CheckedSourceOperationReadErrorCode,
+    _lease: StorageLease,
+}
+
+impl MissingOperationResult {
+    /// The checked reader's stable signature refusal code.
+    pub const fn code(&self) -> CheckedSourceOperationReadErrorCode {
+        self.cause
     }
 }
 
@@ -106,8 +139,6 @@ pub enum ReadOperationResult<'a> {
     Declared(&'a SelectedSourceObjectMember),
     /// The same admitted operation's checked body supplies its older row's result type.
     CheckedData(&'a CheckedNodeId),
-    /// No source record or checked signature of this operation supplies the result fact.
-    MissingSignature,
 }
 
 /// One preservation member of the selected bare source invariant.
@@ -148,7 +179,7 @@ impl<'a> BareInvariantOperation<'a> {
         self.declaration
     }
 
-    /// The complete or missing result fact, independent of the body carrier.
+    /// The complete result fact, independent of the body carrier.
     pub const fn result(&self) -> ReadOperationResult<'a> {
         self.result
     }
@@ -182,6 +213,7 @@ impl<'a> BareInvariantMembers<'a> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FSpec-FR-610-AC-13")]
     fn select(
         original: Occurrence<'a>,
         context: &CheckedNodeId,
@@ -311,7 +343,7 @@ impl<'a> BareInvariantMembers<'a> {
                     // the structural key is used for the census comparisons.
                     let declaring = local_node(package, key, bounds)?
                         .ok_or(ProofSelectionRefusal::ForeignPackage)?;
-                    joined
+                    let checked = joined
                         .checked_operation_result_type_bounded(
                             package,
                             &declaring.node_id,
@@ -319,11 +351,19 @@ impl<'a> BareInvariantMembers<'a> {
                             bounds,
                         )
                         .map_err(ProofSelectionRefusal::Stopped)?
-                        .and_then(|node| package.structural_key(node))
-                        .map_or(
-                            ReadOperationResult::MissingSignature,
-                            ReadOperationResult::CheckedData,
-                        )
+                        .and_then(|node| package.structural_key(node));
+                    let Some(checked) = checked else {
+                        return Err(missing_result(
+                            original,
+                            key,
+                            &original_operation.identity,
+                            index + 1,
+                            bounds,
+                            storage,
+                        )?
+                        .into());
+                    };
+                    ReadOperationResult::CheckedData(checked)
                 }
             };
             let name = original_operation
@@ -378,6 +418,54 @@ impl<'a> BareInvariantMembers<'a> {
             operations,
         })
     }
+}
+
+#[implements("FSpec-FR-610-AC-13")]
+fn missing_result(
+    original: Occurrence<'_>,
+    declaring: &CheckedNodeId,
+    operation: &str,
+    ordinal: usize,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<MissingOperationResult, ProofSelectionRefusal> {
+    let package = original.package();
+    let claim = package
+        .structural_key(original.node())
+        .ok_or(ProofSelectionRefusal::WrongRequirement)?;
+    let mut declaring_key = None;
+    let mut claim_key = None;
+    for key in package.structural_keys() {
+        bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+        if core::ptr::eq(key.as_ref(), declaring) {
+            declaring_key = Some(key);
+        }
+        if core::ptr::eq(key.as_ref(), claim) {
+            claim_key = Some(key);
+        }
+        if declaring_key.is_some() && claim_key.is_some() {
+            break;
+        }
+    }
+    let declaring = declaring_key.ok_or(ProofSelectionRefusal::ForeignPackage)?;
+    let claim = claim_key.ok_or(ProofSelectionRefusal::WrongRequirement)?;
+    let lease = storage
+        .reserve(length_amount(operation.len()))
+        .map_err(ProofSelectionRefusal::Stopped)?;
+    let mut identity = String::new();
+    identity
+        .try_reserve_exact(operation.len())
+        .map_err(ProofSelectionRefusal::Allocation)?;
+    identity.push_str(operation);
+    Ok(MissingOperationResult {
+        declaring: Arc::clone(declaring),
+        operation: identity,
+        ordinal,
+        claim: Arc::clone(claim),
+        occurrence: original.site().clone(),
+        cause: CheckedSourceOperationReadErrorCode::UnavailableSignature,
+        _lease: lease,
+    })
 }
 
 /// Reserve record storage before adding an object to the checked operation table.
