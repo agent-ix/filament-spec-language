@@ -1487,10 +1487,91 @@ fn kind_of<'d>(node: NodeRef<'d>) -> Option<&'d str> {
 
 /// A fixed-shape form read from its document node: the node's canonical
 /// text through the form's serde derive, whose depth the form fixes.
-fn fixed<T: serde::de::DeserializeOwned>(node: NodeRef<'_>) -> Result<T, ValueWireError> {
-    let bytes =
-        filament_canonical::to_vec(&node, Limits::new(u64::MAX)).map_err(canonical_error)?;
-    Ok(serde_json::from_slice(&bytes)?)
+struct FixedBudget<'a> {
+    bounds: &'a filament_exact::Bounds,
+    lease: StorageLease,
+    stop: Option<Stop>,
+}
+
+impl FixedBudget<'_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        let total = self
+            .lease
+            .bytes()
+            .checked_add(filament_exact::length_amount(bytes))
+            .ok_or_else(|| {
+                self.stop = Some(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: bytes,
+                }));
+                filament_canonical::ReservationDenied
+            })?;
+        self.lease.resize(total).map_err(|stop| {
+            self.stop = Some(stop);
+            filament_canonical::ReservationDenied
+        })
+    }
+}
+
+impl filament_canonical::Reservation for FixedBudget<'_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        FixedBudget::reserve(self, bytes)
+    }
+
+    fn request(
+        &mut self,
+        request: filament_canonical::ReservationRequest,
+    ) -> Result<(), filament_canonical::ReservationDenied> {
+        match request {
+            filament_canonical::ReservationRequest::Capacity { bytes } => self.reserve(bytes),
+            filament_canonical::ReservationRequest::Work { .. }
+            | filament_canonical::ReservationRequest::Initialized { .. } => {
+                self.bounds.poll().map_err(|stop| {
+                    self.stop = Some(stop);
+                    filament_canonical::ReservationDenied
+                })
+            }
+            _ => self.bounds.poll().map_err(|stop| {
+                self.stop = Some(stop);
+                filament_canonical::ReservationDenied
+            }),
+        }
+    }
+}
+
+struct FixedSink<'a, 'b> {
+    bytes: Vec<u8>,
+    budget: &'a mut FixedBudget<'b>,
+}
+
+impl filament_canonical::Sink for FixedSink<'_, '_> {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
+        let needed = self.bytes.len().checked_add(bytes.len()).ok_or(
+            filament_canonical::Error::Allocation {
+                requested: usize::MAX,
+            },
+        )?;
+        if needed > self.bytes.capacity() {
+            let capacity = self
+                .bytes
+                .capacity()
+                .checked_mul(2)
+                .unwrap_or(needed)
+                .max(needed)
+                .max(4);
+            self.budget.reserve(capacity).map_err(|_| {
+                filament_canonical::Error::ReservationDenied {
+                    requested: capacity,
+                }
+            })?;
+            self.bytes
+                .try_reserve_exact(capacity.saturating_sub(self.bytes.len()))
+                .map_err(|_| filament_canonical::Error::Allocation {
+                    requested: capacity,
+                })?;
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
 }
 
 fn canonical_error(error: filament_canonical::Error) -> ValueWireError {
@@ -1503,6 +1584,43 @@ fn canonical_error(error: filament_canonical::Error) -> ValueWireError {
         }
         other => ValueWireError::Canonical(other),
     }
+}
+
+fn fixed<T: serde::de::DeserializeOwned>(
+    node: NodeRef<'_>,
+    limits: &WireLimits<'_>,
+) -> Result<T, ValueWireError> {
+    let mut writer_budget = FixedBudget {
+        bounds: limits.bounds,
+        lease: limits.storage.reserve(0)?,
+        stop: None,
+    };
+    let mut sink_budget = FixedBudget {
+        bounds: limits.bounds,
+        lease: limits.storage.reserve(0)?,
+        stop: None,
+    };
+    let mut sink = FixedSink {
+        bytes: Vec::new(),
+        budget: &mut sink_budget,
+    };
+    let encoded = filament_canonical::encode_with_reservation(
+        &mut sink,
+        &node,
+        Limits::new(u64::MAX),
+        &mut writer_budget,
+    );
+    if let Err(error) = encoded {
+        if let Some(stop) = writer_budget
+            .stop
+            .take()
+            .or_else(|| sink.budget.stop.take())
+        {
+            return Err(ValueWireError::Stopped(stop));
+        }
+        return Err(canonical_error(error));
+    }
+    Ok(serde_json::from_slice(&sink.bytes)?)
 }
 
 fn fixed_with<T, R>(
@@ -1558,7 +1676,7 @@ where
     let _lease = limits
         .storage
         .reserve(filament_exact::length_amount(funded))?;
-    read(fixed::<T>(node)?)
+    read(fixed::<T>(node, limits)?)
 }
 
 /// Validate the package-independent typed shape of one deciding element.
