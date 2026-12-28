@@ -137,7 +137,10 @@ fn function_body_occurrence<'a>(
     for occurrence in &body.occurrences {
         let role = CheckedOccurrenceRole::from_wire(occurrence.origin().role().as_str())
             .expect("the projected body role is admitted");
-        if role != CheckedOccurrenceRole::Declaration {
+        if !matches!(
+            role,
+            CheckedOccurrenceRole::Claim | CheckedOccurrenceRole::Declaration
+        ) {
             continue;
         }
         let site = CheckedOccurrence {
