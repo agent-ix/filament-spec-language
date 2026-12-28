@@ -3281,6 +3281,61 @@ fn admit_current_environment_with_views<'a>(
         storage,
     )?;
     let read = read_document(DocumentKind::Snapshot, provision, selected, limits, &views)?;
+    let (environment, usage) = admit_read_current_environment(
+        &views,
+        types,
+        &read,
+        arguments,
+        required,
+        model_limits.ancestor_steps,
+        bounds,
+        storage,
+    )?;
+    Ok((environment, usage, views))
+}
+
+/// Admit a generated current snapshot against the exact views and type
+/// environment retained by its prepared model. Its fields, populations and
+/// navigation links go through the original FR-106 document checks.
+///
+/// # Errors
+/// The original document reader's refusal, incompleteness or caller stop.
+pub fn admit_prepared_snapshot(
+    model: &super::state::StateModel,
+    document: &EnvironmentDocument,
+    limits: ObservationLimits,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(ObjectEnvironment, AdmissionUsage), AdmissionFailure> {
+    bounds.poll()?;
+    let read = document::read_document_bytes(
+        DocumentKind::Snapshot,
+        document.bytes(),
+        limits,
+        &model.views,
+    )?;
+    admit_read_current_environment(
+        &model.views,
+        &model.types,
+        &read,
+        &[],
+        &[],
+        model.ancestor_steps(),
+        bounds,
+        storage,
+    )
+}
+
+fn admit_read_current_environment(
+    views: &[ModelView],
+    types: &TypeEnvironment,
+    read: &document::ReadDocument,
+    arguments: &[ObjectReference],
+    required: &[String],
+    ancestor_steps: u64,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(ObjectEnvironment, AdmissionUsage), AdmissionFailure> {
     let snapshot = read
         .as_snapshot()
         .ok_or_else(|| fault("expected-snapshot-document"))?;
@@ -3290,19 +3345,19 @@ fn admit_current_environment_with_views<'a>(
             "wrong-observation",
         )));
     }
-    check_model_any(&views, &snapshot.model)?;
+    check_model_any(views, &snapshot.model)?;
     let admitted = document::admit_argument_populations(
-        &views,
+        views,
         types,
         snapshot,
         &read.identity,
         arguments,
         required,
-        model_limits.ancestor_steps,
+        ancestor_steps,
         bounds,
         storage,
     )?;
-    Ok((admitted.environment, read.usage, views))
+    Ok((admitted.environment, read.usage))
 }
 
 /// The document's own `authority` and `identity` labels, when both are present.
@@ -3865,8 +3920,9 @@ pub(crate) fn observation_facts(
 }
 
 pub use write::{
-    write_environment_document, EnvironmentLabels, EnvironmentModel, EnvironmentObject,
-    EnvironmentPopulation,
+    write_environment_candidate, write_environment_document, EnvironmentDocument, EnvironmentLabels,
+    EnvironmentModel, EnvironmentObject, EnvironmentPopulation, EnvironmentRelationship,
+    EnvironmentRelationshipEnd, EnvironmentRelationshipInstance,
 };
 
 #[allow(clippy::too_many_arguments)]

@@ -140,8 +140,8 @@ pub mod verification_plan;
 pub use bare::{
     BareCallRequirement, BarePackage, BareSupply, IdentityFileRefusal, IdentityJoinFailure,
     IdentityMember, IdentityWitnessRefusal, ModelDocuments, ObservedDeclarations,
-    ObservedProofMember, PreparedProtocolModel, ProofObservation, ReadIdentityRows,
-    SnapshotProvision, IDENTITIES_FORMAT,
+    ObservedProofMember, PreparedProtocolModel, ProofObservation, ProofSnapshotCandidate,
+    ReadIdentityRows, SnapshotProvision, IDENTITIES_FORMAT,
 };
 #[cfg(feature = "std")]
 pub use bare_slot::{

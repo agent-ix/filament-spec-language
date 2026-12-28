@@ -189,6 +189,109 @@ fn proof_observation_retains_exact_admission_and_population_binding() {
 }
 
 #[test]
+#[trace("FSpec-FR-840-AC-6", "FR-106-AC-72")]
+fn reified_snapshot_rechecks_rows_under_the_original_preparation() {
+    use filament_checked::key::DeclarationKey;
+    use filament_exact::FieldValue;
+    use fsl_package_read::ProofSnapshotCandidate;
+    use fsl_semantics::model::observation::{
+        EnvironmentObject, EnvironmentPopulation, EnvironmentRelationship, SnapshotValue,
+    };
+
+    let (bounds, storage) = crate::emit::tests::execution();
+    let packages = fsl_model_intake::package_input([DOCUMENT], &bounds, &storage).unwrap();
+    with_bare("prepared-candidate", HEADER, &packages, |bare| {
+        let world = bare.world(&bounds, &storage).unwrap();
+        let selections = [selection()];
+        let prepared = bare
+            .prepare_protocol_model(
+                &world,
+                ModelSelections::new(&selections, &[]),
+                &packages,
+                ModelNormalizationLimits::default(),
+                &bounds,
+                &storage,
+            )
+            .unwrap();
+        let first = bare
+            .admit_prepared_protocol_state(
+                &prepared,
+                &selections[0],
+                &admit_state(&prepared, None),
+                identity(),
+                &bounds,
+                &storage,
+            )
+            .unwrap();
+        let original = first.authority().unwrap();
+        let proof = bare.proof_observation(&prepared, original).unwrap();
+        let population = PopulationKey::decode(POPULATION.to_owned());
+        let reference = &original.environment().population_members(&population).unwrap()[0];
+        let rows = [EnvironmentPopulation {
+            population,
+            complete: true,
+            objects: vec![EnvironmentObject {
+                key: "c1".to_owned(),
+                type_identity: DeclarationKey {
+                    package: MODEL.to_owned(),
+                    node: OBJECT.to_owned(),
+                },
+                fields: vec![
+                    ("versionNumber".to_owned(), SnapshotValue::integer("2")),
+                    ("parent".to_owned(), SnapshotValue::absent()),
+                ],
+            }],
+        }];
+        let candidate = ProofSnapshotCandidate {
+            populations: &rows,
+            relationships: &[],
+        };
+        let limits = ObservationLimits::default();
+        let confirmed = bare
+            .admit_proof_snapshot(proof, candidate, limits, &bounds, &storage)
+            .unwrap();
+        let confirmed = confirmed.authority().expect("the changed field admits");
+        assert!(!proof.same(confirmed));
+        assert!(bare.proof_observation(&prepared, confirmed).is_some());
+        let check_version = |observation: &fsl_package_read::AdmittedProtocolObservation<'_>,
+                             version: i64| {
+            let (_, field) = observation
+                .environment()
+                .objects()
+                .object(reference)
+                .unwrap()
+                .iter()
+                .find(|(name, _)| *name == "versionNumber")
+                .unwrap();
+            assert!(matches!(field,
+                FieldValue::Present(Value::Integer(value)) if *value == Integer::from(version)
+            ));
+        };
+        check_version(original, 1);
+        check_version(confirmed, 2);
+
+        let foreign = BarePackage::new(bare.package());
+        assert!(matches!(
+            foreign.admit_proof_snapshot(proof, candidate, limits, &bounds, &storage),
+            Ok(ObservationAdmission::Refused(_))
+        ));
+        let relationships = [EnvironmentRelationship {
+            relationship: "ix://example/config-version/no-such-relationship",
+            complete: true,
+            instances: &[],
+        }];
+        let invalid = ProofSnapshotCandidate {
+            relationships: &relationships,
+            ..candidate
+        };
+        assert!(matches!(
+            bare.admit_proof_snapshot(proof, invalid, limits, &bounds, &storage),
+            Ok(ObservationAdmission::Refused(_))
+        ));
+    });
+}
+
+#[test]
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn observed_member_material_borrows_the_original_admission() {
     use filament_contract_model::{

@@ -24,7 +24,9 @@ use fsl_semantics::model::domain_package::{
 };
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
-    admit_current_snapshot, AdmissionFailure, DocumentRef, Observation, ObservationLimits,
+    admit_current_snapshot, admit_prepared_snapshot, write_environment_candidate,
+    AdmissionFailure, DocumentRef, EnvironmentPopulation, EnvironmentRelationship, Observation,
+    ObservationLimits,
 };
 use fsl_semantics::model::StopRecord;
 use ix_trace_rs::implements;
@@ -49,6 +51,15 @@ pub struct ProofObservation<'a> {
     package: &'a CheckedPackageV2,
     observation: &'a AdmittedProtocolObservation<'static>,
     prepared: &'a PreparedProtocolModel,
+}
+
+/// Reconstructed rows for checked admission as a separate snapshot.
+#[derive(Clone, Copy, Debug)]
+pub struct ProofSnapshotCandidate<'a> {
+    /// Listed populations, their completeness and their object field forms.
+    pub populations: &'a [EnvironmentPopulation],
+    /// Listed navigation relationships and their population-qualified ends.
+    pub relationships: &'a [EnvironmentRelationship<'a>],
 }
 
 impl<'a> ProofObservation<'a> {
@@ -729,6 +740,68 @@ impl<'package> BarePackage<'package> {
             observation,
             prepared,
         })
+    }
+
+    /// Confirm candidate rows under the original prepared model and the
+    /// caller's bounds and storage. The candidate becomes a separate
+    /// snapshot after the FR-106 current snapshot checks succeed.
+    ///
+    /// # Errors
+    /// The caller's stop; a refused or incomplete candidate is a typed
+    /// observation outcome.
+    #[implements("FSpec-FR-840-AC-6", "FR-106-AC-72")]
+    pub fn admit_proof_snapshot(
+        &self,
+        original: ProofObservation<'_>,
+        candidate: ProofSnapshotCandidate<'_>,
+        limits: ObservationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, StopRecord> {
+        if !std::ptr::eq(self.package(), original.package)
+            || !original.observation.is_for_bare_package(self)
+            || !original.observation.is_for_preparation(&original.prepared.instance)
+        {
+            return Ok(ObservationAdmission::Refused(refused(
+                CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
+                BTreeMap::new(),
+            )));
+        }
+        let identity = original.observation.identity();
+        let model = original.observation.model_selection();
+        let document = match write_environment_candidate(
+            identity,
+            model,
+            candidate.populations,
+            candidate.relationships,
+            limits.document_bytes,
+            bounds,
+            storage,
+        ) {
+            Ok(document) => document,
+            Err(failure) => return not_admitted(failure),
+        };
+        match admit_prepared_snapshot(original.prepared.model(), &document, limits, bounds, storage) {
+            Ok((environment, usage)) => {
+                let populations = environment.population_completeness().clone();
+                Ok(ObservationAdmission::Admitted(
+                    AdmittedProtocolObservation::admitted_by_bare(
+                        self.owner(),
+                        model.clone(),
+                        identity.clone(),
+                        Observation {
+                            identity: identity.clone(),
+                            populations,
+                            environment,
+                            out_of_range: Vec::new(),
+                        },
+                        usage,
+                    )
+                    .owned_by_preparation(&original.prepared.instance),
+                ))
+            }
+            Err(failure) => not_admitted(failure),
+        }
     }
 
     /// Prepare this original member using its same admitted model observation.
