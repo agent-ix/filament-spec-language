@@ -268,3 +268,33 @@ fn original_timestamp_equality_matches_native_nanoseconds() {
         },
     );
 }
+
+#[test]
+#[trace("FSpec-FR-149-AC-1", "FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn original_bytes_equality_matches_native_octets() {
+    check_native_equality(
+        "Bytes",
+        OperationId::BytesEq,
+        OperationId::BytesNe,
+        "ab",
+        "ac",
+        |value, bounds, storage| Value::bytes(value.as_bytes(), bounds, storage).unwrap(),
+    );
+}
+
+#[test]
+#[trace("FSpec-FR-149-AC-1", "FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn original_json_object_equality_matches_native_nested_values() {
+    check_native_equality(
+        "JsonObject",
+        OperationId::JsonObjectEq,
+        OperationId::JsonObjectNe,
+        r#"{"a":[{"n":1}],"z":true}"#,
+        r#"{"a":[{"n":2}],"z":true}"#,
+        |value, bounds, storage| {
+            Value::JsonObject(
+                filament_exact::JsonObject::from_json_text(value, bounds, storage).unwrap(),
+            )
+        },
+    );
+}
