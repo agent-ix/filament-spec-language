@@ -470,6 +470,7 @@ pub(crate) enum ExactApplication<'a> {
     StringEquality(EqualityOperator),
     BytesEquality(EqualityOperator),
     JsonObjectEquality(EqualityOperator),
+    ReferenceEquality(EqualityOperator),
     UuidEquality(EqualityOperator),
     TimestampEquality(EqualityOperator),
     OptionPresent,
@@ -562,6 +563,11 @@ impl ExactApplication<'_> {
                     }
                     _ => false,
                 }
+            }
+            Self::ReferenceEquality(_) => {
+                result == &ValueType::Boolean
+                    && operands.len() == 2
+                    && operands.all(|operand| matches!(operand, ValueType::Reference(_)))
             }
             Self::OptionPresent => {
                 result == &ValueType::Boolean
@@ -849,6 +855,10 @@ impl ExactApplication<'_> {
                 Self::JsonObjectEquality(operator),
                 [left @ Value::JsonObject(_), right @ Value::JsonObject(_)],
             )
+            | (
+                Self::ReferenceEquality(operator),
+                [left @ Value::Reference(_), right @ Value::Reference(_)],
+            )
             | (Self::UuidEquality(operator), [left @ Value::Uuid(_), right @ Value::Uuid(_)])
             | (
                 Self::TimestampEquality(operator),
@@ -908,7 +918,9 @@ impl ExactApplication<'_> {
                     .map(Some);
             }
             (Self::BytesLength, [Value::Bytes(bytes)]) => {
-                return filament_eval::bytes::length(bytes, &(bounds, storage)).map(Some);
+                return Ok(Some(Value::Integer(filament_eval::bytes::length(
+                    bytes.as_slice(),
+                ))));
             }
             (Self::CollectionSize, [Value::Map(map)]) => {
                 let size = fsl_eval_kernel::collections::map_size(map);
@@ -1042,6 +1054,14 @@ const STRICT_EXACT: &[(OperationId, ExactApplication<'static>)] = &[
     ),
     (OperationId::BytesLength, ExactApplication::BytesLength),
     (
+        OperationId::ReferenceEq,
+        ExactApplication::ReferenceEquality(EqualityOperator::Equal),
+    ),
+    (
+        OperationId::ReferenceNe,
+        ExactApplication::ReferenceEquality(EqualityOperator::NotEqual),
+    ),
+    (
         OperationId::UuidEq,
         ExactApplication::UuidEquality(EqualityOperator::Equal),
     ),
@@ -1134,6 +1154,60 @@ mod tests {
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
     use std::collections::BTreeSet;
+
+    #[test]
+    #[trace("FSpec-FR-149-AC-12")]
+    fn reference_law_keeps_the_concrete_identity_through_upcast() {
+        use filament_contract_model::exact_fixture as fixture;
+        use filament_exact::{
+            ObjectId, ObjectReference, PathSegment, UniverseId, Value as ExactValue,
+        };
+
+        let bounds = fixture::bounds();
+        let storage = fixture::storage();
+        let base = fixture::effective(None, fixture::original("proof-reference", "Base"));
+        let child = fixture::effective(None, fixture::original("proof-reference", "Child"));
+        let reference = |universe, concrete, key: &str| {
+            let node =
+                fixture::node_key("proof-reference", vec![PathSegment::Text(universe)], 0).unwrap();
+            ExactValue::Reference(
+                ObjectReference::construct(
+                    UniverseId::construct(node, &bounds, &storage).unwrap(),
+                    concrete,
+                    ObjectId::construct(key.into(), &bounds, &storage).unwrap(),
+                    &bounds,
+                    &storage,
+                )
+                .unwrap(),
+            )
+        };
+        let original = reference("observed".into(), child.clone(), "item");
+        let upcast = ExactApplication::ReferenceUpcast
+            .evaluate_value(
+                &[&original],
+                &ValueType::Reference(base.clone()),
+                &bounds,
+                &storage,
+            )
+            .unwrap()
+            .unwrap();
+        for (other, equal) in [
+            (upcast, true),
+            (reference("foreign".into(), child.clone(), "item"), false),
+            (reference("observed".into(), base, "item"), false),
+            (reference("observed".into(), child, "other"), false),
+        ] {
+            for (operator, expected) in [
+                (EqualityOperator::Equal, equal),
+                (EqualityOperator::NotEqual, !equal),
+            ] {
+                let actual = ExactApplication::ReferenceEquality(operator)
+                    .evaluate_value(&[&original, &other], &ValueType::Boolean, &bounds, &storage)
+                    .unwrap();
+                assert!(matches!(actual, Some(ExactValue::Boolean(result)) if result == expected));
+            }
+        }
+    }
 
     fn signature_record(signature: &Signature) -> Value {
         let constraints: Vec<_> = signature

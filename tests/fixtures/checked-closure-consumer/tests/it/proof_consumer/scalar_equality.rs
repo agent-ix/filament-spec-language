@@ -283,6 +283,42 @@ fn original_bytes_equality_matches_native_octets() {
 }
 
 #[test]
+#[trace("FSpec-FR-322-AC-103", "FSpec-FR-840-AC-6")]
+fn checked_bytes_length_counts_original_octets() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function probe using v(input: Bytes): Boolean pure { length(input) = 3 }
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_emitted_function_goal(
+        compiled.package(),
+        &package,
+        RuleKind::Value,
+        &bounds,
+        &storage,
+        |goal, _| {
+            assert!(goal.program().site_instructions().any(|instruction| {
+                matches!(instruction.operation(), Op::Apply(id)
+                    if matches!(goal.program().law(*id), Some(Law::Catalog(law))
+                        if law.operation() == OperationId::BytesLength))
+            }));
+            for (octets, expected) in [([0, 0x80, 0xff].as_slice(), true), (&[0, 0xff], false)] {
+                let result = goal
+                    .evaluate(|_, _| {
+                        Eval::Val(Value::bytes(octets, &bounds, &storage).unwrap(), ())
+                    })
+                    .unwrap();
+                assert!(
+                    matches!(result, Eval::Val(GoalValue::Truth(actual), ()) if actual == expected)
+                );
+            }
+        },
+    );
+}
+
+#[test]
 #[trace("FSpec-FR-149-AC-1", "FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
 fn original_json_object_equality_matches_native_nested_values() {
     check_native_equality(
