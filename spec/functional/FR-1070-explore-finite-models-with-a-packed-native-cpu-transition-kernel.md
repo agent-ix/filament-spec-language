@@ -50,10 +50,19 @@ operations without result values whose receiver and parameters are in the
 finite domains above. Their selected preconditions, postconditions and model
 invariants may use Boolean literals, finite scalar literals, direct reads of
 the current/pre/post scalar fields and operation parameters, equality and
-inequality, bounded-integer ordering, and Boolean `not`, `and`, and `or`.
+inequality, IEEE numerical equality on Binary64, bounded-integer ordering,
+and Boolean `not`, `and`, `or`, and `implies`.
 Operation frames and candidate post-states must stay within the fixed identity
 universe and the declared field domains. All clauses and operations in the
 model must be in profile before the router selects native execution.
+
+The provider's postcondition verification route visits bounded pages over
+caller-ordered packed parents. A phase result identifies its parent and its
+ordinal within that parent. The provider delivers each full page before
+advancing the candidate walk and keeps the live expansion's invocation and
+frame charges. An enumeration failure retains the parent identifier and
+the original expansion charge position and failure record. A verifier
+does not settle the search or change which candidates the CPU enumerates.
 
 Operation reference parameters, including an option containing a reference,
 use the codebook of their declared target type. When the finite universe also
