@@ -29,15 +29,28 @@ fn main() -> std::io::Result<()> {
     use std::os::unix::ffi::OsStringExt;
 
     use process_fixture::{RAW_PARTIAL, RAW_REPORT};
-    use rustix::time::{clock_gettime, ClockId};
-
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let mut request = [0_u8; 21];
-    input.read_exact(&mut request[..1])?;
+    input.read_exact(&mut request)?;
+    let child_bytes = u64::from_be_bytes(request[1..9].try_into().unwrap());
+    let seconds = i64::from_be_bytes(request[9..17].try_into().unwrap());
+    let nanos = u32::from_be_bytes(request[17..21].try_into().unwrap());
+    let deadline = (seconds, nanos);
+    check_deadline(deadline)?;
     match request[0] {
-        0 => return serve_native(request[0], &mut input, &mut output),
-        RAW_REPORT | RAW_PARTIAL => input.read_exact(&mut request[1..])?,
+        0 => {
+            let mut first_header = [0_u8; 1];
+            input.read_exact(&mut first_header)?;
+            return serve_native(
+                first_header[0],
+                child_bytes,
+                deadline,
+                &mut input,
+                &mut output,
+            );
+        }
+        RAW_REPORT | RAW_PARTIAL => {}
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -47,20 +60,16 @@ fn main() -> std::io::Result<()> {
     }
     // Raw fixture record: mode, child cap, monotonic seconds and nanoseconds.
     // Native PL-3 with the fixture frame cap starts with a zero header byte.
-    let seconds = i64::from_be_bytes(request[9..17].try_into().unwrap());
-    let nanos = u32::from_be_bytes(request[17..21].try_into().unwrap());
-    let now = clock_gettime(ClockId::Monotonic);
-    let observed_nanos = u32::try_from(now.tv_nsec)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    if nanos >= 1_000_000_000 || (seconds, nanos) <= (now.tv_sec, observed_nanos) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "expired or invalid child deadline",
-        ));
-    }
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, child_bytes);
     match request[0] {
         RAW_REPORT => {
+            let report = storage.reserve(32).map_err(io::Error::other)?;
             output.write_all(&request[1..])?;
+            drop(report);
+            let now = clock_gettime(ClockId::Monotonic);
+            let observed_nanos = u32::try_from(now.tv_nsec)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
             output.write_all(&now.tv_sec.to_be_bytes())?;
             output.write_all(&observed_nanos.to_be_bytes())?;
             output.flush()
@@ -94,6 +103,8 @@ fn main() -> std::io::Result<()> {
 #[cfg(target_os = "linux")]
 fn serve_native(
     first_header_byte: u8,
+    child_bytes: u64,
+    deadline: (i64, u32),
     input: &mut impl std::io::Read,
     output: &mut impl std::io::Write,
 ) -> std::io::Result<()> {
@@ -108,9 +119,10 @@ fn serve_native(
     use framing::FrameError;
     use gateway_fixture::{bounds, exchange_budget, Owners, FUNCTION};
     use native_call::NativeCallCodec;
-    use process_fixture::{native_binding, NATIVE_CHILD_BYTES};
+    use process_fixture::native_binding;
 
-    let storage = StorageBudget::new(StorageClass::Workspace, NATIVE_CHILD_BYTES);
+    check_deadline(deadline)?;
+    let storage = StorageBudget::new(StorageClass::Workspace, child_bytes);
     let bounds = bounds(Cancel::new());
     let wire = WireLimits::new(&bounds, &storage);
     let owners = Owners::default();
@@ -135,8 +147,24 @@ fn serve_native(
             },
         )
         .map_err(|error| io::Error::other(error.to_string()))?;
+    check_deadline(deadline)?;
     assert_eq!(storage.live(), 0);
     output.flush()
+}
+
+#[cfg(target_os = "linux")]
+fn check_deadline(deadline: (i64, u32)) -> std::io::Result<()> {
+    use rustix::time::{clock_gettime, ClockId};
+    let now = clock_gettime(ClockId::Monotonic);
+    let observed_nanos = u32::try_from(now.tv_nsec)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    if deadline.1 >= 1_000_000_000 || deadline <= (now.tv_sec, observed_nanos) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "expired or invalid child deadline",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(not(target_os = "linux"))]

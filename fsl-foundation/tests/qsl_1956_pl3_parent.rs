@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Process qualification for the raw transport and typed PL-3 gateway.
 
-#![cfg(all(unix, feature = "native-parent-qualification"))]
+#![cfg(all(target_os = "linux", feature = "native-parent-qualification"))]
 
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -199,6 +199,7 @@ fn parent_process_retains_the_real_childs_typed_input_refusal() {
         limits,
         |assigned, request| {
             assert_eq!(assigned.bytes, NATIVE_CHILD_BYTES);
+            write_request(request, 0, &assigned)?;
             write_native_request(
                 request,
                 &mut budget,
