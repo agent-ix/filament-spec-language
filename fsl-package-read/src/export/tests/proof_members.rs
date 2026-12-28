@@ -406,12 +406,24 @@ fn invariant_proof_members_keep_initialization_then_the_checked_operation_order(
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn postcondition_member_joins_the_original_linked_frame() {
     let domain = fixture::document();
-    let source = super::package(
+    let mut source = super::package(
         "post Updated using v on M::ConfigVersion::attemptUpdate { result = true }\n\
          abstraction A using v {\n\
            operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"store\" (n to \"count\" means Integer, m to \"limit\" means Integer) result means Boolean;\n\
          }\n",
     );
+    let (bind_bounds, bind_storage) = limits();
+    source
+        .bind_abstraction(
+            &[
+                super::config_object(),
+                super::population(),
+                super::attempt_update(),
+            ],
+            &bind_bounds,
+            &bind_storage,
+        )
+        .expect("the operation frame binds its original Boolean result");
     let (emission, _evidence, checked) = emit_checked(&source, &domain);
     let (bounds, storage) = limits();
     let rows = crate::source_read::identity_rows(&emission, &checked, &bounds, &storage)
