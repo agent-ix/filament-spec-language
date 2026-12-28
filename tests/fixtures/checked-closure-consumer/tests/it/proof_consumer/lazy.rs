@@ -2,7 +2,41 @@
 
 use super::*;
 use fsl_proof_ir::law::{Law, OperationId};
-use fsl_proof_ir::term::{original_reads, Cause};
+use fsl_proof_ir::term::{original_reads, Cause, CoverRole};
+
+#[test]
+#[trace("FSpec-FR-840-AC-6")]
+fn generated_false_value_reaches_its_definedness_assertion() {
+    let (bounds, storage) = execution();
+    let compiled = compile_fixture(
+        r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function completed using v(): Boolean pure { false }
+"#,
+        None,
+        &bounds,
+        &storage,
+    );
+    let package = read_fixture(&compiled, None);
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+        let entry = &goal.program().blocks()[goal.block().ordinal() as usize];
+        let pair = entry
+            .body()
+            .windows(2)
+            .find(|pair| {
+                matches!(pair[0].operation(), Op::Cover(CoverRole::AssertionReached(id))
+                if *id == goal.evidence().goal())
+            })
+            .expect("the original assertion has its own reachability cover");
+        assert!(matches!(pair[1].operation(), Op::Assert(id) if *id == goal.evidence().goal()));
+        assert_eq!(pair[0].inputs(), &[goal.condition()]);
+        assert!(matches!(
+            goal.evaluate(|_, _| panic!("there are no original input reads"))
+                .unwrap(),
+            Eval::Val(GoalValue::Defined(Value::Boolean(false)), ())
+        ));
+    });
+}
 
 #[test]
 #[trace("FSpec-FR-840-AC-6")]

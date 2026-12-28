@@ -510,6 +510,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                         Err(stop) => return Err(stop.into()),
                     }
                 }
+                Op::Cover(_) => continue,
                 Op::Assert(goal) if *goal == self.evidence().goal() => {
                     let (result, _) = value_at(&slots, self.condition(), bounds, invalid())?;
                     let Some(RuntimeSlot::Value { value: result, .. }) =
@@ -685,7 +686,6 @@ impl<'program, 'source> Goal<'program, 'source> {
                 | Op::Call(_)
                 | Op::Observe(_)
                 | Op::Require
-                | Op::Cover
                 | Op::Assert(_)
                 | Op::Return
                 | Op::Undefined(_)

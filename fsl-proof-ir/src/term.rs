@@ -823,6 +823,15 @@ impl From<Stop> for ProofRefusal<'_> {
     }
 }
 
+/// The coverage obligation attached to the original checked value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CoverRole {
+    /// The original precondition holds for an admitted input.
+    PremiseTruth,
+    /// Evaluation reaches this assertion after its ordered premises and value.
+    AssertionReached(GoalId),
+}
+
 /// One instruction in the shared typed SSA program.
 #[derive(Debug)]
 pub enum Op {
@@ -848,8 +857,8 @@ pub enum Op {
     Observe(Phase),
     /// Prove the premise defined before restricting the domain.
     Require,
-    /// Check feasibility in the original domain.
-    Cover,
+    /// Report the selected kind of coverage in the original domain.
+    Cover(CoverRole),
     /// Check a mandatory goal.
     Assert(GoalId),
     /// Return the region results.
@@ -2105,12 +2114,20 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             {
                 Ok(())
             }
-            Op::Require | Op::Cover if boolean && effect_only => Ok(()),
+            Op::Require if boolean && effect_only => Ok(()),
+            Op::Cover(CoverRole::PremiseTruth)
+                if boolean && effect_only && self.kind == RuleKind::Precondition =>
+            {
+                Ok(())
+            }
+            Op::Cover(CoverRole::AssertionReached(goal)) if operand.is_some() && effect_only => {
+                self.require(goal.arena, goal.index, self.goals as usize)
+            }
             Op::Return | Op::Undefined(_) | Op::Refused(_) if effect_only => Ok(()),
             Op::Assert(_)
             | Op::Read
             | Op::Require
-            | Op::Cover
+            | Op::Cover(_)
             | Op::Return
             | Op::Undefined(_)
             | Op::Refused(_)

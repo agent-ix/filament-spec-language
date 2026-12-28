@@ -15,7 +15,7 @@ use ix_trace_rs::implements;
 use super::lower;
 use super::storage as memory;
 use super::{
-    Diagnostic, DiagnosticCode, Instruction, InstructionInput, Invocation, MemberSource,
+    CoverRole, Diagnostic, DiagnosticCode, Instruction, InstructionInput, Invocation, MemberSource,
     Occurrence, Op, Phase, PreparedMember, ProgramBuilder, ReadSite, SiteId, Slot, ValueType,
 };
 use super::{InvariantProofMember, ProofRefusal};
@@ -502,13 +502,23 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
     )?;
     drop(arguments);
     drop(scratch);
-    let assertion = builder.goal()?;
+    let goal = builder.goal()?;
+    if builder.kind != RuleKind::Precondition {
+        let slots = memory::boxed(std::iter::once(condition), &mut retained, storage)?;
+        let cover = instruction(
+            &builder,
+            Op::Cover(CoverRole::AssertionReached(goal)),
+            goal_site,
+            slots,
+        )?;
+        memory::push(&mut body, cover, &mut retained, storage)?;
+    }
     let slots = memory::boxed(std::iter::once(condition), &mut retained, storage)?;
-    let assertion = instruction(&builder, Op::Assert(assertion), goal_site, slots)?;
+    let assertion = instruction(&builder, Op::Assert(goal), goal_site, slots)?;
     memory::push(&mut body, assertion, &mut retained, storage)?;
     if builder.kind == RuleKind::Precondition {
         let slots = memory::boxed(std::iter::once(condition), &mut retained, storage)?;
-        let cover = instruction(&builder, Op::Cover, goal_site, slots)?;
+        let cover = instruction(&builder, Op::Cover(CoverRole::PremiseTruth), goal_site, slots)?;
         memory::push(&mut body, cover, &mut retained, storage)?;
     }
     let exit = instruction(&builder, Op::Return, goal_site, Box::new([]))?;

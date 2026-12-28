@@ -7,7 +7,7 @@ use crate::law::{Law, OperationId};
 use crate::shape::{Extent, ScalarLaw, Shape};
 
 use super::{
-    storage, Block, BlockId, DiagnosticCode, EffectSet, GoalRecord, Instruction, Op,
+    storage, Block, BlockId, CoverRole, DiagnosticCode, EffectSet, GoalRecord, Instruction, Op,
     PreparedMember, Program, ProgramBuilder, ProgramId, ProofRefusal, TypedSlot,
 };
 
@@ -138,8 +138,29 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                 continue;
             }
             let block = &blocks[id.index as usize];
-            for instruction in block.body.iter().chain(std::iter::once(&block.exit)) {
+            for (position, instruction) in
+                block.body.iter().chain(std::iter::once(&block.exit)).enumerate()
+            {
                 bounds.poll()?;
+                if let Op::Cover(role) = instruction.operation {
+                    let assertion = match role {
+                        CoverRole::PremiseTruth => position
+                            .checked_sub(1)
+                            .and_then(|prior| block.body.get(prior))
+                            .filter(|candidate| matches!(candidate.operation, Op::Assert(_))),
+                        CoverRole::AssertionReached(goal) => block
+                            .body
+                            .get(position + 1)
+                            .filter(|candidate| matches!(candidate.operation, Op::Assert(id) if id == goal)),
+                    };
+                    if !assertion.is_some_and(|assertion| {
+                        assertion.inputs() == instruction.inputs()
+                            && assertion.site() == instruction.site()
+                            && assertion.origin().same(instruction.origin())
+                    }) {
+                        return Err(invalid.into());
+                    }
+                }
                 if let Op::Assert(goal) = instruction.operation {
                     let [condition] = instruction.inputs.as_ref() else {
                         return Err(invalid.into());
