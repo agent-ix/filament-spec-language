@@ -1838,7 +1838,8 @@ pub(super) fn apply_exact(
         }
         arguments.push((name.clone(), copied(walk, value)?));
     }
-    budget.charge(&mut ctx)?;
+    drop(ctx);
+    budget.charge(&mut walk.ctx())?;
     apply_argument(
         walk,
         ApplicationContext {
