@@ -66,7 +66,7 @@ impl EvidenceIdentity {
     }
 }
 
-/// A mandatory Boolean assertion from the original checked program.
+/// A truth or definedness goal from the original checked program.
 #[derive(Clone, Copy, Debug)]
 pub struct Goal<'program, 'source> {
     program: &'program Program<'source>,
