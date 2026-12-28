@@ -1563,14 +1563,14 @@ fn sampled_walk_memo_performance() {
             None,
         ),
         (
-            "low-reuse-8x32-1m-bound",
+            "low-reuse-8x32-16k-bound",
             &low_reuse,
             SampledRuns {
                 seed: 719,
                 samples: 8,
                 max_steps: 32,
             },
-            Some(1024 * 1024),
+            Some(16 * 1024),
         ),
     ];
 
@@ -1625,8 +1625,8 @@ fn sampled_walk_memo_performance() {
         let lookup_count = stats.hits.saturating_add(stats.misses);
         let hit_ratio = f64::from(u32::try_from(stats.hits).unwrap_or(u32::MAX))
             / f64::from(u32::try_from(lookup_count.max(1)).unwrap_or(u32::MAX));
-        if name == "low-reuse-8x32-1m-bound" {
-            assert!(stats.hits > 0, "the richer control has reusable states");
+        if name == "low-reuse-8x32-16k-bound" {
+            assert_eq!(stats.hits, 0, "the low-reuse control stays low-reuse");
             assert!(
                 stats.refused_admissions > 0,
                 "the finite cache bound rejects later entries"
