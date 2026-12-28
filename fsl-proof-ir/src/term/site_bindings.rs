@@ -66,7 +66,7 @@ impl<'source> Program<'source> {
     /// branch and iteration instructions.
     #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
     pub fn site_instructions(&self) -> impl Iterator<Item = SiteInstruction<'_, 'source>> {
-        self.blocks.iter().enumerate().flat_map(|(index, block)| {
+        self.blocks.iter().enumerate().flat_map(move |(index, block)| {
             let block_id = BlockId {
                 arena: self.id.arena,
                 index: index as u32,
