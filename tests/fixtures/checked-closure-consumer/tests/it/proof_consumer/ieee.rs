@@ -2,8 +2,87 @@
 //! Original checked IEEE definitions, operands, modes and observations.
 
 use super::*;
-use filament_exact::{IeeeFlag, IeeeValue};
+use filament_eval::FamilyOutcome;
+use filament_exact::{IeeeFlag, IeeeValue, Outcome};
 use fsl_proof_ir::law::{Law, OperationId, ScalarObservation};
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn original_ieee_bit_literals_match_native_without_changing_payloads() {
+    let (bounds, storage) = execution();
+    let environment = fsl_replay::ApplicationEnvironment::new(Default::default());
+    for (domain, literal, expected) in [
+        (
+            "Float32[nearest-even]",
+            "float32(bits: 0x80000000)",
+            IeeeValue::binary32(0x8000_0000),
+        ),
+        (
+            "Float32[nearest-even]",
+            "float32(bits: 0x7fc00001)",
+            IeeeValue::binary32(0x7fc0_0001),
+        ),
+        (
+            "Float64[nearest-even]",
+            "float64(bits: 0x8000000000000000)",
+            IeeeValue::binary64(0x8000_0000_0000_0000),
+        ),
+        (
+            "Float64[nearest-even]",
+            "float64(bits: 0x7ff8000000000001)",
+            IeeeValue::binary64(0x7ff8_0000_0000_0001),
+        ),
+    ] {
+        let source = format!(
+            r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function probe using v(): {domain} pure {{ {literal} }}
+"#
+        );
+        let compiled = compile_fixture(&source, None, &bounds, &storage);
+        let package = read_fixture(&compiled, None);
+        let identities = SelectedExactIdentities::default();
+        let types = OriginalTypes {
+            identities: &identities,
+            nominal: None,
+            quantity_scope: None,
+        };
+        try_with_function_goal(&package, types, RuleKind::Function, &bounds, &storage, |goal, input| {
+            assert!(input.is_none());
+            let handle = compiled.handle();
+            let key = compiled
+                .context()
+                .wire_graph()
+                .key(&goal.origin().original().node_id, &bounds, &storage)
+                .unwrap();
+            let selection = handle
+                .lookup_callable(handle.package_name(), &key, &bounds, &storage)
+                .unwrap();
+            let mut registry = handle.registry();
+            let mut context =
+                fsl_eval::context::EvalContext::route_root_with_owner(&bounds, storage.clone());
+            let native = registry
+                .begin_call_default(&selection, Vec::new(), &environment, context.exec_mut())
+                .unwrap()
+                .run()
+                .unwrap();
+            assert!(native.losses.is_empty());
+            assert!(
+                matches!(native.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Float(actual))) if actual == expected)
+            );
+            let checked = goal
+                .evaluate_observing(
+                    |_, _| panic!("an authored bit literal needs no inputs"),
+                    |_, _| panic!("materializing a bit literal signals no IEEE flags"),
+                )
+                .unwrap();
+            assert!(
+                matches!(checked, Eval::Val(GoalValue::Defined(Value::Float(actual)), ()) if actual == expected)
+            );
+        })
+        .unwrap();
+    }
+}
 
 fn with_ieee_goal(
     parameters: &str,

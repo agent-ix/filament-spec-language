@@ -5,7 +5,7 @@ use filament_contract_model::{
     CheckedApplicationOperation, CheckedLiteralValue, CheckedNodeId, CheckedTerm,
     ExactTypeProjection, ExactTypeProjectionBoundedError,
 };
-use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
+use filament_exact::{Bounds, IeeeValue, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
 
 use crate::law::{CatalogLaw, ExactApplication, Law, OperationId};
@@ -21,11 +21,17 @@ use super::{
 
 static BOOLEAN_DOMAIN: ValueType = ValueType::Boolean;
 static INTEGER_DOMAIN: ValueType = ValueType::Integer;
+static STRING_DOMAIN: ValueType = ValueType::String;
+static UUID_DOMAIN: ValueType = ValueType::Uuid;
+static TIMESTAMP_DOMAIN: ValueType = ValueType::Timestamp;
 
 pub(super) const fn canonical_scalar_domain(domain: &ValueType) -> Option<&'static ValueType> {
     match domain {
         ValueType::Boolean => Some(&BOOLEAN_DOMAIN),
         ValueType::Integer => Some(&INTEGER_DOMAIN),
+        ValueType::String => Some(&STRING_DOMAIN),
+        ValueType::Uuid => Some(&UUID_DOMAIN),
+        ValueType::Timestamp => Some(&TIMESTAMP_DOMAIN),
         _ => None,
     }
 }
@@ -591,9 +597,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 self.bounds,
                 self.storage,
             )?),
+            CheckedLiteralValue::Float32Bits(bits) => Value::Float(IeeeValue::binary32(bits)),
+            CheckedLiteralValue::Float64Bits(bits) => Value::Float(IeeeValue::binary64(bits)),
             CheckedLiteralValue::Decimal { .. }
-            | CheckedLiteralValue::Float32Bits(_)
-            | CheckedLiteralValue::Float64Bits(_)
             | CheckedLiteralValue::Text(_)
             | CheckedLiteralValue::String(_)
             | CheckedLiteralValue::Bytes(_)
