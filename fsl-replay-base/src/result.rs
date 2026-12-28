@@ -482,17 +482,16 @@ pub struct FailureEvidence {
 }
 
 impl PartialEq for FailureEvidence {
-    /// FR-323 compares the catalogued reason. Diagnostic fields attached
-    /// to a family reason are outside the disagreement object.
+    /// FR-323 compares the catalogued reason and its required native detail.
+    /// Family diagnostic fields are outside the disagreement object.
     #[implements("FR-072-AC-8", "FR-145-AC-10")]
     fn eq(&self, other: &Self) -> bool {
-        use crate::shared_wire::diagnostic::undefined_reason;
+        use crate::shared_wire::diagnostic::same_undefined_diagnostic;
         self.failure == other.failure
             && match (&self.evaluation, &other.evaluation) {
                 (None, None) => true,
                 (Some(left), Some(right)) => {
-                    left.site == right.site
-                        && undefined_reason(&left.cause) == undefined_reason(&right.cause)
+                    left.site == right.site && same_undefined_diagnostic(&left.cause, &right.cause)
                 }
                 _ => false,
             }

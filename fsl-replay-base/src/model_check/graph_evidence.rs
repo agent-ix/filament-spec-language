@@ -137,6 +137,13 @@ pub struct GraphUndefinedDocument {
     pub at: GraphWhereDocument,
     /// The catalogued reason.
     pub cause: String,
+    /// The required scalar index when the cause is malformed-number.
+    #[serde(
+        default,
+        deserialize_with = "fsl_foundation::serde_object::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub detail: Option<crate::shared_wire::diagnostic::MalformedNumberDetail>,
 }
 
 /// The claim predicate letter of an undefined evaluation.

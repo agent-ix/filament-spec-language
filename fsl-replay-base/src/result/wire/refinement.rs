@@ -20,7 +20,7 @@ use crate::model_check::counterexample::{
 use crate::outcome::counterexample::mapping_row;
 use crate::result::{CauseCodecError as Error, DisagreementCause, FailureEvidence};
 use crate::shared_wire::{
-    diagnostic::{read_undefined_reason as read_reason, undefined_reason},
+    diagnostic::{read_undefined_with_detail, undefined_reason, MalformedNumberDetail},
     state_key_from_text, state_key_text, typed_value, RationalObject, TransitionIdentity,
 };
 use fsl_foundation::identity_text::WireLimits;
@@ -134,6 +134,12 @@ pub enum FailureObject {
         #[serde(rename = "where")]
         site: Site,
         reason: String,
+        #[serde(
+            default,
+            deserialize_with = "fsl_foundation::serde_object::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        detail: Option<MalformedNumberDetail>,
     },
     UndefinedContract {
         position: String,
@@ -141,6 +147,12 @@ pub enum FailureObject {
         #[serde(rename = "where")]
         site: Site,
         reason: String,
+        #[serde(
+            default,
+            deserialize_with = "fsl_foundation::serde_object::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        detail: Option<MalformedNumberDetail>,
     },
     Divergence {
         #[serde(deserialize_with = "nullable")]
@@ -338,6 +350,7 @@ impl Site {
         self,
         failure: &Failure,
         reason: &str,
+        detail: Option<MalformedNumberDetail>,
         path: &'static str,
         w: &WireLimits<'_>,
     ) -> Result<UndefinedEvaluation, Error> {
@@ -385,7 +398,7 @@ impl Site {
                 transition: self.transition.map(TransitionIdentity::into_model),
                 time,
             },
-            cause: read_reason(reason).ok_or_else(invalid)?,
+            cause: read_undefined_with_detail(reason, detail).ok_or_else(invalid)?,
         })
     }
 }
@@ -400,8 +413,9 @@ impl FailureObject {
             }
             let site = Site::of(&evaluation.site, w)?;
             let reason = undefined_reason(&evaluation.cause).to_owned();
+            let detail = MalformedNumberDetail::from_cause(&evaluation.cause);
             if failure.position() != Some(evaluation.site.position)
-                || read_reason(&reason).is_none()
+                || read_undefined_with_detail(&reason, detail).is_none()
             {
                 return Err(invalid());
             }
@@ -412,12 +426,14 @@ impl FailureObject {
                     row: row_text(row)?,
                     site,
                     reason,
+                    detail,
                 }),
                 Failure::UndefinedContract { clause, .. } => Ok(Self::UndefinedContract {
                     position,
                     clause: clause.clone(),
                     site,
                     reason,
+                    detail,
                 }),
                 _ => Err(invalid()),
             };
@@ -535,12 +551,13 @@ impl FailureObject {
                 row,
                 site,
                 reason,
+                detail,
             } => {
                 let failure = Failure::Undefined {
                     position: count(&position)?,
                     row: read_row(&row)?,
                 };
-                evaluation = Some(site.read(&failure, &reason, path, w)?);
+                evaluation = Some(site.read(&failure, &reason, detail, path, w)?);
                 failure
             }
             Self::UndefinedContract {
@@ -548,12 +565,13 @@ impl FailureObject {
                 clause,
                 site,
                 reason,
+                detail,
             } => {
                 let failure = Failure::UndefinedContract {
                     position: count(&position)?,
                     clause,
                 };
-                evaluation = Some(site.read(&failure, &reason, path, w)?);
+                evaluation = Some(site.read(&failure, &reason, detail, path, w)?);
                 failure
             }
             Self::Divergence {
@@ -609,6 +627,7 @@ impl FailureObject {
             expected,
             recomputed,
         })
+
     }
 }
 
@@ -626,7 +645,6 @@ mod tests {
             crate::test_support::fixture_storage(),
         )
     }
-
 
     fn pair(expected: Failure, recomputed: Failure) -> DisagreementCause {
         let member = |failure| {
@@ -709,6 +727,58 @@ mod tests {
         ));
         assert_eq!(value["expected"]["cause"]["kind"], "precondition");
         assert_eq!(value["recomputed"]["cause"]["kind"], "frame");
+    }
+
+    #[test]
+    #[trace("FSpec-FR-478-AC-13")]
+    fn failure_wire_compares_the_required_malformed_number_scalar_index() {
+        let member = |scalar_index| {
+            let clause = "requires-number".to_owned();
+            Box::new(FailureEvidence {
+                failure: Failure::UndefinedContract {
+                    position: 2,
+                    clause: clause.clone(),
+                },
+                evaluation: Some(UndefinedEvaluation {
+                    site: UndefinedSite {
+                        position: 2,
+                        state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(
+                            b"[1,[]]".to_vec(),
+                        ),
+                        locus: UndefinedLocus::Contract(clause),
+                        transition: None,
+                        time: None,
+                    },
+                    cause: fsl_eval::temporal::UndefinedCause::Kernel(
+                        filament_exact::Undefined::MalformedNumber { scalar_index },
+                    ),
+                }),
+            })
+        };
+        let value = round_trip(DisagreementCause::Failure {
+            expected: member(3),
+            recomputed: member(4),
+        });
+        assert_eq!(value["expected"]["detail"], json!({"scalar_index": "3"}));
+        assert_eq!(value["recomputed"]["detail"], json!({"scalar_index": "4"}));
+        let accepts = |value: &Value| {
+            DisagreementCause::validate_json_shape_for(
+                &value.to_string(),
+                CauseFamily::Refinement,
+                w(),
+            )
+            .is_ok()
+        };
+        assert!(accepts(&value));
+        let mut equal = value.clone();
+        equal["recomputed"]["detail"] = value["expected"]["detail"].clone();
+        assert!(!accepts(&equal));
+        let mut missing = value;
+        missing["expected"]
+            .as_object_mut()
+            .unwrap()
+            .remove("detail");
+        assert!(!accepts(&missing));
     }
 
     #[test]

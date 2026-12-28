@@ -101,6 +101,15 @@ pub fn read_undefined_with_detail(
     }
 }
 
+/// Compare the cause information kept by a native undefined envelope.
+pub fn same_undefined_diagnostic(
+    left: &fsl_eval::temporal::UndefinedCause,
+    right: &fsl_eval::temporal::UndefinedCause,
+) -> bool {
+    undefined_reason(left) == undefined_reason(right)
+        && MalformedNumberDetail::from_cause(left) == MalformedNumberDetail::from_cause(right)
+}
+
 /// Decode the reason-only kernel or family representation. Temporal window
 /// failures carry additional counts and are read by the temporal codec.
 #[doc(hidden)]
