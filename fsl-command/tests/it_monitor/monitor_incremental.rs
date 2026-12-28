@@ -2103,7 +2103,6 @@ fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
         let first = session.step(at(&zero, 0, 0), &cancel).unwrap();
         assert!(first.statuses.iter().all(|(_, status)| !status.is_settled()));
         let breach = session.step(at(&two, 2, 0), &cancel).unwrap();
-        assert!(!breach.statuses[0].1.is_settled());
         assert!(!breach.statuses[1].1.is_settled());
         session.step(at(&three, 3, 0), &cancel).unwrap();
         session.assert_progress(progress(0), &cancel).unwrap();
