@@ -34,8 +34,8 @@ use filament_exact::{
     admit_text, form, from_admitted_slots, CardinalityBound, CollectionKind, CollectionType,
     Decimal, DecimalType, EffectiveId, EnumMember, EnumShape, FieldValue, FloatType, IeeeValue,
     IeeeWidth, Integer, IntegerInterval, ObjectId, ObjectReference, OptionValue, Outcome, Presence,
-    Quantity, Rational, RationalDomain, RoundingMode, Stop, TextPayload, TextProfile, TextType,
-    Timestamp, UnitDomain, UnitId, Uuid, Value, ValueType,
+    Quantity, Rational, RationalDomain, RoundingMode, Stop, StorageLease, TextPayload, TextProfile,
+    TextType, Timestamp, UnitDomain, UnitId, Uuid, Value, ValueType,
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use filament_semantic_value::quantity::QuantityUnit;
@@ -1451,6 +1451,27 @@ impl<'d> Fields<'d> {
         Ok(Self { members: accepted })
     }
 
+    fn of_reserved(
+        node: NodeRef<'d>,
+        allowed: &[&str],
+        bounds: &filament_exact::Bounds,
+        scratch: &mut StorageLease,
+    ) -> Result<Self, ValueWireError> {
+        let Node::Object(members) = node.node() else {
+            return Err(malformed("a deciding-element form is not an object"));
+        };
+        let mut accepted = Vec::new();
+        reserve_decode_capacity(&mut accepted, members.len(), scratch)?;
+        for (name, value) in members {
+            bounds.poll()?;
+            if !allowed.contains(&name) {
+                return Err(malformed("a deciding-element form holds an unknown member"));
+            }
+            accepted.push((name, value));
+        }
+        Ok(Self { members: accepted })
+    }
+
     fn get(&self, name: &str) -> Option<NodeRef<'d>> {
         self.members
             .iter()
@@ -1619,6 +1640,65 @@ enum SlotKind {
     Null,
 }
 
+fn reserve_decode_capacity<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+    scratch: &mut StorageLease,
+) -> Result<(), ValueWireError> {
+    if values.capacity().saturating_sub(values.len()) >= additional {
+        return Ok(());
+    }
+    let needed = values
+        .len()
+        .checked_add(additional)
+        .ok_or(ValueWireError::Value("deciding-element capacity"))?;
+    let capacity = values
+        .capacity()
+        .checked_mul(2)
+        .unwrap_or(needed)
+        .max(needed)
+        .max(4);
+    let old_bytes = core::alloc::Layout::array::<T>(values.capacity())
+        .map_err(|_| ValueWireError::Value("deciding-element capacity"))?
+        .size();
+    let new_bytes = core::alloc::Layout::array::<T>(capacity)
+        .map_err(|_| ValueWireError::Value("deciding-element capacity"))?
+        .size();
+    let total = scratch
+        .bytes()
+        .checked_sub(filament_exact::length_amount(old_bytes))
+        .and_then(|bytes| bytes.checked_add(filament_exact::length_amount(new_bytes)))
+        .ok_or(ValueWireError::Value("deciding-element capacity"))?;
+    scratch.resize(total)?;
+    values
+        .try_reserve_exact(capacity.saturating_sub(values.len()))
+        .map_err(|_| {
+            ValueWireError::Stopped(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: new_bytes,
+            }))
+        })?;
+    Ok(())
+}
+
+fn push_decode<T>(
+    values: &mut Vec<T>,
+    value: T,
+    scratch: &mut StorageLease,
+) -> Result<(), ValueWireError> {
+    reserve_decode_capacity(values, 1, scratch)?;
+    values.push(value);
+    Ok(())
+}
+
+fn reserve_decode_scratch(scratch: &mut StorageLease, bytes: usize) -> Result<(), ValueWireError> {
+    let total = scratch
+        .bytes()
+        .checked_add(filament_exact::length_amount(bytes))
+        .ok_or(ValueWireError::Value("deciding-element scratch"))?;
+    scratch.resize(total)?;
+    Ok(())
+}
+
 /// FR-269: the deciding element `node` holds, decoded on an explicit heap
 /// stack so a value or type of any depth reads in constant host stack. A
 /// form missing a member, holding a member it does not define or holding one
@@ -1630,7 +1710,9 @@ pub fn decode_element(
 ) -> Result<Value, ValueWireError> {
     let limits = keys.limits();
     let w = &limits;
-    let mut pending = vec![Decode::Value(node)];
+    let mut scratch = w.storage.reserve(0)?;
+    let mut pending = Vec::new();
+    push_decode(&mut pending, Decode::Value(node), &mut scratch)?;
     let mut values: Vec<Value> = Vec::new();
     let mut types: Vec<ValueType> = Vec::new();
     let mut collections: Vec<CollectionType> = Vec::new();
@@ -1640,18 +1722,36 @@ pub fn decode_element(
         match step {
             Decode::Value(node) => match kind_of(node) {
                 Some("option") => {
-                    let fields = Fields::of(node, &["kind", "payload_type", "payload"], w.bounds)?;
+                    let fields = Fields::of_reserved(
+                        node,
+                        &["kind", "payload_type", "payload"],
+                        w.bounds,
+                        &mut scratch,
+                    )?;
                     let payload = fields.get("payload");
-                    pending.push(Decode::OptionValue {
-                        present: payload.is_some(),
-                    });
+                    push_decode(
+                        &mut pending,
+                        Decode::OptionValue {
+                            present: payload.is_some(),
+                        },
+                        &mut scratch,
+                    )?;
                     if let Some(payload) = payload {
-                        pending.push(Decode::Value(payload));
+                        push_decode(&mut pending, Decode::Value(payload), &mut scratch)?;
                     }
-                    pending.push(Decode::Type(fields.require("payload_type")?));
+                    push_decode(
+                        &mut pending,
+                        Decode::Type(fields.require("payload_type")?),
+                        &mut scratch,
+                    )?;
                 }
                 Some("composite") => {
-                    let fields = Fields::of(node, &["kind", "declaration", "slots"], w.bounds)?;
+                    let fields = Fields::of_reserved(
+                        node,
+                        &["kind", "declaration", "slots"],
+                        w.bounds,
+                        &mut scratch,
+                    )?;
                     let declaration =
                         keys.composite(string_of(fields.require("declaration")?)?, "declaration")?;
                     let Node::Array(items) = fields.require("slots")?.node() else {
@@ -1661,15 +1761,20 @@ pub fn decode_element(
                     let mut present = Vec::new();
                     for slot in items {
                         w.bounds.poll()?;
-                        let slot_fields = Fields::of(slot, &["slot", "value"], w.bounds)?;
+                        let slot_fields =
+                            Fields::of_reserved(slot, &["slot", "value"], w.bounds, &mut scratch)?;
                         let value = slot_fields.get("value");
                         match (string_of(slot_fields.require("slot")?)?, value) {
                             ("present", Some(value)) => {
-                                kinds.push(SlotKind::Present);
-                                present.push(value);
+                                push_decode(&mut kinds, SlotKind::Present, &mut scratch)?;
+                                push_decode(&mut present, value, &mut scratch)?;
                             }
-                            ("absent", None) => kinds.push(SlotKind::Absent),
-                            ("null", None) => kinds.push(SlotKind::Null),
+                            ("absent", None) => {
+                                push_decode(&mut kinds, SlotKind::Absent, &mut scratch)?
+                            }
+                            ("null", None) => {
+                                push_decode(&mut kinds, SlotKind::Null, &mut scratch)?
+                            }
                             _ => {
                                 return Err(malformed(
                                     "a composite slot is not present, absent or null",
@@ -1677,76 +1782,133 @@ pub fn decode_element(
                             }
                         }
                     }
-                    pending.push(Decode::CompositeValue {
-                        declaration,
-                        slots: kinds,
-                    });
+                    push_decode(
+                        &mut pending,
+                        Decode::CompositeValue {
+                            declaration,
+                            slots: kinds,
+                        },
+                        &mut scratch,
+                    )?;
                     for value in present.into_iter().rev() {
                         w.bounds.poll()?;
-                        pending.push(Decode::Value(value));
+                        push_decode(&mut pending, Decode::Value(value), &mut scratch)?;
                     }
                 }
                 Some("collection") => {
-                    let fields = Fields::of(node, &["kind", "type", "elements"], w.bounds)?;
+                    let fields = Fields::of_reserved(
+                        node,
+                        &["kind", "type", "elements"],
+                        w.bounds,
+                        &mut scratch,
+                    )?;
                     let Node::Array(elements) = fields.require("elements")?.node() else {
                         return Err(malformed("a collection's elements are not an array"));
                     };
                     let mut admitted_elements = Vec::new();
                     for element in elements {
                         w.bounds.poll()?;
-                        admitted_elements.push(element);
+                        push_decode(&mut admitted_elements, element, &mut scratch)?;
                     }
-                    pending.push(Decode::CollectionValue {
-                        count: admitted_elements.len(),
-                    });
+                    push_decode(
+                        &mut pending,
+                        Decode::CollectionValue {
+                            count: admitted_elements.len(),
+                        },
+                        &mut scratch,
+                    )?;
                     for element in admitted_elements.into_iter().rev() {
                         w.bounds.poll()?;
-                        pending.push(Decode::Value(element));
+                        push_decode(&mut pending, Decode::Value(element), &mut scratch)?;
                     }
-                    pending.push(Decode::Collection(fields.require("type")?));
+                    push_decode(
+                        &mut pending,
+                        Decode::Collection(fields.require("type")?),
+                        &mut scratch,
+                    )?;
                 }
-                _ => values.push(fixed::<ScalarWire>(node)?.read(keys)?),
+                _ => push_decode(
+                    &mut values,
+                    fixed::<ScalarWire>(node)?.read(keys)?,
+                    &mut scratch,
+                )?,
             },
             Decode::Type(node) => match kind_of(node) {
                 Some("option") => {
-                    let fields = Fields::of(node, &["kind", "payload"], w.bounds)?;
-                    pending.push(Decode::OptionType);
-                    pending.push(Decode::Type(fields.require("payload")?));
+                    let fields =
+                        Fields::of_reserved(node, &["kind", "payload"], w.bounds, &mut scratch)?;
+                    push_decode(&mut pending, Decode::OptionType, &mut scratch)?;
+                    push_decode(
+                        &mut pending,
+                        Decode::Type(fields.require("payload")?),
+                        &mut scratch,
+                    )?;
                 }
                 Some("collection") => {
-                    let fields = Fields::of(node, &["kind", "type"], w.bounds)?;
-                    pending.push(Decode::WrapCollection);
-                    pending.push(Decode::Collection(fields.require("type")?));
+                    let fields =
+                        Fields::of_reserved(node, &["kind", "type"], w.bounds, &mut scratch)?;
+                    push_decode(&mut pending, Decode::WrapCollection, &mut scratch)?;
+                    push_decode(
+                        &mut pending,
+                        Decode::Collection(fields.require("type")?),
+                        &mut scratch,
+                    )?;
                 }
-                _ => types.push(fixed::<TypeLeafWire>(node)?.read(keys)?),
+                _ => push_decode(
+                    &mut types,
+                    fixed::<TypeLeafWire>(node)?.read(keys)?,
+                    &mut scratch,
+                )?,
             },
             Decode::Collection(node) => {
-                let fields = Fields::of(node, &["collection", "element", "bound"], w.bounds)?;
+                let fields = Fields::of_reserved(
+                    node,
+                    &["collection", "element", "bound"],
+                    w.bounds,
+                    &mut scratch,
+                )?;
                 let kind = fixed::<KindWire>(fields.require("collection")?)?.read();
                 let bound = fields
                     .get("bound")
                     .map(|bound| fixed::<BoundWire>(bound)?.read())
                     .transpose()?;
-                pending.push(Decode::CollectionType { kind, bound });
-                pending.push(Decode::Type(fields.require("element")?));
+                push_decode(
+                    &mut pending,
+                    Decode::CollectionType { kind, bound },
+                    &mut scratch,
+                )?;
+                push_decode(
+                    &mut pending,
+                    Decode::Type(fields.require("element")?),
+                    &mut scratch,
+                )?;
             }
             Decode::OptionType => {
                 let payload = types.pop().ok_or_else(underflow)?;
-                types.push(refined(
-                    ValueType::option(payload, w.bounds, w.storage),
-                    "option",
-                )?);
+                push_decode(
+                    &mut types,
+                    refined(ValueType::option(payload, w.bounds, w.storage), "option")?,
+                    &mut scratch,
+                )?;
             }
             Decode::CollectionType { kind, bound } => {
                 let element = types.pop().ok_or_else(underflow)?;
-                collections.push(CollectionType::new(kind, element, bound));
+                push_decode(
+                    &mut collections,
+                    CollectionType::new(kind, element, bound),
+                    &mut scratch,
+                )?;
             }
             Decode::WrapCollection => {
                 let collection = collections.pop().ok_or_else(underflow)?;
-                types.push(refined(
-                    ValueType::collection(collection, w.bounds, w.storage),
-                    "collection",
-                )?);
+                push_decode(
+                    &mut types,
+                    refined(
+                        ValueType::collection(collection, w.bounds, w.storage),
+                        "collection",
+                    )?,
+                    &mut scratch,
+                )?;
             }
             Decode::OptionValue { present } => {
                 let payload = if present {
@@ -1755,7 +1917,7 @@ pub fn decode_element(
                     None
                 };
                 let payload_type = types.pop().ok_or_else(underflow)?;
-                values.push(match payload {
+                let value = match payload {
                     None => completed(
                         OptionValue::construct(payload_type, None, w.bounds, w.storage),
                         "payload",
@@ -1777,7 +1939,8 @@ pub fn decode_element(
                             "payload",
                         )?
                     }
-                });
+                };
+                push_decode(&mut values, value, &mut scratch)?;
             }
             Decode::CompositeValue { declaration, slots } => {
                 let mut present = 0_usize;
@@ -1788,9 +1951,16 @@ pub fn decode_element(
                     }
                 }
                 let mut decoded = values
-                    .split_off(values.len().checked_sub(present).ok_or_else(underflow)?)
+                    .split_off({
+                        let bytes = core::alloc::Layout::array::<Value>(present)
+                            .map_err(|_| ValueWireError::Value("deciding-element slots"))?
+                            .size();
+                        reserve_decode_scratch(&mut scratch, bytes)?;
+                        values.len().checked_sub(present).ok_or_else(underflow)?
+                    })
                     .into_iter();
-                let mut fields = Vec::with_capacity(slots.len());
+                let mut fields = Vec::new();
+                reserve_decode_capacity(&mut fields, slots.len(), &mut scratch)?;
                 for slot in slots {
                     w.bounds.poll()?;
                     let field = match slot {
@@ -1801,11 +1971,19 @@ pub fn decode_element(
                     .ok_or_else(underflow)?;
                     fields.push(field);
                 }
+                let boxed_bytes = core::alloc::Layout::array::<FieldValue>(fields.len())
+                    .map_err(|_| ValueWireError::Value("deciding-element slots"))?
+                    .size();
+                reserve_decode_scratch(&mut scratch, boxed_bytes)?;
                 let slots = fields.into_boxed_slice();
-                values.push(keys.shaped(declaration, slots)?);
+                push_decode(&mut values, keys.shaped(declaration, slots)?, &mut scratch)?;
             }
             Decode::CollectionValue { count } => {
                 let collection_type = collections.pop().ok_or_else(underflow)?;
+                let bytes = core::alloc::Layout::array::<Value>(count)
+                    .map_err(|_| ValueWireError::Value("deciding-element elements"))?
+                    .size();
+                reserve_decode_scratch(&mut scratch, bytes)?;
                 let elements =
                     values.split_off(values.len().checked_sub(count).ok_or_else(underflow)?);
                 // Each element is admitted by conformance (FR-359 item 5);
@@ -1830,7 +2008,7 @@ pub fn decode_element(
                     "elements",
                 )? {
                     Value::Collection(formed) if formed.elements().len() == count => {
-                        values.push(Value::Collection(formed));
+                        push_decode(&mut values, Value::Collection(formed), &mut scratch)?;
                     }
                     _ => return Err(ValueWireError::Value("elements")),
                 }
