@@ -15,8 +15,8 @@ use crate::executor_data::{
     CoerceData, ContainsData, ConvertCollectionData, ConvertDecimalData, ConvertScalarData,
     ConvertTextData, DivideOperationData, EqualityOperationData, FieldData, FlattenData,
     IterationAbsorbData, IterationAccumulatorData, IterationFinishData, IterationNextData,
-    IterationStartData, NamedAllInstancesData, PopulationObjectsData, ReachesData, RemoveOneData,
-    SequencePushData, TupleProjectData, UnionMemberData, UnionPayloadData,
+    IterationStartData, NamedAllInstancesData, OptionSomeData, PopulationObjectsData, ReachesData,
+    RemoveOneData, SequencePushData, TupleProjectData, UnionMemberData, UnionPayloadData,
 };
 use crate::Repr;
 
@@ -103,6 +103,9 @@ pub(super) fn bind_at<'g, Child: 'g>(
         }
         Kind::BuildRecord | Kind::BuildTuple | Kind::BuildUnion | Kind::BuildCollection => {
             constructor(operation, node()?.kind, location)
+        }
+        Kind::Present | Kind::OptionValue | Kind::OptionSome { .. } => {
+            projection(operation, node()?, location)
         }
         Kind::Field
         | Kind::TupleProject
@@ -476,6 +479,22 @@ fn projection<'g, Child: 'g>(
     location: &ExpressionLocation,
 ) -> Result<Bound<'g>, ProjectionError> {
     match (operation, node.kind) {
+        (Kind::Present, NodeKind::Present(_)) => {
+            Ok(Box::new(move |state, _, a, _| state.run_present(a)))
+        }
+        (Kind::OptionValue, NodeKind::Value(_)) => {
+            Ok(Box::new(move |state, _, a, _| state.run_option_value(a)))
+        }
+        (Kind::OptionSome { boolean, integer }, NodeKind::OptionSome(_)) => {
+            let data = OptionSomeData {
+                value_type: node.value_type,
+                boolean: *boolean,
+                integer: *integer,
+            };
+            Ok(Box::new(move |state, _, a, _| {
+                state.run_option_some(&data, a)
+            }))
+        }
         (
             Kind::Field,
             NodeKind::Field {
