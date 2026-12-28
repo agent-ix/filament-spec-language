@@ -9462,7 +9462,7 @@ include!("exact_threshold_tests.rs");
 
 #[cfg(test)]
 mod interval_scalar_tests {
-    use super::interval_scalar_needed;
+    use super::{interval_scalar_needed, ProbabilityDocumentLimits};
 
     #[test]
     fn interval_scalar_needed_preserves_exactness_and_conservative_lower_bounds() {
