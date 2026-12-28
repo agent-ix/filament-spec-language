@@ -2052,7 +2052,9 @@ fn later_clause_progress_limit_rolls_back_an_earlier_settlement() {
 
 #[test]
 #[trace("FR-643-AC-29")]
-fn later_timestamped_progress_refusal_rolls_back_sorted_and_drained_prefix() {
+fn timestamped_progress_cancellation_rolls_back_sorted_and_drained_prefix() {
+    use filament_exact::CancelCause::Deadline;
+
     fn at(sample: &str, stamp: u64, key: i64) -> MonitorObservation<'_> {
         MonitorObservation {
             order_key: Some(spine::TimestampedOrderKey {
@@ -2065,19 +2067,12 @@ fn later_timestamped_progress_refusal_rolls_back_sorted_and_drained_prefix() {
 
     let world = world_source(&format!(
         "{UNIT}\n\
-         temporal First using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) when (q.level = 1) {{ eventually[0,5] holds(r.level = 2) }}\n\
+         temporal First using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ holds(r.level < 2) }}\n\
          temporal Second using w over (r: Reading) clock \"plant-ms\" on origin {{ eventually[0,5] holds(r.level = 9) }}"
     ));
     let names = ["First", "Second"];
     let cancel = Cancel::new();
     let base = limits(DEFAULT_RETAINED_POSITIONS);
-    let bounded = MonitorLimits {
-        clause: fsl_replay::spine::CarriedClauseLimits {
-            covered_positions: 6,
-            ..base.clause
-        },
-        ..base
-    };
     let open = || {
         MonitorSession::open(
             world.unit.package(),
@@ -2092,53 +2087,58 @@ fn later_timestamped_progress_refusal_rolls_back_sorted_and_drained_prefix() {
                 sources: &world.sources,
                 temporal_selections: &world.selections,
             },
-            &bounded,
+            &base,
             &cancel,
         )
         .expect("opens")
     };
     let zero = text(0);
-    let one = text(1);
     let two = text(2);
     let three = text(3);
     let four = text(4);
     let five = text(5);
-    let six = text(9);
     let mut failed = open();
     let mut uninterrupted = open();
     for session in [&mut failed, &mut uninterrupted] {
         let first = session.step(at(&zero, 0, 0), &cancel).unwrap();
         assert!(first.statuses.iter().all(|(_, status)| !status.is_settled()));
-        session.assert_progress(progress(0), &cancel).unwrap();
-        let triggered = session.step(at(&one, 2, 0), &cancel).unwrap();
-        assert!(!triggered.statuses[0].1.is_settled());
-        assert!(!triggered.statuses[1].1.is_settled());
+        let breach = session.step(at(&two, 2, 0), &cancel).unwrap();
+        assert!(!breach.statuses[0].1.is_settled());
+        assert!(!breach.statuses[1].1.is_settled());
         session.step(at(&three, 3, 0), &cancel).unwrap();
-        session.assert_progress(progress(2), &cancel).unwrap();
-        session.step(at(&four, 4, 9), &cancel).unwrap();
-        session.step(at(&five, 3, 1), &cancel).unwrap();
-        let settled = session.step(at(&two, 4, 0), &cancel).unwrap();
+        session.assert_progress(progress(0), &cancel).unwrap();
+        let settled = session.assert_progress(progress(2), &cancel).unwrap();
         assert!(settled.statuses[0].1.is_settled());
         assert!(!settled.statuses[1].1.is_settled());
-        let settled = session.step(at(&six, 5, 0), &cancel).unwrap();
-        assert!(settled.statuses.iter().all(|(_, status)| status.is_settled()));
+        session.step(at(&four, 4, 9), &cancel).unwrap();
+        session.step(at(&five, 3, 1), &cancel).unwrap();
+        session.step(at(&three, 4, 0), &cancel).unwrap();
+        session.step(at(&five, 5, 0), &cancel).unwrap();
     }
     let before = failed.checkpoint().unwrap();
     assert_eq!(before.as_bytes(), uninterrupted.checkpoint().unwrap().as_bytes());
+    let before_state: serde_json::Value = serde_json::from_slice(before.as_bytes()).unwrap();
+    let progress_before: serde_json::Value = serde_json::from_str(
+        before_state["clauses"][0]["progress_state"]
+            .as_str()
+            .expect("settled timestamped clause retains progress metadata"),
+    )
+    .unwrap();
+    assert_eq!(progress_before["fixed"], 1);
+    assert_eq!(progress_before["positions"][0]["stamp"], 3);
 
-    let Err(StageFailure::Limit(limit)) = failed.assert_progress(progress(5), &cancel) else {
-        panic!("the later clause's prior covered row pushes it over the ledger limit");
-    };
-    assert_eq!(limit.setting(), fsl_foundation::Setting::ProgressCoveredPositions);
-    assert_eq!(limit.configured_bound(), 6);
-    assert_eq!(limit.actual(), 7);
+    assert!(matches!(
+        failed.assert_progress_with_checkpoint(progress(3), &cancel, &|| {
+            cancel.cancel(Deadline)
+        }),
+        Err(StageFailure::Cancelled(Deadline))
+    ));
     assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
 
-    // The accepted lower watermark leaves the tied suffix and next record.
-    // Their stored order proves the earlier slot sorted and drained before
-    // the refusal.
-    let recovered = failed.assert_progress(progress(4), &cancel).unwrap();
-    let control = uninterrupted.assert_progress(progress(4), &cancel).unwrap();
+    let retry_cancel = Cancel::new();
+    let recovered = failed.assert_progress(progress(3), &retry_cancel).unwrap();
+    let control = uninterrupted.assert_progress(progress(3), &retry_cancel).unwrap();
+    assert_eq!(recovered.changed, control.changed);
     assert_eq!(
         recovered
             .statuses
@@ -2168,8 +2168,8 @@ fn later_timestamped_progress_refusal_rolls_back_sorted_and_drained_prefix() {
     assert_eq!(retained[1]["order"]["key"], 9);
     assert_eq!(retained[2]["stamp"], 5);
 
-    let next_failed = failed.step(at(&zero, 5, 0), &cancel).unwrap();
-    let next_control = uninterrupted.step(at(&zero, 5, 0), &cancel).unwrap();
+    let next_failed = failed.step(at(&zero, 6, 0), &retry_cancel).unwrap();
+    let next_control = uninterrupted.step(at(&zero, 6, 0), &retry_cancel).unwrap();
     assert_eq!(
         next_failed
             .statuses
@@ -2182,8 +2182,8 @@ fn later_timestamped_progress_refusal_rolls_back_sorted_and_drained_prefix() {
             .map(|(name, status)| (name, status.record().verdict))
             .collect::<Vec<_>>()
     );
-    let failed_outcome = failed.finish(&cancel).unwrap();
-    let control_outcome = uninterrupted.finish(&cancel).unwrap();
+    let failed_outcome = failed.finish(&retry_cancel).unwrap();
+    let control_outcome = uninterrupted.finish(&retry_cancel).unwrap();
     assert_eq!(
         failed_outcome
             .records
@@ -2196,7 +2196,8 @@ fn later_timestamped_progress_refusal_rolls_back_sorted_and_drained_prefix() {
             .map(|record| (&record.clause, record.verdict))
             .collect::<Vec<_>>()
     );
-    assert_eq!(failed_outcome.settlements.len(), control_outcome.settlements.len());
+    assert_eq!(failed_outcome.settlements, control_outcome.settlements);
+    assert_eq!(failed_outcome.ledger, control_outcome.ledger);
 }
 
 fn refusal(failure: StageFailure<MonitorRefusal>) -> MonitorRefusal {

@@ -22,15 +22,14 @@ an uninterrupted control.
    suffix. Keep the second clause pending.
 2. Save checkpoint bytes and the next accepted position. On `assert_progress`,
    let the first clause sort its pending suffix and remove the covered prefix,
-   then force the second clause to refuse. Assert that the call returns the
-   same refusal as the exact route, and that checkpoint bytes are identical to
-   the saved bytes. Retry the same assertion without the fault and compare
-   events, first witness, settlements, ledger and final checkpoint with a
-   control session that never attempted the refused call.
-3. Repeat with a checkpoint callback that cancels after the first clause has
-   appended an observation and changed progress. Assert that the call is
-   cancelled, checkpoint bytes and call count are unchanged, and the next
-   accepted observation and finish equal the uninterrupted control.
+   then cancel from the checkpoint callback. Assert that checkpoint bytes and
+   call count are unchanged. Retry the same assertion and compare events, first
+   witness, settlements, ledger and final checkpoint with a control session
+   that never attempted the cancelled call.
+3. Repeat with a later clause refusal after an earlier clause has appended an
+   observation and changed progress. Assert the refusal leaves the checkpoint
+   unchanged and the next accepted observation and finish equal the
+   uninterrupted control.
 4. Exercise the shared vector journal with an append, replacement, stable sort
    and removal in one transaction. Roll it back and compare every row with the
    original vector. Repeat with commit and verify the edited rows remain.
