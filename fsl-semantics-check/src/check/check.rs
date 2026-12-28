@@ -2499,7 +2499,8 @@ impl Scope {
     ) -> Result<(), SemanticCheckRefusal> {
         let location =
             Location::root(filament_semantic_value::location::ExpressionOwner::Expression);
-        let stopped = |stop: filament_exact::Stop| super::stage_exec::stop_refusal(&location, &stop);
+        let stopped =
+            |stop: filament_exact::Stop| super::stage_exec::stop_refusal(&location, &stop);
         let fault = |invariant: &'static str| SemanticCheckRefusal {
             location: location.clone(),
             cause: Box::new(CheckCause::InternalFault(Box::new(
@@ -2541,7 +2542,13 @@ impl Scope {
                 bindings.push(binding);
             }
             self.types
-                .seal_union_verified(handle, node.clone(), bindings, exec.bounds(), exec.storage())
+                .seal_union_verified(
+                    handle,
+                    node.clone(),
+                    bindings,
+                    exec.bounds(),
+                    exec.storage(),
+                )
                 .map_err(|error| match error {
                     filament_semantic_value::declaration::EnvironmentError::Failure(_) => {
                         fault("union-seal")
@@ -2787,7 +2794,8 @@ impl Scope {
                 if let CompositeShape::Record(fields) = read_type.shape() {
                     for field in fields {
                         let field = RecordField::new(read_declaration.clone(), field.name());
-                        if let Some(slot) = self.record_slot(&declaration, &field, bounds, storage)?
+                        if let Some(slot) =
+                            self.record_slot(&declaration, &field, bounds, storage)?
                         {
                             record_slots.insert((declaration.clone(), field), slot);
                         }
@@ -4953,7 +4961,10 @@ impl<'a> Typer<'a> {
         let coefficient = coefficient.to_integer(bounds, storage).map_err(stopped)?;
         let value =
             Decimal::from_coefficient(coefficient, scale, bounds, storage).map_err(stopped)?;
-        if !domain.try_contains(&value, bounds, storage).map_err(stopped)? {
+        if !domain
+            .try_contains(&value, bounds, storage)
+            .map_err(stopped)?
+        {
             return Err(mismatch(location));
         }
         Ok(node(
@@ -5080,8 +5091,9 @@ impl<'a> Typer<'a> {
         if let Some((shape, member)) = names.variant_case_named(name) {
             let rank = u32::try_from(member.position())
                 .expect("an admitted variant type has far fewer than u32::MAX members");
-            let member = EnumMember::construct(member.variant(), rank, self.bounds(), self.storage())
-                .map_err(|stop| self.stopped(location, &stop))?;
+            let member =
+                EnumMember::construct(member.variant(), rank, self.bounds(), self.storage())
+                    .map_err(|stop| self.stopped(location, &stop))?;
             return Ok(node(
                 NodeKind::Literal(CheckedLiteral(Value::Enum(member))),
                 ValueType::Enum(shape),
@@ -5333,14 +5345,10 @@ impl<'a> Typer<'a> {
         let mut unit_type_facts = Vec::new();
         let mut operand_type_facts = Vec::new();
         for (operand_position, operand) in [(0, &left), (1, &right)] {
-            let source = (
-                operand.source_type(),
-                super::ir::EqualityUnitOperandRole::Source,
-            );
-            let target = operand.converts().then_some((
-                &operand.node.value_type,
-                super::ir::EqualityUnitOperandRole::ConversionTarget,
-            ));
+            let (source, target) = operand.equality_type_facts();
+            let source = (source, super::ir::EqualityUnitOperandRole::Source);
+            let target =
+                target.map(|ty| (ty, super::ir::EqualityUnitOperandRole::ConversionTarget));
             for (value_type, role) in std::iter::once(source).chain(target) {
                 if let Some(unit_id) = quantity_unit(value_type).cloned() {
                     if !units.ids().any(|held| held == unit_id) {
@@ -5518,7 +5526,11 @@ impl<'a> Typer<'a> {
             let value = this.push(operand);
             let slot = this.fresh_slot("#ieee_operand");
             bindings.push((slot, value));
-            Ok::<_, SemanticCheckRefusal>(this.push(node(NodeKind::Local(slot), value_type, location)))
+            Ok::<_, SemanticCheckRefusal>(this.push(node(
+                NodeKind::Local(slot),
+                value_type,
+                location,
+            )))
         };
         let (left, right) = (operand(self, left)?, operand(self, right)?);
         let (lesser, greater, strict) = match operator {
@@ -5982,7 +5994,9 @@ impl<'a> Typer<'a> {
                             storage,
                         )
                         .map_err(stopped)?
-                        .map_err(|refusal| SemanticCheckRefusal::from_ill_typed(location, refusal))?
+                        .map_err(|refusal| {
+                            SemanticCheckRefusal::from_ill_typed(location, refusal)
+                        })?
                     }
                 };
                 let negated = target.checked_copy(bounds, storage).map_err(stopped)?;
@@ -8146,8 +8160,7 @@ fn is_free_of_accumulator(body: &BodyBuilder, root: NodeId, accumulator: Slot) -
             children: &mut filament_walk::Children<'_, NodeId>,
         ) -> ControlFlow<(), ()> {
             match self.body.get(id) {
-                Some(node)
-                    if !matches!(node.kind, NodeKind::Local(slot) if slot == self.accumulator) =>
+                Some(node) if !matches!(node.kind, NodeKind::Local(slot) if slot == self.accumulator) =>
                 {
                     children.extend(filament_checked::node::NodeChildIds::new(&node.kind));
                     ControlFlow::Continue(())
@@ -8160,11 +8173,7 @@ fn is_free_of_accumulator(body: &BodyBuilder, root: NodeId, accumulator: Slot) -
             ControlFlow::Continue(())
         }
     }
-    filament_walk::walk(
-        &mut FreeOfAccumulator { body, accumulator },
-        root,
-    )
-    .is_continue()
+    filament_walk::walk(&mut FreeOfAccumulator { body, accumulator }, root).is_continue()
 }
 
 /// FR-488 "Reserved slot names": the refusal of `name` when FSpec FR-402's
