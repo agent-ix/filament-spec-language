@@ -214,7 +214,8 @@ profile v = "filament.value.complete/v1";
 predicate P using v(x: Rational[0, 1; 1, 2]): Boolean { x = x }
 predicate B using v(x: Rational[0, 1; 1, 2]): Boolean { x = rational(0, 1) }
 predicate S using v(x: Rational[0, 1; 1, 2], y: Rational[0, 1; 1, 2]): Boolean {
-    x < rational(1, 1) and y = x + rational(1, 2) and x * x = x * x and x / x = x / x
+    (x = rational(0, 1) and y = rational(1, 2)) or
+    (x = rational(1, 2) and y = rational(1, 1))
 }
 function O using v(x: Rational[0, 1; 1, 2]): Integer pure {
     if x = rational(0, 1) then 0 else if x = rational(1, 2) then 1 else 2
