@@ -23,6 +23,7 @@ use fsl_replay::{
 use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
+use crate::counter;
 use crate::counter::{document, document_with_ranged_parameter, subject, value, CONTRACT};
 use crate::lasso_replay::{clause_identity, found, refusal, subject_of};
 use crate::liveness_support::{counter, fixture_in_mode, is_zero, Fixture};
