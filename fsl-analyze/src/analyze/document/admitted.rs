@@ -149,7 +149,7 @@ pub struct AnalyzeSelection<'a> {
     pub(super) registry: &'a Registry,
     pub(super) source_read: Option<&'a fsl_package::AdmittedPackageRead<'a>>,
     pub(super) source_authored_induction_handoff:
-        Option<crate::provider::SourceAuthoredInductionHandoff<'a>>,
+        Option<&'a dyn crate::provider::SourceAuthoredInductionHandoff>,
     pub(super) selected: Vec<(RequestIndex, BackendId, bool)>,
     pub(super) requests: Vec<Value>,
     pub(super) claim_names: Vec<String>,
@@ -170,7 +170,7 @@ impl<'a> AnalyzeSelection<'a> {
         &self,
     ) -> Option<crate::provider::AuthoredInductionHandoff<'a>> {
         self.source_authored_induction_handoff
-            .and_then(|read| read())
+            .and_then(|read| read.handoff())
     }
 
     /// The original privately retained reference budget.

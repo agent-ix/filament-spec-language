@@ -6266,7 +6266,7 @@ fn with_settlement<'a, R>(
         BTreeMap<RequestIndex, super::ItemRoute>,
         BTreeMap<RequestIndex, bool>,
         Option<&fsl_package::AdmittedPackageRead<'_>>,
-        crate::provider::SourceAuthoredInductionHandoff<'_>,
+        &dyn crate::provider::SourceAuthoredInductionHandoff,
         fsl_eval::simulation::model::ReferenceBudget,
         admitted::ExecuteAnalyze<'_, AnalyzeDocumentError>,
     ) -> R,

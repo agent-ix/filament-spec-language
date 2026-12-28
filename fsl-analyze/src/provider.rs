@@ -583,8 +583,9 @@ pub type AuthoredInductionHandoff<'a> = (
     fsl_replay::HandoffSupply<'a>,
 );
 
-pub(crate) type SourceAuthoredInductionHandoff<'a> =
-    &'a (dyn Fn() -> Option<AuthoredInductionHandoff<'a>> + Sync);
+pub(crate) trait SourceAuthoredInductionHandoff: Sync {
+    fn handoff(&self) -> Option<AuthoredInductionHandoff<'_>>;
+}
 
 /// The package a provider item's request is built from.
 #[derive(Clone)]
@@ -3274,6 +3275,33 @@ pub(crate) struct ProviderWork<'a> {
     selection: ProviderSelection<'a>,
 }
 
+impl ProviderWork<'_> {
+    pub(crate) fn needs_source_authored_induction_handoff(&self, engine: &Engine) -> bool {
+        let descriptor = engine.descriptor();
+        if self.shared.is_none()
+            || self.routed.is_none()
+            || engine.provider().is_none()
+            || descriptor.party() != ProviderParty::FirstParty
+            || descriptor.origin() != ProviderOrigin::Linked
+            || !descriptor.supports_induction()
+        {
+            return false;
+        }
+        let ProviderSelection::Value(Ok(target), _) = &self.selection else {
+            return false;
+        };
+        target.induction().is_some_and(|obligation| {
+            use filament_exact::{RoundingMode, ValueType};
+            let exact = match obligation.domain() {
+                ValueType::Rational(_) => true,
+                ValueType::Decimal(decimal) => decimal.rounding() == RoundingMode::Exact,
+                _ => false,
+            };
+            exact && self.selection.obligation_refusal(descriptor).is_none()
+        })
+    }
+}
+
 /// The selected target retained until an external provider's verdict settles.
 enum ProviderSelection<'a> {
     Composition(CompositionTarget, Option<PackageCompositionScope<'a>>),
@@ -3852,7 +3880,7 @@ pub(crate) struct Shared<'r> {
     pub(crate) read: fsl_package::SourceRead<'r>,
     /// The bytes that were read.
     pub(crate) emitted: &'r EmittedPackage,
-    authored_induction_handoff: SourceAuthoredInductionHandoff<'r>,
+    authored_induction_handoff: &'r dyn SourceAuthoredInductionHandoff,
 }
 
 impl<'r> Shared<'r> {
@@ -3862,7 +3890,7 @@ impl<'r> Shared<'r> {
         read: &'r fsl_package::AdmittedPackageRead<'_>,
         domain_packages: &'r ModelPackageInput,
         selections: &'r [fsl_package_base::TemporalClockSelection],
-        authored_induction_handoff: SourceAuthoredInductionHandoff<'r>,
+        authored_induction_handoff: &'r dyn SourceAuthoredInductionHandoff,
     ) -> Self {
         Self {
             read: fsl_package::SourceRead::new(read, domain_packages, selections),
@@ -4178,7 +4206,7 @@ pub(crate) fn settle_items(
                 WorkPackage::Admitted(admitted) => Some(admitted.handoff),
                 WorkPackage::Checked(_) => first
                     .shared
-                    .and_then(|shared| (shared.authored_induction_handoff)()),
+                    .and_then(|shared| shared.authored_induction_handoff.handoff()),
             },
             graph: &graph,
             items: routed,
