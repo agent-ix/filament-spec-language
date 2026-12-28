@@ -2,6 +2,7 @@
 //! Source-free property evaluation kernels and shared encoding data.
 
 pub mod automaton;
+pub mod collections;
 mod encoding;
 pub mod fairness;
 mod key;
@@ -12,6 +13,7 @@ pub mod probabilistic;
 mod state_key_index;
 pub mod temporal_subject;
 pub(crate) mod timed;
+pub mod value_stop;
 
 pub use encoding::{
     encode_node_identity, sort_admitted, take_children, Canonicalizer, DeclarationRecord, Enc,
