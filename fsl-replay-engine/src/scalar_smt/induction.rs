@@ -128,17 +128,17 @@ impl InductionQueries {
 
     /// Reconstruct one original checked value from its exact solver model
     /// leaves through the same shared recursive layout used to encode it.
-    pub fn decode_structural_value(
+    pub fn decode_structural_value<'m>(
         &self,
         parameter: usize,
-        lookup: &impl Fn(&str) -> Option<fsl_eval::smt::InductionValueModel<'_>>,
+        lookup: &impl Fn(&str) -> Option<fsl_eval::smt::InductionValueModel<'m>>,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Option<Value>, Stop> {
         let Some(binding) = &self.structural else {
             return Ok(None);
         };
-        let Some(leaves) = binding.leaves.get(parameter) else {
+        let Some(_leaves) = binding.leaves.get(parameter) else {
             return Ok(None);
         };
         let prefix = format!("p{parameter}");
@@ -434,7 +434,7 @@ fn encode_structural_induction_queries(
         layout
             .constraints("p0", ctx.bounds(), ctx.builder())?
             .into_iter()
-            .map(Term::shared_expr)
+            .map(|text| Term::shared_expr(text.as_str().to_owned()))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| Refusal::Expression("shared domain constraint"))?,
     );
@@ -442,7 +442,7 @@ fn encode_structural_induction_queries(
         layout
             .constraints("p1", ctx.bounds(), ctx.builder())?
             .into_iter()
-            .map(Term::shared_expr)
+            .map(|text| Term::shared_expr(text.as_str().to_owned()))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| Refusal::Expression("shared domain constraint"))?,
     );
@@ -893,7 +893,7 @@ impl Encoder<'_, '_> {
                             &right,
                             self.ctx.bounds(),
                             self.ctx.builder(),
-                        )?)
+                        )?.as_str().to_owned())
                         .map_err(|_| fail())?
                     }
                     (Structured(prefix), Literal(value)) | (Literal(value), Structured(prefix)) => {
@@ -907,7 +907,7 @@ impl Encoder<'_, '_> {
                         else {
                             return Err(fail());
                         };
-                        Term::shared_expr(equality).map_err(|_| fail())?
+                        Term::shared_expr(equality.as_str().to_owned()).map_err(|_| fail())?
                     }
                     (Structured(prefix), Boolean(term)) | (Boolean(term), Structured(prefix)) => {
                         let value = match term {
@@ -924,13 +924,13 @@ impl Encoder<'_, '_> {
                         else {
                             return Err(fail());
                         };
-                        Term::shared_expr(equality).map_err(|_| fail())?
+                        Term::shared_expr(equality.as_str().to_owned()).map_err(|_| fail())?
                     }
                     (Structured(prefix), Integer(term)) | (Integer(term), Structured(prefix)) => {
-                        let Term::Int(literal) = term else {
+                        let Term::Int(literal) = &term else {
                             return Err(fail());
                         };
-                        let value = Value::Integer(Integer::parse_canonical(
+                        let value = Value::Integer(filament_exact::Integer::parse_canonical(
                             literal.as_str(),
                             self.ctx.bounds(),
                             self.ctx.builder(),
@@ -945,7 +945,7 @@ impl Encoder<'_, '_> {
                         else {
                             return Err(fail());
                         };
-                        Term::shared_expr(equality).map_err(|_| fail())?
+                        Term::shared_expr(equality.as_str().to_owned()).map_err(|_| fail())?
                     }
                     (Literal(left), Literal(right)) => {
                         match completed(filament_exact::planned_equality(

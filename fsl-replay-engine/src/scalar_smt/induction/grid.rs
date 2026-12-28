@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact coordinates for the finite authored-induction candidate.
 
-use super::{Encoder, Encoding, InductionEncodingRefusal as Refusal};
+use super::{Encoder, Encoding, InductionEncodingRefusal as Refusal, Term};
 use crate::exact_numbers::completed;
 use filament_exact::{
     divide, modulo, DivisionMember, DivisionProfile, Integer, IntegerArithmetic, IntegerDomain,
