@@ -104,7 +104,7 @@ fn release_monitor_session_retention() {
                 let mut tied = stamped(letters, position / 2);
                 tied.order_key = Some(spine::TimestampedOrderKey {
                     authority: "measurement".into(),
-                    key: position,
+                    key: i64::try_from(position).expect("bounded fixture position fits i64"),
                 });
                 tied
             }
