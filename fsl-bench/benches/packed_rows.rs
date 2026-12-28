@@ -88,7 +88,16 @@ fn production(c: &mut Criterion) {
             .packed_layout(&mut measurement_ctx)
             .expect("measurement layout derivation succeeds")
             .expect("measurement layout is supported");
-        let packed_samples = measured_production_rows(&measurement_layout, &state, &bounds, 1_000);
+        let (packed_samples, production_rows) =
+            measured_production_rows(&measurement_layout, &state, &bounds, 1_000);
+        let dense = dense_assigned_id(&production_rows);
+        let sparse = sparse_full_key(&production_rows);
+        let chunk_tree = shared_chunk_tree(&production_rows);
+        let direct_rank_bitmap_bytes = direct_rank_bitmap_bytes(total_fields);
+        eprintln!(
+            "packed row representations {label}: dense_assigned_id_dictionary={}B, sparse_full_key_arena={}B, exact_chunk_tree={}B, direct_checked_rank_bitmap_bytes={direct_rank_bitmap_bytes:?}",
+            dense.1, sparse.1, chunk_tree.1
+        );
         let retained = [1_usize, 100, 1_000].map(|states| {
             let (arena_bytes, handle_bytes) = packed_samples[states - 1];
             (
@@ -152,10 +161,11 @@ fn measured_production_rows(
     initial: &ModelSimState,
     bounds: &filament_exact::Bounds,
     count: usize,
-) -> Vec<(usize, usize)> {
+) -> (Vec<(usize, usize)>, Vec<Vec<u8>>) {
     let storage = route::root(bounds);
-    let snapshot_bytes = layout
-        .estimated_snapshot_retained_bytes(initial, storage.bounds(), storage.builder())
+    let snapshot_shell_bytes = layout.estimated_snapshot_shell_bytes();
+    let snapshot_custody_bytes = layout
+        .estimated_snapshot_custody_bytes(initial, storage.bounds(), storage.builder())
         .expect("snapshot metadata measurement succeeds")
         .expect("snapshot metadata is measurable");
     let mut states = Vec::new();
@@ -163,19 +173,31 @@ fn measured_production_rows(
     estimates
         .try_reserve_exact(count)
         .expect("retained estimates allocate");
+    let mut row_bytes = Vec::new();
+    row_bytes
+        .try_reserve_exact(count)
+        .expect("production row samples allocate");
     for index in 0..count {
         let model = independent_state(initial.state(), index, storage.bounds(), storage.builder());
         let packed = layout
             .pack(&model, storage.bounds(), storage.builder())
             .expect("production pack succeeds")
             .expect("fixture state has a packed representation");
+        row_bytes.push(
+            packed
+                .with_row_bytes(<[u8]>::to_vec)
+                .expect("packed row remains live"),
+        );
         states.push(packed);
         estimates.push((
             layout.estimated_row_storage_bytes(),
-            states.capacity() * snapshot_bytes,
+            states
+                .capacity()
+                .saturating_mul(snapshot_shell_bytes)
+                .saturating_add(states.len().saturating_mul(snapshot_custody_bytes)),
         ));
     }
-    estimates
+    (estimates, row_bytes)
 }
 
 fn independent_state(
@@ -265,7 +287,8 @@ fn dense_assigned_id(rows: &[Vec<u8>]) -> (usize, usize) {
         .filter(|id| bitmap[**id / 64] & (1_u64 << (**id % 64)) != 0)
         .count();
     assert_eq!(hits, rows.len());
-    let estimate = dictionary.capacity() * (ROW_BYTES + std::mem::size_of::<usize>())
+    let row_bytes = rows.first().map_or(0, Vec::len);
+    let estimate = dictionary.capacity() * (row_bytes + std::mem::size_of::<usize>())
         + bitmap.capacity() * std::mem::size_of::<u64>();
     (hits, estimate)
 }
@@ -333,6 +356,18 @@ fn shared_chunk_tree(rows: &[Vec<u8>]) -> (usize, usize) {
             * (std::mem::size_of::<(usize, usize)>() + std::mem::size_of::<usize>() + 16)
         + terminal.capacity() * std::mem::size_of::<usize>();
     (hits, estimate)
+}
+
+fn direct_rank_bitmap_bytes(integer_fields: usize) -> Option<usize> {
+    // Each checked integer has ten values, so the direct dense-rank space is
+    // at least 8^integer_fields bits. This lower bound is enough to prove the
+    // large fixture cannot fit an addressable bitmap without enumerating it.
+    let minimum_rank_bits = integer_fields.checked_mul(3)?;
+    if minimum_rank_bits >= usize::BITS as usize {
+        return None;
+    }
+    let states = 1_usize.checked_shl(u32::try_from(minimum_rank_bits).ok()?)?;
+    states.checked_add(7).map(|bits| bits / 8)
 }
 
 fn synthetic(c: &mut Criterion) {

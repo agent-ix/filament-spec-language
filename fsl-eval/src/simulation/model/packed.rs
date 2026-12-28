@@ -53,6 +53,14 @@ pub struct PackedModelState {
     schema: SharedArc<PackedSchema>,
 }
 
+impl PackedModelState {
+    /// Borrow the exact encoded row while its owner and lease remain live.
+    #[implements("FR-101-AC-21")]
+    pub fn with_row_bytes<R>(&self, use_row: impl FnOnce(&[u8]) -> R) -> Result<R, ModelRowError> {
+        self._rows.with_row(&self.id, use_row)
+    }
+}
+
 impl PartialEq for PackedModelState {
     fn eq(&self, other: &Self) -> bool {
         self.schema == other.schema
@@ -255,7 +263,26 @@ impl PackedLayout {
         self.rows.estimated_resident_bytes()
     }
 
-    /// Estimate one packed snapshot's retained shell and custody backing.
+    /// Size of one packed snapshot shell, excluding shared custody backing.
+    #[must_use]
+    #[implements("FR-101-AC-22")]
+    pub fn estimated_snapshot_shell_bytes(&self) -> usize {
+        std::mem::size_of::<PackedModelSnapshot>()
+    }
+
+    /// Estimate the backing retained by one snapshot's custody handles.
+    #[must_use]
+    #[implements("FR-101-AC-22", "FR-277-AC-1")]
+    pub fn estimated_snapshot_custody_bytes(
+        &self,
+        state: &ModelSimState,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<usize>, Stop> {
+        state.packed_metadata_retained_bytes(bounds, storage)
+    }
+
+    /// Estimate one snapshot's shell and the backing retained by its handles.
     #[must_use]
     #[implements("FR-101-AC-22", "FR-277-AC-1")]
     pub fn estimated_snapshot_retained_bytes(
@@ -264,11 +291,13 @@ impl PackedLayout {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<usize>, Stop> {
-        let Some(metadata_bytes) = state.packed_metadata_retained_bytes(bounds, storage)? else {
+        let Some(custody_bytes) = self.estimated_snapshot_custody_bytes(state, bounds, storage)?
+        else {
             return Ok(None);
         };
-        Ok(std::mem::size_of::<PackedModelSnapshot>()
-            .checked_add(metadata_bytes)
+        Ok(self
+            .estimated_snapshot_shell_bytes()
+            .checked_add(custody_bytes)
             .filter(|bytes| *bytes != usize::MAX))
     }
 
@@ -667,7 +696,7 @@ impl PackedSchema {
                     for field in &variant.fields {
                         bytes = bytes
                             .saturating_add(declaration_text_bytes(&field.key))
-                            .saturating_add(field.value.estimated_resident_bytes());
+                            .saturating_add(field.value.estimated_extra_resident_bytes());
                     }
                 }
             }
@@ -713,7 +742,10 @@ impl PackedValueType {
     fn estimated_resident_bytes(&self) -> usize {
         let inline = std::mem::size_of::<Self>();
         match self {
-            Self::Boolean | Self::Binary64 | Self::Integer { .. } => inline,
+            Self::Boolean | Self::Binary64 => inline,
+            Self::Integer { .. } => {
+                inline.saturating_add(storage_box_allocation_bytes::<Integer>().saturating_mul(2))
+            }
             Self::Enum { variants, .. } => inline.saturating_add(
                 variants
                     .capacity()
@@ -754,6 +786,11 @@ impl PackedValueType {
                 .saturating_add(std::mem::size_of_val(&**map_type))
                 .saturating_add(2 * std::mem::size_of::<usize>()),
         }
+    }
+
+    fn estimated_extra_resident_bytes(&self) -> usize {
+        self.estimated_resident_bytes()
+            .saturating_sub(std::mem::size_of::<Self>())
     }
 
     #[implements("FR-101-AC-21")]
@@ -1309,6 +1346,20 @@ impl PackedValueType {
             }
         })
     }
+}
+
+fn storage_box_allocation_bytes<T>() -> usize {
+    let Ok((inner, _)) = std::alloc::Layout::new::<T>().extend(std::alloc::Layout::new::<
+        Option<filament_exact::StorageLease>,
+    >()) else {
+        return usize::MAX;
+    };
+    let Ok((allocation, _)) =
+        std::alloc::Layout::new::<std::sync::atomic::AtomicUsize>().extend(inner.pad_to_align())
+    else {
+        return usize::MAX;
+    };
+    allocation.pad_to_align().size()
 }
 
 #[implements("FR-101-AC-21")]
