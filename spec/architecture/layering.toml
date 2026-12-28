@@ -1057,7 +1057,6 @@ normal = [
     "filament-walk",
     "fsl-cst",
     "fsl-eval",
-    "fsl-eval-kernel",
     "fsl-foundation",
     "fsl-hybrid-reference",
     "fsl-package",
