@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Mutex, MutexGuard};
 
-use filament_exact::{length_amount, PhysicalStop, Stop, StorageBudget, StorageLease};
+use filament_exact::StorageLease;
 use ix_trace_rs::implements;
 use triomphe::Arc;
 
@@ -294,25 +294,6 @@ impl ModelRowArena {
         self.intern_owned_with_lease(bytes, Some(lease))
     }
 
-    /// Intern a row under the caller's workspace budget. Existing row bytes
-    /// and reusable slot metadata are charged once; a new persistent capacity
-    /// reservation receives the conservative one-row metadata allowance.
-    #[implements("FR-101-AC-21")]
-    pub fn intern_owned_with_budget(
-        &self,
-        bytes: Vec<u8>,
-        storage: &StorageBudget,
-    ) -> Result<ModelRowId, Stop> {
-        let mut data = self
-            .data
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        let requested_bytes = required_row_lease_bytes(&data, &bytes);
-        let lease = storage.reserve(length_amount(requested_bytes))?;
-        self.intern_owned_locked(data, bytes, Some(lease))
-            .map_err(|_| Stop::Physical(PhysicalStop::Allocation { requested_bytes }))
-    }
-
     fn intern_owned_with_lease(
         &self,
         bytes: Vec<u8>,
@@ -331,6 +312,12 @@ impl ModelRowArena {
         bytes: Vec<u8>,
         lease: Option<StorageLease>,
     ) -> Result<ModelRowId, ModelRowError> {
+        let required_bytes = required_row_lease_bytes(&data, &bytes, bytes.capacity());
+        if lease.as_ref().is_some_and(|lease| {
+            u64::try_from(required_bytes).map_or(true, |required| lease.bytes() < required)
+        }) {
+            return Err(ModelRowError::InsufficientLease);
+        }
         let row_bytes =
             u64::try_from(bytes.capacity()).map_err(|_| ModelRowError::InsufficientLease)?;
         let mut lease = lease;
@@ -423,20 +410,22 @@ impl ModelRowArena {
         }
         index_capacity_grew |= data.metadata_leases.capacity() > metadata_capacity;
 
-        let free_capacity = data.rows.len().saturating_add(1);
-        let free_indices_capacity = data.free_indices.capacity();
-        if data.free_indices.try_reserve(free_capacity).is_err() {
-            let capacity_grew =
-                index_capacity_grew || data.free_indices.capacity() > free_indices_capacity;
-            retain_metadata_lease_after_failed_growth(
-                &mut data,
-                lease.take(),
-                row_bytes,
-                capacity_grew,
-            );
-            return Err(ModelRowError::Allocation);
+        if reused.is_none() {
+            let free_capacity = data.rows.len().saturating_add(1);
+            let free_indices_capacity = data.free_indices.capacity();
+            if data.free_indices.try_reserve(free_capacity).is_err() {
+                let capacity_grew =
+                    index_capacity_grew || data.free_indices.capacity() > free_indices_capacity;
+                retain_metadata_lease_after_failed_growth(
+                    &mut data,
+                    lease.take(),
+                    row_bytes,
+                    capacity_grew,
+                );
+                return Err(ModelRowError::Allocation);
+            }
+            index_capacity_grew |= data.free_indices.capacity() > free_indices_capacity;
         }
-        index_capacity_grew |= data.free_indices.capacity() > free_indices_capacity;
 
         if reused.is_none() {
             let rows_capacity = data.rows.capacity();
@@ -619,8 +608,7 @@ impl ModelRowArena {
     }
 }
 
-fn required_row_lease_bytes(data: &ArenaData, bytes: &[u8]) -> usize {
-    let row_bytes = bytes.capacity();
+fn required_row_lease_bytes(data: &ArenaData, bytes: &[u8], row_bytes: usize) -> usize {
     let hash = (data.hash)(bytes);
     if let Some(index) = data.buckets.get(&hash).and_then(|indices| {
         indices.iter().copied().find(|index| {
@@ -641,11 +629,12 @@ fn required_row_lease_bytes(data: &ArenaData, bytes: &[u8]) -> usize {
     let free_capacity = data.rows.len().saturating_add(1);
     let metadata_growth = data.metadata_leases.len().saturating_add(1)
         > data.metadata_leases.capacity()
-        || data
-            .free_indices
-            .len()
-            .checked_add(free_capacity)
-            .is_none_or(|needed| needed > data.free_indices.capacity())
+        || (reused.is_none()
+            && data
+                .free_indices
+                .len()
+                .checked_add(free_capacity)
+                .is_none_or(|needed| needed > data.free_indices.capacity()))
         || (reused.is_none() && data.rows.len().saturating_add(1) > data.rows.capacity())
         || if let Some(bucket) = data.buckets.get(&hash) {
             bucket.len().saturating_add(1) > bucket.capacity()
@@ -875,18 +864,31 @@ mod tests {
     #[trace("FSpec-FR-418-AC-15")]
     #[test]
     fn row_lease_is_retained_once_and_released_with_the_arena() {
-        let budget = StorageBudget::new(StorageClass::Workspace, 32);
+        let row_charge =
+            u64::try_from(ModelRowArena::one_row_storage_bytes(3)).expect("row charge fits");
+        let budget = StorageBudget::new(StorageClass::Workspace, row_charge + 3);
         let arena = ModelRowArena::new();
         let row = arena
-            .intern_owned_leased(b"row".to_vec(), budget.reserve(3).expect("row lease"))
+            .intern_owned_leased(
+                b"row".to_vec(),
+                budget.reserve(row_charge).expect("row lease"),
+            )
             .expect("leased row");
         let duplicate = arena
             .intern_owned_leased(b"row".to_vec(), budget.reserve(3).expect("duplicate lease"))
             .expect("same row id");
         assert_eq!(row, duplicate);
-        assert_eq!(budget.live(), 3, "duplicate rows retain one lease");
+        assert_eq!(
+            budget.live(),
+            row_charge,
+            "duplicate rows retain one row lease"
+        );
         drop(arena);
-        assert_eq!(budget.live(), 3, "a live row handle owns its lease");
+        assert_eq!(
+            budget.live(),
+            row_charge,
+            "a live row handle owns its lease"
+        );
         drop(row);
         drop(duplicate);
         assert_eq!(
@@ -899,13 +901,15 @@ mod tests {
     #[trace("FR-418-AC-15", "FR-101-AC-21")]
     #[test]
     fn duplicate_rows_keep_independent_budget_leases_with_their_handles() {
-        let first_budget = StorageBudget::new(StorageClass::Workspace, 32);
-        let second_budget = StorageBudget::new(StorageClass::Workspace, 32);
+        let first_charge =
+            u64::try_from(ModelRowArena::one_row_storage_bytes(3)).expect("row charge fits");
+        let first_budget = StorageBudget::new(StorageClass::Workspace, first_charge);
+        let second_budget = StorageBudget::new(StorageClass::Workspace, 3);
         let arena = ModelRowArena::new();
         let first = arena
             .intern_owned_leased(
                 b"row".to_vec(),
-                first_budget.reserve(3).expect("first row lease"),
+                first_budget.reserve(first_charge).expect("first row lease"),
             )
             .expect("first leased row");
         let second = arena
@@ -916,11 +920,11 @@ mod tests {
             .expect("duplicate row has an independent lease");
 
         assert_eq!(first, second);
-        assert_eq!(first_budget.live(), 3);
+        assert_eq!(first_budget.live(), first_charge);
         assert_eq!(second_budget.live(), 3);
 
         drop(first);
-        assert_eq!(first_budget.live(), 0);
+        assert_eq!(first_budget.live(), first_charge - 3);
         assert_eq!(second_budget.live(), 3);
         assert_eq!(
             arena.with_row(&second, |bytes| bytes.to_vec()),
@@ -934,7 +938,9 @@ mod tests {
     #[trace("FR-418-AC-15", "FR-101-AC-21")]
     #[test]
     fn duplicate_row_requires_a_lease_for_the_existing_backing_capacity() {
-        let first_budget = StorageBudget::new(StorageClass::Workspace, 8_192);
+        let first_charge = u64::try_from(ModelRowArena::one_row_storage_bytes(4_096))
+            .expect("large row charge fits");
+        let first_budget = StorageBudget::new(StorageClass::Workspace, first_charge);
         let second_budget = StorageBudget::new(StorageClass::Workspace, 8_192);
         let arena = ModelRowArena::new();
         let mut larger = Vec::with_capacity(4_096);
@@ -942,7 +948,9 @@ mod tests {
         let first = arena
             .intern_owned_leased(
                 larger,
-                first_budget.reserve(4_096).expect("large backing lease"),
+                first_budget
+                    .reserve(first_charge)
+                    .expect("large backing lease"),
             )
             .expect("large row");
         let duplicate = arena.intern_owned_leased(
@@ -952,7 +960,7 @@ mod tests {
 
         assert!(matches!(duplicate, Err(ModelRowError::InsufficientLease)));
         assert_eq!(second_budget.live(), 0);
-        assert_eq!(first_budget.live(), 4_096);
+        assert_eq!(first_budget.live(), first_charge);
         assert_eq!(
             arena.with_row(&first, |bytes| bytes.to_vec()),
             Ok(b"row".to_vec())
@@ -1015,6 +1023,38 @@ mod tests {
 
         drop(second);
         assert_eq!(second_budget.live(), 0);
+    }
+
+    #[trace("FR-418-AC-15", "FR-101-AC-21")]
+    #[test]
+    fn funded_tombstone_reuses_its_slot_with_row_bytes_only() {
+        const CHARGE: u64 = 1_024;
+        let budget = StorageBudget::new(StorageClass::Workspace, CHARGE);
+        let arena = ModelRowArena::new();
+        let first = arena
+            .intern_owned_leased(
+                b"first".to_vec(),
+                budget.reserve(CHARGE).expect("initial row charge"),
+            )
+            .expect("first row");
+        let offset = first.offset();
+        let row_bytes = u64::try_from(b"third".len()).expect("row size fits");
+        drop(first);
+        let replacement = arena
+            .intern_owned_leased(
+                b"third".to_vec(),
+                budget
+                    .reserve(row_bytes)
+                    .expect("tombstone only needs row bytes"),
+            )
+            .expect("funded tombstone reuse");
+        assert_eq!(replacement.offset(), offset);
+        assert_eq!(
+            arena.with_row(&replacement, |bytes| bytes.to_vec()),
+            Ok(b"third".to_vec())
+        );
+        drop(replacement);
+        assert_eq!(budget.live(), 0);
     }
 
     #[trace("FR-418-AC-15", "FR-101-AC-21")]

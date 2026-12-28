@@ -12,7 +12,7 @@ use filament_exact::{
     MapType, ObjectReference, OptionValue, Outcome, PhysicalStop, Stop, StorageBox, StorageBudget,
     Value, ValueType,
 };
-use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowId};
+use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 use triomphe::Arc as SharedArc;
@@ -371,6 +371,25 @@ impl PackedLayout {
                 })
             })?;
         bounds.poll()?;
+        let reserve_row = |bytes: usize| storage.reserve(u64::try_from(bytes).unwrap_or(u64::MAX));
+        // The writer owns a temporary row-sized allocation while the row
+        // arena takes ownership of the packed bytes. Keep those two resident
+        // allocations charged independently until packing has finished.
+        let _scratch_lease = match reserve_row(byte_len) {
+            Ok(lease) => lease,
+            Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
+            Err(_) => return Ok(None),
+        };
+        let lease_bytes = ModelRowArena::one_row_storage_bytes(byte_len);
+        let lease = match reserve_row(lease_bytes) {
+            Ok(lease) => lease,
+            Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
+            Err(_) => match reserve_row(byte_len) {
+                Ok(lease) => lease,
+                Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
+                Err(_) => return Ok(None),
+            },
+        };
         let Ok(mut writer) = BitWriter::with_capacity(self.schema.bit_len) else {
             return Ok(None);
         };
@@ -452,10 +471,16 @@ impl PackedLayout {
         if writer.failed {
             return Ok(None);
         }
-        let id = match self.rows.intern_owned_with_budget(writer.bytes, storage) {
+        let id = match self.rows.intern_owned_leased(writer.bytes, lease) {
             Ok(id) => id,
-            Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
-            Err(_) => return Ok(None),
+            Err(ModelRowError::Allocation) => return Ok(None),
+            Err(
+                ModelRowError::OffsetOverflow
+                | ModelRowError::ReferenceOverflow
+                | ModelRowError::WrongOwner
+                | ModelRowError::UnknownRow
+                | ModelRowError::InsufficientLease,
+            ) => return Ok(None),
         };
         Ok(Some(PackedModelState {
             _rows: self.rows.clone(),
