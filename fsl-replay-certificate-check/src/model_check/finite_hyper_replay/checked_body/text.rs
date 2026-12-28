@@ -230,9 +230,7 @@ mod tests {
     fn ieee_ties_and_tininess_use_the_unbounded_rounded_exponent() {
         let fixture = FixtureContext::new();
         let exec = fixture.exec();
-        let halfway = rational("1.000000059604644775390625", &exec)
-            .unwrap()
-            .expect("exact halfway");
+        let halfway = "1.000000059604644775390625";
         for (mode, expected) in [
             (RoundingMode::NearestEven, 0x3f80_0000),
             (RoundingMode::NearestAway, 0x3f80_0001),
@@ -240,27 +238,27 @@ mod tests {
             (RoundingMode::TowardPositive, 0x3f80_0001),
             (RoundingMode::TowardNegative, 0x3f80_0000),
         ] {
-            let target = FloatType::new(IeeeWidth::Binary32, mode);
+            let target = ValueType::Float(FloatType::new(IeeeWidth::Binary32, mode));
             let (Value::Float(value), Some(ValueLoss::IeeeFlags(flags))) =
-                round_float(&halfway, false, &target, &exec).expect("rounding")
+                run(halfway, &target, &exec).expect("rounding")
             else {
                 panic!("inexact IEEE result");
             };
             assert_eq!(value.bits(), expected);
             assert_eq!(flags, [IeeeFlag::Inexact].into_iter().collect());
         }
-        let numerator = fixture_integer_value(((1_u64 << 26) - 3) as i128);
-        let denominator = fixture_integer("5708990770823839524233143877797980545530986496");
-        let almost_normal = Rational::from_parts(
-            &numerator,
-            &denominator,
-            fixture.bounds(),
-            fixture.storage(),
-        )
-        .expect("positive denominator");
-        let target = FloatType::new(IeeeWidth::Binary32, RoundingMode::NearestEven);
+        // The exact decimal spelling of (2^26 - 3) / 2^152.
+        let almost_normal = concat!(
+            "0.0000000000000000000000000000000000000117549429827359509578809637758238",
+            "6304446810633762264701139410265388356613587561572131789944251067936420",
+            "440673828125",
+        );
+        let target = ValueType::Float(FloatType::new(
+            IeeeWidth::Binary32,
+            RoundingMode::NearestEven,
+        ));
         let (Value::Float(value), Some(ValueLoss::IeeeFlags(flags))) =
-            round_float(&almost_normal, false, &target, &exec).expect("subnormal rounding")
+            run(almost_normal, &target, &exec).expect("subnormal rounding")
         else {
             panic!("inexact IEEE result");
         };
