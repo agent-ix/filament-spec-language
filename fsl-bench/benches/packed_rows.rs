@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use fsl_bench::{mc, route};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PackedLayout, PackedModelState};
+use fsl_eval::simulation::TransitionSystem;
 use fsl_eval_kernel::model_rows::ModelRowArena;
 
 const FIELD_TOTALS: [usize; 4] = [100, 200, 400, 800];
@@ -60,7 +61,7 @@ fn packed_fixture(
 }
 
 fn production(c: &mut Criterion) {
-    let bounds = route::bounds(route::AMPLE);
+    let bounds = route::bounds(fsl_bench::world::AMPLE);
     let mut group = c.benchmark_group("model/packed_rows");
     let cases = FIELD_TOTALS
         .into_iter()
