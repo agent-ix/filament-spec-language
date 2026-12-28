@@ -272,7 +272,8 @@ impl SettledLedger {
         for (member, open) in members.iter().zip(open) {
             exec.bounds().poll().map_err(RecoveryRefusal::Stopped)?;
             let index = member.request_index.get();
-            let request_echo_sha256 = requests
+            let already_settled = records.get(&member.request_index);
+            let request_echo = requests
                 .next_if(|request| request["request_index"].as_u64() == u64::try_from(index).ok())
                 .map(|request| {
                     let current = storage
@@ -290,7 +291,11 @@ impl SettledLedger {
                         exec,
                     )?;
                     if !held_identity::needs_hold(request) {
-                        return canonical_digest(request, bytes);
+                        let digest = canonical_digest(request, bytes)?;
+                        return Ok((
+                            digest,
+                            already_settled.map(|_| (request.clone(), echo_storage)),
+                        ));
                     }
                     if member.component_package.is_some() || request["kind"] == "composition" {
                         return Err(RecoveryRefusal::UnavailableProjection(
@@ -347,7 +352,8 @@ impl SettledLedger {
                         }
                         _ => RecoveryRefusal::UnavailableProjection("the held request echo"),
                     })?;
-                    canonical_digest(&held, bytes)
+                    let digest = canonical_digest(&held, bytes)?;
+                    Ok((digest, already_settled.map(|_| (held, echo_storage))))
                 })
                 .transpose()?;
             let backend = providers
@@ -370,7 +376,7 @@ impl SettledLedger {
                 check_occurrence_size(occurrence.node().view(), &mut room, 0)?;
             }
             let mut projected_row_bytes = projection_size(remaining - room, 1024)?;
-            if let Some(settled) = records.get(&member.request_index) {
+            if let Some(settled) = already_settled {
                 for detail in [
                     settled.record.diagnostic_detail(),
                     settled.record.disposition_detail(),
@@ -388,17 +394,28 @@ impl SettledLedger {
                     }
                 }
             }
+            let (request_echo_sha256, pre_engine_echo) =
+                request_echo.map_or((None, None), |(digest, echo)| (Some(digest), echo));
             let held_graph_bytes = own_graph.as_ref().map_or(0, |(_, lease)| lease.bytes());
             grow_workspace(
                 &mut storage,
                 projection_size(registry_bytes, bytes - remaining - registry_bytes)?
                     .checked_add(projected_row_bytes)
                     .ok_or(RecoveryRefusal::Limit)?,
-                held_graph_bytes,
+                held_graph_bytes
+                    .checked_add(
+                        pre_engine_echo
+                            .as_ref()
+                            .map_or(0, |(_, lease)| lease.bytes()),
+                    )
+                    .ok_or(RecoveryRefusal::Limit)?,
                 ceiling,
             )?;
-            let pre_engine = if let Some(settled) = records.get(&member.request_index) {
-                if member.occurrence.is_some() || !settled.record.settled_by_disposition() {
+            let pre_engine = if let Some(settled) = already_settled {
+                if !settled.record.settled_by_disposition()
+                    || member.component_package.is_some()
+                    || (member.occurrence.is_some() != pre_engine_echo.is_some())
+                {
                     return Err(RecoveryRefusal::UnavailableProjection(
                         "pre-engine item graph",
                     ));
@@ -406,16 +423,34 @@ impl SettledLedger {
                 if let Some(name) = &settled.claim_name {
                     spend_wire(&mut room, name.len())?;
                 }
-                Some(project_record(
+                let (echo, echo_storage) = pre_engine_echo.unzip();
+                let item = project_record(
                     &settled.record,
                     settled
                         .claim_name
                         .clone()
                         .or_else(|| member.claim_name.clone()),
                     settled.scoped || open.scoped,
+                    echo,
                     &mut output,
                     exec,
-                )?)
+                )?;
+                // Transfer the echo's live ownership to the receipt allowance
+                // before releasing its separate structural projection scratch.
+                let measured = canonical_json::encode_value_with_limit(&item, remaining)
+                    .map_err(|_| RecoveryRefusal::Limit)?;
+                grow_workspace(
+                    &mut storage,
+                    projection_size(registry_bytes, bytes - remaining - registry_bytes)?
+                        .checked_add(byte_count(&measured)?)
+                        .and_then(|size| size.checked_add(projected_row_bytes))
+                        .ok_or(RecoveryRefusal::Limit)?,
+                    held_graph_bytes
+                        .checked_add(echo_storage.as_ref().map_or(0, StorageLease::bytes))
+                        .ok_or(RecoveryRefusal::Limit)?,
+                    ceiling,
+                )?;
+                Some(item)
             } else {
                 None
             };
@@ -578,11 +613,15 @@ impl AdmittedRecovery {
                 return Err(RecoveryRefusal::Inventory);
             }
             if let Some(item) = &member.pre_engine {
-                if member.occurrence.is_some()
-                    || item["request_index"].as_u64() != u64::try_from(index).ok()
+                let echo = item.get("request").filter(|value| !value.is_null());
+                if item["request_index"].as_u64() != u64::try_from(index).ok()
                     || item["claim_name"].as_str() != member.claim_name.as_deref()
                     || item["record"]["settled_by"] != "disposition"
-                    || !graph_free(item)
+                    || !valid_pre_engine_context(item)
+                    || echo
+                        .map(|request| canonical_digest(request, wire.replay_bytes))
+                        .transpose()?
+                        != member.request_echo_sha256
                 {
                     return Err(RecoveryRefusal::Inventory);
                 }
@@ -800,6 +839,7 @@ impl AcknowledgedRecovery {
                         ),
                         member.claim_name,
                         member.scoped,
+                        None,
                         &mut output,
                         &exec,
                     )?,
@@ -831,7 +871,8 @@ fn check_terminal(
     {
         return Err(RecoveryRefusal::Association);
     }
-    if !outcome.diagnostics().is_empty()
+    if (!outcome.diagnostics().is_empty()
+        && (!contextual || !outcome.diagnostics().iter().all(location_free_diagnostic)))
         || !outcome.artifacts().is_empty()
         || outcome.result().is_some()
     {
@@ -970,7 +1011,12 @@ fn check_terminal_item(
         name != "request"
             && (held_identity::needs_hold(value)
                 || has_held_operand(value)
-                || (name != "identity" && terminal_member_needs_context(name, value)))
+                || (name != "identity"
+                    && if contextual {
+                        contextual_member_needs_context(name, value)
+                    } else {
+                        terminal_member_needs_context(name, value)
+                    }))
     }) {
         return Err(RecoveryRefusal::Unavailable);
     }
@@ -1086,6 +1132,43 @@ fn graph_free(item: &Value) -> bool {
         && !has_held_operand(item)
 }
 
+fn valid_pre_engine_context(item: &Value) -> bool {
+    item.as_object().is_some_and(|members| {
+        members.iter().all(|(name, value)| {
+            // The retained request is checked against the exact graph-held
+            // echo digest on admission, before any recovered outcome.
+            name == "request"
+                || (graph_free(value) && !contextual_member_needs_context(name, value))
+        })
+    })
+}
+
+fn location_free_diagnostic(value: &Value) -> bool {
+    value.as_object().is_some_and(|members| {
+        members
+            .iter()
+            .all(|(name, member)| !terminal_member_needs_context(name, member))
+    })
+}
+
+fn contextual_member_needs_context(name: &str, value: &Value) -> bool {
+    match name {
+        "diagnostic" => !value.is_null() && !location_free_diagnostic(value),
+        "diagnostics" => {
+            !value.is_null()
+                && !value
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(location_free_diagnostic))
+        }
+        "record" => value.as_object().is_none_or(|members| {
+            members
+                .iter()
+                .any(|(name, value)| contextual_member_needs_context(name, value))
+        }),
+        _ => terminal_member_needs_context(name, value),
+    }
+}
+
 fn has_held_operand(value: &Value) -> bool {
     match value {
         Value::Object(object) => {
@@ -1110,6 +1193,7 @@ fn project_record(
     record: &TerminalRecord,
     claim_name: Option<String>,
     scoped: bool,
+    request: Option<Value>,
     output: &mut OutputAdmission,
     exec: &EvalContext<'_>,
 ) -> Result<Value, RecoveryRefusal> {
@@ -1130,7 +1214,7 @@ fn project_record(
             recording_payload: None,
             accounting,
             claim_name,
-            request: None,
+            request,
             identity: None,
             target: None,
             detail: None,
@@ -1143,7 +1227,7 @@ fn project_record(
         Some(output),
         Some(wire),
     )?;
-    if !graph_free(&item) {
+    if !valid_pre_engine_context(&item) {
         return Err(RecoveryRefusal::UnavailableProjection(
             "graph-free disposition",
         ));
@@ -1319,7 +1403,23 @@ fn grow_workspace(
 
 #[cfg(test)]
 mod tests {
-    use super::{check_terminal_nodes, graph_free, held_identity, json, RecoveryRefusal};
+    use super::{
+        check_terminal_nodes, graph_free, held_identity, json, location_free_diagnostic,
+        RecoveryRefusal,
+    };
+
+    #[test]
+    fn private_terminal_diagnostics_require_location_free_payloads() {
+        let plain = json!({"code":"invalid_capability","cause":"unknown-claim",
+            "message":"unknown claim","locus":null,"details":{"claim":"Missing"}});
+        assert!(location_free_diagnostic(&plain));
+        let mut located = plain.clone();
+        located["locus"] = json!({"kind":"document","pointer":"/items/1"});
+        assert!(!location_free_diagnostic(&located));
+        let mut nested = plain;
+        nested["details"]["stop"] = json!({"call_stack":[{"callee":"evaluate"}]});
+        assert!(!location_free_diagnostic(&nested));
+    }
 
     #[test]
     fn terminal_projection_obeys_the_admitted_node_ceiling() {

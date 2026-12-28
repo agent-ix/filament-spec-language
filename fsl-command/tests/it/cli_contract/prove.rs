@@ -607,6 +607,9 @@ post Reviews using values on R::Incident::retest { self.status = R::Status::InRe
 temporal NeverInReview using paths over (c: R::Incident) clock "model-steps" on origin {
   always holds(c.status != R::Status::InReview)
 }
+temporal CheckedSibling using paths over (c: R::Incident) clock "model-steps" on origin {
+  always holds(c.status != R::Status::InReview)
+}
 "#);
     case.json(
         "start.json",
@@ -630,7 +633,11 @@ temporal NeverInReview using paths over (c: R::Incident) clock "model-steps" on 
             "models":[{"format":"native-model-unit/1","source":source("model.fsl")}],
             "documents":[{"file":"start.json"}],
             "program":{"source":source("program.fsl")},
-            "items":[{"claim":"NeverInReview"},{"claim":"Missing","kind":"value-validity"}]
+            "items":[
+                {"claim":"NeverInReview"},
+                {"claim":"Missing","kind":"value-validity"},
+                {"claim":"CheckedSibling","backend":"en-1","options":{"unpublished-option":"1"}}
+            ]
         }}),
     );
     let cancel = Cancel::new();
@@ -700,12 +707,16 @@ temporal NeverInReview using paths over (c: R::Incident) clock "model-steps" on 
         &exec,
     )
     .unwrap();
-    let [refuted, sibling] = proof.outcome().items() else {
-        panic!("expected temporal and pre-engine rows");
+    let [refuted, sibling, checked] = proof.outcome().items() else {
+        panic!("expected temporal, unbound and checked pre-engine rows");
     };
     assert_eq!(refuted["record"]["result"], "refuted");
     assert_eq!(sibling["claim_name"], "Missing");
     assert_eq!(sibling["record"]["diagnostic"]["cause"], "unknown-claim");
+    assert_eq!(checked["claim_name"], "CheckedSibling");
+    assert_eq!(checked["record"]["diagnostic"]["cause"], "unknown-option");
+    assert!(checked["request"]["claim"]["node"]["path"]
+        .as_array().is_some_and(|path| path.iter().any(|segment| segment["node"].is_u64())));
     let lines = proof
         .render_sources()
         .counterexample_lines(&refuted["counterexample"])
@@ -731,6 +742,17 @@ temporal NeverInReview using paths over (c: R::Incident) clock "model-steps" on 
         ),
         Err(command::RecoveryRefusal::Association)
     ));
+    let checked = checked.clone();
+    drop(proof);
+    let recovered = accepted
+        .settle(
+            fsl_foundation::stop_record::StopRecord::interruption(
+                filament_exact::CancelCause::Requested,
+            ),
+            &exec,
+        )
+        .expect("the checked pre-engine row survives the worker's stop");
+    assert_eq!(recovered.outcome().items()[2], checked);
 }
 
 #[test]
