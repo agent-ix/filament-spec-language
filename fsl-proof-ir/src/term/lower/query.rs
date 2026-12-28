@@ -145,7 +145,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 target.2,
                 ValueType::Collection(result) if source_domain.kind() == result.kind()
             ),
-            Some(CollectionVisit::Sum) => fsl_eval_kernel::collections::is_exact_sum(target.2),
+            Some(CollectionVisit::Sum) => fsl_eval_kernel::collections::is_scalar_sum(target.2),
             None if law.operation() == OperationId::CollectionFold => true,
             None if law.operation() == OperationId::CollectionReduce => {
                 domain.try_eq_bounded(target.2, self.bounds, self.storage)?
@@ -182,7 +182,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 let valid = if flat_map {
                     law.admits_flat_map(source_type, result.2, target.2, self.bounds, self.storage)?
                 } else {
-                    law.admits_exact_sum(result.2, target.2)
+                    law.admits_sum(result.2, target.2)
                 };
                 if !valid {
                     return Err(self.invalid());

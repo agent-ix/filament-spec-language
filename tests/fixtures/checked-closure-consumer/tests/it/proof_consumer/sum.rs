@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::*;
-use filament_exact::{Decimal, RoundingMode, SemanticStop, Undefined};
+use filament_exact::{
+    Decimal, IeeeFlag, IeeeValue, Refusal, RoundingMode, SemanticStop, Undefined,
+};
 use fsl_proof_ir::law::{Law, OperationId, ScalarObservation};
 use fsl_proof_ir::term::Cause;
 
@@ -115,4 +117,116 @@ function total using v(items: Sequence<S>[0, 3]): N pure { sum<N>(x in items: x)
             assert!(observed.is_empty());
         }
     });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6", "FSpec-FR-145-AC-8")]
+fn generated_ieee_sums_use_the_selected_profile_and_authored_rounding() {
+    let (bounds, storage) = execution();
+    for (family, operation, [positive_zero, negative_zero, one, small]) in [
+        (
+            "Float32",
+            OperationId::CollectionSumFloat32,
+            [
+                IeeeValue::binary32(0),
+                IeeeValue::binary32(0x8000_0000),
+                IeeeValue::binary32(0x3f80_0000),
+                IeeeValue::binary32(0x3300_0000),
+            ],
+        ),
+        (
+            "Float64",
+            OperationId::CollectionSumFloat64,
+            [
+                IeeeValue::binary64(0),
+                IeeeValue::binary64(0x8000_0000_0000_0000),
+                IeeeValue::binary64(0x3ff0_0000_0000_0000),
+                IeeeValue::binary64(0x3c30_0000_0000_0000),
+            ],
+        ),
+    ] {
+        for (annotation, strict) in [("[nearest-even]", false), ("", true)] {
+            let source = format!(
+                r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+type N = {family}{annotation};
+function total using v(items: Sequence<N>[0, 2]): N pure {{ sum<N>(x in items: x) }}
+"#
+            );
+            let compiled = compile_fixture(&source, None, &bounds, &storage);
+            let package = read_fixture(&compiled, None);
+            with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+                let program = goal.program();
+                let sum = program.blocks()[program.entry().ordinal() as usize].body().iter()
+                    .find(|instruction| {
+                        let Op::Iterate(_, law) = instruction.operation() else { return false };
+                        matches!(program.law(*law), Some(Law::Catalog(law)) if law.operation() == operation)
+                    }).expect("the original checked width selects its sum law");
+                let run = |inputs: &[IeeeValue]| {
+                    let mut observed = Vec::new();
+                    let result = goal
+                        .evaluate_observing(
+                            |_, site| {
+                                let ValueType::Collection(source) = site.read().domain() else {
+                                    panic!("the original argument is a sequence");
+                                };
+                                let filament_exact::Outcome::Completed(value) = form_collection(
+                                    source,
+                                    inputs.iter().copied().map(Value::Float).collect(),
+                                    &bounds,
+                                    &storage,
+                                ) else {
+                                    panic!("the typed source admits the IEEE inputs");
+                                };
+                                Eval::Val(value, ())
+                            },
+                            |site, observation| {
+                                observed.push((site, observation));
+                                Ok(())
+                            },
+                        )
+                        .unwrap();
+                    (result, observed)
+                };
+
+                for (inputs, expected) in [
+                    (&[][..], positive_zero),
+                    (&[negative_zero][..], negative_zero),
+                ] {
+                    let (result, observed) = run(inputs);
+                    assert!(
+                        matches!(result, Eval::Val(GoalValue::Defined(Value::Float(actual)), ()) if actual == expected)
+                    );
+                    assert!(observed.is_empty());
+                }
+
+                let (result, observed) = run(&[one, small]);
+                if strict {
+                    let Eval::Refused(
+                        site,
+                        Cause::Semantic(
+                            _,
+                            SemanticStop::Refused(Refusal::IeeeNotExact { target, would_be }),
+                        ),
+                    ) = result
+                    else {
+                        panic!("the original exact mode must refuse: {result:?}");
+                    };
+                    assert_eq!(site, sum.site());
+                    assert_eq!(target, one.width());
+                    assert_eq!(would_be.iter().collect::<Vec<_>>(), [IeeeFlag::Inexact]);
+                    assert!(observed.is_empty());
+                } else {
+                    assert!(
+                        matches!(result, Eval::Val(GoalValue::Defined(Value::Float(actual)), ()) if actual == one)
+                    );
+                    let [(site, ScalarObservation::IeeeFlags(flags))] = observed.as_slice() else {
+                        panic!("one reached inexact addition: {observed:?}");
+                    };
+                    assert_eq!(*site, sum.site());
+                    assert_eq!(flags.iter().collect::<Vec<_>>(), [IeeeFlag::Inexact]);
+                }
+            });
+        }
+    }
 }

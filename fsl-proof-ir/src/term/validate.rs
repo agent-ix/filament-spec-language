@@ -286,9 +286,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                                 self.shape_domains[result_shape.index as usize],
                                 self.shape_domains[output.index as usize],
                             ) {
-                                (Some(summand), Some(total)) => {
-                                    law.admits_exact_sum(summand, total)
-                                }
+                                (Some(summand), Some(total)) => law.admits_sum(summand, total),
                                 _ => false,
                             }
                         } else {

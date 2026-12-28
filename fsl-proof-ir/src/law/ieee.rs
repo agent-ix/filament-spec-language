@@ -9,6 +9,25 @@ use filament_exact::{
 
 use super::{CatalogLaw, OperationId, ScalarObservation};
 
+pub(super) fn has_checked_profile(law: &CatalogLaw<'_>) -> bool {
+    let Ok(checked) = law.checked().read() else {
+        return false;
+    };
+    let [profile] = checked.laws else {
+        return false;
+    };
+    profile.role == LawRole::IeeeProfile
+        && profile.definition.authority.as_ref() == "agent-ix"
+        && profile.definition.identity.as_ref() == IEEE_DEFINITION
+}
+
+pub(super) fn checked_rounding(law: &CatalogLaw<'_>) -> Option<RoundingMode> {
+    let mode = law.checked().read().ok()?.mode?;
+    (mode.kind == OperationModeKind::Rounding)
+        .then(|| RoundingMode::from_code(mode.value))
+        .flatten()
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum IeeeConversion {
     Narrow(RoundingMode),
@@ -20,21 +39,10 @@ pub(crate) enum IeeeConversion {
 impl IeeeConversion {
     pub(super) fn from_checked(law: &CatalogLaw<'_>) -> Option<Self> {
         let checked = law.checked().read().ok()?;
-        let [profile] = checked.laws else {
-            return None;
-        };
-        if profile.role != LawRole::IeeeProfile
-            || profile.definition.authority.as_ref() != "agent-ix"
-            || profile.definition.identity.as_ref() != IEEE_DEFINITION
-        {
+        if !has_checked_profile(law) {
             return None;
         }
-        let rounding = || {
-            let mode = checked.mode?;
-            (mode.kind == OperationModeKind::Rounding)
-                .then(|| RoundingMode::from_code(mode.value))
-                .flatten()
-        };
+        let rounding = || checked_rounding(law);
         match law.operation() {
             OperationId::IeeeToFloat32 => rounding().map(Self::Narrow),
             OperationId::IeeeToFloat64 if checked.mode.is_none() => Some(Self::Widen),

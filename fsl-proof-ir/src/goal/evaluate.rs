@@ -2,6 +2,7 @@
 //! Evaluate the sealed instruction order for the selected assertion.
 
 use filament_exact::{Bounds, SemanticStop, Stop, Value, ValueType};
+use filament_semantic_value::loss::ValueLoss;
 use fsl_eval_kernel::collections::{Shape as QueryShape, Spec, ValueCollectionHalt};
 use ix_trace_rs::implements;
 
@@ -252,7 +253,12 @@ impl<'program, 'source> Goal<'program, 'source> {
                         let observe = observe.as_mut().ok_or_else(|| {
                             Diagnostic::at(DiagnosticCode::MissingMember, instruction.origin())
                         })?;
-                        observe(instruction.site(), ScalarObservation::DecimalLoss(loss))?;
+                        let observation = match loss {
+                            ValueLoss::Decimal(loss) => ScalarObservation::DecimalLoss(loss),
+                            ValueLoss::IeeeFlags(flags) => ScalarObservation::IeeeFlags(flags),
+                            ValueLoss::IeeeExact(loss) => ScalarObservation::IeeeExactLoss(loss),
+                        };
+                        observe(instruction.site(), observation)?;
                         advancing = Some((state, None));
                     }
                     Ok(iteration::Step::Visit(state, accumulator, element)) => {
@@ -621,7 +627,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                     };
                     match iteration::State::start(
                         instruction,
-                        *law,
+                        (*law, catalog),
                         spec,
                         source.clone(),
                         flat_map,

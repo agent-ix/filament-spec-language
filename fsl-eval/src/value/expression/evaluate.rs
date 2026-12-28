@@ -64,7 +64,7 @@ use filament_exact::{
 };
 use filament_exact::{
     compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee, ieee_to_exact, IeeeComparison,
-    IeeeFlags, IeeeOperation, IeeeValue, IeeeWidth,
+    IeeeFlags, IeeeOperation, IeeeValue,
 };
 use filament_exact::{
     compare_keys, form, form_grouped, ClockPlaceReference, CollectionValue, CompositeValue,
@@ -839,9 +839,6 @@ fn is_named<'a, N: NodeSource<'a>>(node: N) -> bool {
 
 /// The empty sum of the numeric family of `N`: its additive zero (FR-145).
 fn sum_zero(value_type: &ValueType, ctx: &EvalContext<'_>) -> Result<Value, Halt> {
-    if let Some(zero) = collections::exact_zero(value_type, ctx)? {
-        return Ok(zero);
-    }
     let zero_rational = || {
         Rational::from_parts(
             &Integer::zero(),
@@ -851,10 +848,6 @@ fn sum_zero(value_type: &ValueType, ctx: &EvalContext<'_>) -> Result<Value, Halt
         )
     };
     Ok(match value_type {
-        ValueType::Float(float) => Value::Float(match float.width() {
-            IeeeWidth::Binary32 => IeeeValue::binary32(0),
-            IeeeWidth::Binary64 => IeeeValue::binary64(0),
-        }),
         ValueType::Quantity(unit) => Value::Quantity(filament_exact::Quantity::new(
             zero_rational()?,
             unit.clone(),
@@ -3330,16 +3323,20 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         summand: Value,
     ) -> Result<Value, Halt> {
         let value_type = node.value_type();
-        // The exact families run the shared step, which the JIT runs too.
-        if collections::is_exact_sum(value_type) {
-            let stepped = collections::sum_exact(value_type, total, summand, self.ctx)
-                .ok_or_else(|| invariant("sum-family-invalid"))?;
+        if collections::is_scalar_sum(value_type) {
+            let stepped = collections::sum_step(
+                value_type,
+                total,
+                summand,
+                self.world.has_ieee_profile(),
+                self.ctx,
+            );
             let (value, loss) = stepped.map_err(|halt| match halt {
                 collections::ValueCollectionHalt::SumSeedOutOfDomain => self.sum_seed_stop(body),
                 other => lift(other),
             })?;
             if let Some(loss) = loss {
-                self.record(node, || ValueLoss::Decimal(loss))?;
+                self.record(node, || loss)?;
             }
             return Ok(value);
         }
@@ -3350,24 +3347,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             return Ok(summand);
         };
         match (value_type, total, summand) {
-            (ValueType::Float(float), Value::Float(total), Value::Float(summand)) => {
-                if !self.world.has_ieee_profile() {
-                    return Err(invariant("ieee-profile-unresolved"));
-                }
-                let result = into_stop(
-                    evaluate_ieee(
-                        IeeeOperation::Add(total, summand),
-                        float.rounding(),
-                        self.ctx.bounds(),
-                        self.ctx.builder(),
-                    )
-                    .map_err(|_| invariant("ieee-operation-rejected"))?,
-                )?;
-                if result.flags() != IeeeFlags::EMPTY {
-                    self.record(node, || ValueLoss::IeeeFlags(result.flags()))?;
-                }
-                Ok(Value::Float(result.value()))
-            }
             (ValueType::Quantity(_), Value::Quantity(total), Value::Quantity(summand)) => {
                 let (Some(left), Some(right)) =
                     (self.units.resolve(&total), self.units.resolve(&summand))
@@ -7967,11 +7946,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let node = iteration.node;
         let spec = Self::iteration_spec(node)?;
         let mut state = iteration.state;
-        // The empty sum of a family the shared iteration does not run (a
-        // float or a quantity) takes this evaluator's zero (FR-145).
+        // A quantity's empty sum takes the zero of its original unit (FR-145).
         if spec.shape() == Shape::Query(Visit::Sum)
             && state.accumulator.is_none()
-            && !collections::is_exact_sum(spec.value_type())
+            && !collections::is_scalar_sum(spec.value_type())
         {
             let zero = sum_zero(spec.value_type(), self.ctx)?;
             if !sum_admits(spec.value_type(), &zero, self.ctx)? {

@@ -229,7 +229,9 @@ impl<'a> CatalogLaw<'a> {
             }
             OperationId::CollectionSumInteger
             | OperationId::CollectionSumRational
-            | OperationId::CollectionSumDecimal => Some(CollectionVisit::Sum),
+            | OperationId::CollectionSumDecimal
+            | OperationId::CollectionSumFloat32
+            | OperationId::CollectionSumFloat64 => Some(CollectionVisit::Sum),
             _ => None,
         }
     }
@@ -258,7 +260,7 @@ impl<'a> CatalogLaw<'a> {
                 .try_eq_bounded(result.element(), bounds, storage)?)
     }
 
-    pub(crate) fn admits_exact_sum(&self, summand: &ValueType, total: &ValueType) -> bool {
+    pub(crate) fn admits_sum(&self, summand: &ValueType, total: &ValueType) -> bool {
         match self.operation {
             OperationId::CollectionSumInteger => matches!(
                 (summand, total),
@@ -279,8 +281,29 @@ impl<'a> CatalogLaw<'a> {
                     (ValueType::Decimal(_), ValueType::Decimal(_))
                 )
             }
+            OperationId::CollectionSumFloat32 | OperationId::CollectionSumFloat64 => {
+                let (ValueType::Float(summand), ValueType::Float(total)) = (summand, total) else {
+                    return false;
+                };
+                let width = if self.operation == OperationId::CollectionSumFloat32 {
+                    filament_exact::IeeeWidth::Binary32
+                } else {
+                    filament_exact::IeeeWidth::Binary64
+                };
+                summand == total
+                    && total.width() == width
+                    && self.has_ieee_sum_profile()
+                    && ieee::checked_rounding(self) == Some(total.rounding())
+            }
             _ => false,
         }
+    }
+
+    pub(crate) fn has_ieee_sum_profile(&self) -> bool {
+        matches!(
+            self.operation,
+            OperationId::CollectionSumFloat32 | OperationId::CollectionSumFloat64
+        ) && ieee::has_checked_profile(self)
     }
 
     /// The operation's original catalog identity.

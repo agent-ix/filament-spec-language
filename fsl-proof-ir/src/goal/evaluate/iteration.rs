@@ -2,20 +2,22 @@
 //! Suspend and resume the native collection iterator at checked body edges.
 
 use filament_exact::{
-    Bounds, CardinalityBound, CollectionType, CollectionValue, DecimalLoss, StorageBudget,
-    StorageLease, Value, ValueArc, ValueType,
+    Bounds, CardinalityBound, CollectionType, CollectionValue, StorageBudget, StorageLease, Value,
+    ValueArc, ValueType,
 };
+use filament_semantic_value::loss::ValueLoss;
 use fsl_eval_kernel::collections::{
-    flatten, sum_exact, Absorbed, Finished, Flow, Iteration, Shape, Spec, ValueCollectionHalt,
+    flatten, sum_step, Absorbed, Finished, Flow, Iteration, Shape, Spec, ValueCollectionHalt,
 };
 
-use crate::law::CollectionVisit;
+use crate::law::{CatalogLaw, CollectionVisit};
 use crate::term::{storage as memory, Instruction, LawId};
 
 pub(super) struct State<'program, 'source> {
     pub(super) instruction: &'program Instruction<'source>,
     pub(super) law: LawId,
     spec: Spec<'source>,
+    ieee_sum_profile: bool,
     native: Iteration,
     flat_map: Option<(&'source CollectionType, &'source ValueType)>,
     kept: StorageLease,
@@ -23,7 +25,7 @@ pub(super) struct State<'program, 'source> {
 
 pub(super) enum Step<'program, 'source> {
     Visit(State<'program, 'source>, Option<Value>, Value),
-    Observed(State<'program, 'source>, DecimalLoss),
+    Observed(State<'program, 'source>, ValueLoss),
     Unavailable(usize),
     Complete(Value),
 }
@@ -31,7 +33,7 @@ pub(super) enum Step<'program, 'source> {
 impl<'program, 'source> State<'program, 'source> {
     pub(super) fn start(
         instruction: &'program Instruction<'source>,
-        law: LawId,
+        (law, catalog): (LawId, &CatalogLaw<'source>),
         spec: Spec<'source>,
         source: ValueArc<CollectionValue>,
         flat_map: Option<(&'source CollectionType, &'source ValueType)>,
@@ -43,6 +45,7 @@ impl<'program, 'source> State<'program, 'source> {
             instruction,
             law,
             spec,
+            ieee_sum_profile: catalog.has_ieee_sum_profile(),
             native: Iteration::start(&spec, source, seed, reduce, &scope)?,
             flat_map,
             kept: scope.1.reserve(0)?,
@@ -70,8 +73,13 @@ impl<'program, 'source> State<'program, 'source> {
             }
             let mut observation = None;
             let absorbed = self.native.absorb(&self.spec, result, |total, summand| {
-                let (value, loss) = sum_exact(self.spec.value_type(), total, summand, &scope)
-                    .ok_or(ValueCollectionHalt::Fault("proof-iteration-sum-type"))??;
+                let (value, loss) = sum_step(
+                    self.spec.value_type(),
+                    total,
+                    summand,
+                    self.ieee_sum_profile,
+                    &scope,
+                )?;
                 observation = loss;
                 Ok::<_, ValueCollectionHalt>(value)
             })?;
