@@ -229,6 +229,7 @@ mod tests {
     }
 
     #[trace("FR-226-AC-13")]
+    #[trace("FR-383-AC-35")]
     #[test]
     fn nonadjacent_protocol_paths_reuse_their_exact_parent_chain() {
         let mut cache = LocationPathCache::new("Claim");
@@ -244,6 +245,7 @@ mod tests {
     }
 
     #[trace("FR-226-AC-13")]
+    #[trace("FR-383-AC-39")]
     #[test]
     fn path_cache_roots_remain_separate_for_each_exact_origin() {
         let mut left_cache = LocationPathCache::new("Claim");
@@ -257,6 +259,7 @@ mod tests {
     }
 
     #[trace("FR-226-AC-13")]
+    #[trace("FR-383-AC-58")]
     #[test]
     fn swapped_path_rows_keep_their_original_path_identity() {
         let mut cache = LocationPathCache::new("Claim");
@@ -285,6 +288,8 @@ mod tests {
     }
 
     #[trace("FR-226-AC-13")]
+    #[trace("FR-383-AC-32")]
+    #[trace("FR-383-AC-33")]
     #[test]
     fn protocol_path_scale_records_prefixes_links_peak_decode_and_total_time() {
         use std::time::Instant;
@@ -346,7 +351,7 @@ mod tests {
              {captures}\
              role R on Item;\n\
              run sequence Main {{ }}\n\
-             finish Done as (result: Boolean) {{ true }};\n\
+             finish Done as (answer: Boolean) {{ true }};\n\
              }}\n"
         );
         let parsed = fsl_cst::parse(
@@ -398,7 +403,7 @@ mod tests {
              capture second: Boolean = input or false;\n\
              role R on Item;\n\
              run sequence Main { }\n\
-             finish Done as (result: Boolean) { true };\n\
+             finish Done as (answer: Boolean) { true };\n\
              }\n";
         let parsed = fsl_cst::parse(
             &fsl_cst::ParserContext::new(),
@@ -467,7 +472,8 @@ mod tests {
             .expect("the emitted package has protocol location rows")
     }
 
-    #[trace("FR-226-AC-13")]
+    #[trace("FR-383-AC-32")]
+    #[trace("FR-383-AC-33")]
     #[test]
     fn full_reader_refuses_missing_and_extra_protocol_visits() {
         let missing = protocol_row_read_refusal(|value| {
@@ -485,7 +491,8 @@ mod tests {
         assert!(extra.contains("MissingLocationProjection"), "{extra}");
     }
 
-    #[trace("FR-226-AC-13")]
+    #[trace("FR-383-AC-32")]
+    #[trace("FR-383-AC-33")]
     #[test]
     fn full_reader_refuses_swapped_protocol_application_owners() {
         let refusal = protocol_row_read_refusal(|value| {
@@ -504,7 +511,7 @@ mod tests {
         assert!(refusal.contains("MissingLocationProjection"), "{refusal}");
     }
 
-    #[trace("FR-226-AC-13")]
+    #[trace("FR-383-AC-39")]
     #[test]
     fn full_reader_keeps_protocol_owner_roots_distinct() {
         let refusal = protocol_row_read_refusal(|value| {
@@ -516,6 +523,8 @@ mod tests {
     }
 
     #[trace("FR-226-AC-13")]
+    #[trace("FR-383-AC-32")]
+    #[trace("FR-383-AC-35")]
     #[test]
     fn full_protocol_package_read_and_view_scale_at_one_two_and_four_thousand_rows() {
         use std::time::Instant;
@@ -567,6 +576,7 @@ mod tests {
     }
 
     #[trace("FR-226-AC-13")]
+    #[trace("FR-383-AC-39")]
     #[test]
     fn path_cache_rejects_a_row_from_another_origin() {
         let mut cache = LocationPathCache::new("Claim");
