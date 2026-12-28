@@ -874,6 +874,12 @@ fn native_limit_code(record: &crate::diagnostic::LimitExceeded) -> CatalogCode {
 
 #[implements("FSpec-FR-331-AC-80")]
 fn undefined_detail_valid(reason: &str, fields: &BTreeMap<String, String>) -> bool {
+    if reason == "malformed-number" {
+        return fields.len() == 1
+            && fields
+                .get("scalar_index")
+                .is_some_and(|index| U64String::parse(index).is_some());
+    }
     undefined_fields_valid(reason, fields.keys().map(String::as_str))
 }
 
@@ -881,7 +887,7 @@ fn undefined_detail_valid(reason: &str, fields: &BTreeMap<String, String>) -> bo
 fn undefined_fields_valid<'a>(reason: &str, fields: impl Iterator<Item = &'a str>) -> bool {
     let permitted: &[&str] = match reason {
         "division-by-zero" | "ieee-not-finite" | "empty-reduction" | "none-value"
-        | "no-element" | "sum-out-of-domain" | "malformed-number" => return fields.count() == 0,
+        | "no-element" | "sum-out-of-domain" => return fields.count() == 0,
         "absent-key" => &["population", "binding", "key", "locus"],
         "precondition-false" => &["operation", "selected", "receiver", "locus"],
         "incomplete-closure" => &["closure", "queried_type", "uncovered_subtypes"],
@@ -1233,6 +1239,15 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
                 }
                 fields.end()
             }
+            DiagnosticStop::KernelUndefined(Undefined::MalformedNumber { scalar_index }) => {
+                serialize_undefined(
+                    serializer,
+                    "malformed-number",
+                    DetailRef::ScalarIndex(*scalar_index),
+                    false,
+                    self.at,
+                )
+            }
             DiagnosticStop::KernelUndefined(reason) => {
                 let mut fields = serializer.serialize_struct("DiagnosticUndefined", 3)?;
                 fields.serialize_field("type", "undefined-evaluation")?;
@@ -1245,14 +1260,14 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
                 fields.serialize_field("cause", kernel_undefined_ref(reason))?;
                 fields.end()
             }
-            DiagnosticStop::FamilyUndefined(record) => serialize_family_undefined(
+            DiagnosticStop::FamilyUndefined(record) => serialize_undefined(
                 serializer,
                 record.reason.as_str(),
                 DetailRef::Fields(Some(&record.fields)),
                 record.fields.is_empty(),
                 self.at,
             ),
-            DiagnosticStop::ProjectedFamilyUndefined(record) => serialize_family_undefined(
+            DiagnosticStop::ProjectedFamilyUndefined(record) => serialize_undefined(
                 serializer,
                 record.reason.as_str(),
                 DetailRef::ProjectedFields(Some(&record.fields)),
@@ -1265,7 +1280,7 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
 
 /// Both native field owners use the same closed undefined envelope by borrow.
 #[implements("FSpec-FR-331-AC-80", "FR-226-AC-13")]
-fn serialize_family_undefined<S: Serializer, Where: Serialize>(
+fn serialize_undefined<S: Serializer, Where: Serialize>(
     serializer: S,
     reason: &str,
     detail: DetailRef<'_>,
@@ -1364,6 +1379,7 @@ impl Serialize for CatalogRef<'_> {
             DetailRef::Admission(_)
             | DetailRef::Fault(_)
             | DetailRef::Allocation(_)
+            | DetailRef::ScalarIndex(_)
             | DetailRef::NativeLimit(_) => true,
         };
         let mut fields =
@@ -1381,6 +1397,7 @@ enum DetailRef<'a> {
     Transition(transition::Detail),
     NativeLimit(&'a crate::diagnostic::LimitExceeded),
     Allocation(&'a usize),
+    ScalarIndex(u64),
     Fields(Option<&'a BTreeMap<&'static str, String>>),
     ProjectedFields(Option<&'a ProjectedFields>),
     Admission(&'a AdmissionRecord),
@@ -1405,6 +1422,9 @@ impl Serialize for DetailRef<'_> {
             }
             Self::Allocation(requested) => {
                 fields.serialize_entry("requested", &DisplayCount(*requested))?;
+            }
+            Self::ScalarIndex(index) => {
+                fields.serialize_entry("scalar_index", &U64String(*index))?;
             }
             Self::Fields(Some(values)) => {
                 for (name, value) in *values {
@@ -1449,7 +1469,7 @@ fn kernel_undefined_ref(reason: &Undefined) -> &'static str {
         Undefined::NoneValue => "none-value",
         Undefined::NoElement => "no-element",
         Undefined::SumOutOfDomain => "sum-out-of-domain",
-        Undefined::MalformedNumber => "malformed-number",
+        Undefined::MalformedNumber { .. } => "malformed-number",
     }
 }
 

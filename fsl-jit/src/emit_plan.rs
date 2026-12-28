@@ -2611,13 +2611,13 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             );
         }
         if let Some(Operation {
-            kind: ShimOp::Kernel(fsl_plan::KernelOp::ConvertText { target }),
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::ConvertText { target, operation }),
             ..
         }) = self.ops.get(id)
         {
             return self.typed_call(
                 self.convert_text_shim,
-                crate::shim::ConvertTextData { target },
+                crate::shim::ConvertTextData { target, operation },
                 operands,
                 location,
                 sites,

@@ -101,6 +101,8 @@ fn spelled(integer: &Integer) -> String {
 pub enum Halt {
     /// The kernel's own stop, passed up unchanged with the node's location.
     Stop(Stop),
+    /// A malformed spelling adjudicated by the reached checked operation.
+    MalformedNumber(Stop, &'static str),
     /// A typed kernel stop at a child of this operation.
     LocatedStop(Stop, ExpressionLocation),
     /// A refusal from an evaluation family.
@@ -671,7 +673,8 @@ impl<'a, 'e> Executor<'a, 'e> {
     pub fn store_value(&mut self, value: &Value) -> Result<i64, Stop> {
         store(&mut self.values, self.exec, value).map_err(|halt| match halt {
             Halt::Stop(stop) | Halt::LocatedStop(stop, _) => stop,
-            Halt::FamilyRefused(_)
+            Halt::MalformedNumber(..)
+            | Halt::FamilyRefused(_)
             | Halt::FamilyUndefined(_)
             | Halt::FamilyIncomplete(_)
             | Halt::Fault(_) => Stop::Physical(PhysicalStop::Capacity {
@@ -684,7 +687,8 @@ impl<'a, 'e> Executor<'a, 'e> {
     pub fn store_admitted_reference(&mut self, value: &ObjectReference) -> Result<i64, Stop> {
         store_admitted_reference(&mut self.values, self.exec, value).map_err(|halt| match halt {
             Halt::Stop(stop) | Halt::LocatedStop(stop, _) => stop,
-            Halt::FamilyRefused(_)
+            Halt::MalformedNumber(..)
+            | Halt::FamilyRefused(_)
             | Halt::FamilyUndefined(_)
             | Halt::FamilyIncomplete(_)
             | Halt::Fault(_) => Stop::Physical(PhysicalStop::Capacity {
@@ -2075,6 +2079,7 @@ impl Executor<'_, '_> {
         store(&mut self.values, self.exec, &result)
     }
 
+    #[implements("FSpec-FR-478-AC-13")]
     pub fn run_convert_text(
         &mut self,
         data: &ConvertTextData<'_>,
@@ -2087,7 +2092,13 @@ impl Executor<'_, '_> {
             Repr::Handle => Operand::Held(held(&self.values, handle)?),
         };
         let (converted, loss) =
-            fsl_eval::value::convert_text_value(self.types, data.target, source.get(), self.exec)?;
+            fsl_eval::value::convert_text_value(self.types, data.target, source.get(), self.exec)
+                .map_err(|stop| match stop {
+                Stop::Semantic(SemanticStop::Undefined(Undefined::MalformedNumber { .. })) => {
+                    Halt::MalformedNumber(stop, data.operation)
+                }
+                _ => Halt::Stop(stop),
+            })?;
         if let Some(loss) = loss {
             self.losses.push(LocatedLoss {
                 location: location.clone(),

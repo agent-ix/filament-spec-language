@@ -39,6 +39,7 @@ use super::{
     ReplayResultVerdict, SeparationReason, SeparationRefusal, WitnessFailure,
 };
 use crate::hybrid_replay::counterexample::{HybridCounterexample, HybridCounterexampleKind};
+use crate::shared_wire::diagnostic::MalformedNumberDetail;
 use filament_semantic_value::catalog::Category;
 
 pub mod fairness;
@@ -544,6 +545,12 @@ pub enum ReasonWire {
     UndefinedEvaluation {
         expression: ExpressionLocationWire,
         cause: String,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        detail: Option<MalformedNumberDetail>,
     },
     Refused {
         code: String,
@@ -565,12 +572,15 @@ impl FailureWire {
                 },
                 reason: match reason {
                     SeparationReason::Unmet => ReasonWire::Unmet,
-                    SeparationReason::UndefinedEvaluation { expression, cause } => {
-                        ReasonWire::UndefinedEvaluation {
-                            expression: ExpressionLocationWire::of(expression),
-                            cause: cause.clone(),
-                        }
-                    }
+                    SeparationReason::UndefinedEvaluation {
+                        expression,
+                        cause,
+                        detail,
+                    } => ReasonWire::UndefinedEvaluation {
+                        expression: ExpressionLocationWire::of(expression),
+                        cause: cause.clone(),
+                        detail: *detail,
+                    },
                     SeparationReason::Refused(refusal) => ReasonWire::Refused {
                         code: refusal.code.clone(),
                         cause: refusal.cause.clone(),
@@ -593,10 +603,18 @@ impl FailureWire {
                 },
                 reason: match reason {
                     ReasonWire::Unmet => SeparationReason::Unmet,
-                    ReasonWire::UndefinedEvaluation { expression, cause } => {
+                    ReasonWire::UndefinedEvaluation {
+                        expression,
+                        cause,
+                        detail,
+                    } => {
+                        if (cause == "malformed-number") != detail.is_some() {
+                            return Err(CauseCodecError::Shape("/failure/reason/detail"));
+                        }
                         SeparationReason::UndefinedEvaluation {
                             expression: expression.read(),
                             cause,
+                            detail,
                         }
                     }
                     ReasonWire::Refused {
@@ -607,6 +625,48 @@ impl FailureWire {
                 },
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod separation_detail_tests {
+    use super::*;
+    use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+    use fsl_foundation::scalar_wire::U64String;
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+
+    #[test]
+    #[trace("FSpec-FR-478-AC-13")]
+    fn separation_readback_requires_malformed_number_detail() {
+        let reason = |scalar_index| WitnessFailure::Separation {
+            step: SeparationStep::Body,
+            reason: SeparationReason::UndefinedEvaluation {
+                expression: ExpressionLocation::at(ExpressionOwner::Expression, &[1]),
+                cause: "malformed-number".to_owned(),
+                detail: Some(MalformedNumberDetail {
+                    scalar_index: U64String(scalar_index),
+                }),
+            },
+        };
+        let original = reason(3);
+        let full = serde_json::to_value(FailureWire::of(&original)).unwrap();
+        assert_eq!(full["reason"]["detail"], json!({"scalar_index": "3"}));
+        let read = |wire: Value| serde_json::from_value::<FailureWire>(wire)?.read();
+        assert_eq!(read(full.clone()).unwrap(), original);
+        let mut changed = full.clone();
+        changed["reason"]["detail"]["scalar_index"] = json!("4");
+        assert_eq!(read(changed).unwrap(), reason(4));
+        assert_ne!(reason(4), original);
+        let mut missing = full.clone();
+        missing["reason"].as_object_mut().unwrap().remove("detail");
+        assert!(read(missing).is_err());
+        let mut wrong_kind = full.clone();
+        wrong_kind["reason"]["detail"]["scalar_index"] = json!(3);
+        assert!(read(wrong_kind).is_err());
+        let mut wrong_cause = full;
+        wrong_cause["reason"]["cause"] = json!("division-by-zero");
+        assert!(read(wrong_cause).is_err());
     }
 }
 

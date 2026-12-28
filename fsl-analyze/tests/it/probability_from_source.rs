@@ -931,6 +931,7 @@ fn kernel_on_each_undefined_document(name: &str, guard: &str, target: &str) -> V
         Some((
             "undefined-evaluation".to_owned(),
             "division-by-zero".to_owned(),
+            None,
         )),
         &mut output_admission,
         &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),

@@ -144,6 +144,7 @@ pub enum KernelOp<'g> {
     },
     ConvertText {
         target: &'g ValueType,
+        operation: &'static str,
     },
     /// Convert an equality operand using the checked equality's conversion.
     ConvertScalar {

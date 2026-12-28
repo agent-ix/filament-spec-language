@@ -30,7 +30,7 @@ pub fn kernel_undefined_reason(reason: filament_exact::Undefined) -> &'static st
         Undefined::NoneValue => "none-value",
         Undefined::NoElement => "no-element",
         Undefined::SumOutOfDomain => "sum-out-of-domain",
-        Undefined::MalformedNumber => "malformed-number",
+        Undefined::MalformedNumber { .. } => "malformed-number",
     }
 }
 
@@ -42,6 +42,72 @@ pub fn undefined_reason(cause: &fsl_eval::temporal::UndefinedCause) -> &'static 
         UndefinedCause::Family(record) => record.reason.as_str(),
         UndefinedCause::InsufficientData(_) => "insufficient-data",
     }
+}
+
+/// The required native diagnostic detail of `malformed-number`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct MalformedNumberDetail {
+    /// Zero-based scalar index in the spelling the scanner reached.
+    pub scalar_index: fsl_foundation::scalar_wire::U64String,
+}
+
+impl<'de> Deserialize<'de> for MalformedNumberDetail {
+    fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Detail {
+            scalar_index: fsl_foundation::scalar_wire::U64String,
+        }
+        let detail: Detail = fsl_foundation::serde_object::from_object(decoder)?;
+        Ok(Self {
+            scalar_index: detail.scalar_index,
+        })
+    }
+}
+
+impl MalformedNumberDetail {
+    /// Project the exact kernel payload if this reason requires one.
+    pub const fn from_kernel(reason: &filament_exact::Undefined) -> Option<Self> {
+        match reason {
+            filament_exact::Undefined::MalformedNumber { scalar_index } => Some(Self {
+                scalar_index: fsl_foundation::scalar_wire::U64String(*scalar_index),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Project a native evaluation cause without replacing its reason.
+    pub const fn from_cause(cause: &fsl_eval::temporal::UndefinedCause) -> Option<Self> {
+        match cause {
+            fsl_eval::temporal::UndefinedCause::Kernel(reason) => Self::from_kernel(reason),
+            _ => None,
+        }
+    }
+}
+
+/// Read an undefined reason together with its typed native diagnostic detail.
+pub fn read_undefined_with_detail(
+    reason: &str,
+    detail: Option<MalformedNumberDetail>,
+) -> Option<fsl_eval::temporal::UndefinedCause> {
+    match (reason, detail) {
+        ("malformed-number", Some(detail)) => Some(fsl_eval::temporal::UndefinedCause::Kernel(
+            filament_exact::Undefined::MalformedNumber {
+                scalar_index: detail.scalar_index.0,
+            },
+        )),
+        (_, None) => read_undefined_reason(reason),
+        (_, Some(_)) => None,
+    }
+}
+
+/// Compare the cause information kept by a native undefined envelope.
+pub fn same_undefined_diagnostic(
+    left: &fsl_eval::temporal::UndefinedCause,
+    right: &fsl_eval::temporal::UndefinedCause,
+) -> bool {
+    undefined_reason(left) == undefined_reason(right)
+        && MalformedNumberDetail::from_cause(left) == MalformedNumberDetail::from_cause(right)
 }
 
 /// Decode the reason-only kernel or family representation. Temporal window
@@ -59,7 +125,6 @@ pub fn read_undefined_reason(reason: &str) -> Option<fsl_eval::temporal::Undefin
         Undefined::NoneValue,
         Undefined::NoElement,
         Undefined::SumOutOfDomain,
-        Undefined::MalformedNumber,
     ];
     if let Some(found) = kernel
         .into_iter()

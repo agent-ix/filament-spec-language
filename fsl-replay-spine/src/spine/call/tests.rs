@@ -2237,14 +2237,23 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         (Undefined::NoneValue, "none-value"),
         (Undefined::NoElement, "no-element"),
         (Undefined::SumOutOfDomain, "sum-out-of-domain"),
-        (Undefined::MalformedNumber, "malformed-number"),
+        (
+            Undefined::MalformedNumber { scalar_index: 3 },
+            "malformed-number",
+        ),
     ] {
         match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
             SemanticStop::Undefined(reason),
         ))))
         .unwrap()
         {
-            CallOutcome::Undefined { reason, .. } => assert_eq!(reason, spelling),
+            CallOutcome::Undefined { reason, detail, .. } => {
+                assert_eq!(reason, spelling);
+                assert_eq!(
+                    detail.map(|detail| detail.scalar_index.0),
+                    (spelling == "malformed-number").then_some(3)
+                );
+            }
             other => panic!("{other:?}"),
         }
     }
