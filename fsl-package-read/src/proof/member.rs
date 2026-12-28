@@ -496,7 +496,8 @@ impl<'a> CheckedDeclarations<'a> {
                     })
                 })?;
             selected_fields.extend(view.fields().iter());
-            selected_fields.sort_by(|left, right| left.ir_identity().cmp(right.ir_identity()));
+            selected_fields
+                .sort_unstable_by(|left, right| left.ir_identity().cmp(right.ir_identity()));
             let mut fields = Vec::new();
             fields.try_reserve_exact(selected_fields.len()).map_err(|_| {
                 Stop::Physical(PhysicalStop::Allocation {
@@ -645,7 +646,7 @@ impl<'a> CheckedDeclarations<'a> {
                 })
             })?;
             cases.extend(row.cases.iter());
-            cases.sort_by_key(|case| case.position);
+            cases.sort_unstable_by_key(|case| case.position);
             let mut arms = Vec::new();
             arms.try_reserve_exact(cases.len()).map_err(|_| {
                 Stop::Physical(PhysicalStop::Allocation {

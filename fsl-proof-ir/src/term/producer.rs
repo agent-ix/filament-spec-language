@@ -252,7 +252,18 @@ pub fn original_reads<'a, Snapshot, Abi>(
             Some(CheckedNodeKind::Expression(_))
                 | Some(CheckedNodeKind::Value(ValueForm::Literal))
         );
-    if !checked_rule(kind, original, requirement) && !named_function_value {
+    let named_function = matches!(source, MemberOrigin::Function(_))
+        && kind == RuleKind::Function
+        && matches!(
+            original.site().role,
+            CheckedOccurrenceRole::Claim | CheckedOccurrenceRole::Declaration
+        )
+        && matches!(
+            original.package().node_kind(original.node()),
+            Some(CheckedNodeKind::Expression(_))
+                | Some(CheckedNodeKind::Value(ValueForm::Literal))
+        );
+    if !checked_rule(kind, original, requirement) && !named_function_value && !named_function {
         return Err(invalid().into());
     }
     if matches!(source, MemberOrigin::Invariant(member) if member.operation().is_some()) {
@@ -269,9 +280,7 @@ pub fn original_reads<'a, Snapshot, Abi>(
             | RuleKind::Constraint,
             CheckedTerm::Application { arguments, .. },
         ) => arguments.last().ok_or_else(missing)?,
-        (_, function) if matches!(source, MemberOrigin::Function(_)) => {
-            checked_function_parts(function).ok_or_else(missing)?.1
-        }
+        (_, body) if matches!(source, MemberOrigin::Function(_)) => body,
         (_, body) => body,
     };
     let type_subject = if std::ptr::eq(path, original_term) {
@@ -294,6 +303,14 @@ pub fn original_reads<'a, Snapshot, Abi>(
     Ok(ReadCensus {
         inputs: match source {
             MemberOrigin::FunctionValueValidity { declaration, .. } => {
+                let (parameters, _) =
+                    checked_function_parts(&declaration.original().body).ok_or_else(missing)?;
+                if !parameters.iter().all(|term| term_reference(term).is_some()) {
+                    return Err(missing().into());
+                }
+                Inputs::Terms(parameters.iter())
+            }
+            MemberOrigin::Function(declaration) => {
                 let (parameters, _) =
                     checked_function_parts(&declaration.original().body).ok_or_else(missing)?;
                 if !parameters.iter().all(|term| term_reference(term).is_some()) {
@@ -705,8 +722,24 @@ fn admit_source<'a>(
             admit_requirement(selected, original, bounds).map(Some)
         }
         MemberOrigin::Function(declaration)
-            if matches!(rule, RuleKind::Function | RuleKind::Value)
-                && declaration.same(original) =>
+            if rule == RuleKind::Function
+                && std::ptr::eq(declaration.package(), original.package())
+                && declaration.site().role == CheckedOccurrenceRole::Declaration
+                && matches!(
+                    original.package().node_kind(declaration.node()),
+                    Some(CheckedNodeKind::Function(
+                        FunctionForm::PureFunction
+                            | FunctionForm::Predicate
+                            | FunctionForm::RecursiveFunction
+                    ))
+                )
+                && checked_function_parts(&declaration.original().body)
+                    .and_then(|(_, body)| match body {
+                        CheckedTerm::Reference { target } => Some(target),
+                        _ => None,
+                    })
+                    .is_some_and(|target| same_node(original, target, original.node()))
+                && named_body_occurrence_owned(original, declaration, bounds)? =>
         {
             Ok(None)
         }

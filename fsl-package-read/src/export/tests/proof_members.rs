@@ -5,7 +5,10 @@ use filament_contract_model::{
     CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult, CheckedTerm,
 };
 use fsl_proof_ir::rule::RuleKind;
-use fsl_proof_ir::term::{prepare_member, Bounds as ProofBounds, DiagnosticCode, MemberSource};
+use fsl_proof_ir::term::{
+    prepare_member, Bounds as ProofBounds, DiagnosticCode, Invocation, MemberSource, Resolved,
+    SiteEntry,
+};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -249,15 +252,19 @@ fn named_function_member_joins_its_declaration_and_body_occurrence() {
         .expect("the target is checked");
     let ordinary_job = ProofJob::for_function(original, &function, &bounds, &storage)
         .expect("the same function can separately select its Function rule");
+    let ordinary_target = ordinary_job
+        .target(&bounds, &storage)
+        .expect("the named function selects its ordinary Function rule");
     assert!(CheckedProofMember::no_call_rule(
         &ordinary_job,
-        &target,
+        &ordinary_target,
         &reader,
         &ProofBounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
         &bounds,
         &storage,
     )
-    .is_err());
+    .and_then(|member| prepare_member(&member, &bounds, &storage))
+    .is_ok());
     let proof_bounds = ProofBounds::admit(Box::new([]), Box::new([]), 0, None)
         .expect("the predicate has no collection or transition bounds");
     let member =
@@ -389,6 +396,116 @@ fn invariant_proof_members_keep_initialization_then_the_checked_operation_order(
         assert!(core::ptr::eq(retained.original(), constraint.original()));
         assert!(core::ptr::eq(retained.site(), constraint.site()));
     }
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn postcondition_member_joins_the_original_linked_frame() {
+    let domain = fixture::document();
+    let source = super::package(
+        "post Updated using v on M::ConfigVersion::attemptUpdate { true }\n\
+         abstraction A using v {\n\
+           operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"store\" (n to \"count\" means Integer, m to \"limit\" means Integer);\n\
+         }\n",
+    );
+    let (emission, _evidence, checked) = emit_checked(&source, &domain);
+    let (bounds, storage) = limits();
+    let rows = crate::source_read::identity_rows(&emission, &checked, &bounds, &storage)
+        .expect("identity rows join the exact emitted package");
+    let reader = BarePackage::new(&checked)
+        .with_supply(
+            BareSupply {
+                identities: &rows,
+                equality: None,
+            },
+            &bounds,
+            &storage,
+        )
+        .expect("the checked reader retains joined exact types");
+    let original = occurrence(&checked, &source, "Updated");
+    let row = requirement_row(&checked, original);
+    let job = ProofJob::select(
+        &checked,
+        original,
+        row,
+        CapabilityKind::OperationContract,
+        &bounds,
+    )
+    .expect("the original postcondition requirement selects");
+    let target = job.target(&bounds, &storage).expect("the linked target resolves");
+    let ProofTarget::Rule {
+        kind: RuleKind::Postcondition,
+        call: Some(_),
+        ..
+    } = &target
+    else {
+        panic!("the postcondition retains its operation anchor");
+    };
+    let frame = checked
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find_map(|node| match &node.body {
+            CheckedTerm::AbstractionRelation { frames, .. } => frames
+                .iter()
+                .find(|frame| frame.operation.as_ref() == "attemptUpdate"),
+            _ => None,
+        })
+        .expect("the package retains the original attemptUpdate frame");
+    let abi = ();
+    let snapshot = ();
+    let resolved = Resolved::project(
+        &frame.function,
+        &[],
+        &[],
+        &abi,
+        frame,
+        [1; 32],
+        [2; 32],
+    );
+    let proof_bounds = ProofBounds::admit(Box::new([]), Box::new([]), 0, None)
+        .expect("the postcondition has no explicit finite bound");
+    let member = CheckedProofMember::rule(
+        &job,
+        &target,
+        &reader,
+        &proof_bounds,
+        Invocation::Call(&snapshot, resolved),
+        None,
+        &bounds,
+        &storage,
+    )
+    .expect("the exact original frame joins the selected postcondition");
+    let prepared = prepare_member(&member, &bounds, &storage)
+        .expect("the shared producer retains the linked invocation");
+    assert!(prepared
+        .program()
+        .site_entries()
+        .iter()
+        .any(|entry| matches!(entry, SiteEntry::Call(_))));
+
+    let mut substituted_frame = frame.clone();
+    substituted_frame.operation = "differentOperation".into();
+    let substituted = Resolved::project(
+        &substituted_frame.function,
+        &[],
+        &[],
+        &abi,
+        &substituted_frame,
+        [1; 32],
+        [2; 32],
+    );
+    assert!(CheckedProofMember::rule(
+        &job,
+        &target,
+        &reader,
+        &proof_bounds,
+        Invocation::Call(&snapshot, substituted),
+        None,
+        &bounds,
+        &storage,
+    )
+    .is_err());
 }
 
 #[test]
