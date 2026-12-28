@@ -2177,6 +2177,7 @@ dependencies = [
  "fsl-package-read",
  "fsl-semantics",
  "ix-trace-rs",
+ "rayon",
  "serde",
  "serde_json",
  "thiserror",
