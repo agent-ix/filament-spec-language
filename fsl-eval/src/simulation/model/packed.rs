@@ -800,6 +800,7 @@ impl PackedValueType {
                 }
                 writer.write(count, *length_bits);
                 for item in value.elements() {
+                    bounds.poll()?;
                     if element.pack(item, writer, bounds, storage)?.is_none() {
                         return Ok(None);
                     }
@@ -829,6 +830,16 @@ impl PackedValueType {
                     return Ok(None);
                 }
                 let mut ordered = Vec::new();
+                let order_bytes = value
+                    .entries()
+                    .len()
+                    .checked_mul(std::mem::size_of::<usize>())
+                    .ok_or_else(|| {
+                        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                            requested_bytes: u64::MAX,
+                        })
+                    })?;
+                let _order_lease = storage.reserve(filament_exact::length_amount(order_bytes))?;
                 if ordered.try_reserve_exact(value.entries().len()).is_err() {
                     return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
                         requested_bytes: value
@@ -838,6 +849,7 @@ impl PackedValueType {
                     }));
                 }
                 for index in 0..value.entries().len() {
+                    bounds.poll()?;
                     let mut insert_at = ordered.len();
                     for (position, prior) in ordered.iter().copied().enumerate() {
                         let Some(order) = filament_exact::compare_keys(
@@ -861,6 +873,7 @@ impl PackedValueType {
                 }
                 writer.write(count, *length_bits);
                 for index in ordered {
+                    bounds.poll()?;
                     let (entry_key, entry_value) = &value.entries()[index];
                     if key.pack(entry_key, writer, bounds, storage)?.is_none()
                         || item_type
@@ -976,6 +989,15 @@ impl PackedValueType {
                 let Ok(maximum_usize) = usize::try_from(*maximum) else {
                     return Ok(None);
                 };
+                let scratch_bytes = count_usize
+                    .checked_mul(std::mem::size_of::<Value>())
+                    .ok_or_else(|| {
+                        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                            requested_bytes: u64::MAX,
+                        })
+                    })?;
+                let _scratch_lease =
+                    storage.reserve(filament_exact::length_amount(scratch_bytes))?;
                 let mut elements = Vec::new();
                 if elements.try_reserve_exact(count_usize).is_err() {
                     return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
@@ -983,6 +1005,7 @@ impl PackedValueType {
                     }));
                 }
                 for _ in 0..count_usize {
+                    bounds.poll()?;
                     let Some(value) = element.unpack(reader, bounds, storage)? else {
                         return Ok(None);
                     };
@@ -1024,6 +1047,15 @@ impl PackedValueType {
                 let Ok(maximum_usize) = usize::try_from(*maximum) else {
                     return Ok(None);
                 };
+                let scratch_bytes = count_usize
+                    .checked_mul(std::mem::size_of::<(Value, Value)>())
+                    .ok_or_else(|| {
+                        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                            requested_bytes: u64::MAX,
+                        })
+                    })?;
+                let _scratch_lease =
+                    storage.reserve(filament_exact::length_amount(scratch_bytes))?;
                 let mut entries = Vec::new();
                 if entries.try_reserve_exact(count_usize).is_err() {
                     return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
@@ -1032,6 +1064,7 @@ impl PackedValueType {
                     }));
                 }
                 for _ in 0..count_usize {
+                    bounds.poll()?;
                     let Some(entry_key) = key.unpack(reader, bounds, storage)? else {
                         return Ok(None);
                     };
