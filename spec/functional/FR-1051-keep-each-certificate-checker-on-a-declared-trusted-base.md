@@ -645,15 +645,15 @@ between its forms. None derives a member value or a verdict.
 - `fsl_eval::value::stop::undefined` — wraps a supplied undefined cause as a stop.
 - `fsl_eval::value::stop::admit_occurrences` — polls, then compares a supplied count with the value-occurrence bound.
 
-#### Checked proof intermediate representation reads (B-18)
+#### Checked proof intermediate representation types (B-18)
 
-The package reader shares only checked operation and function projections.
-
-Type items:
+The package reader receives the original checked operation projection type.
 
 - `fsl_proof_ir::term::producer::CheckedOperation`
 
-Recorded items:
+#### Checked proof intermediate representation reads (B-18)
+
+The package reader shares only checked operation and function projections.
 
 - `fsl_proof_ir::term::producer::CheckedOperation::context`
 - `fsl_proof_ir::term::producer::CheckedOperation::operation`

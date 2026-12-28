@@ -177,7 +177,7 @@ fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) 
         ),
         (
             "B-18",
-            "#### Checked proof intermediate representation reads (B-18)",
+            "#### Checked proof intermediate representation types (B-18)",
             "B-18 checked proof intermediate representation type items",
         ),
     ] {
