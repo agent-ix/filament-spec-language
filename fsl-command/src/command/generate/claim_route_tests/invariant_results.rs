@@ -2,7 +2,8 @@
 //! Package-mode Generate controls for original source invariant signatures.
 
 use super::*;
-use filament_contract_model::{CapabilityKind, CheckedSourceOperationReadErrorCode};
+use filament_checked::model::capability::Capability;
+use filament_contract_model::CheckedSourceOperationReadErrorCode;
 use fsl_package::proof::ProofSelectionRefusal;
 #[cfg(feature = "test-support")]
 use fsl_replay::spine::compile_request_count;
@@ -117,7 +118,7 @@ fn prepared_bare_invariant_refuses_missing_same_operation_result() {
         let context = FixtureContext::new();
         let ClaimRoute::Row(index) = inputs
             .requirement_rows(context.bounds(), context.storage())
-            .claim_route("J", CapabilityKind::OperationContract)
+            .claim_route("J", Capability::OperationContract)
             .unwrap()
         else {
             panic!("the original invariant has an admitted requirement");
