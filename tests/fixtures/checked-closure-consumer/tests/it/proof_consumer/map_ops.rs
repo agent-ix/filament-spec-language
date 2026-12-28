@@ -3,7 +3,7 @@
 
 use super::*;
 use filament_exact::{admit_text, MapType, Outcome, TextPayload, TextProfile};
-use fsl_proof_ir::law::OperationId;
+use fsl_proof_ir::law::{Law, OperationId};
 
 fn text(
     source: &str,
@@ -62,7 +62,12 @@ function hasKey using v(m: Map<Text[0, 8; nfc], Text[0, 12; nfd]>[0, 2], k: Text
             .program()
             .laws()
             .iter()
-            .find(|law| law.operation() == OperationId::CollectionContains)
+            .find_map(|law| match law {
+                Law::Catalog(law) if law.operation() == OperationId::CollectionContains => {
+                    Some(law)
+                }
+                _ => None,
+            })
             .expect("the original contains application has one checked law");
         let [leaf] = law.checked().read().unwrap().leaves else {
             panic!("the key contributes one leaf");
@@ -114,7 +119,10 @@ function entries using v(m: Map<Text[0, 8; nfc], Text[0, 12; nfd]>[0, 2]): Integ
             .program()
             .laws()
             .iter()
-            .find(|law| law.operation() == OperationId::CollectionSize)
+            .find_map(|law| match law {
+                Law::Catalog(law) if law.operation() == OperationId::CollectionSize => Some(law),
+                _ => None,
+            })
             .expect("the original size application has one checked law");
         let operation = law.checked().read().unwrap();
         assert!(operation.member.is_some());
