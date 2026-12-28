@@ -434,12 +434,18 @@ impl ExactApplication<'_> {
             Self::CollectionSize => {
                 is_integer(result)
                     && operands.len() == 1
-                    && matches!(operands.next(), Some(ValueType::Collection(_)))
+                    && matches!(
+                        operands.next(),
+                        Some(ValueType::Collection(_) | ValueType::Map(_))
+                    )
             }
             Self::CollectionContains if result == &ValueType::Boolean && operands.len() == 2 => {
                 match (operands.next(), operands.next()) {
                     (Some(ValueType::Collection(collection)), Some(item)) => {
                         collection.element().try_eq_bounded(item, bounds, storage)?
+                    }
+                    (Some(ValueType::Map(map)), Some(item)) => {
+                        map.key().try_eq_bounded(item, bounds, storage)?
                     }
                     _ => false,
                 }
@@ -628,6 +634,10 @@ impl ExactApplication<'_> {
                 return fsl_eval_kernel::collections::size(collection, &(bounds, storage))
                     .map(Some);
             }
+            (Self::CollectionSize, [Value::Map(map)]) => {
+                let size = fsl_eval_kernel::collections::map_size(map);
+                return Ok(Some(Value::Integer(size)));
+            }
             (Self::CollectionContains, [Value::Collection(collection), item]) => {
                 return fsl_eval_kernel::collections::contains(
                     item,
@@ -635,6 +645,11 @@ impl ExactApplication<'_> {
                     &(bounds, storage),
                 )
                 .map(Some);
+            }
+            (Self::CollectionContains, [Value::Map(map), key]) => {
+                return fsl_eval_kernel::collections::map_contains(map, key, bounds, storage)
+                    .map(Value::Boolean)
+                    .map(Some);
             }
             (Self::CollectionConvert, [Value::Collection(source)]) => {
                 let ValueType::Collection(target) = target else {

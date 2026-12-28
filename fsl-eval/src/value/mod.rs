@@ -71,45 +71,7 @@ pub use expression::{
     UnsupportedConstruct,
 };
 
-/// FSpec FR-144 canonical key order of two map keys. Float keys use their
-/// membership identity's IEEE total order; integer and decimal keys use their
-/// mathematical ordering through `compare_keys`, under the caller's bounds.
-///
-/// # Errors
-/// The kernel stop of the bounded key comparison.
-pub(crate) fn compare_map_keys(
-    left: &Value,
-    right: &Value,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Option<std::cmp::Ordering>, Stop> {
-    match (left, right) {
-        (Value::Float(left), Value::Float(right)) => {
-            Ok(Some(left.total_order_key().cmp(&right.total_order_key())))
-        }
-        _ => filament_exact::compare_keys(left, right, bounds, storage),
-    }
-}
-
-/// The value of the entry of `map` whose key equals `key` in FSpec FR-144
-/// canonical key order: an entry is located by its key's canonical key, so no
-/// member is walked or tested.
-///
-/// # Errors
-/// The kernel stop of a bounded key comparison.
-pub(crate) fn map_entry<'m>(
-    map: &'m MapValue,
-    key: &Value,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Option<&'m Value>, Stop> {
-    for (held, value) in map.entries() {
-        if compare_map_keys(held, key, bounds, storage)? == Some(std::cmp::Ordering::Equal) {
-            return Ok(Some(value));
-        }
-    }
-    Ok(None)
-}
+pub(crate) use fsl_eval_kernel::collections::{compare_map_keys, map_entry};
 
 /// Map entries in FSpec FR-144 canonical key order. Float keys use their
 /// membership identity's IEEE total order; integer and decimal keys use their

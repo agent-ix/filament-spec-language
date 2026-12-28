@@ -12,9 +12,9 @@ pub use filament_checked::node::Visit;
 use filament_exact::{
     compare_keys, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
     form, form_grouped, member_equal, Bounds, CollectionKind, CollectionType, CollectionValue,
-    Decimal, DecimalOperation, Integer, IntegerArithmetic, IntegerInterval, Needed, PhysicalStop,
-    Rational, RationalArithmetic, Refusal, SemanticStop, Stop, StorageBudget, Undefined, Value,
-    ValueArc, ValueType,
+    Decimal, DecimalOperation, Integer, IntegerArithmetic, IntegerInterval, MapValue, Needed,
+    PhysicalStop, Rational, RationalArithmetic, Refusal, SemanticStop, Stop, StorageBudget,
+    Undefined, Value, ValueArc, ValueType,
 };
 
 use crate::value_stop::{admit_occurrences, into_stop, refused, undefined};
@@ -100,6 +100,65 @@ pub fn size(collection: &CollectionValue, ctx: &impl Scope) -> Result<Value, Sto
     Ok(Value::Integer(
         Integer::from(collection.elements().len()).checked_copy(ctx.bounds(), ctx.builder())?,
     ))
+}
+
+/// The number of entries in an admitted map.
+#[implements("FSpec-FR-144-AC-33")]
+pub fn map_size(map: &MapValue) -> Integer {
+    Integer::from(map.entries().len())
+}
+
+/// FSpec FR-144 canonical key order under the caller's bounds.
+/// Float keys use their membership identity's IEEE total order.
+///
+/// # Errors
+/// The kernel stop of the bounded key comparison.
+pub fn compare_map_keys(
+    left: &Value,
+    right: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Ordering>, Stop> {
+    match (left, right) {
+        (Value::Float(left), Value::Float(right)) => {
+            Ok(Some(left.total_order_key().cmp(&right.total_order_key())))
+        }
+        _ => compare_keys(left, right, bounds, storage),
+    }
+}
+
+/// The value held by the first matching canonical map key.
+///
+/// # Errors
+/// The kernel stop of a bounded key comparison.
+#[implements("FSpec-FR-144-AC-33")]
+pub fn map_entry<'m>(
+    map: &'m MapValue,
+    key: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<&'m Value>, Stop> {
+    for (held, value) in map.entries() {
+        if compare_map_keys(held, key, bounds, storage)? == Some(Ordering::Equal) {
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
+}
+
+/// `contains(map, key)` probes only the map's keys.
+///
+/// # Errors
+/// The kernel's stop before lookup or during a bounded key comparison.
+#[implements("FSpec-FR-144-AC-33")]
+pub fn map_contains(
+    map: &MapValue,
+    key: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    bounds.poll()?;
+    Ok(map_entry(map, key, bounds, storage)?.is_some())
 }
 
 /// `contains(collection, item)`: a bag compares its distinct members only.

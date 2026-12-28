@@ -619,7 +619,7 @@ fn bounded_result_interval(
     ))
 }
 
-/// The `size` of a text (its profile length); a collection is sized by
+/// The `size` of text or a map. A collection is sized by
 /// [`collections::size`] and any other operand is an invariant fault.
 fn size_of(
     operand: Value,
@@ -632,7 +632,7 @@ fn size_of(
             bounds,
             storage,
         )?)),
-        Value::Map(map) => Ok(Integer::from(map.entries().len())),
+        Value::Map(map) => Ok(fsl_eval_kernel::collections::map_size(&map)),
         Value::Bytes(_) => Err(unsupported_construct("bytes")),
         Value::JsonObject(_) => Err(unsupported_construct("json_object")),
         Value::Boolean(_)
@@ -5643,11 +5643,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     // FSpec FR-144 "Map values": `contains(m, k)` tests keys
                     // only.
                     Value::Map(map) => {
-                        self.ctx.bounds().poll()?;
                         let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
-                        Value::Boolean(
-                            crate::value::map_entry(&map, &item, bounds, storage)?.is_some(),
-                        )
+                        Value::Boolean(fsl_eval_kernel::collections::map_contains(
+                            &map, &item, bounds, storage,
+                        )?)
                     }
                     Value::Boolean(_)
                     | Value::Integer(_)
