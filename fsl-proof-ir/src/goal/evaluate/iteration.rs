@@ -41,21 +41,26 @@ impl<'program, 'source> State<'program, 'source> {
 
     pub(super) fn advance(
         mut self,
-        predicate: Option<bool>,
+        result: Option<Value>,
         scope: (&Bounds, &StorageBudget),
     ) -> Result<Step<'program, 'source>, ValueCollectionHalt> {
-        if self.native.awaiting != predicate.is_some() {
+        if self.native.awaiting != result.is_some() {
             return Err(ValueCollectionHalt::Fault("proof-iteration-result-stage"));
         }
-        if let Some(holds) = predicate {
-            if holds && self.spec.shape() == Shape::Query(CollectionVisit::Filter) {
-                memory::reserve(&mut self.native.sources, 1, &mut self.kept, scope.1)?;
+        if let Some(result) = result {
+            match self.spec.shape() {
+                Shape::Query(CollectionVisit::Map) => {
+                    memory::reserve(&mut self.native.results, 1, &mut self.kept, scope.1)?;
+                    memory::reserve(&mut self.native.sources, 1, &mut self.kept, scope.1)?;
+                }
+                Shape::Query(CollectionVisit::Filter) if matches!(result, Value::Boolean(true)) => {
+                    memory::reserve(&mut self.native.sources, 1, &mut self.kept, scope.1)?;
+                }
+                _ => {}
             }
-            let absorbed = self
-                .native
-                .absorb(&self.spec, Value::Boolean(holds), |_, _| {
-                    Err(ValueCollectionHalt::Fault("proof-iteration-sum-unexpected"))
-                })?;
+            let absorbed = self.native.absorb(&self.spec, result, |_, _| {
+                Err(ValueCollectionHalt::Fault("proof-iteration-sum-unexpected"))
+            })?;
             if let Absorbed::Exit { found } = absorbed {
                 return Ok(Step::Complete(Value::Boolean(found)));
             }

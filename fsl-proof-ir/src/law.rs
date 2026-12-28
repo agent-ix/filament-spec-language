@@ -212,6 +212,7 @@ impl<'a> CatalogLaw<'a> {
             OperationId::CollectionExists => Some(CollectionVisit::Exists),
             OperationId::CollectionFilter => Some(CollectionVisit::Filter),
             OperationId::CollectionForall => Some(CollectionVisit::Forall),
+            OperationId::CollectionMap => Some(CollectionVisit::Map),
             _ => None,
         }
     }

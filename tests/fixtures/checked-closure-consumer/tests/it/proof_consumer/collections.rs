@@ -5,6 +5,53 @@ use super::*;
 
 #[test]
 #[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_collection_map_returns_each_reached_element_in_order() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function invert using v(items: Sequence<Boolean>[0, 3]): Sequence<Boolean>[0, 3] pure {
+    map(element in items: not element)
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+        let actual = goal
+            .evaluate(|_, site| {
+                let ValueType::Collection(domain) = site.read().domain() else {
+                    panic!("the original input is a sequence");
+                };
+                let filament_exact::Outcome::Completed(value) = form_collection(
+                    domain,
+                    vec![
+                        Value::Boolean(true),
+                        Value::Boolean(false),
+                        Value::Boolean(true),
+                    ],
+                    &bounds,
+                    &storage,
+                ) else {
+                    panic!("the fixture sequence is admitted");
+                };
+                Eval::Val(value, ())
+            })
+            .unwrap();
+        let Eval::Val(GoalValue::Defined(Value::Collection(result)), ()) = actual else {
+            panic!("map must produce a completed checked collection");
+        };
+        assert!(matches!(
+            result.elements(),
+            [
+                Value::Boolean(false),
+                Value::Boolean(true),
+                Value::Boolean(false)
+            ]
+        ));
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
 fn generated_collection_quantifier_repeats_the_body_and_short_circuits_before_a_stop() {
     let (bounds, storage) = execution();
     let source = r#"language "ix:native" edition "1-draft";

@@ -206,7 +206,7 @@ impl<'program, 'source> Goal<'program, 'source> {
         let block = &program.blocks()[entry];
         let mut region = Region::new(entry, block, &[]);
         let mut parents: Vec<Parent<'_, '_>> = Vec::new();
-        let mut advancing: Option<(iteration::State<'_, '_>, Option<bool>)> = None;
+        let mut advancing: Option<(iteration::State<'_, '_>, Option<Value>)> = None;
         let mut entered = Vec::new();
         memory::reserve(
             &mut entered,
@@ -294,12 +294,19 @@ impl<'program, 'source> Goal<'program, 'source> {
                             let [returned] = exit.inputs() else {
                                 return Err(invalid().into());
                             };
-                            let (_, Value::Boolean(result)) =
-                                value_at(&slots, *returned, bounds, invalid())?
-                            else {
-                                return Err(invalid().into());
+                            let (slot, value) = value_at(&slots, *returned, bounds, invalid())?;
+                            let root = slot.ordinal() as usize;
+                            let result = if matches!(&slots[root], Some(RuntimeSlot::Value { owner, .. }) if *owner == region.id)
+                            {
+                                let Some(RuntimeSlot::Value { value, .. }) = slots[root].take()
+                                else {
+                                    return Err(invalid().into());
+                                };
+                                value
+                            } else {
+                                value.checked_copy(bounds, storage)?
                             };
-                            advancing = Some((iteration, Some(*result)));
+                            advancing = Some((iteration, Some(result)));
                         } else {
                             return_to_parent(&region, parent.id, &mut slots, bounds, invalid())?;
                         }
@@ -492,6 +499,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                             | CollectionVisit::Exists
                             | CollectionVisit::Forall
                             | CollectionVisit::Filter
+                            | CollectionVisit::Map
                     ) {
                         return Ok(Eval::Incomplete(instruction.site(), Cause::Unsupported));
                     }

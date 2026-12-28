@@ -64,23 +64,36 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     false
                 }
             }
+            Some(CollectionVisit::Map) => matches!(
+                target.2,
+                ValueType::Collection(result) if source_domain.kind() == result.kind()
+            ),
             _ => false,
         };
         if !valid_result {
             return Err(self.invalid());
         }
+        let body_domain = match law.collection_visit() {
+            Some(CollectionVisit::Map) => {
+                let ValueType::Collection(result) = target.2 else {
+                    return Err(self.invalid());
+                };
+                result.element()
+            }
+            _ => &BOOLEAN_DOMAIN,
+        };
         let read = ReadSite::project(
             self.original.occurrence(),
             self.original.phase(),
             self.original.lane(),
             body,
-            &BOOLEAN_DOMAIN,
+            body_domain,
         );
         let shape =
             self.builder
                 .project_shape(read, self.declarations, self.bounds, self.storage)?;
-        let site = self.site_at(body, shape, &BOOLEAN_DOMAIN)?;
-        let result = (site, shape, &BOOLEAN_DOMAIN);
+        let site = self.site_at(body, shape, body_domain)?;
+        let result = (site, shape, body_domain);
         let child = self.child(None)?;
         self.open_region(child.0, result, None, &[element])?;
         let (slot, _) = self
