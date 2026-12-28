@@ -39,6 +39,7 @@ use crate::simulation::trace::Trace;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::diagnostic::EncodingRefusal;
+use ix_trace_rs::implements;
 
 /// The bounds of one enumeration (FSpec FR-181), each a positive count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -556,6 +557,83 @@ pub fn sampled_coverage<S: TransitionSystem, F>(
             edges.insert((at, transition, post));
             at = post;
             state = Some(next.state);
+        }
+    }
+    Ok(Coverage {
+        states: keys.len(),
+        transitions: edges.len(),
+        choices: choices.len(),
+    })
+}
+
+/// [`sampled_coverage`] with a caller-owned ordered-expansion provider.
+///
+/// The provider may reuse only complete expansions that belong to the same
+/// subject and evaluation context as the trace draw. The public entry point
+/// above remains the uncached reference route.
+#[implements("FR-634-AC-11", "FR-634-AC-12")]
+pub(crate) fn sampled_coverage_using<S: TransitionSystem, F>(
+    system: &S,
+    traces: &[Trace<S::TransitionId, F>],
+    identity: IdentityLimits,
+    ctx: &mut EvalContext<'_>,
+    mut expansion: impl FnMut(
+        &S::State,
+        &StateKey,
+        &mut EvalContext<'_>,
+    ) -> Result<
+        std::sync::Arc<Expanded<S::TransitionId, S::State, S::Finding>>,
+        EncodingRefusal,
+    >,
+) -> Result<Coverage, NotSimulated>
+where
+    S::State: Clone,
+{
+    let initial = sorted_initial(system, identity, ctx)?;
+
+    let mut keys: StateKeyMap<usize> = StateKeyMap::default();
+    let mut transitions: HashMap<Vec<u8>, usize> = HashMap::new();
+    let mut edges: HashSet<(usize, usize, usize)> = HashSet::new();
+    let mut choices: HashSet<usize> = HashSet::new();
+    for trace in traces {
+        let Some(start) = initial.iter().find(|state| state.key == trace.initial) else {
+            continue;
+        };
+        let mut at = index(&start.key, &mut keys);
+        let mut state = None;
+        let mut state_key = start.key.clone();
+        let mut steps = trace.steps.iter();
+        loop {
+            let current = state.as_ref().unwrap_or(&start.state);
+            let expanded = expansion(current, &state_key, ctx)?;
+            let successors = match expanded.as_ref() {
+                Expanded::Successors { successors, .. } => successors,
+                Expanded::Stopped(stop) if stop.allocation_requested().is_some() => {
+                    return Err(NotSimulated::native_construction(stop.clone()));
+                }
+                Expanded::Stopped(_) => break,
+            };
+            if is_choice(&successors, identity)? {
+                choices.insert(at);
+            }
+            let Some(step) = steps.next() else {
+                break;
+            };
+            let Some(next) = successors
+                .iter()
+                .filter(|successor| successor.transition == step.transition)
+                .nth(step.ordinal)
+            else {
+                break;
+            };
+            let bytes = canonical_bytes(&next.transition, identity)?;
+            let next_transition = transitions.len();
+            let transition = *transitions.entry(bytes).or_insert(next_transition);
+            let post = index(&next.key, &mut keys);
+            edges.insert((at, transition, post));
+            at = post;
+            state_key.clone_from(&next.key);
+            state = Some(next.state.clone());
         }
     }
     Ok(Coverage {

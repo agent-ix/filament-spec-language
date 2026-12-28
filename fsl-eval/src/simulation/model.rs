@@ -7769,13 +7769,37 @@ trait SampledRunObserver {
 
 impl SampledRunObserver for () {}
 
+#[implements("FR-634-AC-11", "FR-634-AC-12")]
 fn sample_model_runs_observed(
+    system: &ModelSystem<'_>,
+    position_limit: u64,
+    sampler: &DefinitionRef,
+    runs: SampledRuns,
+    poll: impl FnMut() -> bool,
+    observer: impl SampledRunObserver,
+    ctx: &mut EvalContext<'_>,
+) -> Result<SampledDraw, NotSimulated> {
+    let memo = WalkMemo::new();
+    sample_model_runs_observed_with_memo(
+        system,
+        position_limit,
+        sampler,
+        runs,
+        poll,
+        observer,
+        Some(&memo),
+        ctx,
+    )
+}
+
+fn sample_model_runs_observed_with_memo(
     system: &ModelSystem<'_>,
     position_limit: u64,
     sampler: &DefinitionRef,
     runs: SampledRuns,
     mut poll: impl FnMut() -> bool,
     mut observer: impl SampledRunObserver,
+    memo: Option<&WalkMemo>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<SampledDraw, NotSimulated> {
     check_model_bounds(system, position_limit, ctx)?;
@@ -7813,7 +7837,10 @@ fn sample_model_runs_observed(
                     true
                 }
             },
-            |state, _, ctx| expand(system, state, identity_limits(), ctx),
+            |state, key, ctx| match memo {
+                Some(memo) => memo.ordered_expansion(system, state, key, ctx),
+                None => expand(system, state, identity_limits(), ctx).map(std::sync::Arc::new),
+            },
             |observation, _| {
                 observer.visit(trace, observation);
                 if let crate::simulation::sample::SampleExpansion::Stopped(stop) =
@@ -7831,7 +7858,16 @@ fn sample_model_runs_observed(
             break;
         }
     }
-    let coverage = crate::simulation::sampled_coverage(system, &traces, identity_limits(), ctx)?;
+    let coverage = match memo {
+        Some(memo) => crate::simulation::discovery::sampled_coverage_using(
+            system,
+            &traces,
+            identity_limits(),
+            ctx,
+            |state, key, ctx| memo.ordered_expansion(system, state, key, ctx),
+        )?,
+        None => crate::simulation::sampled_coverage(system, &traces, identity_limits(), ctx)?,
+    };
     Ok(SampledDraw {
         traces,
         coverage,
@@ -7851,24 +7887,23 @@ impl<T: SampledRunObserver> SampledRunObserver for &mut T {
 }
 
 /// The expansions of one run's sampled walks, kept so that a state the walks
-/// reach again is expanded once. An expansion is a function of the state's
-/// key and anchor alone (each expansion draws a fresh budget), so a hit is
-/// the expansion the system would return. The run that makes the memo owns
-/// it; it holds every state its walks reached and is dropped with the run.
+/// reach again is expanded once. A reusable entry is tied to its canonical
+/// key, anchor and complete provenance payload. The memo is request-local: its
+/// owner must keep it with one subject and evaluation context, and drop it at
+/// the end of that request.
 pub struct WalkMemo {
     expansions: std::cell::RefCell<
         BTreeMap<crate::simulation::StateKey, AnchoredExpansions<SharedModelExpansion>>,
     >,
     ordered: std::cell::RefCell<
-        std::collections::BTreeMap<
-            crate::simulation::StateKey,
-            AnchoredExpansions<OrderedModelExpansion>,
-        >,
+        std::collections::BTreeMap<crate::simulation::StateKey, Vec<OrderedMemoEntry>>,
     >,
     /// The byte bound of the retained ordered expansions.
     cache: filament_exact::StorageBudget,
-    /// The bytes the retained expansions reserved, released with the memo.
-    retained: std::cell::RefCell<Option<filament_exact::StorageLease>>,
+    cache_bound: u64,
+    access_clock: std::cell::Cell<u64>,
+    counters: std::cell::Cell<WalkMemoCounters>,
+    scope: std::cell::Cell<Option<(usize, usize)>>,
 }
 
 type AnchoredExpansions<E> = Vec<(Option<SelectedAnchor>, E)>;
@@ -7876,6 +7911,44 @@ type AnchoredExpansions<E> = Vec<(Option<SelectedAnchor>, E)>;
 type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
 type SharedModelExpansion = std::sync::Arc<ModelExpansion>;
 type OrderedModelExpansion = std::sync::Arc<Expanded<ModelTransition, ModelSimState, ModelFinding>>;
+type OriginCustodyIdentity = Option<(
+    fsl_semantics::model::object_environment::ReferenceOriginIndices,
+    Option<std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>>,
+)>;
+
+fn ordered_findings_are_cacheable(findings: &[ModelFinding]) -> bool {
+    findings
+        .iter()
+        .all(|finding| matches!(finding, ModelFinding::InvariantViolated { .. }))
+}
+
+struct OrderedMemoEntry {
+    anchor: Option<SelectedAnchor>,
+    provenance: ModelStateProvenance,
+    origin_custody: OriginCustodyIdentity,
+    expanded: OrderedModelExpansion,
+    last_access: u64,
+    _lease: filament_exact::StorageLease,
+}
+
+#[derive(Clone, Copy, Default)]
+struct WalkMemoCounters {
+    hits: u64,
+    misses: u64,
+    evictions: u64,
+}
+
+/// Ordered-expansion cache activity for one sampled request.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct WalkMemoStats {
+    /// Complete expansions reused by a request-local cache hit.
+    pub hits: u64,
+    /// Expansion lookups that had to use the native evaluator.
+    pub misses: u64,
+    /// Retained entries removed to admit a newer expansion within the bound.
+    pub evictions: u64,
+}
 
 /// The bytes a [`WalkMemo`] retains by default.
 const WALK_MEMO_BYTES: u64 = 64 * 1024 * 1024;
@@ -7898,7 +7971,99 @@ impl WalkMemo {
             expansions: std::cell::RefCell::default(),
             ordered: std::cell::RefCell::default(),
             cache: filament_exact::StorageBudget::new(filament_exact::StorageClass::Cache, bytes),
-            retained: std::cell::RefCell::new(None),
+            cache_bound: bytes,
+            access_clock: std::cell::Cell::new(0),
+            counters: std::cell::Cell::default(),
+            scope: std::cell::Cell::new(None),
+        }
+    }
+
+    fn bind_scope(&self, system: &ModelSystem<'_>, ctx: &EvalContext<'_>) {
+        let scope = (
+            std::ptr::from_ref(system) as usize,
+            std::ptr::from_ref(ctx) as usize,
+        );
+        if self.scope.get().is_some_and(|held| held != scope) {
+            self.expansions.borrow_mut().clear();
+            self.ordered.borrow_mut().clear();
+        }
+        self.scope.set(Some(scope));
+    }
+
+    fn same_payload(entry: &OrderedMemoEntry, state: &ModelSimState) -> bool {
+        if entry.anchor.as_ref() != state.anchor() || &entry.provenance != state.provenance() {
+            return false;
+        }
+        match (state.origin_custody(), entry.origin_custody.as_ref()) {
+            (None, None) => true,
+            (Some((indices, writes)), Some((held_indices, held_writes))) => {
+                indices.shares_storage_with(held_indices)
+                    && match (writes, held_writes.as_ref()) {
+                        (None, None) => true,
+                        (Some(writes), Some(held)) => std::sync::Arc::ptr_eq(writes, held),
+                        _ => false,
+                    }
+            }
+            _ => false,
+        }
+    }
+
+    /// Ordered cache hits, misses and bounded-cache evictions for this memo.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub(crate) fn ordered_cache_stats(&self) -> WalkMemoStats {
+        let counters = self.counters.get();
+        WalkMemoStats {
+            hits: counters.hits,
+            misses: counters.misses,
+            evictions: counters.evictions,
+        }
+    }
+
+    fn next_access(&self) -> u64 {
+        let next = self.access_clock.get().saturating_add(1);
+        self.access_clock.set(next);
+        next
+    }
+
+    fn evict_oldest_ordered(&self) -> bool {
+        let mut ordered = self.ordered.borrow_mut();
+        let oldest = ordered
+            .iter()
+            .flat_map(|(key, entries)| {
+                entries
+                    .iter()
+                    .enumerate()
+                    .map(move |(index, entry)| (entry.last_access, key.clone(), index))
+            })
+            .min_by_key(|(access, _, _)| *access);
+        let Some((_, key, index)) = oldest else {
+            return false;
+        };
+        let Some(entries) = ordered.get_mut(&key) else {
+            return false;
+        };
+        entries.remove(index);
+        if entries.is_empty() {
+            ordered.remove(&key);
+        }
+        let mut counters = self.counters.get();
+        counters.evictions = counters.evictions.saturating_add(1);
+        self.counters.set(counters);
+        true
+    }
+
+    fn reserve_ordered(&self, bytes: u64) -> Option<filament_exact::StorageLease> {
+        if bytes > self.cache_bound {
+            return None;
+        }
+        loop {
+            if let Ok(lease) = self.cache.reserve(bytes) {
+                return Some(lease);
+            }
+            if !self.evict_oldest_ordered() {
+                return None;
+            }
         }
     }
 
@@ -7918,6 +8083,7 @@ impl WalkMemo {
         std::sync::Arc<Expansion<ModelTransition, ModelSimState, ModelFinding>>,
         ExpansionFailure,
     > {
+        self.bind_scope(system, ctx);
         let key = match system.canonical_state_key_ref(state, ctx) {
             Ok(key) => key,
             Err(crate::simulation::StateKeyError::Encoding(_)) => {
@@ -7947,7 +8113,7 @@ impl WalkMemo {
         Ok(expanded)
     }
 
-    #[implements("FR-166-AC-1")]
+    #[implements("FR-166-AC-1", "FR-634-AC-11", "FR-634-AC-12")]
     fn ordered_expansion(
         &self,
         system: &ModelSystem<'_>,
@@ -7973,15 +8139,27 @@ impl WalkMemo {
     ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
         use filament_exact::length_amount;
 
-        let anchor = state.anchor();
-        if let Some(found) = self.ordered.borrow().get(key).and_then(|anchors| {
-            anchors
-                .iter()
-                .find(|(held, _)| held.as_ref() == anchor)
-                .map(|(_, expanded)| expanded)
-        }) {
-            return Ok(found.clone());
+        self.bind_scope(system, ctx);
+        let access = self.next_access();
+        {
+            let mut ordered = self.ordered.borrow_mut();
+            if let Some(found) = ordered.get_mut(key).and_then(|entries| {
+                entries
+                    .iter_mut()
+                    .find(|entry| Self::same_payload(entry, state))
+            }) {
+                found.last_access = access;
+                let mut counters = self.counters.get();
+                counters.hits = counters.hits.saturating_add(1);
+                self.counters.set(counters);
+                return Ok(found.expanded.clone());
+            }
         }
+        let mut counters = self.counters.get();
+        counters.misses = counters.misses.saturating_add(1);
+        self.counters.set(counters);
+        let anchor = state.anchor();
+        let provenance = state.provenance();
         let expanded = expand(system, state, identity_limits(), ctx)?;
         let Expanded::Successors {
             successors,
@@ -7992,14 +8170,13 @@ impl WalkMemo {
         };
         // Refusals, undefined evaluations and incomplete readings are never
         // stable memo values. A violated invariant is a state-and-anchor fact.
-        if findings
-            .iter()
-            .any(|finding| !matches!(finding, ModelFinding::InvariantViolated { .. }))
-        {
+        if !ordered_findings_are_cacheable(findings) {
             return Ok(std::sync::Arc::new(expanded));
         }
         let mut units = length_amount(key.as_bytes().len())
             .saturating_add(length_amount(format!("{:?}", anchor).len()))
+            .saturating_add(length_amount(format!("{:?}", provenance).len()))
+            .saturating_add(length_amount(std::mem::size_of::<OriginCustodyIdentity>()))
             .saturating_add(256);
         for successor in successors {
             units = units
@@ -8018,27 +8195,23 @@ impl WalkMemo {
                     .saturating_add(1024);
             }
         }
-        let admitted = match self.cache.reserve(units) {
-            Ok(lease) => {
-                let mut retained = self.retained.borrow_mut();
-                match retained.as_mut() {
-                    Some(held) => held.merge(lease).is_ok(),
-                    None => {
-                        *retained = Some(lease);
-                        true
-                    }
-                }
-            }
-            Err(_) => false,
-        };
+        let lease = self.reserve_ordered(units);
         let expanded = std::sync::Arc::new(expanded);
-        if admitted {
-            let mut ordered = self.ordered.borrow_mut();
-            if let Some(anchors) = ordered.get_mut(key) {
-                anchors.push((anchor.cloned(), expanded.clone()));
-            } else {
-                ordered.insert(key.clone(), vec![(anchor.cloned(), expanded.clone())]);
-            }
+        if let Some(lease) = lease {
+            self.ordered
+                .borrow_mut()
+                .entry(key.clone())
+                .or_default()
+                .push(OrderedMemoEntry {
+                    anchor: anchor.cloned(),
+                    provenance: provenance.clone(),
+                    origin_custody: state
+                        .origin_custody()
+                        .map(|(indices, writes)| (indices.clone(), writes.cloned())),
+                    expanded: expanded.clone(),
+                    last_access: access,
+                    _lease: lease,
+                });
         }
         Ok(expanded)
     }

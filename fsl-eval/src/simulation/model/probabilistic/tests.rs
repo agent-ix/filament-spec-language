@@ -1211,11 +1211,10 @@ fn walk_and_transition_memos_reuse_shared_canonical_results() {
     let system = world.system();
     let state = initial(&system);
     let memo = super::super::WalkMemo::new();
-    let first = memo
-        .successors(&system, &state, &mut live_context())
-        .expect("expands");
+    let mut ctx = live_context();
+    let first = memo.successors(&system, &state, &mut ctx).expect("expands");
     let repeated = memo
-        .successors(&system, &state.clone(), &mut live_context())
+        .successors(&system, &state.clone(), &mut ctx)
         .expect("memo hit");
     assert!(
         std::sync::Arc::ptr_eq(&first, &repeated),
@@ -1244,12 +1243,471 @@ fn walk_and_transition_memos_reuse_shared_canonical_results() {
     assert_ne!(state.anchor(), Some(&anchor));
     let other = super::super::ModelSimState::anchored(state.state().clone(), anchor);
     let other_expansion = memo
-        .successors(&system, &other, &mut live_context())
+        .successors(&system, &other, &mut ctx)
         .expect("another anchor expands");
     assert!(
         !std::sync::Arc::ptr_eq(&first, &other_expansion),
         "equal state bytes with another observation anchor are separate cache entries"
     );
+}
+
+#[trace("FR-101-AC-2")]
+#[test]
+fn ordered_walk_cache_keeps_equal_keys_with_distinct_provenance_separate() {
+    use crate::simulation::model::{ModelStateProvenance, StepEffect, WalkMemo};
+
+    let world = World::new(&world::link());
+    let system = world.system();
+    let state = initial(&system);
+    let anchor = state
+        .anchor()
+        .expect("the initial state has an anchor")
+        .clone();
+    let key = system
+        .canonical_state_key_ref(&state, &live_context())
+        .expect("the admitted state has a key")
+        .clone();
+    let memo = WalkMemo::new();
+    let mut ctx = live_context();
+    let first = memo
+        .ordered_expansion(&system, &state, &key, &mut ctx)
+        .expect("the first expansion succeeds");
+    let repeated = memo
+        .ordered_expansion(&system, &state.clone(), &key, &mut ctx)
+        .expect("the repeated expansion succeeds");
+    assert!(std::sync::Arc::ptr_eq(&first, &repeated));
+
+    let distinct_payload = state
+        .clone()
+        .with_provenance(ModelStateProvenance::Anchored {
+            anchor,
+            effect: Some(StepEffect {
+                created: Vec::new(),
+                deleted: Vec::new(),
+                changed: Vec::new(),
+                result: Some("different payload".to_owned()),
+                written: Vec::new(),
+            }),
+        });
+    let different = memo
+        .ordered_expansion(&system, &distinct_payload, &key, &mut ctx)
+        .expect("the distinct payload expands independently");
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &different),
+        "canonical equality alone must not reuse another provenance payload"
+    );
+    let stats = memo.ordered_cache_stats();
+    assert_eq!(stats.hits, 1);
+    assert_eq!(stats.misses, 2);
+}
+
+#[trace("FR-634-AC-12")]
+#[test]
+fn ordered_walk_cache_refuses_oversized_entries_without_changing_expansion() {
+    use crate::simulation::model::{ModelStateProvenance, StepEffect, WalkMemo};
+
+    let world = World::new(&world::link());
+    let system = world.system();
+    let state = initial(&system);
+    let anchor = state
+        .anchor()
+        .expect("the initial state has an anchor")
+        .clone();
+    let key = system
+        .canonical_state_key_ref(&state, &live_context())
+        .expect("the admitted state has a key")
+        .clone();
+    let state = state.with_provenance(ModelStateProvenance::Anchored {
+        anchor,
+        effect: Some(StepEffect {
+            created: Vec::new(),
+            deleted: Vec::new(),
+            changed: Vec::new(),
+            result: Some("x".repeat(3_999)),
+            written: Vec::new(),
+        }),
+    });
+    let memo = WalkMemo::with_bound(1024);
+    let mut ctx = live_context();
+    let first = memo
+        .ordered_expansion(&system, &state, &key, &mut ctx)
+        .expect("the expansion succeeds outside the cache");
+    let repeated = memo
+        .ordered_expansion(&system, &state, &key, &mut ctx)
+        .expect("an oversized entry falls back to native expansion");
+    assert!(!std::sync::Arc::ptr_eq(&first, &repeated));
+    assert_eq!(memo.ordered_cache_stats().hits, 0);
+    assert_eq!(memo.ordered_cache_stats().misses, 2);
+    let crate::simulation::order::Expanded::Successors {
+        successors: first, ..
+    } = first.as_ref()
+    else {
+        panic!("the first expansion is complete");
+    };
+    let crate::simulation::order::Expanded::Successors {
+        successors: repeated,
+        ..
+    } = repeated.as_ref()
+    else {
+        panic!("the repeated expansion is complete");
+    };
+    assert_eq!(first.len(), repeated.len());
+    assert!(first
+        .iter()
+        .zip(repeated)
+        .all(|(first, repeated)| first.transition == repeated.transition
+            && first.key == repeated.key));
+}
+
+#[trace("FR-634-AC-11", "FR-634-AC-12")]
+#[test]
+fn ordered_walk_cache_is_bound_to_its_model_subject() {
+    use crate::simulation::model::WalkMemo;
+
+    let first_model = world::link();
+    let mut second_model = world::link();
+    second_model.body = second_model
+        .body
+        .replace("self.delivered = (not lost)", "self.delivered = lost");
+    let first_world = World::new(&first_model);
+    let second_world = World::new(&second_model);
+    let first_system = first_world.system();
+    let second_system = second_world.system();
+    let first_state = initial(&first_system);
+    let second_state = initial(&second_system);
+    let first_key = first_system
+        .canonical_state_key_ref(&first_state, &live_context())
+        .expect("the first subject has a state key");
+    let second_key = second_system
+        .canonical_state_key_ref(&second_state, &live_context())
+        .expect("the second subject has a state key");
+    assert_eq!(first_key, second_key);
+    assert_eq!(first_state.anchor(), second_state.anchor());
+    assert_eq!(first_state.provenance(), second_state.provenance());
+
+    let memo = WalkMemo::new();
+    let mut ctx = live_context();
+    let first = memo
+        .ordered_expansion(&first_system, &first_state, first_key, &mut ctx)
+        .expect("the first subject expands");
+    let second = memo
+        .ordered_expansion(&second_system, &second_state, second_key, &mut ctx)
+        .expect("the second subject expands under its own clauses");
+    assert!(!std::sync::Arc::ptr_eq(&first, &second));
+    assert_eq!(memo.ordered_cache_stats().hits, 0);
+    assert_eq!(memo.ordered_cache_stats().misses, 2);
+}
+
+#[trace("FR-634-AC-5", "FR-634-AC-11")]
+#[test]
+fn sampled_run_reuses_ordered_expansions_for_coverage_with_identical_output() {
+    use crate::simulation::model::{sample_model_runs_observed_with_memo, SampledRuns, WalkMemo};
+    use crate::simulation::BOUND_POSITIONS;
+
+    let world = World::new(&world::link());
+    let system = world.system();
+    let sampler = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .expect("the pinned sampler");
+    for (samples, max_steps) in [(4, 64), (16, 128), (1, 1)] {
+        let runs = SampledRuns {
+            seed: 719,
+            samples,
+            max_steps,
+        };
+        let memo = WalkMemo::new();
+        let cached = sample_model_runs_observed_with_memo(
+            &system,
+            BOUND_POSITIONS,
+            &sampler,
+            runs,
+            || false,
+            (),
+            Some(&memo),
+            &mut live_context(),
+        )
+        .expect("cached sample request");
+        let uncached = sample_model_runs_observed_with_memo(
+            &system,
+            BOUND_POSITIONS,
+            &sampler,
+            runs,
+            || false,
+            (),
+            None,
+            &mut live_context(),
+        )
+        .expect("uncached reference request");
+
+        assert_eq!(cached.coverage.states, uncached.coverage.states);
+        assert_eq!(cached.coverage.transitions, uncached.coverage.transitions);
+        assert_eq!(cached.coverage.choices, uncached.coverage.choices);
+        assert_eq!(cached.stopped, uncached.stopped);
+        assert_eq!(cached.stop_limits, uncached.stop_limits);
+        assert_eq!(cached.traces.len(), uncached.traces.len());
+        for (actual, expected) in cached.traces.iter().zip(&uncached.traces) {
+            assert_eq!(actual.initial, expected.initial);
+            assert_eq!(actual.steps, expected.steps);
+            assert_eq!(actual.provenance, expected.provenance);
+            assert_eq!(actual.findings.len(), expected.findings.len());
+            for (actual, expected) in actual.findings.iter().zip(&expected.findings) {
+                assert_eq!(actual.state, expected.state);
+                assert_eq!(actual.depth, expected.depth);
+                let (bounds, storage) = crate::test_support::context();
+                let mut owner = fsl_foundation::budget::OutputAdmission::new(
+                    fsl_foundation::budget::OutputAdmissionLimits {
+                        projected_nodes: 1_000_000,
+                    },
+                );
+                assert!(crate::simulation::model::model_findings_equal_admitted(
+                    &actual.findings,
+                    &expected.findings,
+                    &bounds,
+                    &storage,
+                    &mut owner,
+                )
+                .expect("finding comparison admits"));
+            }
+        }
+        if samples > 1 {
+            assert!(
+                memo.ordered_cache_stats().hits > 0,
+                "coverage reuses drawn expansions"
+            );
+        }
+    }
+}
+
+#[trace("FR-634-AC-12")]
+#[test]
+#[ignore = "manual end-to-end walk memo timing required by QSL-5068"]
+fn sampled_walk_memo_performance() {
+    use crate::simulation::model::{sample_model_runs_observed_with_memo, SampledRuns, WalkMemo};
+    use crate::simulation::BOUND_POSITIONS;
+    use std::hint::black_box;
+    use std::time::{Duration, Instant};
+
+    fn median(mut values: Vec<Duration>) -> Duration {
+        values.sort_unstable();
+        values[values.len() / 2]
+    }
+
+    let sampler = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .expect("the pinned sampler");
+    let cyclic_world = World::new(&world::health("true", "false: 1, true: 1"));
+    let low_reuse_world = World::new(&world::link());
+    let cyclic = cyclic_world.system();
+    let low_reuse = low_reuse_world.system();
+    let workloads = [
+        (
+            "cyclic-4x64",
+            &cyclic,
+            SampledRuns {
+                seed: 719,
+                samples: 4,
+                max_steps: 64,
+            },
+        ),
+        (
+            "cyclic-16x128",
+            &cyclic,
+            SampledRuns {
+                seed: 719,
+                samples: 16,
+                max_steps: 128,
+            },
+        ),
+        (
+            "low-reuse-1x1",
+            &low_reuse,
+            SampledRuns {
+                seed: 719,
+                samples: 1,
+                max_steps: 1,
+            },
+        ),
+    ];
+
+    let mut ratios = Vec::new();
+    for (name, system, runs) in workloads {
+        let mut cached_times = Vec::new();
+        let mut native_times = Vec::new();
+        for _ in 0..7 {
+            for cached in [true, false] {
+                let memo = WalkMemo::new();
+                let started = Instant::now();
+                let draw = sample_model_runs_observed_with_memo(
+                    system,
+                    BOUND_POSITIONS,
+                    &sampler,
+                    runs,
+                    || false,
+                    (),
+                    cached.then_some(&memo),
+                    &mut live_context(),
+                )
+                .expect("the bounded sample workload completes");
+                black_box((
+                    draw.coverage.states,
+                    draw.coverage.transitions,
+                    draw.traces.len(),
+                ));
+                let elapsed = started.elapsed();
+                if cached {
+                    cached_times.push(elapsed);
+                } else {
+                    native_times.push(elapsed);
+                }
+            }
+        }
+        let cached = median(cached_times);
+        let native = median(native_times);
+        let speedup = native.as_secs_f64() / cached.as_secs_f64();
+        eprintln!(
+            "QSL-5068 workload={name} seed=719 cached_median_us={} native_median_us={} speedup={speedup:.3}x",
+            cached.as_micros(),
+            native.as_micros(),
+        );
+        ratios.push((name, speedup));
+    }
+    assert!(
+        ratios[0].1 >= 1.5 && ratios[1].1 >= 1.5,
+        "both real cyclic workloads must improve by at least 1.5x: {ratios:?}"
+    );
+    assert!(
+        ratios[2].1 >= 0.9,
+        "the low-reuse control must stay within 10% of native: {ratios:?}"
+    );
+}
+
+#[trace("FR-101-AC-1", "FR-634-AC-11")]
+#[test]
+fn ordered_walk_cache_preserves_duplicate_successor_ordinals() {
+    use crate::simulation::model::WalkMemo;
+    use crate::simulation::order::Expanded;
+
+    let model = world::health("true", "false: 1, true: 1");
+    let world = World::new(&model);
+    let system = world.system();
+    let state = initial(&system);
+    let key = system
+        .canonical_state_key_ref(&state, &live_context())
+        .expect("the admitted state has a key")
+        .clone();
+    let memo = WalkMemo::new();
+    let mut ctx = live_context();
+    let first = memo
+        .ordered_expansion(&system, &state, &key, &mut ctx)
+        .expect("the expansion succeeds");
+    let Expanded::Successors { successors, .. } = first.as_ref() else {
+        panic!("the finite model expands");
+    };
+    assert!(
+        successors
+            .windows(2)
+            .any(|pair| { pair[0].transition == pair[1].transition && pair[0].key != pair[1].key }),
+        "one transition identity has distinct ordered successors and therefore distinct ordinals"
+    );
+    let repeated = memo
+        .ordered_expansion(&system, &state, &key, &mut ctx)
+        .expect("the memo hit succeeds");
+    assert!(std::sync::Arc::ptr_eq(&first, &repeated));
+}
+
+#[trace("FR-634-AC-11")]
+#[test]
+fn ordered_walk_cache_polls_cancellation_before_a_hit() {
+    use crate::simulation::model::WalkMemo;
+    use crate::simulation::order::Expanded;
+
+    let world = World::new(&world::link());
+    let system = world.system();
+    let state = initial(&system);
+    let key = system
+        .canonical_state_key_ref(&state, &live_context())
+        .expect("the admitted state has a key")
+        .clone();
+    let cancel = Cancel::new();
+    let bounds = test_bounds(cancel.clone());
+    let memo = WalkMemo::new();
+    let mut ctx = test_context(&bounds);
+    let first = memo
+        .ordered_expansion(&system, &state, &key, &mut ctx)
+        .expect("the first expansion succeeds");
+    assert!(matches!(first.as_ref(), Expanded::Successors { .. }));
+
+    cancel.cancel(CancelCause::Requested);
+    let stopped = memo
+        .ordered_expansion(&system, &state, &key, &mut ctx)
+        .expect("a cancellation is an expansion stop, not an encoding error");
+    assert!(matches!(stopped.as_ref(), Expanded::Stopped(_)));
+    assert_eq!(memo.ordered_cache_stats().hits, 0);
+}
+
+#[trace("FR-634-AC-11")]
+#[test]
+fn ordered_walk_cache_does_not_keep_undefined_findings() {
+    use crate::simulation::model::{ClauseOutcome, ModelFinding};
+
+    let undefined = ModelFinding::ProtocolExpressionUndetermined {
+        node: "uncertain predicate".to_owned(),
+        evaluation: std::sync::Arc::new(ClauseOutcome::NotBoolean),
+    };
+    assert!(!super::super::ordered_findings_are_cacheable(&[undefined]));
+}
+
+#[trace("FR-634-AC-8", "FR-634-AC-11")]
+#[test]
+fn sampled_cache_does_not_retain_an_exhausted_expansion() {
+    use crate::simulation::model::{sample_model_runs_observed_with_memo, SampledRuns, WalkMemo};
+    use crate::simulation::BOUND_POSITIONS;
+
+    let world = World::new(&world::link());
+    let system = world.system_within(1);
+    let sampler = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .expect("the pinned sampler");
+    let runs = SampledRuns {
+        seed: 719,
+        samples: 4,
+        max_steps: 64,
+    };
+    let memo = WalkMemo::new();
+    let cached = sample_model_runs_observed_with_memo(
+        &system,
+        BOUND_POSITIONS,
+        &sampler,
+        runs,
+        || false,
+        (),
+        Some(&memo),
+        &mut live_context(),
+    )
+    .expect("the request carries its stopped prefixes");
+    let uncached = sample_model_runs_observed_with_memo(
+        &system,
+        BOUND_POSITIONS,
+        &sampler,
+        runs,
+        || false,
+        (),
+        None,
+        &mut live_context(),
+    )
+    .expect("the uncached request carries its stopped prefixes");
+    assert_eq!(cached.coverage.states, uncached.coverage.states);
+    assert_eq!(cached.coverage.transitions, uncached.coverage.transitions);
+    assert_eq!(cached.coverage.choices, uncached.coverage.choices);
+    assert_eq!(cached.stop_limits, uncached.stop_limits);
+    assert!(cached.stop_limits.iter().any(Option::is_some));
+    assert_eq!(memo.ordered_cache_stats().hits, 0);
 }
 
 #[trace("FR-101-AC-3", "FR-101-AC-4")]
