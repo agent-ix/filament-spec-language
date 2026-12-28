@@ -25,7 +25,6 @@ use fsl_replay_base::proof_result::proof_certificate::{
 };
 use ix_trace_rs::implements;
 use std::collections::HashMap;
-use std::sync::Arc;
 
 /// One binding's product states written as the checker writes them.
 type Refs = Vec<ProductStateRef>;
@@ -547,11 +546,9 @@ mod tests {
     /// One product state reference per vertex, distinct by index.
     fn refs(count: usize) -> Refs {
         (0..count)
-            .map(|index| {
-                Arc::new(ProductStateRef {
-                    model_state: StateKey::from_canonical_bytes(index.to_be_bytes().to_vec()),
-                    automaton_state: AutomatonStateKey::imported(b"{}".to_vec()),
-                })
+            .map(|index| ProductStateRef {
+                model_state: StateKey::from_canonical_bytes(index.to_be_bytes().to_vec()),
+                automaton_state: AutomatonStateKey::imported(b"{}".to_vec()),
             })
             .collect()
     }
