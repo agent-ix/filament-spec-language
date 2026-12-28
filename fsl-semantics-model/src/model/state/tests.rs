@@ -23,6 +23,39 @@ mod shared_state_tests {
     }
 
     #[test]
+    #[trace("FR-120-AC-29", "FR-1070-AC-1")]
+    fn projected_observation_preserves_the_first_producer_stop() {
+        use crate::model::observation::{AdmissionFailure, DocumentRef};
+        use filament_exact::{PhysicalStop, Stop};
+        use filament_semantic_value::declaration::TypeEnvironment;
+
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        let model = super::super::StateModel::from_views(
+            [],
+            TypeEnvironment::default(),
+            Default::default(),
+        );
+        let document = DocumentRef {
+            authority: "test".into(),
+            identity: "native-observation".into(),
+        };
+        let result = model.observation_projected(document, &bounds, &storage, |_| {
+            Err(Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: 37,
+            })
+            .into())
+        });
+        assert!(matches!(
+            result,
+            Err(AdmissionFailure::Stopped(Stop::Physical(
+                PhysicalStop::Allocation {
+                    requested_bytes: 37
+                }
+            )))
+        ));
+    }
+
+    #[test]
     #[trace("FR-120-AC-11")]
     fn writing_one_object_preserves_parent_siblings_and_unchanged_storage() {
         let first_population = declaration("first");
@@ -127,8 +160,13 @@ mod stack_safe_tests {
 
     fn rational(value: i64) -> Rational {
         let (bounds, storage) = context();
-        Rational::from_parts(&Integer::from(value), &Integer::from(1_i64), &bounds, &storage)
-            .expect("a fixture rational")
+        Rational::from_parts(
+            &Integer::from(value),
+            &Integer::from(1_i64),
+            &bounds,
+            &storage,
+        )
+        .expect("a fixture rational")
     }
 
     // ---- violation_at -------------------------------------------------
@@ -192,7 +230,9 @@ mod stack_safe_tests {
     fn quantity(magnitude: i64) -> Value {
         Value::Quantity(Quantity::new(
             rational(magnitude),
-            UnitId::Declared(fsl_semantics_value::test_context::simple_key("fixture", "unit")),
+            UnitId::Declared(fsl_semantics_value::test_context::simple_key(
+                "fixture", "unit",
+            )),
         ))
     }
 
@@ -300,7 +340,10 @@ mod stack_safe_tests {
             found.push(Shape::Option(Box::new(first.clone())));
             found.push(Shape::Sequence(vec![first.clone()]));
             for second in &inner {
-                found.push(Shape::Map(Box::new(first.clone()), Box::new(second.clone())));
+                found.push(Shape::Map(
+                    Box::new(first.clone()),
+                    Box::new(second.clone()),
+                ));
                 found.push(Shape::Sequence(vec![first.clone(), second.clone()]));
                 for third in inner.iter().take(5) {
                     found.push(Shape::Sequence(vec![
@@ -331,10 +374,7 @@ mod stack_safe_tests {
             for rest in [vec![], vec!["field".to_owned()]] {
                 let walked = violation_at(&bound, &value, &rest, &types, &bounds, &storage)
                     .expect("the walk completes");
-                assert_eq!(
-                    walked,
-                    violation_at_recursive(&bound, &value, &rest)
-                );
+                assert_eq!(walked, violation_at_recursive(&bound, &value, &rest));
                 if walked.is_some() {
                     hits += 1;
                 } else {

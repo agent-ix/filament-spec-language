@@ -3744,8 +3744,9 @@ pub(crate) use initial::origins::{field_origin_rows, install_origins, origin_sha
 pub(crate) use initial::{
     admit_initial_state, admit_initial_state_scoped, admit_initial_state_scoped_with_clock_shapes,
     admit_initial_state_scoped_with_origins, admit_initial_state_with_origins, observe_state,
-    observe_state_with_budget, state_fields, state_reference,
+    observe_state_with_budget, state_fields, state_observation_failure, state_reference,
 };
+pub use initial::{StateObservationPopulation, StateObservationProjection};
 
 /// A simulator's closed state with the same population catalog and recursive
 /// reference closure that protocol snapshot admission retains.

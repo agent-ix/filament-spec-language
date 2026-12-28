@@ -41,8 +41,9 @@ use crate::model::intake::{ModelPackageInput, NormalizedModel};
 use crate::model::normalize::EffectiveView;
 use crate::model::observation::{
     admit_initial_state, model_views, observation_facts, observe_state, observe_state_with_budget,
-    state_fields, state_reference, AdmissionFailure, DocumentRef, ModelFacts, ModelSelections,
-    ModelView, Observation, ObservationLimits, PathStep, SelectedAnchor,
+    state_fields, state_observation_failure, state_reference, AdmissionFailure, DocumentRef,
+    ModelFacts, ModelSelections, ModelView, Observation, ObservationLimits,
+    ObservationPreparationError, PathStep, SelectedAnchor, StateObservationProjection,
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::EndSide;
@@ -2107,6 +2108,34 @@ impl StateModel {
             bounds,
             storage,
         )
+    }
+
+    /// Observe a closed state which a checked producer lends in population
+    /// and object key order. Fields are read through this model's effective
+    /// attribute declarations, using the original caller's value and storage
+    /// limits. The projection represents a state without supplied extents.
+    ///
+    /// The producer must have the same native run authority as the state
+    /// passed to [Self::observation].
+    ///
+    /// # Errors
+    /// The first observation or projection stop and its typed cause.
+    #[implements("FR-120-AC-29", "FR-1070-AC-1")]
+    pub fn observation_projected(
+        &self,
+        identity: DocumentRef,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        project: impl FnOnce(
+            &mut StateObservationProjection<'_>,
+        ) -> Result<(), ObservationPreparationError>,
+    ) -> Result<Observation, AdmissionFailure> {
+        let facts = self.cached_observation_facts(bounds, storage)?;
+        let mut projection = StateObservationProjection::new(facts, bounds, storage);
+        project(&mut projection).map_err(state_observation_failure)?;
+        projection
+            .finish(&self.views, &self.types, identity, std::iter::empty())
+            .map_err(state_observation_failure)
     }
 
     /// The model's observation facts, computed once and then shared. A kernel

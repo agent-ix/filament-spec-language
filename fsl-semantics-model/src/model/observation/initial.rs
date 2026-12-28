@@ -9,7 +9,7 @@ pub(super) mod origins;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{
-    Bounds, EffectiveId, FieldValue, ObjectReference, Presence, StorageBudget, UniverseId,
+    Bounds, EffectiveId, FieldValue, ObjectReference, Presence, StorageBudget, UniverseId, Value,
 };
 use filament_semantic_value::declaration::{EffectiveAttribute, TypeEnvironment};
 use filament_semantic_value::object_closure::ObjectClosure;
@@ -329,19 +329,21 @@ pub(crate) fn observe_state(
             &generated_facts
         }
     };
-    observe_state_with_budget(views, types, state, identity, facts, bounds, storage).map_err(
-        |error| match error {
-            ObservationPreparationError::Native(failure) => failure,
-            ObservationPreparationError::Stopped(stop) => AdmissionFailure::Stopped(stop),
-            ObservationPreparationError::ObjectClosure(refusal) => {
-                super::document::map_environment_refusal(refusal)
-            }
-            ObservationPreparationError::ClockIdentity(_)
-            | ObservationPreparationError::Origins(_) => {
-                fault("state-observation-builds-no-origin-or-clock-identity")
-            }
-        },
-    )
+    observe_state_with_budget(views, types, state, identity, facts, bounds, storage)
+        .map_err(state_observation_failure)
+}
+
+pub(crate) fn state_observation_failure(error: ObservationPreparationError) -> AdmissionFailure {
+    match error {
+        ObservationPreparationError::Native(failure) => failure,
+        ObservationPreparationError::Stopped(stop) => AdmissionFailure::Stopped(stop),
+        ObservationPreparationError::ObjectClosure(refusal) => {
+            super::document::map_environment_refusal(refusal)
+        }
+        ObservationPreparationError::ClockIdentity(_) | ObservationPreparationError::Origins(_) => {
+            fault("state-observation-builds-no-origin-or-clock-identity")
+        }
+    }
 }
 
 /// The same observer for a caller that keeps the preparation stages'
@@ -358,132 +360,229 @@ pub(crate) fn observe_state_with_budget(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Observation, ObservationPreparationError> {
-    let mut objects = Vec::new();
-    let mut completeness = BTreeMap::new();
-    let mut sizes = BTreeMap::new();
-    let mut listed = BTreeMap::new();
-    let mut universes: BTreeMap<EffectiveId, UniverseId> = BTreeMap::new();
+    let mut projection = StateObservationProjection::new(facts, bounds, storage);
     for (population, members) in &state.populations {
-        bounds.poll()?;
-        completeness.insert(population.node.clone(), true);
-        sizes.insert(
-            population.node.clone(),
-            u64::try_from(members.len()).unwrap_or(u64::MAX),
-        );
-        let mut references = Vec::with_capacity(members.len());
-        for (key, object) in members.iter() {
-            bounds.poll()?;
-            let object_type = facts
-                .object_type(&object.type_identity)
-                .ok_or_else(|| fault("state-object-type-unresolved"))?;
-            let mut slots: Vec<(&str, FieldValue)> = Vec::with_capacity(object_type.fields.len());
-            for field in object_type.fields.iter() {
-                let slot = match object.fields.get(&field.key) {
-                    Some(value) => FieldValue::Present(value.checked_copy(bounds, storage)?),
-                    None if field.optional => FieldValue::Absent,
-                    None => return Err(fault("state-required-field-missing").into()),
-                };
-                slots.push((field.name.as_str(), slot));
+        projection.population(population, members.len(), |projected| {
+            for (key, object) in members.iter() {
+                projected.object(key, &object.type_identity, |field| {
+                    object
+                        .fields
+                        .get(&field.key)
+                        .map(|value| value.checked_copy(bounds, storage).map_err(Into::into))
+                        .transpose()
+                })?;
             }
-            let universe = match universes.get(&object_type.effective) {
-                Some(universe) => universe.clone(),
-                None => {
-                    universes.insert(object_type.effective.clone(), object_type.universe.clone());
-                    object_type.universe.clone()
-                }
-            };
-            let reference = object_reference_with_universe(
-                object_type.effective.clone(),
-                key,
-                universe,
-                bounds,
-                storage,
-            )?;
-            references.push(reference.clone());
-            objects.push((reference, slots));
-        }
-        listed.insert(population.node.clone(), references);
+            Ok(())
+        })?;
     }
-    let references = crate::model::clock_reference::references_in(
-        objects.iter().flat_map(|(_, slots)| {
-            slots.iter().filter_map(|(_, slot)| match slot {
-                FieldValue::Present(value) => Some(value),
-                _ => None,
+    let extents = state.extents.iter().map(|extent| RelationshipExtent {
+        relationship: extent.relationship.clone(),
+        complete: extent.complete,
+        instances: extent
+            .instances
+            .iter()
+            .map(|instance| RelationshipInstance {
+                source: instance.source.clone(),
+                target: instance.target.clone(),
+                positions: instance.positions,
             })
-        }),
-        bounds,
-        storage,
-    )?;
-    let mut tolerated = Vec::new();
-    for reference in references {
-        bounds.poll()?;
-        let mut declared = false;
-        'owners: for (owner, _) in &objects {
-            for view in views {
-                if view
-                    .clock_places
-                    .contains(reference, owner, types, bounds, storage)?
-                {
-                    declared = true;
-                    break 'owners;
-                }
-            }
-        }
-        if declared {
-            tolerated.push(reference.clone());
-        }
-    }
-    let mut closure_objects = Vec::new();
-    let mut closure_references = BTreeSet::new();
-    for (reference, attributes) in objects {
-        bounds.poll()?;
-        if closure_references.insert(reference.clone()) {
-            closure_objects.push((reference, attributes));
-        }
-    }
-    let closure = ObjectClosure::new(types, closure_objects, &tolerated, bounds, storage)?;
-    let complete_populations = state.populations.keys().cloned().collect();
-    let supplied_extents = state
-        .extents
-        .iter()
-        .map(|extent| RelationshipExtent {
-            relationship: extent.relationship.clone(),
-            complete: extent.complete,
-            instances: extent
-                .instances
-                .iter()
-                .map(|instance| RelationshipInstance {
-                    source: instance.source.clone(),
-                    target: instance.target.clone(),
-                    positions: instance.positions,
-                })
-                .collect(),
-        })
-        .collect();
-    let extents = admit_supplied_extents(
-        types,
-        facts,
-        supplied_extents,
-        complete_populations,
-        bounds,
-        storage,
-    )?;
-    let environment = ObjectEnvironment::new_with_budget(closure, bounds, storage)?
-        .with_extents_with_budget(extents, bounds, storage)?
-        .with_population_sizes_with_budget(key_population_map(sizes), bounds, storage)?
-        .with_population_members_with_budget(key_population_map(listed), bounds, storage)?
-        .with_population_completeness_with_budget(
-            key_population_map(completeness.clone()),
+            .collect(),
+    });
+    projection.finish(views, types, identity, extents)
+}
+
+/// A fallible observation builder over the checked model's original facts.
+/// Used by state representations that can project fields without rebuilding
+/// the simulator's object maps.
+pub struct StateObservationProjection<'a> {
+    facts: &'a super::ModelFacts,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    objects: Vec<(ObjectReference, Vec<(&'a str, FieldValue)>)>,
+    completeness: BTreeMap<String, bool>,
+    sizes: BTreeMap<String, u64>,
+    listed: BTreeMap<String, Vec<ObjectReference>>,
+    complete_populations: Vec<DeclarationKey>,
+    universes: BTreeMap<EffectiveId, UniverseId>,
+}
+
+impl<'a> StateObservationProjection<'a> {
+    pub(crate) fn new(
+        facts: &'a super::ModelFacts,
+        bounds: &'a Bounds,
+        storage: &'a StorageBudget,
+    ) -> Self {
+        Self {
+            facts,
             bounds,
             storage,
-        )?
-        .with_population_provenance(facts.population_provenance(bounds, storage)?);
-    Ok(Observation {
-        identity,
-        environment,
-        populations: super::typed_population_map(completeness),
-        out_of_range: Vec::new(),
-    })
+            objects: Vec::new(),
+            completeness: BTreeMap::new(),
+            sizes: BTreeMap::new(),
+            listed: BTreeMap::new(),
+            complete_populations: Vec::new(),
+            universes: BTreeMap::new(),
+        }
+    }
+
+    /// Observe one complete population and its live objects, in key order.
+    /// Population calls follow the checked declaration order.
+    pub fn population(
+        &mut self,
+        population: &DeclarationKey,
+        size: usize,
+        objects: impl FnOnce(
+            &mut StateObservationPopulation<'_, 'a>,
+        ) -> Result<(), ObservationPreparationError>,
+    ) -> Result<(), ObservationPreparationError> {
+        self.bounds.poll()?;
+        self.completeness.insert(population.node.clone(), true);
+        self.sizes.insert(
+            population.node.clone(),
+            u64::try_from(size).unwrap_or(u64::MAX),
+        );
+        let mut references = Vec::with_capacity(size);
+        objects(&mut StateObservationPopulation {
+            projection: self,
+            references: &mut references,
+        })?;
+        if references.len() != size {
+            return Err(fault("state-population-size-mismatch").into());
+        }
+        self.complete_populations.push(population.clone());
+        self.listed.insert(population.node.clone(), references);
+        Ok(())
+    }
+
+    pub(crate) fn finish(
+        self,
+        views: &[ModelView],
+        types: &TypeEnvironment,
+        identity: DocumentRef,
+        extents: impl IntoIterator<Item = RelationshipExtent<DeclarationKey>>,
+    ) -> Result<Observation, ObservationPreparationError> {
+        let Self {
+            facts,
+            bounds,
+            storage,
+            objects,
+            completeness,
+            sizes,
+            listed,
+            complete_populations,
+            ..
+        } = self;
+        let references = crate::model::clock_reference::references_in(
+            objects.iter().flat_map(|(_, slots)| {
+                slots.iter().filter_map(|(_, slot)| match slot {
+                    FieldValue::Present(value) => Some(value),
+                    _ => None,
+                })
+            }),
+            bounds,
+            storage,
+        )?;
+        let mut tolerated = Vec::new();
+        for reference in references {
+            bounds.poll()?;
+            let mut declared = false;
+            'owners: for (owner, _) in &objects {
+                for view in views {
+                    if view
+                        .clock_places
+                        .contains(reference, owner, types, bounds, storage)?
+                    {
+                        declared = true;
+                        break 'owners;
+                    }
+                }
+            }
+            if declared {
+                tolerated.push(reference.clone());
+            }
+        }
+        let mut closure_objects = Vec::new();
+        let mut closure_references = BTreeSet::new();
+        for (reference, attributes) in objects {
+            bounds.poll()?;
+            if closure_references.insert(reference.clone()) {
+                closure_objects.push((reference, attributes));
+            }
+        }
+        let closure = ObjectClosure::new(types, closure_objects, &tolerated, bounds, storage)?;
+        let extents = admit_supplied_extents(
+            types,
+            facts,
+            extents.into_iter().collect(),
+            complete_populations,
+            bounds,
+            storage,
+        )?;
+        let environment = ObjectEnvironment::new_with_budget(closure, bounds, storage)?
+            .with_extents_with_budget(extents, bounds, storage)?
+            .with_population_sizes_with_budget(key_population_map(sizes), bounds, storage)?
+            .with_population_members_with_budget(key_population_map(listed), bounds, storage)?
+            .with_population_completeness_with_budget(
+                key_population_map(completeness.clone()),
+                bounds,
+                storage,
+            )?
+            .with_population_provenance(facts.population_provenance(bounds, storage)?);
+        Ok(Observation {
+            identity,
+            environment,
+            populations: super::typed_population_map(completeness),
+            out_of_range: Vec::new(),
+        })
+    }
+}
+
+/// The checked observation of one complete population.
+pub struct StateObservationPopulation<'p, 'a> {
+    projection: &'p mut StateObservationProjection<'a>,
+    references: &'p mut Vec<ObjectReference>,
+}
+
+impl StateObservationPopulation<'_, '_> {
+    /// Observe a live object. The field reader runs in the checked effective
+    /// attribute order. It returns owned values under the observation's bounds.
+    pub fn object(
+        &mut self,
+        key: &str,
+        declaration: &DeclarationKey,
+        mut read: impl FnMut(&StateField) -> Result<Option<Value>, ObservationPreparationError>,
+    ) -> Result<(), ObservationPreparationError> {
+        let projection = &mut self.projection;
+        projection.bounds.poll()?;
+        let object = projection
+            .facts
+            .object_type(declaration)
+            .ok_or_else(|| fault("state-object-type-unresolved"))?;
+        let mut slots = Vec::with_capacity(object.fields.len());
+        for field in object.fields.iter() {
+            let slot = match read(field)? {
+                Some(value) => FieldValue::Present(value),
+                None if field.optional => FieldValue::Absent,
+                None => return Err(fault("state-required-field-missing").into()),
+            };
+            slots.push((field.name.as_str(), slot));
+        }
+        let universe = projection
+            .universes
+            .entry(object.effective.clone())
+            .or_insert_with(|| object.universe.clone())
+            .clone();
+        let reference = object_reference_with_universe(
+            object.effective.clone(),
+            key,
+            universe,
+            projection.bounds,
+            projection.storage,
+        )?;
+        self.references.push(reference.clone());
+        projection.objects.push((reference, slots));
+        Ok(())
+    }
 }
 
 fn key_population_map<T>(values: BTreeMap<String, T>) -> BTreeMap<PopulationKey, T> {
