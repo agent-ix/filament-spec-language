@@ -50,6 +50,7 @@ use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
+use std::sync::Arc;
 
 use super::capture_vector::{safety_lanes_enc, CapturedLane};
 use super::key_state::{safety_enc, Configuration, FormulaShape, Polarity, Reader};
@@ -77,7 +78,7 @@ const INVARIANT: &str = "invariant";
 /// unadmitted, and a checker admits it against its own context before it
 /// is used for membership.
 #[derive(Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct AutomatonStateKey(pub(super) Vec<u8>);
+pub struct AutomatonStateKey(pub(super) Arc<[u8]>);
 
 impl std::fmt::Debug for AutomatonStateKey {
     /// The key's octets as text: a key is canonical UTF-8 JSON.
@@ -92,7 +93,7 @@ impl std::fmt::Debug for AutomatonStateKey {
 impl AutomatonStateKey {
     /// The octets of a key as a certificate carried them, not yet admitted.
     pub fn imported(octets: Vec<u8>) -> Self {
-        Self(octets)
+        Self(Arc::from(octets))
     }
 
     /// The key's canonical UTF-8 octets.
@@ -129,7 +130,9 @@ pub fn canonical_key_value(
     value: &Enc,
     max_bytes: u64,
 ) -> Result<AutomatonStateKey, filament_canonical::Error> {
-    filament_canonical::to_vec(value, Limits::new(max_bytes)).map(AutomatonStateKey)
+    filament_canonical::to_vec(value, Limits::new(max_bytes)).map(|octets| {
+        AutomatonStateKey(Arc::from(octets))
+    })
 }
 
 /// The root of a [`StateContext`].
@@ -927,7 +930,7 @@ pub fn admit_envelope<T>(
         return Err(KeyRefusal::ForeignContext);
     }
     let state = read(state)?;
-    Ok((AutomatonStateKey(octets.to_vec()), state))
+    Ok((AutomatonStateKey(Arc::from(octets)), state))
 }
 
 fn is_tp4_with_property_form(

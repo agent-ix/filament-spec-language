@@ -24,9 +24,10 @@ use fsl_replay_base::proof_result::proof_certificate::{
     ClosureCertificate, Component, ComponentCertificate, ComponentWitness, ProductStateRef,
 };
 use ix_trace_rs::implements;
+use std::sync::Arc;
 
 /// One binding's product states written as the checker writes them.
-type Refs = Vec<ProductStateRef>;
+type Refs = Vec<Arc<ProductStateRef>>;
 
 /// The instances of a certified run, or the cancellation that stopped their
 /// translation, which stops the run as one in the search does.
@@ -59,9 +60,10 @@ impl<S: LiveSubject> Run<'_, S> {
         if instances.len() != explored.len() {
             return Err(fault("every-binding-is-an-instance"));
         }
+        let mut interned = BTreeMap::<ProductStateRef, Arc<ProductStateRef>>::new();
         let mut refs = Vec::with_capacity(explored.len());
         for (run, instance) in explored.iter().zip(&instances) {
-            refs.push(self.product_refs(run, instance)?);
+            refs.push(self.product_refs(run, instance, &mut interned)?);
         }
         let universe = self.universe(explored)?;
         let identity = |transition: &Tr<S>| {
@@ -95,7 +97,11 @@ impl<S: LiveSubject> Run<'_, S> {
             };
             components.extend(listed(&graph, &analyses, refs)?);
         }
-        let mut states: Vec<ProductStateRef> = refs.into_iter().flatten().collect();
+        let mut states: Vec<ProductStateRef> = refs
+            .into_iter()
+            .flatten()
+            .map(|state| (*state).clone())
+            .collect();
         states.sort();
         states.dedup();
         Ok(Ok(ComponentCertificate {
@@ -110,6 +116,7 @@ impl<S: LiveSubject> Run<'_, S> {
         &self,
         run: &Explored<'_, S>,
         instance: &Instance,
+        interned: &mut BTreeMap<ProductStateRef, Arc<ProductStateRef>>,
     ) -> Result<Refs, ModelCheckRefusal> {
         let Translation::Liveness(translation) = &instance.translation else {
             return Err(fault("a-liveness-instance-has-a-liveness-translation"));
@@ -128,10 +135,17 @@ impl<S: LiveSubject> Run<'_, S> {
                         .buchi_state(*at, keys.max_key_bytes())
                         .map_err(ModelCheckRefusal::Translation)?
                 };
-                Ok(ProductStateRef {
+                let state = ProductStateRef {
                     model_state: state.reconstruction.model_key.clone(),
                     automaton_state: keys.key(&structural)?,
-                })
+                };
+                if let Some(shared) = interned.get(&state) {
+                    Ok(Arc::clone(shared))
+                } else {
+                    let shared = Arc::new(state);
+                    interned.insert((*shared).clone(), Arc::clone(&shared));
+                    Ok(shared)
+                }
             })
             .collect()
     }
@@ -359,7 +373,7 @@ fn written<'a>(
         .iter()
         .map(|vertex| {
             refs.get(vertex.index())
-                .cloned()
+                .map(|state| (**state).clone())
                 .ok_or_else(|| fault("a-component-state-is-a-product-state"))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -495,7 +509,7 @@ mod tests {
             .iter()
             .map(|vertex| {
                 refs.get(vertex.index())
-                    .cloned()
+                    .map(|state| (**state).clone())
                     .ok_or_else(|| fault("a-component-state-is-a-product-state"))
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -535,9 +549,11 @@ mod tests {
     /// One product state reference per vertex, distinct by index.
     fn refs(count: usize) -> Refs {
         (0..count)
-            .map(|index| ProductStateRef {
-                model_state: StateKey::from_canonical_bytes(index.to_be_bytes().to_vec()),
-                automaton_state: AutomatonStateKey::imported(b"{}".to_vec()),
+            .map(|index| {
+                Arc::new(ProductStateRef {
+                    model_state: StateKey::from_canonical_bytes(index.to_be_bytes().to_vec()),
+                    automaton_state: AutomatonStateKey::imported(b"{}".to_vec()),
+                })
             })
             .collect()
     }
