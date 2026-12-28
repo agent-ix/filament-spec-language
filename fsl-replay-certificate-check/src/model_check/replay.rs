@@ -3320,12 +3320,25 @@ fn replay_model_prefix<'s>(
     let mut positions = Vec::new();
     positions
         .try_reserve(payload.prefix.len().saturating_add(1))
-        .map_err(|_| fault("replay-positions-reserve"))?;
+        .map_err(|_| {
+            native_construction(ExpansionFailure::Allocation {
+                requested_bytes: payload
+                    .prefix
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(std::mem::size_of::<Position>()),
+            })
+        })?;
     positions.push(Position { state, state_key });
     let mut steps = Vec::new();
-    steps
-        .try_reserve(payload.prefix.len())
-        .map_err(|_| fault("replay-steps-reserve"))?;
+    steps.try_reserve(payload.prefix.len()).map_err(|_| {
+        native_construction(ExpansionFailure::Allocation {
+            requested_bytes: payload
+                .prefix
+                .len()
+                .saturating_mul(std::mem::size_of::<ModelTransition>()),
+        })
+    })?;
     for (index, step) in payload.prefix.iter().enumerate() {
         let current = positions.last().ok_or_else(|| fault("a-position-exists"))?;
         let cases = system
@@ -3336,9 +3349,14 @@ fn replay_model_prefix<'s>(
         };
         let mut reached = None;
         let mut state_keys = Vec::new();
-        state_keys
-            .try_reserve(cases.steps.len())
-            .map_err(|_| fault("replay-state-keys-reserve"))?;
+        state_keys.try_reserve(cases.steps.len()).map_err(|_| {
+            native_construction(ExpansionFailure::Allocation {
+                requested_bytes: cases
+                    .steps
+                    .len()
+                    .saturating_mul(std::mem::size_of::<fsl_eval::simulation::StateKey>()),
+            })
+        })?;
         for applied in cases.steps {
             if !(MODEL_STEPS.same_identity)(&applied.transition, &step.transition) {
                 continue;
@@ -3719,8 +3737,17 @@ fn check_formula<S: SubjectSystem>(
     // its end, only where it ends at a terminal state (SM-4). Anywhere else
     // its continuation is unknown, and only a falsity every continuation
     // shares refutes (ADR-018 CX-1).
+    // A prefix that reaches the bounded horizon contains every position the
+    // formula reads. Do not re-expand its final state just to distinguish an
+    // open prefix from a terminally closed trace; that expansion would undo
+    // the exact-application replay's avoidance of a wide parameter product.
+    let horizon_covered = formula
+        .clause
+        .horizon()
+        .is_some_and(|horizon| position_of(positions.len().saturating_sub(1)) >= horizon);
     let open = payload.lasso.is_none()
         && formula.clause.profile().is_bounded()
+        && !horizon_covered
         && !ends_terminal(system, positions, ctx)?;
     let outcome = if open {
         evaluate_open_prefix(

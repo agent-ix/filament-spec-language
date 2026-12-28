@@ -1806,6 +1806,54 @@ pub(super) fn apply_bound(
     )
 }
 
+/// Apply an already restored, typed operation tuple directly. Unlike
+/// [`apply_bound`], this path validates each value against its declared type
+/// and constraints, without constructing the parameter's finite domain.
+/// Replay payloads carry the exact values, so domain enumeration adds no
+/// information here and can reject large integer domains before evaluation.
+pub(super) fn apply_exact(
+    walk: &Walk<'_, '_, '_>,
+    row: &Row,
+    application: &Application,
+    clauses: &Selected<'_>,
+    values: &[Value],
+    budget: &mut CandidateCount,
+    outputs: Outputs<'_>,
+) -> Result<(), ExpansionFailure> {
+    let parameters = application.declaration.parameters();
+    if parameters.len() != values.len() {
+        return Ok(());
+    }
+    let mut arguments = Vec::new();
+    arguments
+        .try_reserve_exact(parameters.len())
+        .map_err(|_| room_stop::<(String, Value)>(parameters.len()))?;
+    let mut ctx = walk.ctx();
+    for ((name, value_type), value) in parameters.iter().zip(values) {
+        let admitted = value_type
+            .admits(value, ctx.bounds(), ctx.builder())
+            .map_err(ExpansionFailure::from_stop)?;
+        if !admitted {
+            return Ok(());
+        }
+        arguments.push((name.clone(), copied(walk, value)?));
+    }
+    budget.charge(&mut ctx)?;
+    apply_argument(
+        walk,
+        ApplicationContext {
+            row,
+            application,
+            clauses,
+            argument_origins: None,
+        },
+        arguments,
+        &ArgumentFrames::default(),
+        budget,
+        outputs,
+    )
+}
+
 /// Where [`apply`] records what one application found: its contract
 /// findings, its successors and, when given, its enabled argument vectors.
 pub(super) struct Outputs<'o> {

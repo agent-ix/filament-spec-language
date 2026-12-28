@@ -628,6 +628,7 @@ impl<'a> ModelSystem<'a> {
                 receiver,
             },
             None,
+            None,
             select,
             ctx,
         )
@@ -650,7 +651,7 @@ impl<'a> ModelSystem<'a> {
         select: &dyn Fn(NodeKey) -> bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<OperationCases, ExpansionFailure> {
-        self.operation_cases_of(state, operation, Some(bound), select, ctx)
+        self.operation_cases_of(state, operation, Some(bound), None, select, ctx)
     }
 
     /// Apply the one transition identity supplied by a replay payload at its
@@ -712,17 +713,24 @@ impl<'a> ModelSystem<'a> {
             };
             arguments.push(value);
         }
-        let bound = BoundApplication {
-            receiver: Some(receiver),
-            arguments,
-        };
         let operation = OperationRef {
             declaring: application.declaring.clone(),
             name: &application.name,
             receiver: receiver_type,
         };
-        self.operation_cases_bound(state, operation, &bound, select, ctx)
-            .map(Some)
+        let bound = BoundApplication {
+            receiver: Some(receiver),
+            arguments: Vec::new(),
+        };
+        self.operation_cases_of(
+            state,
+            operation,
+            Some(&bound),
+            Some(&arguments),
+            select,
+            ctx,
+        )
+        .map(Some)
     }
 
     /// Check the effective precondition of a supplied, typed operation
@@ -831,6 +839,7 @@ impl<'a> ModelSystem<'a> {
         state: &ModelSimState,
         operation: OperationRef<'_>,
         bound: Option<&BoundApplication>,
+        exact_arguments: Option<&[Value]>,
         select: &dyn Fn(NodeKey) -> bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<OperationCases, ExpansionFailure> {
@@ -856,8 +865,17 @@ impl<'a> ModelSystem<'a> {
                 selected_transitions: None,
                 charged: None,
             };
-            match bound {
-                Some(bound) => frames::apply_bound(
+            match (bound, exact_arguments) {
+                (_, Some(arguments)) => frames::apply_exact(
+                    &walk,
+                    row,
+                    application,
+                    &clauses,
+                    arguments,
+                    &mut budget,
+                    outputs,
+                )?,
+                (Some(bound), None) => frames::apply_bound(
                     &walk,
                     row,
                     application,
@@ -866,7 +884,9 @@ impl<'a> ModelSystem<'a> {
                     &mut budget,
                     outputs,
                 )?,
-                None => frames::apply(&walk, row, application, &clauses, &mut budget, outputs)?,
+                (None, None) => {
+                    frames::apply(&walk, row, application, &clauses, &mut budget, outputs)?
+                }
             }
         }
         let undecided = contract

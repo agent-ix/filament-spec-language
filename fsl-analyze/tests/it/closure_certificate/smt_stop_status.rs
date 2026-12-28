@@ -506,10 +506,18 @@ fn linked_temporal_symbolic_parameter_model_decodes_transition_and_post_state() 
         .remove(0);
     document["types"][1]["operations"][0]["params"][0]["typeRef"] =
         serde_json::json!("ix://test/counter/Level");
+    let mut boolean_parameter = document["types"][1]["operations"][0]["params"][0].clone();
+    boolean_parameter["identity"] = serde_json::json!("ix://test/counter/Counter/setTo/flag");
+    boolean_parameter["name"] = serde_json::json!("flag");
+    boolean_parameter["typeRef"] = serde_json::json!("ix://filament/native/Boolean");
+    document["types"][1]["operations"][0]["params"]
+        .as_array_mut()
+        .expect("setTo parameters")
+        .push(boolean_parameter);
     document["types"][1]["fields"][0]["typeRef"] =
         serde_json::json!("ix://filament/native/Boolean");
     let document = serde_json::to_vec(&document).expect("wide parameter document");
-    let body = "post SetTo using v on M::Counter::setTo { self.value = (n = 70000) }\n";
+    let body = "post SetTo using v on M::Counter::setTo { self.value = (n = 70000) and flag }\n";
     let package = crate::counter::package_with_clauses(
         &document,
         body,
@@ -591,7 +599,10 @@ fn linked_temporal_symbolic_parameter_model_decodes_transition_and_post_state() 
     };
     assert_eq!(
         step.transition.arguments(),
-        &[r#"{"type":"integer","value":"70000"}"#]
+        &[
+            r#"{"type":"integer","value":"70000"}"#,
+            r#"{"type":"boolean","value":true}"#,
+        ]
     );
     assert!(
         step.post_state
@@ -609,6 +620,110 @@ fn linked_temporal_symbolic_parameter_model_decodes_transition_and_post_state() 
     assert!(
         padded.prefix.is_empty(),
         "h1=true marks s1 as padding even when its state and operation constants exist"
+    );
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FR-315-AC-69", "FR-315-AC-71")]
+fn linked_temporal_unbounded_parameter_uses_direct_native_application() {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&crate::counter::document(true)).expect("Counter document");
+    document["types"][1]["operations"]
+        .as_array_mut()
+        .expect("Counter operations")
+        .remove(0);
+    let mut boolean_parameter = document["types"][1]["operations"][0]["params"][0].clone();
+    boolean_parameter["identity"] = serde_json::json!("ix://test/counter/Counter/setTo/flag");
+    boolean_parameter["name"] = serde_json::json!("flag");
+    boolean_parameter["typeRef"] = serde_json::json!("ix://filament/native/Boolean");
+    document["types"][1]["operations"][0]["params"]
+        .as_array_mut()
+        .expect("setTo parameters")
+        .push(boolean_parameter);
+    document["types"][1]["fields"][0]["typeRef"] =
+        serde_json::json!("ix://filament/native/Boolean");
+    let document = serde_json::to_vec(&document).expect("unbounded parameter document");
+    let body = "post SetTo using v on M::Counter::setTo { self.value = (n = 70000) and flag }\n";
+    let package = crate::counter::package_with_clauses(
+        &document,
+        body,
+        &[("Bounded", "", "always[0,1] holds(not c.value)")],
+    );
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
+    let initial = vec![documents.write(
+        "s0",
+        "test/counter",
+        vec![serde_json::json!({
+            "population": "ix://test/counter/counters", "complete": true,
+            "objects": [{"key": "c", "type": "ix://test/counter/Counter",
+                "fields": {"value": {"boolean": false}}}]
+        })],
+    )];
+    let world = World {
+        package: std::sync::Arc::clone(&package.0),
+        documents,
+        initial,
+        extra: ClosureExtra {
+            body: body.to_owned(),
+            keys: vec!["c"],
+            check_mode: CheckMode::Linked,
+        },
+    };
+    let [node] = package.0.checked().temporal_clauses() else {
+        panic!("one bounded clause");
+    };
+    let claim = fsl_replay::node_occurrence(node);
+    let letters = crate::counter::Letters {
+        atom: |_| Some(true),
+    };
+    let clock_selections = fsl_replay::spine::request_model_selections(&package.0)
+        .expect("the clause clock selection is valid");
+    let mut request = world.request_in(
+        &package.0,
+        ModelCheckItem::Clause {
+            clause: node.clause(),
+            letters: &letters,
+        },
+        Some(&claim),
+    );
+    request.temporal_clock_selections = &clock_selections;
+    let backend = BackendId::new("smt-fixture");
+    let item = ClaimItem {
+        request_index: RequestIndex::new(0),
+        claim,
+        kind: Capability::TemporalSatisfaction,
+        extent: ExtentClassification::Bounded,
+        backend: Some(backend.clone()),
+        candidates: Vec::new(),
+        options: ItemOptions {
+            required: true,
+            ..Default::default()
+        },
+        form: Some(ItemForm::Temporal(TemporalItem {
+            max_depth: Some(1),
+            ..Default::default()
+        })),
+    };
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let bound =
+        fsl_analyze::model_check::smt::BoundSmtProofRequest::new(&item, backend, request, &exec)
+            .expect("the request identity is valid")
+            .expect("the checked occurrence is bound");
+    let model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun s0.c.value () Bool false)\n (define-fun s1.c.value () Bool true)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
+    let counterexample = bound
+        .initial_model_counterexample(model, &mut exec)
+        .expect("the scalar model decodes")
+        .expect("the model identifies a native initial state and step");
+    let [step] = counterexample.prefix.as_slice() else {
+        panic!("the one-step model produces exactly one prefix step");
+    };
+    assert_eq!(
+        step.transition.arguments(),
+        &[
+            r#"{"type":"integer","value":"70000"}"#,
+            r#"{"type":"boolean","value":true}"#,
+        ]
     );
 }
 
