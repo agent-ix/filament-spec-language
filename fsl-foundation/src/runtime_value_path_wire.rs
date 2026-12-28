@@ -171,7 +171,83 @@ fn deserialize_map_key<'de, D>(decoder: D) -> Result<Box<RawValue>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    let value = serde_json::Value::deserialize(decoder)?;
+    struct UniqueJson(serde_json::Value);
+    impl<'de> serde::Deserialize<'de> for UniqueJson {
+        fn deserialize<D>(decoder: D) -> Result<Self, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+        {
+            struct UniqueVisitor;
+            impl<'de> serde::de::Visitor<'de> for UniqueVisitor {
+                type Value = UniqueJson;
+
+                fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                    formatter.write_str("a JSON value without duplicate object members")
+                }
+
+                fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                    Ok(UniqueJson(serde_json::Value::Null))
+                }
+
+                fn visit_bool<E: serde::de::Error>(self, value: bool) -> Result<Self::Value, E> {
+                    Ok(UniqueJson(serde_json::Value::Bool(value)))
+                }
+
+                fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Self::Value, E> {
+                    Ok(UniqueJson(serde_json::Value::Number(value.into())))
+                }
+
+                fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Self::Value, E> {
+                    Ok(UniqueJson(serde_json::Value::Number(value.into())))
+                }
+
+                fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<Self::Value, E> {
+                    serde_json::Number::from_f64(value)
+                        .map(serde_json::Value::Number)
+                        .map(UniqueJson)
+                        .ok_or_else(|| E::custom("non-finite JSON number"))
+                }
+
+                fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                    Ok(UniqueJson(serde_json::Value::String(value.to_owned())))
+                }
+
+                fn visit_string<E: serde::de::Error>(
+                    self,
+                    value: String,
+                ) -> Result<Self::Value, E> {
+                    Ok(UniqueJson(serde_json::Value::String(value)))
+                }
+
+                fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                    self,
+                    mut sequence: A,
+                ) -> Result<Self::Value, A::Error> {
+                    let mut values = Vec::new();
+                    while let Some(value) = sequence.next_element::<UniqueJson>()? {
+                        values.push(value.0);
+                    }
+                    Ok(UniqueJson(serde_json::Value::Array(values)))
+                }
+
+                fn visit_map<A: serde::de::MapAccess<'de>>(
+                    self,
+                    mut map: A,
+                ) -> Result<Self::Value, A::Error> {
+                    let mut values = serde_json::Map::new();
+                    while let Some((key, value)) = map.next_entry::<String, UniqueJson>()? {
+                        if values.insert(key, value.0).is_some() {
+                            return Err(serde::de::Error::custom("duplicate JSON object member"));
+                        }
+                    }
+                    Ok(UniqueJson(serde_json::Value::Object(values)))
+                }
+            }
+            decoder.deserialize_any(UniqueVisitor)
+        }
+    }
+
+    let value = UniqueJson::deserialize(decoder)?.0;
     let text = serde_json::to_string(&value).map_err(serde::de::Error::custom)?;
     RawValue::from_string(text).map_err(serde::de::Error::custom)
 }
@@ -203,6 +279,12 @@ struct ObjectWire {
     object_identity: String,
 }
 
+#[derive(Serialize)]
+struct RuntimeIndexWire(#[serde(with = "crate::scalar_wire::runtime_index")] u64);
+impl filament_canonical::FixedShape for RuntimeIndexWire {
+    const DEPTH: usize = 1;
+}
+
 impl RuntimeValuePathWire {
     /// Write the canonical path while treating map-key JSON as a canonical
     /// value tree. `serde_json::RawValue`'s private marker is not part of the
@@ -232,7 +314,7 @@ impl RuntimeValuePathWire {
             step.write_canonical(writer)?;
         }
         writer.end_array()?;
-        writer.end_object()
+        Ok(writer.end_object()?)
     }
 
     /// Borrow the root fields when this path names an object without steps.
@@ -704,7 +786,7 @@ impl SubjectWire {
                 writer.name("node_id")?;
                 writer.string(&occurrence.node_id)?;
                 writer.name("ordinal")?;
-                writer.serialize(&occurrence.ordinal)?;
+                writer.serialize(&RuntimeIndexWire(occurrence.ordinal))?;
                 writer.name("role")?;
                 writer.string(&occurrence.role)?;
                 writer.end_object()?;
@@ -712,7 +794,7 @@ impl SubjectWire {
                 writer.string("built")?;
             }
         }
-        writer.end_object()
+        Ok(writer.end_object()?)
     }
 }
 
@@ -741,7 +823,7 @@ impl StepWire {
             }
             Self::Index { index } => {
                 writer.name("index")?;
-                writer.serialize(index)?;
+                writer.serialize(&RuntimeIndexWire(*index))?;
                 writer.name("tag")?;
                 writer.string("index")?;
             }
@@ -766,7 +848,7 @@ impl StepWire {
                 writer.string("reference")?;
             }
         }
-        writer.end_object()
+        Ok(writer.end_object()?)
     }
 }
 
