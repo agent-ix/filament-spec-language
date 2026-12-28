@@ -738,7 +738,19 @@ fn own_path(
         .map_err(|_| allocation_for::<PathStep>(path.len()))?;
     for step in path {
         bounds.poll()?;
-        held.push(step.clone());
+        let copied = match step {
+            PathStep::Field(name) => {
+                let mut owned = String::new();
+                owned
+                    .try_reserve_exact(name.len())
+                    .map_err(|_| allocation_for::<u8>(name.len()))?;
+                owned.push_str(name);
+                PathStep::Field(owned)
+            }
+            PathStep::OptionValue => PathStep::OptionValue,
+            PathStep::Index(index) => PathStep::Index(*index),
+        };
+        held.push(copied);
     }
     Ok(held)
 }
