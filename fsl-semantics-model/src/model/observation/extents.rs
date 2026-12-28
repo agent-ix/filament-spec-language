@@ -15,9 +15,9 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::object_closure::ObjectClosure;
 use filament_semantic_value::relationship_extent::{
     ClosedPopulationManifest, EndSide, ExtentRefusal, ExtentState, ManifestFailure,
-    ManifestOutcome, NavigationRelationship, NavigationRelationshipTable, PopulationEntry,
-    PopulationEnumerator, RelationshipExtent, RelationshipExtentStore, Resolution, StopReason,
-    TableRefusal,
+    ManifestOutcome, NavigationRelationship, NavigationRelationshipTable,
+    ObservedRelationshipExtent, PopulationEntry, PopulationEnumerator, RelationshipExtent,
+    RelationshipExtentStore, Resolution, StopReason, TableRefusal,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::eval_storage::{LeasedVec, BUILDER_BYTES_SETTING};
@@ -235,6 +235,16 @@ impl RelationshipExtents {
     /// The listed state of `relationship`: unlisted, incomplete or complete.
     pub fn state(&self, relationship: &DeclarationKey) -> ExtentState {
         self.store.state(relationship)
+    }
+
+    /// Borrow the original listed links and their positions at both ends.
+    pub fn observed_extent(
+        &self,
+        relationship: &DeclarationKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<ObservedRelationshipExtent<'_>>, Stop> {
+        self.store.observed_extent(relationship, bounds, storage)
     }
 
     /// FR-364 `complete(R)`: `true` exactly when a complete extent of

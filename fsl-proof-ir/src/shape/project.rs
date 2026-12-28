@@ -12,9 +12,9 @@ use filament_exact::{
 use ix_trace_rs::implements;
 
 use super::{
-    Field, FieldInput, Order, PopulationObject, PopulationObservation, Presence,
-    ProductDeclaration, ReferenceDomain, ScalarLaw, Shape, ShapeInput, Size, SumDeclaration,
-    UnicodeProfile,
+    Field, FieldInput, Order, PopulationObject, PopulationObservation, PopulationRelationship,
+    Presence, ProductDeclaration, ReferenceDomain, RelationshipDeclaration, RelationshipLink,
+    ScalarLaw, Shape, ShapeInput, Size, SumDeclaration, UnicodeProfile,
 };
 use crate::term::{
     Diagnostic, DiagnosticCode, Occurrence, ProgramBuilder, ProofRefusal, ReadSite, ShapeId,
@@ -134,6 +134,24 @@ pub trait Declarations<'a> {
         _: &mut dyn FnMut(
             &'a EffectiveId,
             &mut dyn Iterator<Item = Result<'a, DeclaredField<'a>>>,
+        ) -> Result<'a, ()>,
+    ) -> Result<'a, ()> {
+        Ok(())
+    }
+
+    /// Visit original relationship declarations and their listed link observations.
+    ///
+    /// Each listed extent lends its links in retained order. None completeness
+    /// denotes an unlisted extent with no link rows.
+    fn population_relationships(
+        &self,
+        _: Occurrence<'a>,
+        _: &PopulationId,
+        _: &EffectiveId,
+        _: &mut dyn FnMut(
+            RelationshipDeclaration<'a>,
+            Option<bool>,
+            &mut dyn Iterator<Item = RelationshipLink<'a>>,
         ) -> Result<'a, ()>,
     ) -> Result<'a, ()> {
         Ok(())
@@ -384,6 +402,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     return Err(missing().into());
                 };
                 let objects = self.population_objects(key, target)?;
+                let relationships = self.population_relationships(key, target)?;
                 Shape::Population {
                     object: self.child(object, DomainStep::PopulationObject)?,
                     cap: size(cap.map(|max| {
@@ -392,9 +411,48 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     key,
                     observation: self.declarations.population_observation(key),
                     objects,
+                    relationships,
                 }
             }
         })
+    }
+
+    fn population_relationships(
+        &mut self,
+        key: &PopulationId,
+        target: &EffectiveId,
+    ) -> Result<'a, Box<[PopulationRelationship<'a>]>> {
+        let declarations = self.declarations;
+        let mut relationships = Vec::new();
+        declarations.population_relationships(
+            self.read.occurrence(),
+            key,
+            target,
+            &mut |declaration, complete, links| {
+                let mut projected = Vec::new();
+                for link in links {
+                    self.bounds.poll()?;
+                    retain::<RelationshipLink<'_>>(&mut self.retained, 1)?;
+                    push(&mut projected, link, &mut self.scratch, self.storage)?;
+                }
+                if complete.is_none() && !projected.is_empty() {
+                    return Err(Diagnostic::new(DiagnosticCode::InvalidProgram).into());
+                }
+                retain::<PopulationRelationship<'_>>(&mut self.retained, 1)?;
+                push(
+                    &mut relationships,
+                    PopulationRelationship {
+                        declaration,
+                        complete,
+                        links: projected.into_boxed_slice(),
+                    },
+                    &mut self.scratch,
+                    self.storage,
+                )?;
+                Ok(())
+            },
+        )?;
+        Ok(relationships.into_boxed_slice())
     }
 
     fn population_objects(

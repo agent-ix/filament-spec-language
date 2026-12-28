@@ -25,6 +25,8 @@ pub enum Edge {
     PopulationObject,
     /// A field of an allowed concrete population object.
     PopulationField(FieldId),
+    /// A declared population relationship.
+    PopulationRelationship(usize),
 }
 
 /// An event from the ordered shape walk.
@@ -82,13 +84,20 @@ impl Edges {
                 .get(position)
                 .copied()?,
             Shape::Population {
-                object, objects, ..
+                object,
+                objects,
+                relationships,
+                ..
             } => {
                 if position == 0 {
                     (Edge::PopulationObject, Some(*object))
                 } else {
                     loop {
-                        let object = objects.get(self.position - 1)?;
+                        let Some(object) = objects.get(self.position - 1) else {
+                            let relation = self.position - 1 - objects.len();
+                            relationships.get(relation)?;
+                            break (Edge::PopulationRelationship(relation), None);
+                        };
                         let field = self.payload.unwrap_or_default();
                         if let Some(member) = object.fields().get(field) {
                             self.payload = Some(field + 1);

@@ -19,7 +19,8 @@ use filament_semantic_value::declaration::{FieldDeclaration, ObjectTypeDeclarati
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, Multiplicity, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Multiplicity, RelationshipDirection as ModelDirection,
+    RelationshipEnd as ModelRelationshipEnd, ValueTypeRef,
 };
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
@@ -32,7 +33,8 @@ use super::BarePackage;
 use crate::AdmittedProtocolObservation;
 use fsl_proof_ir::shape::{
     Declarations, DeclaredField, DomainSite, FieldInput, Nominal, PopulationObservation,
-    PopulationValues, Presence, ReferenceDomain, ReferenceTypeCatalog,
+    PopulationValues, Presence, ReferenceDomain, ReferenceTypeCatalog, RelationshipDeclaration,
+    RelationshipDirection, RelationshipEnd, RelationshipLink, RelationshipMultiplicity,
 };
 use fsl_proof_ir::term::{
     prepare_member, Bounds as ProofBounds, Diagnostic, DiagnosticCode, Invocation, MemberOrigin,
@@ -389,24 +391,13 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         for object in types.object_types() {
             self.bounds.poll()?;
             let concrete = object.key_ref();
-            if !types.conforms(concrete, target, self.bounds, self.storage)? {
+            if !self.population_contains_type(population, target, concrete)? {
                 continue;
             }
             let original = model
                 .declaration_key_with_work(concrete, &mut |_| self.bounds.poll())?
                 .ok_or_else(missing)?;
             if model.is_abstract(original) {
-                continue;
-            }
-            let mut within = false;
-            for (declared, _) in population.member_types() {
-                self.bounds.poll()?;
-                if types.conforms(concrete, declared, self.bounds, self.storage)? {
-                    within = true;
-                    break;
-                }
-            }
-            if !within {
                 continue;
             }
             let attributes = types
@@ -435,9 +426,114 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         }
         Ok(())
     }
+
+    fn population_relationships(
+        &self,
+        original: Occurrence<'a>,
+        population: &PopulationId,
+        target: &EffectiveId,
+        visit: &mut dyn FnMut(
+            RelationshipDeclaration<'a>,
+            Option<bool>,
+            &mut dyn Iterator<Item = RelationshipLink<'a>>,
+        ) -> Result<(), ProofRefusal<'a>>,
+    ) -> Result<(), ProofRefusal<'a>> {
+        if !std::ptr::eq(original.package(), self.original.package) {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original).into());
+        }
+        let missing = || Diagnostic::at(DiagnosticCode::MissingMember, original);
+        let environment = self.original.observation.environment();
+        let population = environment
+            .population_provenance(population.node())
+            .ok_or_else(missing)?;
+        let model = self.original.prepared.model();
+        let types = model.type_environment();
+        let mut work = |_| self.bounds.poll();
+        for relationship in model.relationship_declarations() {
+            self.bounds.poll()?;
+            let Some(source) =
+                model.type_identity_with_work(&relationship.source.type_identity, &mut work)?
+            else {
+                continue;
+            };
+            let Some(destination) =
+                model.type_identity_with_work(&relationship.target.type_identity, &mut work)?
+            else {
+                continue;
+            };
+            if types.object_type_ref(source).is_none()
+                || types.object_type_ref(destination).is_none()
+            {
+                continue;
+            }
+            let mut reachable = false;
+            for object in types.object_types() {
+                self.bounds.poll()?;
+                let concrete = object.key_ref();
+                if self.population_contains_type(population, target, concrete)?
+                    && (types.conforms(concrete, source, self.bounds, self.storage)?
+                        || types.conforms(concrete, destination, self.bounds, self.storage)?)
+                {
+                    reachable = true;
+                    break;
+                }
+            }
+            if !reachable {
+                continue;
+            }
+            let declaration = RelationshipDeclaration {
+                package: &relationship.key.package,
+                node: &relationship.key.node,
+                ends: [
+                    relationship_end(&relationship.source, source),
+                    relationship_end(&relationship.target, destination),
+                ],
+                direction: match relationship.direction {
+                    ModelDirection::SourceToTarget => RelationshipDirection::SourceToTarget,
+                    ModelDirection::TargetToSource => RelationshipDirection::TargetToSource,
+                    ModelDirection::Bidirectional => RelationshipDirection::Bidirectional,
+                    ModelDirection::Undirected => RelationshipDirection::Undirected,
+                },
+            };
+            let observed = if let Some(extents) = environment.extents() {
+                extents.observed_extent(&relationship.key, self.bounds, self.storage)?
+            } else {
+                None
+            };
+            if let Some(extent) = observed {
+                let mut links = extent.links().map(|link| RelationshipLink {
+                    ends: [link.source, link.target],
+                    positions: [link.positions.source, link.positions.target],
+                });
+                visit(declaration, Some(extent.complete()), &mut links)?;
+            } else {
+                visit(declaration, None, &mut std::iter::empty())?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl<'a, D: Declarations<'a>> ObservedDeclarations<'a, D> {
+    fn population_contains_type(
+        &self,
+        population: &PopulationProvenance,
+        target: &EffectiveId,
+        concrete: &EffectiveId,
+    ) -> Result<bool, Stop> {
+        let types = self.original.prepared.model().type_environment();
+        if !types.conforms(concrete, target, self.bounds, self.storage)? {
+            return Ok(false);
+        }
+        for (declared, _) in population.member_types() {
+            self.bounds.poll()?;
+            if types.conforms(concrete, declared, self.bounds, self.storage)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn original_object_declaration(
         &self,
         identity: &EffectiveId,
@@ -471,6 +567,22 @@ impl<'a, D: Declarations<'a>> ObservedDeclarations<'a, D> {
             }
         }
         Err(missing().into())
+    }
+}
+
+fn relationship_end<'a>(
+    original: &'a ModelRelationshipEnd,
+    object: &'a EffectiveId,
+) -> RelationshipEnd<'a> {
+    RelationshipEnd {
+        object,
+        role: original.role.as_deref(),
+        multiplicity: original.multiplicity.map(|bound| RelationshipMultiplicity {
+            minimum: bound.lower,
+            maximum: bound.upper,
+            ordered: bound.ordered,
+            unique: bound.unique,
+        }),
     }
 }
 

@@ -10,8 +10,8 @@ use ix_trace_rs::implements;
 
 use crate::law::Law;
 use crate::shape::{
-    Field, FieldInput, Order, PopulationValues, Presence, QuantityDomain, ScalarLaw, Shape, Size,
-    SumDeclaration, Tag,
+    Field, FieldInput, Order, PopulationRelationship, PopulationValues, Presence, QuantityDomain,
+    RelationshipDeclaration, RelationshipLink, ScalarLaw, Shape, Size, SumDeclaration, Tag,
 };
 use crate::term::{FieldId, LawId, Program, ShapeId};
 use crate::visit::Edge;
@@ -91,6 +91,10 @@ pub enum Occurrence<'a> {
     PopulationComplete(bool),
     /// The concrete live identity at a population object slot.
     PopulationMember(&'a ObjectReference),
+    /// An original population relationship and its listed completeness.
+    PopulationRelationship(usize, RelationshipDeclaration<'a>, Option<bool>),
+    /// A link at its original relationship and retained row positions.
+    RelationshipLink(usize, usize, RelationshipLink<'a>),
     /// An active arm, including an arm without children.
     Arm(Tag),
     /// The presence at one original field.
@@ -400,6 +404,18 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
                         )?;
                     }
                 }
+                Some(Child::PopulationRelationship(index, relationship)) => {
+                    visit(Occurrence::PopulationRelationship(
+                        index,
+                        relationship.declaration(),
+                        relationship.complete(),
+                    ))?;
+                    for (position, link) in relationship.links().iter().enumerate() {
+                        bounds.poll()?;
+                        walk.count()?;
+                        visit(Occurrence::RelationshipLink(index, position, *link))?;
+                    }
+                }
                 None => {
                     let entered = frame.entered;
                     walk.frames.pop();
@@ -620,6 +636,7 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
                     key,
                     cap,
                     observation,
+                    relationships,
                     ..
                 },
                 Value::Population(population),
@@ -630,7 +647,10 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
                 visit(Occurrence::Exact(value))?;
                 visit(Occurrence::PopulationComplete(observation.complete()))?;
                 visit(Occurrence::Count(members.len()))?;
-                Children::Population(members.iter().enumerate())
+                Children::Population {
+                    members: members.iter().enumerate(),
+                    relationships: relationships.iter().enumerate(),
+                }
             }
             (
                 Shape::Sum {
@@ -989,7 +1009,10 @@ enum Children<'program, 'value> {
     Map(&'value [(Value, Value)], usize, bool),
     Text(std::iter::Enumerate<std::str::Chars<'value>>),
     Bytes(Indexed<'value, u8>),
-    Population(Indexed<'value, ObjectReference>),
+    Population {
+        members: Indexed<'value, ObjectReference>,
+        relationships: Indexed<'program, PopulationRelationship<'value>>,
+    },
     PopulationFields {
         fields: Indexed<'program, Field>,
         records: &'value dyn PopulationValues,
@@ -1009,6 +1032,7 @@ enum Child<'program, 'value> {
         &'program Field,
         Option<(&'value str, &'value FieldValue)>,
     ),
+    PopulationRelationship(usize, &'program PopulationRelationship<'value>),
 }
 
 impl<'program, 'value> Children<'program, 'value> {
@@ -1073,10 +1097,16 @@ impl<'program, 'value> Children<'program, 'value> {
                 let (index, byte) = bytes.next()?;
                 Child::Octet(index, *byte)
             }
-            Self::Population(members) => {
-                let (index, member) = members.next()?;
-                Child::PopulationMember(index, member)
-            }
+            Self::Population {
+                members,
+                relationships,
+            } => match members.next() {
+                Some((index, member)) => Child::PopulationMember(index, member),
+                None => {
+                    let (index, relationship) = relationships.next()?;
+                    Child::PopulationRelationship(index, relationship)
+                }
+            },
             Self::PopulationFields {
                 fields,
                 records,

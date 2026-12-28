@@ -714,8 +714,9 @@ fn ieee_observation_retains_signed_zero_separately_from_expression_equality() {
 #[trace("FSpec-FR-840-AC-2", "FSpec-FR-840-AC-5")]
 fn population_transport_retains_snapshot_order_and_distinguishes_empty_completeness() {
     use crate::shape::{
-        PopulationObject, PopulationObservation, PopulationValues, ReferenceDomain,
-        ReferenceTypeCatalog,
+        PopulationObject, PopulationObservation, PopulationRelationship, PopulationValues,
+        ReferenceDomain, ReferenceTypeCatalog, RelationshipDeclaration, RelationshipDirection,
+        RelationshipEnd, RelationshipLink,
     };
     use crate::transport::{admit, Occurrence as Event, TransportError};
     use filament_exact::{
@@ -798,6 +799,21 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
     let with_live = PopulationObservation::project(&members, true).with_values(&fields);
     let with_partial = PopulationObservation::project(&[], false).with_values(&fields);
     let with_empty = PopulationObservation::project(&[], true).with_values(&fields);
+    let end = RelationshipEnd {
+        object: &effective,
+        role: None,
+        multiplicity: None,
+    };
+    let relationship = RelationshipDeclaration {
+        package: "population",
+        node: "peer",
+        ends: [end, end],
+        direction: RelationshipDirection::Bidirectional,
+    };
+    let link = RelationshipLink {
+        ends: [&members[0], &members[1]],
+        positions: [Some(7), Some(29)],
+    };
     let [live, incomplete, complete, missing, too_many] = [
         (Some(with_live), 2),
         (Some(with_partial), 2),
@@ -820,6 +836,15 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
                         concrete: &effective,
                         fields: Box::new([enabled.clone()]),
                     }]),
+                    relationships: Box::new([PopulationRelationship {
+                        declaration: relationship,
+                        complete: observation.map(|extent| extent.complete()),
+                        links: if observation.is_some_and(|extent| !extent.members().is_empty()) {
+                            Box::new([link])
+                        } else {
+                            Box::new([])
+                        },
+                    }]),
                 },
             )
             .unwrap();
@@ -837,12 +862,22 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
         let mut census = Vec::new();
         let mut completeness = None;
         let mut observations = 0;
+        let mut relationships = Vec::new();
+        let mut links = Vec::new();
         admitted
             .walk(&bounds, &storage, |event| {
                 match event {
                     Event::PopulationComplete(complete) => completeness = Some(complete),
                     Event::PopulationMember(member) => census.push(member),
                     Event::Exact(Value::Boolean(false)) => observations += 1,
+                    Event::PopulationRelationship(index, declaration, complete) => {
+                        assert_eq!(declaration.node, "peer");
+                        relationships.push((index, complete));
+                    }
+                    Event::RelationshipLink(index, row, original) => {
+                        assert_eq!((index, row), (0, 0));
+                        links.push(original);
+                    }
                     _ => {}
                 }
                 Ok(())
@@ -850,6 +885,12 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
             .unwrap();
         assert_eq!(completeness, Some(distinct_complete));
         assert_eq!(observations, expected.len());
+        assert_eq!(relationships, [(0, Some(distinct_complete))]);
+        if expected.is_empty() {
+            assert!(links.is_empty());
+        } else {
+            assert_eq!(links, [link]);
+        }
         assert!(census.into_iter().eq(expected));
     }
     assert!(matches!(

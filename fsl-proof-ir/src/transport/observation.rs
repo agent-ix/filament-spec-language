@@ -47,6 +47,18 @@ fn same(
         (JsonNumber(left), JsonNumber(right)) => left == right,
         (PopulationComplete(left), PopulationComplete(right)) => left == right,
         (PopulationMember(left), PopulationMember(right)) => left == right,
+        (
+            PopulationRelationship(left_index, left, left_complete),
+            PopulationRelationship(right_index, right, right_complete),
+        ) => {
+            left_index == right_index
+                && left.package == right.package
+                && left.node == right.node
+                && left_complete == right_complete
+        }
+        (RelationshipLink(li, lj, left), RelationshipLink(ri, rj, right)) => {
+            li == ri && lj == rj && left == right
+        }
         (Arm(left), Arm(right)) => left == right,
         (Field(left, state_left), Field(right, state_right)) => {
             left == right && state_left == state_right

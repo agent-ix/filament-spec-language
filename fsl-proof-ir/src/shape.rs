@@ -321,6 +321,90 @@ pub struct PopulationObject<'a> {
     pub(crate) fields: Box<[Field]>,
 }
 
+/// The traversal direction declared by a model relationship.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RelationshipDirection {
+    /// Navigation from the source to the target.
+    SourceToTarget,
+    /// Navigation from the target to the source.
+    TargetToSource,
+    /// Navigation in both directions.
+    Bidirectional,
+    /// A relationship with no directional distinction.
+    Undirected,
+}
+
+/// The optional declared multiplicity at one relationship end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RelationshipMultiplicity {
+    /// Minimum declared occurrence count.
+    pub minimum: u64,
+    /// Maximum count, when specified.
+    pub maximum: Option<u64>,
+    /// Whether this end preserves an authored position.
+    pub ordered: bool,
+    /// Whether this end excludes duplicate members.
+    pub unique: bool,
+}
+
+/// The binding and multiplicity of a model relationship's end.
+#[derive(Clone, Copy, Debug)]
+pub struct RelationshipEnd<'a> {
+    /// The original declared object type.
+    pub object: &'a EffectiveId,
+    /// The original role name, when present.
+    pub role: Option<&'a str>,
+    /// The declared multiplicity, when present.
+    pub multiplicity: Option<RelationshipMultiplicity>,
+}
+
+/// The original checked model declaration of a relationship.
+#[derive(Clone, Copy, Debug)]
+pub struct RelationshipDeclaration<'a> {
+    /// The declaring model package's identity.
+    pub package: &'a str,
+    /// The exact original declaration key within its package.
+    pub node: &'a str,
+    /// Original source and target ends in that order.
+    pub ends: [RelationshipEnd<'a>; 2],
+    /// The original declared navigation direction.
+    pub direction: RelationshipDirection,
+}
+
+/// One link borrowed from an admitted original extent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RelationshipLink<'a> {
+    /// Whole source and target references in original side order.
+    pub ends: [&'a ObjectReference; 2],
+    /// Original positions at the corresponding ends, preserving gaps.
+    pub positions: [Option<u64>; 2],
+}
+
+/// An original population relationship and its optional listed observation.
+#[derive(Clone, Debug)]
+pub struct PopulationRelationship<'a> {
+    pub(crate) declaration: RelationshipDeclaration<'a>,
+    pub(crate) complete: Option<bool>,
+    pub(crate) links: Box<[RelationshipLink<'a>]>,
+}
+
+impl<'a> PopulationRelationship<'a> {
+    /// The original declared endpoints and identity.
+    pub const fn declaration(&self) -> RelationshipDeclaration<'a> {
+        self.declaration
+    }
+
+    /// The listed extent's completeness, or None for an unlisted extent.
+    pub const fn complete(&self) -> Option<bool> {
+        self.complete
+    }
+
+    /// The original listed links in the snapshot's retained order.
+    pub fn links(&self) -> &[RelationshipLink<'a>] {
+        &self.links
+    }
+}
+
 impl<'a> PopulationObject<'a> {
     /// The original effective object type.
     pub const fn concrete(&self) -> &'a EffectiveId {
@@ -458,6 +542,8 @@ pub enum Shape<'a> {
         observation: Option<PopulationObservation<'a>>,
         /// Field layouts of the concrete object types admitted for the population.
         objects: Box<[PopulationObject<'a>]>,
+        /// Original declared relationships involving this population.
+        relationships: Box<[PopulationRelationship<'a>]>,
     },
 }
 
