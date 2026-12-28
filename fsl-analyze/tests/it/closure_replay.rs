@@ -24,7 +24,9 @@ use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use crate::counter;
-use crate::counter::{document, document_with_ranged_parameter, subject, value, CONTRACT};
+use crate::counter::{
+    document, document_with_ranged_parameter, subject, value, CounterStarts, CONTRACT,
+};
 use crate::lasso_replay::{clause_identity, found, refusal, subject_of};
 use crate::liveness_support::{counter, fixture_in_mode, is_zero, Fixture};
 use crate::model_settle_support::{envelope_at, request};
@@ -339,7 +341,7 @@ fn exact_transition_replay_rejects_argument_outside_random_support() {
     let (operation, text) = system
         .operations()
         .into_iter()
-        .find(|(_, name, _)| name == "setTo")
+        .find(|(_, name, _)| *name == "setTo")
         .map(|(_, name, text)| (name, text))
         .expect("setTo is declared");
     let valid = system
@@ -352,7 +354,7 @@ fn exact_transition_replay_rejects_argument_outside_random_support() {
         .expect("the supported setTo value is enabled");
     assert_eq!(valid.arguments(), [r#"{"type":"integer","value":"0"}"#]);
     let outside_support = ModelTransition::new(
-        text,
+        text.to_owned(),
         valid.receiver().map(str::to_owned),
         vec![r#"{"type":"integer","value":"1"}"#.to_owned()],
         filament_canonical::Limits::new(u64::MAX),
@@ -392,7 +394,7 @@ fn exact_transition_replay_rejects_nested_option_with_missing_reference() {
     let (_, _, operation) = system
         .operations()
         .into_iter()
-        .find(|(_, name, _)| name == "setTo")
+        .find(|(_, name, _)| *name == "setTo")
         .expect("setTo is declared");
     let valid = system
         .successors(&initial, &mut exec)
@@ -426,7 +428,7 @@ fn exact_transition_replay_rejects_nested_option_with_missing_reference() {
         "the argument contains a reference"
     );
     let forged = ModelTransition::new(
-        operation,
+        operation.to_owned(),
         valid.receiver().map(str::to_owned),
         vec![serde_json::to_string(&argument).expect("forged option argument")],
         filament_canonical::Limits::new(u64::MAX),
@@ -493,7 +495,7 @@ fn exact_transition_replay_admits_reference_to_present_subtype() {
     let (_, _, operation) = system
         .operations()
         .into_iter()
-        .find(|(_, name, _)| name == "setTo")
+        .find(|(_, name, _)| *name == "setTo")
         .expect("setTo is declared");
     let transition = system
         .successors(&initial, &mut exec)
