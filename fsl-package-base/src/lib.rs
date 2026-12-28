@@ -110,6 +110,9 @@ pub use source_enum_error::{
 };
 
 #[cfg(feature = "std")]
+pub mod unit_world;
+
+#[cfg(feature = "std")]
 mod term_scan;
 
 #[cfg(feature = "std")]
