@@ -430,7 +430,7 @@ pub enum Shape<'a> {
     Seq {
         /// The child shape.
         elem: ShapeId,
-        /// The declared cardinality.
+        /// The declared cardinality, in the selected profile's units for Text.
         size: Size,
         /// The order and duplicate semantics.
         order: Order,

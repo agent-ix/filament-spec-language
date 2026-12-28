@@ -586,13 +586,27 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
                     .check(LimitKind::TextInputBytes, raw.len() as u64)?;
                 self.bounds
                     .check(LimitKind::TextScalars, self.scalar_count(raw)? as u64)?;
+                let retained = text.retained();
+                let length =
+                    text.text_type()
+                        .profile()
+                        .length(retained, self.bounds, self.storage)?;
+                check_length(id, *size, length)?;
                 visit(Occurrence::Exact(value))?;
-                self.text(id, *size, text.retained(), true, visit)?
+                visit(Occurrence::Count(self.scalar_count(retained)?))?;
+                Children::Text(retained.chars().enumerate())
             }
             (Shape::Seq { size, .. }, Value::String(string))
                 if matches!(domain, Some(ValueType::String)) =>
             {
-                self.text(id, *size, string.as_str(), false, visit)?
+                let raw = string.as_str();
+                self.bounds
+                    .check(LimitKind::TextInputBytes, raw.len() as u64)?;
+                let count = self.scalar_count(raw)?;
+                self.bounds.check(LimitKind::TextScalars, count as u64)?;
+                check_count(id, *size, count)?;
+                visit(Occurrence::Count(count))?;
+                Children::Text(raw.chars().enumerate())
             }
             (Shape::Seq { size, .. }, Value::Bytes(bytes))
                 if matches!(domain, Some(ValueType::Bytes)) =>
@@ -672,28 +686,6 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
             }
             _ => return Err(wrong()),
         })
-    }
-
-    fn text(
-        &self,
-        shape: ShapeId,
-        size: Size,
-        source: &'value str,
-        normalized: bool,
-        visit: &mut Emit<'_, 'value>,
-    ) -> Result<Children<'program, 'value>, TransportError> {
-        let count = self.scalar_count(source)?;
-        check_count(shape, size, count)?;
-        self.bounds.check(
-            if normalized {
-                LimitKind::NormalizedScalars
-            } else {
-                LimitKind::TextScalars
-            },
-            count as u64,
-        )?;
-        visit(Occurrence::Count(count))?;
-        Ok(Children::Text(source.chars().enumerate()))
     }
 
     fn scalar_count(&self, source: &str) -> Result<usize, Stop> {
@@ -950,7 +942,11 @@ fn funded_vector<T>(count: usize, storage: &StorageBudget) -> Result<(Vec<T>, St
 }
 
 fn check_count(id: ShapeId, size: Size, count: usize) -> Result<(), TransportError> {
-    if matches!(size, Size::Finite(bound) if bound.violation(count as u64).is_some()) {
+    check_length(id, size, count as u64)
+}
+
+fn check_length(id: ShapeId, size: Size, length: u64) -> Result<(), TransportError> {
+    if matches!(size, Size::Finite(bound) if bound.violation(length).is_some()) {
         return Err(TransportError::Cardinality(id));
     }
     Ok(())

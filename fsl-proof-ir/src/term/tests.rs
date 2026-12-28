@@ -983,3 +983,50 @@ fn deep_active_transport_uses_funded_frames_on_a_small_native_stack() {
         .join()
         .unwrap();
 }
+
+#[test]
+#[trace("FSpec-FR-840-AC-2")]
+fn binary_utf8_transport_checks_bytes_and_emits_unicode_occurrences() {
+    use crate::transport::{admit, Occurrence as Event};
+    use filament_exact::{text_from_str, TextProfile, TextType};
+
+    let package = crate::test_support::checked_package();
+    let owner = selected(&package);
+    let bounds = exact_fixture::bounds();
+    let storage = exact_fixture::storage();
+    let boolean = ValueType::Boolean;
+    let binary = TextType::new(3, 3, TextProfile::BinaryUtf8).unwrap();
+    let domain = ValueType::Text(binary);
+    let member = Member::inputs(owner, &boolean);
+    let mut draft = Draft::open(&member);
+    let root = draft
+        .builder
+        .project_shape(
+            ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &domain),
+            &NoDeclarations,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+    let prepared = draft.finish();
+    let value = Value::Text(
+        text_from_str("€", &binary, &bounds, &storage)
+            .completed()
+            .unwrap(),
+    );
+    let admitted = admit(prepared.program(), root, &value, &bounds, &storage).unwrap();
+    let mut count = None;
+    let mut observed = Vec::new();
+    admitted
+        .walk(&bounds, &storage, |event| {
+            match event {
+                Event::Count(active) => count = Some(active),
+                Event::Unicode(char) => observed.push(char),
+                _ => {}
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(count, Some(1));
+    assert_eq!(observed, ['€']);
+}
