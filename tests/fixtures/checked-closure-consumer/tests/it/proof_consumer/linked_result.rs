@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::*;
+use filament_contract_model::CheckedFrameModification;
 use fsl_proof_ir::law::{Law, OperationId};
 
 #[test]
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn linked_result_supplies_a_nested_checked_application() {
-    let source = SOURCE.replace("{ result }", "{ not result }");
+    let source = SOURCE
+        .replace("result means Boolean;", "result means Boolean effects ();")
+        .replace("{ result }", "{ not result }");
     let (bounds, storage) = execution();
     let compilation = compile_fixture(&source, Some(DOMAIN), &bounds, &storage);
     let package = read_fixture(&compilation, Some(DOMAIN));
@@ -79,6 +82,16 @@ fn linked_result_supplies_a_nested_checked_application() {
         panic!("call, authored negation and assertion");
     };
     assert!(matches!(call.operation(), Op::Call(_)));
+    let action = program.site_entry(call.site()).unwrap().call().unwrap();
+    assert!(action
+        .authored_effects()
+        .is_some_and(|effects| effects.is_empty()));
+    let Some(CheckedTerm::Frame { modifies, .. }) = action.frame() else {
+        panic!("the original checked operation frame");
+    };
+    assert!(modifies.iter().any(|grant| matches!(
+        grant, CheckedFrameModification::Field { name, .. } if name.as_ref() == "versionNumber"
+    )));
     let [(result, _)] = call.outputs() else {
         panic!("the checked operation result");
     };

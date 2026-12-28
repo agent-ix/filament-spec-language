@@ -110,6 +110,7 @@ impl<'a, J, S, A> ProgramBuilder<'a, J, S, A> {
             || !self
                 .operation
                 .is_some_and(|operation| operation.same(action.operation()))
+            || !matches!(action.frame(), Some(CheckedTerm::Frame { .. }))
             || !input.children.is_empty()
         {
             return Err(invalid());
