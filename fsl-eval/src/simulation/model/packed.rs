@@ -217,7 +217,7 @@ enum PackedValueType {
         bits: u8,
     },
     Option {
-        payload: Box<PackedValueType>,
+        payload: SharedArc<PackedValueType>,
         payload_type: StorageBox<ValueType>,
     },
     Collection {
@@ -225,20 +225,41 @@ enum PackedValueType {
         minimum: u64,
         maximum: u64,
         length_bits: u8,
-        element: Box<PackedValueType>,
+        element: SharedArc<PackedValueType>,
         collection_type: StorageBox<CollectionType>,
     },
     Map {
         minimum: u64,
         maximum: u64,
         length_bits: u8,
-        key: Box<PackedValueType>,
-        value: Box<PackedValueType>,
+        key: SharedArc<PackedValueType>,
+        value: SharedArc<PackedValueType>,
         map_type: StorageBox<MapType>,
     },
 }
 
 impl PackedLayout {
+    /// Estimate retained schema descriptor bytes from actual vector
+    /// capacities. Shared `StorageBox` payloads are counted as handles; their
+    /// backing values belong to the checked model and are not double charged.
+    #[must_use]
+    #[implements("FR-101-AC-22")]
+    pub fn estimated_descriptor_bytes(&self) -> usize {
+        self.schema.estimated_resident_bytes()
+    }
+
+    /// Fixed packed-row buffer size in bytes, including word padding.
+    #[must_use]
+    #[implements("FR-101-AC-21")]
+    pub fn packed_row_bytes(&self) -> usize {
+        self.schema
+            .bit_len
+            .saturating_add(63)
+            .checked_div(64)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(8)
+    }
+
     /// Derive the fixed layout from checked population and field declarations;
     /// `None` when they have no finite packed form.
     ///
@@ -255,20 +276,20 @@ impl PackedLayout {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<Self>, Stop> {
-        let mut packed_populations = Vec::with_capacity(populations.len());
+        let mut packed_populations = fallible_vec(populations.len())?;
         let mut bit_len = 0usize;
         for population in populations {
             let Some(object_keys) = universes.get(&population.key) else {
                 return Ok(None);
             };
-            let mut objects = Vec::with_capacity(object_keys.len());
+            let mut objects = fallible_vec(object_keys.len())?;
             for object_key in object_keys {
-                let mut variants = Vec::with_capacity(population.member_types.len());
+                let mut variants = fallible_vec(population.member_types.len())?;
                 for type_identity in &population.member_types {
                     let Some(declared) = fields.get(type_identity) else {
                         return Ok(None);
                     };
-                    let mut packed_fields = Vec::with_capacity(declared.len());
+                    let mut packed_fields = fallible_vec(declared.len())?;
                     let mut variant_bits = 0usize;
                     for field in declared.iter() {
                         let Some(value) = PackedValueType::new(
@@ -586,6 +607,64 @@ impl PackedLayout {
     }
 }
 
+impl PackedSchema {
+    #[implements("FR-101-AC-22")]
+    fn estimated_resident_bytes(&self) -> usize {
+        let mut bytes = std::mem::size_of::<Self>().saturating_add(
+            self.populations
+                .capacity()
+                .saturating_mul(std::mem::size_of::<PackedPopulation>()),
+        );
+        for population in &self.populations {
+            bytes = bytes
+                .saturating_add(std::mem::size_of_val(&population.key))
+                .saturating_add(
+                    population
+                        .objects
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<PackedObject>()),
+                );
+            for object in &population.objects {
+                bytes = bytes
+                    .saturating_add(std::mem::size_of_val(&object.key))
+                    .saturating_add(
+                        object
+                            .variants
+                            .capacity()
+                            .saturating_mul(std::mem::size_of::<PackedObjectType>()),
+                    );
+                for variant in &object.variants {
+                    bytes = bytes
+                        .saturating_add(std::mem::size_of_val(&variant.identity))
+                        .saturating_add(
+                            variant
+                                .fields
+                                .capacity()
+                                .saturating_mul(std::mem::size_of::<PackedField>()),
+                        );
+                    for field in &variant.fields {
+                        bytes = bytes
+                            .saturating_add(std::mem::size_of_val(&field.key))
+                            .saturating_add(field.value.estimated_resident_bytes());
+                    }
+                }
+            }
+        }
+        bytes
+    }
+}
+
+#[implements("FR-101-AC-21")]
+fn fallible_vec<T>(capacity: usize) -> Result<Vec<T>, Stop> {
+    let mut values = Vec::new();
+    values.try_reserve_exact(capacity).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: capacity.saturating_mul(std::mem::size_of::<T>()),
+        })
+    })?;
+    Ok(values)
+}
+
 /// The result of one kernel operation, with its stop as the error.
 fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
     match outcome {
@@ -595,6 +674,57 @@ fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
 }
 
 impl PackedValueType {
+    #[implements("FR-101-AC-21")]
+    fn try_shared(value: Self) -> Result<SharedArc<Self>, Stop> {
+        SharedArc::try_new(value).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: std::mem::size_of::<Self>(),
+            })
+        })
+    }
+
+    #[implements("FR-101-AC-22")]
+    fn estimated_resident_bytes(&self) -> usize {
+        let inline = std::mem::size_of::<Self>();
+        match self {
+            Self::Boolean | Self::Binary64 | Self::Integer { .. } => inline,
+            Self::Enum { variants, .. } => inline.saturating_add(
+                variants
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<filament_exact::VariantId>()),
+            ),
+            Self::Reference { references, .. } => inline.saturating_add(
+                references
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<ObjectReference>()),
+            ),
+            Self::Option {
+                payload,
+                payload_type,
+            } => inline
+                .saturating_add(std::mem::size_of::<ValueType>())
+                .saturating_add(payload.estimated_resident_bytes())
+                .saturating_add(std::mem::size_of_val(&**payload_type)),
+            Self::Collection {
+                element,
+                collection_type,
+                ..
+            } => inline
+                .saturating_add(element.estimated_resident_bytes())
+                .saturating_add(std::mem::size_of_val(&**collection_type)),
+            Self::Map {
+                key,
+                value,
+                map_type,
+                ..
+            } => inline
+                .saturating_add(key.estimated_resident_bytes())
+                .saturating_add(value.estimated_resident_bytes())
+                .saturating_add(std::mem::size_of_val(&**map_type)),
+        }
+    }
+
+    #[implements("FR-101-AC-21")]
     fn new(
         value_type: &ValueType,
         references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
@@ -640,15 +770,22 @@ impl PackedValueType {
                 })
             }
             ValueType::Enum(shape) => {
-                let variants: Vec<_> = shape.variants().cloned().collect();
+                let mut variants = fallible_vec(shape.variants().len())?;
+                variants.extend(shape.variants().iter().cloned());
                 bits_for_count(variants.len()).map(|bits| Self::Enum { bits, variants })
             }
-            ValueType::Reference(target) => references.get(target).and_then(|references| {
-                bits_for_count(references.len()).map(|bits| Self::Reference {
-                    bits,
-                    references: references.clone(),
-                })
-            }),
+            ValueType::Reference(target) => {
+                if let Some(references) = references.get(target) {
+                    let mut owned = fallible_vec(references.len())?;
+                    owned.extend(references.iter().cloned());
+                    bits_for_count(owned.len()).map(|bits| Self::Reference {
+                        bits,
+                        references: owned,
+                    })
+                } else {
+                    None
+                }
+            }
             ValueType::Option(payload) => {
                 let Some(inner) =
                     Self::new(payload, references, binary64, depth + 1, bounds, storage)?
@@ -656,7 +793,7 @@ impl PackedValueType {
                     return Ok(None);
                 };
                 Some(Self::Option {
-                    payload: Box::new(inner),
+                    payload: Self::try_shared(inner)?,
                     payload_type: StorageBox::admitted(
                         payload.checked_copy(bounds, storage)?,
                         bounds,
@@ -688,7 +825,7 @@ impl PackedValueType {
                     minimum,
                     maximum,
                     length_bits,
-                    element: Box::new(element),
+                    element: Self::try_shared(element)?,
                     collection_type: StorageBox::admitted(
                         collection.checked_copy(bounds, storage)?,
                         bounds,
@@ -724,8 +861,8 @@ impl PackedValueType {
                     minimum,
                     maximum,
                     length_bits,
-                    key: Box::new(key),
-                    value: Box::new(value),
+                    key: Self::try_shared(key)?,
+                    value: Self::try_shared(value)?,
                     map_type: StorageBox::admitted(
                         map.checked_copy(bounds, storage)?,
                         bounds,
@@ -1435,6 +1572,10 @@ mod tests {
     #[trace("FR-101-AC-21")]
     #[test]
     fn packed_word_codec_is_little_endian_and_checks_fragments() {
+        assert!(matches!(
+            fallible_vec::<u64>(usize::MAX),
+            Err(Stop::Physical(PhysicalStop::Allocation { .. }))
+        ));
         let mut writer = BitWriter::with_capacity(69).expect("two-word row allocation");
         writer.write(0x0123_4567_89ab_cdef, 64);
         writer.write(0b1_0101, 5);
@@ -1499,6 +1640,34 @@ mod tests {
                 ));
                 assert_typed_round_trip(value_type, value);
             }
+
+            let nested_collection = CollectionType::new(
+                CollectionKind::Sequence,
+                range(),
+                Some(filament_exact::CardinalityBound::new(0, 2).expect("valid bound")),
+            );
+            let nested_payload_type = ValueType::Collection(admitted(
+                nested_collection
+                    .checked_copy(bounds, storage)
+                    .expect("nested collection type copies"),
+            ));
+            let nested_collection_value = completed(form_collection(
+                &nested_collection,
+                vec![Value::Integer(Integer::from(2_i64))],
+                bounds,
+                storage,
+            ))
+            .expect("nested collection value is admitted");
+            let nested_option = option_value(
+                &nested_payload_type,
+                Some(Value::Collection(nested_collection_value)),
+            );
+            let nested_option_type = ValueType::Option(admitted(
+                nested_payload_type
+                    .checked_copy(bounds, storage)
+                    .expect("nested option payload copies"),
+            ));
+            assert_typed_round_trip(nested_option_type, nested_option);
 
             let map_type = MapType::new(range(), range(), bound).expect("leaf map key type");
             let map_value = from_admitted_map(
@@ -1661,6 +1830,8 @@ mod tests {
     #[test]
     fn bounded_integer_layout_round_trips_and_is_injective() {
         let layout = layout(integer_type(-100, 100));
+        assert!(layout.estimated_descriptor_bytes() >= std::mem::size_of::<PackedSchema>());
+        assert_eq!(layout.packed_row_bytes(), 8, "rows pad to one u64 word");
         let states: Vec<_> = (-100..=100).map(state).collect();
         let packed: Vec<_> = states
             .iter()

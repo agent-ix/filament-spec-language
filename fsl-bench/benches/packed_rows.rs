@@ -72,6 +72,25 @@ fn production(c: &mut Criterion) {
         let (layout, state, packed) = packed_fixture(&system, &bounds);
         let label = format!("{category}/{objects}x{fields}");
         let total_fields = objects.saturating_mul(fields);
+        let descriptor_bytes = layout.estimated_descriptor_bytes();
+        let row_bytes = layout.packed_row_bytes();
+        let descriptor_row_equivalent = descriptor_bytes.div_ceil(row_bytes.max(1));
+        let retained = [1_usize, 100, 1_000].map(|states| {
+            let fixed_index = ModelRowArena::one_row_storage_bytes(0);
+            let per_row = row_bytes
+                .saturating_add(std::mem::size_of::<fsl_eval_kernel::model_rows::ModelRowId>())
+                .saturating_add(std::mem::size_of::<u64>() * 2)
+                .saturating_add(std::mem::size_of::<usize>() * 4);
+            (
+                states,
+                descriptor_bytes
+                    .saturating_add(fixed_index)
+                    .saturating_add(per_row.saturating_mul(states)),
+            )
+        });
+        eprintln!(
+            "packed row estimate {label}: descriptor={descriptor_bytes}B, row={row_bytes}B, pack_scratch={row_bytes}B, descriptor_row_equivalent={descriptor_row_equivalent}, estimated_retained_for_1_100_1000_states={retained:?}"
+        );
         group.throughput(Throughput::Elements(
             u64::try_from(total_fields).unwrap_or(u64::MAX),
         ));

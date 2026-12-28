@@ -212,8 +212,7 @@ use filament_checked::model::operation::OperationDeclaration;
 use filament_checked::model::operation::OperationKey;
 use filament_exact::{
     Bounds, ClockPlaceReference, EffectiveId, Integer, IntegerArithmetic, IntegerInterval, NodeKey,
-    ObjectReference, PhysicalStop, Refusal, Stop, StorageBox, StorageBudget, Undefined, UniverseId,
-    Value,
+    ObjectReference, Refusal, Stop, StorageBox, StorageBudget, Undefined, UniverseId, Value,
     ValueType,
 };
 use filament_semantic_value::bound::DomainKey;
@@ -3741,6 +3740,7 @@ impl<'a> ModelSystem<'a> {
         self.packed_layout_for(true, ctx)
     }
 
+    #[implements("FR-101-AC-21")]
     fn packed_layout_for(
         &self,
         binary64: bool,
@@ -3772,15 +3772,19 @@ impl<'a> ModelSystem<'a> {
                         ctx.builder(),
                     ) {
                         Ok(reference) => reference,
-                        Err(AdmissionFailure::Stopped(stop)) => {
+                        Err(AdmissionFailure::Stopped(stop @ Stop::Cancelled { .. })) => {
                             return Err(ExpansionFailure::from_stop(stop));
                         }
+                        Err(AdmissionFailure::Stopped(_)) => return Ok(None),
                         Err(AdmissionFailure::Recorded(record)) => {
                             return Err(ExpansionFailure::Stopped(record));
                         }
                         Err(_) => continue,
                     };
                     if !values.contains(&reference) {
+                        if values.try_reserve(1).is_err() {
+                            return Ok(None);
+                        }
                         values.push(reference);
                     }
                 }
@@ -3801,8 +3805,10 @@ impl<'a> ModelSystem<'a> {
                 Err(_) => return Ok(None),
             },
             Ok(None) => None,
-            Err(Stop::Physical(PhysicalStop::Allocation { .. })) => return Ok(None),
-            Err(stop) => return Err(ExpansionFailure::from_stop(stop)),
+            Err(stop @ Stop::Cancelled { .. }) => {
+                return Err(ExpansionFailure::from_stop(stop));
+            }
+            Err(_) => return Ok(None),
         };
         Ok(cache.get_or_init(|| layout).clone())
     }
@@ -3818,9 +3824,11 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
     ) -> Result<Option<PackedModelState>, ExpansionFailure> {
         match self.packed_layout(ctx)? {
-            Some(layout) => layout
-                .pack(state.state(), ctx.bounds(), ctx.builder())
-                .map_err(ExpansionFailure::from_stop),
+            Some(layout) => match layout.pack(state.state(), ctx.bounds(), ctx.builder()) {
+                Ok(packed) => Ok(packed),
+                Err(stop @ Stop::Cancelled { .. }) => Err(ExpansionFailure::from_stop(stop)),
+                Err(_) => Ok(None),
+            },
             None => Ok(None),
         }
     }
@@ -6690,10 +6698,15 @@ impl TransitionSystem for ModelSystem<'_> {
         ctx: &EvalContext<'_>,
     ) -> Result<Option<crate::simulation::PackedPayload>, ExpansionFailure> {
         if let Some(layout) = self.packed_layout_for(false, ctx)? {
-            if let Some(snapshot) =
-                PackedModelSnapshot::pack(layout, state, ctx.bounds(), ctx.builder())
-                    .map_err(ExpansionFailure::from_stop)?
-            {
+            let snapshot =
+                match PackedModelSnapshot::pack(layout, state, ctx.bounds(), ctx.builder()) {
+                    Ok(snapshot) => snapshot,
+                    Err(stop @ Stop::Cancelled { .. }) => {
+                        return Err(ExpansionFailure::from_stop(stop));
+                    }
+                    Err(_) => None,
+                };
+            if let Some(snapshot) = snapshot {
                 return Ok(Some(crate::simulation::PackedPayload::new(snapshot)));
             }
         }
