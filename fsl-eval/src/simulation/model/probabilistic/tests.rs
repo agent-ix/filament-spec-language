@@ -1570,7 +1570,7 @@ fn sampled_walk_memo_performance() {
                 samples: 8,
                 max_steps: 32,
             },
-            Some(16 * 1024),
+            Some(1024 * 1024),
         ),
     ];
 
@@ -1622,8 +1622,18 @@ fn sampled_walk_memo_performance() {
         )
         .expect("the counters-only sample request completes");
         let stats = memo.ordered_cache_stats();
+        let lookup_count = stats.hits.saturating_add(stats.misses);
+        let hit_ratio = f64::from(u32::try_from(stats.hits).unwrap_or(u32::MAX))
+            / f64::from(u32::try_from(lookup_count.max(1)).unwrap_or(u32::MAX));
+        if name == "low-reuse-8x32-16k-bound" {
+            assert!(stats.hits > 0, "the richer control has reusable states");
+            assert!(
+                stats.refused_admissions > 0,
+                "the finite cache bound rejects later entries"
+            );
+        }
         eprintln!(
-            "QSL-5068 workload={name} seed=719 cached_median_us={} native_median_us={} speedup={speedup:.3}x cache_hits={} cache_misses={} refused_admissions={}",
+            "QSL-5068 workload={name} seed=719 cached_median_us={} native_median_us={} speedup={speedup:.3}x cache_hits={} cache_misses={} hit_ratio={hit_ratio:.3} refused_admissions={}",
             cached.as_micros(),
             native.as_micros(),
             stats.hits,
@@ -1709,7 +1719,8 @@ fn ordered_walk_cache_polls_cancellation_before_a_hit() {
 #[trace("FR-634-AC-11")]
 #[test]
 fn ordered_walk_cache_replays_route_dispatch_charges_on_a_hit() {
-    use crate::simulation::model::WalkMemo;
+    use crate::simulation::model::{identity_limits, WalkMemo};
+    use crate::simulation::order::expand;
 
     let world = World::new(&world::link());
     let system = world.system();
@@ -1729,7 +1740,17 @@ fn ordered_walk_cache_replays_route_dispatch_charges_on_a_hit() {
     );
     memo.ordered_expansion(&system, &state, &key, &mut ctx)
         .expect("the cache hit replays the expansion charges");
-    assert_eq!(ctx.dispatch_count(), first_dispatches * 2);
+    let cached_next_dispatch = ctx.begin_dispatch().expect("the dispatch after the hit");
+
+    let mut uncached_ctx = live_context();
+    expand(&system, &state, identity_limits(), &mut uncached_ctx)
+        .expect("the first reference expansion succeeds");
+    expand(&system, &state, identity_limits(), &mut uncached_ctx)
+        .expect("the second reference expansion succeeds");
+    let uncached_next_dispatch = uncached_ctx
+        .begin_dispatch()
+        .expect("the dispatch after two reference expansions");
+    assert_eq!(cached_next_dispatch, uncached_next_dispatch);
     assert_eq!(memo.ordered_cache_stats().hits, 1);
 }
 
@@ -1780,6 +1801,99 @@ fn ordered_walk_cache_does_not_keep_undefined_findings() {
         evaluation: std::sync::Arc::new(ClauseOutcome::NotBoolean),
     };
     assert!(!super::super::ordered_findings_are_cacheable(&[undefined]));
+}
+
+#[trace("FR-634-AC-11")]
+#[test]
+fn sampled_undefined_invariant_finding_matches_the_uncached_route() {
+    use crate::simulation::model::{
+        sample_model_runs_observed_with_memo, ModelFinding, SampledRuns, WalkMemo,
+    };
+    use crate::simulation::BOUND_POSITIONS;
+    use filament_semantic_value::checking::CheckMode;
+
+    let mut model = world::link();
+    model.body.push_str(
+        "function quotient using v(divisor: Integer): Integer pure { 2 div divisor }\n\
+         invariant Uncertain using v on M::Msg at current { quotient(0) > 0 }\n",
+    );
+    let world = World::with_check_mode(
+        &model,
+        &[("d", "filament.value.integer-division.truncating/v1")],
+        CheckMode::Kernel,
+    );
+    let system = world.system();
+    let sampler = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .expect("the pinned sampler");
+    let runs = SampledRuns {
+        seed: 719,
+        samples: 1,
+        max_steps: 1,
+    };
+    let memo = WalkMemo::new();
+    let cached = sample_model_runs_observed_with_memo(
+        &system,
+        BOUND_POSITIONS,
+        &sampler,
+        runs,
+        || false,
+        (),
+        Some(&memo),
+        &mut live_context(),
+    )
+    .expect("the cached route reports the undefined invariant");
+    let uncached = sample_model_runs_observed_with_memo(
+        &system,
+        BOUND_POSITIONS,
+        &sampler,
+        runs,
+        || false,
+        (),
+        None,
+        &mut live_context(),
+    )
+    .expect("the native route reports the undefined invariant");
+    assert_eq!(cached.coverage.states, uncached.coverage.states);
+    assert_eq!(cached.coverage.transitions, uncached.coverage.transitions);
+    assert_eq!(cached.coverage.choices, uncached.coverage.choices);
+    assert!(
+        cached.coverage.choices > 0,
+        "the one-step horizon has a choice"
+    );
+    assert_eq!(cached.stopped, uncached.stopped);
+    assert_eq!(cached.stop_limits, uncached.stop_limits);
+    assert_eq!(cached.traces.len(), uncached.traces.len());
+    let (actual, expected) = (&cached.traces[0], &uncached.traces[0]);
+    assert_eq!(actual.initial, expected.initial);
+    assert_eq!(actual.steps, expected.steps);
+    assert_eq!(actual.findings.len(), expected.findings.len());
+    assert!(actual.findings.iter().any(|entry| entry
+        .findings
+        .iter()
+        .any(|finding| matches!(finding, ModelFinding::InvariantUndetermined { .. }))));
+    assert_eq!(memo.ordered_cache_stats().hits, 0);
+    assert!(memo.ordered_cache_stats().misses > 0);
+    for (actual, expected) in actual.findings.iter().zip(&expected.findings) {
+        assert_eq!(actual.state, expected.state);
+        assert_eq!(actual.depth, expected.depth);
+        let (bounds, storage) = crate::test_support::context();
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                projected_nodes: 1_000_000,
+            },
+        );
+        assert!(crate::simulation::model::model_findings_equal_admitted(
+            &actual.findings,
+            &expected.findings,
+            &bounds,
+            &storage,
+            &mut owner,
+        )
+        .expect("the undefined finding comparison admits"));
+    }
 }
 
 #[trace("FR-634-AC-8", "FR-634-AC-11")]

@@ -227,6 +227,22 @@ impl World {
         Self::checked(model, profiles, &[], &crate::value::S6aRewardEvaluator)
     }
 
+    /// `model` checked in a selected mode with the declared profiles.
+    pub(crate) fn with_check_mode(
+        model: &Model,
+        profiles: &[(&str, &str)],
+        check_mode: CheckMode,
+    ) -> Self {
+        Self::check_documents(
+            model,
+            profiles,
+            model.document_with(&[]),
+            &[],
+            &crate::value::S6aRewardEvaluator,
+            check_mode,
+        )
+    }
+
     /// Give the model population the supplied finite identity universe. The
     /// initial snapshot remains the one declared by `model`.
     pub(crate) fn with_universe_keys(mut self, keys: &[&str]) -> Self {
@@ -265,6 +281,7 @@ impl World {
             model.document_with(queries),
             &[],
             evaluator,
+            CheckMode::Linked,
         )
     }
 
@@ -282,6 +299,7 @@ impl World {
             document,
             extra,
             &crate::value::S6aRewardEvaluator,
+            CheckMode::Linked,
         )
     }
 
@@ -291,6 +309,7 @@ impl World {
         document: Json,
         extra: &[(&str, Json)],
         evaluator: &dyn fsl_semantics::model::reward::RewardEvaluator,
+        check_mode: CheckMode,
     ) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let bounds = crate::simulation::test_route::bounds();
@@ -350,7 +369,7 @@ impl World {
             .link_dispatch(ModelNormalizationLimits::default(), &bounds, &storage)
             .unwrap_or_else(|refusals| panic!("the dispatch links: {refusals:#?}"));
         let graph = declarations
-            .check(CheckMode::Linked, CheckingLimits::default(), evaluator)
+            .check(check_mode, CheckingLimits::default(), evaluator)
             .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:#?}"));
 
         let header = json!({"identity": model.package});

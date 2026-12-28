@@ -8022,7 +8022,6 @@ impl WalkMemo {
 
     fn reserve_ordered(&self, bytes: u64) -> Option<filament_exact::StorageLease> {
         if self.saturated.get() || bytes > self.cache_bound {
-            self.saturated.set(true);
             let mut counters = self.counters.get();
             counters.refused_admissions = counters.refused_admissions.saturating_add(1);
             self.counters.set(counters);
