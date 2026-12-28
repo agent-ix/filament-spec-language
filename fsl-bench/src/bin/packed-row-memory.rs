@@ -48,15 +48,17 @@ fn measure_restore(
         .retained_bytes(bounds, &storage)
         .expect("restored state measurement succeeds")
         .expect("restored state is measurable");
+    let retained_allocator_bytes =
+        u64::try_from(allocations.bytes_current).expect("restored allocations are nonnegative");
     let transient_over_output = allocations
         .bytes_max
-        .saturating_sub(allocations.bytes_current);
+        .saturating_sub(retained_allocator_bytes);
     println!(
         "shape=100x4 fields=400 row_bytes={} descriptor_bytes={} restore_output_retained_bytes={} restore_allocated_bytes={} restore_peak_allocated_bytes={} restore_transient_over_output_bytes={}",
         layout.packed_row_bytes(),
         layout.estimated_descriptor_bytes(),
         output_bytes,
-        allocations.bytes_allocated,
+        allocations.bytes_total,
         allocations.bytes_max,
         transient_over_output,
     );
