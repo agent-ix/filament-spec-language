@@ -87,7 +87,7 @@ pub use replay::{replay_with_limits, replay_with_limits_and_cancel};
 #[doc(hidden)]
 pub use prove::{
     verify_native_prove_terminal, NativeProofError, NativeProofTerminal, NativeTerminalCommitment,
-    VerifiedNativeProof,
+    ProofProjectionLimit, VerifiedNativeProof,
 };
 pub use request_shape::{request_example, RequestExampleError};
 pub use wire::{
