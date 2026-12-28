@@ -41,7 +41,7 @@ pub(super) fn convert(
 #[cfg(test)]
 mod tests {
     use filament_exact::{
-        Cancel, CancelCause, DecimalType, FloatType, IeeeFlags, IeeeWidth, Integer,
+        Cancel, CancelCause, DecimalType, FloatType, IeeeFlag, IeeeFlags, IeeeWidth, Integer,
         IntegerInterval, Rational, RationalDomain, RoundingMode, SemanticStop, Undefined,
         ValueLimits,
     };
