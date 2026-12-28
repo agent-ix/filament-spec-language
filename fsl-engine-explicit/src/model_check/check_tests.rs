@@ -165,7 +165,7 @@ mod worker_determinism_tests {
     }
 
     #[test]
-    #[trace("FR-1070-AC-6", "FR-1070-AC-9")]
+    #[trace("FR-1070-AC-7")]
     fn native_preparation_stop_is_typed_and_does_not_fall_back() {
         let (world, letters) = finite_safety_world();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -188,14 +188,20 @@ mod worker_determinism_tests {
         );
         request.subject = subject;
 
-        let refusal = with_ctx(|ctx| check_model(request, ctx))
-            .expect_err("a native preparation stop is returned without reference fallback");
+        let outcome = with_ctx(|ctx| check_model(request, ctx))
+            .expect("a native preparation stop settles the run");
         assert_eq!(calls.load(Ordering::Relaxed), 1);
-        let ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(stop)) = refusal else {
-            panic!("expected the native preparation stop, got {refusal:?}");
+        let ModelCheckOutcome::Stopped { stop, stats } = outcome else {
+            panic!("expected the native preparation stop, got {outcome:?}");
         };
+        assert_eq!(stop.cause, StopCause::StorageLimit);
         assert_eq!(stop.setting, Some("model_check.native_prepare_code_bytes"));
         assert_eq!(stop.bound, Some(0));
+        assert!(stop.needed.as_ref().is_some_and(|needed| {
+            needed.amount == filament_exact::Needed::AtLeast(1)
+                && needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
+        }));
+        assert_eq!(stats.product_states, 0);
     }
 
     #[test]
