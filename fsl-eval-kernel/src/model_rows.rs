@@ -967,22 +967,19 @@ mod tests {
         let right = ModelRowArena::new();
         let left_row = left.intern(b"same row").expect("row allocation");
         let right_row = right.intern(b"same row").expect("row allocation");
-        let left_key = ProductKey::new_scoped(
-            &left,
-            vec![left_row],
-            std::sync::Arc::from(&b"schema-a"[..]),
-        )
-        .expect("one owner");
+        let left_key =
+            ProductKey::new_scoped(&left, vec![left_row], triomphe::Arc::from(&b"schema-a"[..]))
+                .expect("one owner");
         let same_schema = ProductKey::new_scoped(
             &right,
             vec![right_row.clone()],
-            std::sync::Arc::from(&b"schema-a"[..]),
+            triomphe::Arc::from(&b"schema-a"[..]),
         )
         .expect("one owner");
         let other_schema = ProductKey::new_scoped(
             &right,
             vec![right_row],
-            std::sync::Arc::from(&b"schema-b"[..]),
+            triomphe::Arc::from(&b"schema-b"[..]),
         )
         .expect("one owner");
         assert!(left_key
