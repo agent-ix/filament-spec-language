@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Suspend and resume the native collection iterator at checked body edges.
 
-use filament_exact::{Bounds, CollectionValue, StorageBudget, StorageLease, Value, ValueArc};
+use filament_exact::{
+    Bounds, CollectionValue, DecimalLoss, StorageBudget, StorageLease, Value, ValueArc,
+};
 use fsl_eval_kernel::collections::{
-    Absorbed, Finished, Flow, Iteration, Shape, Spec, ValueCollectionHalt,
+    sum_exact, Absorbed, Finished, Flow, Iteration, Shape, Spec, ValueCollectionHalt,
 };
 
 use crate::law::CollectionVisit;
@@ -19,6 +21,7 @@ pub(super) struct State<'program, 'source> {
 
 pub(super) enum Step<'program, 'source> {
     Visit(State<'program, 'source>, Value),
+    Observed(State<'program, 'source>, DecimalLoss),
     Complete(Value),
 }
 
@@ -58,9 +61,16 @@ impl<'program, 'source> State<'program, 'source> {
                 }
                 _ => {}
             }
-            let absorbed = self.native.absorb(&self.spec, result, |_, _| {
-                Err(ValueCollectionHalt::Fault("proof-iteration-sum-unexpected"))
+            let mut observation = None;
+            let absorbed = self.native.absorb(&self.spec, result, |total, summand| {
+                let (value, loss) = sum_exact(self.spec.value_type(), total, summand, &scope)
+                    .ok_or(ValueCollectionHalt::Fault("proof-iteration-sum-type"))??;
+                observation = loss;
+                Ok::<_, ValueCollectionHalt>(value)
             })?;
+            if let Some(loss) = observation {
+                return Ok(Step::Observed(self, loss));
+            }
             if let Absorbed::Exit { found } = absorbed {
                 return Ok(Step::Complete(Value::Boolean(found)));
             }

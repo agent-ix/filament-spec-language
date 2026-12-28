@@ -238,6 +238,17 @@ impl<'program, 'source> Goal<'program, 'source> {
                 let instruction = state.instruction;
                 let law = state.law;
                 match state.advance(result, (bounds, storage)) {
+                    Ok(iteration::Step::Observed(state, loss)) => {
+                        let observe = observe.as_mut().ok_or_else(|| {
+                            Diagnostic::at(DiagnosticCode::MissingMember, instruction.origin())
+                        })?;
+                        let [body] = instruction.children() else {
+                            return Err(invalid().into());
+                        };
+                        let reached = program.blocks()[body.0.ordinal() as usize].exit().site();
+                        observe(reached, ScalarObservation::DecimalLoss(loss))?;
+                        advancing = Some((state, None));
+                    }
                     Ok(iteration::Step::Visit(state, element)) => {
                         let [body] = instruction.children() else {
                             return Err(invalid().into());
@@ -500,6 +511,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                             | CollectionVisit::Forall
                             | CollectionVisit::Filter
                             | CollectionVisit::Map
+                            | CollectionVisit::Sum
                     ) {
                         return Ok(Eval::Incomplete(instruction.site(), Cause::Unsupported));
                     }
@@ -584,6 +596,23 @@ impl<'program, 'source> Goal<'program, 'source> {
                 Eval::Refused(site, Cause::Semantic(law, reason)),
             ),
             ValueCollectionHalt::Stop(stop) => Err(stop.into()),
+            ValueCollectionHalt::SumSeedOutOfDomain => {
+                let [body] = instruction.children() else {
+                    return Err(Diagnostic::at(
+                        DiagnosticCode::InvalidProgram,
+                        instruction.origin(),
+                    )
+                    .into());
+                };
+                let reached = self.program().blocks()[body.0.ordinal() as usize]
+                    .exit()
+                    .site();
+                let reason = SemanticStop::Undefined(filament_exact::Undefined::SumOutOfDomain);
+                self.reify(
+                    self.evidence(),
+                    Eval::Undefined(reached, Cause::Semantic(law, reason)),
+                )
+            }
             _ => Err(Diagnostic::at(DiagnosticCode::InvalidProgram, instruction.origin()).into()),
         }
     }

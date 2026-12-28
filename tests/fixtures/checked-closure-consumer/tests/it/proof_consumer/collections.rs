@@ -5,6 +5,46 @@ use super::*;
 
 #[test]
 #[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_collection_sum_uses_the_exact_native_accumulator() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function total using v(items: Sequence<Integer>[0, 3]): Integer pure {
+    sum<Integer>(element in items: element)
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+        for (items, expected) in [(&[][..], 0_i64), (&[7_i64, -3, 7][..], 11)] {
+            let evaluated = goal
+                .evaluate(|_, site| {
+                    let ValueType::Collection(domain) = site.read().domain() else {
+                        panic!("the original input is a sequence");
+                    };
+                    let filament_exact::Outcome::Completed(argument) = form_collection(
+                        domain,
+                        items
+                            .iter()
+                            .map(|value| Value::Integer(Integer::from(*value)))
+                            .collect(),
+                        &bounds,
+                        &storage,
+                    ) else {
+                        panic!("the input sequence is admitted");
+                    };
+                    Eval::Val(argument, ())
+                })
+                .unwrap();
+            assert!(
+                matches!(evaluated, Eval::Val(GoalValue::Defined(Value::Integer(value)), ()) if value == Integer::from(expected))
+            );
+        }
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
 fn generated_collection_map_returns_each_reached_element_in_order() {
     let (bounds, storage) = execution();
     let source = r#"language "ix:native" edition "1-draft";

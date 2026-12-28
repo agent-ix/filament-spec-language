@@ -68,32 +68,53 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 target.2,
                 ValueType::Collection(result) if source_domain.kind() == result.kind()
             ),
+            Some(CollectionVisit::Sum) => fsl_eval_kernel::collections::is_exact_sum(target.2),
             _ => false,
         };
         if !valid_result {
             return Err(self.invalid());
         }
-        let body_domain = match law.collection_visit() {
-            Some(CollectionVisit::Map) => {
-                let ValueType::Collection(result) = target.2 else {
-                    return Err(self.invalid());
+        let result = match law.collection_visit() {
+            Some(CollectionVisit::Sum) => {
+                let package = self.original.occurrence().package();
+                let subject = match body {
+                    CheckedTerm::Reference { target } => {
+                        &super::super::producer::original_node(package, target, self.bounds)?
+                            .ok_or_else(|| self.missing())?
+                            .semantic_type
+                    }
+                    CheckedTerm::Application { result_type, .. } => result_type,
+                    CheckedTerm::Literal { type_id, .. } => type_id,
+                    _ => return Err(self.missing()),
                 };
-                result.element()
+                let result = self.result_site(body, subject, Placement::Inferred)?;
+                if !law.admits_exact_sum(result.2, target.2) {
+                    return Err(self.invalid());
+                }
+                result
             }
-            _ => &BOOLEAN_DOMAIN,
+            visit => {
+                let domain = match (visit, target.2) {
+                    (Some(CollectionVisit::Map), ValueType::Collection(result)) => result.element(),
+                    _ => &BOOLEAN_DOMAIN,
+                };
+                let read = ReadSite::project(
+                    self.original.occurrence(),
+                    self.original.phase(),
+                    self.original.lane(),
+                    body,
+                    domain,
+                );
+                let shape = self.builder.project_shape(
+                    read,
+                    self.declarations,
+                    self.bounds,
+                    self.storage,
+                )?;
+                let site = self.site_at(body, shape, domain)?;
+                (site, shape, domain)
+            }
         };
-        let read = ReadSite::project(
-            self.original.occurrence(),
-            self.original.phase(),
-            self.original.lane(),
-            body,
-            body_domain,
-        );
-        let shape =
-            self.builder
-                .project_shape(read, self.declarations, self.bounds, self.storage)?;
-        let site = self.site_at(body, shape, body_domain)?;
-        let result = (site, shape, body_domain);
         let child = self.child(None)?;
         self.open_region(child.0, result, None, &[element])?;
         let (slot, _) = self

@@ -213,7 +213,35 @@ impl<'a> CatalogLaw<'a> {
             OperationId::CollectionFilter => Some(CollectionVisit::Filter),
             OperationId::CollectionForall => Some(CollectionVisit::Forall),
             OperationId::CollectionMap => Some(CollectionVisit::Map),
+            OperationId::CollectionSumInteger
+            | OperationId::CollectionSumRational
+            | OperationId::CollectionSumDecimal => Some(CollectionVisit::Sum),
             _ => None,
+        }
+    }
+
+    pub(crate) fn admits_exact_sum(&self, summand: &ValueType, total: &ValueType) -> bool {
+        match self.operation {
+            OperationId::CollectionSumInteger => matches!(
+                (summand, total),
+                (
+                    ValueType::Integer | ValueType::Int(_),
+                    ValueType::Integer | ValueType::Int(_)
+                )
+            ),
+            OperationId::CollectionSumRational => {
+                matches!(
+                    (summand, total),
+                    (ValueType::Rational(_), ValueType::Rational(_))
+                )
+            }
+            OperationId::CollectionSumDecimal => {
+                matches!(
+                    (summand, total),
+                    (ValueType::Decimal(_), ValueType::Decimal(_))
+                )
+            }
+            _ => false,
         }
     }
 

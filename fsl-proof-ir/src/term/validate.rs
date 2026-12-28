@@ -238,23 +238,34 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                         let result_shape = self.slots[result.index as usize];
                         let result_domain = &shapes[result_shape.index as usize];
                         let output = instruction.outputs()[0].1;
-                        let valid_result =
-                            if law.collection_visit() == Some(crate::law::CollectionVisit::Map) {
-                                let Shape::Seq { elem, .. } = &shapes[output.index as usize] else {
-                                    return Err(invalid.into());
-                                };
-                                match (
-                                    self.shape_domains[elem.index as usize],
-                                    self.shape_domains[result_shape.index as usize],
-                                ) {
-                                    (Some(expected), Some(actual)) => {
-                                        expected.try_eq_bounded(actual, bounds, owner)?
-                                    }
-                                    _ => false,
-                                }
-                            } else {
-                                matches!(result_domain, Shape::Bool)
+                        let valid_result = if law.collection_visit()
+                            == Some(crate::law::CollectionVisit::Map)
+                        {
+                            let Shape::Seq { elem, .. } = &shapes[output.index as usize] else {
+                                return Err(invalid.into());
                             };
+                            match (
+                                self.shape_domains[elem.index as usize],
+                                self.shape_domains[result_shape.index as usize],
+                            ) {
+                                (Some(expected), Some(actual)) => {
+                                    expected.try_eq_bounded(actual, bounds, owner)?
+                                }
+                                _ => false,
+                            }
+                        } else if law.collection_visit() == Some(crate::law::CollectionVisit::Sum) {
+                            match (
+                                self.shape_domains[result_shape.index as usize],
+                                self.shape_domains[output.index as usize],
+                            ) {
+                                (Some(summand), Some(total)) => {
+                                    law.admits_exact_sum(summand, total)
+                                }
+                                _ => false,
+                            }
+                        } else {
+                            matches!(result_domain, Shape::Bool)
+                        };
                         if !instruction
                             .checked_application()
                             .is_some_and(|checked| std::ptr::eq(checked, law.checked()))
