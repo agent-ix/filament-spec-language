@@ -241,11 +241,8 @@ fn remainder_and_modulo_fast_paths_cover_every_integer_pair() {
         );
         let package = package_of(&source);
         let prepared = prepare(&package, &[function]);
-        assert!(
-            crate::common::unsupported_names(&prepared).is_empty(),
-            "{law}: {:?}",
-            prepared.unsupported()
-        );
+        let unsupported = crate::common::unsupported_names(&prepared);
+        assert!(unsupported.is_empty(), "{law}: {unsupported:?}");
 
         for a in -10..=10 {
             for b in divisor_range[0]..=divisor_range[1] {
