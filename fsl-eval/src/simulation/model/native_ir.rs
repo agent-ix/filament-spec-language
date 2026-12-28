@@ -2325,11 +2325,16 @@ mod packed_view_tests {
         let pre = NodeKind::<usize>::Pre(0);
         let kinds = [&local, &pre];
         let value_types = [&ValueType::Integer, &ValueType::Integer];
-        let mut field_domain = |_| None;
+        let mut field_domain = |_: &filament_semantic_value::declaration::FieldRef| None;
 
         assert_eq!(
-            integer_literal_contexts(&kinds, &value_types, |child| child, &mut field_domain)
-                .domain_hints[1],
+            integer_literal_contexts(
+                &kinds,
+                &value_types,
+                |child: usize| child,
+                &mut field_domain,
+            )
+            .domain_hints[1],
             None
         );
     }

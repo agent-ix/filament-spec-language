@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Shared CPU/GPU fixture for the native packed-row interchange contract.
+// Shared CPU/GPU fixture for the native packed-row interchange contract.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FieldDomain {
