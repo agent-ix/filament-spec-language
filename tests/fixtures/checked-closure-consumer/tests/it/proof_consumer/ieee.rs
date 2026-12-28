@@ -18,13 +18,8 @@ fn with_ieee_goal(
          profile v = \"filament.value.complete/v1\";\n\
          function probe using v({parameters}): {result} pure {{ {expression} }}\n"
     );
-    let package = compile_typed_value_fixture(
-        &source,
-        CheckMode::Kernel,
-        Some(DefinitionRole::IeeeProfile),
-        &bounds,
-        &storage,
-    );
+    // Checking selects the IEEE law from the declared float types.
+    let package = compile_typed_value_fixture(&source, CheckMode::Kernel, None, &bounds, &storage);
     with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
         assert!(goal
             .program()
@@ -77,7 +72,7 @@ fn assert_float(
 }
 
 #[test]
-#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+#[trace("FR-397-AC-4", "FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
 fn generated_ieee_arithmetic_preserves_width_order_rounding_and_reached_flags() {
     for (expression, single, double, expected) in [
         (
@@ -166,7 +161,7 @@ fn generated_ieee_arithmetic_preserves_width_order_rounding_and_reached_flags() 
 }
 
 #[test]
-#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+#[trace("FR-397-AC-15", "FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
 fn generated_ieee_fma_sqrt_and_negate_use_the_original_width() {
     use IeeeValue as F;
 
@@ -229,7 +224,7 @@ fn generated_ieee_fma_sqrt_and_negate_use_the_original_width() {
 }
 
 #[test]
-#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+#[trace("FR-397-AC-7", "FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
 fn generated_ieee_comparisons_distinguish_signed_zero_and_nan_identity() {
     let positive = IeeeValue::binary32(0x0000_0000);
     let negative = IeeeValue::binary32(0x8000_0000);
