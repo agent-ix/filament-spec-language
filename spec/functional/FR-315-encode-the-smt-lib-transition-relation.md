@@ -154,7 +154,7 @@ limits is rebuilt as the solver received it.
 | 9 | `object-lifecycle` | An operation's frame creates or deletes objects, or a universe object is not held by every initial state at one type, so the objects of a state copy are not fixed | the operation, or the object |
 | 10 | `constant-name` | A name cannot be printed as an SMT-LIB symbol, or two constants would print the same name (two objects under one key, or a dotted key that prints as another object's field) | the name |
 | 11 | `field-sort` | A field of a universe object has a sort with no SMT form (FR-315-AC-3) | the object and field |
-| 12 | `parameter-domain` | An operation parameter or declared result has a type with no SMT form; additionally, a declared result has no finite domain under FR-120 or has more values than FR-120 enumerates | the operation, and the parameter or `result` |
+| 12 | `parameter-domain` | An operation parameter has a type with no SMT form; or a declared result has no finite domain under FR-120 or has more values than FR-120 enumerates | the operation, and the parameter or `result` |
 | 13 | `field-domain` | The query expands the candidates of an application (Finite behaviours, Deadlock-freedom, Undefined evaluation) and a field the application may write has no finite domain under FR-120, such as an `Integer` field | the object and field |
 | 14 | `instance-type` | An instance's object does not conform to the `over` type in an initial state | the instance |
 | 15 | `too-large` | The `constants`, then `applications`, then `monitor-atoms`, then `monitor-states`, then `candidates` measure passes its limit (Size limits) | the measure, its value and its limit |
@@ -737,11 +737,15 @@ below hold for every TP-2 item.
      optional field's value constant before its presence constant, then
      the monitor constants `m<i>.<n>` in instance order, then `h<i>`, followed
      by each symbolic transition-parameter tuple for the step beginning at
-     that position in receiver, operation and parameter order;
+     that position in receiver, operation and parameter order, named
+     `s<i>.a<receiver-index>.o<operation-index>.p<parameter-index>`, then each
+     independent symbolic partiality-witness tuple for an operation whose
+     precondition or postcondition failure is expanded at copy `i`, named
+     `f<i>.a<receiver-index>.o<operation-index>.p<parameter-index>`;
   3. the range assertions, position by position: one per ranged value
      constant of copy `i` in declaration order, then each `m<i>.<n>`'s in
-     instance order, then the symbolic parameter type ranges in declaration
-     order;
+     instance order, then the symbolic transition-parameter type ranges and
+     partiality-witness type ranges in their respective declaration order;
   4. for `Unrolling` and `InductionBase`, the initial-state predicate on
      copy 0, the disjunction over the subject's initial states in their
      list order, each the conjunction of its field values in declaration
@@ -792,7 +796,7 @@ this order, and check each before it builds the terms the measure counts:
 
 | Measure | Counts | Limit |
 | --- | --- | --- |
-| `constants` | `declare-const` commands: `depth + 1` times the constants of one position, every `m<i>.<n>` and `h<i>` included, plus every symbolic operation-parameter constant for each encoded step and receiver | 1,048,576 (2^20) |
+| `constants` | `declare-const` commands: `depth + 1` times the constants of one position, every `m<i>.<n>` and `h<i>` included, plus every symbolic operation-parameter constant for each encoded transition step and each position's independent partiality-failure witness tuple, per receiver and operation | 1,048,576 (2^20) |
 | `applications` | applications of one step: receivers times operations times each finite enumerated parameter-domain size, with each symbolic parameter dimension counted as one, summed over the operations | 65,536 (2^16) |
 | `monitor-atoms` | members of a monitor item's model letter, a guarded item's condition included | 8 |
 | `monitor-states` | monitor states the item's one tabulation reaches, the same for every instance | 64 |
@@ -1740,10 +1744,10 @@ sidecar transport remain outside this bounded model disposition.
 | FR-315-AC-67 | A source-checked bounded exact model query emits mixed Int and Real terms, complete original initial rows and exact immutable frames. Two Decimal snapshots with equal magnitudes and different authored scales remain distinct. A later selector mutation to the other scale after a native transition is rejected. Exact-fit and one-short caps and legacy QF_LIA byte controls exercise the original caller limits. | Test |
 | FR-315-AC-68 | For the initial no-call fragment, native FR-126 independently covers bounded holds and refutation over the original admitted inputs, and a later-step solver counterexample reproduces through FR-128. S3 rejects a direct Rational divisor without a nonzero proof. The exact encoder refuses a checked partial helper call and nonlinear Int multiplication. Short nonterminal traces, semantic exact refusals and resource stops supply no undefined candidate. A supplied or rejected proof retains existing settlement policy, and absent qualification leaves production fenced. | Test |
 | FR-315-AC-69 | Over operations with `Int[0,70000]`, `Integer`, and Boolean parameters, small finite parameter dimensions remain enumerated and large or unbounded supported parameters are emitted as fresh typed symbols with admissible type ranges in temporal, hyper and refinement queries. The parameter dimension counts as one for `applications`. A parameter type with no SMT form still refuses `parameter-domain`; declared-result domain policy is unchanged. | Test |
-| FR-315-AC-70 | A temporal or hyper transition disjunction admits a symbolic parameter tuple as an existential witness. Deadlock and false-extension terminal predicates universally quantify a separate tuple and hold only when no admissible tuple enables any operation. A state with some enabled tuple is not terminal, while a state with none is. | Test |
+| FR-315-AC-70 | A temporal or hyper transition disjunction admits a symbolic parameter tuple as an existential witness. Deadlock and false-extension terminal predicates universally quantify a separate tuple and hold only when no admissible tuple enables any operation. A state with some enabled tuple is not terminal, while a state with none is. Enumerated applications retain `(not (or E1 ... En))`; symbolic exclusions are conjoined separately. Partial pre/postcondition failures at every expanded copy use an independent, type-range-guarded `f<i>` tuple, never the outgoing `s<i>` transition tuple. | Test (TC-900) |
 | FR-315-AC-71 | Through the Codegen SMT consumer and a real LIA solver, a planted transition fault requiring `n = 70000`, above the former enumeration cutoff, is SAT and yields a witness carrying 70000. FR-314 rebuilds the same temporal query byte-for-byte. | Test |
-| FR-315-AC-72 | In a refinement `Step` query, each symbolic concrete operation parameter value that satisfies the transition is the argument value used by the refinement mapping rule for that application. | Test |
-| FR-315-AC-73 | In a hyper query whose source-checked `μ_U` compares a translated symbolic operation parameter in the linear SMT fragment, the query keeps the joint tuple when the conjunct is true or undefined and drops it when false. An undefined conjunct contributes the existing undefined-match failure. A `μ_U` expression with no linear SMT translation refuses `out-of-fragment` at that conjunct. A package-form `μ_U` predicate remains supported for finite parameter tuples and refuses `out-of-fragment` at that predicate if symbolic parameter lowering would be required because its condition is available only as a package `NodeKey`. Neither refusal is `parameter-domain` for a translated parameter type. | Test |
+| FR-315-AC-72 | In a refinement `Step` query, each symbolic concrete operation parameter value that satisfies the transition is the argument value used by the refinement mapping rule for that application. The test mapping consumes the symbolic parameter and asserts that its emitted rule refers to the same `s0.a<receiver-index>.o<operation-index>.p<parameter-index>` symbol guarded by the concrete parameter range. | Test (TC-900) |
+| FR-315-AC-73 | In a hyper query whose source-checked `μ_U` compares a translated symbolic operation parameter in the linear SMT fragment, the query preserves checked conjunct order and short-circuiting: the first undefined conjunct retains the tuple and adds an undefined-match failure; the first false conjunct drops it and suppresses later undefined conjuncts; all true conjuncts retain it. A `μ_U` expression with no linear SMT translation refuses `out-of-fragment` at that conjunct. A package-form `μ_U` predicate remains supported for finite parameter tuples and refuses `out-of-fragment` at that predicate if symbolic parameter lowering would be required because its condition is available only as a package `NodeKey`. Neither refusal is `parameter-domain` for a translated parameter type. Each step rebinds the checked predicate to that step's parameter symbols. | Test (TC-900) |
 
 ## Dependencies
 

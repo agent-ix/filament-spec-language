@@ -417,7 +417,7 @@ impl StateLayout {
         field: &FieldLayout,
         suffix: &str,
     ) -> String {
-        let plain = format!("{}.{}.{}{suffix}", copy.0, object.key, field.name);
+        let plain = format!("{}.{}.{}{suffix}", copy.name(), object.key, field.name);
         // The layout validated that the name prints, quoted or not.
         symbol(&plain).unwrap_or(plain)
     }

@@ -216,23 +216,79 @@ struct Joint {
 
 /// Preserve the checked evaluator's ordered three-valued conjunction.
 #[implements("FR-315-AC-73")]
-fn symbolic_match_result(readings: impl IntoIterator<Item = (Term, Term)>) -> (Term, Term) {
+fn symbolic_match_result(
+    readings: impl IntoIterator<Item = (Term, Term)>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(Term, Term), SmtEncodingRefusal> {
     let mut prefix = Term::truth(true);
     let mut false_decisive = Vec::new();
     let mut undefined_decisive = Vec::new();
     for (value, defined) in readings {
         false_decisive.push(Term::all([
-            prefix.clone(),
-            defined.clone(),
-            value.clone().not(),
+            prefix
+                .checked_copy(bounds, storage)
+                .map_err(SmtEncodingRefusal::Stopped)?,
+            defined
+                .checked_copy(bounds, storage)
+                .map_err(SmtEncodingRefusal::Stopped)?,
+            value
+                .checked_copy(bounds, storage)
+                .map_err(SmtEncodingRefusal::Stopped)?
+                .not(),
         ]));
-        undefined_decisive.push(Term::all([prefix.clone(), defined.clone().not()]));
+        undefined_decisive.push(Term::all([
+            prefix
+                .checked_copy(bounds, storage)
+                .map_err(SmtEncodingRefusal::Stopped)?,
+            defined
+                .checked_copy(bounds, storage)
+                .map_err(SmtEncodingRefusal::Stopped)?
+                .not(),
+        ]));
         prefix = Term::all([prefix, defined, value]);
     }
-    (
+    Ok((
         Term::any(false_decisive).not(),
         Term::any(undefined_decisive),
-    )
+    ))
+}
+
+#[cfg(test)]
+mod symbolic_match_tests {
+    use super::symbolic_match_result;
+    use crate::smt::script::Term;
+    use ix_trace_rs::trace;
+
+    #[trace("TC-900", "FR-315-AC-73")]
+    #[test]
+    fn symbolic_match_uses_ordered_three_valued_short_circuit() {
+        let (bounds, storage) = crate::test_support::context();
+        let reading = |value, defined| (Term::truth(value), Term::truth(defined));
+        for (readings, expected_keep, expected_undefined) in [
+            (
+                vec![reading(false, false), reading(false, true)],
+                true,
+                true,
+            ),
+            (
+                vec![reading(false, true), reading(false, false)],
+                false,
+                false,
+            ),
+            (
+                vec![reading(true, true), reading(false, true)],
+                false,
+                false,
+            ),
+            (vec![reading(true, true), reading(true, true)], true, false),
+        ] {
+            let (keep, undefined) =
+                symbolic_match_result(readings, &bounds, &storage).expect("terms copy");
+            assert_eq!(keep, Term::truth(expected_keep));
+            assert_eq!(undefined, Term::truth(expected_undefined));
+        }
+    }
 }
 
 /// Encode the query `request.kind` of the HP-2 product `request` names as an
@@ -537,7 +593,7 @@ pub fn encode_hyper_script(
                     name,
                 )?);
             }
-            symbolic_match_result(readings)
+            symbolic_match_result(readings, bounds, storage)?
         } else {
             let labels: Vec<StepLabel<'_>> = digits
                 .iter()
@@ -812,7 +868,7 @@ impl<'q> Product<'q, '_> {
                 self.clause.name(),
             )?);
         }
-        Ok(symbolic_match_result(readings))
+        symbolic_match_result(readings, self.bounds, self.storage)
     }
 
     fn layout(&self, variable: usize) -> Result<&StateLayout, SmtEncodingRefusal> {
@@ -991,7 +1047,16 @@ impl<'q> Product<'q, '_> {
                 let (keep, is_undefined) = if tuple.symbolic {
                     self.symbolic_match_terms(&tuple.digits, step)?
                 } else {
-                    (tuple.keep.clone(), tuple.undefined.clone())
+                    (
+                        tuple
+                            .keep
+                            .checked_copy(bounds, storage)
+                            .map_err(SmtEncodingRefusal::Stopped)?,
+                        tuple
+                            .undefined
+                            .checked_copy(bounds, storage)
+                            .map_err(SmtEncodingRefusal::Stopped)?,
+                    )
                 };
                 parts.push(keep.checked_copy(bounds, storage)?);
                 undefined.push(is_undefined);

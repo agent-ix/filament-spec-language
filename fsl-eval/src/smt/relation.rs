@@ -984,6 +984,27 @@ fn replace_symbol(source: &str, needle: &str, replacement: &str) -> String {
     result
 }
 
+#[cfg(test)]
+mod symbolic_parameter_tests {
+    use super::replace_symbol;
+    use ix_trace_rs::trace;
+
+    #[trace("TC-900", "FR-315-AC-70")]
+    #[test]
+    fn terminal_binder_substitution_keeps_parameter_indices_distinct() {
+        let source = "(and (= s0.a0.o0.p1 1) (= s0.a0.o0.p10 2))";
+        let placeholders = source
+            .replace("s0.a0.o0.p10", "__p10__")
+            .replace("s0.a0.o0.p1", "__p1__");
+        let bound = replace_symbol(
+            &replace_symbol(&placeholders, "__p1__", "u0.s0.a0.o0.p1"),
+            "__p10__",
+            "u0.s0.a0.o0.p10",
+        );
+        assert_eq!(bound, "(and (= u0.s0.a0.o0.p1 1) (= u0.s0.a0.o0.p10 2))");
+    }
+}
+
 /// The clause `clause` of an operation applied to the object `receiver`,
 /// with `arguments` (one per declared parameter of `operation`) and
 /// `result` bound as symbols, read over `views`: its Boolean and its
