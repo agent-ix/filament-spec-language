@@ -31,7 +31,8 @@ use ix_trace_rs::implements;
 use std::collections::{HashMap, HashSet};
 
 use filament_checked::model::temporal::{
-    Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
+    Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNode, FormulaNodeId,
+    TemporalProfile,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::FairnessConstraint;
@@ -532,15 +533,29 @@ fn run_goal<L: TemporalLetters>(
         None
     };
     let seek = observers.decisive.is_some();
-    let evaluation = Evaluator::new(clause, plan, shape, steps, ctx).and_then(|mut evaluator| {
-        evaluator.seek = seek;
-        let outcome = evaluator.execute(clause, goal, source, observers.activation);
-        if let Some(slot) = observers.decisive {
-            *slot = evaluator.decisive.take();
+    let mut atom_classes: Vec<usize> = (0..plan.nodes.len()).collect();
+    for node in plan.atoms.iter().copied() {
+        if !matches!(clause.formula.nodes().get(node), Some(FormulaNode::Holds)) {
+            continue;
         }
-        *observers.inactive = evaluator.inactive;
-        outcome
-    });
+        let Some(id) = clause.formula.node_id(node) else {
+            return Err(TemporalRefusal::Fault(fault("atom-has-node-id")));
+        };
+        let Some(class) = atom_classes.get_mut(node) else {
+            return Err(TemporalRefusal::Fault(fault("atom-class-index")));
+        };
+        *class = source.atom_class(id);
+    }
+    let evaluation =
+        Evaluator::new(clause, plan, atom_classes, shape, steps, ctx).and_then(|mut evaluator| {
+            evaluator.seek = seek;
+            let outcome = evaluator.execute(clause, goal, source, observers.activation);
+            if let Some(slot) = observers.decisive {
+                *slot = evaluator.decisive.take();
+            }
+            *observers.inactive = evaluator.inactive;
+            outcome
+        });
     match evaluation {
         Ok(outcome) => Ok(outcome),
         Err(Stop::Incomplete(incomplete)) => Ok(TemporalOutcome::Incomplete(incomplete)),
@@ -855,6 +870,8 @@ struct Evaluator<'a, 'c> {
     steps: Option<Steps>,
     /// The atoms read, by (node, represented position).
     letters: HashMap<(usize, u64), Tri>,
+    /// The source-provided identity class for each atom node.
+    atom_classes: Vec<usize>,
     /// Positions whose activation has at least one short window atom.
     insufficient_positions: HashSet<u64>,
     /// The first represented position the letter does not supply.
@@ -873,6 +890,7 @@ impl<'a, 'c> Evaluator<'a, 'c> {
     fn new(
         clause: Subject<'a>,
         plan: Plan,
+        atom_classes: Vec<usize>,
         shape: Shape,
         steps: Option<Steps>,
         ctx: &'a mut EvalContext<'c>,
@@ -908,6 +926,7 @@ impl<'a, 'c> Evaluator<'a, 'c> {
             },
             steps,
             letters: HashMap::new(),
+            atom_classes,
             insufficient_positions: HashSet::new(),
             unknown_from: None,
             memo: HashMap::new(),
@@ -1647,6 +1666,7 @@ impl<'a, 'c> Evaluator<'a, 'c> {
 
     /// Run `frame` as far as the visits already made allow: to its value,
     /// or to the first operand visit it still needs.
+    #[implements("FR-328-AC-1")]
     fn advance(&mut self, frame: &mut Frame) -> Result<Advance, Stop> {
         let pos = frame.pos;
         match slot(&self.plan.nodes, frame.node)? {
@@ -1657,14 +1677,34 @@ impl<'a, 'c> Evaluator<'a, 'c> {
                 if first == Tri::False {
                     return Ok(Advance::Done(Tri::False));
                 }
-                Ok(Advance::Done(first.and(ready!(self, right, pos))))
+                let second = ready!(self, right, pos);
+                let value = first.and(second);
+                if value == Tri::Unknown
+                    && self.mode == Mode::Prefix
+                    && self.unknown_from.is_none()
+                    && self.complements(left, right)
+                {
+                    Ok(Advance::Done(Tri::False))
+                } else {
+                    Ok(Advance::Done(value))
+                }
             }
             Node::Or(left, right) => {
                 let first = ready!(self, left, pos);
                 if first == Tri::True {
                     return Ok(Advance::Done(Tri::True));
                 }
-                Ok(Advance::Done(first.or(ready!(self, right, pos))))
+                let second = ready!(self, right, pos);
+                let value = first.or(second);
+                if value == Tri::Unknown
+                    && self.mode == Mode::Prefix
+                    && self.unknown_from.is_none()
+                    && self.complements(left, right)
+                {
+                    Ok(Advance::Done(Tri::True))
+                } else {
+                    Ok(Advance::Done(value))
+                }
             }
             Node::Implies(left, right) => {
                 let first = ready!(self, left, pos).negate();
@@ -1674,6 +1714,59 @@ impl<'a, 'c> Evaluator<'a, 'c> {
                 Ok(Advance::Done(first.or(ready!(self, right, pos))))
             }
             Node::Scan(scan) => self.advance_scan(scan, frame),
+        }
+    }
+
+    /// Whether two plan nodes are the same checked expression, modulo their
+    /// source-provided atom identities.
+    fn equivalent(&self, left: usize, right: usize) -> bool {
+        let mut pending = vec![(left, right)];
+        let mut seen = HashSet::new();
+        while let Some((left, right)) = pending.pop() {
+            if left == right || !seen.insert((left, right)) {
+                continue;
+            }
+            let (Some(left_node), Some(right_node)) = (
+                self.plan.nodes.get(left).copied(),
+                self.plan.nodes.get(right).copied(),
+            ) else {
+                return false;
+            };
+            match (left_node, right_node) {
+                (Node::Constant(left), Node::Constant(right)) if left == right => {}
+                (Node::Atom, Node::Atom)
+                    if self.atom_classes.get(left) == self.atom_classes.get(right) => {}
+                (Node::Not(left), Node::Not(right)) => pending.push((left, right)),
+                (Node::And(left_a, left_b), Node::And(right_a, right_b))
+                | (Node::Or(left_a, left_b), Node::Or(right_a, right_b))
+                | (Node::Implies(left_a, left_b), Node::Implies(right_a, right_b)) => {
+                    pending.push((left_a, right_a));
+                    pending.push((left_b, right_b));
+                }
+                (Node::Scan(left), Node::Scan(right))
+                    if left.base == right.base
+                        && left.dual == right.dual
+                        && left.window == right.window =>
+                {
+                    match (left.guard, right.guard) {
+                        (Some(left), Some(right)) => pending.push((left, right)),
+                        (None, None) => {}
+                        _ => return false,
+                    }
+                    pending.push((left.witness, right.witness));
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// Whether an `And`/`Or` pair contains one expression and its negation.
+    fn complements(&self, left: usize, right: usize) -> bool {
+        match (self.plan.nodes.get(left), self.plan.nodes.get(right)) {
+            (Some(Node::Not(operand)), _) => self.equivalent(*operand, right),
+            (_, Some(Node::Not(operand))) => self.equivalent(left, *operand),
+            _ => false,
         }
     }
 
