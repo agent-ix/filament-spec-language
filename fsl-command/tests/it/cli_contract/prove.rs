@@ -683,8 +683,10 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
                 let receipt = admission
                     .project_recovery(request.binding(), limits, &exec)
                     .unwrap();
+                let projected: Value = serde_json::from_slice(receipt.bytes()).unwrap();
+                assert_eq!(projected["configured_replay_bytes"], caller.replay_input_bytes());
                 let commitment = receipt.commitment();
-                accepted = Some(
+                accepted = Some((
                     request
                         .admit(receipt.bytes(), commitment, limits, &exec)
                         .unwrap()
@@ -693,7 +695,8 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
                             Ok::<(), ()>(())
                         })
                         .unwrap(),
-                );
+                    u64::try_from(receipt.bytes().len()).unwrap(),
+                ));
                 Some(commitment)
             },
             limits,
@@ -701,7 +704,7 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
         );
         (terminal, accepted.unwrap())
     };
-    let (terminal, accepted) = run_proof(&caller, [11; 32]);
+    let (terminal, (accepted, receipt_bytes)) = run_proof(&caller, [11; 32]);
     let terminal = terminal.unwrap();
     assert!(recorded.lock().unwrap().is_empty());
     let proof = command::verify_native_prove_terminal(
@@ -798,25 +801,34 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
     assert_eq!(open["record"]["result"], "incomplete");
     assert_eq!(open["record"]["cause"]["setting"], "output.projected_nodes");
     assert_eq!(*retained, checked);
+    let compact_bytes = u64::try_from(recovered.outcome().to_bytes().unwrap().len()).unwrap();
     drop(recovered);
 
-    let byte_bound = u64::try_from(terminal.outcome_bytes().len()).unwrap() - 1;
+    let open_bytes = receipt_bytes.max(compact_bytes);
+    let terminal_bytes = u64::try_from(terminal.outcome_bytes().len()).unwrap();
+    assert!(open_bytes < terminal_bytes);
+    let byte_bound = open_bytes + (terminal_bytes - open_bytes) / 2;
     drop(terminal);
     let mut limited = caller;
     limited
         .set(fsl_foundation::Setting::ReplayInputBytes, byte_bound)
         .unwrap();
-    let (refused, accepted) = run_proof(&limited, [12; 32]);
-    let Err(command::NativeProofError::Recovery(command::RecoveryRefusal::ChargedProjection(
-        limit @ command::ProofProjectionLimit::ReplayBytes { bound, needed },
-    ))) = refused else {
-        panic!(
-            "the native writer must report its registered replay byte denial: {:?}",
-            refused.err()
-        );
+    assert_eq!(limited.replay_input_bytes(), byte_bound);
+    let (refused, (accepted, limited_receipt_bytes)) = run_proof(&limited, [12; 32]);
+    let limit = match refused {
+        Err(command::NativeProofError::Recovery(command::RecoveryRefusal::ChargedProjection(
+            limit @ command::ProofProjectionLimit::ReplayBytes { bound, needed },
+        ))) => {
+            assert_eq!(bound, byte_bound);
+            assert!(needed > bound);
+            limit
+        }
+        Ok(terminal) => panic!(
+            "replay bound {byte_bound}, receipt {limited_receipt_bytes} bytes, baseline {terminal_bytes} bytes, published {} bytes",
+            terminal.outcome_bytes().len(),
+        ),
+        Err(error) => panic!("expected a real replay byte denial at {byte_bound}: {error:?}"),
     };
-    assert_eq!(bound, byte_bound);
-    assert!(needed > bound);
     let stop = accepted.projection_stop(limit).unwrap();
     let recovered = accepted.settle(stop, &exec).unwrap();
     let [open, _, retained] = recovered.outcome().items() else {
@@ -1881,6 +1893,7 @@ fn run_authenticated_prove(
     command::NativeProofTerminal,
     command::AcknowledgedRecovery,
     command::RecoveryCommitment,
+    Value,
 ) {
     let caller = CommandLimits::prove();
     let opened = command::OpenedProve::open(
@@ -1919,15 +1932,16 @@ fn run_authenticated_prove(
                         Ok::<(), ()>(())
                     })
                     .unwrap();
-                accepted = Some((acknowledged, commitment));
+                let wire = serde_json::from_slice(receipt.bytes()).unwrap();
+                accepted = Some((acknowledged, commitment, wire));
                 Some(commitment)
             },
             limits,
             exec,
         )
         .expect("the native proof can publish its original terminal");
-    let (accepted, commitment) = accepted.unwrap();
-    (terminal, accepted, commitment)
+    let (accepted, commitment, wire) = accepted.unwrap();
+    (terminal, accepted, commitment, wire)
 }
 
 #[test]
@@ -1942,9 +1956,10 @@ fn authenticated_native_prove_retains_linked_smt_cross_check_accounting() {
         BackendId,
     };
     use fsl_route::{BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[derive(Debug)]
-    struct CheckedAlternate;
+    struct CheckedAlternate(Arc<AtomicUsize>);
 
     impl ExternalProvider for CheckedAlternate {
         fn settle(
@@ -1953,6 +1968,7 @@ fn authenticated_native_prove_retains_linked_smt_cross_check_accounting() {
             _: &Cancel,
             _: &mut OutputAdmission,
         ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
+            self.0.fetch_add(1, Ordering::Relaxed);
             let item = &request.items()[0];
             let index = item.index();
             let mut answer =
@@ -1970,6 +1986,7 @@ fn authenticated_native_prove_retains_linked_smt_cross_check_accounting() {
 
     let (case, _) = prepare_source_case();
     let mut request = prove_request(false);
+    request["request"]["require_certified"] = false.into();
     request["request"]["items"] =
         json!([{"claim":"Positive","kind":"value-validity","backend":"smt"}]);
     let path = case.json("cross-check-proof.json", &request);
@@ -1999,12 +2016,14 @@ fn authenticated_native_prove_retains_linked_smt_cross_check_accounting() {
         workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
     };
     for granted in [true, false] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let provider = Box::new(CheckedAlternate(Arc::clone(&calls)));
         let tool = BackendTool::new("filament-contract-codegen", "test").unwrap();
         let descriptor = descriptor.clone();
         let engine = if granted {
-            Engine::trusted_linked_smt(descriptor, tool, Box::new(CheckedAlternate))
+            Engine::trusted_linked_smt(descriptor, tool, provider)
         } else {
-            Engine::external(descriptor, tool, Box::new(CheckedAlternate))
+            Engine::external(descriptor, tool, provider)
         }
         .unwrap();
         let cancel = Cancel::new();
@@ -2014,8 +2033,17 @@ fn authenticated_native_prove_retains_linked_smt_cross_check_accounting() {
         );
         let exec =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        let (terminal, accepted, _) =
+        let (terminal, accepted, _, receipt) =
             run_authenticated_prove(&path, vec![engine], &cancel, limits, &exec);
+        let raw: Value = serde_json::from_slice(terminal.outcome_bytes()).unwrap();
+        let item = &raw["items"][0];
+        assert_eq!(calls.load(Ordering::Relaxed), 1, "native item: {item}");
+        assert_eq!(item["record"]["result"], "proved", "native item: {item}");
+        assert_eq!(item["record"]["backend"], "smt", "native item: {item}");
+        assert_eq!(item["accounting"]["cross_check_tool"]["name"], "z3", "native item: {item}");
+        assert_eq!(receipt["members"][0]["backend"], "smt");
+        assert_eq!(receipt["members"][0]["linked_smt_cross_check"], granted);
+        assert_eq!(raw["registry"], receipt["registry"]);
         let result = command::verify_native_prove_terminal(
             &accepted,
             terminal.outcome_bytes(),
@@ -2025,7 +2053,9 @@ fn authenticated_native_prove_retains_linked_smt_cross_check_accounting() {
             &exec,
         );
         if granted {
-            let verified = result.expect("the linked native runner keeps the alternate accounting");
+            let verified = result.unwrap_or_else(|error| {
+                panic!("the linked native runner must keep alternate accounting: {error:?}; native item: {item}; admitted member: {}", receipt["members"][0]);
+            });
             let item = &verified.outcome().items()[0];
             assert_eq!(item["record"]["result"], "proved");
             assert_eq!(item["record"]["backend"], "smt");
@@ -2053,7 +2083,7 @@ fn assert_authenticated_protocol_counterexample(path: &std::path::Path, ordinary
         projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
     };
-    let (terminal, accepted, commitment) =
+    let (terminal, accepted, commitment, _) =
         run_authenticated_prove(path, Vec::new(), &cancel, limits, &exec);
     let render = terminal.render_bytes();
     let verified = command::verify_native_prove_terminal(
