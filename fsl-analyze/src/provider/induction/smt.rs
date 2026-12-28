@@ -517,6 +517,7 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
     ///
     /// # Errors
     /// Output admission and accounting errors retain their original owner.
+    #[implements("FR-621-AC-51")]
     pub fn evidence_refusal_answer(
         &self,
         error: InductionEvidenceRefusal,
@@ -537,6 +538,9 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
                 })
             }
             Refusal::Unverified(SmtProofCheck::Stopped(cause)) => TerminalValue::Incomplete(cause),
+            Refusal::Unverified(SmtProofCheck::Unverifiable { .. }) => {
+                TerminalValue::Incomplete(IncompleteCause::CertificateUnchecked)
+            }
             Refusal::Stopped(stop) | Refusal::Encoding(InductionEncodingRefusal::Stopped(stop)) => {
                 return Ok(self.stopped_answer(stop)?);
             }
