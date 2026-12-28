@@ -319,16 +319,20 @@ fn encode_smt_query_reads_past_the_old_nesting_cap() {
 
 /// `x` under `levels` nested levels, cycling through `(+ t 1)`, `(- t)` and
 /// `(* 2 t)`, built bottom up in a loop.
-fn deep_term(levels: usize) -> Term {
-    let mut term = Term::constant("x");
+fn deep_term(
+    levels: usize,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Term, filament_exact::Stop> {
+    let mut term = Term::constant("x", bounds, storage)?;
     for level in 0..levels {
         term = match level % 3 {
-            0 => Term::Add(vec![term, Term::int(1)]),
-            1 => term.negated(),
-            _ => Term::Scale(Integer::from(1_i64), Box::new(term)),
+            0 => Term::add([term, Term::int(1, bounds, storage)?], bounds, storage)?,
+            1 => term.negated(bounds, storage)?,
+            _ => Term::scaled(Integer::from(1_i64), term, bounds, storage)?,
         };
     }
-    term
+    Ok(term)
 }
 
 /// FR-356-AC-5: the public term prints, clones, compares, formats and
@@ -337,16 +341,19 @@ fn deep_term(levels: usize) -> Term {
 #[test]
 fn a_100000_deep_term_prints_clones_compares_and_drops_on_a_small_stack() {
     on_small_stack(|| {
-        let term = deep_term(DEPTH);
-        let text = term
-            .text(crate::shared_bounds(), &crate::builder())
-            .expect("an admitted text");
+        let bounds = crate::shared_bounds();
+        let storage = crate::builder();
+        let term = deep_term(DEPTH, bounds, &storage).expect("an admitted deep term");
+        let text = term.text(bounds, &storage).expect("an admitted text");
         assert_eq!(text.matches("(+ ").count(), DEPTH.div_ceil(3));
         let copy = term
-            .checked_copy(crate::shared_bounds(), &crate::builder())
+            .checked_copy(bounds, &storage)
             .expect("an admitted copy");
         assert_eq!(copy, term);
-        assert_ne!(copy, deep_term(DEPTH - 1));
+        assert_ne!(
+            copy,
+            deep_term(DEPTH - 1, bounds, &storage).expect("an admitted deep term")
+        );
         let shown = format!("{term:?}");
         assert!(shown.starts_with("Add([Scale("), "{}", &shown[..40]);
         assert_eq!(shown.matches("Negate(").count(), (DEPTH + 1) / 3);
@@ -362,15 +369,16 @@ fn a_100000_deep_term_prints_clones_compares_and_drops_on_a_small_stack() {
 #[test]
 fn a_100000_deep_term_normalizes_on_a_small_stack() {
     on_small_stack(|| {
+        let bounds = crate::shared_bounds();
+        let storage = crate::builder();
         let levels = 6 * (DEPTH / 6);
-        let normal = deep_term(levels)
-            .normal(crate::shared_bounds(), &crate::builder())
+        let normal = deep_term(levels, bounds, &storage)
+            .expect("an admitted deep term")
+            .normal(bounds, &storage)
             .expect("an admitted normal form");
         // Every six levels, `-(-(x + 1) + 1)` is `x`.
         assert_eq!(
-            normal
-                .text(crate::shared_bounds(), &crate::builder())
-                .expect("an admitted text"),
+            normal.text(bounds, &storage).expect("an admitted text"),
             "x"
         );
     });
@@ -380,5 +388,9 @@ fn a_100000_deep_term_normalizes_on_a_small_stack() {
 #[trace("FR-356-AC-8", "TC-902")]
 #[test]
 fn a_1000000_deep_term_drops_on_a_small_stack() {
-    on_small_stack(|| drop(deep_term(1_000_000)));
+    on_small_stack(|| {
+        let bounds = crate::shared_bounds();
+        let storage = crate::builder();
+        drop(deep_term(1_000_000, bounds, &storage).expect("an admitted deep term"));
+    });
 }

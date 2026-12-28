@@ -15,7 +15,6 @@
 //! the stages after them.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Not;
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::observation::Observation;
@@ -36,7 +35,7 @@ use crate::smt::layout::{StateCopy, StateLayout, StateRef};
 use crate::smt::monitor::MonitorTable;
 use crate::smt::query::{letter_term, monitor_constant, script_bytes, too_large, Disjuncts};
 use crate::smt::relation::{applications, check_domains, Application, CopyFacts, StepRelation};
-use crate::smt::script::{Script, Sort, Term};
+use crate::smt::script::{ChargedTerms, Script, Sort, Term};
 use crate::smt::{Measure, Refusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind};
 
 /// [`SmtEncodingRefusal::fault`], this module's name for the constructor.
@@ -745,7 +744,7 @@ impl<'q> Product<'q, '_> {
                         .ok_or_else(|| FAULT("a kept tuple names a component disjunct"))?;
                     parts.push(disjunct.checked_copy(bounds, storage)?);
                 }
-                tuples.push(Term::all(parts));
+                tuples.push(Term::all(parts, bounds, storage)?);
             }
             joint.push(tuples);
         }
@@ -772,8 +771,12 @@ impl<'q> Product<'q, '_> {
         let mut script = Script::with_max_bytes(self.limits.max_script_bytes, storage)?;
         for position in 0..=depth {
             for variable in 0..variables {
-                self.layout(variable)?
-                    .declare(&self.copy(position, variable), &mut script)?;
+                self.layout(variable)?.declare(
+                    &self.copy(position, variable),
+                    &mut script,
+                    bounds,
+                    storage,
+                )?;
             }
             if self.monitor().is_some() {
                 script.declare(&format!("m{position}"), Sort::Int)?;
@@ -791,7 +794,7 @@ impl<'q> Product<'q, '_> {
                 }
             }
             if let Some(table) = self.monitor() {
-                let range = monitor_constant(position).within(
+                let range = monitor_constant(position, bounds, storage)?.within(
                     &Integer::zero(),
                     &Integer::from(table.states().saturating_sub(1)),
                     bounds,
@@ -816,7 +819,7 @@ impl<'q> Product<'q, '_> {
             self.check_pairs(depth)?;
         }
         for step in &joint {
-            let any = Term::any(Term::copies(step, bounds, storage)?);
+            let any = Term::any(Term::copies(step, bounds, storage)?, bounds, storage)?;
             script.assert(&any, bounds, storage)?;
             self.check_size(&script)?;
         }
@@ -829,7 +832,7 @@ impl<'q> Product<'q, '_> {
                 let mut parts = Disjuncts::new(self.limits.max_script_bytes, self.route())?;
                 for disjunct in self.disjuncts_at(position, &facts, &joint)? {
                     if !disjunct.is_truth(false) {
-                        parts.push(&disjunct.not())?;
+                        parts.push(&Term::not(disjunct, bounds, storage)?)?;
                     }
                 }
                 script.assert_joined("and", &parts.parts, "true")?;
@@ -896,21 +899,37 @@ impl<'q> Product<'q, '_> {
             }
             for step in table.moves() {
                 let reads = letter_term(step.letter, &letter, self.route())?;
-                let reached = monitor_constant(position).equal(Term::int(
-                    i64::try_from(step.to).map_err(|_| FAULT("a monitor state index"))?,
-                ));
+                let reached = monitor_constant(position, self.bounds, self.storage)?.equal(
+                    Term::int(
+                        i64::try_from(step.to).map_err(|_| FAULT("a monitor state index"))?,
+                        self.bounds,
+                        self.storage,
+                    )?,
+                    self.bounds,
+                    self.storage,
+                )?;
                 let condition = if position == 0 {
                     if !self.kind.starts_initial() || step.from != table.initial() {
                         continue;
                     }
                     reads
                 } else {
-                    let before = monitor_constant(position - 1).equal(Term::int(
-                        i64::try_from(step.from).map_err(|_| FAULT("a monitor state index"))?,
-                    ));
-                    Term::all([before, reads])
+                    let before = monitor_constant(position - 1, self.bounds, self.storage)?.equal(
+                        Term::int(
+                            i64::try_from(step.from).map_err(|_| FAULT("a monitor state index"))?,
+                            self.bounds,
+                            self.storage,
+                        )?,
+                        self.bounds,
+                        self.storage,
+                    )?;
+                    Term::all([before, reads], self.bounds, self.storage)?
                 };
-                script.assert(&condition.implies(reached), self.bounds, self.storage)?;
+                script.assert(
+                    &condition.implies(reached, self.bounds, self.storage)?,
+                    self.bounds,
+                    self.storage,
+                )?;
             }
             self.check_size(script)?;
         }
@@ -937,19 +956,34 @@ impl<'q> Product<'q, '_> {
             for right in left + 1..=depth {
                 let mut agreements = Vec::new();
                 for variable in 0..self.variables.len() {
-                    agreements.extend(
-                        self.layout(variable)?
-                            .agreements(&self.copy(right, variable), &self.copy(left, variable)),
-                    );
+                    agreements.extend(self.layout(variable)?.agreements(
+                        &self.copy(right, variable),
+                        &self.copy(left, variable),
+                        self.bounds,
+                        self.storage,
+                    )?);
                 }
                 if self.monitor().is_some() {
-                    agreements.push(monitor_constant(right).equal(monitor_constant(left)));
+                    agreements.push(monitor_constant(right, self.bounds, self.storage)?.equal(
+                        monitor_constant(left, self.bounds, self.storage)?,
+                        self.bounds,
+                        self.storage,
+                    )?);
                 }
-                let mut distinct = vec![Term::all(agreements).not()];
+                let mut distinct = ChargedTerms::new(self.storage)?;
+                distinct.push(Term::not(
+                    Term::all(agreements, self.bounds, self.storage)?,
+                    self.bounds,
+                    self.storage,
+                )?)?;
                 if right == depth {
-                    distinct.extend(self.undefined_steps_into(depth, joint)?);
+                    distinct.extend(self.undefined_steps_into(depth, joint)?)?;
                 }
-                script.assert(&Term::any(distinct), self.bounds, self.storage)?;
+                script.assert(
+                    &Term::any(distinct, self.bounds, self.storage)?,
+                    self.bounds,
+                    self.storage,
+                )?;
                 self.check_size(script)?;
             }
         }
@@ -965,31 +999,48 @@ impl<'q> Product<'q, '_> {
         position: u64,
         facts: &[Vec<CopyFacts>],
         joint: &[Vec<Term>],
-    ) -> Result<Vec<Term>, SmtEncodingRefusal> {
-        let mut disjuncts = Vec::new();
-        let mut definedness = Vec::new();
+    ) -> Result<ChargedTerms, SmtEncodingRefusal> {
+        let mut disjuncts = ChargedTerms::new(self.storage)?;
+        let mut definedness = ChargedTerms::new(self.storage)?;
         match &self.property {
             Property::Predicate(operand, atoms) => {
                 let mut values = BTreeMap::new();
                 for atom in atoms {
                     let (value, defined) = self.atom(*atom, position)?;
                     values.insert(atom.index(), value);
-                    definedness.push(defined.not());
+                    definedness.push(Term::not(defined, self.bounds, self.storage)?)?;
                 }
-                disjuncts.push(self.predicate(*operand, &values)?.not());
+                disjuncts.push(Term::not(
+                    self.predicate(*operand, &values)?,
+                    self.bounds,
+                    self.storage,
+                )?)?;
             }
             Property::Monitor(table) => {
                 if let Some(rejecting) = table.rejecting() {
-                    disjuncts.push(monitor_constant(position).equal(Term::int(
-                        i64::try_from(rejecting).map_err(|_| FAULT("a monitor state index"))?,
-                    )));
+                    disjuncts.push(
+                        monitor_constant(position, self.bounds, self.storage)?.equal(
+                            Term::int(
+                                i64::try_from(rejecting)
+                                    .map_err(|_| FAULT("a monitor state index"))?,
+                                self.bounds,
+                                self.storage,
+                            )?,
+                            self.bounds,
+                            self.storage,
+                        )?,
+                    )?;
                 }
                 for atom in table.atoms() {
-                    definedness.push(self.atom(*atom, position)?.1.not());
+                    definedness.push(Term::not(
+                        self.atom(*atom, position)?.1,
+                        self.bounds,
+                        self.storage,
+                    )?)?;
                 }
             }
         }
-        disjuncts.extend(definedness);
+        disjuncts.extend(definedness)?;
         for copy in facts
             .get(usize::try_from(position).unwrap_or(usize::MAX))
             .into_iter()
@@ -1001,9 +1052,9 @@ impl<'q> Product<'q, '_> {
                     .chain(copy.postcondition_failures()),
                 self.bounds,
                 self.storage,
-            )?);
+            )?)?;
         }
-        disjuncts.extend(self.undefined_steps_into(position, joint)?);
+        disjuncts.extend(self.undefined_steps_into(position, joint)?)?;
         Ok(disjuncts)
     }
 
@@ -1013,15 +1064,15 @@ impl<'q> Product<'q, '_> {
         &self,
         position: u64,
         joint: &[Vec<Term>],
-    ) -> Result<Vec<Term>, SmtEncodingRefusal> {
-        let mut failures = Vec::new();
+    ) -> Result<ChargedTerms, SmtEncodingRefusal> {
+        let mut failures = ChargedTerms::new(self.storage)?;
         if let Some(step) = position.checked_sub(1) {
             let terms = joint
                 .get(usize::try_from(step).unwrap_or(usize::MAX))
                 .ok_or_else(|| FAULT("a joint step before each position"))?;
             for (term, tuple) in terms.iter().zip(&self.kept) {
                 if tuple.undefined {
-                    failures.push(term.checked_copy(self.bounds, self.storage)?);
+                    failures.push(term.checked_copy(self.bounds, self.storage)?)?;
                 }
             }
         }
@@ -1053,16 +1104,28 @@ impl<'q> Product<'q, '_> {
                     .get(&index)
                     .map(|term| term.checked_copy(self.bounds, self.storage))
                     .transpose()?,
-                FormulaNode::Not(only) => value(*only)?.map(Not::not),
-                FormulaNode::And(left, right) => value(*left)?
-                    .zip(value(*right)?)
-                    .map(|(l, r)| Term::all([l, r])),
-                FormulaNode::Or(left, right) => value(*left)?
-                    .zip(value(*right)?)
-                    .map(|(l, r)| Term::any([l, r])),
-                FormulaNode::Implies(left, right) => {
-                    value(*left)?.zip(value(*right)?).map(|(l, r)| l.implies(r))
-                }
+                FormulaNode::Not(only) => match value(*only)? {
+                    Some(value) => Some(Term::not(value, self.bounds, self.storage)?),
+                    None => None,
+                },
+                FormulaNode::And(left, right) => match (value(*left)?, value(*right)?) {
+                    (Some(left), Some(right)) => {
+                        Some(Term::all([left, right], self.bounds, self.storage)?)
+                    }
+                    _ => None,
+                },
+                FormulaNode::Or(left, right) => match (value(*left)?, value(*right)?) {
+                    (Some(left), Some(right)) => {
+                        Some(Term::any([left, right], self.bounds, self.storage)?)
+                    }
+                    _ => None,
+                },
+                FormulaNode::Implies(left, right) => match (value(*left)?, value(*right)?) {
+                    (Some(left), Some(right)) => {
+                        Some(left.implies(right, self.bounds, self.storage)?)
+                    }
+                    _ => None,
+                },
                 _ => None,
             };
             values[index] = term;

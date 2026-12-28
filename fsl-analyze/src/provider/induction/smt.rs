@@ -5,11 +5,11 @@ use super::{Candidate, InductionSelection, InductionSelectionRefusal, ProviderRe
 use crate::provider::{
     decode_parameter_model, model_definition, parse_scalar_value, read_smt_model, ModelShape,
     PackageBytes, ProviderAnswer, ProviderPluginInput, ProviderVerdict,
-    ScalarQueryInconclusiveCause, ScalarSmtModelFailure, SCALAR_MODEL_MAX_DIGITS,
+    ScalarQueryInconclusiveCause, ScalarSexp, ScalarSmtModelFailure, SCALAR_MODEL_MAX_DIGITS,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use filament_contract_model::CheckedNodeId;
-use filament_exact::{length_amount, Stop, StorageLease};
+use filament_exact::{length_amount, Stop, StorageLease, Value};
 use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::RequestIndex;
@@ -384,7 +384,9 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
         let bytes = run
             .model()
             .ok_or(Refusal::Model(ScalarSmtModelFailure::MissingModel))?;
-        let (values, storage) = if queries.has_exact_coordinates() {
+        let (values, storage) = if queries.has_structural_bindings() {
+            decode_structural_induction_values(queries, parameters.len(), bytes, exec)?
+        } else if queries.has_exact_coordinates() {
             decode_induction_coordinates(queries, parameters.len(), bytes, exec)?
         } else {
             decode_parameter_model(parameters, bytes, ModelShape::ExactIntegers, exec)?
@@ -440,6 +442,7 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
         use InductionEncodingRefusal as E;
         let reason = match refusal {
             E::Domain => "induction-domain",
+            E::UserBound => "induction-user-bound",
             E::Role => "induction-role",
             E::Expression(role) => {
                 return self.answer(Candidate::Unsupported {
@@ -571,6 +574,163 @@ fn decode_induction_coordinates(
         return Ok(Err(Refusal::MissingParameter));
     };
     Ok(Ok((values, storage)))
+}
+
+enum StructuralModelScalar {
+    Boolean(bool),
+    Integer(filament_exact::Integer),
+    Real(filament_exact::Rational),
+}
+
+fn decode_structural_induction_values(
+    queries: &InductionQueries,
+    arity: usize,
+    bytes: &[u8],
+    exec: &EvalContext<'_>,
+) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
+    let (entries, model_storage) = match read_smt_model(bytes, exec)? {
+        Ok(model) => model,
+        Err(failure) => return Ok(Err(failure)),
+    };
+    let mut expected = std::collections::BTreeMap::new();
+    for parameter in 0..arity {
+        let Some(leaves) = queries.structural_leaves(parameter) else {
+            return Ok(Err(ScalarSmtModelFailure::MissingParameter));
+        };
+        for leaf in leaves {
+            if expected
+                .insert(leaf.symbol().to_owned(), leaf.sort())
+                .is_some()
+            {
+                return Ok(Err(ScalarSmtModelFailure::DuplicateParameter));
+            }
+        }
+    }
+    let mut values = std::collections::BTreeMap::new();
+    for entry in &entries {
+        exec.bounds().poll()?;
+        let Some((name, sort, sexp)) = model_definition(entry) else {
+            return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
+        };
+        let Some(expected_sort) = expected.get(name) else {
+            return Ok(Err(ScalarSmtModelFailure::UnknownParameter));
+        };
+        let expected_name = match expected_sort {
+            fsl_eval::smt::InductionValueSort::Boolean => "Bool",
+            fsl_eval::smt::InductionValueSort::Integer => "Int",
+            fsl_eval::smt::InductionValueSort::Real => "Real",
+        };
+        if sort.is_some_and(|sort| sort != expected_name) {
+            return Ok(Err(ScalarSmtModelFailure::WrongSort));
+        }
+        let scalar = match expected_sort {
+            fsl_eval::smt::InductionValueSort::Boolean => {
+                let parsed = match parse_scalar_value(sexp, SCALAR_MODEL_MAX_DIGITS, exec)? {
+                    Ok(Value::Boolean(value)) => value,
+                    Ok(_) => return Ok(Err(ScalarSmtModelFailure::WrongSort)),
+                    Err(failure) => return Ok(Err(failure)),
+                };
+                StructuralModelScalar::Boolean(parsed)
+            }
+            fsl_eval::smt::InductionValueSort::Integer => {
+                let parsed = match parse_scalar_value(sexp, SCALAR_MODEL_MAX_DIGITS, exec)? {
+                    Ok(Value::Integer(value)) => value,
+                    Ok(_) => return Ok(Err(ScalarSmtModelFailure::WrongSort)),
+                    Err(failure) => return Ok(Err(failure)),
+                };
+                StructuralModelScalar::Integer(parsed)
+            }
+            fsl_eval::smt::InductionValueSort::Real => {
+                let Some(value) = parse_model_rational(sexp, exec)? else {
+                    return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
+                };
+                StructuralModelScalar::Real(value)
+            }
+        };
+        if values.insert(name.to_owned(), scalar).is_some() {
+            return Ok(Err(ScalarSmtModelFailure::DuplicateParameter));
+        }
+    }
+    if expected.keys().any(|symbol| !values.contains_key(symbol)) {
+        return Ok(Err(ScalarSmtModelFailure::MissingParameter));
+    }
+    let mut assignments = Vec::with_capacity(arity);
+    for parameter in 0..arity {
+        let lookup = |symbol: &str| match values.get(symbol) {
+            Some(StructuralModelScalar::Boolean(value)) => {
+                Some(fsl_eval::smt::InductionValueModel::Boolean(value))
+            }
+            Some(StructuralModelScalar::Integer(value)) => {
+                Some(fsl_eval::smt::InductionValueModel::Integer(value))
+            }
+            Some(StructuralModelScalar::Real(value)) => {
+                Some(fsl_eval::smt::InductionValueModel::Real(value))
+            }
+            None => None,
+        };
+        let Some(value) =
+            queries.decode_structural_value(parameter, &lookup, exec.bounds(), exec.builder())?
+        else {
+            return Ok(Err(ScalarSmtModelFailure::OutOfDomain));
+        };
+        assignments.push(value);
+    }
+    let retained = exec.builder().reserve(length_amount(
+        values
+            .keys()
+            .map(String::len)
+            .sum::<usize>()
+            .saturating_add(
+                values
+                    .len()
+                    .saturating_mul(std::mem::size_of::<StructuralModelScalar>()),
+            ),
+    ))?;
+    drop(model_storage);
+    Ok(Ok((assignments, retained)))
+}
+
+fn parse_model_rational(
+    expression: &ScalarSexp<'_>,
+    exec: &EvalContext<'_>,
+) -> Result<Option<filament_exact::Rational>, Stop> {
+    let integer = |expression: &ScalarSexp<'_>| -> Result<Option<filament_exact::Integer>, Stop> {
+        match parse_scalar_value(expression, SCALAR_MODEL_MAX_DIGITS, exec)? {
+            Ok(Value::Integer(value)) => Ok(Some(value)),
+            Ok(_) => Ok(None),
+            Err(_) => Ok(None),
+        }
+    };
+    let (numerator, denominator) = match expression {
+        ScalarSexp::List(parts)
+            if matches!(parts.first(), Some(ScalarSexp::Atom("/"))) && parts.len() == 3 =>
+        {
+            let (Some(numerator), Some(denominator)) = (integer(&parts[1])?, integer(&parts[2])?)
+            else {
+                return Ok(None);
+            };
+            (numerator, denominator)
+        }
+        ScalarSexp::List(parts)
+            if matches!(parts.first(), Some(ScalarSexp::Atom("to_real"))) && parts.len() == 2 =>
+        {
+            let Some(integer) = integer(&parts[1])? else {
+                return Ok(None);
+            };
+            (integer, filament_exact::Integer::one())
+        }
+        other => {
+            let Some(integer) = integer(other)? else {
+                return Ok(None);
+            };
+            (integer, filament_exact::Integer::one())
+        }
+    };
+    if denominator.is_zero() {
+        return Ok(None);
+    }
+    filament_exact::Rational::from_parts(&numerator, &denominator, exec.bounds(), exec.builder())
+        .map(Some)
 }
 
 impl ProviderRequest<'_> {
