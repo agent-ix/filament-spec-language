@@ -399,7 +399,13 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
     )
     .unwrap();
     let mut polls = 0;
-    let late = acknowledged().finish_worker(
+    let recovery_owner = acknowledged();
+    let terminal = recovery_owner
+        .verify_worker(&original, commitment, &exec)
+        .expect("a borrowed terminal keeps the acknowledged recovery owner live");
+    assert_eq!(terminal.outcome().to_bytes().unwrap(), original);
+    drop(terminal);
+    let late = recovery_owner.finish_worker(
         &original,
         commitment,
         || {

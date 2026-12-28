@@ -7,7 +7,7 @@ use std::path::Path;
 use filament_exact::Cancel;
 pub use fsl_analyze::analyze::document::prove_recovery::{
     AcknowledgedRecovery, AdmittedRecovery, EncodedRecovery, RecoveredProof, RecoveryBinding,
-    RecoveryCommitment, RecoveryLimits, RecoveryRefusal,
+    RecoveryCommitment, RecoveryLimits, RecoveryRefusal, VerifiedProof,
 };
 pub use fsl_analyze::analyze::document::ProveMember;
 use fsl_analyze::analyze::document::{AnalyzeSelection, Negotiate, SettledRun};

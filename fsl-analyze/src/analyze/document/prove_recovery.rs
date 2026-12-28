@@ -165,6 +165,20 @@ impl RecoveredProof {
     }
 }
 
+/// A terminal outcome verified against an acknowledgment still owned by
+/// the supervisor. Its reservation remains live while the outcome is used.
+pub struct VerifiedProof<'a> {
+    outcome: OutcomeDocumentRead,
+    _storage: StorageLease,
+    _acknowledged: &'a AcknowledgedRecovery,
+}
+
+impl VerifiedProof<'_> {
+    pub fn outcome(&self) -> &OutcomeDocumentRead {
+        &self.outcome
+    }
+}
+
 impl SettledLedger {
     /// Project a native admission while its original ledger is still live.
     /// Graph-dependent pre-engine rows require the worker's normal writer.
@@ -531,6 +545,24 @@ impl AdmittedRecovery {
 }
 
 impl AcknowledgedRecovery {
+    /// Verify the authenticated terminal without consuming recovery custody.
+    /// The supervisor checks the original first stop before verification and
+    /// before publication. If a stop wins, drop the verification and settle
+    /// from this same acknowledgment after teardown.
+    pub fn verify_worker(
+        &self,
+        bytes: &[u8],
+        echoed: RecoveryCommitment,
+        exec: &EvalContext<'_>,
+    ) -> Result<VerifiedProof<'_>, RecoveryRefusal> {
+        let (outcome, storage) = self.read_terminal(bytes, echoed, exec)?;
+        Ok(VerifiedProof {
+            outcome,
+            _storage: storage,
+            _acknowledged: self,
+        })
+    }
+
     /// Admit one terminal frame from the authenticated, post-ACK worker.
     /// The transport checks its fresh ACK token before handing over the
     /// echoed commitment and the unmodified canonical outcome bytes.
