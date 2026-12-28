@@ -651,7 +651,11 @@ pub(super) fn item_outcome(
     supplied: &BTreeSet<&str>,
 ) -> SlotOutcome {
     let value = result.record.value();
-    let mut label = ItemLabel::of(value);
+    let mut label = if result.native_settlement_required && !result.native_settlement_admitted {
+        ItemLabel::Inconclusive
+    } else {
+        ItemLabel::of(value)
+    };
     if derived.role == SlotRole::ModelClaim
         && label == ItemLabel::Proved
         && result

@@ -393,13 +393,7 @@ fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() 
         .map(|(slot, request_index, record)| {
             (
                 slot,
-                NativePremise {
-                    request_index,
-                    record,
-                    bounds: Vec::new(),
-                    counterexamples: None,
-                    subject: None,
-                },
+                NativePremise::new(request_index, record, Vec::new(), None, None),
             )
         })
         .collect()
@@ -410,14 +404,15 @@ fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() 
     };
     let proved =
         fsl_replay_settle::TerminalRecord::proved(RequestIndex::new(6), BackendId::new("en-1"), 1);
-    let result = settle_native(
+    let settlement = settle_native(
         declaration.clone(),
+        None,
         records(proved),
         run.clone(),
         CertificationPolicy::default(),
     )
-    .expect("settles")
-    .0;
+    .expect("settles");
+    let result = settlement.result();
     // The rely on `Safe` has no peer slot and the run has no pool or
     // environment record: the first such slot leaves the item unproved.
     assert_eq!(result.value, PlannerValue::Inconclusive);
@@ -446,14 +441,15 @@ fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() 
     assert_eq!(liveness["by"], json!({"slot": COMPONENT_PRODUCER}));
 
     let refuted = crate::native_refutation_fixture::refuted(RequestIndex::new(6), false);
-    let result = settle_native(
+    let settlement = settle_native(
         declaration,
+        None,
         records(refuted),
         run,
         CertificationPolicy::default(),
     )
-    .expect("settles")
-    .0;
+    .expect("settles");
+    let result = settlement.result();
     assert_eq!(result.value, PlannerValue::Inconclusive);
     assert!(matches!(
         result.cause.as_deref(),
@@ -464,6 +460,59 @@ fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() 
             }
         ))
     ));
+}
+
+#[trace("FR-488", "IR-1785-AC-3")]
+#[test]
+fn a_component_guarantee_without_its_typed_child_receipt_is_not_met() {
+    use super::super::native::{settle_native, NativePremise};
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::outcome::label::ItemLabel;
+    use fsl_replay_base::proof_result::CertificationPolicy;
+    use std::collections::BTreeMap;
+
+    let (declaration, _) = assumed();
+    let root = match &declaration.slots[COMPONENT_PRODUCER].key {
+        SlotKey::Item(key) => key.clone(),
+        SlotKey::Local(_) => panic!("a component guarantee has an item key"),
+    };
+    let premise = NativePremise::new(
+        6,
+        fsl_replay_settle::TerminalRecord::proved(RequestIndex::new(6), BackendId::new("en-1"), 1),
+        Vec::new(),
+        None,
+        None,
+    )
+    .with_item_key(root.clone())
+    .requiring_settlement(root, BTreeMap::new());
+    let second = NativePremise::new(
+        7,
+        fsl_replay_settle::TerminalRecord::proved(RequestIndex::new(7), BackendId::new("en-1"), 1),
+        Vec::new(),
+        None,
+        None,
+    );
+    let premises = [(COMPONENT_PRODUCER, premise), (COMPONENT_CONSUMER, second)]
+        .into_iter()
+        .collect();
+    let run = RunBinding {
+        run: content_digest(b"analyze request"),
+        documents: Vec::new(),
+    };
+    let result = settle_native(
+        declaration,
+        None,
+        premises,
+        run,
+        CertificationPolicy::default(),
+    )
+    .expect("a missing child receipt leaves an unsettled slot");
+
+    assert_eq!(result.result().value, PlannerValue::Inconclusive);
+    assert_eq!(
+        result.result().slots[COMPONENT_PRODUCER].value,
+        super::super::settle::SlotValue::Label(ItemLabel::Inconclusive)
+    );
 }
 
 /// The `refuted` FR-331 pair for the slot keyed `key`, carrying
@@ -668,27 +717,27 @@ fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
         [
             (
                 COMPONENT_PRODUCER,
-                NativePremise {
-                    request_index: 6,
-                    record: crate::native_refutation_fixture::refuted(RequestIndex::new(6), false),
-                    bounds: Vec::new(),
+                NativePremise::new(
+                    6,
+                    crate::native_refutation_fixture::refuted(RequestIndex::new(6), false),
+                    Vec::new(),
                     counterexamples,
-                    subject: None,
-                },
+                    None,
+                ),
             ),
             (
                 COMPONENT_CONSUMER,
-                NativePremise {
-                    request_index: 7,
-                    record: fsl_replay_settle::TerminalRecord::proved(
+                NativePremise::new(
+                    7,
+                    fsl_replay_settle::TerminalRecord::proved(
                         RequestIndex::new(7),
                         BackendId::new("en-1"),
                         1,
                     ),
-                    bounds: Vec::new(),
-                    counterexamples: None,
-                    subject: None,
-                },
+                    Vec::new(),
+                    None,
+                    None,
+                ),
             ),
         ]
         .into_iter()
@@ -699,14 +748,15 @@ fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
         documents: Vec::new(),
     };
     let real = safety_counterexamples(6, 0);
-    let result = settle_native(
+    let settlement = settle_native(
         declaration.clone(),
+        None,
         premises(Some(real.clone())),
         run.clone(),
         CertificationPolicy::default(),
     )
-    .expect("settles")
-    .0;
+    .expect("settles");
+    let result = settlement.result();
     assert_eq!(result.value, PlannerValue::Refuted);
     assert_eq!(result.counterexamples, Some(real));
     assert_eq!(
@@ -716,11 +766,11 @@ fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
     assert_eq!(result.value.basis().as_str(), "decisive-counterexample");
     let unreplayed = settle_native(
         declaration,
+        None,
         premises(None),
         run,
         CertificationPolicy::default(),
     )
-    .expect("settles")
-    .0;
-    assert_eq!(unreplayed.value, PlannerValue::Inconclusive);
+    .expect("settles");
+    assert_eq!(unreplayed.result().value, PlannerValue::Inconclusive);
 }

@@ -5420,6 +5420,7 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'_, '
                 Ok(super::composition_item::GuaranteeResolution::Claim {
                     claim,
                     owning_model,
+                    implementation: None,
                 })
             }
         }

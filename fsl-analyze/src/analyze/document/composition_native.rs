@@ -26,7 +26,7 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
-use super::composition_item::{self, Guarantee};
+use super::composition_item::{self, Guarantee, ImplementationGuaranteePlan};
 use super::{AnalyzeDocumentError, Echo};
 use crate::analyze::{Counterexample, ItemCounterexample};
 
@@ -167,12 +167,18 @@ pub(super) fn settle_natives(
         };
         let mut premises = BTreeMap::new();
         let mut positions = BTreeMap::new();
+        let run = RunBinding {
+            run: String::new(),
+            documents: plan.documents.clone(),
+        };
         for guarantee in &plan.premises {
             let slot =
                 usize::try_from(guarantee.premise).map_err(|_| AnalyzeDocumentError::Fault)?;
             let Some(position) = position_of(records, guarantee.item) else {
                 continue;
             };
+            let request_index =
+                u64::try_from(guarantee.item.get()).map_err(|_| AnalyzeDocumentError::Fault)?;
             let record = std::mem::replace(&mut records[position], placeholder(guarantee.item));
             let item = echoes
                 .get(&guarantee.item)
@@ -182,32 +188,56 @@ pub(super) fn settle_natives(
                 .map(|item| item.bounds.clone())
                 .unwrap_or_default();
             let subject = item
-                .and_then(|premise| premise.key.temporal)
-                .map(|temporal| temporal.subject);
-            premises.insert(
-                slot,
-                NativePremise {
-                    request_index: u64::try_from(guarantee.item.get())
-                        .map_err(|_| AnalyzeDocumentError::Fault)?,
-                    record,
-                    bounds,
-                    counterexamples: counterexample_entry(counterexamples, guarantee.item),
-                    subject,
-                },
+                .as_ref()
+                .and_then(|premise| premise.key.temporal.as_ref())
+                .map(|temporal| temporal.subject.clone());
+            let mut native_premise = NativePremise::new(
+                request_index,
+                record,
+                bounds,
+                counterexample_entry(counterexamples, guarantee.item),
+                subject,
             );
+            if let Some(implementation) = &guarantee.implementation {
+                native_premise = native_premise.requiring_settlement(
+                    implementation.root.clone(),
+                    implementation
+                        .slots
+                        .iter()
+                        .map(|(slot, key, _)| (*slot, key.clone()))
+                        .collect(),
+                );
+                if item
+                    .as_ref()
+                    .is_some_and(|item| item.key == implementation.root)
+                {
+                    native_premise = native_premise.with_item_key(implementation.root.clone());
+                }
+                let settlement = settle_implementation(
+                    implementation,
+                    request_index,
+                    records,
+                    counterexamples,
+                    echoes,
+                    &run,
+                    plan.policy,
+                )?;
+                if let Some(settlement) = settlement {
+                    native_premise = native_premise.with_settlement(settlement);
+                }
+            }
+            premises.insert(slot, native_premise);
             positions.insert(slot, position);
         }
         let bounds: BTreeMap<usize, Vec<Value>> = premises
             .iter()
             .map(|(slot, premise)| (*slot, premise.bounds.clone()))
             .collect();
-        let run = RunBinding {
-            run: String::new(),
-            documents: plan.documents.clone(),
-        };
-        let (result, returned) =
-            settle_native(plan.declaration.clone(), premises, run, plan.policy)
+        let mut settlement =
+            settle_native(plan.declaration.clone(), None, premises, run, plan.policy)
                 .map_err(|_| AnalyzeDocumentError::Fault)?;
+        let returned = settlement.take_records();
+        let result = settlement.result();
         for (slot, record) in returned {
             let position = positions.get(&slot).ok_or(AnalyzeDocumentError::Fault)?;
             records[*position] = record;
@@ -241,6 +271,65 @@ pub(super) fn settle_natives(
         written.insert(*index, members);
     }
     Ok(written)
+}
+
+/// Settle one component implementation guarantee with the same native
+/// planner route used for its parent composition. Missing or wrong-key child
+/// items remain unfilled, so the resulting receipt cannot satisfy the
+/// parent's exact slot census.
+fn settle_implementation(
+    implementation: &ImplementationGuaranteePlan,
+    request_index: u64,
+    records: &mut [TerminalRecord],
+    counterexamples: &[ItemCounterexample],
+    echoes: &BTreeMap<RequestIndex, Echo>,
+    run: &RunBinding,
+    policy: CertificationPolicy,
+) -> Result<Option<fsl_replay::planner::NativeSettlementReceipt>, AnalyzeDocumentError> {
+    let mut premises = BTreeMap::new();
+    let mut positions = BTreeMap::new();
+    for (slot, expected_key, item_index) in &implementation.slots {
+        let Some(position) = position_of(records, *item_index) else {
+            continue;
+        };
+        let item = echoes
+            .get(item_index)
+            .and_then(|echo| read_premise_item(&echo.request).ok());
+        let Some(item) = item.filter(|item| item.key == *expected_key) else {
+            continue;
+        };
+        let record = std::mem::replace(&mut records[position], placeholder(*item_index));
+        let subject = item
+            .key
+            .temporal
+            .as_ref()
+            .map(|temporal| temporal.subject.clone());
+        let premise = NativePremise::new(
+            u64::try_from(item_index.get()).map_err(|_| AnalyzeDocumentError::Fault)?,
+            record,
+            item.bounds,
+            counterexample_entry(counterexamples, *item_index),
+            subject,
+        )
+        .with_item_key(expected_key.clone());
+        premises.insert(*slot, premise);
+        positions.insert(*slot, position);
+    }
+    let mut settlement = settle_native(
+        implementation.declaration.clone(),
+        Some((request_index, implementation.root.clone())),
+        premises,
+        run.clone(),
+        policy,
+    )
+    .map_err(|_| AnalyzeDocumentError::Fault)?;
+    for (slot, record) in settlement.take_records() {
+        let Some(position) = positions.get(&slot) else {
+            return Err(AnalyzeDocumentError::Fault);
+        };
+        records[*position] = record;
+    }
+    Ok(Some(settlement))
 }
 
 /// Bind each discharge entry of the native composition items among `items`
