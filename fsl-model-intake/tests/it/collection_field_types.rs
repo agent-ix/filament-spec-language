@@ -204,6 +204,7 @@ fn a_separate_field_multiplicity_on_a_collection_field_is_refused() {
 fn bounded_integer_elements_and_option_operation_results_are_admitted() {
     let source = r#"language "ix:native" edition "1-draft";
 domain "example/w01";
+record OperationOptionResult_4_Ring_7_dequeue { value: Boolean; }
 object Ring {
   slots: Sequence<Int[0,9]>[2,2];
   dequeue_result: Option<Boolean>;
@@ -231,7 +232,7 @@ object Ring {
 
     let wire: serde_json::Value = serde_json::from_slice(compiled.bytes()).unwrap();
     let types = wire["types"].as_array().unwrap();
-    let expected_option_identity = "ix://example/w01/OperationOptionResult_4_Ring_7_dequeue";
+    let expected_option_identity = "ix://example/w01/operation-option-result-4-Ring-7-dequeue";
     let option = types
         .iter()
         .find(|node| node["identity"] == expected_option_identity)
@@ -239,7 +240,7 @@ object Ring {
     let option_identity = option["identity"].as_str().unwrap();
     assert_eq!(
         option_identity,
-        "ix://example/w01/OperationOptionResult_4_Ring_7_dequeue"
+        "ix://example/w01/operation-option-result-4-Ring-7-dequeue"
     );
     assert_eq!(option["inner"], "ix://filament/native/Boolean");
     assert_eq!(option["displayName"], "Option<Boolean>");
@@ -249,6 +250,21 @@ object Ring {
                 && node["kind"] == "option"
         }),
         "field Option identity remains separate from the operation result"
+    );
+    assert!(
+        types.iter().any(|node| {
+            node["identity"] == "ix://example/w01/OperationOptionResult_4_Ring_7_dequeue"
+                && node["kind"]["name"] == "record_value_type"
+        }),
+        "the formerly colliding authored record retains its identity"
+    );
+    assert!(
+        domain.records.iter().any(|record| matches!(
+            record,
+            DomainPackageRecord::RecordValueType(found)
+                if found.key.node == "ix://example/w01/OperationOptionResult_4_Ring_7_dequeue"
+        )),
+        "FR-154 retains the authored record under its own key"
     );
     assert!(domain.records.iter().any(|record| matches!(
         record,
@@ -396,12 +412,12 @@ object Ring { operation A_pop(): Option<Boolean>; }
         (
             "Ring_A",
             "pop",
-            "ix://example/option-identities/OperationOptionResult_6_Ring_A_3_pop",
+            "ix://example/option-identities/operation-option-result-6-Ring_A-3-pop",
         ),
         (
             "Ring",
             "A_pop",
-            "ix://example/option-identities/OperationOptionResult_4_Ring_5_A_pop",
+            "ix://example/option-identities/operation-option-result-4-Ring-5-A_pop",
         ),
     ];
     for (owner, operation_name, identity) in expected {

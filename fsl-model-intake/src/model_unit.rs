@@ -3346,7 +3346,7 @@ fn read_operation(
                 &mut additional_types,
                 &mut inline_integers,
                 format!(
-                    "OperationOptionResult_{}_{}_{}_{}",
+                    "operation-option-result-{}-{}-{}-{}",
                     owner.len(),
                     owner,
                     name.len(),
