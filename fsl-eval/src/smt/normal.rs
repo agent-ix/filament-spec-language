@@ -601,7 +601,7 @@ mod tests {
             .expect("fixture modulo fits")
     }
 
-    fn normal(term: Term) -> String {
+    fn normal(term: Term) -> crate::smt::script::ChargedText {
         let (bounds, storage) = crate::test_support::context();
         term.normal(&bounds, &storage)
             .and_then(|term| term.text(&bounds, &storage))

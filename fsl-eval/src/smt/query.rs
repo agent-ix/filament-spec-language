@@ -46,7 +46,7 @@ use crate::smt::relation::{
     applications, check_domains, conforming_objects, count_applications, Application, CopyFacts,
     StepRelation,
 };
-use crate::smt::script::{Script, Sort, Term};
+use crate::smt::script::{ChargedText, Script, Sort, Term};
 use crate::smt::SmtEncodingLimits;
 use crate::smt::{Measure, Refusal, SmtEncodingRefusal, SmtQueryKind};
 
@@ -294,7 +294,7 @@ pub(super) fn letter_term(
 /// printed once, stopping at the first byte past the script limit. Both
 /// copies of each text are reserved from the caller's storage.
 pub(super) struct Disjuncts<'r> {
-    pub(super) parts: Vec<String>,
+    pub(super) parts: Vec<ChargedText>,
     seen: HashSet<String>,
     bytes: usize,
     max_bytes: u64,
@@ -331,15 +331,15 @@ impl<'r> Disjuncts<'r> {
         if term.is_truth(false) {
             return Ok(());
         }
-        let (text, _temporary) = if self.exact {
+        let text = if self.exact {
             let (text, held) = term
                 .bounded_text(self.max_bytes, self.bounds, self.storage)?
                 .ok_or_else(|| script_bytes(self.max_bytes.saturating_add(1), self.max_bytes))?;
-            (text, Some(held))
+            ChargedText::from_parts(text, held)
         } else {
-            (term.text(self.bounds, self.storage)?, None)
+            term.text(self.bounds, self.storage)?
         };
-        if self.seen.contains(&text) {
+        if self.seen.contains(text.as_str()) {
             return Ok(());
         }
         self.bytes = self.bytes.saturating_add(text.len() + 1);
@@ -351,7 +351,7 @@ impl<'r> Disjuncts<'r> {
         }
         self.held
             .resize(length_amount(self.bytes).saturating_mul(2))?;
-        self.seen.insert(text.clone());
+        self.seen.insert(text.to_string());
         self.parts.push(text);
         Ok(())
     }

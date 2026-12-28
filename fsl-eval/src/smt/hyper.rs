@@ -35,7 +35,7 @@ use crate::smt::layout::{StateCopy, StateLayout, StateRef};
 use crate::smt::monitor::MonitorTable;
 use crate::smt::query::{letter_term, monitor_constant, script_bytes, too_large, Disjuncts};
 use crate::smt::relation::{applications, check_domains, Application, CopyFacts, StepRelation};
-use crate::smt::script::{Script, Sort, Term};
+use crate::smt::script::{ChargedTerms, Script, Sort, Term};
 use crate::smt::{Measure, Refusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind};
 
 /// [`SmtEncodingRefusal::fault`], this module's name for the constructor.
@@ -970,11 +970,12 @@ impl<'q> Product<'q, '_> {
                         self.storage,
                     )?);
                 }
-                let mut distinct = vec![Term::not(
+                let mut distinct = ChargedTerms::new(self.storage)?;
+                distinct.push(Term::not(
                     Term::all(agreements, self.bounds, self.storage)?,
                     self.bounds,
                     self.storage,
-                )?];
+                )?)?;
                 if right == depth {
                     distinct.extend(self.undefined_steps_into(depth, joint)?);
                 }
@@ -998,9 +999,9 @@ impl<'q> Product<'q, '_> {
         position: u64,
         facts: &[Vec<CopyFacts>],
         joint: &[Vec<Term>],
-    ) -> Result<Vec<Term>, SmtEncodingRefusal> {
-        let mut disjuncts = Vec::new();
-        let mut definedness = Vec::new();
+    ) -> Result<ChargedTerms, SmtEncodingRefusal> {
+        let mut disjuncts = ChargedTerms::new(self.storage)?;
+        let mut definedness = ChargedTerms::new(self.storage)?;
         match &self.property {
             Property::Predicate(operand, atoms) => {
                 let mut values = BTreeMap::new();
@@ -1013,7 +1014,7 @@ impl<'q> Product<'q, '_> {
                     self.predicate(*operand, &values)?,
                     self.bounds,
                     self.storage,
-                )?);
+                )?)?;
             }
             Property::Monitor(table) => {
                 if let Some(rejecting) = table.rejecting() {
@@ -1028,7 +1029,7 @@ impl<'q> Product<'q, '_> {
                             self.bounds,
                             self.storage,
                         )?,
-                    );
+                    )?;
                 }
                 for atom in table.atoms() {
                     definedness.push(Term::not(
@@ -1039,7 +1040,7 @@ impl<'q> Product<'q, '_> {
                 }
             }
         }
-        disjuncts.extend(definedness);
+        disjuncts.extend(definedness)?;
         for copy in facts
             .get(usize::try_from(position).unwrap_or(usize::MAX))
             .into_iter()
@@ -1051,9 +1052,9 @@ impl<'q> Product<'q, '_> {
                     .chain(copy.postcondition_failures()),
                 self.bounds,
                 self.storage,
-            )?);
+            )?)?;
         }
-        disjuncts.extend(self.undefined_steps_into(position, joint)?);
+        disjuncts.extend(self.undefined_steps_into(position, joint)?)?;
         Ok(disjuncts)
     }
 
@@ -1063,15 +1064,15 @@ impl<'q> Product<'q, '_> {
         &self,
         position: u64,
         joint: &[Vec<Term>],
-    ) -> Result<Vec<Term>, SmtEncodingRefusal> {
-        let mut failures = Vec::new();
+    ) -> Result<ChargedTerms, SmtEncodingRefusal> {
+        let mut failures = ChargedTerms::new(self.storage)?;
         if let Some(step) = position.checked_sub(1) {
             let terms = joint
                 .get(usize::try_from(step).unwrap_or(usize::MAX))
                 .ok_or_else(|| FAULT("a joint step before each position"))?;
             for (term, tuple) in terms.iter().zip(&self.kept) {
                 if tuple.undefined {
-                    failures.push(term.checked_copy(self.bounds, self.storage)?);
+                    failures.push(term.checked_copy(self.bounds, self.storage)?)?;
                 }
             }
         }

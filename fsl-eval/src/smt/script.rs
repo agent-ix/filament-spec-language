@@ -12,6 +12,7 @@
 //! literals in decimal with negatives as `(- n)`, and each command on its own
 //! line ending in a line feed.
 
+use std::borrow::Borrow;
 use std::fmt;
 use std::marker::PhantomData;
 use std::mem::size_of;
@@ -218,6 +219,74 @@ pub struct StoredText {
     _payload: StorageLease,
 }
 
+/// Canonically printed term text held under the storage budget that admitted
+/// its bytes.
+#[derive(Debug)]
+pub struct ChargedText {
+    value: String,
+    _payload: StorageLease,
+}
+
+impl ChargedText {
+    pub(crate) fn from_parts(value: String, payload: StorageLease) -> Self {
+        Self {
+            value,
+            _payload: payload,
+        }
+    }
+
+    /// The printed bytes as a string slice.
+    pub fn as_str(&self) -> &str {
+        &self.value
+    }
+}
+
+impl Borrow<str> for ChargedText {
+    fn borrow(&self) -> &str {
+        &self.value
+    }
+}
+
+impl AsRef<str> for ChargedText {
+    fn as_ref(&self) -> &str {
+        &self.value
+    }
+}
+
+impl Deref for ChargedText {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.value
+    }
+}
+
+impl fmt::Display for ChargedText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.value)
+    }
+}
+
+impl PartialEq for ChargedText {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+
+impl Eq for ChargedText {}
+
+impl PartialEq<str> for ChargedText {
+    fn eq(&self, other: &str) -> bool {
+        self.value == other
+    }
+}
+
+impl PartialEq<&str> for ChargedText {
+    fn eq(&self, other: &&str) -> bool {
+        self.value == *other
+    }
+}
+
 impl Deref for StoredText {
     type Target = str;
 
@@ -314,6 +383,13 @@ impl ChargedTerms {
 
     pub(crate) fn push(&mut self, term: Term) -> Result<(), Stop> {
         push_term(&mut self.terms, &mut self._payload, term)
+    }
+
+    pub(crate) fn extend(&mut self, terms: impl IntoIterator<Item = Term>) -> Result<(), Stop> {
+        for term in terms {
+            self.push(term)?;
+        }
+        Ok(())
     }
 }
 
@@ -781,11 +857,11 @@ impl Term {
     ///
     /// # Errors
     /// The stop of an integer spelling.
-    pub fn text(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<String, Stop> {
-        let (text, _held) = self
+    pub fn text(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<ChargedText, Stop> {
+        let (text, held) = self
             .bounded_text(u64::MAX, bounds, storage)?
             .expect("the unlimited text bound does not refuse");
-        Ok(text)
+        Ok(ChargedText::from_parts(text, held))
     }
 
     pub(super) fn bounded_text(
@@ -1653,7 +1729,7 @@ impl Script {
     pub(crate) fn assert_joined(
         &mut self,
         head: &str,
-        parts: &[String],
+        parts: &[ChargedText],
         empty: &str,
     ) -> Result<(), Stop> {
         match parts {
@@ -1717,7 +1793,7 @@ mod tests {
 
     mod stack_tests;
 
-    fn text(term: &Term) -> String {
+    fn text(term: &Term) -> ChargedText {
         let (bounds, storage) = crate::test_support::context();
         term.text(&bounds, &storage).expect("the fixture spells")
     }

@@ -34,7 +34,7 @@ use crate::simulation::model::SymbolicSubject;
 use crate::smt::exact_model::ExactModelFootprint;
 use crate::smt::exact_tuple::{decimal_term, rational_term};
 use crate::smt::expression::ExactKind;
-use crate::smt::script::{symbol, Script, Sort, Term};
+use crate::smt::script::{symbol, ChargedText, Script, Sort, Term};
 use crate::smt::{Refusal, SmtEncodingRefusal};
 use filament_exact::{
     length_amount, Bounds, CollectionKind, EnumMember, FieldValue, Integer, IntegerArithmetic,
@@ -652,7 +652,7 @@ impl InductionValueLayout {
         prefix: &str,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Vec<String>, Stop> {
+    ) -> Result<Vec<ChargedText>, Stop> {
         let terms = symbolic_terms(&self.sort, prefix, bounds, storage)?;
         StateLayout::sort_constraints(&self.sort, &terms, bounds, storage)?
             .iter()
@@ -667,7 +667,7 @@ impl InductionValueLayout {
         right: &str,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<String, Stop> {
+    ) -> Result<ChargedText, Stop> {
         let left = symbolic_terms(&self.sort, left, bounds, storage)?;
         let right = symbolic_terms(&self.sort, right, bounds, storage)?;
         field_terms_equal(&self.sort, &left, &right, bounds, storage)?.text(bounds, storage)
@@ -680,7 +680,7 @@ impl InductionValueLayout {
         value: &Value,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Option<String>, Stop> {
+    ) -> Result<Option<ChargedText>, Stop> {
         let Some(actual) = value_terms(&self.sort, value, bounds, storage)? else {
             return Ok(None);
         };
