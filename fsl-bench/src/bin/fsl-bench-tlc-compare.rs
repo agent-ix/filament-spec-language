@@ -410,15 +410,18 @@ fn graph_profiles(
             .graph
             .transition(edge)
             .ok_or_else(|| "QSL graph edge has no transition identity".to_owned())?;
-        let operation = serde_json::from_str::<String>(transition.operation())
+        let operation = serde_json::from_str::<serde_json::Value>(transition.operation())
             .map_err(|error| format!("decode QSL operation identity: {error}"))?;
-        let suffix = operation
-            .rsplit("step")
-            .next()
-            .ok_or_else(|| "QSL operation identity lacks a step label".to_owned())?;
+        let operation_name = operation
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "QSL operation identity lacks a name".to_owned())?;
+        let suffix = operation_name
+            .strip_prefix("step")
+            .ok_or_else(|| format!("unexpected QSL operation name {operation_name:?}"))?;
         let label = suffix
             .parse::<usize>()
-            .map_err(|error| format!("invalid QSL operation label {operation:?}: {error}"))?;
+            .map_err(|error| format!("invalid QSL operation label {operation_name:?}: {error}"))?;
         *projected
             .entry((source_depth, label, target_depth))
             .or_default() += 1;
