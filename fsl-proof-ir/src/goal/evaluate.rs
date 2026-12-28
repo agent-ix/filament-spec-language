@@ -239,6 +239,15 @@ impl<'program, 'source> Goal<'program, 'source> {
                 let instruction = state.instruction;
                 let law = state.law;
                 match state.advance(result, (bounds, storage)) {
+                    Ok(iteration::Step::Unavailable(position)) => {
+                        return self.reify(
+                            self.evidence(),
+                            Eval::Incomplete(
+                                instruction.site(),
+                                Cause::UnavailableOccurrence(law, position),
+                            ),
+                        );
+                    }
                     Ok(iteration::Step::Observed(state, loss)) => {
                         let observe = observe.as_mut().ok_or_else(|| {
                             Diagnostic::at(DiagnosticCode::MissingMember, instruction.origin())

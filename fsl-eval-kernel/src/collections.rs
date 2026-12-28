@@ -518,6 +518,11 @@ pub enum Flow {
         /// Its source position.
         position: usize,
     },
+    /// Sum reached an unavailable occurrence before evaluating its body.
+    Unavailable {
+        /// The zero-based position in the iterated collection.
+        position: usize,
+    },
     /// Every element is visited: [`Iteration::finish`] gives the result.
     Exhausted,
 }
@@ -653,11 +658,19 @@ impl Iteration {
     ///
     /// # Errors
     /// The kernel's stop.
-    pub fn next(&mut self, ctx: &impl Scope) -> Result<Flow, ValueCollectionHalt> {
+    #[implements("FSpec-FR-145-AC-14")]
+    pub fn next(&mut self, spec: &Spec<'_>, ctx: &impl Scope) -> Result<Flow, ValueCollectionHalt> {
         let Some(element) = self.source.elements().get(self.next) else {
             return Ok(Flow::Exhausted);
         };
         ctx.bounds().poll()?;
+        if spec.shape == Shape::Query(Visit::Sum)
+            && matches!(element, Value::UnavailableSequenceOccurrence)
+        {
+            return Ok(Flow::Unavailable {
+                position: self.next,
+            });
+        }
         let element = element.checked_copy(ctx.bounds(), ctx.builder())?;
         self.next = self.next.saturating_add(1);
         self.awaiting = true;

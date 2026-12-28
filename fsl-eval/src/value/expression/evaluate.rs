@@ -90,6 +90,7 @@ use filament_semantic_value::declaration::{
     OperandValue, TypeEnvironment,
 };
 use filament_semantic_value::enumeration::{compare_enum, EnumMemberIndex};
+use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use filament_semantic_value::quantity::{
@@ -1786,6 +1787,44 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 location: body.location().cloned(),
             }))
         }
+    }
+
+    #[implements("FSpec-FR-145-AC-14", "FSpec-FR-145-AC-15")]
+    fn sum_unavailable(
+        &self,
+        source: &ValueArc<CollectionValue>,
+        position: usize,
+    ) -> Result<Halt, Stop> {
+        let cause = UnavailableObservation::new(position);
+        let provenance = self
+            .trail
+            .as_ref()
+            .and_then(|trail| trail.provenance(&Value::Collection(ValueArc::clone(source))));
+        let cause = if let Some((provenance, original)) = provenance.and_then(|provenance| {
+            provenance
+                .position(position)
+                .map(|original| (provenance, original))
+        }) {
+            let bounds = self.ctx.bounds();
+            let storage = self.ctx.builder();
+            let mut prefix = provenance.path(original, bounds, storage)?;
+            if matches!(prefix.subject, ValuePathSubject::Built(_)) {
+                // The built-element helper already appended the index. The
+                // incomplete cause takes the collection's prefix instead.
+                let _ = prefix.steps.pop();
+            }
+            let index = usize::try_from(original).map_err(|_| {
+                Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::Unrepresentable,
+                })
+            })?;
+            cause
+                .attach_value_path(prefix, index, bounds, storage)
+                .map_err(|error| error.into_parts().2)?
+        } else {
+            cause
+        };
+        Ok(Halt::Family(FamilyResult::Incomplete(Box::new(cause))))
     }
 
     pub(crate) fn with_diagnostic_accounting(
@@ -7210,9 +7249,13 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 }
             }
         }
-        let (element, position) = match iteration.state.next(self.ctx).map_err(lift)? {
+        let (element, position) = match iteration.state.next(&spec, self.ctx).map_err(lift)? {
             Flow::Exhausted => return self.finish(*iteration),
             Flow::Visit { element, position } => (element, position),
+            Flow::Unavailable { position } => {
+                self.iterations = self.iterations.saturating_sub(1);
+                return Err(self.sum_unavailable(&iteration.state.source, position)?);
+            }
         };
         let element_origins = match &iteration.population_origin {
             Some(origin) => origin.clone(),

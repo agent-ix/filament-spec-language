@@ -24,6 +24,7 @@ pub(super) struct State<'program, 'source> {
 pub(super) enum Step<'program, 'source> {
     Visit(State<'program, 'source>, Option<Value>, Value),
     Observed(State<'program, 'source>, DecimalLoss),
+    Unavailable(usize),
     Complete(Value),
 }
 
@@ -81,7 +82,8 @@ impl<'program, 'source> State<'program, 'source> {
                 return Ok(Step::Complete(Value::Boolean(found)));
             }
         }
-        match self.native.next(&scope)? {
+        match self.native.next(&self.spec, &scope)? {
+            Flow::Unavailable { position } => Ok(Step::Unavailable(position)),
             Flow::Visit { element, .. } => {
                 let accumulator = if self.spec.shape() == Shape::Fold {
                     Some(
