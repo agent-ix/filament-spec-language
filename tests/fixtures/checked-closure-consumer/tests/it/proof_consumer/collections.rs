@@ -2,6 +2,7 @@
 //! Checked collection applications use the same primitive owner as native evaluation.
 
 use super::*;
+use fsl_proof_ir::term::Cause;
 
 #[test]
 #[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
