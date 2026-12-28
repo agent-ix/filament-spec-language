@@ -227,7 +227,7 @@ mod tests {
     }
 
     fn rational_carrier() -> CarriedQuantityType {
-        let (bounds, storage) = crate::test_support::context();
+        let (bounds, storage) = context();
         let domain = RationalDomain::construct(interval(-3, 7), interval(1, 12), &bounds, &storage)
             .expect("positive");
         CarriedQuantityType::new(unit(), QuantityCarrier::Rational(domain))
