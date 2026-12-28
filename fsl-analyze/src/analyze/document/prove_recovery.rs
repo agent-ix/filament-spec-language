@@ -141,6 +141,7 @@ struct Member {
     request_echo_sha256: Option<[u8; 32]>,
     identity_sha256: Option<[u8; 32]>,
     backend: Option<String>,
+    linked_smt_cross_check: bool,
     scoped: bool,
     required: bool,
     pre_engine: Option<Value>,
@@ -356,9 +357,10 @@ impl SettledLedger {
                     Ok((digest, already_settled.map(|_| (held, echo_storage))))
                 })
                 .transpose()?;
-            let backend = providers
+            let provider = providers
                 .next_if(|(request, _)| *request == member.request_index)
-                .map(|(_, provider)| provider.id().as_str());
+                .map(|(_, provider)| provider);
+            let backend = provider.map(|provider| provider.id().as_str());
             let mut room = remaining;
             for text in [
                 member.claim_name.as_deref(),
@@ -492,6 +494,12 @@ impl SettledLedger {
                 request_echo_sha256,
                 identity_sha256,
                 backend: backend.map(str::to_owned),
+                linked_smt_cross_check: provider.is_some_and(|provider| {
+                    !provider.obligation_forms().is_empty()
+                        && engines.get(provider.id()).is_some_and(|engine| {
+                            engine.has_trusted_linked_smt_grant()
+                        })
+                }),
                 scoped: member.kind.map_or(open.scoped, has_activation_scope),
                 required: selection.required(member.request_index).unwrap_or(true),
                 pre_engine,
@@ -909,8 +917,15 @@ fn check_terminal(
             if accounting.tool().is_some() && member.backend.is_none() {
                 return Err(RecoveryRefusal::Association);
             }
-            if accounting.cross_check_tool().is_some() {
-                return Err(RecoveryRefusal::Unavailable);
+            if let Some(tool) = accounting.cross_check_tool() {
+                // The native owner admitted this attribution against the
+                // provider batch. The ACK also binds the engine's host grant.
+                if !contextual
+                    || !member.linked_smt_cross_check
+                    || fsl_replay::SmtCrossCheckTool::from_name(tool.name()).is_none()
+                {
+                    return Err(RecoveryRefusal::Unavailable);
+                }
             }
         }
         let category = Category::ALL

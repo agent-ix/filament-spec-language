@@ -1852,6 +1852,168 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
     assert!(source_request.exists());
 }
 
+fn run_authenticated_prove(
+    path: &std::path::Path,
+    providers: Vec<fsl_analyze::analyze::Engine>,
+    cancel: &Cancel,
+    limits: command::RecoveryLimits,
+    exec: &fsl_analyze::analyze::document::EvalContext<'_>,
+) -> (
+    command::NativeProofTerminal,
+    command::AcknowledgedRecovery,
+    command::RecoveryCommitment,
+) {
+    let caller = CommandLimits::prove();
+    let opened = command::OpenedProve::open(
+        path,
+        RunLimits::default(),
+        &caller,
+        cancel,
+        exec.builder(),
+    )
+    .unwrap();
+    let mut accepted = None;
+    let terminal = opened
+        .settle_native_terminal(
+            &caller,
+            &mut crate::negotiation::Fr290,
+            providers,
+            &ProviderOptions::default(),
+            None,
+            &mut |admission| {
+                let request = command::RecoveryRequest::from_retained(
+                    admission.opened_request_bytes(),
+                    [13; 32],
+                    limits,
+                    exec,
+                )
+                .unwrap();
+                let receipt = admission
+                    .project_recovery(request.binding(), limits, exec)
+                    .unwrap();
+                let commitment = receipt.commitment();
+                let acknowledged = request
+                    .admit(receipt.bytes(), commitment, limits, exec)
+                    .unwrap()
+                    .acknowledge(|echo| {
+                        assert_eq!(echo, commitment);
+                        Ok::<(), ()>(())
+                    })
+                    .unwrap();
+                accepted = Some((acknowledged, commitment));
+                Some(commitment)
+            },
+            limits,
+            exec,
+        )
+        .expect("the native proof can publish its original terminal");
+    let (accepted, commitment) = accepted.unwrap();
+    (terminal, accepted, commitment)
+}
+
+#[test]
+#[trace("FSpec-FR-833-AC-20", "FR-621-AC-50")]
+fn authenticated_native_prove_retains_linked_smt_cross_check_accounting() {
+    use filament_checked::model::capability::Capability;
+    use fsl_analyze::analyze::{BackendTool, Engine};
+    use fsl_analyze::provider::{ExternalProvider, ProviderAnswer, ProviderRequest, ProviderVerdict};
+    use fsl_foundation::{
+        bound::DomainKind,
+        budget::{OutputAdmission, OutputAdmissionFailure},
+        BackendId,
+    };
+    use fsl_route::{BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty};
+
+    #[derive(Debug)]
+    struct CheckedAlternate;
+
+    impl ExternalProvider for CheckedAlternate {
+        fn settle(
+            &self,
+            request: &ProviderRequest<'_>,
+            _: &Cancel,
+            _: &mut OutputAdmission,
+        ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
+            let item = &request.items()[0];
+            let index = item.index();
+            let mut answer =
+                ProviderAnswer::new(index, item.kind(), ProviderVerdict::Proved).unwrap();
+            request
+                .attach_smt_cross_check_tool(
+                    index,
+                    &mut answer,
+                    BackendTool::new("z3", "4.16.0").unwrap(),
+                )
+                .unwrap();
+            Ok(vec![answer])
+        }
+    }
+
+    let (case, _) = prepare_source_case();
+    let mut request = prove_request(false);
+    request["request"]["items"] =
+        json!([{"claim":"Positive","kind":"value-validity","backend":"smt"}]);
+    let path = case.json("cross-check-proof.json", &request);
+    let descriptor = BackendDescriptor::new(
+        Candidate::new(BackendId::new("smt")),
+        ProviderOrigin::Linked,
+        ProviderParty::FirstParty,
+        [
+            (Capability::ValueValidity, Mode::Bounded),
+            (Capability::TemporalSatisfaction, Mode::Bounded),
+        ],
+        Some([DomainKind::Integer].into()),
+        None,
+    )
+    .unwrap()
+    .with_obligation_forms([ObligationForm::MathematicalInteger]);
+    let limits = command::RecoveryLimits {
+        bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
+        meaning_bytes: 257 * 1024 * 1024,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
+    };
+    for granted in [true, false] {
+        let tool = BackendTool::new("filament-contract-codegen", "test").unwrap();
+        let descriptor = descriptor.clone();
+        let engine = if granted {
+            Engine::trusted_linked_smt(descriptor, tool, Box::new(CheckedAlternate))
+        } else {
+            Engine::external(descriptor, tool, Box::new(CheckedAlternate))
+        }
+        .unwrap();
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        let (terminal, accepted, _) =
+            run_authenticated_prove(&path, vec![engine], &cancel, limits, &exec);
+        let result = command::verify_native_prove_terminal(
+            &accepted,
+            terminal.outcome_bytes(),
+            terminal.render_bytes(),
+            terminal.commitment(),
+            limits,
+            &exec,
+        );
+        if granted {
+            let verified = result.expect("the linked native runner keeps the alternate accounting");
+            let item = &verified.outcome().items()[0];
+            assert_eq!(item["record"]["result"], "proved");
+            assert_eq!(item["record"]["backend"], "smt");
+            assert_eq!(
+                item["accounting"]["cross_check_tool"],
+                json!({"name":"z3","version":"4.16.0"})
+            );
+        } else {
+            assert!(matches!(result, Err(command::RecoveryRefusal::Unavailable)));
+        }
+    }
+}
+
 fn assert_authenticated_protocol_counterexample(path: &std::path::Path, ordinary_item: &Value) {
     let cancel = Cancel::new();
     let bounds = fsl_replay_spine::route::route_bounds(
@@ -1865,49 +2027,8 @@ fn assert_authenticated_protocol_counterexample(path: &std::path::Path, ordinary
         projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
     };
-    let caller = CommandLimits::prove();
-    let opened = command::OpenedProve::open(
-        path,
-        RunLimits::default(),
-        &caller,
-        &cancel,
-        exec.builder(),
-    )
-    .unwrap();
-    let mut accepted = None;
-    let terminal = opened
-        .settle_native_terminal(
-            &caller,
-            &mut crate::negotiation::Fr290,
-            Vec::new(),
-            &ProviderOptions::default(),
-            None,
-            &mut |admission| {
-                let request = command::RecoveryRequest::from_retained(
-                    admission.opened_request_bytes(),
-                    [13; 32],
-                    limits,
-                    &exec,
-                )
-                .unwrap();
-                let receipt = admission.project_recovery(request.binding(), limits, &exec).unwrap();
-                let commitment = receipt.commitment();
-                let acknowledged = request
-                    .admit(receipt.bytes(), commitment, limits, &exec)
-                    .unwrap()
-                    .acknowledge(|echo| {
-                        assert_eq!(echo, commitment);
-                        Ok::<(), ()>(())
-                    })
-                    .unwrap();
-                accepted = Some((acknowledged, commitment));
-                Some(commitment)
-            },
-            limits,
-            &exec,
-        )
-        .expect("the native protocol replay can publish its original evidence");
-    let (accepted, commitment) = accepted.unwrap();
+    let (terminal, accepted, commitment) =
+        run_authenticated_prove(path, Vec::new(), &cancel, limits, &exec);
     let render = terminal.render_bytes();
     let verified = command::verify_native_prove_terminal(
         &accepted,
