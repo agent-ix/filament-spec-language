@@ -1392,7 +1392,7 @@ fn collect_leaves(sort: &FieldSort, terms: &FieldTerms, out: &mut Vec<InductionV
 fn push_leaf(term: &Term, sort: InductionValueSort, out: &mut Vec<InductionValueLeaf>) {
     if let Term::Const(symbol) = term {
         out.push(InductionValueLeaf {
-            symbol: (&**symbol).to_owned(),
+            symbol: (&***symbol).to_owned(),
             sort,
         });
     }
