@@ -143,12 +143,16 @@ impl ExactBindings {
     ) -> Result<Option<Sym>, Stop> {
         let scalar = match value {
             Value::Boolean(value) => Some(Sym::Bool(Term::literal(*value))),
-            Value::Integer(value) => {
-                Some(Sym::Int(Term::real(value.checked_copy(bounds, storage)?)))
-            }
-            Value::Enum(member) => Some(Sym::Int(Term::real(Integer::from(u64::from(
-                member.rank(),
-            ))))),
+            Value::Integer(value) => Some(Sym::Int(Term::real(
+                value.checked_copy(bounds, storage)?,
+                bounds,
+                storage,
+            )?)),
+            Value::Enum(member) => Some(Sym::Int(Term::real(
+                Integer::from(u64::from(member.rank())),
+                bounds,
+                storage,
+            )?)),
             Value::Rational(_) | Value::Decimal(_) => {
                 return Self::exact_value(value, bounds, storage)
             }
@@ -210,7 +214,7 @@ impl ExactBindings {
         let position = self.script.declared() / 2;
         let value_name = format!("v{position}");
         let domain_name = format!("d{position}");
-        let value = || Term::constant(value_name.clone());
+        let value = || Term::constant(value_name.clone(), bounds, storage);
         self.script
             .define_tuple_real(&value_name, term, bounds, storage)?;
         if self.script.exceeded() {
@@ -238,7 +242,7 @@ impl ExactBindings {
                     ExactValue::Rational(value) => rational_term(&value, bounds, storage)?,
                     ExactValue::Decimal(value) => decimal_term(&value, bounds, storage)?,
                 };
-                let equality = value().equal(literal);
+                let equality = value()?.equal(literal, bounds, storage)?;
                 if !disjunction {
                     let Some(previous) = first.take() else {
                         first = Some(equality);
@@ -264,7 +268,7 @@ impl ExactBindings {
         if self.script.exceeded() {
             return Err(self.script_refusal());
         }
-        Ok((value(), Term::constant(domain_name)))
+        Ok((value()?, Term::constant(domain_name, bounds, storage)?))
     }
 
     fn script_refusal(&self) -> SmtEncodingRefusal {
@@ -283,11 +287,19 @@ impl ExactBindings {
     ) -> Result<ExactRelationTupleQueries, SmtEncodingRefusal> {
         let mut false_value = self.script.copy_prelude(storage)?;
         false_value.assert_tuple(
-            &Term::all([defined.checked_copy(bounds, storage)?, !predicate]),
+            &Term::all(
+                [
+                    defined.checked_copy(bounds, storage)?,
+                    Term::not(predicate, bounds, storage)?,
+                ],
+                bounds,
+                storage,
+            )?,
             bounds,
             storage,
         )?;
-        self.script.assert_tuple(&(!defined), bounds, storage)?;
+        self.script
+            .assert_tuple(&Term::not(defined, bounds, storage)?, bounds, storage)?;
         if self.script.closing_command_exceeded() || false_value.closing_command_exceeded() {
             return Err(self.script_refusal());
         }
@@ -303,12 +315,20 @@ pub(super) fn rational_term(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Term, Stop> {
-    let numerator = Term::real(value.numerator().checked_copy(bounds, storage)?);
+    let numerator = Term::real(
+        value.numerator().checked_copy(bounds, storage)?,
+        bounds,
+        storage,
+    )?;
     if value.denominator() == &Integer::one() {
         return Ok(numerator);
     }
-    let denominator = Term::real(value.denominator().checked_copy(bounds, storage)?);
-    Ok(Term::Quotient(Box::new(numerator), Box::new(denominator)))
+    let denominator = Term::real(
+        value.denominator().checked_copy(bounds, storage)?,
+        bounds,
+        storage,
+    )?;
+    Term::quotient(numerator, denominator, bounds, storage)
 }
 
 pub(super) fn decimal_term(
@@ -355,7 +375,7 @@ mod tests {
         assert!(matches!(
             exact.bind_result(
                 ExactDomain::Rational(&domain),
-                &Term::real(Integer::zero()),
+                &Term::real(Integer::zero(), &bounds, &storage).expect("literal admitted"),
                 &bounds,
                 &storage
             ),

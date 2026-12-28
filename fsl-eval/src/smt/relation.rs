@@ -16,7 +16,6 @@
 //! when a query needs it, whether the copy is terminal, by FR-120's candidate
 //! post-states expanded as literals.
 
-use std::ops::Not;
 use std::rc::Rc;
 
 use filament_checked::model::state_clause::CheckedStateClause;
@@ -235,7 +234,15 @@ impl StepRelation {
                 route,
             )?);
         }
-        let stutter = stutter.then(|| Term::all(layout.agreements(to, from)));
+        let stutter = stutter
+            .then(|| {
+                Term::all(
+                    layout.agreements(to, from, route.0, route.1)?,
+                    route.0,
+                    route.1,
+                )
+            })
+            .transpose()?;
         Ok(Self {
             operations,
             stutter,
@@ -257,7 +264,11 @@ impl StepRelation {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Term, Stop> {
-        Ok(Term::any(Term::copies(&self.operations, bounds, storage)?))
+        Term::any(
+            Term::copies(&self.operations, bounds, storage)?,
+            bounds,
+            storage,
+        )
     }
 
     /// The transition assertion: some disjunct holds, the disjuncts copied
@@ -270,7 +281,11 @@ impl StepRelation {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Term, Stop> {
-        Ok(Term::any(Term::copies(self.disjuncts(), bounds, storage)?))
+        Term::any(
+            Term::copies(self.disjuncts(), bounds, storage)?,
+            bounds,
+            storage,
+        )
     }
 }
 
@@ -369,7 +384,9 @@ impl CopyFacts {
                 Err(refusal) => keep(best, refusal),
             }
         }
-        let terminal = terminal.then(|| Term::any(enabled).not());
+        let terminal = terminal
+            .then(|| Term::not(Term::any(enabled, route.0, route.1)?, route.0, route.1))
+            .transpose()?;
         Ok(Self {
             precondition_failures,
             postcondition_failures,
@@ -393,11 +410,15 @@ impl CopyFacts {
             let (value, defined) =
                 application.read((subject, layout), clause, before, None, route)?;
             let mut failure = Term::copies(&earlier, bounds, storage)?;
-            failure.push(defined.checked_copy(bounds, storage)?.not());
-            failures.push(Term::all(failure));
-            earlier.push(Term::all([defined, value]));
+            failure.push(Term::not(
+                defined.checked_copy(bounds, storage)?,
+                bounds,
+                storage,
+            )?);
+            failures.push(Term::all(failure, bounds, storage)?);
+            earlier.push(Term::all([defined, value], bounds, storage)?);
         }
-        let precondition_failure = Term::any(failures);
+        let precondition_failure = Term::any(failures, bounds, storage)?;
         let results = application.results(route)?;
 
         // A postcondition read on the copy itself shows whether any of its
@@ -440,36 +461,57 @@ impl CopyFacts {
                         result.as_ref(),
                         route,
                     )?;
-                    holds_all.push(Term::all([
-                        defined.checked_copy(bounds, storage)?,
-                        value.checked_copy(bounds, storage)?,
-                    ]));
-                    kept.push(defined.checked_copy(bounds, storage)?.implies(value));
-                    undefined.push(defined.not());
+                    holds_all.push(Term::all(
+                        [
+                            defined.checked_copy(bounds, storage)?,
+                            value.checked_copy(bounds, storage)?,
+                        ],
+                        bounds,
+                        storage,
+                    )?);
+                    kept.push(
+                        defined
+                            .checked_copy(bounds, storage)?
+                            .implies(value, bounds, storage)?,
+                    );
+                    undefined.push(Term::not(defined, bounds, storage)?);
                 }
-                let holds_here = Term::all(holds_all);
+                let holds_here = Term::all(holds_all, bounds, storage)?;
                 // FR-120 stops at the first result the postcondition
                 // accepts, so a later result's failure needs every earlier
                 // one rejected.
                 let mut failure: Vec<Term> = Term::copies(&accepted, bounds, storage)?
                     .into_iter()
-                    .map(Not::not)
-                    .collect();
-                failure.push(Term::all([Term::all(kept), Term::any(undefined)]));
-                broken.push(Term::all(failure));
+                    .map(|term| Term::not(term, bounds, storage))
+                    .collect::<Result<_, _>>()?;
+                failure.push(Term::all(
+                    [
+                        Term::all(kept, bounds, storage)?,
+                        Term::any(undefined, bounds, storage)?,
+                    ],
+                    bounds,
+                    storage,
+                )?);
+                broken.push(Term::all(failure, bounds, storage)?);
                 ready.push(holds_here.checked_copy(bounds, storage)?);
                 accepted.push(holds_here);
             }
         }
         let enabled = if terminal {
             let mut enabled = Term::copies(&earlier, bounds, storage)?;
-            enabled.push(Term::any(ready));
-            Some(Term::all(enabled))
+            enabled.push(Term::any(ready, bounds, storage)?);
+            Some(Term::all(enabled, bounds, storage)?)
         } else {
             None
         };
         let postcondition_failure = if partial {
-            Term::all(earlier.into_iter().chain([Term::any(broken)]))
+            Term::all(
+                earlier
+                    .into_iter()
+                    .chain([Term::any(broken, bounds, storage)?]),
+                bounds,
+                storage,
+            )?
         } else {
             Term::truth(false)
         };
@@ -571,9 +613,12 @@ impl<'s, 'a> Application<'s, 'a> {
         views: (&Views, &Views),
         route: (&Bounds, &StorageBudget),
     ) -> Result<Term, SmtEncodingRefusal> {
+        let (bounds, storage) = route;
         Ok(Term::all(
             self.conjuncts(subject, layout, copies, views, route)?,
-        ))
+            bounds,
+            storage,
+        )?)
     }
 
     /// The conjuncts of the application's step disjunct between `from` and `to`: its
@@ -591,12 +636,12 @@ impl<'s, 'a> Application<'s, 'a> {
         let mut conjuncts = Vec::new();
         for clause in &self.operation.preconditions {
             let (value, defined) = self.read((subject, layout), clause, before, None, route)?;
-            conjuncts.push(Term::all([defined, value]));
+            conjuncts.push(Term::all([defined, value], route.0, route.1)?);
         }
         if matches!(self.operation.result, ResultValues::None) {
             for clause in &self.operation.postconditions {
                 let (value, defined) = self.read((subject, layout), clause, across, None, route)?;
-                conjuncts.push(Term::all([defined, value]));
+                conjuncts.push(Term::all([defined, value], route.0, route.1)?);
             }
         } else {
             let mut alternatives = Vec::new();
@@ -605,13 +650,13 @@ impl<'s, 'a> Application<'s, 'a> {
                 for clause in &self.operation.postconditions {
                     let (value, defined) =
                         self.read((subject, layout), clause, across, result.as_ref(), route)?;
-                    clauses.push(Term::all([defined, value]));
+                    clauses.push(Term::all([defined, value], route.0, route.1)?);
                 }
-                alternatives.push(Term::all(clauses));
+                alternatives.push(Term::all(clauses, route.0, route.1)?);
             }
-            conjuncts.push(Term::any(alternatives));
+            conjuncts.push(Term::any(alternatives, route.0, route.1)?);
         }
-        conjuncts.extend(self.frame(subject, layout, from, to));
+        conjuncts.extend(self.frame(subject, layout, from, to, route)?);
         Ok(conjuncts)
     }
 }
@@ -746,16 +791,17 @@ impl<'a> Application<'_, 'a> {
         layout: &StateLayout,
         from: &StateCopy,
         to: &StateCopy,
-    ) -> Vec<Term> {
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> Result<Vec<Term>, Stop> {
         let mut frame = Vec::new();
         for (index, object) in subject.objects.iter().enumerate() {
             for field in 0..object.fields.len() {
                 if !self.writes(subject, index, field) {
-                    frame.extend(layout.unchanged(to, from, index, field));
+                    frame.extend(layout.unchanged(to, from, index, field, bounds, storage)?);
                 }
             }
         }
-        frame
+        Ok(frame)
     }
 
     /// The candidate post-states over `base`, in FR-120's order: objects in
@@ -813,7 +859,7 @@ impl<'a> Application<'_, 'a> {
                 let sort = layout.objects()[index].fields()[field].sort();
                 let mut options = Vec::new();
                 if symbolic.optional {
-                    let mut absent = dummy_terms(sort);
+                    let mut absent = dummy_terms(sort, bounds, storage)?;
                     absent.present = Some(Term::literal(false));
                     options.push(absent);
                 }
@@ -873,8 +919,14 @@ pub(crate) fn symbol_of(
         Value::Boolean(value) => Some(Sym::Bool(Term::literal(*value))),
         Value::Integer(value) => Some(Sym::Int(Term::integer(
             value.checked_copy(bounds, storage)?,
-        ))),
-        Value::Enum(member) => Some(Sym::Int(Term::int(i64::from(member.rank())))),
+            bounds,
+            storage,
+        )?)),
+        Value::Enum(member) => Some(Sym::Int(Term::int(
+            i64::from(member.rank()),
+            bounds,
+            storage,
+        )?)),
         Value::Reference(reference) => subject
             .objects
             .iter()
