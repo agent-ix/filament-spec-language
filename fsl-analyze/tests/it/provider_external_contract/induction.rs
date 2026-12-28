@@ -137,7 +137,7 @@ impl ExternalProvider for ExactInductionCandidate {
                         step: empty(),
                     };
                     assert!(matches!(
-                        fsl_replay::check_exact_authored_induction_candidate_proof(
+                        fsl_replay_certificate_check::certificate::smt::check_exact_authored_induction_candidate_proof(
                             &matching, occurrence, &certificate, &limits, &mut exec,
                         ),
                         Ok(fsl_replay::SmtProofCheck::Unencodable { part: fsl_replay::QueryPart::Base }),
@@ -250,7 +250,7 @@ impl ExternalProvider for ExactInductionCandidate {
                     step: proof_part(InductionQueryPart::Step),
                 };
                 assert!(matches!(
-                    fsl_replay::check_exact_authored_induction_candidate_proof(
+                    fsl_replay_certificate_check::certificate::smt::check_exact_authored_induction_candidate_proof(
                         &missing, occurrence, &certificate, &limits, &mut exec,
                     ),
                     Ok(fsl_replay::SmtProofCheck::Unencodable { .. }),
@@ -267,12 +267,12 @@ impl ExternalProvider for ExactInductionCandidate {
                     exec.builder(),
                 ).expect("a row-free equality witness joins while deferring missing decisions");
                 assert!(matches!(
-                    fsl_replay::check_exact_authored_induction_candidate_proof(
+                    fsl_replay_certificate_check::certificate::smt::check_exact_authored_induction_candidate_proof(
                         &package, occurrence, &certificate, &limits, &mut exec,
                     ),
                     Ok(fsl_replay::SmtProofCheck::Unencodable { .. }),
                 ));
-                let empty_proof = fsl_replay::check_exact_authored_induction_candidate_proof(
+                let empty_proof = fsl_replay_certificate_check::certificate::smt::check_exact_authored_induction_candidate_proof(
                     &matching,
                     occurrence,
                     &certificate,
@@ -296,7 +296,7 @@ impl ExternalProvider for ExactInductionCandidate {
                                 .expect("cvc5 returned an unsat status and framed Alethe proof")
                                 .to_vec();
                         }
-                        let checked_proof = fsl_replay::check_exact_authored_induction_candidate_proof(
+                        let checked_proof = fsl_replay_certificate_check::certificate::smt::check_exact_authored_induction_candidate_proof(
                             &matching, occurrence, &certificate, &limits, &mut exec,
                         );
                         check_live_candidate_proof(&certificate, checked_proof, selection.obligation().domain());
@@ -313,7 +313,7 @@ impl ExternalProvider for ExactInductionCandidate {
                     }
                 }
                 certificate.step.query.push(b' ');
-                let mismatch = fsl_replay::check_exact_authored_induction_candidate_proof(
+                let mismatch = fsl_replay_certificate_check::certificate::smt::check_exact_authored_induction_candidate_proof(
                     &matching,
                     occurrence,
                     &certificate,

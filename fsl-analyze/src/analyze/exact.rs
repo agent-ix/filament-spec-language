@@ -6875,6 +6875,26 @@ fn interval_role(
     }
 }
 
+/// Project a scalar bit requirement onto the active interval precision bound,
+/// preserving whether the raw requirement was exact or a lower bound.
+/// Unrepresentable scalar requirements remain conservative lower bounds.
+fn interval_scalar_needed(
+    needed: filament_exact::Needed,
+    bits_per_precision_bit: u64,
+) -> filament_exact::Needed {
+    match needed {
+        filament_exact::Needed::Exact(bits) => {
+            filament_exact::Needed::Exact(bits.div_ceil(bits_per_precision_bit))
+        }
+        filament_exact::Needed::AtLeast(bits) => {
+            filament_exact::Needed::AtLeast(bits.div_ceil(bits_per_precision_bit))
+        }
+        filament_exact::Needed::Unrepresentable => {
+            filament_exact::Needed::AtLeast(u64::MAX / bits_per_precision_bit + 1)
+        }
+    }
+}
+
 /// A stop of an interval document names the setting that raises its bound
 /// (FR-255): `max_precision_bits` when the widened term binds it, else
 /// `max_rational_bits`.
@@ -6888,13 +6908,13 @@ fn interval_failure(
         ProbabilityDocumentError::Stopped(mut record)
             if record.setting == Some("exact_prob.max_rational_bits") =>
         {
-            let (limit, value) = ProbabilityDocumentLimits::interval_scalar_setting(limits);
+            let (limit, value, bits_per_precision_bit) =
+                ProbabilityDocumentLimits::interval_scalar_setting_with_scale(limits);
             if limit == ModelCheckLimit::ExactProbMaxPrecisionBits {
                 record.setting = Some(limit.setting());
                 record.bound = Some(value);
                 if let Some(needed) = &mut record.needed {
-                    needed.amount =
-                        ProbabilityDocumentLimits::interval_scalar_needed(needed.amount);
+                    needed.amount = interval_scalar_needed(needed.amount, bits_per_precision_bit);
                 }
             }
             stopped_with_record(&record)
@@ -9439,6 +9459,30 @@ fn timed_step_failure(
     }
 }
 include!("exact_threshold_tests.rs");
+
+#[cfg(test)]
+mod interval_scalar_tests {
+    use super::{interval_scalar_needed, ProbabilityDocumentLimits};
+
+    #[test]
+    fn interval_scalar_needed_preserves_exactness_and_conservative_lower_bounds() {
+        let (_, _, scale) = ProbabilityDocumentLimits::interval_scalar_setting_with_scale(
+            &fsl_replay::ExactProbLimits::default(),
+        );
+        assert_eq!(
+            interval_scalar_needed(filament_exact::Needed::Exact(33), scale),
+            filament_exact::Needed::Exact(3)
+        );
+        assert_eq!(
+            interval_scalar_needed(filament_exact::Needed::AtLeast(33), scale),
+            filament_exact::Needed::AtLeast(3)
+        );
+        assert_eq!(
+            interval_scalar_needed(filament_exact::Needed::Unrepresentable, scale),
+            filament_exact::Needed::AtLeast(u64::MAX / 16 + 1)
+        );
+    }
+}
 
 #[cfg(test)]
 mod stop_tests {

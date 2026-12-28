@@ -81,6 +81,10 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay_spine::spine::lifecycle::select",
 ];
 pub(super) const B12_TYPE_ITEMS: &[&str] = &[
+    "fsl_eval::temporal::ActivationObservation",
+    "fsl_eval_kernel::automaton::timed_claim_funding::TimedClaimError",
+    "fsl_eval_kernel::key::StateKeyError",
+    "fsl_replay_base::model_check::subject_identity::settlement_scope::ScopeProjectionError",
     "fsl_replay_settle::settle::premise::TransferPremiseValue",
     "fsl_replay_settle::settle::premise::PremiseDecision",
     "fsl_eval_kernel::automaton::capture_vector::CaptureBound",
@@ -235,6 +239,13 @@ pub(super) const B15_TYPE_ITEMS: &[&str] = &[
 ];
 
 pub(super) const B12: &[&str] = &[
+    "fsl_replay_base::product_action::copy_identity",
+    "fsl_replay_base::shared_wire::diagnostic::stop_record_catalog",
+    "fsl_replay_base::shared_wire::diagnostic::stop_catalog",
+    "fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog",
+    "fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes",
+    "fsl_replay_base::shared_wire::rational::whole_rational",
+    "fsl_replay_base::shared_wire::rational::serde_context",
     // Retain the supplied byte ceiling, cancellation handle and typed key refusal.
     "fsl_replay_base::reference_codec::ReferenceScopeExt::resource_identity",
     "fsl_replay_base::reference_codec::ReferenceScopeExt::resource_key_error",
@@ -482,6 +493,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-65"],
     ),
     (
+        "fsl_replay_certificate_check::certificate::smt::check_exact_authored_induction_smt_proof",
+        &["R-65"],
+    ),
+    (
         "fsl_replay_certificate_check::certificate::smt::check_refinement_smt_proof",
         &["R-43"],
     ),
@@ -679,6 +694,13 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_certificate_check::hybrid_replay::HybridInput::source", "C-2"),
     ("fsl_replay_certificate_check::hybrid_replay::HybridInput::package", "C-2"),
     ("fsl_replay_certificate_check::model_check::replay::poll_cancel", "C-4"),
+    // Present existing route bounds and stops without deciding a verdict.
+    ("fsl_replay_base::model_check::identity::ClauseRootRefusal::emission", "C-4"),
+    ("fsl_replay_base::result::terminal_data::ModelCheckLimit::reached", "C-4"),
+    ("fsl_replay_certificate_check::execute::refusal::ReplayRefusal::not_simulated", "C-4"),
+    ("fsl_replay_certificate_check::certificate::resources::storage::checker_storage", "C-4"),
+    ("fsl_replay_certificate_check::model_check::replay::join_owner_refusal", "C-4"),
+    ("fsl_replay_certificate_check::model_check::replay::stop_refusal", "C-4"),
     ("fsl_replay_base::model_check::subject_identity::SubjectIdentity::to_settlement_scope", "C-1"),
     ("fsl_replay_base::model_check::subject_identity::settlement_scope::project_settlement_scope", "C-1"),
     ("fsl_replay_base::certificate::plan::checker::vocabulary::SourcePlanSelection::new", "C-2"),
@@ -896,6 +918,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::for_exact", "C-4"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::for_interval", "C-4"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::interval_scalar_setting", "C-4"),
+    ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::interval_scalar_setting_with_scale", "C-4"),
     ("fsl_replay_certificate_check::probability_certificate::key_admission::ProbabilityKeyAdmission::new", "C-4"),
     ("fsl_replay_base::exact_probabilistic::ProbabilityWitnessError::from", "C-4"),
     ("fsl_replay_base::certificate::zone_certificate::vocabulary::ZoneCertificate::from_wire", "C-1"),
@@ -912,6 +935,10 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::hybrid_replay::trace::ExactInterval::point", "C-2"),
     ("fsl_replay_certificate_check::hybrid_replay::check::HybridCheckBounds::new", "C-4"),
     ("fsl_replay_certificate_check::hybrid_replay::check::HybridReplayBounds::new", "C-4"),
+    // The hybrid context constructors start with zero counts and supplied bounds.
+    ("fsl_replay_certificate_check::hybrid_replay::check::HybridCheck::certificate", "C-4"),
+    ("fsl_replay_certificate_check::hybrid_replay::check::HybridCheck::replay", "C-4"),
+    ("fsl_replay_certificate_check::hybrid_replay::check::wire_ratio", "C-1"),
     ("fsl_replay_base::model_check::identity::node_occurrence", "C-3"),
     ("fsl_replay_base::refinement::read::vocabulary::RefinementRead::name", "C-3"),
     ("fsl_replay_base::refinement::read::vocabulary::RefinementRead::member_view", "C-3"),
@@ -936,15 +963,24 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::refinement::history::vocabulary::HistoryValues::key", "C-1"),
     ("fsl_replay_base::refinement::vocabulary::AbstractInitial::from", "C-2"),
     ("fsl_replay_base::model_check::state_graph::GraphEvidenceEnvelope::with_zone_certificate", "C-2"),
+    ("fsl_replay_base::model_check::replay::vocabulary::authored_induction_sidecars::AuthoredInductionSidecars::from_sha256", "C-2"),
     ("fsl_replay_certificate_check::certificate::zone_certificate::retention::ZoneCertificateScope::retain_zone_certificate", "C-1"),
 ];
-/// B-17 types: the route's execution context and its storage setting names.
+/// B-17 types: route contexts, their storage setting names and borrowed
+/// reference resources.
 pub(super) const B17_TYPE_ITEMS: &[&str] = &[
     "fsl_eval::context::EvalContext",
     "fsl_eval::context::StorageSettings",
+    "fsl_replay_base::reference_budget::ReferenceResources",
 ];
-/// B-17 functions: route-context reads and stop plumbing.
+/// B-17 functions: route setup, caller-owned resource references and stop
+/// plumbing.
 pub(super) const B17: &[&str] = &[
+    "fsl_eval_kernel::probabilistic::MeasureError::from",
+    "fsl_replay_base::reference_budget::ReferenceResources::new",
+    "fsl_replay_spine::route::STORAGE_SETTINGS",
+    "fsl_replay_spine::route::route_bounds",
+    "fsl_replay_spine::route::route_ctx",
     "fsl_eval::context::EvalContext::bounds",
     "fsl_eval::context::EvalContext::poll",
     "fsl_eval::context::EvalContext::route_root",
@@ -961,4 +997,13 @@ pub(super) const B18: &[&str] = &[
     "fsl_proof_ir::term::producer::CheckedOperation::operation",
     "fsl_proof_ir::term::producer::checked_function_parts",
     "fsl_proof_ir::term::producer::checked_operation",
+];
+/// B-19 records only the hybrid replay setting-name constants.
+pub(super) const B19_TYPE_ITEMS: &[&str] = &[];
+pub(super) const B19: &[&str] = &[
+    "fsl_replay_certificate_check::hybrid_replay::check::MAX_BOXES",
+    "fsl_replay_certificate_check::hybrid_replay::check::MAX_COEFFICIENT_BITS",
+    "fsl_replay_certificate_check::hybrid_replay::check::MAX_CONSTRAINTS",
+    "fsl_replay_certificate_check::hybrid_replay::check::MAX_REPLAY_STEPS",
+    "fsl_replay_certificate_check::hybrid_replay::check::MAX_WITNESSES",
 ];
