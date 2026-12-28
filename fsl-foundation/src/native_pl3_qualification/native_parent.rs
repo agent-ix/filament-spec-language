@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Unix supervision for one already-admitted local PL-3 child.
 
-#![cfg(target_os = "linux")]
+#![cfg(unix)]
 
 use std::io::{self, Cursor, Read, Write};
 use std::os::fd::AsFd;

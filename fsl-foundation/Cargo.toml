@@ -32,7 +32,7 @@ serde = { version = "1.0.228", default-features = false, features = ["derive", "
 serde_json = { version = "1.0.151", default-features = false, features = ["alloc", "raw_value", "unbounded_depth"] }
 thiserror = { version = "2.0.20", default-features = false }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", optional = true, features = ["event", "fs", "process", "time"] }
 
 [[bin]]
