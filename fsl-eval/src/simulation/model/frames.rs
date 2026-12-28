@@ -1830,7 +1830,7 @@ pub(super) fn apply_exact(
         .map_err(|_| room_stop::<(String, Value)>(parameters.len()))?;
     for (position, ((name, value_type), value)) in parameters.iter().zip(values).enumerate() {
         let admitted = {
-            let mut ctx = walk.ctx();
+            let ctx = walk.ctx();
             value_type.admits(value, ctx.bounds(), ctx.builder())
         }
         .map_err(ExpansionFailure::from_stop)?;
@@ -1841,17 +1841,19 @@ pub(super) fn apply_exact(
             application.declaring.clone(),
             &application.name,
             position,
-        ) && !support
-            .items
-            .iter()
-            .any(|item| super::probabilistic::same_value(item.value, value))
-        {
-            return Ok(());
+        ) {
+            if !support
+                .items
+                .iter()
+                .any(|item| super::probabilistic::same_value(item.value, value))
+            {
+                return Ok(());
+            }
         }
-        if let Value::Reference(reference) = value
-            && !walk.rows.iter().any(|row| row.reference == *reference)
-        {
-            return Ok(());
+        if let Value::Reference(reference) = value {
+            if !walk.rows.iter().any(|row| row.reference == *reference) {
+                return Ok(());
+            }
         }
         arguments.push((name.clone(), copied(walk, value)?));
     }
