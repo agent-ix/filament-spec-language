@@ -207,6 +207,19 @@ impl<'program, 'source> Reifier<'program, 'source> {
                 };
                 if *order != Order::Sequence {
                     check_grouping(id, collection, self.bounds, self.storage)?;
+                    for (supplied, retained) in elements.iter().zip(collection.elements()) {
+                        let ActiveElement::Value(supplied) = supplied else {
+                            return Err(mismatch());
+                        };
+                        if !exact_result(filament_exact::member_equal(
+                            supplied.exact(),
+                            retained,
+                            self.bounds,
+                            self.storage,
+                        ))? {
+                            return Err(TransportError::TraversalOrder(id));
+                        }
+                    }
                 }
                 Ok(result)
             }

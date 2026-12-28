@@ -620,6 +620,20 @@ fn canonical_json_walk_visits_recursive_active_arms_and_original_number_text() {
     assert_eq!(arms, [5, 4, 1, 0, 3, 2]);
     assert_eq!(strings, ['a', 'x', '\n']);
     assert_eq!(numbers, ["1.5"]);
+
+    let primitive =
+        Value::JsonObject(JsonObject::from_json_text("null", &bounds, &storage).unwrap());
+    let admitted = admit(prepared.program(), root, &primitive, &bounds, &storage).unwrap();
+    let mut arms = Vec::new();
+    admitted
+        .walk(&bounds, &storage, |event| {
+            if let Event::Arm(tag) = event {
+                arms.push(tag.position());
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(arms, [0]);
 }
 
 #[test]
@@ -906,7 +920,9 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
 #[test]
 #[trace("FSpec-FR-840-AC-2")]
 fn transported_set_rejects_duplicate_and_unsorted_supplied_members() {
-    use crate::transport::{admit, TransportError};
+    use crate::transport::{
+        admit, reify_node, ActiveElement, ActiveNode, ReifiedValue, TransportError,
+    };
     use filament_exact::{form_grouped, CardinalityBound, CollectionKind, CollectionType};
 
     let package = crate::test_support::checked_package();
@@ -952,8 +968,19 @@ fn transported_set_rejects_duplicate_and_unsorted_supplied_members() {
     };
     let canonical = construct(false, true);
     assert!(admit(program, root, &canonical, &bounds, &storage).is_ok());
+    let Some(Shape::Seq { elem, .. }) = program.shape(root) else {
+        panic!("the set has a repeated membership shape");
+    };
+    let yes = ReifiedValue::leaf(program, *elem, Value::Boolean(true), &bounds, &storage).unwrap();
+    let no = ReifiedValue::leaf(program, *elem, Value::Boolean(false), &bounds, &storage).unwrap();
     assert!(matches!(
-        admit(program, root, &construct(true, false), &bounds, &storage),
+        reify_node(
+            program,
+            root,
+            ActiveNode::Elements(&[ActiveElement::Value(&yes), ActiveElement::Value(&no)]),
+            &bounds,
+            &storage,
+        ),
         Err(TransportError::TraversalOrder(shape)) if shape == root
     ));
     assert!(matches!(

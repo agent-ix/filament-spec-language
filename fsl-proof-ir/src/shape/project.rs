@@ -188,7 +188,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         while let Some((id, ty, position)) = work.pending.pop() {
             work.bounds.poll()?;
             work.position = position;
-            let shape = work.shape(ty)?;
+            let shape = work.shape(id, ty)?;
             work.builder.define_projected_shape(id, ty, shape)?;
         }
         if let Some(owner) = &mut work.builder.shape_storage {
@@ -311,7 +311,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         Ok(self.builder.field(field.identity, shape, field.presence)?)
     }
 
-    fn shape(&mut self, ty: &'a ValueType) -> Result<'a, Shape<'a>> {
+    fn shape(&mut self, id: ShapeId, ty: &'a ValueType) -> Result<'a, Shape<'a>> {
         let missing = || Diagnostic::new(DiagnosticCode::MissingMember);
         Ok(match ShapeInput::from_exact(ty) {
             ShapeInput::Bool => Shape::Bool,
@@ -384,7 +384,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 self.sequence(ScalarLaw::Unicode(UnicodeProfile::Raw), Size::Mathematical)?
             }
             ShapeInput::Bytes => self.sequence(ScalarLaw::Octet, Size::Mathematical)?,
-            ShapeInput::Json => self.json()?,
+            ShapeInput::Json => self.json(id)?,
             ShapeInput::Ref(target) => {
                 let domain = self
                     .declarations
@@ -694,11 +694,10 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         Ok(self.builder.reserve_shape()?)
     }
 
-    fn json(&mut self) -> Result<'a, Shape<'a>> {
+    fn json(&mut self, value: ShapeId) -> Result<'a, Shape<'a>> {
         retain::<super::Arm>(&mut self.retained, 6)?;
         retain::<Field>(&mut self.retained, 5)?;
         retain::<FieldInput<'_>>(&mut self.retained, 5)?;
-        let value = self.reserve_shape()?;
         let text = self.sequence(ScalarLaw::Unicode(UnicodeProfile::Raw), Size::Mathematical)?;
         let key = self.finish(text)?;
         let object = self.finish(Shape::Map {
@@ -720,17 +719,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     .field(FieldInput::BuiltinPayload(0), shape, Presence::Required)?;
             arms.push(self.builder.arm(position, Box::new([field]))?);
         }
-        self.builder.define_shape(
-            value,
-            Shape::Sum {
-                declaration: SumDeclaration::Json,
-                arms: arms.into_boxed_slice(),
-            },
-        )?;
-        Ok(Shape::Map {
-            key,
-            val: value,
-            size: Size::Mathematical,
+        Ok(Shape::Sum {
+            declaration: SumDeclaration::Json,
+            arms: arms.into_boxed_slice(),
         })
     }
 }
