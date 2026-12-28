@@ -372,14 +372,6 @@ impl PackedLayout {
             })?;
         bounds.poll()?;
         let reserve_row = |bytes: usize| storage.reserve(u64::try_from(bytes).unwrap_or(u64::MAX));
-        // The writer owns a temporary row-sized allocation while the row
-        // arena takes ownership of the packed bytes. Keep those two resident
-        // allocations charged independently until packing has finished.
-        let _scratch_lease = match reserve_row(byte_len) {
-            Ok(lease) => lease,
-            Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
-            Err(_) => return Ok(None),
-        };
         let lease_bytes = ModelRowArena::one_row_storage_bytes(byte_len);
         let lease = match reserve_row(lease_bytes) {
             Ok(lease) => lease,
