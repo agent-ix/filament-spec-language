@@ -5,10 +5,7 @@ use filament_contract_model::{
     CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
 use fsl_proof_ir::rule::RuleKind;
-use fsl_proof_ir::shape::Declarations;
-use fsl_proof_ir::term::{
-    prepare_member, Bounds as ProofBounds, DiagnosticCode, Invocation, MemberSource,
-};
+use fsl_proof_ir::term::{prepare_member, Bounds as ProofBounds, DiagnosticCode};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -16,7 +13,7 @@ use super::{clause_item, fixture, limits, package_in_domain};
 use crate::proof::{
     CheckedProofMember, Occurrence, ProofJob, ProofSelectionRefusal, ProofSource, ProofTarget,
 };
-use crate::{AnalysisView as _, BarePackage, BareSupply, CheckedPackage};
+use crate::{BarePackage, BareSupply, CheckedPackage};
 
 const CLAUSES: &str = "\
     invariant Safe using v on M::Leaf at current { self.f >= 0 }\n\
@@ -133,32 +130,30 @@ fn proof_job_member_source_projects_the_shared_ordered_census() {
             &storage,
         )
         .expect("the checked reader retains joined exact types");
-    let function = reader
-        .value_function("Guarded")
-        .expect("selected predicate");
-    let original = Occurrence::from_checked(&checked, &function.node, &function.declaration)
-        .expect("the package owns the declaration occurrence");
-    let job = ProofJob::for_function(original, &function, &bounds, &storage)
-        .expect("the original function selects its checked body");
+    let row = checked
+        .requirement_items()
+        .iter()
+        .position(|row| row.kind == CapabilityKind::ValueValidity)
+        .expect("the predicate has a generated validity item");
+    let selected = &checked.requirement_items()[row];
+    let original = Occurrence::from_checked(&checked, &selected.claim, &selected.occurrence)
+        .expect("the package owns the requirement occurrence");
+    let job = ProofJob::select(
+        &checked,
+        original,
+        row,
+        CapabilityKind::ValueValidity,
+        &bounds,
+    )
+    .expect("the original request selects its requirement");
     let target = job
         .target(&bounds, &storage)
         .expect("the selected rule is checked");
     let proof_bounds = ProofBounds::admit(Box::new([]), Box::new([]), 0, None)
         .expect("the predicate has no collection or transition bounds");
-    let quantity_scope = reader
-        .admitted_unit_world(&bounds, &storage)
-        .expect("the original reader admits its unit scope");
-    let member = CheckedProofMember::rule(
-        &job,
-        &target,
-        &reader,
-        &proof_bounds,
-        Invocation::<(), ()>::InputsOnly,
-        Some(&quantity_scope),
-        &bounds,
-        &storage,
-    )
-    .expect("the adapter projects the shared original census");
+    let member =
+        CheckedProofMember::no_call_rule(&job, &target, &reader, &proof_bounds, &bounds, &storage)
+            .expect("the adapter projects the shared original census");
 
     assert_eq!(
         member
@@ -173,16 +168,11 @@ fn proof_job_member_source_projects_the_shared_ordered_census() {
             && core::ptr::eq(read.occurrence().original(), original.original())
     }));
     assert!(core::ptr::eq(member.bounds(), &proof_bounds));
-    assert!(core::ptr::eq(member.execution_scope().unwrap().0, &bounds));
-    assert!(core::ptr::eq(
-        member.declarations().quantity_scope(&checked).unwrap(),
-        &quantity_scope,
-    ));
     let prepared = prepare_member(&member, &bounds, &storage)
         .expect("the producer accepts the adapter's ordered census");
     assert!(matches!(
         prepared.program().goals().next().unwrap().kind(),
-        fsl_proof_ir::goal::GoalKind::Definedness
+        fsl_proof_ir::goal::GoalKind::Truth
     ));
 }
 
