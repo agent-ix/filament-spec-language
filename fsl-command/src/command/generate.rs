@@ -1529,11 +1529,32 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         let identities = self
             .identity_rows
             .ok_or_else(|| unread("no admitted identity rows".to_owned()))?;
+        let native_join = |failure: Box<fsl_package_base::NativeJoinFailure>| {
+            if let Some(stop) = failure.stop().cloned() {
+                return stop.into();
+            }
+            GeneratePackageItemError::FunctionClauseUnread {
+                function: function.name.clone(),
+                reason: failure.to_string(),
+                native_join: Some(failure),
+            }
+        };
         let refused = |failure: fsl_package_read::BareSelectionFailure| {
             if let Some(stop) = failure.stop().cloned() {
                 return stop.into();
             }
-            unread(format!("{failure:?}"))
+            match failure {
+                fsl_package_read::BareSelectionFailure::NativeJoin(original) => {
+                    native_join(original)
+                }
+                fsl_package_read::BareSelectionFailure::FunctionParameterType {
+                    position, ..
+                } => unread(format!(
+                    "the checked type of parameter {} is unavailable",
+                    position + 1
+                )),
+                _ => unread("the selected function signature could not be read".to_owned()),
+            }
         };
         let bare = fsl_package::BarePackage::new(self.package)
             .with_supply(
@@ -1544,16 +1565,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 self.bounds,
                 self.storage,
             )
-            .map_err(|failure| {
-                if let Some(stop) = failure.stop().cloned() {
-                    return stop.into();
-                }
-                GeneratePackageItemError::FunctionClauseUnread {
-                    function: function.name.clone(),
-                    reason: failure.to_string(),
-                    native_join: Some(Box::new(failure)),
-                }
-            })?;
+            .map_err(|failure| native_join(Box::new(failure)))?;
         let declaration = self.occurrence(
             self.required_node_key(&function.node)?,
             function.declaration.role.as_wire(),
