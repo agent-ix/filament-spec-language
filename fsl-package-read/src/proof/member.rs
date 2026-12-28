@@ -7,7 +7,7 @@ use fsl_foundation::eval_storage::LeasedVec;
 use fsl_foundation::exec::StorageOwner;
 use fsl_proof_ir::{
     rule::RuleKind,
-    shape::{Declarations, DomainSite, Nominal, ReferenceDomain},
+    shape::{AdmittedUnitWorld, Declarations, DomainSite, Nominal, ReferenceDomain},
     term::{
         original_reads, Bounds as ProofBounds, CallResult, Diagnostic, DiagnosticCode, Invocation,
         MemberOrigin, MemberSource, ProofRefusal, ReadSite,
@@ -45,12 +45,16 @@ impl<'a, Snapshot, Abi> CheckedProofMember<'a, Snapshot, Abi> {
         reader: &'a BarePackage<'a>,
         proof_bounds: &'a ProofBounds,
         invocation: Invocation<'a, Snapshot, Abi>,
+        quantity_scope: Option<&'a AdmittedUnitWorld<'a>>,
         bounds: &'a ExecutionBounds,
         storage: &'a StorageBudget,
     ) -> Result<Self, ProofRefusal<'a>> {
         let original = job.original();
         let refuse = || Diagnostic::at(DiagnosticCode::MissingMember, original).into();
         if !core::ptr::eq(reader.package(), original.package()) || reader.identities().is_none() {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original).into());
+        }
+        if quantity_scope.is_some_and(|world| !world.belongs_to(original.package())) {
             return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original).into());
         }
 
@@ -73,7 +77,11 @@ impl<'a, Snapshot, Abi> CheckedProofMember<'a, Snapshot, Abi> {
         let identities = reader
             .identities()
             .ok_or_else(|| Diagnostic::at(DiagnosticCode::ForeignOwner, original))?;
-        let declarations = CheckedDeclarations { reader, identities };
+        let declarations = CheckedDeclarations {
+            reader,
+            identities,
+            quantity_scope,
+        };
         let owner = StorageOwner::new(storage.clone(), "storage.builder_bytes");
         let mut reads = LeasedVec::new(&owner).map_err(ProofRefusal::Stopped)?;
         for binding in census.bindings() {
@@ -141,6 +149,7 @@ impl<'a> CheckedProofMember<'a, (), ()> {
             reader,
             proof_bounds,
             Invocation::InputsOnly,
+            None,
             bounds,
             storage,
         )
@@ -201,6 +210,7 @@ impl<'a, Snapshot, Abi> MemberSource<'a, Snapshot, Abi> for CheckedProofMember<'
 pub struct CheckedDeclarations<'a> {
     reader: &'a BarePackage<'a>,
     identities: &'a SelectedExactIdentities,
+    quantity_scope: Option<&'a AdmittedUnitWorld<'a>>,
 }
 
 impl<'a> CheckedDeclarations<'a> {
@@ -223,6 +233,17 @@ impl<'a> CheckedDeclarations<'a> {
 impl<'a> Declarations<'a> for CheckedDeclarations<'a> {
     fn exact_identities(&self) -> &SelectedExactIdentities {
         self.identities
+    }
+
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+    fn quantity_scope(
+        &self,
+        package: &'a filament_contract_model::CheckedPackageV2,
+    ) -> Option<&'a AdmittedUnitWorld<'a>> {
+        if !core::ptr::eq(package, self.reader.package()) {
+            return None;
+        }
+        self.quantity_scope
     }
 
     #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]

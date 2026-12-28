@@ -146,12 +146,16 @@ fn checked_no_call_member_uses_ordered_original_reads_and_rejects_mutations() {
         .expect("the selected function target is checked");
     let proof_bounds = ProofBounds::admit(Box::new([]), Box::new([]), 0, None)
         .expect("the scalar predicate has no collection or transition bounds");
+    let quantity_scope = bare
+        .admitted_unit_world(&bounds, &storage)
+        .expect("the original reader admits the package unit closure");
     let member = CheckedProofMember::rule(
         &job,
         &target,
         &bare,
         &proof_bounds,
         Invocation::InputsOnly,
+        Some(&quantity_scope),
         &bounds,
         &storage,
     )
@@ -172,6 +176,13 @@ fn checked_no_call_member_uses_ordered_original_reads_and_rejects_mutations() {
             && core::ptr::eq(read.occurrence().original(), original.original())
     }));
     assert!(core::ptr::eq(member.bounds(), &proof_bounds));
+    assert!(core::ptr::eq(
+        member
+            .declarations()
+            .quantity_scope(&checked)
+            .expect("the selected member retains its original unit scope"),
+        &quantity_scope
+    ));
     assert!(member.reads().last().is_some_and(|condition| {
         condition.binding().is_none()
             && core::ptr::eq(
