@@ -118,10 +118,6 @@ impl CanonicalModelSnapshot {
         &self.key
     }
 
-    pub(crate) fn provenance(&self) -> &ModelStateProvenance {
-        &self.provenance
-    }
-
     pub(crate) fn restore(&self, state: &ModelSimState) -> ModelSimState {
         ModelSimState::from_packed_parts_with_metadata(
             state.state().clone(),

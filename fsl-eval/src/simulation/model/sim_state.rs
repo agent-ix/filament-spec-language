@@ -116,11 +116,6 @@ impl ModelSimState {
         }
     }
 
-    pub(super) fn with_provenance(mut self, provenance: ModelStateProvenance) -> Self {
-        self.provenance = provenance;
-        self
-    }
-
     pub(super) fn anchored(state: ModelState, anchor: SelectedAnchor) -> Self {
         Self::new(
             state,
