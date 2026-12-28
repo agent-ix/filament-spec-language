@@ -77,6 +77,7 @@ Option type whose `inner` edge resolves to native Boolean; no Sequence
 value-type node is emitted. The field multiplicity is `{lower: 2, upper: 2,
 ordered: true, unique: false}`, and field presence is required. The
 `unboundedMembers` field's type is native Boolean, its multiplicity is
-`{lower: 0, upper: null, ordered: false, unique: false}`, and its presence is
+`{lower: 0, upper: None, ordered: false, unique: false}` in the admitted
+record (the serialized field multiplicity omits `upper`), and its presence is
 required. Origins identify the W01 model source and the generated chain
 retains its authored spans. Repeated compilation produces equal bytes.
