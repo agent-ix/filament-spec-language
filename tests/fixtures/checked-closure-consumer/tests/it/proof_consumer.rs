@@ -11,7 +11,6 @@ use filament_exact::{
     PopulationId, StorageBudget, StorageClass, Value, ValueLimits, ValueType,
 };
 use filament_semantic_value::checking::CheckMode;
-use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_proof_ir::goal::{EvidenceIdentity, Goal, GoalKind, GoalValue};
 use fsl_proof_ir::inventory::ProofTool;
 use fsl_proof_ir::rule::RuleKind;
@@ -124,7 +123,6 @@ struct OriginalTypes<'a> {
     identities: &'a SelectedExactIdentities,
     nominal: Option<(&'a NodeKey, Nominal<'a>)>,
     quantity_scope: Option<&'a AdmittedUnitWorld<'a>>,
-    type_environment: Option<(&'a CheckedPackageV2, &'a TypeEnvironment)>,
 }
 
 impl<'a> Declarations<'a> for OriginalTypes<'a> {
@@ -133,10 +131,6 @@ impl<'a> Declarations<'a> for OriginalTypes<'a> {
     }
     fn quantity_scope(&self, _package: &'a CheckedPackageV2) -> Option<&'a AdmittedUnitWorld<'a>> {
         self.quantity_scope
-    }
-    fn type_environment(&self, package: &'a CheckedPackageV2) -> Option<&'a TypeEnvironment> {
-        let (original, types) = self.type_environment?;
-        std::ptr::eq(package, original).then_some(types)
     }
     fn query_binders(
         &self,
@@ -380,7 +374,6 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
             Nominal::Product(ProductDeclaration::Record(declaration), &fields),
         )),
         quantity_scope: None,
-        type_environment: None,
     };
     let snapshot = SNAPSHOT;
     let item = ["contract_subject".to_owned(), "label".to_owned()];
@@ -837,7 +830,6 @@ fn with_generated_scalar_goal(
             identities: &SelectedExactIdentities::default(),
             nominal: None,
             quantity_scope: None,
-            type_environment: None,
         },
         bounds,
         storage,
@@ -865,7 +857,6 @@ fn with_witnessed_generated_goal(
             identities: &identities,
             nominal: None,
             quantity_scope: None,
-            type_environment: None,
         },
         bounds,
         storage,

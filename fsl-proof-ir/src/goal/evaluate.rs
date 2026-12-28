@@ -6,12 +6,13 @@ use fsl_eval_kernel::collections::{Shape as QueryShape, Spec, ValueCollectionHal
 use ix_trace_rs::implements;
 
 use crate::law::{CollectionVisit, Law, OperationId, Recipe, ScalarEvaluation, ScalarObservation};
-use crate::shape::Size;
+use crate::shape::{Shape, Size};
 use crate::term::storage as memory;
 use crate::term::{
     Block, Cause, Child, Diagnostic, DiagnosticCode, Eval, Instruction, Op, Program, ProofRefusal,
     Site, SiteId, Slot, TypedSlot,
 };
+use crate::transport::{admit, TransportError};
 
 use super::{check_reached_value, Goal, GoalValue};
 
@@ -400,6 +401,34 @@ impl<'program, 'source> Goal<'program, 'source> {
                     let borrow = |slot: &Slot| {
                         value_at(&slots, *slot, bounds, invalid()).map(|(_, value)| value)
                     };
+                    if law.operation() == OperationId::CollectionRemoveOne {
+                        let [source, probe] = instruction.inputs() else {
+                            return Err(invalid().into());
+                        };
+                        let Some(Shape::Seq { elem, .. }) = program
+                            .slot_shape(*source)
+                            .and_then(|shape| program.shape(shape))
+                        else {
+                            return Err(invalid().into());
+                        };
+                        let site = instruction.site();
+                        match admit(program, *elem, borrow(probe)?, bounds, storage) {
+                            Ok(_) => {}
+                            Err(TransportError::Stopped(stop)) => return Err(stop.into()),
+                            Err(TransportError::MissingObservation(_)) => {
+                                return self.reify(
+                                    self.evidence(),
+                                    Eval::Incomplete(site, Cause::Binding(site)),
+                                );
+                            }
+                            Err(_) => {
+                                return self.reify(
+                                    self.evidence(),
+                                    Eval::Refused(site, Cause::Domain(*law_id)),
+                                );
+                            }
+                        }
+                    }
                     let value = match instruction.inputs() {
                         [] => evaluator.evaluate(&[], domain, bounds, storage),
                         [one] => evaluator.evaluate(&[borrow(one)?], domain, bounds, storage),

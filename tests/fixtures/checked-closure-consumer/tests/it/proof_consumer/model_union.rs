@@ -140,7 +140,6 @@ fn selected_model_union_preserves_authored_arm_order_and_payload_owners() {
                 Nominal::Sum(SumDeclaration::Union(declaration), &arms),
             )),
             quantity_scope: None,
-            type_environment: None,
         };
         let result_domain = ValueType::Boolean;
         let member = OriginalMember {

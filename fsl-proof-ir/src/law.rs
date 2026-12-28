@@ -155,7 +155,6 @@ pub struct CatalogLaw<'a> {
     checked: &'a CheckedApplicationOperation,
     profile: Option<Profile>,
     quantity: Option<QuantitySource<'a>>,
-    collection_types: Option<&'a filament_semantic_value::declaration::TypeEnvironment>,
 }
 
 impl<'a> CatalogLaw<'a> {
@@ -171,7 +170,6 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: Some(profile),
             quantity: None,
-            collection_types: None,
         })
     }
 
@@ -184,7 +182,6 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: None,
             quantity: None,
-            collection_types: None,
         };
         law.exact_application()?;
         Some(law)
@@ -198,7 +195,6 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: None,
             quantity: None,
-            collection_types: None,
         })
     }
 
@@ -209,7 +205,6 @@ impl<'a> CatalogLaw<'a> {
             checked,
             profile: None,
             quantity: None,
-            collection_types: None,
         };
         (law.collection_visit().is_some() || law.accumulation()).then_some(law)
     }
@@ -311,21 +306,12 @@ impl<'a> CatalogLaw<'a> {
         self.quantity = Some(QuantitySource { domain, units });
     }
 
-    pub(crate) fn bind_collection_types(
-        &mut self,
-        types: &'a filament_semantic_value::declaration::TypeEnvironment,
-    ) {
-        self.collection_types = Some(types);
-    }
-
     pub(crate) fn exact_application(&self) -> Option<ExactApplication<'a>> {
         match self.operation {
             OperationId::QuantityConvert => {
                 QuantityApplication::from_checked(self).map(ExactApplication::QuantityConvert)
             }
-            OperationId::CollectionRemoveOne => {
-                Some(ExactApplication::CollectionRemoveOne(self.collection_types))
-            }
+            OperationId::CollectionRemoveOne => Some(ExactApplication::CollectionRemoveOne),
             OperationId::IeeeToFloat32
             | OperationId::IeeeToFloat64
             | OperationId::IeeeToRational
@@ -376,7 +362,7 @@ pub(crate) enum ExactApplication<'a> {
     CollectionConvert,
     CollectionFlatten,
     CollectionDropFirst(CollectionKind),
-    CollectionRemoveOne(Option<&'a filament_semantic_value::declaration::TypeEnvironment>),
+    CollectionRemoveOne,
     Ieee(IeeeConversion),
 }
 
@@ -489,7 +475,7 @@ impl ExactApplication<'_> {
                     _ => false,
                 }
             }
-            Self::CollectionRemoveOne(_) if operands.len() == 2 => {
+            Self::CollectionRemoveOne if operands.len() == 2 => {
                 match (operands.next(), operands.next(), result) {
                     (
                         Some(ValueType::Collection(source)),
@@ -505,7 +491,7 @@ impl ExactApplication<'_> {
                     _ => false,
                 }
             }
-            Self::CollectionDropFirst(_) | Self::CollectionRemoveOne(_) => false,
+            Self::CollectionDropFirst(_) | Self::CollectionRemoveOne => false,
             Self::CollectionContains | Self::CollectionConvert | Self::CollectionFlatten => false,
             Self::Ieee(conversion) => {
                 operands.len() == 1
@@ -524,7 +510,7 @@ impl ExactApplication<'_> {
         storage: &StorageBudget,
     ) -> Result<Option<ScalarEvaluation>, Stop> {
         use filament_eval::collection::{
-            drop_first_with_bounds, remove_one_with_bounds, RemovalOutcome,
+            drop_first_with_bounds, remove_one_admitted, RemovalOutcome,
         };
         match (self, operands) {
             (Self::CollectionDropFirst(_), [Value::Collection(source)]) => {
@@ -534,8 +520,8 @@ impl ExactApplication<'_> {
                     Err(_) => Ok(None),
                 };
             }
-            (Self::CollectionRemoveOne(Some(types)), [Value::Collection(source), probe]) => {
-                return match remove_one_with_bounds(source, probe, types, bounds, storage) {
+            (Self::CollectionRemoveOne, [Value::Collection(source), probe]) => {
+                return match remove_one_admitted(source, probe, bounds, storage) {
                     Ok(RemovalOutcome::Kernel(Outcome::Completed(value))) => {
                         Ok(Some(ScalarEvaluation::Value(value, None)))
                     }

@@ -35,6 +35,71 @@ fn generated_union_constructor_accepts_a_site_free_region_parameter() {
     check_union_constructor("let local = radius in Figure::Circle(local)", true);
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn generated_removal_uses_the_sealed_union_shape() {
+    use filament_exact::form_grouped;
+    use filament_semantic_value::declaration::TypeEnvironment;
+
+    let (bounds, storage) = execution();
+    let source = format!(
+        "{UNION_SOURCE}function removeCircle using v(items: Sequence<Figure>[0, 3]): \
+         Sequence<Figure>[0, 3] pure {{ removeOne(items, Figure::Circle(7)) }}"
+    );
+    let compilation = compile_fixture(&source, None, &bounds, &storage);
+    let package = read_fixture(&compilation, None);
+    with_union_goal(
+        compilation.package(),
+        &package,
+        &bounds,
+        &storage,
+        |goal, _, row| {
+            let create = |position: usize, payload: Vec<Deferred<'_>>| {
+                let arm = &row.members[position];
+                evaluate_union(&arm.payload, arm.member.clone(), payload, &bounds, &storage)
+                    .completed()
+                    .unwrap()
+            };
+            let empty = create(0, Vec::new());
+            let circle = create(
+                1,
+                vec![Box::new(|_: &filament_exact::Bounds| {
+                    Outcome::Completed(Value::Integer(7_i64.into()))
+                })],
+            );
+            let mut values = Some(vec![empty, circle]);
+            let after = goal
+                .evaluate(|_, site| {
+                    let ValueType::Collection(ty) = site.read().domain() else {
+                        panic!("the original argument is a checked sequence");
+                    };
+                    let values = values.take().unwrap();
+                    assert!(!matches!(
+                        TypeEnvironment::default().admits(
+                            ty.element(),
+                            &values[1],
+                            &bounds,
+                            &storage,
+                        ),
+                        Ok(true)
+                    ));
+                    let source = form_grouped(ty, values, &bounds, &storage)
+                        .completed()
+                        .unwrap();
+                    Eval::Val(source, ())
+                })
+                .unwrap();
+            let Eval::Val(GoalValue::Defined(Value::Collection(result)), ()) = after else {
+                panic!("the original union schema admits its Circle probe");
+            };
+            assert!(matches!(
+                result.elements(),
+                [Value::Union(value)] if value.member().identifier() == "Empty"
+            ));
+        },
+    );
+}
+
 fn check_union_constructor(body: &str, captures_payload: bool) {
     let (bounds, storage) = execution();
     let source =
@@ -129,7 +194,6 @@ fn with_union_goal(
             Nominal::Sum(SumDeclaration::Union(declaration), &arms),
         )),
         quantity_scope: None,
-        type_environment: None,
     };
     with_generated_goal(package, types, bounds, storage, |goal, binding| {
         check(goal, binding, row);

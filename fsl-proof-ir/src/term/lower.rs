@@ -784,13 +784,6 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             }
             law.bind_quantity(operand.domain, scope);
         }
-        if matches!(exact, ExactApplication::CollectionRemoveOne(_)) {
-            let types = self
-                .declarations
-                .type_environment(self.original.occurrence().package())
-                .ok_or_else(|| self.missing())?;
-            law.bind_collection_types(types);
-        }
         let CheckedTerm::Application {
             operation,
             arguments,

@@ -129,7 +129,6 @@ fn check_control(
         identities: &identities,
         nominal: None,
         quantity_scope: None,
-        type_environment: None,
     };
     let member = OriginalMember {
         occurrence: original,

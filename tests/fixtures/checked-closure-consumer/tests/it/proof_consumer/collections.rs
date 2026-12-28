@@ -51,7 +51,6 @@ function tail using v(items: Sequence<Boolean>[0, 3]): Sequence<Boolean>[0, 2] p
 #[test]
 #[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
 fn generated_remove_one_preserves_the_first_match_and_unavailable_position() {
-    use fsl_package::{BarePackage, BareSupply};
     use fsl_proof_ir::term::Cause;
 
     let (bounds, storage) = execution();
@@ -63,28 +62,7 @@ function removeFalse using v(items: Sequence<Boolean>[0, 3]): Sequence<Boolean>[
 "#;
     let compiled = compile_fixture(source, None, &bounds, &storage);
     let package = read_fixture(&compiled, None);
-    let emission = compiled.package().shared_emission();
-    let rows = fsl_package::identity_rows(emission, &package, &bounds, &storage).unwrap();
-    let equality = fsl_package::equality_witness(emission, &package, &bounds, &storage).unwrap();
-    let bare = BarePackage::new(&package)
-        .with_supply(
-            BareSupply {
-                identities: &rows,
-                equality: Some(&equality),
-            },
-            &bounds,
-            &storage,
-        )
-        .unwrap();
-    let world = bare.world(&bounds, &storage).unwrap();
-    let identities = bare.identities().unwrap();
-    let types = OriginalTypes {
-        identities,
-        nominal: None,
-        quantity_scope: None,
-        type_environment: Some((&package, world.types())),
-    };
-    with_generated_goal(&package, types, &bounds, &storage, |goal, _| {
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
         let evaluate = |values: Vec<Value>| {
             let mut values = Some(values);
             goal.evaluate(|_, site| {

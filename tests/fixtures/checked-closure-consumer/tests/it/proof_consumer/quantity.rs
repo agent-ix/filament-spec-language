@@ -53,7 +53,6 @@ fn generated_quantity_conversion_uses_original_units_and_observes_carrier_loss()
             identities: &identities,
             nominal: None,
             quantity_scope: Some(&units),
-            type_environment: None,
         };
         let independent = read_fixture(&compiled, None);
         let independent_identities = SourceWitnessSupplier::new(emission)
@@ -69,7 +68,6 @@ fn generated_quantity_conversion_uses_original_units_and_observes_carrier_loss()
                     identities: &independent_identities,
                     nominal: None,
                     quantity_scope: Some(&units),
-                    type_environment: None,
                 },
                 &bounds,
                 &storage,

@@ -661,14 +661,6 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         self.declarations.quantity_scope(package)
     }
 
-    fn type_environment(
-        &self,
-        package: &'a CheckedPackageV2,
-    ) -> Option<&'a filament_semantic_value::declaration::TypeEnvironment> {
-        std::ptr::eq(package, self.original.package)
-            .then(|| self.original.prepared.model().type_environment())
-    }
-
     fn inferred_type(
         &self,
         package: &'a CheckedPackageV2,
