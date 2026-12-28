@@ -784,7 +784,7 @@ fn fixture(family: Family, size: usize, variant: Variant) -> Model {
     }
     let type_checks = type_checks.join(" and ");
     clauses.push(format!(
-        "invariant TypeSafety using v over (system: M::System) {{ {type_checks} }}"
+        "invariant TypeSafety using v on M::System at current {{ {type_checks} }}"
     ));
     clauses.push("possible Reachable using v over (system: M::System) { true }".to_owned());
     let body = format!("{}\n", clauses.join("\n"));
