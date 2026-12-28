@@ -1128,6 +1128,7 @@ impl PackedValueType {
     }
 }
 
+#[implements("FR-101-AC-21")]
 fn compare_packed_map_keys(
     left: &Value,
     right: &Value,
