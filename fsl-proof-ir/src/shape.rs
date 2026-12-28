@@ -272,6 +272,17 @@ pub trait ReferenceTypeCatalog: Sync {
         storage: &StorageBudget,
     ) -> Result<bool, Stop>;
 
+    /// Static conformance between declared types, including abstract types.
+    fn conforms_declared(
+        &self,
+        actual: &EffectiveId,
+        expected: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        self.conforms(actual, expected, bounds, storage)
+    }
+
     /// Visit every concrete type in the original finite declaration catalog.
     ///
     /// False denotes an owner that cannot supply a complete census.
@@ -530,7 +541,7 @@ impl<'a> ReferenceDomain<'a> {
         }
         source
             .types
-            .conforms(self.target, target.target, bounds, storage)
+            .conforms_declared(self.target, target.target, bounds, storage)
             .map(Some)
     }
 

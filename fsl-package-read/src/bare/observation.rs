@@ -1142,6 +1142,16 @@ impl ReferenceTypeCatalog for PreparedProtocolModel {
         self.model.types.conforms(actual, expected, bounds, storage)
     }
 
+    fn conforms_declared(
+        &self,
+        actual: &EffectiveId,
+        expected: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        self.model.types.conforms(actual, expected, bounds, storage)
+    }
+
     #[implements("FSpec-FR-840-AC-5")]
     fn visit_concrete_types<'a>(
         &'a self,
