@@ -129,7 +129,11 @@ fn actual_model_successor_order_matches_native_for_two_receivers_and_parameter_v
     let package = counter::package_with_mode(&document, &body, CheckMode::Linked);
     let mut documents = ModelDocuments::new(document);
     let initial = vec![documents.start("initial", &[("a", 0), ("b", 1)])];
-    let subject = counter::subject(&package, &documents, initial, &["a", "b"]);
+    let mut subject = counter::subject(&package, &documents, initial, &["a", "b"]);
+    subject.simulation.input = subject
+        .simulation
+        .input
+        .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
     let native_request = ModelCheckRequest {
         native_prepare_limits: Default::default(),
         fingerprint: None,

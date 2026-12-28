@@ -4,7 +4,7 @@
 //! model owners.
 
 use filament_checked::key::DeclarationKey;
-use filament_checked::{CheckedBody, NodeChildIds, NodeKind};
+use filament_checked::{CheckedBody, NodeKind};
 use filament_exact::{IeeeWidth, Integer, NodeKey, OrderingOperator, Value, ValueType, VariantId};
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionLocation;
@@ -666,6 +666,8 @@ pub enum NativeExpression {
     Some(usize),
     /// Operation local slot read.
     Local(u32),
+    /// Exact integer widening that leaves the operand's packed rank unchanged.
+    IntegerIdentity(usize),
     /// Checked narrowing to an admitted bounded-integer interval.
     Coerce {
         /// Operand node.
@@ -788,6 +790,10 @@ impl NativeClause {
         mut reference_index: impl FnMut(&filament_exact::EffectiveId, &[u8]) -> Option<u32>,
         mut reference_value_index: impl FnMut(&filament_exact::ObjectReference) -> Option<u32>,
         mut value_domain: impl FnMut(&ValueType) -> Result<NativeValueDomain, NativeDomainFailure<E>>,
+        integer_bound: &mut impl FnMut(
+            &Integer,
+        )
+            -> Result<(String, Arc<Integer>), NativeIrExportError<E>>,
         integer_ordinal: &mut impl FnMut(
             &Integer,
             &Integer,
@@ -802,20 +808,6 @@ impl NativeClause {
             checked_nodes.push(node);
             Ok(())
         })?;
-        let kinds = checked_nodes
-            .iter()
-            .map(|node| node.kind())
-            .collect::<Vec<_>>();
-        let value_types = checked_nodes
-            .iter()
-            .map(|node| node.value_type())
-            .collect::<Vec<_>>();
-        let integer_literals = integer_literal_contexts(
-            &kinds,
-            &value_types,
-            |child| child.index(),
-            &mut field_domain,
-        );
         let mut nodes = Vec::with_capacity(checked_nodes.len());
         for (index, node) in checked_nodes.into_iter().enumerate() {
             let Ok(index_u32) = u32::try_from(index) else {
@@ -831,39 +823,29 @@ impl NativeClause {
                 artifact_id: artifact_id.clone(),
                 coordinates: coordinates.clone(),
             };
-            let domain = if integer_literals.folded_booleans[index].is_some() {
-                NativeValueDomain::Boolean
-            } else {
-                let domain_result = match &integer_literals.domain_hints[index] {
-                    Some(IntegerDomainHint::Packed(domain)) => Ok(domain.clone()),
-                    Some(IntegerDomainHint::Checked(peer)) => value_domain(value_types[*peer]),
-                    None => value_domain(node.value_type()),
-                };
-                match domain_result {
-                    Ok(domain) => domain,
-                    Err(NativeDomainFailure::Unsupported(kind)) => {
-                        return Err(NativeIrExportError::Unsupported { kind, locus });
-                    }
-                    Err(NativeDomainFailure::Export(error)) => return Err(error),
-                }
-            };
-            let expression = if let Some(value) = integer_literals.folded_booleans[index] {
-                NativeExpression::Literal(NativeLiteral::Boolean(value))
-            } else if integer_literals.folded_literal_placeholders[index] {
-                folded_integer_placeholder(&domain, integer_ordinal)?
-            } else {
-                lower_expression(
-                    node.kind(),
-                    |id| id.index(),
-                    &domain,
-                    observation,
-                    locus.clone(),
-                    &mut field_index,
-                    &mut reference_index,
-                    &mut reference_value_index,
-                    integer_ordinal,
-                )?
-            };
+            let domain = expression_domain(
+                node.kind(),
+                |id| id.index(),
+                node.value_type(),
+                &nodes,
+                &parameters,
+                &locus,
+                &mut field_domain,
+                &mut value_domain,
+                integer_bound,
+            )?;
+            let expression = lower_expression(
+                node.kind(),
+                |id| id.index(),
+                &domain,
+                observation,
+                locus.clone(),
+                &mut field_index,
+                &mut reference_index,
+                &mut reference_value_index,
+                integer_ordinal,
+            )?;
+            validate_total_expression(&expression, &domain, &nodes, &parameters, &locus)?;
             nodes.push(NativeExpressionNode {
                 expression,
                 domain,
@@ -912,6 +894,10 @@ impl NativeClause {
         mut reference_index: impl FnMut(&filament_exact::EffectiveId, &[u8]) -> Option<u32>,
         mut reference_value_index: impl FnMut(&filament_exact::ObjectReference) -> Option<u32>,
         mut value_domain: impl FnMut(&ValueType) -> Result<NativeValueDomain, NativeDomainFailure<E>>,
+        integer_bound: &mut impl FnMut(
+            &Integer,
+        )
+            -> Result<(String, Arc<Integer>), NativeIrExportError<E>>,
         integer_ordinal: &mut impl FnMut(
             &Integer,
             &Integer,
@@ -919,20 +905,6 @@ impl NativeClause {
         ) -> Result<Option<u64>, NativeIrExportError<E>>,
         meter: &mut impl FnMut() -> Result<(), E>,
     ) -> Result<Self, NativeIrExportError<E>> {
-        let kinds = projection
-            .nodes
-            .iter()
-            .map(|projected| &projected.kind)
-            .collect::<Vec<_>>();
-        let value_types = (0..projection.nodes.len())
-            .map(|index| {
-                projection
-                    .value_type(index)
-                    .ok_or(NativeIrExportError::UnrepresentableLayout)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let integer_literals =
-            integer_literal_contexts(&kinds, &value_types, |child| child, &mut field_domain);
         let mut nodes = Vec::with_capacity(projection.nodes.len());
         for (index, projected) in projection.nodes.iter().enumerate() {
             meter().map_err(NativeIrExportError::Meter)?;
@@ -952,39 +924,29 @@ impl NativeClause {
             let Some(checked_type) = projection.value_type(index) else {
                 return Err(NativeIrExportError::UnrepresentableLayout);
             };
-            let domain = if integer_literals.folded_booleans[index].is_some() {
-                NativeValueDomain::Boolean
-            } else {
-                let domain_result = match &integer_literals.domain_hints[index] {
-                    Some(IntegerDomainHint::Packed(domain)) => Ok(domain.clone()),
-                    Some(IntegerDomainHint::Checked(peer)) => value_domain(value_types[*peer]),
-                    None => value_domain(checked_type),
-                };
-                match domain_result {
-                    Ok(domain) => domain,
-                    Err(NativeDomainFailure::Unsupported(kind)) => {
-                        return Err(NativeIrExportError::Unsupported { kind, locus });
-                    }
-                    Err(NativeDomainFailure::Export(error)) => return Err(error),
-                }
-            };
-            let expression = if let Some(value) = integer_literals.folded_booleans[index] {
-                NativeExpression::Literal(NativeLiteral::Boolean(value))
-            } else if integer_literals.folded_literal_placeholders[index] {
-                folded_integer_placeholder(&domain, integer_ordinal)?
-            } else {
-                lower_expression(
-                    &projected.kind,
-                    |child| child,
-                    &domain,
-                    observation,
-                    locus.clone(),
-                    &mut field_index,
-                    &mut reference_index,
-                    &mut reference_value_index,
-                    integer_ordinal,
-                )?
-            };
+            let domain = expression_domain(
+                &projected.kind,
+                |child| child,
+                checked_type,
+                &nodes,
+                &parameters,
+                &locus,
+                &mut field_domain,
+                &mut value_domain,
+                integer_bound,
+            )?;
+            let expression = lower_expression(
+                &projected.kind,
+                |child| child,
+                &domain,
+                observation,
+                locus.clone(),
+                &mut field_index,
+                &mut reference_index,
+                &mut reference_value_index,
+                integer_ordinal,
+            )?;
+            validate_total_expression(&expression, &domain, &nodes, &parameters, &locus)?;
             nodes.push(NativeExpressionNode {
                 expression,
                 domain,
@@ -1015,290 +977,123 @@ impl NativeClause {
     }
 }
 
-/// Checked integer literal context retained before lowering the expression
-/// arena. Out-of-range constants fold their sole comparison to a Boolean.
-struct IntegerLiteralContexts {
-    /// A checked bounded peer or packed field domain that contextualizes this
-    /// node without widening general unbounded integer expressions.
-    domain_hints: Vec<Option<IntegerDomainHint>>,
-    folded_booleans: Vec<Option<bool>>,
-    folded_literal_placeholders: Vec<bool>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum IntegerDomainHint {
-    Checked(usize),
-    Packed(NativeValueDomain),
-}
-
-/// Keep the unused literal node in the IR structurally valid after folding its
-/// comparison. The ordinal for the inclusive lower endpoint is valid for every
-/// bounded integer interval, even when the interval does not contain zero.
-fn folded_integer_placeholder<E>(
-    domain: &NativeValueDomain,
-    integer_ordinal: &mut impl FnMut(
-        &Integer,
-        &Integer,
-        &Integer,
-    ) -> Result<Option<u64>, NativeIrExportError<E>>,
-) -> Result<NativeExpression, NativeIrExportError<E>> {
-    let NativeValueDomain::Integer {
-        lower_value,
-        upper_value,
-        ..
-    } = domain
-    else {
-        return Err(NativeIrExportError::UnrepresentableLayout);
-    };
-    let Some(ordinal) = integer_ordinal(lower_value, lower_value, upper_value)? else {
-        return Err(NativeIrExportError::UnrepresentableLayout);
-    };
-    Ok(NativeExpression::Literal(NativeLiteral::Integer(ordinal)))
-}
-
-/// Reuse a bounded sibling's exact domain for finite integer literals and
-/// fold out-of-range comparisons when the literal has no other use. Unbounded
-/// nonliteral expressions and conflicting contexts keep their typed refusal.
-fn integer_literal_contexts<Child: Copy>(
-    kinds: &[&NodeKind<Child>],
-    value_types: &[&ValueType],
-    child_index: impl Fn(Child) -> usize,
+/// Use only evidence that bounds this occurrence. A literal has a singleton
+/// domain even when its checked type is Integer. Keeping that exact value and
+/// its comparison lets the relation use out-of-range equations and bounds.
+#[allow(clippy::too_many_arguments)]
+fn expression_domain<E, Child: Copy>(
+    kind: &NodeKind<Child>,
+    child: impl Fn(Child) -> usize,
+    checked_type: &ValueType,
+    prior: &[NativeExpressionNode],
+    parameters: &[NativeParameter],
+    locus: &NativeSourceLocus,
     field_domain: &mut impl FnMut(
         &filament_semantic_value::declaration::FieldRef,
     ) -> Option<NativeValueDomain>,
-) -> IntegerLiteralContexts {
-    let mut domain_hints = vec![None; kinds.len()];
-    let mut conflicts = vec![false; kinds.len()];
-    let mut folded_booleans = vec![None; kinds.len()];
-    let mut folded_literal_placeholders = vec![false; kinds.len()];
-    let mut uses = vec![0_usize; kinds.len()];
-    // A direct model field read can remain checked as unbounded Integer while
-    // its admitted packed field has an exact finite domain. Retain that domain
-    // only on the direct attribute and a direct Pre wrapper; do not infer
-    // domains through general expressions.
-    for index in 0..kinds.len() {
-        if let NodeKind::Attribute { field, .. } = kinds[index] {
-            if matches!(value_types[index], ValueType::Integer) {
-                if let Some(domain @ NativeValueDomain::Integer { .. }) = field_domain(field) {
-                    domain_hints[index] = Some(IntegerDomainHint::Packed(domain));
-                }
-            }
+    value_domain: &mut impl FnMut(&ValueType) -> Result<NativeValueDomain, NativeDomainFailure<E>>,
+    integer_bound: &mut impl FnMut(&Integer) -> Result<(String, Arc<Integer>), NativeIrExportError<E>>,
+) -> Result<NativeValueDomain, NativeIrExportError<E>> {
+    if let NodeKind::Literal(literal) = kind {
+        if let Value::Integer(value) = &literal.0 {
+            let (bound, value) = integer_bound(value)?;
+            return Ok(NativeValueDomain::Integer {
+                lower: bound.clone(),
+                upper: bound,
+                lower_value: value.clone(),
+                upper_value: value,
+            });
         }
     }
-    for index in 0..kinds.len() {
-        let NodeKind::Pre(child) = kinds[index] else {
-            continue;
+    if matches!(checked_type, ValueType::Integer) {
+        let known = match kind {
+            NodeKind::Attribute { field, .. } => field_domain(field),
+            NodeKind::Local(slot) => parameters
+                .iter()
+                .find(|parameter| Some(parameter.slot) == u32::try_from(*slot).ok())
+                .map(|parameter| parameter.domain.clone()),
+            NodeKind::Pre(operand) | NodeKind::ConvertScalar(_, operand) => {
+                prior.get(child(*operand)).map(|node| node.domain.clone())
+            }
+            _ => None,
         };
-        let child = child_index(*child);
-        if !matches!(kinds.get(child), Some(NodeKind::Attribute { .. })) {
-            continue;
-        }
-        if let Some(IntegerDomainHint::Packed(domain)) = domain_hints[child].clone() {
-            if matches!(value_types[index], ValueType::Integer) {
-                domain_hints[index] = Some(IntegerDomainHint::Packed(domain));
-            }
-        } else if matches!(value_types.get(child).copied(), Some(ValueType::Int(_))) {
-            domain_hints[index] = Some(IntegerDomainHint::Checked(child));
+        if let Some(domain @ NativeValueDomain::Integer { .. }) = known {
+            return Ok(domain);
         }
     }
-    for &kind in kinds {
-        for child in NodeChildIds::new(kind) {
-            if let Some(count) = uses.get_mut(child_index(child)) {
-                *count = count.saturating_add(1);
-            }
-        }
-    }
-
-    for (parent, kind) in kinds.iter().enumerate() {
-        match kind {
-            NodeKind::Equality(operator, _, left, right) => {
-                consider_integer_literal_comparison(
-                    parent,
-                    child_index(*left),
-                    child_index(*right),
-                    true,
-                    Some(*operator),
-                    None,
-                    kinds,
-                    value_types,
-                    &uses,
-                    &mut domain_hints,
-                    &mut conflicts,
-                    &mut folded_booleans,
-                    &mut folded_literal_placeholders,
-                );
-                consider_integer_literal_comparison(
-                    parent,
-                    child_index(*right),
-                    child_index(*left),
-                    false,
-                    Some(*operator),
-                    None,
-                    kinds,
-                    value_types,
-                    &uses,
-                    &mut domain_hints,
-                    &mut conflicts,
-                    &mut folded_booleans,
-                    &mut folded_literal_placeholders,
-                );
-            }
-            NodeKind::Order(
-                operator,
-                filament_checked::node::OrderedKind::Integers,
-                left,
-                right,
-            ) => {
-                consider_integer_literal_comparison(
-                    parent,
-                    child_index(*left),
-                    child_index(*right),
-                    true,
-                    None,
-                    Some(*operator),
-                    kinds,
-                    value_types,
-                    &uses,
-                    &mut domain_hints,
-                    &mut conflicts,
-                    &mut folded_booleans,
-                    &mut folded_literal_placeholders,
-                );
-                consider_integer_literal_comparison(
-                    parent,
-                    child_index(*right),
-                    child_index(*left),
-                    false,
-                    None,
-                    Some(*operator),
-                    kinds,
-                    value_types,
-                    &uses,
-                    &mut domain_hints,
-                    &mut conflicts,
-                    &mut folded_booleans,
-                    &mut folded_literal_placeholders,
-                );
-            }
-            _ => {}
-        }
-    }
-    IntegerLiteralContexts {
-        domain_hints,
-        folded_booleans,
-        folded_literal_placeholders,
+    match value_domain(checked_type) {
+        Ok(domain) => Ok(domain),
+        Err(NativeDomainFailure::Unsupported(kind)) => Err(NativeIrExportError::Unsupported {
+            kind,
+            locus: locus.clone(),
+        }),
+        Err(NativeDomainFailure::Export(error)) => Err(error),
     }
 }
 
-/// A `Pre` node keeps a finite interval only for a direct checked model field
-/// read. Do not infer a field domain through local, coercion or other
-/// expression nodes, even if one happens to carry a bounded result type.
-#[allow(clippy::too_many_arguments)]
-fn consider_integer_literal_comparison<Child: Copy>(
-    parent: usize,
-    literal_index: usize,
-    peer_index: usize,
-    literal_on_left: bool,
-    equality: Option<EqualityOperator>,
-    ordering: Option<OrderingOperator>,
-    kinds: &[&NodeKind<Child>],
-    value_types: &[&ValueType],
-    uses: &[usize],
-    domain_hints: &mut [Option<IntegerDomainHint>],
-    conflicts: &mut [bool],
-    folded_booleans: &mut [Option<bool>],
-    folded_literal_placeholders: &mut [bool],
-) {
-    let Some(NodeKind::Literal(literal)) = kinds.get(literal_index).copied() else {
-        return;
-    };
-    let Value::Integer(literal) = &literal.0 else {
-        return;
-    };
-    if !matches!(
-        value_types.get(literal_index).copied(),
-        Some(ValueType::Integer)
-    ) {
-        return;
-    }
-    let Some(peer_domain) = (match value_types.get(peer_index).copied() {
-        Some(ValueType::Int(_)) => Some(IntegerDomainHint::Checked(peer_index)),
-        Some(ValueType::Integer) => domain_hints[peer_index].clone(),
-        _ => None,
-    }) else {
-        return;
-    };
-    let Some((lower, upper)) = integer_interval_for_hint(&peer_domain, value_types) else {
-        return;
-    };
-    if conflicts[literal_index] {
-        return;
-    }
-    match domain_hints.get(literal_index).and_then(Option::as_ref) {
-        Some(previous) if previous != &peer_domain => {
-            domain_hints[literal_index] = None;
-            conflicts[literal_index] = true;
-            return;
-        }
-        Some(_) => {}
-        None => domain_hints[literal_index] = Some(peer_domain.clone()),
-    }
-
-    let below = literal < lower;
-    let above = literal > upper;
-    if !below && !above {
-        return;
-    }
-    if uses[literal_index] != 1 {
-        domain_hints[literal_index] = None;
-        conflicts[literal_index] = true;
-        return;
-    }
-    let result = if let Some(operator) = equality {
-        match operator {
-            EqualityOperator::Equal => false,
-            EqualityOperator::NotEqual => true,
-        }
-    } else {
-        let operator = ordering.expect("one comparison operator is present");
-        let peer_value = if below { lower } else { upper };
-        let (left, right) = if literal_on_left {
-            (literal, peer_value)
-        } else {
-            (peer_value, literal)
-        };
-        let ordering = left.cmp(right);
-        match operator {
-            OrderingOperator::Less => ordering.is_lt(),
-            OrderingOperator::LessOrEqual => !ordering.is_gt(),
-            OrderingOperator::Greater => ordering.is_gt(),
-            OrderingOperator::GreaterOrEqual => !ordering.is_lt(),
-        }
-    };
-    folded_booleans[parent] = Some(result);
-    folded_literal_placeholders[literal_index] = true;
-}
-
-fn integer_interval_for_hint<'a>(
-    hint: &'a IntegerDomainHint,
-    value_types: &'a [&ValueType],
-) -> Option<(&'a Integer, &'a Integer)> {
-    match hint {
-        IntegerDomainHint::Checked(index) => {
-            let ValueType::Int(interval) = value_types.get(*index).copied()? else {
-                return None;
-            };
-            Some((interval.lower(), interval.upper()))
-        }
-        IntegerDomainHint::Packed(NativeValueDomain::Integer {
-            lower_value,
-            upper_value,
+/// The rank-only backend admits total scalar operations. State field reads
+/// use checked live bindings; successor preparation separately excludes
+/// post-state reads where the frame can delete the bound object.
+fn validate_total_expression<E>(
+    expression: &NativeExpression,
+    domain: &NativeValueDomain,
+    prior: &[NativeExpressionNode],
+    parameters: &[NativeParameter],
+    locus: &NativeSourceLocus,
+) -> Result<(), NativeIrExportError<E>> {
+    let total = match *expression {
+        NativeExpression::Unwrap(_) => false,
+        NativeExpression::Field {
+            object: Some(reference),
             ..
-        }) => Some((lower_value, upper_value)),
-        IntegerDomainHint::Packed(_) => None,
+        } => {
+            let Some(NativeExpression::Local(slot)) =
+                prior.get(reference).map(|node| &node.expression)
+            else {
+                return Err(NativeIrExportError::Unsupported {
+                    kind: NativeIrUnsupported::Expression,
+                    locus: locus.clone(),
+                });
+            };
+            parameters.iter().any(|parameter| {
+                parameter.slot == *slot
+                    && matches!(parameter.domain, NativeValueDomain::Reference { .. })
+            })
+        }
+        NativeExpression::IntegerIdentity(operand) => prior
+            .get(operand)
+            .is_some_and(|node| &node.domain == domain),
+        NativeExpression::Coerce { value, .. } => {
+            let source = prior.get(value).map(|node| &node.domain);
+            match (source, domain) {
+                (
+                    Some(NativeValueDomain::Integer {
+                        lower_value,
+                        upper_value,
+                        ..
+                    }),
+                    NativeValueDomain::Integer {
+                        lower_value: target_lower,
+                        upper_value: target_upper,
+                        ..
+                    },
+                ) => lower_value >= target_lower && upper_value <= target_upper,
+                _ => false,
+            }
+        }
+        _ => true,
+    };
+    if total {
+        Ok(())
+    } else {
+        Err(NativeIrExportError::Unsupported {
+            kind: NativeIrUnsupported::Expression,
+            locus: locus.clone(),
+        })
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lower_expression<E, Child: Copy>(
     kind: &NodeKind<Child>,
     child: impl Fn(Child) -> usize,
@@ -1382,6 +1177,11 @@ fn lower_expression<E, Child: Copy>(
         NodeKind::Value(value) => NativeExpression::Unwrap(child(*value)),
         NodeKind::Pre(value) => NativeExpression::Pre(child(*value)),
         NodeKind::OptionSome(value) => NativeExpression::Some(child(*value)),
+        NodeKind::ConvertScalar(_, value)
+            if matches!(domain, NativeValueDomain::Integer { .. }) =>
+        {
+            NativeExpression::IntegerIdentity(child(*value))
+        }
         NodeKind::Coerce(value, _) => {
             let NativeValueDomain::Integer { lower, upper, .. } = domain else {
                 return Err(NativeIrExportError::Unsupported {
@@ -2050,7 +1850,7 @@ pub enum NativeCandidateBatchError {
     ExceedsRowLimit,
     /// Prepared row ordinals were not strictly increasing.
     RowsNotStrictlyIncreasing,
-    /// Parent ordinals in returned rows moved backwards.
+    /// One page contains rows belonging to different parents.
     ParentOrderMismatch,
     /// A continuation ordinal did not follow every row in this batch.
     ContinuationNotAfterRows,
@@ -2187,14 +1987,16 @@ impl NativePreparedCandidateBatch {
         if rows.len() > row_limit.get() {
             return Err(NativeCandidateBatchError::ExceedsRowLimit);
         }
+        if rows.windows(2).any(|pair| pair[0].parent != pair[1].parent)
+            || (rows.is_empty() && next_row.is_some())
+        {
+            return Err(NativeCandidateBatchError::ParentOrderMismatch);
+        }
         if rows
             .windows(2)
             .any(|pair| pair[0].ordinal >= pair[1].ordinal)
         {
             return Err(NativeCandidateBatchError::RowsNotStrictlyIncreasing);
-        }
-        if rows.windows(2).any(|pair| pair[0].parent > pair[1].parent) {
-            return Err(NativeCandidateBatchError::ParentOrderMismatch);
         }
         if next_row.is_some_and(|next| rows.last().is_some_and(|last| next <= last.ordinal)) {
             return Err(NativeCandidateBatchError::ContinuationNotAfterRows);
@@ -2278,7 +2080,8 @@ impl NativePreparedCandidateBatch {
     }
 }
 
-/// Explicitly postcondition-only bounded candidate batch.
+/// One parent's bounded postcondition page in the live candidate stream.
+/// The provider invokes the visitor again if it generates more rows.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativePostconditionBatch {
     batch: NativePreparedCandidateBatch,
@@ -2290,14 +2093,13 @@ impl NativePostconditionBatch {
     pub fn new(
         row_limit: std::num::NonZeroUsize,
         rows: Vec<NativePreparedCandidateRow>,
-        next_row: Option<NativeRowOrdinal>,
     ) -> Result<Self, NativeCandidateBatchError> {
         Ok(Self {
             batch: NativePreparedCandidateBatch::new(
                 NativeCandidatePhase::Postcondition,
                 row_limit,
                 rows,
-                next_row,
+                None,
             )?,
         })
     }
@@ -2314,13 +2116,7 @@ impl NativePostconditionBatch {
         self.batch.rows()
     }
 
-    /// Exact first omitted occurrence ordinal, or `None` for a complete stream.
-    #[must_use]
-    pub const fn next_row(&self) -> Option<NativeRowOrdinal> {
-        self.batch.next_row()
-    }
-
-    /// Attribute an existing typed stop to an input row or exact continuation.
+    /// Attribute an existing typed stop to a row of this parent.
     pub fn stop_at(
         &self,
         ordinal: NativeRowOrdinal,
@@ -2421,43 +2217,25 @@ mod packed_view_tests {
     }
 
     #[test]
-    fn folded_literal_placeholder_uses_negative_interval_lower_ordinal() {
-        let lower = Arc::new(Integer::from(-2_i64));
-        let upper = Arc::new(Integer::from(-1_i64));
-        let domain = NativeValueDomain::Integer {
-            lower: "-2".to_owned(),
-            upper: "-1".to_owned(),
-            lower_value: lower.clone(),
-            upper_value: upper.clone(),
+    #[trace("FR-1070-AC-1", "FR-1070-AC-5")]
+    fn native_profile_refuses_unwrap_with_its_original_locus() {
+        let key = declaration("Counter/check");
+        let locus = NativeSourceLocus {
+            declaration: key.clone(),
+            node: NativeIrNodeIdentity::Declaration(key),
+            artifact_id: None,
+            coordinates: None,
         };
-        let mut ordinal = |value: &Integer, min: &Integer, max: &Integer| {
-            Ok::<_, NativeIrExportError<()>>((value >= min && value <= max).then_some(0))
-        };
-
-        assert_eq!(
-            folded_integer_placeholder(&domain, &mut ordinal).expect("lower is in-domain"),
-            NativeExpression::Literal(NativeLiteral::Integer(0)),
+        let result = validate_total_expression::<()>(
+            &NativeExpression::Unwrap(0),
+            &NativeValueDomain::Boolean,
+            &[],
+            &[],
+            &locus,
         );
-    }
-
-    #[test]
-    fn pre_of_non_field_expression_does_not_inherit_a_finite_domain() {
-        let local = NodeKind::<usize>::Local(0);
-        let pre = NodeKind::<usize>::Pre(0);
-        let kinds = [&local, &pre];
-        let value_types = [&ValueType::Integer, &ValueType::Integer];
-        let mut field_domain = |_: &filament_semantic_value::declaration::FieldRef| None;
-
-        assert_eq!(
-            integer_literal_contexts(
-                &kinds,
-                &value_types,
-                |child: usize| child,
-                &mut field_domain,
-            )
-            .domain_hints[1],
-            None
-        );
+        assert!(matches!(result, Err(NativeIrExportError::Unsupported {
+            kind: NativeIrUnsupported::Expression, locus: actual,
+        }) if actual == locus));
     }
 
     #[test]

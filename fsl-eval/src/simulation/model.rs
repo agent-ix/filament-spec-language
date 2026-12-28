@@ -4143,6 +4143,7 @@ impl<'a> ModelSystem<'a> {
                 &mut reference_index,
                 &mut reference_value_index,
                 value_domain,
+                &mut |value| native_integer_bound(value, ctx),
                 &mut integer_ordinal,
                 meter,
             ),
@@ -4160,6 +4161,7 @@ impl<'a> ModelSystem<'a> {
                 &mut reference_index,
                 &mut reference_value_index,
                 value_domain,
+                &mut |value| native_integer_bound(value, ctx),
                 &mut integer_ordinal,
                 meter,
             ),
@@ -4296,6 +4298,30 @@ impl<'a> ModelSystem<'a> {
         }
 
         let frame = native_operation_frame(application, layout, meter)?;
+        if frame.iter().any(|action| {
+            matches!(
+                action,
+                native_ir::NativeFrameAction::DeleteMatchingType { .. }
+            )
+        }) {
+            for clause in &postconditions {
+                for node in &clause.nodes {
+                    meter().map_err(NativeIrExportError::Meter)?;
+                    if matches!(
+                        node.expression,
+                        native_ir::NativeExpression::Field {
+                            observation: NativeObservation::Post,
+                            ..
+                        }
+                    ) {
+                        return Err(NativeIrExportError::Unsupported {
+                            kind: NativeIrUnsupported::Expression,
+                            locus: node.locus.clone(),
+                        });
+                    }
+                }
+            }
+        }
         let mut candidate_order = Vec::new();
         for parameter in 0..parameters.len() {
             let parameter =

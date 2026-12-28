@@ -103,6 +103,7 @@ pub(super) fn for_each_candidate(
         predecessor,
         parameter_values,
         receiver,
+        ctx,
     )?;
     let selection_dimensions = selection_dimensions(ir, operation, predecessor, receiver, &locals)?;
     let selection_radices = selection_dimensions.iter().map(|item| item.radix).collect();

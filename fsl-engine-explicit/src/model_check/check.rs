@@ -448,6 +448,9 @@ pub fn prepare_native_successors<'a>(
         }
     }
 
+    let Some(compiler) = system.input().native_kernel_compiler() else {
+        return Ok(NativePreparationRoute::Reference);
+    };
     let mut budget =
         NativePreparationBudget::with_bounds(request.native_prepare_limits, ctx.bounds());
     let prepared_ir = match system.native_model_ir(ctx, &mut || budget.visit()) {
@@ -478,12 +481,6 @@ pub fn prepare_native_successors<'a>(
         }
         Err(_) => return Err(native_route_fault()),
     };
-    let default_compiler = fsl_native_model::NativeModelCompiler;
-    let compiler: &dyn fsl_eval::simulation::NativeKernelCompiler = system
-        .input()
-        .native_kernel_compiler()
-        .map(std::sync::Arc::as_ref)
-        .unwrap_or(&default_compiler);
     let kernel = match compiler.compile(prepared_ir, &mut budget) {
         Ok(kernel) => kernel,
         Err(fsl_eval::simulation::NativeKernelCompileError::PreparationStopped) => {

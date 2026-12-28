@@ -420,7 +420,8 @@ impl World {
     pub(crate) fn subject(&self, keys: &[&str]) -> ModelSubject<'_> {
         ModelSubject {
             simulation: ModelSimulationRequest {
-                input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
+                input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package)
+                    .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler)),
                 packages: &self.documents.packages,
                 snapshots: &self.documents.snapshots,
                 initial: self.initial.clone(),

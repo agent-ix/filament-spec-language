@@ -523,8 +523,12 @@ impl World {
 
     /// The model subject over the initial snapshot.
     pub fn subject(&self) -> ModelSubject<'_> {
+        let mut simulation = self.simulation();
+        simulation.input = simulation
+            .input
+            .with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler));
         ModelSubject {
-            simulation: self.simulation(),
+            simulation,
             proof_bounds: Vec::new(),
         }
     }

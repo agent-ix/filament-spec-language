@@ -316,10 +316,23 @@ fn compiled_postcondition_verifier_returns_same_input_results_with_original_ordi
         predecessor_state: pre.clone(),
         candidate_state: Some(candidate_state),
     };
+    let mixed = NativePostconditionBatch::new(
+        std::num::NonZeroUsize::new(2).unwrap(),
+        vec![
+            row(0, accepted_post.clone()),
+            NativePreparedCandidateRow {
+                parent: NativeParentOrdinal(9),
+                ..row(0, rejected_post.clone())
+            },
+        ],
+    );
+    assert_eq!(
+        mixed,
+        Err(fsl_eval::simulation::NativeCandidateBatchError::ParentOrderMismatch)
+    );
     let batch = NativePostconditionBatch::new(
         std::num::NonZeroUsize::new(2).expect("batch limit is nonzero"),
         vec![row(17, accepted_post), row(29, rejected_post)],
-        None,
     )
     .expect("rows retain canonical occurrence ordinals and selected clause identity");
     let reply = verifier
@@ -343,6 +356,94 @@ fn compiled_postcondition_verifier_returns_same_input_results_with_original_ordi
             },
         ]
     );
+}
+
+#[test]
+#[trace("FR-1070-AC-5", "FR-1070-AC-1")]
+fn compiled_postcondition_refuses_a_read_that_can_lose_its_receiver() {
+    let model = live_fixture_model("test/native-deleted-receiver", &["erase"]);
+    let mut document: serde_json::Value = serde_json::from_slice(&model.document()).unwrap();
+    document["types"][0]["operations"][0]["frame"]["deletes_receiver"] = serde_json::json!(true);
+    let cells = [("x", &[("flag", 0)][..])];
+    let world = crate::graph_world::World::from_model_document(
+        model,
+        serde_json::to_vec(&document).unwrap(),
+        LIVE_FIXTURE_PROFILE,
+        "post A using v on M::Cell::erase { self.flag implies true }\n",
+        &[&cells],
+        filament_semantic_value::checking::CheckMode::Linked,
+    );
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(world.subject(&["x"]).simulation, &mut ctx).unwrap();
+    let refusal = system.native_model_ir(&ctx, &mut || Ok::<_, ()>(()));
+    assert!(matches!(
+        refusal,
+        Err(NativeIrExportError::Unsupported {
+            kind: NativeIrUnsupported::Expression,
+            locus: fsl_eval::simulation::NativeSourceLocus {
+                node: fsl_eval::simulation::NativeIrNodeIdentity::Expression { .. },
+                ..
+            },
+        })
+    ));
+}
+
+#[test]
+#[trace("FR-1070-AC-6", "FR-1070-AC-8")]
+fn compiled_postcondition_meters_relation_nodes_before_retaining_code() {
+    use fsl_eval::simulation::{
+        NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter,
+        NativeKernelPreparationStopped,
+    };
+
+    struct Deny {
+        visits: usize,
+        bytes: u64,
+    }
+
+    impl NativeKernelPreparationMeter for Deny {
+        fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+            self.visits += 1;
+            if self.visits == 4 {
+                Err(NativeKernelPreparationStopped)
+            } else {
+                Ok(())
+            }
+        }
+
+        fn retain_code(&mut self, bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+            self.bytes += bytes;
+            Ok(())
+        }
+    }
+
+    let mut model = live_fixture_model("test/native-relation-budget", &["step"]);
+    model.operations[0].modifies = &["flag"];
+    let cells = [("x", &[("flag", 0)][..])];
+    let world = crate::graph_world::World::with_profiles(
+        model,
+        LIVE_FIXTURE_PROFILE,
+        "post A using v on M::Cell::step { self.flag = not pre(self.flag) }\n",
+        &[&cells],
+    );
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(world.subject(&["x"]).simulation, &mut ctx).unwrap();
+    let ir = system
+        .native_model_ir(&ctx, &mut || Ok::<_, ()>(()))
+        .unwrap()
+        .unwrap();
+    let mut meter = Deny {
+        visits: 0,
+        bytes: 0,
+    };
+    let result = fsl_jit::NativeModelCompiler.compile(ir, &mut meter);
+    assert_eq!(
+        result.err(),
+        Some(NativeKernelCompileError::PreparationStopped)
+    );
+    assert_eq!((meter.visits, meter.bytes), (4, 0));
 }
 
 #[test]
@@ -459,6 +560,7 @@ fn compiled_postcondition_swap_and_narrowing_preserve_adjacent_charges() {
           post B using v on M::Cell::step { self.b > 96 }\n",
             4,
         ),
+        ("post A using v on M::Cell::step { self.b > 100 }\n", 1),
         (
             "post A using v on M::Cell::step { self.a = pre(self.b) }\n\
           post B using v on M::Cell::step { self.a = 1 }\n",
@@ -489,9 +591,11 @@ fn compiled_postcondition_swap_and_narrowing_preserve_adjacent_charges() {
         let world =
             crate::graph_world::World::with_profiles(model, LIVE_FIXTURE_PROFILE, &body, &[&cell]);
         let limits = if count == 10_001 {
-            [2, 3]
+            vec![2, 3]
+        } else if count == 1 {
+            vec![1]
         } else {
-            [count - 1, count]
+            vec![count - 1, count]
         };
         let root = TestRoot::new();
         for limit in limits {
@@ -647,7 +751,6 @@ fn compiled_postcondition_binary64_numeric_equality_preserves_zero_and_rejects_n
             predecessor_state: nan.clone(),
             candidate_state: Some(nan),
         }],
-        None,
     )
     .unwrap();
     let outcome = native
@@ -664,13 +767,15 @@ fn compiled_postcondition_binary64_numeric_equality_preserves_zero_and_rejects_n
 #[test]
 #[trace("FR-1070-AC-1")]
 fn compiled_postcondition_pages_preserve_live_charge_and_stop_parent() {
-    let (model, document) = live_reference_model();
+    let (model, mut document) = live_reference_model();
+    document["types"][0]["operations"][0]["frame"]["modifies"] =
+        serde_json::json!(["ix://test/native-live-reference/Cell/flag"]);
     let starts = [("z-live", &[("flag", 1)][..])];
     let world = crate::graph_world::World::from_model_document(
         model,
         serde_json::to_vec(&document).unwrap(),
         LIVE_FIXTURE_PROFILE,
-        "post Keep using v on M::Cell::keep { true }\n\
+        "post Keep using v on M::Cell::keep { argument.flag = not pre(argument.flag) }\n\
          post KeepAgain using v on M::Cell::keep { true }\n\
          temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }\n",
         &[&starts],
@@ -714,9 +819,31 @@ fn compiled_postcondition_pages_preserve_live_charge_and_stop_parent() {
                         1,
                         "the operation has a live reference argument"
                     );
+                    let argument = &row.parameters[0];
                     assert_eq!(
-                        row.parameters[0].rank(),
+                        argument.rank(),
                         fsl_eval::simulation::NativeRank::Present(1)
+                    );
+                    assert_eq!(
+                        argument.value(),
+                        &fsl_eval::simulation::NativeFiniteValue::ReferenceOrdinal(1)
+                    );
+                    let [flag] = row.frame_values.as_slice() else {
+                        panic!("the type-wide frame writes the live object's Boolean field");
+                    };
+                    assert_eq!(flag.rank(), fsl_eval::simulation::NativeRank::Present(0));
+                    assert_eq!(
+                        flag.value(),
+                        &fsl_eval::simulation::NativeFiniteValue::Boolean(false)
+                    );
+                    let reply = system
+                        .native_candidate_phase_verifier()
+                        .unwrap()
+                        .verify(page)?;
+                    page.validate_reply(&reply).unwrap();
+                    assert_eq!(
+                        reply.outcomes[0].disposition,
+                        NativeCandidatePhaseDisposition::Accepted
                     );
                     ids.push((row.parent, row.ordinal));
                     Ok(())

@@ -358,7 +358,7 @@ fn page(
 ) -> Result<NativePostconditionBatch, ExpansionFailure> {
     // The visitor runs before advancing the enumerator. No lookahead row is
     // constructed or charged just to discover the next page's identity.
-    NativePostconditionBatch::new(row_limit, std::mem::take(rows), None).map_err(|_| broken())
+    NativePostconditionBatch::new(row_limit, std::mem::take(rows)).map_err(|_| broken())
 }
 
 fn frame_values(

@@ -3,9 +3,12 @@
 
 use super::compile::{decimal_cmp, decimal_distance, CompiledClauses};
 use super::provider::{bind_clause_locals, broken, compile_failure, read_bits};
+use super::CompileError;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
-    ExpansionFailure, NativeClause, NativeExpression as Expr, NativeFrameAction, NativeModelIr,
-    NativeObservation, NativeOperation, NativeValueDomain as Domain,
+    ExpansionFailure, NativeClause, NativeExpression as Expr, NativeFrameAction, NativeFrameObject,
+    NativeKernelPreparationMeter, NativeModelIr, NativeObservation, NativeOperation,
+    NativeValueDomain as Domain,
 };
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,7 +82,10 @@ enum Right {
     Node(usize),
 }
 
-fn post_field(clause: &NativeClause, index: usize) -> Option<(TargetObject, u32)> {
+fn post_field(clause: &NativeClause, mut index: usize) -> Option<(TargetObject, u32)> {
+    while let Expr::IntegerIdentity(child) = clause.nodes.get(index)?.expression {
+        index = child;
+    }
     let Expr::Field {
         object,
         field,
@@ -111,9 +117,15 @@ fn post_field(clause: &NativeClause, index: usize) -> Option<(TargetObject, u32)
 
 /// Track whether a shared arena node can be evaluated once per application.
 /// An unwrap that could stop must be left to the full clause.
-fn pre_only(clause: &NativeClause) -> Vec<[bool; 2]> {
+fn pre_only(
+    clause: &NativeClause,
+    meter: &mut dyn NativeKernelPreparationMeter,
+) -> Result<Vec<[bool; 2]>, CompileError> {
     let mut output = Vec::<[bool; 2]>::with_capacity(clause.nodes.len());
     for node in &clause.nodes {
+        meter
+            .visit()
+            .map_err(|_| CompileError::PreparationStopped)?;
         let known = |index: usize, pre: bool| {
             output
                 .get(index)
@@ -127,23 +139,20 @@ fn pre_only(clause: &NativeClause) -> Vec<[bool; 2]> {
                 object,
                 ..
             } => {
-                let local_receiver = object.is_none_or(|index| {
-                    let Some(Expr::Local(slot)) =
-                        clause.nodes.get(index).map(|node| &node.expression)
-                    else {
-                        return false;
-                    };
-                    clause.parameters.iter().any(|parameter| {
-                        parameter.slot == *slot && parameter.name.as_deref() == Some("self")
+                let live_binding = object.is_none_or(|index| {
+                    clause.nodes.get(index).is_some_and(|node| {
+                        matches!(node.expression, Expr::Local(_))
+                            && matches!(node.domain, Domain::Reference { .. })
                     })
                 });
-                (pre || observation == NativeObservation::Pre) && local_receiver
+                (pre || observation == NativeObservation::Pre) && live_binding
             }
             Expr::Unwrap(_) => false,
             Expr::Present(child)
             | Expr::Some(child)
             | Expr::Not(child)
-            | Expr::Coerce { value: child, .. } => known(child, pre),
+            | Expr::Coerce { value: child, .. }
+            | Expr::IntegerIdentity(child) => known(child, pre),
             Expr::And(left, right)
             | Expr::Or(left, right)
             | Expr::Implies(left, right)
@@ -157,7 +166,7 @@ fn pre_only(clause: &NativeClause) -> Vec<[bool; 2]> {
         };
         output.push([classify(false), classify(true)]);
     }
-    output
+    Ok(output)
 }
 
 fn target(clause: &NativeClause, index: usize, pre: &[[bool; 2]]) -> Option<Target> {
@@ -234,26 +243,38 @@ fn plain(clause: &NativeClause, mut index: usize) -> bool {
 }
 
 pub(super) struct RelationClause {
+    entry: usize,
     nodes: BTreeMap<usize, usize>,
     pre: Vec<[bool; 2]>,
 }
 
 impl RelationClause {
-    pub(super) fn compile(clause: &NativeClause, entries: &mut Vec<NativeClause>) -> Self {
-        let pre = pre_only(clause);
+    pub(super) fn compile(
+        clause: &NativeClause,
+        entry: usize,
+        meter: &mut dyn NativeKernelPreparationMeter,
+    ) -> Result<(Self, Vec<usize>), CompileError> {
+        let pre = pre_only(clause, meter)?;
         let mut nodes = BTreeMap::new();
+        let mut roots = Vec::new();
         let mut retain = |index: usize| {
             nodes.entry(index).or_insert_with(|| {
-                let entry = entries.len();
-                let mut body = clause.clone();
-                body.nodes.truncate(index + 1);
-                body.root = index;
-                entries.push(body);
-                entry
+                roots.push(index);
+                roots.len() - 1
             });
         };
         let mut pending = vec![clause.root];
+        let mut visited = vec![false; clause.nodes.len()];
         while let Some(index) = pending.pop() {
+            meter
+                .visit()
+                .map_err(|_| CompileError::PreparationStopped)?;
+            if std::mem::replace(
+                visited.get_mut(index).ok_or(CompileError::MalformedIr)?,
+                true,
+            ) {
+                continue;
+            }
             match clause.nodes[index].expression {
                 Expr::And(left, right) => pending.extend([right, left]),
                 Expr::Or(left, right) | Expr::Implies(left, right) if pre[left][0] => {
@@ -275,7 +296,7 @@ impl RelationClause {
                 }
             }
         }
-        Self { nodes, pre }
+        Ok((Self { entry, nodes, pre }, roots))
     }
 }
 
@@ -291,19 +312,31 @@ pub(super) fn application_ranges(
     pre: &[u8],
     arguments: &[u128],
     receiver: u64,
+    ctx: &EvalContext<'_>,
 ) -> Result<FieldRanges, ExpansionFailure> {
     let mut ranges = FieldRanges::new();
     let mut assignments = BTreeSet::new();
     for (plan, clause) in plans.iter().zip(&operation.postconditions) {
         let locals = bind_clause_locals(clause, Some(operation), arguments, ir, receiver)?;
+        let mut ranks = Vec::new();
+        ranks.try_reserve_exact(plan.nodes.len()).map_err(|_| {
+            ExpansionFailure::allocation(
+                plan.nodes.len().saturating_mul(std::mem::size_of::<u128>()),
+            )
+        })?;
+        ranks.resize(plan.nodes.len(), 0);
+        if !ranks.is_empty() {
+            clauses
+                .ranks(plan.entry, pre, &locals, receiver, &mut ranks)
+                .map_err(compile_failure)?;
+        }
         let value = |index| {
             let index = *plan.nodes.get(&index).ok_or_else(broken)?;
-            clauses
-                .rank(index, pre, &locals, receiver)
-                .map_err(compile_failure)
+            ranks.get(index).copied().ok_or_else(broken)
         };
         let mut pending = vec![clause.root];
         while let Some(index) = pending.pop() {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             match clause.nodes[index].expression {
                 Expr::And(left, right) => {
                     pending.extend([right, left]);
@@ -358,9 +391,15 @@ pub(super) fn application_ranges(
                 break;
             }
             let key = (slot, target.field);
-            let writable = operation.frame.iter().any(|action| {
-                matches!(action, NativeFrameAction::WriteField { object: fsl_eval::simulation::NativeFrameObject::Receiver(0), field, .. }
-                    if slot as u64 == receiver && *field == target.field)
+            let writable = operation.frame.iter().any(|action| match action {
+                NativeFrameAction::WriteField { object, field, .. } if *field == target.field => {
+                    match object {
+                        NativeFrameObject::Fixed(index) => *index as usize == slot,
+                        NativeFrameObject::Receiver(0) => receiver == slot as u64,
+                        _ => false,
+                    }
+                }
+                _ => false,
             });
             if !writable {
                 continue;

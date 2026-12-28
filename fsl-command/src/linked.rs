@@ -7,7 +7,9 @@ use fsl_route::{RegistrationRefusal, Registry};
 /// The engines FSL links, read by `analyze`'s default engine set and by
 /// [`linked_registry`], so both name one set.
 pub(crate) fn linked_engines() -> Result<Engines, RegistrationRefusal> {
-    Engines::fsl()
+    Engines::fsl().map(|engines| {
+        engines.with_native_kernel_compiler(std::sync::Arc::new(fsl_jit::NativeModelCompiler))
+    })
 }
 
 /// A registry holding exactly the descriptors of the engines FSL links into

@@ -1289,6 +1289,7 @@ dependencies = [
  "fsl-forms",
  "fsl-foundation",
  "fsl-hybrid-reference",
+ "fsl-jit",
  "fsl-model-intake",
  "fsl-monitor",
  "fsl-package",
@@ -1520,7 +1521,6 @@ dependencies = [
  "fsl-forms",
  "fsl-foundation",
  "fsl-model-intake",
- "fsl-native-model",
  "fsl-package",
  "fsl-package-base",
  "fsl-replay-base",
@@ -1992,23 +1992,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
-]
-
-[[package]]
-name = "fsl-native-model"
-version = "0.1.0"
-dependencies = [
- "cranelift-codegen",
- "cranelift-control",
- "cranelift-frontend",
- "cranelift-jit",
- "cranelift-module",
- "cranelift-native",
- "filament-checked",
- "filament-exact",
- "filament-semantic-value",
- "fsl-eval",
- "ix-trace-rs",
 ]
 
 [[package]]

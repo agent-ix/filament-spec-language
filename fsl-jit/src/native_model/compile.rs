@@ -23,6 +23,22 @@ use fsl_eval::simulation::{
 type ClauseEntry = usize;
 type FrameEntry = usize;
 
+struct ClauseJob<'a> {
+    clause: &'a NativeClause,
+    roots: Vec<usize>,
+    pre_only: bool,
+}
+
+impl<'a> ClauseJob<'a> {
+    fn predicate(clause: &'a NativeClause) -> Self {
+        Self {
+            clause,
+            roots: vec![clause.root],
+            pre_only: false,
+        }
+    }
+}
+
 pub(super) struct CompiledClauses {
     code: PackedModule,
     invariants: Vec<usize>,
@@ -50,15 +66,15 @@ impl CompiledClauses {
 
         let mut clauses = Vec::new();
         let invariants = (0..ir.invariants.len()).collect::<Vec<_>>();
-        clauses.extend(ir.invariants.iter().cloned());
+        clauses.extend(ir.invariants.iter().map(ClauseJob::predicate));
         let mut preconditions = Vec::with_capacity(ir.operations.len());
         let mut postconditions = Vec::with_capacity(ir.operations.len());
         for operation in &ir.operations {
             let pre_start = clauses.len();
-            clauses.extend(operation.preconditions.iter().cloned());
+            clauses.extend(operation.preconditions.iter().map(ClauseJob::predicate));
             preconditions.push((pre_start..clauses.len()).collect());
             let post_start = clauses.len();
-            clauses.extend(operation.postconditions.iter().cloned());
+            clauses.extend(operation.postconditions.iter().map(ClauseJob::predicate));
             postconditions.push((post_start..clauses.len()).collect());
         }
         let relations = ir
@@ -70,15 +86,25 @@ impl CompiledClauses {
                     .iter()
                     .any(|action| !matches!(action, NativeFrameAction::WriteField { .. }))
                 {
-                    return Vec::new();
+                    return Ok(Vec::new());
                 }
                 operation
                     .postconditions
                     .iter()
-                    .map(|clause| RelationClause::compile(clause, &mut clauses))
-                    .collect()
+                    .map(|clause| {
+                        let (plan, roots) = RelationClause::compile(clause, clauses.len(), meter)?;
+                        if !roots.is_empty() {
+                            clauses.push(ClauseJob {
+                                clause,
+                                roots,
+                                pre_only: true,
+                            });
+                        }
+                        Ok(plan)
+                    })
+                    .collect::<Result<Vec<_>, CompileError>>()
             })
-            .collect();
+            .collect::<Result<Vec<_>, CompileError>>()?;
         let ids = clauses
             .iter()
             .enumerate()
@@ -92,8 +118,8 @@ impl CompiledClauses {
                     .map_err(|_| CompileError::Declare)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        for (id, clause) in ids.iter().zip(&clauses) {
-            emit_clause(&mut module, *id, &signature, clause, ir, meter)?;
+        for (id, job) in ids.iter().zip(&clauses) {
+            emit_clause(&mut module, *id, &signature, job, ir, meter)?;
         }
         module
             .finalize_definitions()
@@ -101,10 +127,16 @@ impl CompiledClauses {
         let state_bytes = packed_state_bytes(ir)?;
         let local_slots = clauses
             .iter()
-            .map(|clause| clause_local_slots(clause))
+            .map(|job| clause_local_slots(job.clause))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
-            code: PackedModule::new(module, ids, state_bytes, local_slots),
+            code: PackedModule::new(
+                module,
+                ids,
+                state_bytes,
+                local_slots,
+                Some(clauses.iter().map(|job| job.roots.len()).collect()),
+            ),
             invariants,
             preconditions,
             postconditions,
@@ -137,25 +169,27 @@ impl CompiledClauses {
         receiver: u64,
     ) -> Result<bool, CompileError> {
         let entry = self.entry(index).ok_or(CompileError::MalformedIr)?;
+        let mut result = [0];
         self.code
-            .call_clause(entry, pre, post, locals, receiver)
-            .map(|result| result != 0)
-            .ok_or(CompileError::MalformedIr)
+            .call_clause(entry, pre, post, locals, receiver, &mut result)
+            .ok_or(CompileError::MalformedIr)?;
+        Ok(result[0] != 0)
     }
 
     pub(super) fn relation(&self, operation: usize) -> &[RelationClause] {
         &self.relations[operation]
     }
 
-    pub(super) fn rank(
+    pub(super) fn ranks(
         &self,
         entry: usize,
         pre: &[u8],
         locals: &[u128],
         receiver: u64,
-    ) -> Result<u128, CompileError> {
+        output: &mut [u128],
+    ) -> Result<(), CompileError> {
         self.code
-            .call_clause(entry, pre, pre, locals, receiver)
+            .call_clause(entry, pre, pre, locals, receiver, output)
             .ok_or(CompileError::MalformedIr)
     }
 }
@@ -205,7 +239,7 @@ impl CompiledFrames {
             .map(operation_local_slots)
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
-            code: PackedModule::new(module, ids, state_bytes, local_slots),
+            code: PackedModule::new(module, ids, state_bytes, local_slots, None),
         })
     }
 
@@ -237,6 +271,24 @@ impl CompiledFrames {
 }
 
 fn packed_state_bytes(ir: &NativeModelIr) -> Result<usize, CompileError> {
+    let valid_span = |start: usize, width: usize| {
+        start
+            .checked_add(width)
+            .is_some_and(|end| end <= ir.layout.bit_len)
+    };
+    for object in &ir.layout.objects {
+        if !valid_span(object.presence_bit, 1)
+            || !valid_span(object.variant_bit, usize::from(object.variant_width))
+            || object.variants.iter().any(|variant| {
+                variant
+                    .fields
+                    .iter()
+                    .any(|field| !valid_span(field.bit_offset, usize::from(field.bit_width)))
+            })
+        {
+            return Err(CompileError::MalformedIr);
+        }
+    }
     ir.layout
         .bit_len
         .checked_add(7)
@@ -273,13 +325,28 @@ fn clause_local_slots(clause: &NativeClause) -> Result<usize, CompileError> {
 fn operation_local_slots(
     operation: &fsl_eval::simulation::NativeOperation,
 ) -> Result<usize, CompileError> {
-    let parameters = operation.parameters.iter().map(|parameter| parameter.slot);
-    let frame_max = operation
-        .frame
+    let mut maximum = operation
+        .parameters
         .iter()
-        .filter_map(|action| match action {
-            NativeFrameAction::WriteField { value_slot, .. } => Some(*value_slot),
-            NativeFrameAction::DeleteMatchingType { selection_slot, .. } => Some(*selection_slot),
+        .map(|parameter| parameter.slot)
+        .max();
+    let slot_of = |object: &NativeFrameObject| match *object {
+        NativeFrameObject::Parameter(slot) => Some(slot),
+        _ => None,
+    };
+    for action in &operation.frame {
+        let action_max = match action {
+            NativeFrameAction::WriteField {
+                object, value_slot, ..
+            } => Some(*value_slot).max(slot_of(object)),
+            NativeFrameAction::DeleteMatchingType {
+                object,
+                selection_slot,
+                arguments,
+                ..
+            } => Some(*selection_slot)
+                .max(slot_of(object))
+                .max(arguments.iter().copied().max()),
             NativeFrameAction::Create {
                 choice_slot,
                 variants,
@@ -289,10 +356,12 @@ fn operation_local_slots(
                 .flat_map(|variant| variant.fields.iter().map(|field| field.value_slot))
                 .chain(std::iter::once(*choice_slot))
                 .max(),
-            NativeFrameAction::SetPresence { .. } | NativeFrameAction::SetVariant { .. } => None,
-        })
-        .max();
-    slot_count(parameters.chain(frame_max).max())
+            NativeFrameAction::SetPresence { object, .. }
+            | NativeFrameAction::SetVariant { object, .. } => slot_of(object),
+        };
+        maximum = maximum.max(action_max);
+    }
+    slot_count(maximum)
 }
 
 fn emit_frame(
@@ -733,7 +802,7 @@ fn emit_clause(
     module: &mut JITModule,
     id: FuncId,
     signature: &cranelift_codegen::ir::Signature,
-    clause: &NativeClause,
+    job: &ClauseJob<'_>,
     ir: &NativeModelIr,
     meter: &mut dyn NativeKernelPreparationMeter,
 ) -> Result<(), CompileError> {
@@ -756,9 +825,13 @@ fn emit_clause(
     let [pre, post, locals, receiver, result] = params.as_slice() else {
         return Err(CompileError::Abi);
     };
+    let clause = job.clause;
     let mut pre_values = Vec::with_capacity(clause.nodes.len());
-    let mut lowered = Vec::with_capacity(clause.nodes.len());
+    let mut lowered = Vec::new();
     for node in &clause.nodes {
+        meter
+            .visit()
+            .map_err(|_| CompileError::PreparationStopped)?;
         let pre_value = lower_expression(
             &mut builder,
             &node.expression,
@@ -774,6 +847,9 @@ fn emit_clause(
             true,
         )?;
         pre_values.push(pre_value);
+        if job.pre_only {
+            continue;
+        }
         let value = lower_expression(
             &mut builder,
             &node.expression,
@@ -790,8 +866,17 @@ fn emit_clause(
         )?;
         lowered.push(value);
     }
-    let root = *lowered.get(clause.root).ok_or(CompileError::MalformedIr)?;
-    builder.ins().store(MemFlagsData::new(), root, *result, 0);
+    let values = if job.pre_only { &pre_values } else { &lowered };
+    for (index, root) in job.roots.iter().copied().enumerate() {
+        let value = *values.get(root).ok_or(CompileError::MalformedIr)?;
+        let offset = index
+            .checked_mul(16)
+            .and_then(|bytes| i32::try_from(bytes).ok())
+            .ok_or(CompileError::MalformedIr)?;
+        builder
+            .ins()
+            .store(MemFlagsData::new(), value, *result, offset);
+    }
     builder.ins().return_(&[]);
     builder.seal_all_blocks();
     builder.finalize(module.target_config());
@@ -844,14 +929,12 @@ fn lower_expression(
                     .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::NotEqual, value, 0);
             builder.ins().uextend(types::I128, present)
         }
-        NativeExpression::Unwrap(value) => {
-            let value = prior_value(*value)?;
-            builder.ins().iadd_imm(value, -1)
-        }
+        NativeExpression::Unwrap(_) => return Err(CompileError::MalformedIr),
         NativeExpression::Pre(value) => pre_prior
             .get(*value)
             .copied()
             .ok_or(CompileError::MalformedIr)?,
+        NativeExpression::IntegerIdentity(value) => prior_value(*value)?,
         NativeExpression::Some(value) => {
             let value = prior_value(*value)?;
             builder.ins().iadd_imm(value, 1)
@@ -885,10 +968,10 @@ fn lower_expression(
             if decimal_cmp(lower, upper)
                 .ok_or(CompileError::MalformedIr)?
                 .is_gt()
-                || decimal_cmp(lower, source_lower)
+                || decimal_cmp(source_lower, lower)
                     .ok_or(CompileError::MalformedIr)?
                     .is_lt()
-                || decimal_cmp(upper, source_upper)
+                || decimal_cmp(source_upper, upper)
                     .ok_or(CompileError::MalformedIr)?
                     .is_gt()
                 || decimal_cmp(lower, target_lower)
