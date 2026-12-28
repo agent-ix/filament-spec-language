@@ -21,11 +21,17 @@ use super::{
 
 static BOOLEAN_DOMAIN: ValueType = ValueType::Boolean;
 static INTEGER_DOMAIN: ValueType = ValueType::Integer;
+static STRING_DOMAIN: ValueType = ValueType::String;
+static UUID_DOMAIN: ValueType = ValueType::Uuid;
+static TIMESTAMP_DOMAIN: ValueType = ValueType::Timestamp;
 
 pub(super) const fn canonical_scalar_domain(domain: &ValueType) -> Option<&'static ValueType> {
     match domain {
         ValueType::Boolean => Some(&BOOLEAN_DOMAIN),
         ValueType::Integer => Some(&INTEGER_DOMAIN),
+        ValueType::String => Some(&STRING_DOMAIN),
+        ValueType::Uuid => Some(&UUID_DOMAIN),
+        ValueType::Timestamp => Some(&TIMESTAMP_DOMAIN),
         _ => None,
     }
 }
