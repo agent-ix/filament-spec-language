@@ -187,17 +187,84 @@ fn with_union_goal(
         })
         .collect();
     let arms: Vec<_> = fields.iter().map(|fields| DeclaredArm { fields }).collect();
+    let probe = removal_probe_type_subject(package);
+    let probe_domain = probe.map(|subject| {
+        package
+            .project_exact_type_bounded(subject, &identities, bounds, storage)
+            .expect("the original union probe supplies its checked type")
+    });
     let types = OriginalTypes {
         identities: &identities,
         nominal: Some((
             &row.type_handle,
             Nominal::Sum(SumDeclaration::Union(declaration), &arms),
+            probe
+                .zip(probe_domain.as_ref())
+                .map(|(subject, projection)| FixtureTypeLoan {
+                    package,
+                    subject,
+                    domain: projection.value_type(),
+                }),
         )),
         quantity_scope: None,
     };
     with_generated_goal(package, types, bounds, storage, |goal, binding| {
         check(goal, binding, row);
     });
+}
+
+fn removal_probe_type_subject(
+    package: &CheckedPackageV2,
+) -> Option<&filament_contract_model::CheckedNodeId> {
+    let function = package.resolved_graph().nodes.iter().find(|node| {
+        matches!(
+            package.node_kind(&node.node_id),
+            Some(CheckedNodeKind::Function(_))
+        )
+    })?;
+    let (_, CheckedTerm::Reference { target }) = checked_function_parts(&function.body)? else {
+        return None;
+    };
+    let CheckedTerm::Application {
+        operation,
+        arguments,
+        ..
+    } = package.term(target)?
+    else {
+        return None;
+    };
+    if operation.read().ok()?.identity != "filament.op.collection.remove_one" {
+        return None;
+    }
+    let [_, probe] = arguments.as_slice() else {
+        panic!("the original removal has a probe")
+    };
+    match probe {
+        CheckedTerm::Reference { target } => {
+            let key = package.structural_key(target).expect("admitted probe key");
+            let node = package
+                .resolved_graph()
+                .nodes
+                .iter()
+                .find(|node| {
+                    package
+                        .structural_key(&node.node_id)
+                        .is_some_and(|candidate| std::ptr::eq(candidate, key))
+                })
+                .expect("the original selected probe node");
+            if package.node_kind(target)
+                == Some(CheckedNodeKind::Value(
+                    filament_contract_model::ValueForm::UnionValue,
+                ))
+            {
+                Some(&node.semantic_type)
+            } else {
+                Some(target)
+            }
+        }
+        CheckedTerm::Application { result_type, .. } => Some(result_type),
+        _ => panic!("the original probe is a union construction"),
+    }
 }
 
 #[test]

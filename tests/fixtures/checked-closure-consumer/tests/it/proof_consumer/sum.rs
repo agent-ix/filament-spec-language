@@ -17,8 +17,15 @@ type S = Decimal[0, 9000; 2, 3; nearest-even];
 type N = Decimal[0, 9000; 2, 2; nearest-even];
 function total using v(items: Sequence<S>[0, 3]): N pure { sum<N>(x in items: x) }
 "#;
-    let package = compile_typed_value_fixture(&source, CheckMode::Kernel, None, &bounds, &storage);
-    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+    let emitted = emit_typed_value_fixture(source, CheckMode::Kernel, None, &bounds, &storage);
+    let CheckedPackageDispatchResult::AdmittedV2(package) = read_checked_package(
+        emitted.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        emitted.evidence(),
+    ) else {
+        panic!("strict read of the authored bounded Decimal Sum")
+    };
+    with_emitted_generated_goal(&emitted, &package, &bounds, &storage, |goal, _| {
         let program = goal.program();
         let sum = program.blocks()[program.entry().ordinal() as usize]
             .body()
