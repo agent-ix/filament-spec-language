@@ -294,7 +294,7 @@ pub fn admit_native_snapshot(
                             .map_err(|_| allocation_for::<ReferenceOccurrence>(1))?;
                         occurrences.push(ReferenceOccurrence {
                             path: own_path(claim.path, bounds, &mut summary_storage)?,
-                            population: claim.population.node().checked_copy(bounds, storage)?,
+                            population: claim.population.node().clone(),
                         });
                     }
                 }
@@ -317,7 +317,7 @@ pub fn admit_native_snapshot(
                                 attribute.field().name(),
                             );
                             field_origins.push((
-                                population.population.node().checked_copy(bounds, storage)?,
+                                population.population.node().clone(),
                                 object.reference.object().as_str().to_owned(),
                                 field,
                                 origins.clone(),
