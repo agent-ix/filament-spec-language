@@ -255,11 +255,13 @@ fn named_function_member_joins_its_declaration_and_body_occurrence() {
     let ordinary_target = ordinary_job
         .target(&bounds, &storage)
         .expect("the named function selects its ordinary Function rule");
+    let ordinary_bounds = ProofBounds::admit(Box::new([]), Box::new([]), 0, None)
+        .expect("the ordinary function has no explicit finite bound");
     let ordinary_member = CheckedProofMember::no_call_rule(
         &ordinary_job,
         &ordinary_target,
         &reader,
-        &ProofBounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
+        &ordinary_bounds,
         &bounds,
         &storage,
     )
