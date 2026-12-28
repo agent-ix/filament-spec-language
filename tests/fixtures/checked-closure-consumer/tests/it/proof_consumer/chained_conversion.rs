@@ -10,11 +10,11 @@ use fsl_proof_ir::law::ScalarObservation;
 use fsl_proof_ir::shape::DomainSite;
 use fsl_proof_ir::term::Cause;
 
-struct ConversionDomains<'a> {
-    package: &'a CheckedPackageV2,
-    intermediate: &'a CheckedNodeId,
-    loan: &'a ValueType,
-    identities: &'a SelectedExactIdentities,
+pub(super) struct ConversionDomains<'a> {
+    pub(super) package: &'a CheckedPackageV2,
+    pub(super) intermediate: &'a CheckedNodeId,
+    pub(super) loan: &'a ValueType,
+    pub(super) identities: &'a SelectedExactIdentities,
 }
 
 impl<'a> Declarations<'a> for ConversionDomains<'a> {
@@ -52,12 +52,12 @@ impl<'a> Declarations<'a> for ConversionDomains<'a> {
     }
 }
 
-struct ConversionMember<'a> {
-    original: Occurrence<'a>,
-    declarations: ConversionDomains<'a>,
-    bounds: Bounds,
-    reads: [ReadSite<'a>; 2],
-    invocation: Invocation<'a, (), ()>,
+pub(super) struct ConversionMember<'a> {
+    pub(super) original: Occurrence<'a>,
+    pub(super) declarations: ConversionDomains<'a>,
+    pub(super) bounds: Bounds,
+    pub(super) reads: [ReadSite<'a>; 2],
+    pub(super) invocation: Invocation<'a, (), ()>,
 }
 
 impl<'a> MemberSource<'a, (), ()> for ConversionMember<'a> {

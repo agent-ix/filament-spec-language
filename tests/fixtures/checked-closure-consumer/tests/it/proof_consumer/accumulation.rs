@@ -108,14 +108,21 @@ fn generated_accumulations_report_the_first_reached_unavailable_element() {
 fn generated_reduce_skips_the_seed_step_and_retains_the_reached_body_stop() {
     let (bounds, storage) = execution();
     let source = format!("{HEADER}function divide using v(items: Sequence<Integer>[1, 3]): Integer pure {{ reduce<Total>(acc, x in items: acc div x) }}");
-    let package = compile_typed_value_fixture(
+    let emitted = emit_typed_value_fixture(
         &source,
         CheckMode::Kernel,
         Some(DefinitionRole::IntegerDivisionTruncating),
         &bounds,
         &storage,
     );
-    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+    let CheckedPackageDispatchResult::AdmittedV2(package) = read_checked_package(
+        emitted.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        emitted.evidence(),
+    ) else {
+        panic!("strict read of the authored bounded Reduce")
+    };
+    with_emitted_generated_goal(&emitted, &package, &bounds, &storage, |goal, _| {
         let input = |elements: &[i64]| {
             elements
                 .iter()

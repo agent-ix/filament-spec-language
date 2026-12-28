@@ -121,8 +121,14 @@ impl<'a> MemberSource<'a, &'a str, Abi> for OriginalMember<'a> {
 
 struct OriginalTypes<'a> {
     identities: &'a SelectedExactIdentities,
-    nominal: Option<(&'a NodeKey, Nominal<'a>)>,
+    nominal: Option<(&'a NodeKey, Nominal<'a>, Option<FixtureTypeLoan<'a>>)>,
     quantity_scope: Option<&'a AdmittedUnitWorld<'a>>,
+}
+
+struct FixtureTypeLoan<'a> {
+    package: &'a CheckedPackageV2,
+    subject: &'a filament_contract_model::CheckedNodeId,
+    domain: &'a ValueType,
 }
 
 impl<'a> Declarations<'a> for OriginalTypes<'a> {
@@ -143,7 +149,23 @@ impl<'a> Declarations<'a> for OriginalTypes<'a> {
     }
     fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>> {
         self.nominal
-            .and_then(|(original, nominal)| (key == original).then_some(nominal))
+            .as_ref()
+            .and_then(|(original, nominal, _)| (key == *original).then_some(*nominal))
+    }
+    fn inferred_type(
+        &self,
+        package: &'a CheckedPackageV2,
+        subject: &filament_contract_model::CheckedNodeId,
+    ) -> Option<&'a ValueType> {
+        let (_, _, Some(loan)) = self.nominal.as_ref()? else {
+            return None;
+        };
+        (std::ptr::eq(loan.package, package)
+            && std::ptr::eq(
+                package.structural_key(subject)?,
+                package.structural_key(loan.subject)?,
+            ))
+        .then_some(loan.domain)
     }
     fn reference(
         &self,
@@ -372,6 +394,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         nominal: Some((
             &record.record_key,
             Nominal::Product(ProductDeclaration::Record(declaration), &fields),
+            None,
         )),
         quantity_scope: None,
     };

@@ -138,13 +138,13 @@ function choose using v(input: Integer): Integer pure {
 
 #[test]
 #[trace("FSpec-FR-840-AC-6")]
-fn generated_shadowing_preserves_the_outer_binding_after_the_inner_region() {
+fn generated_shadowing_preserves_the_parameter_after_the_inner_region() {
     let source = r#"
 language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
 function nested using v(input: Integer): Integer pure {
     let local = input + 3 in
-        (if input > 0 then (let local = local + 4 in local * local) else local) + local
+        (if input > 0 then (let input = local + 4 in input * input) else local) + input + 3
 }
 "#;
     check_control(
