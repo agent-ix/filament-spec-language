@@ -18,15 +18,18 @@ use fsl_eval::automaton::{
     AutomatonKind, Gba, GbaBuilder, Guard, Letter, Monitor, PropertyAutomaton, StateId,
 };
 use fsl_eval::temporal::{
-    evaluate, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
-    TemporalTrace,
+    evaluate, evaluate_finite_window, AtomReading, ClockCover, LetterStop, LowerBoundary,
+    TemporalLetters, TemporalOutcome, TemporalPosition, TemporalTrace, TimestampedObservation,
+    TimestampedTrace, Watermark, WindowClock, WindowProgress, WindowVerdict,
 };
+use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, Fixture, EVENT, INFINITE};
 
 const LIMIT: u64 = 1 << 16;
 const FIXED_SAMPLE: &str = "filament.temporal.fixed-sample.false-extension/v1";
+const FINITE_WINDOW: &str = "filament.temporal.timestamped-event.finite-window/v1";
 const WHEN: &str = "on each (q: Counter) when (true)";
 const EACH: &str = "on each (q: Counter)";
 const ORIGIN: &str = "on origin";
@@ -170,6 +173,196 @@ fn reading(holds: bool) -> AtomReading {
     } else {
         AtomReading::False
     }
+}
+
+/// Read a one-atom TP3 trace whose event stamps are exact unit-spaced steps.
+struct StepLetters<'a> {
+    values: &'a [bool],
+}
+
+impl TemporalLetters for StepLetters<'_> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
+    fn atom(
+        &mut self,
+        _node: FormulaNodeId,
+        position: TemporalPosition,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<AtomReading, LetterStop> {
+        let index = usize::try_from(position.index()).expect("small test position");
+        Ok(reading(
+            *self.values.get(index).expect("admitted observation"),
+        ))
+    }
+
+    fn activation(
+        &mut self,
+        _position: TemporalPosition,
+        _meter: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<AtomReading, LetterStop> {
+        Ok(AtomReading::True)
+    }
+}
+
+/// A deliberately narrow bridge for X7: unit-spaced, exact TP3 Steps inputs
+/// can be represented by the event-position automaton once watermark and
+/// completeness both establish the same inclusive horizon. It never turns an
+/// open or incomplete window into false extension.
+fn settled_step_automaton_trace(
+    watermark: Watermark,
+    completeness: ProgressCompleteness,
+    deadline: u64,
+) -> Option<TemporalTrace> {
+    let watermark = match watermark {
+        Watermark::Inclusive(tick) => i128::from(tick),
+        Watermark::HalfOpen { end } => i128::from(end) - 1,
+    };
+    let complete_through = match completeness {
+        ProgressCompleteness::Complete { through } => i128::from(through),
+        ProgressCompleteness::Incomplete => return None,
+    };
+    (watermark >= i128::from(deadline) && complete_through >= i128::from(deadline)).then_some(
+        TemporalTrace::Finite {
+            len: deadline.checked_add(1).expect("small test horizon"),
+        },
+    )
+}
+
+fn step_window_verdict(
+    body: &str,
+    values: &[bool],
+    watermark: Watermark,
+    completeness: ProgressCompleteness,
+) -> WindowVerdict {
+    let fixture = fixture(FINITE_WINDOW, "c: Counter", ORIGIN, body);
+    assert!(!values.is_empty(), "a finite-window trace has an origin");
+    let progress = WindowProgress {
+        watermark,
+        completeness,
+        scope: ProgressClosure::Closed,
+        execution: ProgressClosure::Closed,
+        lower_boundary: LowerBoundary::AuthoritativeOrigin,
+    };
+    let observations = values
+        .iter()
+        .enumerate()
+        .map(|(index, holds)| TimestampedObservation {
+            stamp: u64::try_from(index).expect("small test stamp"),
+            order_key: None,
+            observation: format!("p={holds}"),
+        })
+        .collect();
+    let trace = TimestampedTrace::admit(
+        fixture.clause.name(),
+        WindowClock {
+            name: "steps".to_owned(),
+            profile: "exact-unit-steps".to_owned(),
+            unit: "tick".to_owned(),
+            cover: ClockCover::Exact,
+        },
+        observations,
+        progress,
+    )
+    .expect("unit-spaced observations and the progress assertion admit");
+    let facts = fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+        &fixture.clause,
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("checked clause facts");
+    let mut letters = StepLetters { values };
+    let mut meter = crate::ctx();
+    let report = evaluate_finite_window(&facts, &trace, &mut letters, &mut meter)
+        .expect("finite-window evaluation completes");
+    report.verdict
+}
+
+/// IR-1783: adapt a TP3 Steps window to the event-position automaton only
+/// when exact unit-spaced input has reached its inclusive deadline in both
+/// watermark and completeness. Half-open `end = k + 1` is equivalent to
+/// inclusive `k`; either progress signal short of the deadline prevents the
+/// adapter from claiming a closed trace.
+#[trace("FR-338-AC-6")]
+#[test]
+fn steps_watermark_adapter_matches_the_event_position_automaton() {
+    let complete = ProgressCompleteness::Complete { through: 2 };
+    for body in ["eventually[0,2] holds(p)", "always[0,2] holds(p)"] {
+        let event = bounded(body);
+        for bits in 0_u8..8 {
+            let values: Vec<bool> = (0..3).map(|index| bits & (1 << index) != 0).collect();
+            let word: Vec<Letter> = values
+                .iter()
+                .map(|holds| letter(&event, *holds, false))
+                .collect();
+            let automaton_trace =
+                settled_step_automaton_trace(Watermark::Inclusive(2), complete, 2)
+                    .expect("inclusive watermark and completeness establish the deadline");
+            let temporal = evaluator_outcome(&event, &word, automaton_trace);
+            let mut monitor = Monitor::bad_prefix(&event.gba, LIMIT)
+                .expect("bounded eventuality and always are safety properties");
+            let mut state = monitor.initial().expect("the initial state fits");
+            for observed in &word {
+                state = monitor.step(state, *observed).expect("the letter fits");
+            }
+            let monitor_holds = monitor
+                .false_extension_rejects(state)
+                .map(|rejects| !rejects)
+                .expect("finite false extension fits");
+            let temporal_holds = matches!(temporal, TemporalOutcome::Holds);
+            assert_eq!(temporal_holds, monitor_holds, "{body}, word {bits:03b}");
+
+            for watermark in [Watermark::Inclusive(2), Watermark::HalfOpen { end: 3 }] {
+                assert_eq!(
+                    settled_step_automaton_trace(watermark, complete, 2),
+                    Some(TemporalTrace::Finite { len: 3 }),
+                    "the adapter preserves the inclusive deadline"
+                );
+                let actual = step_window_verdict(body, &values, watermark, complete);
+                assert_eq!(
+                    matches!(&actual, WindowVerdict::Holds),
+                    monitor_holds,
+                    "TP3 Steps verdict differs for {body}, word {bits:03b}, {watermark:?}: {actual:?}"
+                );
+                if !monitor_holds {
+                    assert_eq!(
+                        actual,
+                        WindowVerdict::Violated {
+                            at: TemporalPosition::new(0)
+                        }
+                    );
+                }
+            }
+        }
+    }
+
+    assert!(settled_step_automaton_trace(
+        Watermark::Inclusive(2),
+        ProgressCompleteness::Incomplete,
+        2,
+    )
+    .is_none());
+    assert!(settled_step_automaton_trace(Watermark::Inclusive(1), complete, 2,).is_none());
+    let all_false = [false, false, false];
+    assert!(matches!(
+        step_window_verdict(
+            "eventually[0,2] holds(p)",
+            &all_false,
+            Watermark::Inclusive(1),
+            complete,
+        ),
+        WindowVerdict::Pending { deadline: 2, .. }
+    ));
+    assert!(matches!(
+        step_window_verdict(
+            "eventually[0,2] holds(p)",
+            &all_false,
+            Watermark::Inclusive(2),
+            ProgressCompleteness::Incomplete,
+        ),
+        WindowVerdict::Indeterminate { .. }
+    ));
 }
 
 /// Whether the clause holds on `trace` over `word`, by the evaluator.
