@@ -993,6 +993,11 @@ impl<'a> Program<'a> {
     pub fn laws(&self) -> &[Law<'a>] {
         &self.laws
     }
+    /// The original law for an ID from this program only.
+    pub fn law(&self, id: LawId) -> Option<&Law<'a>> {
+        owns(self.id.arena, id.arena, id.index, self.laws.len())
+            .then(|| &self.laws[id.index as usize])
+    }
     /// Every typed region in arena order.
     pub fn blocks(&self) -> &[Block<'a>] {
         &self.blocks
@@ -1521,7 +1526,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                 }
             }
             Law::Equality(shape) => self.require(shape.arena, shape.index, self.shapes.len())?,
-            Law::Transport(from, to) => {
+            Law::EqualityPair(from, to) | Law::Transport(from, to) => {
                 self.require(from.arena, from.index, self.shapes.len())?;
                 self.require(to.arena, to.index, self.shapes.len())?;
             }

@@ -522,3 +522,99 @@ fn active_transport_preserves_nested_options_and_foreign_shapes_refuse() {
         assert!(foreign.program().site(id).is_none());
     }
 }
+
+#[test]
+#[trace("FSpec-FR-840-AC-2")]
+fn canonical_json_walk_visits_recursive_active_arms_and_original_number_text() {
+    use crate::transport::{admit, Occurrence as Event};
+    use filament_exact::JsonObject;
+
+    let package = crate::test_support::checked_package();
+    let owner = selected(&package);
+    let bounds = exact_fixture::bounds();
+    let storage = exact_fixture::storage();
+    let boolean = ValueType::Boolean;
+    let domain = ValueType::JsonObject;
+    let member = Member::inputs(owner, &boolean);
+    let mut draft = Draft::open(&member);
+    let root = draft
+        .builder
+        .project_shape(
+            ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &domain),
+            &NoDeclarations,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+    let prepared = draft.finish();
+    let value = Value::JsonObject(
+        JsonObject::from_json_text(r#"{"a":[true,null,"x\n",1.50]}"#, &bounds, &storage).unwrap(),
+    );
+    let admitted = admit(prepared.program(), root, &value, &bounds, &storage).unwrap();
+    let mut arms = Vec::new();
+    let mut strings = Vec::new();
+    let mut numbers = Vec::new();
+    let mut open = Vec::new();
+    admitted
+        .walk(&bounds, &storage, |event| {
+            match event {
+                Event::Enter(shape, _) => open.push(shape),
+                Event::Exit(shape) => assert_eq!(open.pop(), Some(shape)),
+                Event::Arm(tag) => arms.push(tag.position()),
+                Event::Unicode(ch) => strings.push(ch),
+                Event::JsonNumber(number) => numbers.push(number),
+                _ => {}
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert!(open.is_empty());
+    assert_eq!(arms, [5, 4, 1, 0, 3, 2]);
+    assert_eq!(strings, ['a', 'x', '\n']);
+    assert_eq!(numbers, ["1.5"]);
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-2", "FSpec-FR-840-AC-5")]
+fn checked_transport_compares_equal_domains_at_distinct_sites() {
+    use crate::transport::{admit, TransportError};
+
+    let package = crate::test_support::checked_package();
+    let owner = selected(&package);
+    let bounds = exact_fixture::bounds();
+    let storage = exact_fixture::storage();
+    let boolean = ValueType::Boolean;
+    let member = Member::inputs(owner, &boolean);
+    let mut draft = Draft::open(&member);
+    let read = ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &boolean);
+    let [left, right] = std::array::from_fn(|_| {
+        draft
+            .builder
+            .project_shape(read, &NoDeclarations, &bounds, &storage)
+            .unwrap()
+    });
+    assert_ne!(left, right);
+    let equality = draft.builder.law(Law::Equality(left)).unwrap();
+    let transfer = draft.builder.law(Law::Transport(left, right)).unwrap();
+    let prepared = draft.finish();
+    let program = prepared.program();
+    let yes = Value::Boolean(true);
+    let no = Value::Boolean(false);
+    let left = admit(program, left, &yes, &bounds, &storage).unwrap();
+    let right_true = admit(program, right, &yes, &bounds, &storage).unwrap();
+    let right_false = admit(program, right, &no, &bounds, &storage).unwrap();
+    assert!(left
+        .expression_equal(equality, &right_true, &bounds, &storage)
+        .unwrap());
+    assert!(!left
+        .expression_equal(equality, &right_false, &bounds, &storage)
+        .unwrap());
+    assert!(matches!(
+        left.transfer(transfer, &bounds, &storage),
+        Ok(Value::Boolean(true))
+    ));
+    assert!(matches!(
+        left.expression_equal(transfer, &right_true, &bounds, &storage),
+        Err(TransportError::ForeignLaw(law)) if law == transfer
+    ));
+}

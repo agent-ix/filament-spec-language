@@ -2,21 +2,30 @@
 //! Transport of admitted Exact observations through a checked semantic shape.
 
 use filament_exact::{
-    Bounds, FieldValue, LimitKind, Needed, Outcome, PhysicalStop, Stop, StorageBudget,
-    StorageLease, Value, ValueType,
+    Bounds, FieldValue, LimitKind, Needed, NumericMembershipFailure, Outcome, PhysicalStop,
+    Quantity, QuantityCarrier, Refusal, SemanticStop, Stop, StorageBudget, StorageLease, Value,
+    ValueType,
 };
 use ix_trace_rs::implements;
 
 use crate::law::Law;
-use crate::shape::{Field, Order, Presence, Shape, Size, SumDeclaration, Tag};
-use crate::term::{FieldId, Program, ShapeId};
+use crate::shape::{
+    Field, Order, Presence, QuantityDomain, ScalarLaw, Shape, Size, SumDeclaration, Tag,
+};
+use crate::term::{FieldId, LawId, Program, ShapeId};
 use crate::visit::Edge;
+
+mod json;
 
 /// Why a candidate could not enter the checked transport.
 #[derive(Debug)]
 pub enum TransportError {
     /// The requested shape belongs to another program.
     ForeignShape(ShapeId),
+    /// The law belongs to another program or is not a law for this operation.
+    ForeignLaw(LawId),
+    /// A production operation was supplied different bounds or storage owners.
+    ForeignScope,
     /// The nominal binding, carrier or slot shape does not match.
     Domain(ShapeId),
     /// A supplied count violates its original declaration.
@@ -64,11 +73,16 @@ pub enum Occurrence<'a> {
     Unicode(char),
     /// One octet of a native byte sequence.
     Octet(u8),
+    /// A Boolean inside Exact's canonical JSON value.
+    JsonBoolean(bool),
+    /// The original canonical spelling of a number inside Exact JSON.
+    JsonNumber(&'a str),
     /// An active arm, including an arm without children.
     Arm(Tag),
     /// The presence at one original field.
     Field(FieldId, FieldState),
     /// The number of elements, characters, bytes or entries in a container.
+    /// A native JSON container reports its count before the closing event.
     Count(usize),
     /// A sequence position is retained but cannot supply a value on a demanding read.
     Unavailable,
@@ -88,7 +102,7 @@ pub struct AdmittedValue<'program, 'source, 'value> {
 ///
 /// No caller callback runs during admission. The admitted token stays tied
 /// to the original program and the immutable Exact payload.
-#[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+#[implements("FSpec-FR-840-AC-2", "FSpec-FR-840-AC-5")]
 pub fn admit<'program, 'source, 'value>(
     program: &'program Program<'source>,
     shape: ShapeId,
@@ -96,6 +110,11 @@ pub fn admit<'program, 'source, 'value>(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<AdmittedValue<'program, 'source, 'value>, TransportError> {
+    require_scope(program, bounds, storage)?;
+    program
+        .shape(shape)
+        .ok_or(TransportError::ForeignShape(shape))?;
+    value.checked_retained_bytes(bounds, storage)?;
     let value = AdmittedValue {
         program,
         shape,
@@ -103,6 +122,37 @@ pub fn admit<'program, 'source, 'value>(
     };
     value.drive(bounds, storage, true, |_| Ok(()))?;
     Ok(value)
+}
+
+/// Admit an owned Exact value reconstructed by a checked physical decoder.
+///
+/// The caller supplies the original shape and the decoder's native result.
+/// Typed admission precedes publication of the reconstructed value.
+pub fn decode(
+    program: &Program<'_>,
+    shape: ShapeId,
+    candidate: Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Value, TransportError> {
+    admit(program, shape, &candidate, bounds, storage)?;
+    Ok(candidate)
+}
+
+fn require_scope(
+    program: &Program<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), TransportError> {
+    if program
+        .evaluation
+        .is_some_and(|(original_bounds, original_storage)| {
+            !std::ptr::eq(bounds, original_bounds) || !std::ptr::eq(storage, original_storage)
+        })
+    {
+        return Err(TransportError::ForeignScope);
+    }
+    Ok(())
 }
 
 impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
@@ -122,7 +172,28 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Value, TransportError> {
+        require_scope(self.program, bounds, storage)?;
         Ok(self.value.checked_copy(bounds, storage)?)
+    }
+
+    /// Apply the original identity-preserving law and readmit the destination.
+    ///
+    /// Both endpoints are checked by the program. Copying the Exact value
+    /// retains its original representation and does not perform a conversion.
+    pub fn transfer(
+        &self,
+        law: LawId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Value, TransportError> {
+        let Some(Law::Transport(from, to)) = self.program.law(law) else {
+            return Err(TransportError::ForeignLaw(law));
+        };
+        if *from != self.shape {
+            return Err(TransportError::Domain(self.shape));
+        }
+        admit(self.program, *to, self.value, bounds, storage)?;
+        self.copy_exact(bounds, storage)
     }
 
     /// Visit the active value in the declaration's field, arm and occurrence order.
@@ -138,16 +209,22 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
         self.drive(bounds, storage, false, visit)
     }
 
-    /// Apply a same-shape expression equality law through Exact.
+    /// Apply a checked expression equality law through Exact.
     pub fn expression_equal(
         &self,
-        law: &Law<'_>,
+        law: LawId,
         other: &Self,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<bool, TransportError> {
-        self.require_pair(other)?;
-        if !matches!(law, Law::Equality(shape) if *shape == self.shape) {
+        self.require_owner(other)?;
+        require_scope(self.program, bounds, storage)?;
+        let same_domain = match self.program.law(law) {
+            Some(Law::Equality(shape)) => self.same_domain(*shape) && other.same_domain(*shape),
+            Some(Law::EqualityPair(left, right)) => *left == self.shape && *right == other.shape,
+            _ => return Err(TransportError::ForeignLaw(law)),
+        };
+        if !same_domain {
             return Err(TransportError::Domain(self.shape));
         }
         exact_result(filament_exact::planned_equality(
@@ -168,7 +245,8 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<std::cmp::Ordering>, TransportError> {
-        self.require_pair(other)?;
+        self.require_owner(other)?;
+        require_scope(self.program, bounds, storage)?;
         Ok(filament_exact::compare_keys(
             self.value,
             other.value,
@@ -177,14 +255,19 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
         )?)
     }
 
-    fn require_pair(&self, other: &Self) -> Result<(), TransportError> {
+    fn require_owner(&self, other: &Self) -> Result<(), TransportError> {
         if !std::ptr::eq(self.program, other.program) {
             return Err(TransportError::ForeignShape(other.shape));
         }
-        if self.shape != other.shape {
-            return Err(TransportError::Domain(other.shape));
-        }
         Ok(())
+    }
+
+    fn same_domain(&self, other: ShapeId) -> bool {
+        self.shape == other
+            || matches!(
+                (self.program.shape_domain(self.shape), self.program.shape_domain(other)),
+                (Some(left), Some(right)) if left == right
+            )
     }
 
     fn drive(
@@ -194,6 +277,7 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
         checking: bool,
         mut visit: impl FnMut(Occurrence<'value>) -> Result<(), Stop>,
     ) -> Result<(), TransportError> {
+        require_scope(self.program, bounds, storage)?;
         let mut walk = Walk {
             program: self.program,
             bounds,
@@ -395,6 +479,11 @@ impl<'program, 'value> Walk<'program, '_, 'value> {
                 {
                     return Err(wrong());
                 }
+                let raw = text.payload().as_str();
+                self.bounds
+                    .check(LimitKind::TextInputBytes, raw.len() as u64)?;
+                self.bounds
+                    .check(LimitKind::TextScalars, self.scalar_count(raw)? as u64)?;
                 visit(Occurrence::Exact(value))?;
                 self.text(id, *size, text.retained(), true, visit)?
             }
@@ -416,6 +505,24 @@ impl<'program, 'value> Walk<'program, '_, 'value> {
                 visit(Occurrence::Exact(value))?;
                 Children::None
             }
+            (
+                Shape::Sum {
+                    declaration: SumDeclaration::Json,
+                    ..
+                },
+                Value::JsonObject(json),
+            ) => {
+                visit(Occurrence::Exact(value))?;
+                json::walk(
+                    self.program,
+                    id,
+                    json.canonical_text(),
+                    self.bounds,
+                    self.storage,
+                    visit,
+                )?;
+                Children::None
+            }
             // An unavailable marker is admitted only by the sequence edge below.
             (_, Value::UnavailableSequenceOccurrence) => return Err(wrong()),
             (Shape::Bool, Value::Boolean(_)) => {
@@ -423,15 +530,19 @@ impl<'program, 'value> Walk<'program, '_, 'value> {
                 Children::None
             }
             (
-                Shape::Scalar(_)
-                | Shape::Tag(_)
-                | Shape::Ref(_)
-                | Shape::Sum {
-                    declaration: SumDeclaration::Json,
-                    ..
-                },
-                _,
+                Shape::Scalar(ScalarLaw::Quantity(QuantityDomain::Carrier(carried))),
+                Value::Quantity(quantity),
             ) => {
+                if self.checking
+                    && (carried.unit() != quantity.unit()
+                        || !self.carrier_admits(carried.carrier(), quantity)?)
+                {
+                    return Err(wrong());
+                }
+                visit(Occurrence::Exact(value))?;
+                Children::None
+            }
+            (Shape::Scalar(_) | Shape::Tag(_) | Shape::Ref(_), _) => {
                 if self.checking
                     && !domain
                         .ok_or_else(wrong)?
@@ -454,11 +565,7 @@ impl<'program, 'value> Walk<'program, '_, 'value> {
         normalized: bool,
         visit: &mut Emit<'_, 'value>,
     ) -> Result<Children<'program, 'value>, TransportError> {
-        let mut count = 0;
-        for _ in source.chars() {
-            self.bounds.poll()?;
-            count += 1;
-        }
+        let count = self.scalar_count(source)?;
         check_count(shape, size, count)?;
         self.bounds.check(
             if normalized {
@@ -472,6 +579,42 @@ impl<'program, 'value> Walk<'program, '_, 'value> {
         Ok(Children::Text(source.chars().enumerate()))
     }
 
+    fn scalar_count(&self, source: &str) -> Result<usize, Stop> {
+        let mut count = 0;
+        for _ in source.chars() {
+            self.bounds.poll()?;
+            count += 1;
+        }
+        Ok(count)
+    }
+
+    fn carrier_admits(&self, carrier: &QuantityCarrier, value: &Quantity) -> Result<bool, Stop> {
+        let value = value.magnitude();
+        let ceiling = self.bounds.limits().integer_bits;
+        match carrier {
+            QuantityCarrier::Integer { domain, .. } => {
+                if !value.is_integer() {
+                    return Ok(false);
+                }
+                domain
+                    .try_contains_bounded(value.numerator(), ceiling, self.bounds.cancel())
+                    .map_err(membership_stop)
+            }
+            QuantityCarrier::Decimal(domain) => {
+                match domain.place(value, self.bounds, self.storage) {
+                    Ok(placed) => Ok(placed.loss().is_none()),
+                    Err(Stop::Semantic(SemanticStop::Refused(
+                        Refusal::DecimalOutOfDomain { .. } | Refusal::InexactDecimal { .. },
+                    ))) => Ok(false),
+                    Err(stop) => Err(stop),
+                }
+            }
+            QuantityCarrier::Rational(domain) => domain
+                .try_contains_bounded(value, ceiling, self.bounds.cancel())
+                .map_err(membership_stop),
+        }
+    }
+
     fn native_element(
         &mut self,
         child: ShapeId,
@@ -479,7 +622,7 @@ impl<'program, 'value> Walk<'program, '_, 'value> {
         content: Occurrence<'value>,
         visit: &mut Emit<'_, 'value>,
     ) -> Result<(), TransportError> {
-        self.count()?;
+        self.bounds.poll()?;
         visit(Occurrence::Enter(
             child,
             Some(Position {
@@ -493,31 +636,53 @@ impl<'program, 'value> Walk<'program, '_, 'value> {
     }
 
     fn push(&mut self, frame: Frame<'program, 'value>) -> Result<(), Stop> {
-        if self.frames.len() == self.frames.capacity() {
-            let previous = self.frames.capacity();
-            let count = previous.checked_mul(2).ok_or_else(capacity)?.max(4);
-            let bytes = count
-                .checked_mul(std::mem::size_of::<Frame<'_, '_>>())
-                .ok_or_else(capacity)?;
-            let next = self.storage.reserve(bytes as u64)?;
-            self.frames
-                .try_reserve_exact(count - previous)
-                .map_err(|_| {
-                    Stop::Physical(PhysicalStop::Allocation {
-                        requested_bytes: bytes,
-                    })
-                })?;
-            self.occupied = next;
-        }
-        self.frames.push(frame);
-        Ok(())
+        push(&mut self.frames, &mut self.occupied, self.storage, frame)
     }
+}
+
+fn push<T>(
+    frames: &mut Vec<T>,
+    occupied: &mut StorageLease,
+    storage: &StorageBudget,
+    frame: T,
+) -> Result<(), Stop> {
+    if frames.len() == frames.capacity() {
+        let previous = frames.capacity();
+        let count = previous.checked_mul(2).ok_or_else(capacity)?.max(4);
+        let bytes = count
+            .checked_mul(std::mem::size_of::<T>())
+            .ok_or_else(capacity)?;
+        let next = storage.reserve(bytes as u64)?;
+        frames.try_reserve_exact(count - previous).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: bytes,
+            })
+        })?;
+        *occupied = next;
+    }
+    frames.push(frame);
+    Ok(())
 }
 
 fn capacity() -> Stop {
     Stop::Physical(PhysicalStop::Capacity {
         requested: Needed::Unrepresentable,
     })
+}
+
+fn membership_stop(failure: NumericMembershipFailure) -> Stop {
+    match failure {
+        NumericMembershipFailure::UnsupportedSize {
+            measured_bits,
+            limit_bits,
+            ..
+        } => Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: limit_bits,
+            needed: Needed::Exact(measured_bits),
+        },
+        NumericMembershipFailure::Cancelled(cause) => Stop::Cancelled { cause },
+    }
 }
 
 fn check_count(id: ShapeId, size: Size, count: usize) -> Result<(), TransportError> {
