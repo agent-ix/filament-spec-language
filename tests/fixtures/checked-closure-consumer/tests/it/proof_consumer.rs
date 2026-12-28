@@ -1202,6 +1202,8 @@ mod model_union;
 mod quantity;
 #[path = "proof_consumer/quantity_sum.rs"]
 mod quantity_sum;
+#[path = "proof_consumer/rational.rs"]
+mod rational;
 #[path = "proof_consumer/sum.rs"]
 mod sum;
 #[path = "proof_consumer/union_constructor.rs"]
