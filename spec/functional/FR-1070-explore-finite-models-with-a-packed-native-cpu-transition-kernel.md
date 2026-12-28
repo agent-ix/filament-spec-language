@@ -220,13 +220,14 @@ only 0 or 1). All multibyte integers are little-endian; native struct padding
 is not part of the wire format. Version 1 is the only accepted version in
 this contract. Dispositions are `Completed = 0`, `Stopped = 1`, `Found = 2`,
 `Cancelled = 3`, and `Failed = 4`; unknown discriminants are malformed.
-`Found` means at least one finding belongs to a parent in the receipt's
-committed parent range. A finding from an incomplete parent's staged
-expansion is reported by its event index but does not set `Found`. `Stopped`
-may carry both the index of a staged finding and the stop index; the incomplete
-parent's staged finding is not settled. After a stop, the resident run is
-terminal and every later advance returns a typed terminal error without
-evaluating another candidate.
+`Found` means a finding has settled at an earlier canonical parent position,
+including one committed by a prior resident advance. A finding from an
+incomplete parent's staged expansion is reported by its event index but does
+not set `Found`. An earlier settled finding takes precedence over a later
+parent-local stop. `Stopped` may carry both the index of a staged finding and
+the stop index; the incomplete parent's staged finding is not settled. After
+a stop, the resident run is terminal and every later advance returns a typed
+terminal error without evaluating another candidate.
 
 Each `WordSpanV1` descriptor contains version (`u16`), element width in bits
 (`u8`, exactly 64 for version 1), alignment in bytes (`u8`, at least 8),

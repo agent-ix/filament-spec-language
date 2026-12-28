@@ -46,7 +46,6 @@ enum Outcome {
         cause: &'static str,
         bound: u64,
         needed: u64,
-        occurrence: u64,
         losses: Vec<(&'static str, u64)>,
     },
     Finding {
@@ -187,7 +186,6 @@ fn evaluate(candidate: &Candidate) -> Event {
             cause: "search-limit",
             bound: *bound,
             needed: *needed,
-            occurrence,
             losses: vec![("candidate", *needed)],
         },
     };
@@ -296,7 +294,6 @@ fn reference_events() -> Vec<Event> {
                 cause: "search-limit",
                 bound: 19,
                 needed: 20,
-                occurrence: (1 << 32) | 4,
                 losses: vec![("candidate", 20)],
             },
         },
@@ -352,7 +349,6 @@ fn reference_wire() -> Vec<u8> {
                 cause,
                 bound,
                 needed,
-                occurrence,
                 losses,
             } => {
                 for text in [setting.as_bytes(), cause.as_bytes()] {
@@ -362,7 +358,6 @@ fn reference_wire() -> Vec<u8> {
                 bytes.extend_from_slice(&bound.to_le_bytes());
                 bytes.push(0); // Needed::Exact
                 bytes.extend_from_slice(&needed.to_le_bytes());
-                bytes.extend_from_slice(&occurrence.to_le_bytes());
                 bytes.extend_from_slice(&(losses.len() as u16).to_le_bytes());
                 for (field, amount) in losses {
                     bytes.extend_from_slice(&(field.len() as u32).to_le_bytes());
@@ -458,7 +453,6 @@ fn wire(events: &[Event]) -> Vec<u8> {
                 cause,
                 bound,
                 needed,
-                occurrence,
                 losses,
             } => {
                 put_text(&mut bytes, setting);
@@ -466,7 +460,6 @@ fn wire(events: &[Event]) -> Vec<u8> {
                 put_u64(&mut bytes, *bound);
                 bytes.push(0);
                 put_u64(&mut bytes, *needed);
-                put_u64(&mut bytes, *occurrence);
                 put_u16(&mut bytes, losses.len() as u16);
                 for (name, amount) in losses {
                     put_text(&mut bytes, name);
@@ -726,6 +719,7 @@ struct Resident {
     committed_parent_end: u64,
     charged: u64,
     terminal: bool,
+    settled_finding: bool,
     staged_finding_parents: Vec<u32>,
 }
 
@@ -821,6 +815,7 @@ impl Resident {
             .staged_finding_parents
             .iter()
             .any(|parent| u64::from(*parent) < parent_end);
+        self.settled_finding |= committed_finding;
         self.staged_finding_parents
             .retain(|parent| u64::from(*parent) >= parent_end);
         let output_high_water = events
@@ -833,10 +828,10 @@ impl Resident {
             .unwrap_or(0);
         let receipt = Receipt {
             version: 1,
-            disposition: if first_stop.is_some() {
-                1
-            } else if committed_finding {
+            disposition: if self.settled_finding {
                 2
+            } else if first_stop.is_some() {
+                1
             } else {
                 0
             },
@@ -1041,6 +1036,31 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
         .expect("second segment completes the parent");
     assert_eq!(completing_segment.disposition, 2);
     assert_eq!(completing_segment.parent_end, 3);
+
+    // An earlier canonical parent finding wins over a later parent stop,
+    // whether both arrive in one segment or across resident advances.
+    let mut earlier_finding = fixture();
+    earlier_finding[1].rule = Rule::InvariantViolation {
+        code: "invariant-violation",
+        state: 10,
+        occurrence: 41,
+    };
+    let mut one_segment = Resident::default();
+    let (_, one_receipt) = one_segment
+        .advance(&earlier_finding, 8, false)
+        .expect("later stop is observed after earlier parent settles");
+    assert_eq!(one_receipt.disposition, 2);
+    assert_eq!(one_receipt.parent_end, 1);
+    let mut split_segments = Resident::default();
+    let (_, first_receipt) = split_segments
+        .advance(&earlier_finding, 3, false)
+        .expect("first parent settles before the later stop");
+    assert_eq!(first_receipt.disposition, 2);
+    let (_, second_receipt) = split_segments
+        .advance(&earlier_finding, 5, false)
+        .expect("resident finding remains settled");
+    assert_eq!(second_receipt.disposition, 2);
+
     let mut resident = Resident::default();
     let (partial, r0) = resident
         .advance(&fixture(), 2, false)
