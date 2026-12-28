@@ -2,6 +2,9 @@
 //! TC-1052 step 7: explicit Text literals check and evaluate through the
 //! source compile spine under their selected text profile.
 
+use filament_contract_model::{
+    CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+};
 use filament_eval::FamilyOutcome;
 use filament_exact::{admit_text, Outcome, TextPayload, TextProfile, TextType, Value};
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -25,6 +28,46 @@ fn authored_text_symmetry_distinguishes_the_wrong_comparison() {
 
     for (source, unequal_result) in [(verify, true), (mutant, false)] {
         let checked = compile(source);
+        let emitted = fsl_package::emit(
+            checked.package(),
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(16 * 1024 * 1024)),
+        )
+        .expect("the checked predicate emits");
+        let read = CheckedPackageV2::read(
+            emitted.package().bytes(),
+            CheckedPackageReadLimits::bounded(),
+            emitted.evidence(),
+        );
+        assert!(
+            matches!(read, CheckedPackageV2ReadResult::Admitted(_)),
+            "{read:?}"
+        );
+        let wire: serde_json::Value = serde_json::from_slice(emitted.package().bytes()).unwrap();
+        let operations: Vec<_> = wire["semantic_graph"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|node| node["body"].get("operation"))
+            .collect();
+        assert!(operations
+            .iter()
+            .any(|op| op["identity"] == "filament.op.boolean.eq"));
+        let text_operations: Vec<_> = operations
+            .into_iter()
+            .filter(|op| op["identity"] == "filament.op.text.eq")
+            .collect();
+        assert_eq!(text_operations.len(), 2);
+        for operation in text_operations {
+            assert_eq!(
+                operation["mode"],
+                serde_json::json!({"kind": "text_profile", "value": "nfc"})
+            );
+            assert!(operation["laws"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|law| law["role"] == "text_profile"));
+        }
         let evaluate =
             |args: &[&str]| evaluate_bool(&checked, "text_symmetric", args, TextProfile::Nfc);
         assert!(evaluate(&["é", "e\u{301}"]));
