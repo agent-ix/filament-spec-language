@@ -465,7 +465,7 @@ mod tests {
             .expect("the library name is valid");
         let packages = model_input();
         let read_limits = fsl_package_base::V2ReadLimits::bounded(1 << 30);
-        match crate::source_read::read_evaluation_emission(
+        let result = crate::source_read::read_evaluation_emission(
             &package,
             &emission,
             identity,
@@ -474,7 +474,8 @@ mod tests {
             std::collections::BTreeMap::new(),
             crate::source_read::SourceWitnessSupplier::new(&emission),
             &filament_exact::Cancel::new(),
-        ) {
+        );
+        match result {
             Ok(read) => {
                 let (bounds, storage) =
                     read_limits.execution_resources(&filament_exact::Cancel::new());
