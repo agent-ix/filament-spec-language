@@ -16,6 +16,22 @@ use ix_trace_rs::trace;
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
 
+#[trace("TC-415", "FR-093-AC-3", "FR-093-AC-6")]
+#[test]
+fn authored_text_symmetry_distinguishes_the_wrong_comparison() {
+    let verify = include_str!("../fixtures/text_mvp/symmetric.native");
+    let mutant = include_str!("../fixtures/text_mvp/wrong_comparison.native");
+    assert_eq!(verify.replace("= (b = a)", "= (a = a)"), mutant);
+
+    for (source, unequal_result) in [(verify, true), (mutant, false)] {
+        let checked = compile(source);
+        let evaluate =
+            |args: &[&str]| evaluate_bool(&checked, "text_symmetric", args, TextProfile::Nfc);
+        assert!(evaluate(&["é", "e\u{301}"]));
+        assert_eq!(evaluate(&["e\u{301}", "x"]), unequal_result);
+    }
+}
+
 fn compile(source: &str) -> spine::CheckedUnit {
     let identity = SourceIdentity::new("a", "text-literals");
     let limits = SpineLimits::default();
@@ -73,7 +89,7 @@ fn text_value(value: &str, profile: TextProfile) -> Value {
 fn evaluate_bool(
     compiled: &spine::CheckedUnit,
     function: &str,
-    argument: &str,
+    arguments: &[&str],
     profile: TextProfile,
 ) -> bool {
     let bounds = test_bounds();
@@ -83,14 +99,17 @@ fn evaluate_bool(
         .call(
             &QualifiedName::unqualified(function, fixture_bounds(), fixture_storage())
                 .expect("the fixture function name is valid"),
-            vec![text_value(argument, profile)],
+            arguments
+                .iter()
+                .map(|argument| text_value(argument, profile))
+                .collect(),
             &ObjectEnvironment::default(),
             &mut ctx,
         )
         .expect("the admitted function runs");
     match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => value,
-        outcome => panic!("{function}({argument:?}) returned {outcome:?}"),
+        outcome => panic!("{function}({arguments:?}) returned {outcome:?}"),
     }
 }
 
@@ -170,17 +189,17 @@ fn explicit_text_bodies_evaluate_with_profile_normalization_and_equality() {
         ("binary_eq_decomposed", TextProfile::BinaryUtf8, false, true),
     ] {
         assert_eq!(
-            evaluate_bool(&compiled, function, composed, profile),
+            evaluate_bool(&compiled, function, &[composed], profile),
             matches_composed,
             "{function} with composed input"
         );
         assert_eq!(
-            evaluate_bool(&compiled, function, decomposed, profile),
+            evaluate_bool(&compiled, function, &[decomposed], profile),
             matches_decomposed,
             "{function} with decomposed input"
         );
         assert!(
-            !evaluate_bool(&compiled, function, empty, profile),
+            !evaluate_bool(&compiled, function, &[empty], profile),
             "{function} with empty input"
         );
     }
