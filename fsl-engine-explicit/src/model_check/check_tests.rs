@@ -96,6 +96,67 @@ mod worker_determinism_tests {
         }
     }
 
+    #[derive(Debug)]
+    struct CountNativeExpansions {
+        compiled: Arc<AtomicUsize>,
+        expanded: Arc<AtomicUsize>,
+    }
+
+    impl NativeKernelCompiler for CountNativeExpansions {
+        fn compile(
+            &self,
+            _ir: fsl_eval::simulation::NativeModelIr,
+            _meter: &mut dyn NativeKernelPreparationMeter,
+        ) -> Result<Arc<dyn fsl_eval::simulation::NativeSuccessorKernel>, NativeKernelCompileError>
+        {
+            self.compiled.fetch_add(1, Ordering::Relaxed);
+            Ok(Arc::new(CountedExpansion(Arc::clone(&self.expanded))))
+        }
+    }
+
+    struct CountedExpansion(Arc<AtomicUsize>);
+
+    impl fsl_eval::simulation::NativeSuccessorKernel for CountedExpansion {
+        fn successors(
+            &self,
+            _system: &ModelSystem<'_>,
+            _state: &ModelSimState,
+            _ctx: &mut EvalContext<'_>,
+        ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionFailure>
+        {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Err(ExpansionFailure::Stopped(cancellation_stop()))
+        }
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-1", "FR-126-AC-20")]
+    fn native_search_does_not_expand_a_rejecting_fifo_head() {
+        let (world, _) = finite_safety_world();
+        let letters = Atoms::new(&world, vec![Box::new(|_, _| false)]);
+        for workers in [1, 2, 4] {
+            let compiled = Arc::new(AtomicUsize::new(0));
+            let expanded = Arc::new(AtomicUsize::new(0));
+            let compiler = Arc::new(CountNativeExpansions {
+                compiled: Arc::clone(&compiled),
+                expanded: Arc::clone(&expanded),
+            });
+            let mut request =
+                safety_request(&world, &letters, NativePreparationLimits::default(), None);
+            request.workers = workers;
+            request.max_depth = None;
+            request.subject.simulation.input = request
+                .subject
+                .simulation
+                .input
+                .with_native_kernel_compiler(compiler);
+            let outcome = with_ctx(|ctx| check_model(request, ctx)).unwrap();
+            assert!(matches!(outcome, ModelCheckOutcome::Violated { .. }));
+            assert_eq!(compiled.load(Ordering::Relaxed), 1);
+            assert_eq!(expanded.load(Ordering::Relaxed), 0);
+        }
+    }
+
     #[test]
     #[trace("FR-1070-AC-6", "FR-1070-AC-9")]
     fn native_preparation_stop_is_typed_and_does_not_fall_back() {

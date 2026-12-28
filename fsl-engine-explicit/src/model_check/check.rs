@@ -80,13 +80,14 @@ use ix_trace_rs::implements;
 
 #[cfg(test)]
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+#[cfg(test)]
+use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 #[cfg(test)]
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use super::zero_progress::{FairLoop, ZeroProgress, ZeroProgressError};
 use filament_checked::model::temporal::Activation;
@@ -1542,7 +1543,8 @@ fn check_safety<'a>(
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
     let system = read_system(request, ctx)?;
-    let _native_route = prepare_native_successors(request, &system, ctx)?;
+    let native =
+        prepare_native_successors(request, &system, ctx)? == NativePreparationRoute::Native;
     let outcome = (|| {
         check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(not_simulated)?;
         // A loop-proof item is decided over a protocol subject only; a stated
@@ -1623,6 +1625,7 @@ fn check_safety<'a>(
             reducer: Some(&system),
             item: &item,
             workers: request.workers,
+            native,
             limits,
             max_depth: request.max_depth,
             fingerprint: request.fingerprint,
@@ -2841,6 +2844,7 @@ impl ProtocolRun<'_> {
                 .then_some(system as &dyn Reducer<ProtocolState<M>>),
             item: self.item,
             workers: self.workers,
+            native: false,
             limits: self.limits,
             max_depth: self.max_depth,
             fingerprint: self.fingerprint,
@@ -3203,6 +3207,7 @@ fn check_reduced<'a>(
                 reducer: Some(&system),
                 item: &item,
                 workers: request.workers,
+                native: false,
                 limits,
                 max_depth: request.max_depth,
                 fingerprint: request.fingerprint,
@@ -3505,6 +3510,7 @@ fn take_worker_test_stop_merge() -> Option<usize> {
     WORKER_TEST_STOP_MERGE.with(Cell::take)
 }
 
+#[cfg(test)]
 pub(super) fn parallel_map<State, Output>(
     states: Vec<State>,
     workers: usize,
@@ -3517,9 +3523,7 @@ where
     if workers <= 1 || states.len() <= 1 {
         return states.iter().map(expand).collect();
     }
-    #[cfg(test)]
     let hook = WORKER_TEST_HOOK.with(|slot| slot.borrow().clone());
-    #[cfg(test)]
     let batch = hook
         .as_ref()
         .map(|hook| hook.next_batch.fetch_add(1, Ordering::Relaxed));
@@ -3534,7 +3538,6 @@ where
             let queue = &queue;
             let outputs = &outputs;
             let expand = &expand;
-            #[cfg(test)]
             let hook = hook.clone();
             threads.push(scope.spawn(move || loop {
                 let Some((position, state)) = queue
@@ -3544,7 +3547,6 @@ where
                 else {
                     break;
                 };
-                #[cfg(test)]
                 if let (Some(hook), Some(batch)) = (&hook, batch) {
                     let active = hook.active_workers.fetch_add(1, Ordering::Relaxed) + 1;
                     hook.peak_workers.fetch_max(active, Ordering::Relaxed);
@@ -4420,6 +4422,9 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     item: &'r Item<'r>,
     /// Parallel expansion count; all results are committed by BFS position.
     workers: usize,
+    /// Native candidate charging runs only when the parent reaches the FIFO
+    /// head. A staged worker result can prepare work without charging it.
+    native: bool,
     limits: ModelCheckLimits,
     max_depth: Option<usize>,
     fingerprint: Option<FingerprintOptions>,
@@ -5586,25 +5591,35 @@ where
                 return Ok(false);
             }
             let (one, many);
-            let batch_positions: &[usize] = if self.spill_memory_ceiling_bytes.is_some() {
-                one = [Frontier::peek_at(&self.queue, 0)
-                    .map_err(ModelCheckRefusal::SpillStorage)?
-                    .ok_or_else(|| fault("a-nonempty-frontier-has-a-head"))?];
-                &one
+            let batch_positions: &[usize] =
+                if self.native || self.spill_memory_ceiling_bytes.is_some() {
+                    one = [Frontier::peek_at(&self.queue, 0)
+                        .map_err(ModelCheckRefusal::SpillStorage)?
+                        .ok_or_else(|| fault("a-nonempty-frontier-has-a-head"))?];
+                    &one
+                } else {
+                    many = self
+                        .queue
+                        .peek_front(self.workers.max(1))
+                        .map_err(ModelCheckRefusal::SpillStorage)?;
+                    &many
+                };
+            let mut expanded_batch = if self.native {
+                None
             } else {
-                many = self
-                    .queue
-                    .peek_front(self.workers.max(1))
-                    .map_err(ModelCheckRefusal::SpillStorage)?;
-                &many
+                Some(self.expand_batch(batch_positions, ctx)?.into_iter())
             };
-            let mut expanded_batch = self.expand_batch(batch_positions, ctx)?.into_iter();
             for &expected in batch_positions {
                 #[cfg(test)]
                 cancel_at_test_merge(ctx.bounds().cancel(), merged_states);
-                let (at, state, expanded) = expanded_batch
-                    .next()
-                    .unwrap_or_else(|| panic!("every queued expansion has a result"));
+                let (at, state, expanded) = match &mut expanded_batch {
+                    Some(batch) => {
+                        let (index, state, result) =
+                            batch.next().expect("every queued expansion has a result");
+                        (index, state, Some(result))
+                    }
+                    None => (expected, self.state_at(expected, ctx)?, None),
+                };
                 let queued = self
                     .queue
                     .pop_front()
@@ -5688,6 +5703,10 @@ where
                 if self.nodes[at].boundary {
                     continue;
                 }
+                let expanded = expanded.unwrap_or_else(|| {
+                    self.system
+                        .successors_bounded_with_identity(&state, self.limits.identity, ctx)
+                });
                 let (expansion, cut) = match expanded {
                     Ok(expanded) => expanded,
                     Err(stop) => return Err(self.key_expansion_stop(stop, ctx)),
