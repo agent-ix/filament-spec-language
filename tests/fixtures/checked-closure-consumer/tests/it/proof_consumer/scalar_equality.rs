@@ -3,7 +3,7 @@
 
 use super::*;
 use filament_eval::FamilyOutcome;
-use filament_exact::{CancelCause, Outcome, Stop, Timestamp, Uuid};
+use filament_exact::{CancelCause, Outcome, Stop, StopRecord, Timestamp, Uuid};
 use fsl_proof_ir::law::{Law, OperationId};
 
 fn with_equality_goal(
@@ -107,19 +107,19 @@ fn generated_boolean_equality_and_inequality_keep_truth_and_reached_stops() {
                     matches!(actual, Eval::Val(GoalValue::Truth(holds), ()) if holds == expected)
                 );
             }
+            let expected = StopRecord::from_kernel(
+                Stop::Cancelled {
+                    cause: CancelCause::Requested,
+                },
+                "storage.builder_bytes",
+            )
+            .unwrap();
             let stopped = evaluate_pair(
                 goal,
                 Eval::Val(Value::Boolean(false), ()),
-                Eval::Stop(Stop::Cancelled {
-                    cause: CancelCause::Requested,
-                }),
+                Eval::Stop(expected.clone()),
             );
-            assert!(matches!(
-                stopped,
-                Eval::Stop(Stop::Cancelled {
-                    cause: CancelCause::Requested
-                })
-            ));
+            assert!(matches!(stopped, Eval::Stop(actual) if actual == expected));
         });
     }
 }
