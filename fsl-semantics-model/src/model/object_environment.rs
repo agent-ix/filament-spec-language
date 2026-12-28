@@ -417,19 +417,19 @@ pub struct PopulationConflict {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PopulationProvenance {
     declaration: DeclarationKey,
-    node: NodeKey,
+    population: PopulationId,
     member_types: Vec<(EffectiveId, UniverseId)>,
 }
 
 impl PopulationProvenance {
     pub(crate) fn new(
         declaration: DeclarationKey,
-        node: NodeKey,
+        population: PopulationId,
         member_types: Vec<(EffectiveId, UniverseId)>,
     ) -> Self {
         Self {
             declaration,
-            node,
+            population,
             member_types,
         }
     }
@@ -441,7 +441,12 @@ impl PopulationProvenance {
 
     /// The canonical checked node for the population declaration.
     pub fn node(&self) -> &NodeKey {
-        &self.node
+        self.population.node()
+    }
+
+    /// The same original declaration identity as an Exact population handle.
+    pub fn population_id(&self) -> &PopulationId {
+        &self.population
     }
 
     /// Effective member types and their normalized universes.
@@ -1061,7 +1066,7 @@ impl ObjectEnvironment {
         self.population_provenance = Arc::new(
             provenance
                 .into_iter()
-                .map(|entry| (entry.node.clone(), entry))
+                .map(|entry| (entry.node().clone(), entry))
                 .collect(),
         );
         self
@@ -1071,6 +1076,11 @@ impl ObjectEnvironment {
     /// model population.
     pub fn population_provenance(&self, node: &NodeKey) -> Option<&PopulationProvenance> {
         self.population_provenance.get(node)
+    }
+
+    /// All original selected population declarations, including empty ones.
+    pub fn retained_population_provenance(&self) -> impl Iterator<Item = &PopulationProvenance> {
+        self.population_provenance.values()
     }
 
     /// The admitted field's exact targets and unavailable subtrees, addressed
