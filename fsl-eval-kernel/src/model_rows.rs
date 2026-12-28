@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Owner-scoped exact model rows and product keys.
+
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex};
+
+use ix_trace_rs::trace;
+
+#[derive(Debug)]
+struct OwnerTag;
+
+/// A row handle meaningful only in the arena that allocated it.
+#[derive(Clone, Debug)]
+pub struct ModelRowId {
+    owner: Arc<OwnerTag>,
+    index: u64,
+}
+
+impl ModelRowId {
+    /// The stable offset within its owning arena.
+    #[must_use]
+    pub const fn offset(&self) -> u64 {
+        self.index
+    }
+
+    fn belongs_to(&self, owner: &Arc<OwnerTag>) -> bool {
+        Arc::ptr_eq(&self.owner, owner)
+    }
+}
+
+impl PartialEq for ModelRowId {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index && Arc::ptr_eq(&self.owner, &other.owner)
+    }
+}
+
+impl Eq for ModelRowId {}
+
+impl Hash for ModelRowId {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (Arc::as_ptr(&self.owner) as usize).hash(state);
+        self.index.hash(state);
+    }
+}
+
+/// Exact row storage failures.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModelRowError {
+    /// A row or index allocation could not be reserved.
+    Allocation,
+    /// The arena exhausted its representable row offsets.
+    OffsetOverflow,
+    /// A product key contains a row from a different owner.
+    WrongOwner,
+    /// A row handle is not live in the named arena.
+    UnknownRow,
+}
+
+#[derive(Debug)]
+struct ArenaData {
+    rows: Vec<Arc<[u8]>>,
+    buckets: HashMap<u64, Vec<u64>>,
+    hash: fn(&[u8]) -> u64,
+}
+
+/// An exact byte-row arena. Hashes select candidate rows only; every collision
+/// is resolved against the complete row bytes.
+#[derive(Clone, Debug)]
+pub struct ModelRowArena {
+    owner: Arc<OwnerTag>,
+    data: Arc<Mutex<ArenaData>>,
+}
+
+impl Default for ModelRowArena {
+    fn default() -> Self {
+        Self::with_hash(hash_row)
+    }
+}
+
+impl ModelRowArena {
+    /// Create an empty owner-scoped arena.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn with_hash(hash: fn(&[u8]) -> u64) -> Self {
+        Self {
+            owner: Arc::new(OwnerTag),
+            data: Arc::new(Mutex::new(ArenaData {
+                rows: Vec::new(),
+                buckets: HashMap::new(),
+                hash,
+            })),
+        }
+    }
+
+    /// Intern one complete row and return its stable owner-scoped ID.
+    pub fn intern(&self, bytes: &[u8]) -> Result<ModelRowId, ModelRowError> {
+        let mut data = self
+            .data
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let hash = (data.hash)(bytes);
+        if let Some(indices) = data.buckets.get(&hash) {
+            for index in indices {
+                if data.rows[*index as usize].as_ref() == bytes {
+                    return Ok(ModelRowId {
+                        owner: Arc::clone(&self.owner),
+                        index: *index,
+                    });
+                }
+            }
+        }
+        let index = u64::try_from(data.rows.len()).map_err(|_| ModelRowError::OffsetOverflow)?;
+        data.rows
+            .try_reserve(1)
+            .map_err(|_| ModelRowError::Allocation)?;
+        match data.buckets.get_mut(&hash) {
+            Some(bucket) => bucket
+                .try_reserve(1)
+                .map_err(|_| ModelRowError::Allocation)?,
+            None => data
+                .buckets
+                .try_reserve(1)
+                .map_err(|_| ModelRowError::Allocation)?,
+        }
+        let mut owned = Vec::new();
+        owned
+            .try_reserve_exact(bytes.len())
+            .map_err(|_| ModelRowError::Allocation)?;
+        owned.extend_from_slice(bytes);
+        data.rows.push(Arc::from(owned));
+        let bucket = data.buckets.entry(hash).or_default();
+        bucket.push(index);
+        Ok(ModelRowId {
+            owner: Arc::clone(&self.owner),
+            index,
+        })
+    }
+
+    /// Borrow an exact row through an owner-checked ID.
+    pub fn get(&self, id: &ModelRowId) -> Result<Arc<[u8]>, ModelRowError> {
+        if !id.belongs_to(&self.owner) {
+            return Err(ModelRowError::WrongOwner);
+        }
+        let data = self
+            .data
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        data.rows
+            .get(usize::try_from(id.index).map_err(|_| ModelRowError::UnknownRow)?)
+            .cloned()
+            .ok_or(ModelRowError::UnknownRow)
+    }
+
+    /// Compare row identity across owners by complete structural bytes.
+    pub fn structurally_eq(
+        &self,
+        left: &ModelRowId,
+        other: &Self,
+        right: &ModelRowId,
+    ) -> Result<bool, ModelRowError> {
+        Ok(self.get(left)?.as_ref() == other.get(right)?.as_ref())
+    }
+
+    fn owns(&self, id: &ModelRowId) -> bool {
+        id.belongs_to(&self.owner)
+    }
+}
+
+/// An ordered product of model rows under one owning arena.
+#[derive(Clone, Debug)]
+pub struct ProductKey {
+    owner: Arc<OwnerTag>,
+    rows: Arc<[ModelRowId]>,
+}
+
+impl ProductKey {
+    /// Build an ordered product key from rows owned by `arena`.
+    pub fn new(arena: &ModelRowArena, rows: Vec<ModelRowId>) -> Result<Self, ModelRowError> {
+        if rows.iter().any(|row| !arena.owns(row)) {
+            return Err(ModelRowError::WrongOwner);
+        }
+        Ok(Self {
+            owner: Arc::clone(&arena.owner),
+            rows: Arc::from(rows),
+        })
+    }
+
+    /// The ordered row handles in this product key.
+    #[must_use]
+    pub fn rows(&self) -> &[ModelRowId] {
+        &self.rows
+    }
+
+    /// Compare product keys across owners by exact component rows.
+    pub fn structurally_eq(
+        &self,
+        left_arena: &ModelRowArena,
+        other: &Self,
+        right_arena: &ModelRowArena,
+    ) -> Result<bool, ModelRowError> {
+        if !Arc::ptr_eq(&self.owner, &left_arena.owner)
+            || !Arc::ptr_eq(&other.owner, &right_arena.owner)
+        {
+            return Err(ModelRowError::WrongOwner);
+        }
+        if self.rows.len() != other.rows.len() {
+            return Ok(false);
+        }
+        for (left, right) in self.rows.iter().zip(other.rows.iter()) {
+            if !left_arena.structurally_eq(left, right_arena, right)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+fn hash_row(bytes: &[u8]) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ModelRowArena, ModelRowError, ProductKey};
+    use ix_trace_rs::trace;
+
+    #[trace("FR-101-AC-20", "FR-101-AC-21")]
+    #[test]
+    fn row_ids_are_owner_scoped_and_collisions_compare_full_rows() {
+        let left = ModelRowArena::with_hash(|_| 0);
+        let right = ModelRowArena::with_hash(|_| 0);
+        let left_a = left.intern(b"a").expect("row allocation");
+        let left_a_again = left.intern(b"a").expect("same exact row");
+        let left_b = left.intern(b"b").expect("collision is a distinct row");
+        let right_a = right.intern(b"a").expect("other owner's row");
+
+        assert_eq!(left_a, left_a_again);
+        assert_ne!(left_a, right_a);
+        assert_ne!(left_a, left_b);
+        assert!(left
+            .structurally_eq(&left_a, &right, &right_a)
+            .expect("cross-owner structural compare"));
+        assert!(!left
+            .structurally_eq(&left_b, &right, &right_a)
+            .expect("different exact bytes stay distinct"));
+        assert_eq!(right.get(&left_a), Err(ModelRowError::WrongOwner));
+    }
+
+    #[trace("FR-101-AC-20", "FR-101-AC-21")]
+    #[test]
+    fn product_keys_preserve_order_and_compare_rows_across_owners() {
+        let left = ModelRowArena::new();
+        let right = ModelRowArena::new();
+        let left_a = left.intern(b"a").expect("row allocation");
+        let left_b = left.intern(b"b").expect("row allocation");
+        let right_a = right.intern(b"a").expect("row allocation");
+        let right_b = right.intern(b"b").expect("row allocation");
+        let left_key =
+            ProductKey::new(&left, vec![left_a.clone(), left_b.clone()]).expect("one owner");
+        let right_key =
+            ProductKey::new(&right, vec![right_a.clone(), right_b.clone()]).expect("one owner");
+        let reversed = ProductKey::new(&right, vec![right_b, right_a]).expect("one owner");
+        assert!(left_key
+            .structurally_eq(&left, &right_key, &right)
+            .expect("cross-owner product compare"));
+        assert!(!left_key
+            .structurally_eq(&left, &reversed, &right)
+            .expect("product component order is identity"));
+        assert!(matches!(
+            ProductKey::new(&right, vec![left_a]),
+            Err(ModelRowError::WrongOwner)
+        ));
+        assert_eq!(left_key.rows(), &[left_key.rows()[0].clone(), left_b]);
+    }
+}
