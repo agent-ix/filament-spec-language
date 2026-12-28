@@ -18,9 +18,10 @@ use fsl_eval::automaton::{
     AutomatonKind, Gba, GbaBuilder, Guard, Letter, Monitor, PropertyAutomaton, StateId,
 };
 use fsl_eval::temporal::{
-    evaluate, evaluate_finite_window, AtomReading, ClockCover, LetterStop, LowerBoundary,
-    TemporalLetters, TemporalOutcome, TemporalPosition, TemporalTrace, TimestampedObservation,
-    TimestampedTrace, Watermark, WindowClock, WindowProgress, WindowVerdict,
+    evaluate, evaluate_finite_window, AtomReading, ClockCover, IndeterminateReason, LetterStop,
+    LowerBoundary, TemporalLetters, TemporalOutcome, TemporalPosition, TemporalTrace,
+    TimestampedObservation, TimestampedTrace, Watermark, WindowClock, WindowProgress,
+    WindowVerdict,
 };
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use ix_trace_rs::trace;
@@ -310,8 +311,14 @@ fn steps_watermark_adapter_matches_the_event_position_automaton() {
                 .false_extension_rejects(state)
                 .map(|rejects| !rejects)
                 .expect("finite false extension fits");
-            let temporal_holds = matches!(temporal, TemporalOutcome::Holds);
-            assert_eq!(temporal_holds, monitor_holds, "{body}, word {bits:03b}");
+            match temporal {
+                TemporalOutcome::Holds => assert!(monitor_holds, "{body}, word {bits:03b}"),
+                TemporalOutcome::Violated { at } => {
+                    assert!(!monitor_holds, "{body}, word {bits:03b}");
+                    assert_eq!(at, TemporalPosition::new(0), "{body}, word {bits:03b}");
+                }
+                other => panic!("{body}, word {bits:03b}: unexpected evaluator result {other:?}"),
+            }
 
             for watermark in [Watermark::Inclusive(2), Watermark::HalfOpen { end: 3 }] {
                 assert_eq!(
@@ -320,18 +327,14 @@ fn steps_watermark_adapter_matches_the_event_position_automaton() {
                     "the adapter preserves the inclusive deadline"
                 );
                 let actual = step_window_verdict(body, &values, watermark, complete);
-                assert_eq!(
-                    matches!(&actual, WindowVerdict::Holds),
-                    monitor_holds,
-                    "TP3 Steps verdict differs for {body}, word {bits:03b}, {watermark:?}: {actual:?}"
-                );
-                if !monitor_holds {
-                    assert_eq!(
-                        actual,
-                        WindowVerdict::Violated {
-                            at: TemporalPosition::new(0)
-                        }
-                    );
+                match (monitor_holds, actual) {
+                    (true, WindowVerdict::Holds) => {}
+                    (false, WindowVerdict::Violated { at }) => {
+                        assert_eq!(at, TemporalPosition::new(0));
+                    }
+                    (expected, other) => panic!(
+                        "TP3 Steps verdict differs for {body}, word {bits:03b}, {watermark:?}: expected holds={expected}, got {other:?}"
+                    ),
                 }
             }
         }
@@ -344,6 +347,18 @@ fn steps_watermark_adapter_matches_the_event_position_automaton() {
     )
     .is_none());
     assert!(settled_step_automaton_trace(Watermark::Inclusive(1), complete, 2,).is_none());
+    assert!(settled_step_automaton_trace(
+        Watermark::HalfOpen { end: 2 },
+        complete,
+        2,
+    )
+    .is_none());
+    assert!(settled_step_automaton_trace(
+        Watermark::Inclusive(2),
+        ProgressCompleteness::Complete { through: 1 },
+        2,
+    )
+    .is_none());
     let all_false = [false, false, false];
     assert!(matches!(
         step_window_verdict(
@@ -362,6 +377,27 @@ fn steps_watermark_adapter_matches_the_event_position_automaton() {
             ProgressCompleteness::Incomplete,
         ),
         WindowVerdict::Indeterminate { .. }
+    ));
+    assert!(matches!(
+        step_window_verdict(
+            "eventually[0,2] holds(p)",
+            &all_false,
+            Watermark::HalfOpen { end: 2 },
+            complete,
+        ),
+        WindowVerdict::Pending { deadline: 2, .. }
+    ));
+    assert!(matches!(
+        step_window_verdict(
+            "eventually[0,2] holds(p)",
+            &all_false,
+            Watermark::Inclusive(2),
+            ProgressCompleteness::Complete { through: 1 },
+        ),
+        WindowVerdict::Indeterminate {
+            at: _,
+            reason: IndeterminateReason::IncompleteInput,
+        }
     ));
 }
 
