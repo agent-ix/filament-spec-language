@@ -5,14 +5,13 @@
 //! through `ModelTraceSubject` or, on the reference-literal source route,
 //! through the entry's own argument.
 
+use crate::route::TestRoot;
 use filament_exact::Cancel;
 use filament_semantic_value::model_transition::ModelTransition;
-use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_foundation::diagnostic::Code;
-use fsl_replay_base::test_support::prelude::*;
 use fsl_replay::{
     replay_checked_source_model_trace, replay_model_trace_with_temporal_selections,
     settle_model_check_over_stutter_closure, ClosureRule, ClosureStutter, CounterexampleKind,
@@ -21,9 +20,13 @@ use fsl_replay::{
     ModelTraceValue, ReplayLimits, ReplayRefusal, RunStats, StepSite, TemporalCounterexample,
     TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
-use crate::counter::{document, document_with_ranged_parameter, subject, value, CONTRACT};
+use crate::counter;
+use crate::counter::{
+    document, document_with_ranged_parameter, subject, value, CounterStarts, CONTRACT,
+};
 use crate::lasso_replay::{clause_identity, found, refusal, subject_of};
 use crate::liveness_support::{counter, fixture_in_mode, is_zero, Fixture};
 use crate::model_settle_support::{envelope_at, request};
@@ -249,6 +252,276 @@ fn replay_entry(
         ReplayLimits::default(),
         &filament_exact::Cancel::new(),
     )
+}
+
+fn each_activation_fixture() -> crate::liveness_support::Fixture {
+    let document = counter::document_with_ranged_parameter();
+    let body = format!(
+        "{}post SetTo using v on M::Counter::setTo {{ self.value = n }}\n",
+        CONTRACT
+    );
+    let activation = "on each (q: M::Counter)";
+    let formula = "always[0,1] holds(c.value = 0)";
+    let (package, clauses) =
+        counter::package_with_activated_clause(&document, &body, "C", activation, formula);
+    let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&package);
+    let unit = counter::unit_text(&(body + &counter::clause_text_on("C", activation, formula)))
+        .into_bytes();
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
+    let initial = vec![documents.start("s0", &[("c", 0)])];
+    crate::liveness_support::Fixture {
+        claims: crate::liveness_support::claims_of(&package),
+        package,
+        temporal_clock_selections,
+        clauses,
+        documents,
+        initial,
+        keys: vec!["c"],
+        unit,
+    }
+}
+
+/// A bounded `on each` clause can open a new window at the last supplied
+/// position even when the prefix length reaches the origin's horizon.
+#[trace("FSpec-FR-331-AC-87")]
+#[test]
+fn each_activation_at_horizon_end_keeps_finite_prefix_open() {
+    let fixture = each_activation_fixture();
+    let (prefix, _) = walk(&fixture, &[("setTo", 0)]);
+    let payload = TemporalCounterexample {
+        initial_state: 0,
+        prefix,
+        over_binding: Some(ModelInstance {
+            population: crate::counter::key("counters"),
+            key: "c".to_owned(),
+        }),
+        fairness: fixture.clauses[0].fairness().to_vec(),
+        kind: CounterexampleKind::Formula,
+        lasso: None,
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    let (cause, ..) = refusal(replay_entry(&fixture, payload, false));
+    assert!(
+        matches!(
+            cause,
+            ModelTraceRefusal::PrefixShort {
+                horizon: 1,
+                positions: 2
+            }
+        ),
+        "{cause:?}"
+    );
+}
+
+/// Exact replay rejects a typed argument outside a random parameter's support.
+#[trace("FSpec-FR-485-AC-18")]
+#[test]
+fn exact_transition_replay_rejects_argument_outside_random_support() {
+    let body = format!(
+        "{}post SetTo using v on M::Counter::setTo {{ self.value = n }}\n\
+         random Counter::setTo(n) ~ {{ 0: 1 }};\n",
+        CONTRACT
+    );
+    let fixture = crate::liveness_support::fixture(
+        counter::document_with_ranged_parameter(),
+        &body,
+        "",
+        "always eventually holds(c.value = 0)",
+        &[("c", 0)],
+    );
+    let system = system(&fixture);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let initial = system
+        .try_initial(&mut exec)
+        .expect("the initial state is admitted")[0]
+        .clone();
+    let (operation, text) = system
+        .operations()
+        .into_iter()
+        .find(|(_, name, _)| *name == "setTo")
+        .map(|(_, name, text)| (name.to_owned(), text.to_owned()))
+        .expect("setTo is declared");
+    let valid = system
+        .successors(&initial, &mut exec)
+        .expect("the state expands")
+        .successors
+        .into_iter()
+        .find(|(transition, _)| transition.operation() == text)
+        .map(|(transition, _)| transition)
+        .expect("the supported setTo value is enabled");
+    assert_eq!(valid.arguments(), [r#"{"type":"integer","value":"0"}"#]);
+    let outside_support = ModelTransition::new(
+        text,
+        valid.receiver().map(str::to_owned),
+        vec![r#"{"type":"integer","value":"1"}"#.to_owned()],
+        filament_canonical::Limits::new(u64::MAX),
+    )
+    .expect("the typed argument is a canonical transition");
+    let cases = system
+        .operation_cases_for_transition(&initial, &outside_support, &|_| true, &mut exec)
+        .expect("exact application checks the supplied transition")
+        .expect("the operation is admitted");
+    assert!(cases.steps.is_empty(), "{operation}: {cases:?}");
+    assert_eq!(cases.enabled, 0, "{operation}: {cases:?}");
+}
+
+/// Exact replay checks references nested inside optional operation arguments.
+#[trace("FSpec-FR-485-AC-18")]
+#[test]
+fn exact_transition_replay_rejects_nested_option_with_missing_reference() {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&counter::document_with_ranged_parameter())
+            .expect("Counter document");
+    let parameter = &mut document["types"][1]["operations"][1]["params"][0];
+    parameter["typeRef"] = serde_json::json!(format!("ix://{}/Counter", counter::PACKAGE));
+    parameter["presence"] = serde_json::json!("optional");
+    parameter["nullable"] = serde_json::json!(true);
+    let fixture = crate::liveness_support::fixture(
+        serde_json::to_vec(&document).expect("optional reference document"),
+        "",
+        "",
+        "always eventually holds(c.value = 0)",
+        &[("c", 0)],
+    );
+    let system = system(&fixture);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let initial = system
+        .try_initial(&mut exec)
+        .expect("the initial state is admitted")[0]
+        .clone();
+    let operation = system
+        .operations()
+        .into_iter()
+        .find(|(_, name, _)| *name == "setTo")
+        .map(|(_, _, operation)| operation.to_owned())
+        .expect("setTo is declared");
+    let receiver = system
+        .successors(&initial, &mut exec)
+        .expect("the state expands")
+        .successors
+        .into_iter()
+        .next()
+        .and_then(|(transition, _)| transition.receiver().map(str::to_owned))
+        .expect("the state has a native receiver");
+    let reference: serde_json::Value =
+        serde_json::from_str(&receiver).expect("canonical receiver reference");
+    let live_argument = serde_json::json!({"type": "option", "value": reference});
+    let live = ModelTransition::new(
+        operation.clone(),
+        Some(receiver.clone()),
+        vec![serde_json::to_string(&live_argument).expect("live option argument")],
+        filament_canonical::Limits::new(u64::MAX),
+    )
+    .expect("the live typed argument is canonical");
+    let live_cases = system
+        .operation_cases_for_transition(&initial, &live, &|_| true, &mut exec)
+        .expect("exact application checks the live transition")
+        .expect("the operation and live reference are admitted");
+    assert!(live_cases.enabled > 0, "{live_cases:?}");
+    let mut missing_argument: serde_json::Value =
+        serde_json::from_str(&serde_json::to_string(&live_argument).expect("live JSON"))
+            .expect("live option value");
+    missing_argument["value"]["identity"] = serde_json::json!("missing");
+    let forged = ModelTransition::new(
+        operation,
+        Some(receiver),
+        vec![serde_json::to_string(&missing_argument).expect("forged option argument")],
+        filament_canonical::Limits::new(u64::MAX),
+    )
+    .expect("the typed argument is a canonical transition");
+    let cases = system
+        .operation_cases_for_transition(&initial, &forged, &|_| true, &mut exec)
+        .expect("exact application checks the supplied transition");
+    assert!(
+        cases
+            .as_ref()
+            .is_none_or(|cases| cases.steps.is_empty() && cases.enabled == 0),
+        "the missing nested reference is rejected: {cases:?}"
+    );
+}
+
+/// Exact replay admits a state-present subtype reference for a base parameter.
+#[trace("FSpec-FR-485-AC-18")]
+#[test]
+fn exact_transition_replay_admits_reference_to_present_subtype() {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&counter::document_with_ranged_parameter())
+            .expect("Counter document");
+    let counter_type = format!("ix://{}/Counter", counter::PACKAGE);
+    let derived_type = format!("ix://{}/Derived", counter::PACKAGE);
+    document["types"][1]["operations"][1]["params"][0]["typeRef"] = serde_json::json!(counter_type);
+    document["types"][1]["operations"][1]["params"][0]["nullable"] = serde_json::json!(false);
+    document["types"]
+        .as_array_mut()
+        .expect("type declarations")
+        .push(serde_json::json!({
+            "identity": derived_type,
+            "displayName": "Derived",
+            "kind": {"module": counter::PACKAGE, "name": "object_type"},
+            "roles": [],
+            "origin": {"generated": {"generatorIdentity": derived_type, "generatorVersion": "1.0.0", "inputIdentities": [derived_type]}},
+            "constraints": [], "extensions": [], "unknownPolicy": "reject",
+            "supertypes": [counter_type], "fields": [], "operations": [], "relationships": []
+        }));
+    document["populations"][0]["members"] = serde_json::json!([derived_type]);
+    let mut fixture = crate::liveness_support::fixture(
+        serde_json::to_vec(&document).expect("subtype document"),
+        "",
+        "",
+        "always eventually holds(c.value = 0)",
+        &[],
+    );
+    fixture.initial = vec![fixture.documents.write(
+        "derived-start",
+        counter::PACKAGE,
+        vec![serde_json::json!({
+            "population": format!("ix://{}/counters", counter::PACKAGE),
+            "complete": true,
+            "objects": [{
+                "key": "c", "type": format!("ix://{}/Derived", counter::PACKAGE),
+                "fields": {"value": {"integer": "0"}}
+            }]
+        })],
+    )];
+    fixture.keys = vec!["c"];
+    let system = system(&fixture);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let initial = system
+        .try_initial(&mut exec)
+        .expect("the subtype initial state is admitted")[0]
+        .clone();
+    let operation = system
+        .operations()
+        .into_iter()
+        .find(|(_, name, _)| *name == "setTo")
+        .map(|(_, _, operation)| operation.to_owned())
+        .expect("setTo is declared");
+    let (transition, ordinary_post) = system
+        .successors(&initial, &mut exec)
+        .expect("the subtype state expands")
+        .successors
+        .into_iter()
+        .find(|(transition, _)| transition.operation() == operation)
+        .expect("the base-typed parameter accepts the subtype reference");
+    let ordinary_post_key = key_of(&system, &ordinary_post);
+    let cases = system
+        .operation_cases_for_transition(&initial, &transition, &|_| true, &mut exec)
+        .expect("exact application checks the supplied transition")
+        .expect("the operation is admitted");
+    assert_eq!(cases.enabled, 1, "{cases:?}");
+    assert!(
+        cases
+            .steps
+            .iter()
+            .any(|step| key_of(&system, &step.post) == ordinary_post_key),
+        "the exact result includes the ordinary subtype witness: {cases:?}"
+    );
 }
 
 /// The reference-literal source route, which bypasses `ModelTraceSubject`.

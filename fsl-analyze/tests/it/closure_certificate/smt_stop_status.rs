@@ -233,22 +233,38 @@ fn linked_temporal_result(
     property: &str,
     reply: LinkedTemporal,
 ) -> fsl_analyze::analyze::AnalyzeOutcome {
-    use fsl_analyze::analyze::{analyze, AnalyzeRequest, BackendTool, Engine, NegotiatedItem};
-    use fsl_route::{
-        BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
-    };
-
     let world = world(CONTRACT, &[("c", 0)]);
-    let package = crate::counter::bounded_package_with_clauses(
+    let package = std::sync::Arc::new(crate::counter::bounded_package_with_clauses(
         &world.documents.document,
         &[("Bounded", "", property)],
-    );
+    ));
     let source = (crate::counter::unit_text("")
         + &crate::counter::clause_text("Bounded", "", property))
         .replace(
             "filament.temporal.infinite-trace/v1",
             "filament.temporal.event-position.false-extension/v1",
         );
+    let letters = crate::counter::Letters {
+        atom: |value| Some(value <= 3),
+    };
+    linked_temporal_result_in_world(world, package, source, property, reply, 3, &letters, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn linked_temporal_result_in_world(
+    world: super::World,
+    package: std::sync::Arc<fsl_package::CheckedPackage>,
+    source: String,
+    property: &str,
+    reply: LinkedTemporal,
+    max_depth: usize,
+    letters: &dyn fsl_eval::model_subject::ModelLetters,
+    max_candidates: Option<u64>,
+) -> fsl_analyze::analyze::AnalyzeOutcome {
+    use fsl_analyze::analyze::{analyze, AnalyzeRequest, BackendTool, Engine, NegotiatedItem};
+    use fsl_route::{
+        BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
+    };
     let clause = &package.checked().temporal_clauses()[0];
     let claim = fsl_replay::node_occurrence(clause);
     let backend = BackendId::new("smt-fixture");
@@ -280,7 +296,7 @@ fn linked_temporal_result(
     let mut item = ClaimItem::new(
         &package,
         RequestIndex::new(7),
-        claim,
+        claim.clone(),
         Capability::TemporalSatisfaction,
         ExtentClassification::Bounded,
         exec.bounds(),
@@ -289,21 +305,22 @@ fn linked_temporal_result(
     .unwrap();
     item.backend = Some(backend);
     item.candidates = vec![candidate.clone()];
-    item.form = Some(ItemForm::Temporal(TemporalItem {
-        max_depth: Some(3),
+    let mut temporal = TemporalItem {
+        max_depth: Some(max_depth),
         smt_max_solver_steps: std::num::NonZeroU64::new(1),
         smt_max_solver_time: std::num::NonZeroU64::new(5),
         ..TemporalItem::default()
-    }));
-    let letters = crate::counter::Letters {
-        atom: |value| Some(value <= 3),
     };
+    if let Some(max_candidates) = max_candidates {
+        temporal.max_candidates = max_candidates;
+    }
+    item.form = Some(ItemForm::Temporal(temporal));
     let subject = world
         .request_in(
             &package,
             ModelCheckItem::Clause {
                 clause: clause.clause(),
-                letters: &letters,
+                letters,
             },
             Some(&item.claim),
         )
@@ -341,6 +358,38 @@ fn linked_temporal_result(
     .into_value();
     assert_eq!(result.records[0].request_index(), RequestIndex::new(7));
     result
+}
+
+struct HitLetters;
+
+impl fsl_eval::model_subject::ModelLetters for HitLetters {
+    crate::letters::unguarded!();
+
+    fn reads(
+        &self,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::letters::Reads {
+        crate::letters::unread()
+    }
+
+    fn atom(
+        &self,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
+        instance: &fsl_eval::model_subject::ModelInstance,
+        state: &fsl_eval::simulation::model::ModelSimState,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
+        let value = state.state().populations[&crate::counter::key("counters")]
+            [instance.key.as_str()]
+            .fields[&crate::counter::key("Counter/hit")]
+            .as_ref();
+        match value {
+            filament_exact::Value::Boolean(false) => Ok(fsl_eval::temporal::AtomReading::True),
+            filament_exact::Value::Boolean(true) => Ok(fsl_eval::temporal::AtomReading::False),
+            other => panic!("hit is not Boolean: {other:?}"),
+        }
+    }
 }
 
 #[test]
@@ -495,6 +544,335 @@ fn linked_temporal_model_refutation_requires_native_replay() {
 }
 
 #[test]
+#[trace("FR-950-AC-6", "FR-315-AC-71")]
+fn linked_temporal_symbolic_parameter_model_decodes_transition_and_post_state() {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&crate::counter::document(true)).expect("Counter document");
+    document["types"][0]["constraints"][1]["operands"]["value"] = serde_json::json!("70000");
+    document["types"][1]["operations"]
+        .as_array_mut()
+        .expect("Counter operations")
+        .remove(0);
+    document["types"][1]["operations"][0]["params"][0]["typeRef"] =
+        serde_json::json!("ix://test/counter/Level");
+    let mut boolean_parameter = document["types"][1]["operations"][0]["params"][0].clone();
+    boolean_parameter["identity"] = serde_json::json!("ix://test/counter/Counter/setTo/flag");
+    boolean_parameter["name"] = serde_json::json!("flag");
+    boolean_parameter["typeRef"] = serde_json::json!("ix://filament/native/Boolean");
+    document["types"][1]["operations"][0]["params"]
+        .as_array_mut()
+        .expect("setTo parameters")
+        .push(boolean_parameter);
+    document["types"][1]["fields"][0]["typeRef"] =
+        serde_json::json!("ix://filament/native/Boolean");
+    let document = serde_json::to_vec(&document).expect("wide parameter document");
+    let body = "post SetTo using v on M::Counter::setTo { self.value = (n = 70000) and flag }\n";
+    let package = crate::counter::package_with_clauses(
+        &document,
+        body,
+        &[("Bounded", "", "always[0,1] holds(not c.value)")],
+    );
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
+    let initial = vec![documents.write(
+        "s0",
+        "test/counter",
+        vec![serde_json::json!({
+            "population": "ix://test/counter/counters", "complete": true,
+            "objects": [{"key": "c", "type": "ix://test/counter/Counter",
+                "fields": {"value": {"boolean": false}}}]
+        })],
+    )];
+    let world = World {
+        package: std::sync::Arc::clone(&package.0),
+        documents,
+        initial,
+        extra: ClosureExtra {
+            body: body.to_owned(),
+            keys: vec!["c"],
+            check_mode: CheckMode::Linked,
+        },
+    };
+    let [node] = package.0.checked().temporal_clauses() else {
+        panic!("one bounded clause");
+    };
+    let claim = fsl_replay::node_occurrence(node);
+    let letters = crate::counter::Letters {
+        atom: |_| Some(true),
+    };
+    let clock_selections = fsl_replay::spine::request_model_selections(&package.0)
+        .expect("the clause clock selection is valid");
+    let mut certificate_request = world.request_in(
+        &package.0,
+        ModelCheckItem::Clause {
+            clause: node.clause(),
+            letters: &letters,
+        },
+        Some(&claim),
+    );
+    certificate_request.temporal_clock_selections = &clock_selections;
+    let backend = BackendId::new("smt-fixture");
+    let item = ClaimItem {
+        request_index: RequestIndex::new(0),
+        claim: claim.clone(),
+        kind: Capability::TemporalSatisfaction,
+        extent: ExtentClassification::Bounded,
+        backend: Some(backend.clone()),
+        candidates: Vec::new(),
+        options: ItemOptions {
+            required: true,
+            ..Default::default()
+        },
+        form: Some(ItemForm::Temporal(TemporalItem {
+            max_depth: Some(1),
+            ..Default::default()
+        })),
+    };
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let bound = fsl_analyze::model_check::smt::BoundSmtProofRequest::new(
+        &item,
+        backend,
+        certificate_request,
+        &exec,
+    )
+    .expect("the request identity is valid")
+    .expect("the checked occurrence is bound");
+    let model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun s0.c.value () Bool false)\n (define-fun s1.c.value () Bool true)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
+    let counterexample = bound
+        .initial_model_counterexample(model, &mut exec)
+        .expect("the scalar model decodes")
+        .expect("the model identifies a native initial state and step");
+    assert_eq!(counterexample.initial_state, 0);
+    let [step] = counterexample.prefix.as_slice() else {
+        panic!("the one-step model produces exactly one prefix step");
+    };
+    assert_eq!(
+        step.transition.arguments(),
+        &[
+            r#"{"type":"integer","value":"70000"}"#,
+            r#"{"type":"boolean","value":true}"#,
+        ]
+    );
+    assert!(
+        step.post_state
+            .as_bytes()
+            .windows(b"true".len())
+            .any(|window| window == b"true"),
+        "the decoded native post-state key retains the SMT model's Boolean state"
+    );
+
+    let padded_model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool true)\n (define-fun s0.c.value () Bool false)\n (define-fun s1.c.value () Bool true)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
+    let padded = bound
+        .initial_model_counterexample(padded_model, &mut exec)
+        .expect("the end-marked scalar model decodes")
+        .expect("the model identifies a native initial state");
+    assert!(
+        padded.prefix.is_empty(),
+        "h1=true marks s1 as padding even when its state and operation constants exist"
+    );
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FR-315-AC-69", "FR-315-AC-71")]
+fn linked_temporal_unbounded_parameter_uses_direct_native_application() {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&crate::counter::document(true)).expect("Counter document");
+    document["types"][1]["operations"]
+        .as_array_mut()
+        .expect("Counter operations")
+        .remove(0);
+    let mut boolean_parameter = document["types"][1]["operations"][0]["params"][0].clone();
+    boolean_parameter["identity"] = serde_json::json!("ix://test/counter/Counter/setTo/flag");
+    boolean_parameter["name"] = serde_json::json!("flag");
+    boolean_parameter["typeRef"] = serde_json::json!("ix://filament/native/Boolean");
+    document["types"][1]["operations"][0]["params"]
+        .as_array_mut()
+        .expect("setTo parameters")
+        .push(boolean_parameter);
+    document["types"][1]["fields"][0]["typeRef"] =
+        serde_json::json!("ix://filament/native/Boolean");
+    let document = serde_json::to_vec(&document).expect("unbounded parameter document");
+    let body = "post SetTo using v on M::Counter::setTo { self.value = (n = 70000) and flag }\n";
+    let package = crate::counter::package_with_clauses(
+        &document,
+        body,
+        &[("Bounded", "", "always[0,1] holds(not c.value)")],
+    );
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
+    let initial = vec![documents.write(
+        "s0",
+        "test/counter",
+        vec![serde_json::json!({
+            "population": "ix://test/counter/counters", "complete": true,
+            "objects": [{"key": "c", "type": "ix://test/counter/Counter",
+                "fields": {"value": {"boolean": false}}}]
+        })],
+    )];
+    let world = World {
+        package: std::sync::Arc::clone(&package.0),
+        documents,
+        initial,
+        extra: ClosureExtra {
+            body: body.to_owned(),
+            keys: vec!["c"],
+            check_mode: CheckMode::Linked,
+        },
+    };
+    let [node] = package.0.checked().temporal_clauses() else {
+        panic!("one bounded clause");
+    };
+    let claim = fsl_replay::node_occurrence(node);
+    let letters = crate::counter::Letters {
+        atom: |_| Some(true),
+    };
+    let clock_selections = fsl_replay::spine::request_model_selections(&package.0)
+        .expect("the clause clock selection is valid");
+    let mut request = world.request_in(
+        &package.0,
+        ModelCheckItem::Clause {
+            clause: node.clause(),
+            letters: &letters,
+        },
+        Some(&claim),
+    );
+    request.temporal_clock_selections = &clock_selections;
+    let backend = BackendId::new("smt-fixture");
+    let item = ClaimItem {
+        request_index: RequestIndex::new(0),
+        claim: claim.clone(),
+        kind: Capability::TemporalSatisfaction,
+        extent: ExtentClassification::Bounded,
+        backend: Some(backend.clone()),
+        candidates: Vec::new(),
+        options: ItemOptions {
+            required: true,
+            ..Default::default()
+        },
+        form: Some(ItemForm::Temporal(TemporalItem {
+            max_depth: Some(1),
+            ..Default::default()
+        })),
+    };
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let bound =
+        fsl_analyze::model_check::smt::BoundSmtProofRequest::new(&item, backend, request, &exec)
+            .expect("the request identity is valid")
+            .expect("the checked occurrence is bound");
+    let model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun s0.c.value () Bool false)\n (define-fun s1.c.value () Bool true)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
+    let counterexample = bound
+        .initial_model_counterexample(model, &mut exec)
+        .expect("the scalar model decodes")
+        .expect("the model identifies a native initial state and step");
+    let [step] = counterexample.prefix.as_slice() else {
+        panic!("the one-step model produces exactly one prefix step");
+    };
+    assert_eq!(
+        step.transition.arguments(),
+        &[
+            r#"{"type":"integer","value":"70000"}"#,
+            r#"{"type":"boolean","value":true}"#,
+        ]
+    );
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FR-128-AC-20", "FR-315-AC-71")]
+fn linked_temporal_wide_parameter_refutation_settles_and_replays_exactly() {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&crate::counter::document(true)).expect("Counter document");
+    document["types"][0]["constraints"][1]["operands"]["value"] = serde_json::json!("70000");
+    document["types"][1]["operations"]
+        .as_array_mut()
+        .expect("Counter operations")
+        .remove(0);
+    document["types"][1]["operations"][0]["params"][0]["typeRef"] =
+        serde_json::json!("ix://test/counter/Level");
+    document["types"][1]["fields"][0]["identity"] =
+        serde_json::json!("ix://test/counter/Counter/hit");
+    document["types"][1]["fields"][0]["name"] = serde_json::json!("hit");
+    document["types"][1]["fields"][0]["typeRef"] =
+        serde_json::json!("ix://filament/native/Boolean");
+    document["types"][1]["operations"][0]["frame"]["modifies"][0] =
+        serde_json::json!("ix://test/counter/Counter/hit");
+    let document = serde_json::to_vec(&document).expect("wide parameter document");
+    let body = "pre CanSet using v on M::Counter::setTo { not self.hit }\n\
+                post SetTo using v on M::Counter::setTo { self.hit = (n = 70000) }\n";
+    let property = "always[0,1] holds(c.hit = false)";
+    let package = std::sync::Arc::new(crate::counter::bounded_package_with_body_and_clauses(
+        &document,
+        body,
+        &[("Bounded", "", property)],
+    ));
+    let source = (crate::counter::unit_text(
+        &(body.to_owned() + &crate::counter::clause_text("Bounded", "", property)),
+    ))
+    .replace(
+        "filament.temporal.infinite-trace/v1",
+        "filament.temporal.event-position.false-extension/v1",
+    );
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
+    let initial = vec![documents.write(
+        "s0",
+        crate::counter::PACKAGE,
+        vec![serde_json::json!({
+            "population": "ix://test/counter/counters",
+            "complete": true,
+            "objects": [{
+                "key": "c",
+                "type": "ix://test/counter/Counter",
+                "fields": {"hit": {"boolean": false}}
+            }]
+        })],
+    )];
+    let world = super::World {
+        package: std::sync::Arc::clone(&package),
+        documents,
+        initial,
+        extra: super::ClosureExtra {
+            body: body.to_owned(),
+            keys: vec!["c"],
+            check_mode: CheckMode::Linked,
+        },
+    };
+    let model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun h2 () Bool true)\n (define-fun h3 () Bool true)\n (define-fun s0.c.hit () Bool false)\n (define-fun s1.c.hit () Bool true)\n (define-fun s2.c.hit () Bool true)\n (define-fun s3.c.hit () Bool true)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
+    let letters = HitLetters;
+    let result = linked_temporal_result_in_world(
+        world,
+        package,
+        source,
+        property,
+        LinkedTemporal::Model(model),
+        3,
+        &letters,
+        Some(2),
+    );
+    assert!(matches!(result.records[0].value(), TerminalValue::Refuted));
+    let [counterexample] = result.counterexamples.as_slice() else {
+        panic!("the linked settlement retains its one refuted witness");
+    };
+    let fsl_analyze::analyze::Counterexample::Temporal { counterexample, .. } =
+        &counterexample.counterexample
+    else {
+        panic!("the witness is a temporal counterexample");
+    };
+    let [step] = counterexample.prefix.as_slice() else {
+        panic!("the witness replays exactly one step");
+    };
+    assert_eq!(
+        step.transition.arguments(),
+        &[r#"{"type":"integer","value":"70000"}"#]
+    );
+    assert!(
+        step.post_state
+            .as_bytes()
+            .windows(b"true".len())
+            .any(|window| window == b"true"),
+        "the replayed post-key retains the Boolean hit"
+    );
+}
+
+#[test]
 #[trace("FR-950-AC-6", "FR-315-AC-68")]
 fn linked_temporal_unprepared_checker_stop_is_retained() {
     let result = linked_temporal_result(
@@ -597,19 +975,20 @@ impl fsl_analyze::provider::ExternalProvider for MixedLinked {
             let ProviderTarget::Temporal(inductive) = &request.targets()[1] else {
                 panic!("the inductive item shares the selected batch")
             };
-            let evidence = |bound,
-                            exec: &mut fsl_eval::context::EvalContext<'_>,
-                            owner: &mut fsl_foundation::budget::OutputAdmission| {
-                fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
-                    bound,
-                    Err(SolverStatus::Unknown),
-                    Vec::new(),
-                    inductive.certificate_limits(),
-                    owner,
-                    exec,
-                )
-                .unwrap()
-            };
+            let evidence =
+                |bound,
+                 exec: &mut fsl_eval::context::EvalContext<'_>,
+                 owner: &mut fsl_foundation::budget::OutputAdmission| {
+                    fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+                        bound,
+                        Err(SolverStatus::Unknown),
+                        Vec::new(),
+                        inductive.certificate_limits(),
+                        owner,
+                        exec,
+                    )
+                    .unwrap()
+                };
             assert!(request
                 .temporal_smt_answer(second, evidence(&bound, &mut exec, owner))
                 .is_err());

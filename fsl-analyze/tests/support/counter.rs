@@ -13,15 +13,15 @@ use filament_semantic_value::checking::CheckMode;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{ObjectId, ObjectReference, Value, ValueLimits};
-use fsl_eval::context::EvalContext;
-use fsl_replay_base::test_support::prelude::FixtureContext;
 use filament_semantic_value::checking::CheckingLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, PopulationUniverse,
 };
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
@@ -338,6 +338,31 @@ pub(crate) fn bounded_package_with_clauses(
     CheckedPackage::link(graph)
 }
 
+/// A bounded-profile package with a body and the clauses `declared`.
+pub(crate) fn bounded_package_with_body_and_clauses(
+    document: &[u8],
+    body: &str,
+    declared: &[(&str, &str, &str)],
+) -> CheckedPackage {
+    let text = declared
+        .iter()
+        .fold(unit_text(body), |text, (name, fairness, formula)| {
+            text + &clause_text(name, fairness, formula)
+        })
+        .replace(
+            "filament.temporal.infinite-trace/v1",
+            "filament.temporal.event-position.false-extension/v1",
+        );
+    let graph = declarations_from_text(document, text.clone())
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
+    CheckedPackage::link(graph)
+}
+
 /// A package declaring the event-position clauses `bounded` and the
 /// infinite-trace clauses `infinite` together (name, fairness, formula).
 pub(crate) fn mixed_package_with_clauses(
@@ -603,8 +628,7 @@ pub(crate) fn reference(
     ObjectReference::construct(
         universe,
         effective,
-        ObjectId::construct(object.to_owned(), context.bounds(), context.storage())
-            .expect("an id"),
+        ObjectId::construct(object.to_owned(), context.bounds(), context.storage()).expect("an id"),
         context.bounds(),
         context.storage(),
     )
