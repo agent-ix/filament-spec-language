@@ -73,7 +73,7 @@ fn production(c: &mut Criterion) {
         let (layout, state, packed) = packed_fixture(&system, &bounds);
         let label = format!("{category}/{objects}x{fields}");
         let total_fields = objects.saturating_mul(fields);
-        let mut key_ctx = route::root(&bounds);
+        let key_ctx = route::root(&bounds);
         let native_state_bytes = state
             .retained_bytes(key_ctx.bounds(), key_ctx.builder())
             .expect("native state measurement succeeds")
@@ -170,7 +170,7 @@ fn measured_production_rows(
     }
     assert_eq!(slots.len(), 3, "fixture has three bounded integer fields");
 
-    let mut storage = route::root(bounds);
+    let storage = route::root(bounds);
     let mut states = Vec::new();
     let mut estimates = Vec::new();
     estimates
