@@ -2,7 +2,7 @@
 //! Admit the children of each Exact type in the existing program arena.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeOwner, CheckedOccurrenceRole, CheckedPackageV2,
+    CheckedNodeId, CheckedNodeOwner, CheckedOccurrenceRole, CheckedPackageV2, CheckedTerm,
     ExactTypeProjectionBoundedError, SelectedExactIdentities, SelectedExactIdentity,
     SelectedModelUnionRow, SelectedRecordView, SelectedSourceUnionRow,
 };
@@ -131,6 +131,17 @@ pub trait Declarations<'a> {
     ) -> Option<&'a ValueType> {
         None
     }
+    /// Read the original lexical binder of this checked query.
+    /// An unused binder has no reached parameter node.
+    fn query_binder(
+        &self,
+        _original: Occurrence<'a>,
+        _query: &'a CheckedTerm,
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<'a, Option<&'a CheckedNodeId>> {
+        Ok(None)
+    }
     /// The original declaration of a named type, if it is available.
     fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>>;
     /// Visit proper record descendants from the original declaration
@@ -214,6 +225,17 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<'a, ShapeId> {
+        self.project_shape_with_reference(read, declarations, bounds, storage, None)
+    }
+
+    pub(crate) fn project_shape_with_reference(
+        &mut self,
+        read: ReadSite<'a>,
+        declarations: &impl Declarations<'a>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        reference_source: Option<ReferenceDomain<'a>>,
+    ) -> Result<'a, ShapeId> {
         let mut work = Projection {
             builder: self,
             declarations,
@@ -224,6 +246,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             nominal: Vec::new(),
             positions: Vec::new(),
             position: None,
+            reference_source,
             scratch: storage.reserve(0)?,
             retained: storage.reserve(0)?,
         };
@@ -255,6 +278,7 @@ struct Projection<'work, 'a, J, S, A, D> {
     nominal: Vec<(&'a NodeKey, ShapeId, Option<usize>, bool)>,
     positions: Vec<DomainPosition<'a>>,
     position: Option<usize>,
+    reference_source: Option<ReferenceDomain<'a>>,
     scratch: StorageLease,
     retained: StorageLease,
 }
@@ -440,11 +464,20 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             ShapeInput::Bytes => self.sequence(ScalarLaw::Octet, Size::Mathematical)?,
             ShapeInput::Json => self.json(id)?,
             ShapeInput::Ref(target) => {
-                let domain = self
-                    .declarations
-                    .reference(self.site(ty))?
-                    .filter(|domain| domain.target() == target)
-                    .ok_or_else(missing)?;
+                let domain = if self.position.is_none() {
+                    self.reference_source
+                        .map(|source| source.with_target(target))
+                } else {
+                    None
+                };
+                let domain = match domain {
+                    Some(domain) => domain,
+                    None => self
+                        .declarations
+                        .reference(self.site(ty))?
+                        .filter(|domain| domain.target() == target)
+                        .ok_or_else(missing)?,
+                };
                 Shape::Ref(domain)
             }
             ShapeInput::Population(cap) => {

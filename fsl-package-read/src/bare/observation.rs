@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_contract_model::CheckedTerm;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeOwner, CheckedOccurrenceRole, CheckedPackageV2, RequirementItemRow,
     RequirementRecord, SelectedExactIdentities, SelectedExactIdentity,
@@ -669,6 +670,16 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         subject: &CheckedNodeId,
     ) -> Option<&'a ValueType> {
         self.declarations.inferred_type(package, subject)
+    }
+
+    fn query_binder(
+        &self,
+        original: Occurrence<'a>,
+        query: &'a CheckedTerm,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<&'a CheckedNodeId>, ProofRefusal<'a>> {
+        crate::original_query_binder(original, query, bounds, storage)
     }
 
     fn nominal(&self, key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {

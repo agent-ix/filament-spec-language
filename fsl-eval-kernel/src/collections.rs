@@ -8,7 +8,7 @@
 use ix_trace_rs::implements;
 use std::cmp::Ordering;
 
-use filament_checked::node::Visit;
+pub use filament_checked::node::Visit;
 use filament_exact::{
     compare_keys, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
     form, form_grouped, member_equal, Bounds, CollectionKind, CollectionType, CollectionValue,

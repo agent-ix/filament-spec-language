@@ -8,8 +8,8 @@ use filament_contract_model::{
 use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
 
-use crate::law::{CatalogLaw, ExactApplication, Law};
-use crate::shape::{Declarations, Shape};
+use crate::law::{CatalogLaw, ExactApplication, Law, OperationId};
+use crate::shape::{Declarations, ReferenceDomain, Shape};
 
 use super::control::{self, Conditional, Demand};
 use super::storage as memory;
@@ -32,6 +32,7 @@ pub(super) const fn canonical_scalar_domain(domain: &ValueType) -> Option<&'stat
 
 mod branch;
 mod construct;
+mod query;
 mod scoped;
 
 #[derive(Clone, Copy)]
@@ -81,6 +82,14 @@ enum Step<'a> {
         target: Target<'a>,
         first: usize,
     },
+    Upcast {
+        term: &'a CheckedTerm,
+        law: CatalogLaw<'a>,
+        path: &'a CheckedTerm,
+        result_type: &'a CheckedNodeId,
+        placement: Placement<'a>,
+        first: usize,
+    },
     ConstructUnion {
         source: &'a CheckedTerm,
         tag: crate::shape::Tag,
@@ -100,6 +109,20 @@ enum Step<'a> {
         target: Target<'a>,
         first: usize,
         child: Child,
+    },
+    BeginQuery {
+        term: &'a CheckedTerm,
+        law: CatalogLaw<'a>,
+        target: Target<'a>,
+        first: usize,
+    },
+    EndQuery {
+        term: &'a CheckedTerm,
+        law: CatalogLaw<'a>,
+        target: Target<'a>,
+        first: usize,
+        child: Child,
+        binder: Option<&'a CheckedNodeId>,
     },
     Choose {
         term: &'a CheckedTerm,
@@ -164,6 +187,16 @@ pub(super) fn condition<'a, J, S, A>(
                 target,
                 first,
             } => compiler.apply(term, law, target, first)?,
+            Step::Upcast {
+                term,
+                law,
+                path,
+                result_type,
+                placement,
+                first,
+            } => {
+                compiler.upcast(term, law, (path, result_type, placement), first)?;
+            }
             Step::ConstructUnion {
                 tag,
                 payload,
@@ -189,6 +222,24 @@ pub(super) fn condition<'a, J, S, A>(
                 child,
             } => {
                 compiler.end_binding(term, law, target, first, child)?;
+            }
+            Step::BeginQuery {
+                term,
+                law,
+                target,
+                first,
+            } => {
+                compiler.begin_query(term, law, target, first)?;
+            }
+            Step::EndQuery {
+                term,
+                law,
+                target,
+                first,
+                child,
+                binder,
+            } => {
+                compiler.end_query(term, law, target, first, (child, binder))?;
             }
             Step::Choose {
                 term,
@@ -236,7 +287,7 @@ struct Compiler<'a, 'work, J, S, A, D> {
     pending: Vec<Step<'a>>,
     operands: Vec<Operand<'a>>,
     arms: Vec<Arm<'a>>,
-    locals: Vec<(&'a CheckedNodeId, Operand<'a>)>,
+    locals: Vec<(Option<&'a CheckedNodeId>, Operand<'a>)>,
     scratch: StorageLease,
 }
 
@@ -302,18 +353,61 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     if matches!(
                         step,
                         Step::Apply { term: active, .. }
+                        | Step::Upcast { term: active, .. }
                         | Step::BindLocal { term: active, .. }
                         | Step::EndBinding { term: active, .. }
+                        | Step::BeginQuery { term: active, .. }
+                        | Step::EndQuery { term: active, .. }
                         | Step::Choose { term: active, .. }
                         | Step::Join { term: active, .. } if std::ptr::eq(*active, term)
                     ) {
                         return Err(self.missing());
                     }
                 }
-                let target = self.result_site(path, result_type, placement)?;
                 let first = self.operands.len();
+                if operation
+                    .read()
+                    .ok()
+                    .and_then(|operation| OperationId::from_identity(operation.identity))
+                    == Some(OperationId::ReferenceUpcast)
+                {
+                    let law = CatalogLaw::exact(operation).ok_or_else(|| self.missing())?;
+                    let [operand] = arguments.as_slice() else {
+                        return Err(self.invalid());
+                    };
+                    self.enqueue(Step::Upcast {
+                        term,
+                        law,
+                        path,
+                        result_type,
+                        placement,
+                        first,
+                    })?;
+                    self.enqueue(Step::Visit {
+                        term: operand,
+                        placement: Placement::Inferred,
+                    })?;
+                    return Ok(());
+                }
+                let target = self.result_site(path, result_type, placement)?;
                 if let Some(law) = CatalogLaw::scoped_binding(operation) {
                     return self.begin_binding(term, law, target, first);
+                }
+                if let Some(law) = CatalogLaw::collection_query(operation) {
+                    let [source, CheckedTerm::Binding { .. }] = arguments.as_slice() else {
+                        return Err(self.invalid());
+                    };
+                    self.enqueue(Step::BeginQuery {
+                        term,
+                        law,
+                        target,
+                        first,
+                    })?;
+                    self.enqueue(Step::Visit {
+                        term: source,
+                        placement: Placement::Inferred,
+                    })?;
+                    return Ok(());
                 }
                 if let Some(demand) = control::conditional(operation) {
                     if arguments.len() != demand.arity {
@@ -382,9 +476,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         };
         for (position, (binder, operand)) in self.locals.iter().enumerate().rev() {
             self.bounds.poll()?;
-            if location
-                .package()
-                .structural_key(binder)
+            if binder
+                .and_then(|binder| location.package().structural_key(binder))
                 .is_some_and(|binder| std::ptr::eq(binder, key))
             {
                 return Ok(Some(Operand {
@@ -474,6 +567,16 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         type_id: &CheckedNodeId,
         placement: Placement<'a>,
     ) -> Result<Target<'a>, ProofRefusal<'a>> {
+        self.result_site_with_reference(path, type_id, placement, None)
+    }
+
+    fn result_site_with_reference(
+        &mut self,
+        path: &'a CheckedTerm,
+        type_id: &CheckedNodeId,
+        placement: Placement<'a>,
+        reference_source: Option<ReferenceDomain<'a>>,
+    ) -> Result<Target<'a>, ProofRefusal<'a>> {
         let projected = self.project_type(type_id)?;
         let expected = match placement {
             Placement::Root => Some((self.target.0, self.target.1, self.original.domain())),
@@ -513,9 +616,13 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             path,
             domain,
         );
-        let shape =
-            self.builder
-                .project_shape(read, self.declarations, self.bounds, self.storage)?;
+        let shape = self.builder.project_shape_with_reference(
+            read,
+            self.declarations,
+            self.bounds,
+            self.storage,
+            reference_source,
+        )?;
         memory::reserve(&mut self.builder.sites, 1, self.retained, self.storage)?;
         let site = self.builder.site(read, shape)?;
         Ok((site, shape, domain))
@@ -556,6 +663,26 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         );
         memory::reserve(&mut self.builder.sites, 1, self.retained, self.storage)?;
         Ok(self.builder.site(read, shape)?)
+    }
+
+    fn upcast(
+        &mut self,
+        term: &'a CheckedTerm,
+        law: CatalogLaw<'a>,
+        (path, result_type, placement): (&'a CheckedTerm, &'a CheckedNodeId, Placement<'a>),
+        first: usize,
+    ) -> Result<(), ProofRefusal<'a>> {
+        let [operand] = &self.operands[first..] else {
+            return Err(self.invalid());
+        };
+        let shape = self.builder.slots[operand.slot.ordinal() as usize];
+        let Some(Shape::Ref(source)) = self.builder.shapes[shape.ordinal() as usize].as_ref()
+        else {
+            return Err(self.invalid());
+        };
+        let target =
+            self.result_site_with_reference(path, result_type, placement, Some(*source))?;
+        self.apply(term, law, target, first)
     }
 
     fn apply(

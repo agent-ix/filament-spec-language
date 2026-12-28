@@ -10,6 +10,8 @@ use filament_exact::{
 };
 use ix_trace_rs::implements;
 
+pub use fsl_eval_kernel::collections::Visit as CollectionVisit;
+
 use crate::term::{Instantiation, Occurrence, Profile, ShapeId};
 
 mod ieee;
@@ -189,6 +191,29 @@ impl<'a> CatalogLaw<'a> {
             profile: None,
             quantity: None,
         })
+    }
+
+    pub(crate) fn collection_query(checked: &'a CheckedApplicationOperation) -> Option<Self> {
+        let operation = OperationId::from_identity(checked.read().ok()?.identity)?;
+        let law = Self {
+            operation,
+            checked,
+            profile: None,
+            quantity: None,
+        };
+        law.collection_visit()?;
+        Some(law)
+    }
+
+    /// The checked query's native collection visit, when it has a single body binder.
+    pub fn collection_visit(&self) -> Option<CollectionVisit> {
+        match self.operation {
+            OperationId::CollectionCount => Some(CollectionVisit::Count),
+            OperationId::CollectionExists => Some(CollectionVisit::Exists),
+            OperationId::CollectionFilter => Some(CollectionVisit::Filter),
+            OperationId::CollectionForall => Some(CollectionVisit::Forall),
+            _ => None,
+        }
     }
 
     /// The operation's original catalog identity.

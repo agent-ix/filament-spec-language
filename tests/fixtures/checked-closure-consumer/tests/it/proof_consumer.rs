@@ -137,6 +137,15 @@ impl<'a> Declarations<'a> for OriginalTypes<'a> {
         let (original, types, units) = self.quantity_scope?;
         std::ptr::eq(original, package).then_some((types, units))
     }
+    fn query_binder(
+        &self,
+        original: Occurrence<'a>,
+        query: &'a CheckedTerm,
+        bounds: &filament_exact::Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<&'a filament_contract_model::CheckedNodeId>, ProofRefusal<'a>> {
+        fsl_package::original_query_binder(original, query, bounds, storage)
+    }
     fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>> {
         self.nominal
             .and_then(|(original, nominal)| (key == original).then_some(nominal))

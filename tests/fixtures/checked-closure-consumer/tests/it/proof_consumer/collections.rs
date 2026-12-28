@@ -5,6 +5,80 @@ use super::*;
 
 #[test]
 #[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_collection_quantifier_repeats_the_body_and_short_circuits_before_a_stop() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function allPositive using v(items: Sequence<Integer>[0, 4]): Boolean pure {
+    forall(element in items: if element < 0 then false else 8 div element > 0)
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+        let program = goal.program();
+        let iteration = program
+            .blocks()
+            .iter()
+            .flat_map(|block| block.body())
+            .find(|instruction| matches!(instruction.operation(), Op::Iterate(_, _)))
+            .expect("the original forall has one checked iteration");
+        let Op::Iterate(bound, law) = iteration.operation() else {
+            unreachable!()
+        };
+        assert_eq!(program.bound(bound.ordinal()).unwrap().0, *bound);
+        assert!(
+            matches!(program.law(*law), Some(fsl_proof_ir::law::Law::Catalog(law))
+            if law.collection_visit() == Some(fsl_proof_ir::law::CollectionVisit::Forall))
+        );
+        let [(body, captures)] = iteration.children() else {
+            panic!("one explicitly bound query body");
+        };
+        let params = program.blocks()[body.ordinal() as usize].params();
+        assert_eq!(params.len(), captures.len() + 1);
+        assert!(params.last().unwrap().0.site().is_none());
+
+        let read = program
+            .site_instructions()
+            .find(|instruction| matches!(instruction.operation(), Op::Read))
+            .unwrap();
+        let ValueType::Collection(domain) = read.site().unwrap().read().domain() else {
+            panic!("the parameter has its declared collection type");
+        };
+        for (items, expected) in [
+            (&[][..], Some(true)),
+            (&[2_i64, 1][..], Some(true)),
+            (&[2, -1, 0][..], Some(false)),
+            (&[2, 0, -1][..], None),
+        ] {
+            let filament_exact::Outcome::Completed(argument) = form_collection(
+                domain,
+                items
+                    .iter()
+                    .map(|value| Value::Integer(Integer::from(*value)))
+                    .collect(),
+                &bounds,
+                &storage,
+            ) else {
+                panic!("fixture collection must admit")
+            };
+            let result = goal
+                .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds, &storage).unwrap(), ()))
+                .unwrap();
+            match expected {
+                Some(expected) => assert!(
+                    matches!(result, Eval::Val(GoalValue::Defined(Value::Boolean(actual)), ()) if actual == expected)
+                ),
+                None => assert!(
+                    matches!(result, Eval::Undefined(reached, _) if reached != iteration.site())
+                ),
+            }
+        }
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
 fn generated_sequence_literal_preserves_the_original_operand_order() {
     let (bounds, storage) = execution();
     let source = r#"language "ix:native" edition "1-draft";

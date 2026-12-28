@@ -545,6 +545,10 @@ impl<'a> ReferenceDomain<'a> {
             .map(Some)
     }
 
+    pub(crate) fn with_target(self, target: &'a EffectiveId) -> Self {
+        Self { target, ..self }
+    }
+
     /// Original declared member types and universes, including abstract bases.
     pub fn declared_types(&self) -> Option<&'a [(EffectiveId, UniverseId)]> {
         self.source.map(|source| source.declared)

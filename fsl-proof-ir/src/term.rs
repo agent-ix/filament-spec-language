@@ -838,8 +838,8 @@ pub enum Op {
     Branch,
     /// Evaluate one alternative selected by a checked tag.
     Switch(Box<[crate::shape::Tag]>),
-    /// Traverse the admitted extent with explicit body and exit.
-    Iterate(BoundId),
+    /// Traverse the admitted extent with its original cardinality, law and body.
+    Iterate(BoundId, LawId),
     /// Invoke the original selected call.
     Call(CallId),
     /// Project one observation at its original phase.
@@ -863,7 +863,8 @@ pub enum Op {
 /// An ordered typed output slot.
 pub type TypedSlot = (Slot, ShapeId);
 
-/// A child block with its arguments in the declared entry order.
+/// A child block with its captured arguments in the declared entry order.
+/// An iteration's formal element follows these arguments in the child block.
 pub type Child = (BlockId, Box<[Slot]>);
 
 #[derive(Debug)]
@@ -1813,6 +1814,23 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         })
     }
 
+    fn shape_bound(&self, shape: ShapeId) -> Option<BoundId> {
+        if shape.arena != self.arena {
+            return None;
+        }
+        let source = self.shapes.get(shape.index as usize)?.as_ref()?;
+        declared_size(source)?;
+        let index = self.shapes[..shape.index as usize]
+            .iter()
+            .flatten()
+            .filter_map(declared_size)
+            .count();
+        Some(BoundId {
+            arena: self.arena,
+            index: u32::try_from(index).ok()?,
+        })
+    }
+
     /// Allocate the identity of one mandatory goal.
     pub fn goal(&mut self) -> Result<GoalId, Diagnostic<'a>> {
         let index = self.goals;
@@ -2021,15 +2039,22 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             Op::Select(id) => self.require(id.arena, id.index, self.fields.len()),
             Op::Apply(id) => self.require(id.arena, id.index, self.laws.len()),
             Op::Call(id) => self.check_call(*id, entry, input),
-            Op::Iterate(id) => self.require(
-                id.arena,
-                id.index,
-                self.shapes
-                    .iter()
-                    .flatten()
-                    .filter_map(declared_size)
-                    .count(),
-            ),
+            Op::Iterate(bound, law) => {
+                self.require(law.arena, law.index, self.laws.len())?;
+                let [source] = input.inputs.as_ref() else {
+                    return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
+                };
+                if children == 1
+                    && input.outputs.len() == 1
+                    && matches!(operand, Some(Shape::Seq { .. }))
+                    && self.shape_bound(self.slots[source.index as usize]) == Some(*bound)
+                    && matches!(&self.laws[law.index as usize], Law::Catalog(law) if law.collection_visit().is_some())
+                {
+                    Ok(())
+                } else {
+                    Err(self.diagnostic(DiagnosticCode::InvalidProgram))
+                }
+            }
             Op::Assert(id)
                 if effect_only && (boolean || self.kind.completion_goal() && operand.is_some()) =>
             {

@@ -221,7 +221,39 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                     bounds.poll()?;
                     let child = &blocks[child.index as usize];
                     let parameters = child.params();
-                    if parameters.len() != arguments.len() {
+                    let dynamic = if let Op::Iterate(_, law) = instruction.operation() {
+                        let Law::Catalog(law) = &self.laws[law.index as usize] else {
+                            return Err(invalid.into());
+                        };
+                        let [source] = instruction.inputs() else {
+                            return Err(invalid.into());
+                        };
+                        let source = self.slots[source.index as usize];
+                        let Shape::Seq { elem, .. } = &shapes[source.index as usize] else {
+                            return Err(invalid.into());
+                        };
+                        let [result] = child.exit().inputs() else {
+                            return Err(invalid.into());
+                        };
+                        if !instruction
+                            .checked_application()
+                            .is_some_and(|checked| std::ptr::eq(checked, law.checked()))
+                            || !matches!(child.exit().operation(), Op::Return)
+                            || !matches!(
+                                &shapes[self.slots[result.index as usize].index as usize],
+                                Shape::Bool
+                            )
+                            || !parameters
+                                .last()
+                                .is_some_and(|(slot, shape)| slot.site().is_none() && shape == elem)
+                        {
+                            return Err(invalid.into());
+                        }
+                        1
+                    } else {
+                        0
+                    };
+                    if parameters.len() != arguments.len() + dynamic {
                         return Err(invalid.into());
                     }
                     for ((_, shape), argument) in parameters.iter().zip(arguments.iter()) {

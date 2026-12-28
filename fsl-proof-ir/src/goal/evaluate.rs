@@ -2,9 +2,11 @@
 //! Evaluate the sealed instruction order for the selected assertion.
 
 use filament_exact::{Bounds, SemanticStop, Stop, Value};
+use fsl_eval_kernel::collections::{Shape as QueryShape, Spec, ValueCollectionHalt};
 use ix_trace_rs::implements;
 
-use crate::law::{Law, OperationId, Recipe, ScalarObservation};
+use crate::law::{CollectionVisit, Law, OperationId, Recipe, ScalarObservation};
+use crate::shape::Size;
 use crate::term::storage as memory;
 use crate::term::{
     Block, Cause, Child, Diagnostic, DiagnosticCode, Eval, Instruction, Op, Program, ProofRefusal,
@@ -14,25 +16,56 @@ use crate::term::{
 use super::{check_reached_value, Goal, GoalValue};
 
 mod construct;
+mod iteration;
 
 struct Region<'program, 'source> {
+    id: usize,
+    block: &'program Block<'source>,
     instructions: std::slice::Iter<'program, Instruction<'source>>,
-    exit: &'program Instruction<'source>,
     destinations: &'program [TypedSlot],
 }
 
 impl<'program, 'source> Region<'program, 'source> {
-    fn new(block: &'program Block<'source>, destinations: &'program [TypedSlot]) -> Self {
+    fn new(
+        id: usize,
+        block: &'program Block<'source>,
+        destinations: &'program [TypedSlot],
+    ) -> Self {
         Self {
+            id,
+            block,
             instructions: block.body().iter(),
-            exit: block.exit(),
             destinations,
         }
     }
+
+    fn leave(
+        &self,
+        slots: &mut [Option<RuntimeSlot>],
+        active: &mut [bool],
+        bounds: &Bounds,
+    ) -> Result<(), Stop> {
+        for (slot, _) in self
+            .block
+            .params()
+            .iter()
+            .chain(self.block.body().iter().flat_map(Instruction::outputs))
+        {
+            bounds.poll()?;
+            slots[slot.ordinal() as usize] = None;
+        }
+        active[self.id] = false;
+        Ok(())
+    }
+}
+
+struct Parent<'program, 'source> {
+    region: Region<'program, 'source>,
+    iteration: Option<iteration::State<'program, 'source>>,
 }
 
 enum RuntimeSlot {
-    Value(Value),
+    Value { owner: usize, value: Value },
     Alias(Slot),
 }
 
@@ -45,7 +78,7 @@ fn value_at<'slots, 'source>(
     for _ in slots {
         bounds.poll()?;
         match &slots[slot.ordinal() as usize] {
-            Some(RuntimeSlot::Value(value)) => return Ok((slot, value)),
+            Some(RuntimeSlot::Value { value, .. }) => return Ok((slot, value)),
             Some(RuntimeSlot::Alias(original)) => slot = *original,
             None => return Err(invalid.into()),
         }
@@ -58,6 +91,7 @@ fn enter_region<'program, 'source>(
     (selected, arguments): &'program Child,
     destinations: &'program [TypedSlot],
     (slots, entered): (&mut [Option<RuntimeSlot>], &mut [bool]),
+    element: Option<Value>,
     bounds: &Bounds,
     invalid: Diagnostic<'source>,
 ) -> Result<Region<'program, 'source>, ProofRefusal<'source>> {
@@ -66,14 +100,60 @@ fn enter_region<'program, 'source>(
         return Err(invalid.into());
     }
     let block = &program.blocks()[selected];
-    if arguments.len() != block.params().len() {
+    let parameters = block.params();
+    if parameters.len().checked_sub(arguments.len()) != Some(usize::from(element.is_some())) {
         return Err(invalid.into());
     }
-    for (argument, (param, _)) in arguments.iter().zip(block.params()) {
+    for (argument, (param, _)) in arguments.iter().zip(parameters) {
         let (source, _) = value_at(slots, *argument, bounds, invalid)?;
         slots[param.ordinal() as usize] = Some(RuntimeSlot::Alias(source));
     }
-    Ok(Region::new(block, destinations))
+    if let Some(value) = element {
+        let (parameter, _) = parameters[arguments.len()];
+        if parameter.site().is_some() {
+            return Err(invalid.into());
+        }
+        slots[parameter.ordinal() as usize] = Some(RuntimeSlot::Value {
+            owner: selected,
+            value,
+        });
+    }
+    Ok(Region::new(selected, block, destinations))
+}
+
+fn return_to_parent<'source>(
+    child: &Region<'_, 'source>,
+    parent: usize,
+    slots: &mut [Option<RuntimeSlot>],
+    bounds: &Bounds,
+    invalid: Diagnostic<'source>,
+) -> Result<(), ProofRefusal<'source>> {
+    let returned = child.block.exit().inputs();
+    if returned.len() != child.destinations.len() {
+        return Err(invalid.into());
+    }
+    for (operand, (destination, _)) in returned.iter().zip(child.destinations) {
+        let (source, _) = value_at(slots, *operand, bounds, invalid)?;
+        let root = &mut slots[source.ordinal() as usize];
+        let result = if matches!(&root, Some(RuntimeSlot::Value { owner, .. }) if *owner == child.id)
+        {
+            // Keep this forwarding edge until all returns have resolved. Two
+            // destinations can share the same child-owned root.
+            let Some(RuntimeSlot::Value { value, .. }) =
+                root.replace(RuntimeSlot::Alias(*destination))
+            else {
+                return Err(invalid.into());
+            };
+            RuntimeSlot::Value {
+                owner: parent,
+                value,
+            }
+        } else {
+            RuntimeSlot::Alias(source)
+        };
+        slots[destination.ordinal() as usize] = Some(result);
+    }
+    Ok(())
 }
 
 impl<'program, 'source> Goal<'program, 'source> {
@@ -124,8 +204,9 @@ impl<'program, 'source> Goal<'program, 'source> {
         }
         let entry = program.entry().ordinal() as usize;
         let block = &program.blocks()[entry];
-        let mut region = Region::new(block, &[]);
-        let mut parents = Vec::new();
+        let mut region = Region::new(entry, block, &[]);
+        let mut parents: Vec<Parent<'_, '_>> = Vec::new();
+        let mut advancing: Option<(iteration::State<'_, '_>, Option<bool>)> = None;
         let mut entered = Vec::new();
         memory::reserve(
             &mut entered,
@@ -139,6 +220,7 @@ impl<'program, 'source> Goal<'program, 'source> {
         }
         entered[entry] = true;
         let store = |slots: &mut [Option<RuntimeSlot>],
+                     owner: usize,
                      slot: Slot,
                      value: Value|
          -> Result<(), ProofRefusal<'source>> {
@@ -147,38 +229,81 @@ impl<'program, 'source> Goal<'program, 'source> {
                 .and_then(|site| program.site(site))
                 .ok_or_else(invalid)?;
             check_reached_value(program, site, &value, (bounds, storage))?;
-            slots[slot.ordinal() as usize] = Some(RuntimeSlot::Value(value));
+            slots[slot.ordinal() as usize] = Some(RuntimeSlot::Value { owner, value });
             Ok(())
         };
         loop {
             bounds.poll()?;
+            if let Some((state, result)) = advancing.take() {
+                let instruction = state.instruction;
+                let law = state.law;
+                match state.advance(result, (bounds, storage)) {
+                    Ok(iteration::Step::Visit(state, element)) => {
+                        let [body] = instruction.children() else {
+                            return Err(invalid().into());
+                        };
+                        let next = enter_region(
+                            program,
+                            body,
+                            &[],
+                            (&mut slots, &mut entered),
+                            Some(element),
+                            bounds,
+                            invalid(),
+                        )?;
+                        memory::push(
+                            &mut parents,
+                            Parent {
+                                region,
+                                iteration: Some(state),
+                            },
+                            &mut allowance,
+                            storage,
+                        )?;
+                        region = next;
+                    }
+                    Ok(iteration::Step::Complete(value)) => {
+                        let [(output, _)] = instruction.outputs() else {
+                            return Err(invalid().into());
+                        };
+                        store(&mut slots, region.id, *output, value)?;
+                    }
+                    Err(error) => return self.iteration_halt(instruction, law, error),
+                }
+                continue;
+            }
             let Some(instruction) = region.instructions.next() else {
-                match region.exit.operation() {
+                let exit = region.block.exit();
+                match exit.operation() {
                     Op::Undefined(cause) => {
-                        return self.reify(
-                            self.evidence(),
-                            Eval::Undefined(region.exit.site(), cause.clone()),
-                        );
+                        return self
+                            .reify(self.evidence(), Eval::Undefined(exit.site(), cause.clone()));
                     }
                     Op::Refused(cause) => {
-                        return self.reify(
-                            self.evidence(),
-                            Eval::Refused(region.exit.site(), cause.clone()),
-                        );
+                        return self
+                            .reify(self.evidence(), Eval::Refused(exit.site(), cause.clone()));
                     }
                     Op::Return => {
-                        let parent = parents
+                        let Parent {
+                            region: parent,
+                            iteration,
+                        } = parents
                             .pop()
                             .ok_or_else(|| at(DiagnosticCode::MissingMember))?;
-                        let returned = region.exit.inputs();
-                        if returned.len() != region.destinations.len() {
-                            return Err(invalid().into());
+                        if let Some(iteration) = iteration {
+                            let [returned] = exit.inputs() else {
+                                return Err(invalid().into());
+                            };
+                            let (_, Value::Boolean(result)) =
+                                value_at(&slots, *returned, bounds, invalid())?
+                            else {
+                                return Err(invalid().into());
+                            };
+                            advancing = Some((iteration, Some(*result)));
+                        } else {
+                            return_to_parent(&region, parent.id, &mut slots, bounds, invalid())?;
                         }
-                        for (value, (destination, _)) in returned.iter().zip(region.destinations) {
-                            let (source, _) = value_at(&slots, *value, bounds, invalid())?;
-                            slots[destination.ordinal() as usize] =
-                                Some(RuntimeSlot::Alias(source));
-                        }
+                        region.leave(&mut slots, &mut entered, bounds)?;
                         region = parent;
                         continue;
                     }
@@ -228,10 +353,19 @@ impl<'program, 'source> Goal<'program, 'source> {
                             child,
                             instruction.outputs(),
                             (&mut slots, &mut entered),
+                            None,
                             bounds,
                             invalid(),
                         )?;
-                        memory::push(&mut parents, region, &mut allowance, storage)?;
+                        memory::push(
+                            &mut parents,
+                            Parent {
+                                region,
+                                iteration: None,
+                            },
+                            &mut allowance,
+                            storage,
+                        )?;
                         region = next;
                         continue;
                     }
@@ -306,7 +440,8 @@ impl<'program, 'source> Goal<'program, 'source> {
                 }
                 Op::Assert(goal) if *goal == self.evidence().goal() => {
                     let (result, _) = value_at(&slots, self.condition(), bounds, invalid())?;
-                    let Some(RuntimeSlot::Value(result)) = slots[result.ordinal() as usize].take()
+                    let Some(RuntimeSlot::Value { value: result, .. }) =
+                        slots[result.ordinal() as usize].take()
                     else {
                         return Err(invalid().into());
                     };
@@ -330,11 +465,65 @@ impl<'program, 'source> Goal<'program, 'source> {
                         selected,
                         instruction.outputs(),
                         (&mut slots, &mut entered),
+                        None,
                         bounds,
                         invalid(),
                     )?;
-                    memory::push(&mut parents, region, &mut allowance, storage)?;
+                    memory::push(
+                        &mut parents,
+                        Parent {
+                            region,
+                            iteration: None,
+                        },
+                        &mut allowance,
+                        storage,
+                    )?;
                     region = next;
+                    continue;
+                }
+                Op::Iterate(bound, law) => {
+                    let Some(Law::Catalog(catalog)) = program.law(*law) else {
+                        return Err(invalid().into());
+                    };
+                    let visit = catalog.collection_visit().ok_or_else(invalid)?;
+                    if !matches!(
+                        visit,
+                        CollectionVisit::Count
+                            | CollectionVisit::Exists
+                            | CollectionVisit::Forall
+                            | CollectionVisit::Filter
+                    ) {
+                        return Ok(Eval::Incomplete(instruction.site(), Cause::Unsupported));
+                    }
+                    let [source] = instruction.inputs() else {
+                        return Err(invalid().into());
+                    };
+                    let (_, Value::Collection(source)) =
+                        value_at(&slots, *source, bounds, invalid())?
+                    else {
+                        return Err(invalid().into());
+                    };
+                    let Some((original, size)) = program.bound(bound.ordinal()) else {
+                        return Err(invalid().into());
+                    };
+                    if original != *bound
+                        || matches!(size, Size::Finite(extent)
+                        if extent.violation(u64::try_from(source.elements().len()).unwrap_or(u64::MAX)).is_some())
+                    {
+                        return Err(invalid().into());
+                    }
+                    let target = program.site(instruction.site()).ok_or_else(invalid)?;
+                    let spec = Spec::new(QueryShape::Query(visit), target.read().domain());
+                    match iteration::State::start(
+                        instruction,
+                        *law,
+                        spec,
+                        source.clone(),
+                        (bounds, storage),
+                    ) {
+                        Ok(state) => advancing = Some((state, None)),
+                        Err(error) => return self.iteration_halt(instruction, *law, error),
+                    }
                     continue;
                 }
                 Op::Construct(shape) if instruction.constructor_tag().is_some() => {
@@ -350,7 +539,6 @@ impl<'program, 'source> Goal<'program, 'source> {
                 Op::Construct(_)
                 | Op::Select(_)
                 | Op::Switch(_)
-                | Op::Iterate(_)
                 | Op::Call(_)
                 | Op::Observe(_)
                 | Op::Require
@@ -366,7 +554,29 @@ impl<'program, 'source> Goal<'program, 'source> {
             let [(output, _)] = instruction.outputs() else {
                 return Err(invalid().into());
             };
-            store(&mut slots, *output, value)?;
+            store(&mut slots, region.id, *output, value)?;
+        }
+    }
+
+    fn iteration_halt(
+        self,
+        instruction: &Instruction<'source>,
+        law: crate::term::LawId,
+        halt: ValueCollectionHalt,
+    ) -> Result<Eval<GoalValue, ()>, ProofRefusal<'source>> {
+        let site = instruction.site();
+        match halt {
+            ValueCollectionHalt::Stop(Stop::Semantic(reason @ SemanticStop::Undefined(_))) => self
+                .reify(
+                    self.evidence(),
+                    Eval::Undefined(site, Cause::Semantic(law, reason)),
+                ),
+            ValueCollectionHalt::Stop(Stop::Semantic(reason)) => self.reify(
+                self.evidence(),
+                Eval::Refused(site, Cause::Semantic(law, reason)),
+            ),
+            ValueCollectionHalt::Stop(stop) => Err(stop.into()),
+            _ => Err(Diagnostic::at(DiagnosticCode::InvalidProgram, instruction.origin()).into()),
         }
     }
 }
