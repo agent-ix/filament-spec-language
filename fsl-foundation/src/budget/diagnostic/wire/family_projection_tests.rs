@@ -157,6 +157,37 @@ fn native_undefined_product_keeps_reason_payload_and_requires_original_point() {
     assert_eq!(serde_json::to_value(read).unwrap(), wire);
 }
 
+#[trace("FSpec-FR-478-AC-13", "FSpec-FR-331-AC-80")]
+#[test]
+fn malformed_number_requires_canonical_scalar_index_at_the_original_point() {
+    let point = json!({"native":"convert"});
+    let projected = DiagnosticCause::from_native(
+        DiagnosticStop::KernelUndefined(filament_exact::Undefined::MalformedNumber {
+            scalar_index: 3,
+        }),
+        Some(point.clone()),
+        &grant(),
+    )
+    .unwrap();
+    let wire = serde_json::to_value(&projected).unwrap();
+    assert_eq!(
+        wire,
+        json!({"type":"undefined-evaluation","where":point,"cause":"malformed-number",
+            "detail":{"scalar_index":"3"}})
+    );
+    let read: DiagnosticCause<serde_json::Value> = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(read).unwrap(), wire);
+    for invalid_detail in [
+        json!({}),
+        json!({"scalar_index":"03"}),
+        json!({"scalar_index":3}),
+    ] {
+        let mut invalid = wire.clone();
+        invalid["detail"] = invalid_detail;
+        assert!(serde_json::from_value::<DiagnosticCause<serde_json::Value>>(invalid).is_err());
+    }
+}
+
 #[trace("FR-226-AC-13", "FSpec-FR-331-AC-84")]
 #[test]
 fn controlled_native_field_owner_shares_closed_transition_guard_with_old_maps() {
