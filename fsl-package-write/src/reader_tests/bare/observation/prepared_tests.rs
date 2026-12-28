@@ -253,8 +253,8 @@ fn reified_snapshot_rechecks_rows_under_the_original_preparation() {
         let confirmed = confirmed.authority().expect("the changed field admits");
         assert!(!proof.same(confirmed));
         assert!(bare.proof_observation(&prepared, confirmed).is_some());
-        let check_version = |observation: &fsl_package_read::AdmittedProtocolObservation<'_>,
-                             version: i64| {
+        use fsl_package_read::evaluation_view::AdmittedProtocolObservation;
+        let check_version = |observation: &AdmittedProtocolObservation<'_>, version: i64| {
             let (_, field) = observation
                 .environment()
                 .objects()
