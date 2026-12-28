@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Borrowed linked-proof selection and the sole FSL-issued agreement row.
+//! Borrowed linked-proof selection and per-use evidence checks.
 
 use super::{ProviderAnswer, ProviderRequest, ProviderTarget};
 use filament_checked::model::capability::Capability;
@@ -192,16 +192,16 @@ impl<'s, 'r> ProofJob<'s, 'r> {
         self.item().proof_bounds()
     }
 
-    /// Issue one opaque row only when an existing typed replay confirmation,
-    /// terminal record and accounting record all remain bound to this job.
-    pub(crate) fn agreement_row_for_parity(
+    /// Check that the typed parity confirmation, terminal and accounting
+    /// record remain bound to this original job and selected law.
+    pub(crate) fn check_parity_admission(
         &self,
         owner_law: LawId,
-        answer: &'s ProviderAnswer,
-        terminal: &'s TerminalRecord,
+        answer: &ProviderAnswer,
+        terminal: &TerminalRecord,
         emitted_source: EmittedSourceDigest,
-        report: &'s CompositeParityReport,
-    ) -> Result<AgreementRow<'s, 'r>, ProofJobRefusal> {
+        report: &CompositeParityReport,
+    ) -> Result<(), ProofJobRefusal> {
         self.check_terminal(owner_law, answer, terminal, emitted_source, report.claim())?;
         check_identity(
             self.item(),
@@ -215,29 +215,20 @@ impl<'s, 'r> ProofJob<'s, 'r> {
         if !parity_verdict_matches(report.result(), &answer.verdict) {
             return Err(ProofJobRefusal::Unconfirmed);
         }
-        Ok(AgreementRow {
-            job: *self,
-            owner_law,
-            answer,
-            terminal,
-            emitted_source,
-            confirmation: Confirmation::Parity(report),
-        })
+        Ok(())
     }
 
-    /// Issue one opaque row for the existing tool-independent
-    /// [`VerifiedShadowReport`] confirmation contract. Kani and Verus
-    /// adapters use this same positive report; tool identity remains bound
-    /// by the FR-331 accounting record. `Tested`, vacuous and stopped runs
-    /// cannot issue one.
-    pub(crate) fn agreement_row_for_verified(
+    /// Check the existing tool-independent [`VerifiedShadowReport`]
+    /// confirmation contract. Tool identity remains bound by the FR-331
+    /// accounting record. `Tested`, vacuous and stopped runs are refused.
+    pub(crate) fn check_verified_admission(
         &self,
         owner_law: LawId,
-        answer: &'s ProviderAnswer,
-        terminal: &'s TerminalRecord,
+        answer: &ProviderAnswer,
+        terminal: &TerminalRecord,
         emitted_source: EmittedSourceDigest,
-        report: &'s VerifiedShadowReport,
-    ) -> Result<AgreementRow<'s, 'r>, ProofJobRefusal> {
+        report: &VerifiedShadowReport,
+    ) -> Result<(), ProofJobRefusal> {
         self.check_terminal(owner_law, answer, terminal, emitted_source, report.claim())?;
         check_identity(
             self.item(),
@@ -260,14 +251,7 @@ impl<'s, 'r> ProofJob<'s, 'r> {
         {
             return Err(ProofJobRefusal::Unconfirmed);
         }
-        Ok(AgreementRow {
-            job: *self,
-            owner_law,
-            answer,
-            terminal,
-            emitted_source,
-            confirmation: Confirmation::Verified(report),
-        })
+        Ok(())
     }
 
     fn check_terminal(
@@ -306,7 +290,7 @@ impl<'s, 'r> ProofJob<'s, 'r> {
                 emitted_source,
                 terminal.value(),
             )
-            || identity.emitted_source != emitted_source
+            || identity.emitted_source != Some(emitted_source)
         {
             return Err(ProofJobRefusal::MismatchedExecution);
         }
@@ -448,100 +432,6 @@ fn check_terminal_binding(
     Ok(())
 }
 
-/// One FSL-issued, immutable row for the existing typed plan agreement slot.
-/// Both Kani and Verus use this same associated row: its report is one of
-/// the existing tool-independent parity or verified-shadow confirmations,
-/// while FR-331 accounting binds the exact tool and version.
-///
-/// Its fields are private. The issuer retains the exact provider answer
-/// carrying the in-process execution attestation, then binds it to the
-/// original request, typed replay report, and FR-331 terminal/accounting
-/// owners.
-///
-/// ```compile_fail,E0451
-/// use fsl_analyze::provider::AgreementRow;
-/// fn forge() {
-///     let _ = AgreementRow { job: todo!(), answer: todo!(),
-///         terminal: todo!(), confirmation: todo!(), owner_law: todo!(),
-///         emitted_source: todo!() };
-/// }
-/// ```
-#[derive(Clone, Copy)]
-pub struct AgreementRow<'s, 'r> {
-    job: ProofJob<'s, 'r>,
-    owner_law: LawId,
-    answer: &'s ProviderAnswer,
-    terminal: &'s TerminalRecord,
-    emitted_source: EmittedSourceDigest,
-    confirmation: Confirmation<'s>,
-}
-
-#[derive(Clone, Copy)]
-enum Confirmation<'a> {
-    Parity(&'a CompositeParityReport),
-    Verified(&'a VerifiedShadowReport),
-}
-
-impl AgreementRow<'_, '_> {
-    /// The original borrowed provider job.
-    pub const fn job(&self) -> ProofJob<'_, '_> {
-        self.job
-    }
-
-    /// The exact admitted owner law for this per-use row. Its arena-scoped
-    /// identity must not be reused as a cross-program agreement-row identity.
-    pub const fn owner_law(&self) -> LawId {
-        self.owner_law
-    }
-
-    /// The existing FR-331 terminal record admitted for this same request item.
-    pub const fn terminal(&self) -> &TerminalRecord {
-        self.terminal
-    }
-
-    /// The actual tool accounting retained for this terminal.
-    pub const fn accounting(&self) -> &AccountingRecord<RecordedWarning> {
-        &self.answer.accounting
-    }
-
-    /// The exact registered tool, including version, that the provider
-    /// request and accounting record both named.
-    pub fn tool(&self) -> &fsl_replay::outcome::accounting::BackendTool {
-        self.job.request.tool
-    }
-
-    /// The existing typed composite confirmation that issued this row.
-    pub fn parity_report(&self) -> Option<&CompositeParityReport> {
-        match self.confirmation {
-            Confirmation::Parity(report) => Some(report),
-            Confirmation::Verified(_) => None,
-        }
-    }
-
-    /// The existing typed exhaustive confirmation that issued this row.
-    pub fn verified_report(&self) -> Option<&VerifiedShadowReport> {
-        match self.confirmation {
-            Confirmation::Parity(_) => None,
-            Confirmation::Verified(report) => Some(report),
-        }
-    }
-
-    /// The exact typed identity, including scope, original occurrence and
-    /// typed witness/evidence, retained by the confirming replay report.
-    pub fn identity(&self) -> &CompositeIdentity {
-        match self.confirmation {
-            Confirmation::Parity(report) => report.claim(),
-            Confirmation::Verified(report) => report.claim(),
-        }
-    }
-
-    /// The exact emitted-source identity shared by the producer receipt and
-    /// the typed confirmation report.
-    pub const fn emitted_source(&self) -> EmittedSourceDigest {
-        self.emitted_source
-    }
-}
-
 fn terminal_values_equal(left: &TerminalValue, right: &TerminalValue) -> bool {
     match (left, right) {
         (
@@ -599,7 +489,7 @@ fn check_identity(
         &expected,
         item.proof_bounds(),
         value_limits,
-        emitted_source,
+        Some(emitted_source),
         identity,
     )
 }
@@ -611,7 +501,7 @@ fn check_identity_fields(
     obligation: &fsl_package_base::ObligationIdentity,
     proof_bounds: &[fsl_foundation::bound::ProofBound],
     value_limits: &filament_exact::ValueLimits,
-    emitted_source: EmittedSourceDigest,
+    emitted_source: Option<EmittedSourceDigest>,
     identity: &CompositeIdentity,
 ) -> Result<(), ProofJobRefusal> {
     if role != Capability::ValueValidity
@@ -621,6 +511,7 @@ fn check_identity_fields(
         || identity.obligation_kind != "bounded_shadow"
         || identity.harness_bounds != proof_bounds
         || identity.limits != *value_limits
+        || emitted_source.is_none()
         || identity.emitted_source != emitted_source
     {
         return Err(ProofJobRefusal::MismatchedSource);
@@ -727,7 +618,7 @@ mod tests {
             obligation_kind: "bounded_shadow".to_owned(),
             harness_bounds: Vec::new(),
             limits,
-            emitted_source: EmittedSourceDigest::from_sha256([0x53; 32]),
+            emitted_source: Some(EmittedSourceDigest::from_sha256([0x53; 32])),
         };
         let make_identity = || {
             fsl_replay::CompositeIdentity::new(
@@ -830,8 +721,10 @@ mod tests {
 
         let exact = make_identity();
         let mut changed_artifact = make_identity();
-        changed_artifact.emitted_source = EmittedSourceDigest::from_sha256([0x54; 32]);
+        changed_artifact.emitted_source = Some(EmittedSourceDigest::from_sha256([0x54; 32]));
         assert!(!composite_identity_matches(&exact, &changed_artifact));
+        let mut missing_artifact = make_identity();
+        missing_artifact.emitted_source = None;
         assert_eq!(
             check_identity_fields(
                 Capability::ValueValidity,
@@ -840,7 +733,20 @@ mod tests {
                 &fsl_package_base::ObligationIdentity::new(node.clone(), None, 2),
                 &[],
                 &limits,
-                EmittedSourceDigest::from_sha256([0x54; 32]),
+                None,
+                &missing_artifact,
+            ),
+            Err(ProofJobRefusal::MismatchedSource)
+        );
+        assert_eq!(
+            check_identity_fields(
+                Capability::ValueValidity,
+                &node,
+                &occurrence,
+                &fsl_package_base::ObligationIdentity::new(node.clone(), None, 2),
+                &[],
+                &limits,
+                Some(EmittedSourceDigest::from_sha256([0x54; 32])),
                 &exact,
             ),
             Err(ProofJobRefusal::MismatchedSource)
@@ -1168,7 +1074,7 @@ mod tests {
                 obligation_kind: "bounded_shadow".to_owned(),
                 harness_bounds: Vec::new(),
                 limits: fsl_replay_base::limits::default_value_limits(),
-                emitted_source: digest,
+                emitted_source: Some(digest),
             },
             fsl_replay::CompositeEvidence::Verified(fsl_replay::VerifiedShadow {
                 success_checks: 1,
@@ -1221,7 +1127,7 @@ mod tests {
                 obligation_kind: "value-validity".to_owned(),
                 harness_bounds: Vec::new(),
                 limits: fsl_replay_base::limits::default_value_limits(),
-                emitted_source: EmittedSourceDigest::from_sha256([0x53; 32]),
+                emitted_source: Some(EmittedSourceDigest::from_sha256([0x53; 32])),
             },
             fsl_replay::CompositeEvidence::Verified(fsl_replay::VerifiedShadow {
                 success_checks: 1,

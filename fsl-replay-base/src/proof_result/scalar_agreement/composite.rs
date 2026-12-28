@@ -120,8 +120,10 @@ pub struct CompositeParityClaim {
     /// The accounting limits the exact evaluation runs under, retained from
     /// the proving run.
     pub limits: ValueLimits,
-    /// SHA-256 identity of the exact retained emitted source artifact.
-    pub emitted_source: EmittedSourceDigest,
+    /// SHA-256 identity of the exact retained emitted source artifact, once
+    /// the proof runner has retained it. A pre-run claim carries `None`; a
+    /// classified execution receipt must bind `Some` to the staged bytes.
+    pub emitted_source: Option<EmittedSourceDigest>,
 }
 
 /// The falsified item's evidence: the operands CG decoded from the
@@ -213,8 +215,9 @@ pub struct CompositeIdentity {
     pub evidence: CompositeEvidence,
     /// The limits the exact evaluation runs under.
     pub limits: ValueLimits,
-    /// SHA-256 identity of the exact retained emitted source artifact.
-    pub emitted_source: EmittedSourceDigest,
+    /// SHA-256 identity of the exact retained emitted source artifact, when
+    /// the claim's proof artifact was available to this report.
+    pub emitted_source: Option<EmittedSourceDigest>,
     /// The FR-070 text bytes of a falsified item's operands, counted under
     /// the caller's bounds when the identity was built.
     operand_text_bytes: usize,

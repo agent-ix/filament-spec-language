@@ -22,7 +22,7 @@ pub use induction::{
     InductionInvocationEvidence, InductionQueries, InductionQueryPart, InductionSelection,
     InductionSelectionRefusal,
 };
-pub use proof_job::{AgreementRow, ProofJob, ProofJobRefusal};
+pub use proof_job::{ProofJob, ProofJobRefusal};
 pub(crate) use refinement::item as refinement_smt_item;
 pub use refinement::{
     RefinementSmtFailure, RefinementSmtInvocationEvidence, RefinementSmtQuery,

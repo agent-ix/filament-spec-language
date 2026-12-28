@@ -291,7 +291,7 @@ impl Unit {
             obligation_kind: "bounded_shadow".to_owned(),
             harness_bounds,
             limits: fsl_replay_base::limits::default_value_limits(),
-            emitted_source: EmittedSourceDigest::from_sha256([0x53; 32]),
+            emitted_source: Some(EmittedSourceDigest::from_sha256([0x53; 32])),
         }
     }
 
@@ -853,6 +853,28 @@ fn tc_907_a_covering_harness_proves() {
         })
         .collect();
     proved(&settle(&unit, "c", bounds, vec![], exhausted));
+}
+
+/// A pre-run claim can name its semantic obligation before a proof artifact
+/// exists. Receipt issuance later requires the exact staged-source digest.
+#[trace("TC-907", "IR-1701")]
+#[test]
+fn verified_shadow_claim_keeps_source_digest_absent_until_receipt_issuance() {
+    let unit = unit();
+    let mut claim = unit.claim("f", EqualityOperator::Equal, unit.covering());
+    claim.emitted_source = None;
+    let wire = unit.wire("f", &claim, vec![]);
+    let report = settle_verified_shadow_with_input(
+        wire,
+        claim,
+        verified(4, Refinement::Exhausted),
+        ReplayLimits::default(),
+    );
+    assert_eq!(report.claim().emitted_source, None);
+    assert!(matches!(
+        report.result(),
+        VerifiedShadowResult::Proved { success_checks: 4 }
+    ));
 }
 
 /// FR-358-AC-5 (TC-907 step 5): evidence short of covering the claim's
