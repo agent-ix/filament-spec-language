@@ -159,7 +159,8 @@ fn sparse_full_key(rows: &[Vec<u8>]) -> (usize, usize) {
         .collect::<Vec<_>>();
     let hits = ids
         .iter()
-        .filter(|id| arena.with_row(id, |_| ()).is_ok())
+        .zip(rows)
+        .filter(|(id, row)| arena.intern(row).is_ok_and(|queried| queried == **id))
         .count();
     assert_eq!(hits, rows.len());
     // Includes exact retained row bytes plus conservative per-row handle and
@@ -232,7 +233,8 @@ fn synthetic(c: &mut Criterion) {
         ),
     ];
     eprintln!("synthetic row-index memory estimates (bytes): {estimates:?}");
-    let mut group = c.benchmark_group("model/packed_rows/synthetic_assigned_rows");
+    let mut group =
+        c.benchmark_group("model/packed_rows/synthetic_index_build_and_exact_membership");
     group.throughput(Throughput::Elements(rows.len() as u64));
     group.bench_function("dense_bitmap_plus_full_key_dictionary", |b| {
         b.iter(|| dense_assigned_id(&rows))
