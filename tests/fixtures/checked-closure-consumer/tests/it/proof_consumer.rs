@@ -1245,5 +1245,7 @@ mod rational;
 mod scalar_equality;
 #[path = "proof_consumer/sum.rs"]
 mod sum;
+#[path = "proof_consumer/text_conversion.rs"]
+mod text_conversion;
 #[path = "proof_consumer/union_constructor.rs"]
 mod union_constructor;
