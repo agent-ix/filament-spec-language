@@ -1404,20 +1404,28 @@ fn sampled_run_reuses_ordered_expansions_for_coverage_with_identical_output() {
     use crate::simulation::model::{sample_model_runs_observed_with_memo, SampledRuns, WalkMemo};
     use crate::simulation::BOUND_POSITIONS;
 
-    let world = World::new(&world::link());
+    let mut model = world::link();
+    model
+        .body
+        .push_str("invariant AlwaysFalse using v on M::Msg at current { false }\n");
+    let world = World::new(&model);
     let system = world.system();
     let sampler = filament_semantic_value::selection::DefinitionRef::new(
         "agent-ix",
         "filament.simulation.sampler/v1",
     )
     .expect("the pinned sampler");
-    for (samples, max_steps) in [(4, 64), (16, 128), (1, 1)] {
+    for (samples, max_steps) in [(4, 64), (16, 128), (1, 1), (8, 32)] {
         let runs = SampledRuns {
             seed: 719,
             samples,
             max_steps,
         };
-        let memo = WalkMemo::new();
+        let memo = if samples == 8 {
+            WalkMemo::with_bound(16 * 1024)
+        } else {
+            WalkMemo::new()
+        };
         let cached = sample_model_runs_observed_with_memo(
             &system,
             BOUND_POSITIONS,
@@ -1471,10 +1479,16 @@ fn sampled_run_reuses_ordered_expansions_for_coverage_with_identical_output() {
                 .expect("finding comparison admits"));
             }
         }
-        if samples > 1 {
+        if samples == 1 && max_steps == 1 {
             assert!(
                 memo.ordered_cache_stats().hits > 0,
-                "coverage reuses drawn expansions"
+                "coverage reused a draw expansion"
+            );
+        }
+        if samples == 8 {
+            assert!(
+                memo.ordered_cache_stats().refused_admissions > 0,
+                "the bounded many-walk workload exercises cache refusal"
             );
         }
     }
@@ -1512,6 +1526,7 @@ fn sampled_walk_memo_performance() {
                 samples: 4,
                 max_steps: 64,
             },
+            None,
         ),
         (
             "cyclic-16x128",
@@ -1521,6 +1536,7 @@ fn sampled_walk_memo_performance() {
                 samples: 16,
                 max_steps: 128,
             },
+            None,
         ),
         (
             "low-reuse-1x1",
@@ -1530,16 +1546,27 @@ fn sampled_walk_memo_performance() {
                 samples: 1,
                 max_steps: 1,
             },
+            None,
+        ),
+        (
+            "low-reuse-8x32-16k-bound",
+            &low_reuse,
+            SampledRuns {
+                seed: 719,
+                samples: 8,
+                max_steps: 32,
+            },
+            Some(16 * 1024),
         ),
     ];
 
     let mut ratios = Vec::new();
-    for (name, system, runs) in workloads {
+    for (name, system, runs, cache_bound) in workloads {
         let mut cached_times = Vec::new();
         let mut native_times = Vec::new();
         for _ in 0..7 {
             for cached in [true, false] {
-                let memo = WalkMemo::new();
+                let memo = cache_bound.map_or_else(WalkMemo::new, WalkMemo::with_bound);
                 let started = Instant::now();
                 let draw = sample_model_runs_observed_with_memo(
                     system,
@@ -1568,10 +1595,26 @@ fn sampled_walk_memo_performance() {
         let cached = median(cached_times);
         let native = median(native_times);
         let speedup = native.as_secs_f64() / cached.as_secs_f64();
+        let memo = cache_bound.map_or_else(WalkMemo::new, WalkMemo::with_bound);
+        let _ = sample_model_runs_observed_with_memo(
+            system,
+            BOUND_POSITIONS,
+            &sampler,
+            runs,
+            || false,
+            (),
+            Some(&memo),
+            &mut live_context(),
+        )
+        .expect("the counters-only sample request completes");
+        let stats = memo.ordered_cache_stats();
         eprintln!(
-            "QSL-5068 workload={name} seed=719 cached_median_us={} native_median_us={} speedup={speedup:.3}x",
+            "QSL-5068 workload={name} seed=719 cached_median_us={} native_median_us={} speedup={speedup:.3}x cache_hits={} cache_misses={} refused_admissions={}",
             cached.as_micros(),
             native.as_micros(),
+            stats.hits,
+            stats.misses,
+            stats.refused_admissions,
         );
         ratios.push((name, speedup));
     }
@@ -1580,8 +1623,8 @@ fn sampled_walk_memo_performance() {
         "both real cyclic workloads must improve by at least 1.5x: {ratios:?}"
     );
     assert!(
-        ratios[2].1 >= 0.9,
-        "the low-reuse control must stay within 10% of native: {ratios:?}"
+        ratios[2].1 >= 0.9 && ratios[3].1 >= 0.9,
+        "low-reuse controls must stay within 10% of native: {ratios:?}"
     );
 }
 
@@ -1651,6 +1694,43 @@ fn ordered_walk_cache_polls_cancellation_before_a_hit() {
 
 #[trace("FR-634-AC-11")]
 #[test]
+fn ordered_walk_cache_declines_hits_when_route_dispatch_stops_are_injected() {
+    use crate::simulation::model::WalkMemo;
+    use crate::simulation::order::Expanded;
+    use filament_eval::StopAtStep;
+    use filament_exact::CancelCause;
+    use std::num::NonZeroU64;
+
+    let world = World::new(&world::link());
+    let system = world.system();
+    let state = initial(&system);
+    let key = system
+        .canonical_state_key_ref(&state, &live_context())
+        .expect("the admitted state has a key")
+        .clone();
+    let bounds = test_bounds(Cancel::new());
+    let mut ctx = test_context(&bounds);
+    let memo = WalkMemo::new();
+    let first = memo
+        .ordered_expansion(&system, &state, &key, &mut ctx)
+        .expect("the first expansion succeeds and is retained");
+    assert!(matches!(first.as_ref(), Expanded::Successors { .. }));
+
+    let current = ctx.begin_dispatch().expect("the route is still live");
+    let next_dispatch = current.checked_add(1).expect("dispatch index fits");
+    ctx = ctx.stopping_at(StopAtStep {
+        step: NonZeroU64::new(next_dispatch).expect("dispatches start at one"),
+        cause: CancelCause::Requested,
+    });
+    let stopped = memo
+        .ordered_expansion(&system, &state, &key, &mut ctx)
+        .expect("the injected stop remains an expansion outcome");
+    assert!(matches!(stopped.as_ref(), Expanded::Stopped(_)));
+    assert_eq!(memo.ordered_cache_stats().hits, 0);
+}
+
+#[trace("FR-634-AC-11")]
+#[test]
 fn ordered_walk_cache_does_not_keep_undefined_findings() {
     use crate::simulation::model::{ClauseOutcome, ModelFinding};
 
@@ -1659,6 +1739,69 @@ fn ordered_walk_cache_does_not_keep_undefined_findings() {
         evaluation: std::sync::Arc::new(ClauseOutcome::NotBoolean),
     };
     assert!(!super::super::ordered_findings_are_cacheable(&[undefined]));
+}
+
+#[trace("FR-634-AC-11")]
+#[test]
+fn sampled_walk_cache_recomputes_a_real_undefined_invariant_finding() {
+    use crate::simulation::model::{ModelFinding, WalkMemo};
+    use crate::simulation::order::Expanded;
+
+    let mut model = world::link();
+    model.body.push_str(
+        "invariant NonZeroAttempts using v on M::Msg at current { self.attempts / self.attempts = 1 }\n",
+    );
+    let world = World::new(&model);
+    let system = world.system();
+    let state = initial(&system);
+    let key = system
+        .canonical_state_key_ref(&state, &live_context())
+        .expect("the admitted state has a key")
+        .clone();
+    let memo = WalkMemo::new();
+    let first = memo
+        .ordered_expansion(&system, &state, &key, &mut live_context())
+        .expect("the undefined invariant is a finding");
+    let second = memo
+        .ordered_expansion(&system, &state, &key, &mut live_context())
+        .expect("the undefined invariant remains a finding");
+    let expected = crate::simulation::order::expand(
+        &system,
+        &state,
+        crate::simulation::model::identity_limits(),
+        &mut live_context(),
+    )
+    .expect("the uncached reference expansion completes");
+    let Expanded::Successors { findings, .. } = first.as_ref() else {
+        panic!("the initial state expansion is complete");
+    };
+    let Expanded::Successors {
+        findings: expected_findings,
+        ..
+    } = &expected
+    else {
+        panic!("the uncached initial state expansion is complete");
+    };
+    assert!(findings
+        .iter()
+        .any(|finding| matches!(finding, ModelFinding::InvariantUndetermined { .. })));
+    let (bounds, storage) = crate::test_support::context();
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            projected_nodes: 1_000_000,
+        },
+    );
+    assert!(crate::simulation::model::model_findings_equal_admitted(
+        findings,
+        expected_findings,
+        &bounds,
+        &storage,
+        &mut owner,
+    )
+    .expect("the exact undefined finding comparison admits"));
+    assert!(!std::sync::Arc::ptr_eq(&first, &second));
+    assert_eq!(memo.ordered_cache_stats().hits, 0);
+    assert_eq!(memo.ordered_cache_stats().misses, 2);
 }
 
 #[trace("FR-634-AC-8", "FR-634-AC-11")]

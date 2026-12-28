@@ -515,8 +515,75 @@ pub fn sampled_coverage<S: TransitionSystem, F>(
     identity: IdentityLimits,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Coverage, NotSimulated> {
-    let initial = sorted_initial(system, identity, ctx)?;
+    sampled_coverage_with(system, traces, identity, ctx, |state, _, ctx| {
+        expand(system, state, identity, ctx)
+    })
+}
 
+trait CoverageExpansion<S: TransitionSystem> {
+    fn successors(
+        &self,
+    ) -> Result<&[OrderedSuccessor<S::TransitionId, S::State>], &crate::simulation::ExpansionFailure>;
+    fn take_successor(self, index: usize) -> Option<OrderedSuccessor<S::TransitionId, S::State>>;
+}
+
+impl<S: TransitionSystem> CoverageExpansion<S> for Expanded<S::TransitionId, S::State, S::Finding> {
+    fn successors(
+        &self,
+    ) -> Result<&[OrderedSuccessor<S::TransitionId, S::State>], &crate::simulation::ExpansionFailure>
+    {
+        match self {
+            Self::Successors { successors, .. } => Ok(successors),
+            Self::Stopped(stop) => Err(stop),
+        }
+    }
+
+    fn take_successor(self, index: usize) -> Option<OrderedSuccessor<S::TransitionId, S::State>> {
+        match self {
+            Self::Successors { successors, .. } => successors.into_iter().nth(index),
+            Self::Stopped(_) => None,
+        }
+    }
+}
+
+impl<S: TransitionSystem> CoverageExpansion<S>
+    for std::sync::Arc<Expanded<S::TransitionId, S::State, S::Finding>>
+where
+    S::State: Clone,
+    S::TransitionId: Clone,
+{
+    fn successors(
+        &self,
+    ) -> Result<&[OrderedSuccessor<S::TransitionId, S::State>], &crate::simulation::ExpansionFailure>
+    {
+        match self.as_ref() {
+            Expanded::Successors { successors, .. } => Ok(successors),
+            Expanded::Stopped(stop) => Err(stop),
+        }
+    }
+
+    fn take_successor(self, index: usize) -> Option<OrderedSuccessor<S::TransitionId, S::State>> {
+        let expanded = self.as_ref();
+        let Expanded::Successors { successors, .. } = expanded else {
+            return None;
+        };
+        let selected = successors.get(index)?;
+        Some(OrderedSuccessor {
+            transition: selected.transition.clone(),
+            state: selected.state.clone(),
+            key: selected.key.clone(),
+        })
+    }
+}
+
+fn sampled_coverage_with<S: TransitionSystem, F, E: CoverageExpansion<S>>(
+    system: &S,
+    traces: &[Trace<S::TransitionId, F>],
+    identity: IdentityLimits,
+    ctx: &mut EvalContext<'_>,
+    mut expansion: impl FnMut(&S::State, &StateKey, &mut EvalContext<'_>) -> Result<E, EncodingRefusal>,
+) -> Result<Coverage, NotSimulated> {
+    let initial = sorted_initial(system, identity, ctx)?;
     let mut keys: StateKeyMap<usize> = StateKeyMap::default();
     let mut transitions: HashMap<Vec<u8>, usize> = HashMap::new();
     let mut edges: HashSet<(usize, usize, usize)> = HashSet::new();
@@ -527,27 +594,34 @@ pub fn sampled_coverage<S: TransitionSystem, F>(
         };
         let mut at = index(&start.key, &mut keys);
         let mut state = None;
+        let mut state_key = start.key.clone();
         let mut steps = trace.steps.iter();
         loop {
             let current = state.as_ref().unwrap_or(&start.state);
-            let successors = match expand(system, current, identity, ctx)? {
-                Expanded::Successors { successors, .. } => successors,
-                Expanded::Stopped(stop) if stop.allocation_requested().is_some() => {
-                    return Err(NotSimulated::native_construction(stop));
+            let expanded = expansion(current, &state_key, ctx)?;
+            let successors = match expanded.successors() {
+                Ok(successors) => successors,
+                Err(stop) if stop.allocation_requested().is_some() => {
+                    return Err(NotSimulated::native_construction(stop.clone()))
                 }
-                Expanded::Stopped(_) => break,
+                Err(_) => break,
             };
-            if is_choice(&successors, identity)? {
+            if is_choice(successors, identity)? {
                 choices.insert(at);
             }
             let Some(step) = steps.next() else {
                 break;
             };
-            let Some(next) = successors
-                .into_iter()
-                .filter(|successor| successor.transition == step.transition)
+            let Some(ordinal) = successors
+                .iter()
+                .enumerate()
+                .filter(|(_, successor)| successor.transition == step.transition)
                 .nth(step.ordinal)
+                .map(|(index, _)| index)
             else {
+                break;
+            };
+            let Some(next) = expanded.take_successor(ordinal) else {
                 break;
             };
             let bytes = canonical_bytes(&next.transition, identity)?;
@@ -556,6 +630,7 @@ pub fn sampled_coverage<S: TransitionSystem, F>(
             let post = index(&next.key, &mut keys);
             edges.insert((at, transition, post));
             at = post;
+            state_key.clone_from(&next.key);
             state = Some(next.state);
         }
     }
@@ -589,56 +664,7 @@ pub(crate) fn sampled_coverage_using<S: TransitionSystem, F>(
 where
     S::State: Clone,
 {
-    let initial = sorted_initial(system, identity, ctx)?;
-
-    let mut keys: StateKeyMap<usize> = StateKeyMap::default();
-    let mut transitions: HashMap<Vec<u8>, usize> = HashMap::new();
-    let mut edges: HashSet<(usize, usize, usize)> = HashSet::new();
-    let mut choices: HashSet<usize> = HashSet::new();
-    for trace in traces {
-        let Some(start) = initial.iter().find(|state| state.key == trace.initial) else {
-            continue;
-        };
-        let mut at = index(&start.key, &mut keys);
-        let mut state = None;
-        let mut state_key = start.key.clone();
-        let mut steps = trace.steps.iter();
-        loop {
-            let current = state.as_ref().unwrap_or(&start.state);
-            let expanded = expansion(current, &state_key, ctx)?;
-            let successors = match expanded.as_ref() {
-                Expanded::Successors { successors, .. } => successors,
-                Expanded::Stopped(stop) if stop.allocation_requested().is_some() => {
-                    return Err(NotSimulated::native_construction(stop.clone()));
-                }
-                Expanded::Stopped(_) => break,
-            };
-            if is_choice(&successors, identity)? {
-                choices.insert(at);
-            }
-            let Some(step) = steps.next() else {
-                break;
-            };
-            let Some(next) = successors
-                .iter()
-                .filter(|successor| successor.transition == step.transition)
-                .nth(step.ordinal)
-            else {
-                break;
-            };
-            let bytes = canonical_bytes(&next.transition, identity)?;
-            let next_transition = transitions.len();
-            let transition = *transitions.entry(bytes).or_insert(next_transition);
-            let post = index(&next.key, &mut keys);
-            edges.insert((at, transition, post));
-            at = post;
-            state_key.clone_from(&next.key);
-            state = Some(next.state.clone());
-        }
-    }
-    Ok(Coverage {
-        states: keys.len(),
-        transitions: edges.len(),
-        choices: choices.len(),
+    sampled_coverage_with(system, traces, identity, ctx, |state, key, ctx| {
+        expansion(state, key, ctx)
     })
 }

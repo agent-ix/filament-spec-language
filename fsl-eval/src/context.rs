@@ -55,8 +55,8 @@ use filament_exact::{
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_foundation::exec::{Exec as RouteExec, StorageOwner};
 use fsl_foundation::setting::DEFAULT_LIVE_OCCURRENCES;
-use ix_trace_rs::implements;
 use fsl_foundation::stop_record::{CallFrame, NotAStop, RoutePosition, StopRecord};
+use ix_trace_rs::implements;
 
 /// The `storage.*` settings a storage stop of each owner names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -105,6 +105,7 @@ pub struct EvalContext<'b> {
     settings: StorageSettings,
     live_occurrences: u64,
     finite_window_probe: Option<&'b std::cell::Cell<Option<crate::temporal::FiniteWindowProbe>>>,
+    stop_at_step: bool,
 }
 
 impl<'b> EvalContext<'b> {
@@ -125,6 +126,7 @@ impl<'b> EvalContext<'b> {
             settings,
             live_occurrences: DEFAULT_LIVE_OCCURRENCES,
             finite_window_probe: None,
+            stop_at_step: false,
         }
     }
 
@@ -147,6 +149,7 @@ impl<'b> EvalContext<'b> {
             settings: ROUTE_STORAGE_SETTINGS,
             live_occurrences: DEFAULT_LIVE_OCCURRENCES,
             finite_window_probe: None,
+            stop_at_step: false,
         }
     }
 
@@ -171,6 +174,7 @@ impl<'b> EvalContext<'b> {
             settings,
             live_occurrences,
             finite_window_probe: None,
+            stop_at_step: true,
         };
         let result = body(&mut ctx);
         *exec = ctx.eval;
@@ -242,7 +246,13 @@ impl<'b> EvalContext<'b> {
     #[must_use]
     pub fn stopping_at(mut self, stop_at: StopAtStep) -> Self {
         self.eval = self.eval.stopping_at(stop_at);
+        self.stop_at_step = true;
         self
+    }
+
+    /// Whether route dispatches are subject to an injected stop-at-step.
+    pub(crate) const fn has_stop_at_step(&self) -> bool {
+        self.stop_at_step
     }
 
     /// The immutable value limits and cancellation handle.

@@ -105,6 +105,14 @@ mod model_based_test;
 #[cfg(feature = "test-support")]
 pub use model_based_test::run_model_based_test_with_observed_proposals;
 pub use model_based_test::{
+    assess_bounded_model_coverage, run_guided_model_suite,
+    run_guided_model_suite_with_walk_backend, BoundedCoverageClosure, BoundedCoverageError,
+    BoundedCoverageLimits, BoundedCoverageReport, BoundedCoverageStop, ConcreteModelEdge,
+    ConcreteModelPair, CoverageReplayPath, GuidedCoverageCase, GuidedModelSuite,
+    GuidedSuiteRequest, GuidedSuiteStop, GuidedWalkProbeFailure, GuidedWalkProbeLimits,
+    GuidedWalkProbeReport,
+};
+pub use model_based_test::{
     model_based_test_types_need_value_bits, read_clause, read_prepared_plan_clause,
     read_prepared_tick_plan_clause, run_model_based_state_invariant,
     run_model_based_state_invariant_with_value_bits, run_model_based_test,
@@ -120,14 +128,6 @@ pub use model_based_test::{
     ModelBasedTestSubject, ModelBasedTestValueBits, ModelBasedTraceEvidence, ModelBasedUndefined,
     ModelBasedValueBoundCut, ModelBasedValueBoundCuts, NativeAdmission, RootAdmission,
     SeededProposalLimits, SeededProposalStats, MAX_CASES_COUNT,
-};
-pub use model_based_test::{
-    assess_bounded_model_coverage, run_guided_model_suite, run_guided_model_suite_with_walk_backend,
-    BoundedCoverageClosure,
-    BoundedCoverageError, BoundedCoverageLimits, BoundedCoverageReport, BoundedCoverageStop,
-    ConcreteModelEdge, ConcreteModelPair, CoverageReplayPath, GuidedCoverageCase, GuidedModelSuite,
-    GuidedSuiteRequest, GuidedSuiteStop, GuidedWalkProbeFailure, GuidedWalkProbeLimits,
-    GuidedWalkProbeReport,
 };
 mod key_budget;
 pub use encode::bounded::ModelKeyEncoder;
@@ -7901,7 +7901,7 @@ pub struct WalkMemo {
     /// The byte bound of the retained ordered expansions.
     cache: filament_exact::StorageBudget,
     cache_bound: u64,
-    access_clock: std::cell::Cell<u64>,
+    saturated: std::cell::Cell<bool>,
     counters: std::cell::Cell<WalkMemoCounters>,
     scope: std::cell::Cell<Option<(usize, usize)>>,
 }
@@ -7927,7 +7927,6 @@ struct OrderedMemoEntry {
     provenance: ModelStateProvenance,
     origin_custody: OriginCustodyIdentity,
     expanded: OrderedModelExpansion,
-    last_access: u64,
     _lease: filament_exact::StorageLease,
 }
 
@@ -7935,7 +7934,7 @@ struct OrderedMemoEntry {
 struct WalkMemoCounters {
     hits: u64,
     misses: u64,
-    evictions: u64,
+    refused_admissions: u64,
 }
 
 /// Ordered-expansion cache activity for one sampled request.
@@ -7946,8 +7945,8 @@ pub(crate) struct WalkMemoStats {
     pub hits: u64,
     /// Expansion lookups that had to use the native evaluator.
     pub misses: u64,
-    /// Retained entries removed to admit a newer expansion within the bound.
-    pub evictions: u64,
+    /// Complete expansions declined because they exceed or fill the cache.
+    pub refused_admissions: u64,
 }
 
 /// The bytes a [`WalkMemo`] retains by default.
@@ -7972,7 +7971,7 @@ impl WalkMemo {
             ordered: std::cell::RefCell::default(),
             cache: filament_exact::StorageBudget::new(filament_exact::StorageClass::Cache, bytes),
             cache_bound: bytes,
-            access_clock: std::cell::Cell::new(0),
+            saturated: std::cell::Cell::new(false),
             counters: std::cell::Cell::default(),
             scope: std::cell::Cell::new(None),
         }
@@ -8008,7 +8007,7 @@ impl WalkMemo {
         }
     }
 
-    /// Ordered cache hits, misses and bounded-cache evictions for this memo.
+    /// Ordered cache hits and misses for this memo.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub(crate) fn ordered_cache_stats(&self) -> WalkMemoStats {
@@ -8016,53 +8015,25 @@ impl WalkMemo {
         WalkMemoStats {
             hits: counters.hits,
             misses: counters.misses,
-            evictions: counters.evictions,
+            refused_admissions: counters.refused_admissions,
         }
-    }
-
-    fn next_access(&self) -> u64 {
-        let next = self.access_clock.get().saturating_add(1);
-        self.access_clock.set(next);
-        next
-    }
-
-    fn evict_oldest_ordered(&self) -> bool {
-        let mut ordered = self.ordered.borrow_mut();
-        let oldest = ordered
-            .iter()
-            .flat_map(|(key, entries)| {
-                entries
-                    .iter()
-                    .enumerate()
-                    .map(move |(index, entry)| (entry.last_access, key.clone(), index))
-            })
-            .min_by_key(|(access, _, _)| *access);
-        let Some((_, key, index)) = oldest else {
-            return false;
-        };
-        let Some(entries) = ordered.get_mut(&key) else {
-            return false;
-        };
-        entries.remove(index);
-        if entries.is_empty() {
-            ordered.remove(&key);
-        }
-        let mut counters = self.counters.get();
-        counters.evictions = counters.evictions.saturating_add(1);
-        self.counters.set(counters);
-        true
     }
 
     fn reserve_ordered(&self, bytes: u64) -> Option<filament_exact::StorageLease> {
-        if bytes > self.cache_bound {
+        if self.saturated.get() || bytes > self.cache_bound {
+            let mut counters = self.counters.get();
+            counters.refused_admissions = counters.refused_admissions.saturating_add(1);
+            self.counters.set(counters);
             return None;
         }
-        loop {
-            if let Ok(lease) = self.cache.reserve(bytes) {
-                return Some(lease);
-            }
-            if !self.evict_oldest_ordered() {
-                return None;
+        match self.cache.reserve(bytes) {
+            Ok(lease) => Some(lease),
+            Err(_) => {
+                self.saturated.set(true);
+                let mut counters = self.counters.get();
+                counters.refused_admissions = counters.refused_admissions.saturating_add(1);
+                self.counters.set(counters);
+                None
             }
         }
     }
@@ -8126,6 +8097,9 @@ impl WalkMemo {
                 ExpansionFailure::from_stop(stop),
             )));
         }
+        if ctx.has_stop_at_step() {
+            return expand(system, state, identity_limits(), ctx).map(std::sync::Arc::new);
+        }
         self.cached_ordered_expansion(system, state, key, ctx)
     }
 
@@ -8137,10 +8111,7 @@ impl WalkMemo {
         key: &crate::simulation::StateKey,
         ctx: &mut EvalContext<'_>,
     ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
-        use filament_exact::length_amount;
-
         self.bind_scope(system, ctx);
-        let access = self.next_access();
         {
             let mut ordered = self.ordered.borrow_mut();
             if let Some(found) = ordered.get_mut(key).and_then(|entries| {
@@ -8148,7 +8119,6 @@ impl WalkMemo {
                     .iter_mut()
                     .find(|entry| Self::same_payload(entry, state))
             }) {
-                found.last_access = access;
                 let mut counters = self.counters.get();
                 counters.hits = counters.hits.saturating_add(1);
                 self.counters.set(counters);
@@ -8173,29 +8143,95 @@ impl WalkMemo {
         if !ordered_findings_are_cacheable(findings) {
             return Ok(std::sync::Arc::new(expanded));
         }
-        let mut units = length_amount(key.as_bytes().len())
-            .saturating_add(length_amount(format!("{:?}", anchor).len()))
-            .saturating_add(length_amount(format!("{:?}", provenance).len()))
-            .saturating_add(length_amount(std::mem::size_of::<OriginCustodyIdentity>()))
-            .saturating_add(256);
+        let mut units = std::mem::size_of::<OrderedMemoEntry>()
+            .saturating_add(std::mem::size_of::<Vec<OrderedMemoEntry>>())
+            .saturating_add(key.as_bytes().len())
+            .saturating_add(std::mem::size_of::<crate::simulation::StateKey>())
+            .saturating_add(std::mem::size_of::<ModelStateProvenance>())
+            .saturating_add(std::mem::size_of::<OriginCustodyIdentity>());
+        let Some(state_bytes) = state
+            .retained_bytes(ctx.bounds(), ctx.builder())
+            .ok()
+            .flatten()
+        else {
+            return Ok(std::sync::Arc::new(expanded));
+        };
+        units = units.saturating_add(state_bytes);
+        let provenance_bytes = match provenance {
+            ModelStateProvenance::Anchored { anchor, effect } => {
+                let effect_bytes = match effect {
+                    Some(effect) => match crate::simulation::model::retained::effect(
+                        effect,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    ) {
+                        Ok(bytes) => bytes,
+                        Err(_) => return Ok(std::sync::Arc::new(expanded)),
+                    },
+                    None => 0,
+                };
+                anchor.name.capacity().saturating_add(effect_bytes)
+            }
+            ModelStateProvenance::RestoredFromKey { effect } => match effect {
+                Some(effect) => match crate::simulation::model::retained::effect(
+                    effect,
+                    ctx.bounds(),
+                    ctx.builder(),
+                ) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return Ok(std::sync::Arc::new(expanded)),
+                },
+                None => 0,
+            },
+        };
+        units = units.saturating_add(provenance_bytes);
+        units = units.saturating_add(successors.capacity().saturating_mul(std::mem::size_of::<
+            crate::simulation::order::OrderedSuccessor<ModelTransition, ModelSimState>,
+        >()));
+        units = units.saturating_add(
+            findings
+                .capacity()
+                .saturating_mul(std::mem::size_of::<ModelFinding>()),
+        );
         for successor in successors {
+            let Some(successor_bytes) = successor
+                .state
+                .retained_bytes(ctx.bounds(), ctx.builder())
+                .ok()
+                .flatten()
+            else {
+                return Ok(std::sync::Arc::new(expanded));
+            };
             units = units
-                .saturating_add(length_amount(successor.key.as_bytes().len()).saturating_mul(2))
-                .saturating_add(length_amount(
-                    system.transition_key(&successor.transition)?.len(),
-                ))
-                .saturating_add(1024);
+                .saturating_add(successor_bytes)
+                .saturating_add(successor.key.as_bytes().len())
+                .saturating_add(crate::simulation::model::retained::transition(
+                    &successor.transition,
+                ));
         }
         for finding in findings {
-            if let ModelFinding::InvariantViolated { clause, anchor, .. } = finding {
+            if let ModelFinding::InvariantViolated {
+                clause,
+                self_object,
+                anchor,
+            } = finding
+            {
+                let Ok(reference_bytes) = crate::simulation::model::retained::reference(
+                    self_object,
+                    ctx.bounds(),
+                    ctx.builder(),
+                ) else {
+                    return Ok(std::sync::Arc::new(expanded));
+                };
                 units = units
-                    .saturating_add(length_amount(clause.len()))
-                    .saturating_add(length_amount(anchor.name.len()))
-                    .saturating_add(length_amount(key.as_bytes().len()))
-                    .saturating_add(1024);
+                    .saturating_add(clause.capacity())
+                    .saturating_add(anchor.name.capacity())
+                    .saturating_add(reference_bytes);
             }
         }
-        let lease = self.reserve_ordered(units);
+        let lease = u64::try_from(units)
+            .ok()
+            .and_then(|units| self.reserve_ordered(units));
         let expanded = std::sync::Arc::new(expanded);
         if let Some(lease) = lease {
             self.ordered
@@ -8209,7 +8245,6 @@ impl WalkMemo {
                         .origin_custody()
                         .map(|(indices, writes)| (indices.clone(), writes.cloned())),
                     expanded: expanded.clone(),
-                    last_access: access,
                     _lease: lease,
                 });
         }
