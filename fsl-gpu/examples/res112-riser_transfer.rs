@@ -150,8 +150,9 @@ mod linux {
         fn drop(&mut self) {
             if let HostMemory::Pinned { pointer, free } = &self.memory {
                 // SAFETY: pointer came from cuMemHostAlloc and is freed exactly
-                // once. Every path synchronizes before dropping, so the driver
-                // no longer accesses this host allocation.
+                // once. The synchronous HtoD call returns after it is done
+                // reading pinned host memory, and DtoH returns after the copy
+                // completes, so neither call retains this pointer on return.
                 unsafe { (*free)((*pointer).cast()) };
             }
         }
