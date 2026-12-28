@@ -7,12 +7,13 @@ use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::Code;
 use fsl_replay_base::outcome::front_end_refusal::RefusalCauseExt as _;
 use fsl_replay_spine::spine::refinement::ClassificationExt as _;
+use fsl_replay_spine::spine::RunRefusal;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 use super::{
     classify_outcome, classify_refusal, ClassifiableClauseRun, Classification, RefinementClass,
-    RefusalCause, RunClassification, RunRefusal,
+    RefusalCause, RunClassification,
 };
 use crate::spine::clause::ClauseDisposition;
 use crate::spine::clause::ClauseRunReport;
