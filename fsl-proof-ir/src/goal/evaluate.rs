@@ -441,15 +441,25 @@ impl<'program, 'source> Goal<'program, 'source> {
                         }
                     }
                     let inputs = instruction.inputs();
-                    let mut held = storage.reserve(0)?;
-                    let mut operands = Vec::new();
-                    memory::reserve(&mut operands, inputs.len(), &mut held, storage)?;
-                    for input in inputs {
-                        operands.push(borrow(input)?);
-                    }
-                    let value = domain.with_type(|domain| {
-                        evaluator.evaluate(&operands, domain, bounds, storage)
-                    });
+                    let evaluate = |operands: &[&Value]| {
+                        domain.with_type(|domain| {
+                            evaluator.evaluate(operands, domain, bounds, storage)
+                        })
+                    };
+                    let value = match inputs {
+                        [] => evaluate(&[]),
+                        [one] => evaluate(&[borrow(one)?]),
+                        [one, two] => evaluate(&[borrow(one)?, borrow(two)?]),
+                        _ => {
+                            let mut held = storage.reserve(0)?;
+                            let mut operands = Vec::new();
+                            memory::reserve(&mut operands, inputs.len(), &mut held, storage)?;
+                            for input in inputs {
+                                operands.push(borrow(input)?);
+                            }
+                            evaluate(&operands)
+                        }
+                    };
                     let cause = |reason| match (law.operation().recipe(), law.operation()) {
                         (
                             Recipe::Ieee

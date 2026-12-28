@@ -280,6 +280,15 @@ pub fn original_reads<'a, Snapshot, Abi>(
             | RuleKind::Constraint,
             CheckedTerm::Application { arguments, .. },
         ) => arguments.last().ok_or_else(missing)?,
+        (_, function)
+            if matches!(source, MemberOrigin::Function(_))
+                && matches!(
+                    original.package().node_kind(original.node()),
+                    Some(CheckedNodeKind::Function(_))
+                ) =>
+        {
+            checked_function_parts(function).ok_or_else(missing)?.1
+        }
         (_, body) if matches!(source, MemberOrigin::Function(_)) => body,
         (_, body) => body,
     };
@@ -720,6 +729,12 @@ fn admit_source<'a>(
             if !matches!(rule, RuleKind::Initial | RuleKind::Preserved) =>
         {
             admit_requirement(selected, original, bounds).map(Some)
+        }
+        MemberOrigin::Function(declaration)
+            if matches!(rule, RuleKind::Function | RuleKind::Value)
+                && declaration.same(original) =>
+        {
+            Ok(None)
         }
         MemberOrigin::Function(declaration)
             if rule == RuleKind::Function
