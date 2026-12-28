@@ -418,6 +418,17 @@ impl ModelSimState {
         Ok((bytes != usize::MAX).then_some(bytes))
     }
 
+    /// Retained bytes of the native model payload, excluding simulation provenance.
+    #[implements("FR-101-AC-22", "FR-277-AC-1")]
+    pub fn native_payload_retained_bytes(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<usize>, filament_exact::Stop> {
+        let bytes = super::retained::model(&self.state, bounds, storage)?;
+        Ok((bytes != usize::MAX).then_some(bytes))
+    }
+
     /// Retained backing reachable from a packed snapshot's custody handles.
     #[implements("FR-101-AC-22", "FR-277-AC-1")]
     pub(super) fn packed_metadata_retained_bytes(

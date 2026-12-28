@@ -77,7 +77,7 @@ fn production(c: &mut Criterion) {
         let total_fields = objects.saturating_mul(fields);
         let key_ctx = route::root(&bounds);
         let native_state_bytes = state
-            .retained_bytes(key_ctx.bounds(), key_ctx.builder())
+            .native_payload_retained_bytes(key_ctx.bounds(), key_ctx.builder())
             .expect("native state measurement succeeds")
             .expect("native state has measurable retained storage");
         let descriptor_bytes = layout.estimated_descriptor_bytes();
@@ -121,7 +121,7 @@ fn production(c: &mut Criterion) {
                     (packed < native).then_some(states)
                 });
         eprintln!(
-            "packed row estimate {label}: one_native_state={native_state_bytes}B, descriptor_capacity={descriptor_bytes}B, packed_row={row_bytes}B, pack_scratch_bound={row_bytes}B, measured_native_payload_times_count_vs_fresh_production_packed_arena_and_handle_capacity_for_1_100_1000_states={retained:?}, first_measured_descriptor_amortization_crossover_states={crossover:?}, restore_peak=see_packed_row_memory_probe"
+            "packed row payload estimate {label}: one_native_payload={native_state_bytes}B, descriptor_capacity={descriptor_bytes}B, packed_row={row_bytes}B, pack_scratch_bound={row_bytes}B, native_payload_times_count_vs_fresh_production_packed_rows_and_handle_capacity_for_1_100_1000_states={retained:?}, first_packed_payload_crossover_states={crossover:?}, restore_peak=see_packed_row_memory_probe"
         );
         group.throughput(Throughput::Elements(
             u64::try_from(total_fields).unwrap_or(u64::MAX),
