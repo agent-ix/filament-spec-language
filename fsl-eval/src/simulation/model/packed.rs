@@ -12,7 +12,7 @@ use filament_exact::{
     MapType, ObjectReference, OptionValue, Outcome, PhysicalStop, Stop, StorageBox, StorageBudget,
     Value, ValueType,
 };
-use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId};
+use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowId};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 use triomphe::Arc as SharedArc;
@@ -370,11 +370,7 @@ impl PackedLayout {
                     requested_bytes: usize::MAX,
                 })
             })?;
-        let lease_bytes = ModelRowArena::one_row_storage_bytes(byte_len);
         bounds.poll()?;
-        let Ok(lease) = storage.reserve(u64::try_from(lease_bytes).unwrap_or(u64::MAX)) else {
-            return Ok(None);
-        };
         let Ok(mut writer) = BitWriter::with_capacity(self.schema.bit_len) else {
             return Ok(None);
         };
@@ -456,18 +452,10 @@ impl PackedLayout {
         if writer.failed {
             return Ok(None);
         }
-        let id = match self.rows.intern_owned_leased(writer.bytes, lease) {
+        let id = match self.rows.intern_owned_with_budget(writer.bytes, storage) {
             Ok(id) => id,
-            Err(ModelRowError::Allocation) => return Ok(None),
-            Err(
-                ModelRowError::OffsetOverflow
-                | ModelRowError::ReferenceOverflow
-                | ModelRowError::WrongOwner
-                | ModelRowError::UnknownRow
-                | ModelRowError::InsufficientLease,
-            ) => {
-                return Ok(None);
-            }
+            Err(Stop::Cancelled { cause }) => return Err(Stop::Cancelled { cause }),
+            Err(_) => return Ok(None),
         };
         Ok(Some(PackedModelState {
             _rows: self.rows.clone(),
