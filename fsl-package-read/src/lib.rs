@@ -146,8 +146,9 @@ pub use bare::{
 };
 #[cfg(feature = "std")]
 pub use fsl_semantics::model::observation::{
-    EnvironmentRelationship, EnvironmentRelationshipEnd, EnvironmentRelationshipInstance,
-    NativeSnapshotCandidate, NativeSnapshotField, NativeSnapshotObject, NativeSnapshotPopulation,
+    AdmissionFailure as ProofFieldLookupFailure, EnvironmentRelationship,
+    EnvironmentRelationshipEnd, EnvironmentRelationshipInstance, NativeSnapshotCandidate,
+    NativeSnapshotField, NativeSnapshotObject, NativeSnapshotPopulation,
 };
 #[cfg(feature = "std")]
 pub use bare_slot::{
