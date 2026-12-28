@@ -21,7 +21,6 @@ use crate::state_space_catalogue::{Case, Family};
 const CLAIM: &str =
     "temporal NativeOracle using t over (c: M::Cell) on origin { always holds(c.f0 = 0) }\n";
 
-#[derive(Debug)]
 struct CounterZeroLetters<'a> {
     world: &'a crate::graph_world::World,
 }
