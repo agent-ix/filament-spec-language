@@ -452,13 +452,6 @@ pub struct UndefinedEnvelope {
     pub point: UndefinedPoint,
     #[doc(hidden)]
     pub cause: String,
-    /// Required detail for the malformed-number cause.
-    #[serde(
-        default,
-        deserialize_with = "fsl_foundation::serde_object::present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub detail: Option<crate::shared_wire::diagnostic::MalformedNumberDetail>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

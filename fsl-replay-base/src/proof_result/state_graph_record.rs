@@ -106,10 +106,12 @@ pub struct GraphUndefined {
 }
 
 impl GraphUndefined {
-    /// Whether `found` gives the same recorded reason and required native
-    /// diagnostic detail. Family diagnostic fields are outside this wire.
+    /// Whether `found` is this evaluation's cause. FSpec FR-391 writes a cause
+    /// as its catalogued reason only, so two causes agree when their reasons
+    /// do; a family record's `fields` are not on the wire.
     #[must_use]
     pub fn has_cause(&self, found: &UndefinedCause) -> bool {
-        crate::shared_wire::diagnostic::same_undefined_diagnostic(&self.cause, found)
+        crate::shared_wire::diagnostic::undefined_reason(&self.cause)
+            == crate::shared_wire::diagnostic::undefined_reason(found)
     }
 }

@@ -142,7 +142,6 @@ fn counterexample_wire(
                     locus: locus.into(),
                 },
                 cause: expected.0.to_owned(),
-                detail: expected.1,
             })
         }
         _ => return Err(NativeRunResultError::Counterexample),
@@ -395,7 +394,6 @@ fn model_wire(
             locus,
         },
         cause: crate::undefined_reason(&evaluation.cause).to_owned(),
-        detail: MalformedNumberDetail::from_cause(&evaluation.cause),
     }))?;
     Ok(wire)
 }
@@ -1012,6 +1010,16 @@ impl ProgressValueRead {
 }
 
 impl TemporalRecord {
+    /// Attach typed diagnostic detail from the validated outer outcome.
+    #[implements("FSpec-FR-364-AC-8", "FSpec-FR-478-AC-13")]
+    pub(super) fn bind_outcome_diagnostic(&mut self, outcome: Option<&Outcome>) {
+        if let (Self::Undefined { counterexample, .. }, Some(Outcome::Undefined { detail, .. })) =
+            (self, outcome)
+        {
+            counterexample.diagnostic_detail = *detail;
+        }
+    }
+
     /// The typed FR-502 contradiction a `progress-contradicted` record
     /// restores.
     pub fn contradiction(&self) -> Option<ProgressContradiction> {
@@ -1230,6 +1238,8 @@ pub struct CounterexampleRead {
     #[serde(deserialize_with = "nullable")]
     interval: Option<IntervalRead>,
     trace_position: u64,
+    #[serde(skip)]
+    diagnostic_detail: Option<MalformedNumberDetail>,
 }
 
 impl CounterexampleRead {
@@ -1302,15 +1312,8 @@ impl CounterexampleRead {
     fn undefined_cause(&self) -> Option<TemporalUndefinedCause> {
         match &self.kind {
             CounterexampleKindRead::Undefined(envelope) => {
-                read_undefined_cause(&envelope.cause, envelope.detail)
+                read_undefined_cause(&envelope.cause, self.diagnostic_detail)
             }
-            CounterexampleKindRead::Formula(_) => None,
-        }
-    }
-
-    fn undefined_detail(&self) -> Option<MalformedNumberDetail> {
-        match &self.kind {
-            CounterexampleKindRead::Undefined(envelope) => envelope.detail,
             CounterexampleKindRead::Formula(_) => None,
         }
     }
@@ -1816,11 +1819,9 @@ pub(super) fn validate_temporal(
             counterexample,
         } => {
             let (reason, detail) = undefined(None)?;
-            if counterexample.undefined_cause().is_none()
-                || counterexample.undefined_detail() != detail
-            {
+            if read_undefined_cause(reason, detail).is_none() {
                 return Err(invalid(
-                    "disposition.temporal.counterexample.kind",
+                    "disposition.outcome",
                     "unknown undefined reason or invalid detail",
                 ));
             }
@@ -2396,7 +2397,6 @@ mod shared_family_projection_tests {
             "kind": {
                 "type": "undefined-evaluation",
                 "cause": "malformed-number",
-                "detail": { "scalar_index": "3" },
             }
         });
         let result = crate::spine::temporal_disposition_json(

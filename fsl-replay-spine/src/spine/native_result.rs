@@ -2425,7 +2425,7 @@ pub fn read_native_run_result_bounded(
                 .map_err(|error| invalid(error.to_string()))?;
         }
         if let Some(value) = splice.temporal.into_inner() {
-            let record = temporal::decode_native(value, &mut budget)?;
+            let mut record = temporal::decode_native(value, &mut budget)?;
             let counterexample = match &record {
                 TemporalRecord::Violated { counterexample, .. }
                 | TemporalRecord::Undefined { counterexample, .. } => Some(counterexample),
@@ -2445,6 +2445,7 @@ pub fn read_native_run_result_bounded(
                 &document.basis,
                 document.witness.is_some(),
             )?;
+            record.bind_outcome_diagnostic(document.disposition.outcome.as_ref());
             validate_limit_outcome(document.disposition.outcome.as_ref())?;
             let claim = validate_run_identity(&document)?;
             return Ok(NativeRunResult::Clause(Box::new(ClauseRunRecord(

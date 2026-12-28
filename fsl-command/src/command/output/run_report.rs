@@ -359,6 +359,20 @@ mod tests {
         )
         .with_empty_analyze_members();
 
+        let mut diagnostic = crate::outcome_format::outcome_document_value(&analyze).unwrap();
+        diagnostic["items"][0]["cause"]["cause"] = json!("malformed-number");
+        diagnostic["items"][0]["cause"]["detail"] = json!({"scalar_index": "3"});
+        read_outcome_document(&encode_value(&diagnostic).unwrap())
+            .expect("an indexed malformed-number diagnostic reads");
+        diagnostic["items"][0]["cause"]
+            .as_object_mut()
+            .unwrap()
+            .remove("detail");
+        assert!(matches!(
+            read_outcome_document(&encode_value(&diagnostic).unwrap()),
+            Err(OutcomeReadError::Schema(located)) if located.at == "/items/0/cause/detail"
+        ));
+
         for (document, object, member, pointer) in [
             (execute, "/result", "reason", "/result/reason"),
             (analyze, "/items/0/cause", "cause", "/items/0/cause/cause"),

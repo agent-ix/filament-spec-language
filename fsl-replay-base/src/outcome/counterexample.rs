@@ -41,7 +41,6 @@ use crate::model_check::graph_evidence::{
 use crate::model_check::hyper_counterexample::HyperCounterexample;
 use crate::product_action::ProductAction;
 use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
-use crate::shared_wire::diagnostic::MalformedNumberDetail;
 use crate::shared_wire::model_step::{ModelStepRead, ModelTransitionRead, StepTag};
 use crate::shared_wire::{
     protocol_send_record_wire, protocol_transition_wire, StateLocus, TransitionIdentity,
@@ -929,22 +928,11 @@ pub fn read_task_temporal_counterexample(
 /// `where.locus` is the item's claim, and the member the typed locus is read
 /// from is not on the wire.
 fn read_undefined_kind(value: &Json) -> Result<OccurrenceKey, TemporalCounterexampleReadRefusal> {
-    exact_members(value, &["type", "where", "cause"], &["detail"], "/kind")?;
-    let cause = match required(value, "cause", "/kind")?.as_str() {
-        Some(cause) if !cause.is_empty() => cause,
+    exact_members(value, &["type", "where", "cause"], &[], "/kind")?;
+    match required(value, "cause", "/kind")?.as_str() {
+        Some(cause) if !cause.is_empty() => {}
         Some(_) => return Err(malformed("invalid-value", "/kind/cause")),
         None => return Err(malformed("wrong-value-kind", "/kind/cause")),
-    };
-    match (cause, value.get("detail")) {
-        ("malformed-number", Some(detail)) => {
-            <MalformedNumberDetail as serde::Deserialize>::deserialize(detail)
-                .map_err(|_| malformed("invalid-value", "/kind/detail"))?;
-        }
-        ("malformed-number", None) => {
-            required(value, "detail", "/kind")?;
-        }
-        (_, Some(_)) => return Err(malformed("invalid-value", "/kind/detail")),
-        (_, None) => {}
     }
     let at = required(value, "where", "/kind")?;
     exact_members(
@@ -1935,15 +1923,11 @@ fn undefined(
     if let UndefinedLocus::Mapping(mapping) = &site.locus {
         at["row"] = json!(mapping_row(&mapping.row)?);
     }
-    let mut written = json!({
+    Ok(json!({
         "type": "undefined-evaluation",
         "where": at,
         "cause": undefined_reason(&evaluation.cause),
-    });
-    if let Some(detail) = MalformedNumberDetail::from_cause(&evaluation.cause) {
-        written["detail"] = json!(detail);
-    }
-    Ok(written)
+    }))
 }
 
 /// The FR-410 `where` of an undefined sample: its test, trace, position and
@@ -2897,9 +2881,6 @@ pub fn hyper_counterexample_wire(
                 "position": undefined.position.to_string(), "state_keys": state_keys,
                 "variables": variables, "locus": locus(claim)?,
             }, "cause": undefined_reason(&undefined.cause)});
-            if let Some(detail) = MalformedNumberDetail::from_cause(&undefined.cause) {
-                written["undefined"]["detail"] = json!(detail);
-            }
             if let Some(transition) = &undefined.transition {
                 written["undefined"]["where"]["transition"] = model_transition(transition)?;
             }
@@ -3584,7 +3565,6 @@ fn graph_evidence_wire_with_instance(
                         .map(ModelTransitionRead::Transition),
                 },
                 cause: undefined_reason(&undefined.cause).to_owned(),
-                detail: MalformedNumberDetail::from_cause(&undefined.cause),
             });
         }
     }

@@ -298,7 +298,7 @@ fn sampled_undefined_wire(
     evaluation: &UndefinedEvaluation,
 ) -> Result<Json, CounterexampleWireError> {
     let site = &evaluation.site;
-    let mut written = json!({
+    Ok(json!({
         "type": "undefined-evaluation",
         "where": {
             "position": site.position,
@@ -307,13 +307,7 @@ fn sampled_undefined_wire(
             "trace_index": trace.to_string(),
         },
         "cause": crate::outcome::undefined_reason(&evaluation.cause),
-    });
-    if let Some(detail) =
-        crate::shared_wire::diagnostic::MalformedNumberDetail::from_cause(&evaluation.cause)
-    {
-        written["detail"] = json!(detail);
-    }
-    Ok(written)
+    }))
 }
 
 /// The declarations of the sampled subject a witness is spelled with.
