@@ -550,6 +550,21 @@ mod tests {
         assert!(refusal.contains("MissingLocationProjection"), "{refusal}");
     }
 
+    #[trace("FR-383-AC-32")]
+    #[trace("FR-383-AC-39")]
+    #[test]
+    fn full_reader_reports_first_protocol_owner_refusal() {
+        let refusal = protocol_row_read_refusal(|value| {
+            let row = &mut protocol_rows_mutated(value)[0];
+            row["location"]["origin"]["name"] = serde_json::json!("Other");
+        });
+        assert!(refusal.contains("MissingLocationProjection"), "{refusal}");
+        assert!(
+            refusal.contains("index: 0"),
+            "the first key is preserved: {refusal}"
+        );
+    }
+
     #[trace("FR-226-AC-13")]
     #[trace("FR-383-AC-32")]
     #[trace("FR-383-AC-35")]
