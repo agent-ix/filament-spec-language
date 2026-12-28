@@ -525,6 +525,10 @@ fn active_transport_preserves_nested_options_and_foreign_shapes_refuse() {
         Value::Option(outer)
             if matches!(outer.payload(), Some(Value::Option(inner)) if inner.payload().is_none())
     ));
+    let reconstructed = admit(program, root, restored.exact(), &bounds, &storage).unwrap();
+    assert!(admitted
+        .same_observation(&reconstructed, &bounds, &storage)
+        .unwrap());
     assert!(matches!(
         reify_node(
             program,
@@ -661,6 +665,49 @@ fn checked_transport_compares_equal_domains_at_distinct_sites() {
         left.expression_equal(transfer, &right_true, &bounds, &storage),
         Err(TransportError::ForeignLaw(law)) if law == transfer
     ));
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-2")]
+fn ieee_observation_retains_signed_zero_separately_from_expression_equality() {
+    use crate::transport::admit;
+    use filament_exact::{FloatType, IeeeValue, IeeeWidth};
+
+    let package = crate::test_support::checked_package();
+    let owner = selected(&package);
+    let bounds = exact_fixture::bounds();
+    let storage = exact_fixture::storage();
+    let boolean = ValueType::Boolean;
+    let domain = ValueType::Float(FloatType::exact(IeeeWidth::Binary32));
+    let member = Member::inputs(owner, &boolean);
+    let mut draft = Draft::open(&member);
+    let root = draft
+        .builder
+        .project_shape(
+            ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &domain),
+            &NoDeclarations,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+    let law = draft.builder.law(Law::Equality(root)).unwrap();
+    let prepared = draft.finish();
+    let program = prepared.program();
+    let zero = Value::Float(IeeeValue::binary32(0));
+    let negative_zero = Value::Float(IeeeValue::binary32(1 << 31));
+    let zero = admit(program, root, &zero, &bounds, &storage).unwrap();
+    let negative_zero = admit(program, root, &negative_zero, &bounds, &storage).unwrap();
+    assert!(!zero
+        .same_observation(&negative_zero, &bounds, &storage)
+        .unwrap());
+    assert!(zero
+        .expression_equal(law, &negative_zero, &bounds, &storage)
+        .unwrap());
+    assert_eq!(
+        zero.compare_keys(&negative_zero, &bounds, &storage)
+            .unwrap(),
+        None
+    );
 }
 
 #[test]

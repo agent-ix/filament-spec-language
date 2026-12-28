@@ -16,6 +16,7 @@ use crate::term::{FieldId, LawId, Program, ShapeId};
 use crate::visit::Edge;
 
 mod json;
+mod observation;
 mod reify;
 pub use reify::{reify_node, ActiveElement, ActiveField, ActiveNode, ReifiedValue};
 
@@ -265,6 +266,24 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
             bounds,
             storage,
         )?)
+    }
+
+    /// Compare two observations of one checked shape in their visit order.
+    ///
+    /// This relation keeps native provenance, including Float bits, written
+    /// Decimal scale, original Text and clock or reference identities.
+    pub fn same_observation(
+        &self,
+        other: &Self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, TransportError> {
+        self.require_owner(other)?;
+        require_scope(self.program, bounds, storage)?;
+        if self.shape != other.shape {
+            return Err(TransportError::Domain(other.shape));
+        }
+        observation::equal(self, other, bounds, storage)
     }
 
     fn require_owner(&self, other: &Self) -> Result<(), TransportError> {
