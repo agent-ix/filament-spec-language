@@ -76,22 +76,31 @@ fn generated_accumulations_keep_authored_seed_and_formal_order() {
 
 #[test]
 #[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
-fn generated_fold_does_not_read_an_unused_unavailable_element() {
+fn generated_accumulations_report_the_first_reached_unavailable_element() {
+    use fsl_proof_ir::term::Cause;
+
     let (bounds, storage) = execution();
-    let source = format!("{HEADER}function keep using v(items: Sequence<Integer>[0, 3]): Integer pure {{ fold<Total>(acc, unused in items: acc, identity: 7) }}");
-    let compiled = compile_fixture(&source, None, &bounds, &storage);
-    let package = read_fixture(&compiled, None);
-    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
-        let actual = evaluate(
-            goal,
-            vec![Value::UnavailableSequenceOccurrence],
-            &bounds,
-            &storage,
-        );
-        assert!(
-            matches!(actual, Eval::Val(GoalValue::Defined(Value::Integer(value)), ()) if value == Integer::from(7_i64))
-        );
-    });
+    for (minimum, expression) in [
+        (0, "fold<Total>(acc, unused in items: acc, identity: 7)"),
+        (1, "reduce<Total>(acc, unused in items: acc + 1)"),
+    ] {
+        let source = format!("{HEADER}function keep using v(items: Sequence<Integer>[{minimum}, 3]): Integer pure {{ {expression} }}");
+        let compiled = compile_fixture(&source, None, &bounds, &storage);
+        let package = read_fixture(&compiled, None);
+        with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+            let value = || Value::Integer(Integer::from(1_i64));
+            for (position, values) in [
+                (0, vec![Value::UnavailableSequenceOccurrence, value()]),
+                (1, vec![value(), Value::UnavailableSequenceOccurrence]),
+            ] {
+                let actual = evaluate(goal, values, &bounds, &storage);
+                assert!(matches!(
+                    actual,
+                    Eval::Incomplete(_, Cause::UnavailableOccurrence(_, reached)) if reached == position
+                ));
+            }
+        });
+    }
 }
 
 #[test]

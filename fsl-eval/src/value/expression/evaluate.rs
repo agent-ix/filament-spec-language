@@ -1747,7 +1747,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     }
 
     #[implements("FSpec-FR-145-AC-14", "FSpec-FR-145-AC-15")]
-    fn sum_unavailable(
+    fn iteration_unavailable(
         &self,
         source: &ValueArc<CollectionValue>,
         position: usize,
@@ -7158,7 +7158,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             Flow::Visit { element, position } => (element, position),
             Flow::Unavailable { position } => {
                 self.iterations = self.iterations.saturating_sub(1);
-                return Err(self.sum_unavailable(&iteration.state.source, position)?);
+                return Err(self.iteration_unavailable(&iteration.state.source, position)?);
             }
         };
         let element_origins = match &iteration.population_origin {

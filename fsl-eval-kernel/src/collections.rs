@@ -481,7 +481,6 @@ impl<'t> Spec<'t> {
 /// The state of a one-binder iteration in progress.
 #[derive(Debug)]
 pub struct Iteration {
-    shape: Shape,
     /// The collection iterated.
     pub source: ValueArc<CollectionValue>,
     /// The position of the next element.
@@ -522,7 +521,7 @@ pub enum Flow {
         /// Its source position.
         position: usize,
     },
-    /// Sum reached an unavailable occurrence before evaluating its body.
+    /// The iteration reached an unavailable occurrence before evaluating its body.
     Unavailable {
         /// The zero-based position in the iterated collection.
         position: usize,
@@ -571,7 +570,6 @@ impl Iteration {
             }
         }
         let mut iteration = Self {
-            shape: spec.shape,
             source,
             next: 0,
             awaiting: false,
@@ -584,9 +582,13 @@ impl Iteration {
             let Some(first) = iteration.source.elements().first() else {
                 return Err(undefined(Undefined::EmptyReduction).into());
             };
-            let first = first.checked_copy(ctx.bounds(), ctx.builder())?;
-            iteration.accumulator = Some(first);
-            iteration.next = 1;
+            // Report an unavailable seed through the same next occurrence
+            // as every other reached marker.
+            if !matches!(first, Value::UnavailableSequenceOccurrence) {
+                let first = first.checked_copy(ctx.bounds(), ctx.builder())?;
+                iteration.accumulator = Some(first);
+                iteration.next = 1;
+            }
         }
         Ok(iteration)
     }
@@ -669,9 +671,7 @@ impl Iteration {
             return Ok(Flow::Exhausted);
         };
         ctx.bounds().poll()?;
-        if self.shape == Shape::Query(Visit::Sum)
-            && matches!(element, Value::UnavailableSequenceOccurrence)
-        {
+        if matches!(element, Value::UnavailableSequenceOccurrence) {
             return Ok(Flow::Unavailable {
                 position: self.next,
             });
