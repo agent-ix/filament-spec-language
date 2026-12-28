@@ -3,6 +3,11 @@
 
 use std::io::{self, Read, Write};
 
+use crate::canonical_json;
+use crate::identity_text::WireLimits;
+use crate::runtime_value_path_wire::OccurrenceWire;
+use crate::stop_record::{engine_position, portable_setting};
+use crate::value_wire::ValueWireError;
 use filament_canonical::{
     Limits, Node, NodeRef, Reservation, ReservationDenied, ReservationRequest, Sink, Writer,
 };
@@ -11,16 +16,9 @@ use filament_exact::{
     StorageLease,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::canonical_json;
-use fsl_foundation::identity_text::WireLimits;
-use fsl_foundation::runtime_value_path_wire::OccurrenceWire;
-use fsl_foundation::stop_record::{engine_position, portable_setting};
-use fsl_foundation::value_wire::ValueWireError;
 use ix_trace_rs::implements;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize, Serializer};
-
-use super::ContentDigest;
 
 const PROTOCOL: &str = "filament.aot-call/v1";
 const HEADER_BYTES: u64 = 8;
@@ -33,7 +31,7 @@ const MAX_SAFE_INDEX: u64 = 9_007_199_254_740_991;
 struct FrameOccurrence {
     node_id: String,
     role: String,
-    #[serde(with = "fsl_foundation::scalar_wire::runtime_index")]
+    #[serde(with = "crate::scalar_wire::runtime_index")]
     ordinal: u64,
 }
 
@@ -63,8 +61,8 @@ pub struct Binding {
 impl Binding {
     /// Bind the current plan to the exact admitted package and selected occurrence.
     pub fn new(
-        package: ContentDigest,
-        plan: ContentDigest,
+        package: impl std::fmt::Display,
+        plan: impl std::fmt::Display,
         occurrence: &OccurrenceKey,
         limits: &WireLimits<'_>,
     ) -> Result<Self, ValueWireError> {
@@ -72,7 +70,7 @@ impl Binding {
             package_digest: package.to_string(),
             plan_digest: plan.to_string(),
             occurrence: FrameOccurrence {
-                node_id: fsl_foundation::identity_text::node_text(occurrence.node(), limits)?,
+                node_id: crate::identity_text::node_text(occurrence.node(), limits)?,
                 role: occurrence.origin().role().as_str().to_owned(),
                 ordinal: occurrence.origin().ordinal(),
             },
@@ -164,7 +162,7 @@ enum Cause {
 #[serde(deny_unknown_fields)]
 struct Frame<Body> {
     protocol: String,
-    #[serde(with = "fsl_foundation::scalar_wire::runtime_index")]
+    #[serde(with = "crate::scalar_wire::runtime_index")]
     request_id: u64,
     kind: Kind,
     body: Body,

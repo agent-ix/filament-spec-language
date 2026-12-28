@@ -6,6 +6,7 @@
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -69,6 +70,42 @@ fn deadline_at(seconds: &[u8], nanoseconds: &[u8]) -> MonotonicDeadline {
         seconds: i64::from_be_bytes(seconds.try_into().unwrap()),
         nanoseconds: u32::from_be_bytes(nanoseconds.try_into().unwrap()),
     }
+}
+
+#[test]
+#[trace("FR-1059-AC-8")]
+fn child_enforces_its_received_byte_cap_and_deadline() {
+    let mut byte_capped = [0_u8; 21];
+    byte_capped[0] = RAW_REPORT;
+    byte_capped[1..9].copy_from_slice(&16_u64.to_be_bytes());
+    byte_capped[9..17].copy_from_slice(&i64::MAX.to_be_bytes());
+    let output = run_fixture(&byte_capped);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+
+    let mut expired = [0_u8; 21];
+    expired[0] = RAW_REPORT;
+    expired[1..9].copy_from_slice(&32_u64.to_be_bytes());
+    let output = run_fixture(&expired);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+}
+
+fn run_fixture(request: &[u8; 21]) -> std::process::Output {
+    let mut child = Command::new(child())
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("fixture child starts");
+    child
+        .stdin
+        .take()
+        .expect("fixture stdin exists")
+        .write_all(request)
+        .expect("fixture request writes");
+    child.wait_with_output().expect("fixture child exits")
 }
 
 #[test]
@@ -187,7 +224,7 @@ fn parent_process_retains_the_real_childs_typed_input_refusal() {
         request_bytes: 8192,
         reply_bytes: reply_capacity,
         encode_workspace_bytes: 32 * 1024,
-        child_bytes: NATIVE_CHILD_BYTES,
+        child_bytes: NATIVE_CHILD_BYTES / 2,
         ..limits(reply_capacity)
     };
     let mut budget = exchange_budget();
@@ -198,7 +235,7 @@ fn parent_process_retains_the_real_childs_typed_input_refusal() {
         &cancel,
         limits,
         |assigned, request| {
-            assert_eq!(assigned.bytes, NATIVE_CHILD_BYTES);
+            assert_eq!(assigned.bytes, NATIVE_CHILD_BYTES / 2);
             write_request(request, 0, &assigned)?;
             write_native_request(
                 request,

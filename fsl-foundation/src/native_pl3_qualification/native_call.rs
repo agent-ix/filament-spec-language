@@ -3,10 +3,10 @@
 
 use std::io::{Read, Write};
 
+use crate::identity_text::WireLimits;
 use filament_canonical::{FixedShape, NodeRef};
 use filament_eval::result_wire::{self, ResultOwners, ResultWireError, RetainedResult};
 use filament_eval::{CallFailure, Evaluation};
-use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::implements;
 
 use super::framing::{self, Binding, FrameBudget, FrameError, Kind};
@@ -49,6 +49,7 @@ impl<'a, O: ResultOwners> NativeCallCodec<'a, O> {
         budget: &mut FrameBudget,
         expected: &Binding,
         execute: impl for<'d> FnOnce(
+            Kind,
             NodeRef<'d>,
             NodeRef<'d>,
             NodeRef<'d>,
@@ -64,10 +65,10 @@ impl<'a, O: ResultOwners> NativeCallCodec<'a, O> {
             expected,
             &self.wire,
             |kind, inputs, limits, state| {
-                if kind != Kind::Call {
+                if !matches!(kind, Kind::Call | Kind::Evaluate) {
                     return Err(FrameError::Identity);
                 }
-                execute(inputs, limits, state)
+                execute(kind, inputs, limits, state)
             },
         )?;
         let (result, diagnostics) = result?;

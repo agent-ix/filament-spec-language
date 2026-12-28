@@ -17,7 +17,7 @@ filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 fsl-eval = { path = "../fsl-eval" }
-fsl-foundation = { path = "../fsl-foundation" }
+fsl-foundation = { path = "../fsl-foundation", features = ["native-call"] }
 fsl-package = { path = "../fsl-package" }
 fsl-package-read = { path = "../fsl-package-read" }
 fsl-semantics = { path = "../fsl-semantics" }

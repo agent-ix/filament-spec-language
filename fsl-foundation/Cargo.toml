@@ -11,7 +11,8 @@ description = "ADR-011 §6.1 layer F: absence/json-number/serde-object utilities
 default = ["std"]
 std = ["serde/std", "serde_json/std", "thiserror/std", "filament-semantic-value/std"]
 campaign-workers = ["std", "dep:rayon"]
-native-parent-qualification = ["dep:filament-eval", "dep:rustix"]
+native-call = ["std", "dep:filament-eval", "dep:sha2"]
+native-parent-qualification = ["native-call", "dep:rustix"]
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
@@ -21,6 +22,7 @@ hashbrown = { version = "0.17.1", default-features = false, features = ["default
 # `Location`, and O-07's occurrence key the kernel `Origin`.
 filament-exact = { workspace = true }
 filament-eval = { workspace = true, optional = true }
+sha2 = { version = "0.10.9", optional = true }
 # ADR-011 §6.1: F depends on W. `walk::fold` runs on the toolkit's explicit heap stack.
 filament-walk = { workspace = true }
 filament-canonical = { workspace = true, features = ["serde_json"] }
@@ -58,4 +60,3 @@ allocation-counter = "0.8.1"
 filament-eval = { workspace = true }
 fsl-proptest-policy = { path = "../fsl-proptest-policy" }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
-sha2 = "0.10.9"

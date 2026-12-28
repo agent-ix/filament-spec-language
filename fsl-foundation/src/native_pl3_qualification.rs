@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Compile qualification for the native PL-3 gateway and its owning codecs.
+//! Funded native PL-3 transport and its owning result codec.
 
 use sha2::{Digest, Sha256};
 
-mod framing;
-mod native_call;
+pub mod framing;
+pub mod native_call;
 
 const VERSION: &str = "filament.aot-plan/v1";
 
