@@ -693,6 +693,30 @@ fn check_cold_readback(case: &Case, input: &Value, original: &Value) {
             assert!(integer["scope"].get("identities").is_none());
             assert!(integer["scope"].get("equality").is_none());
 
+            for field in ["identities", "equality"] {
+                let mut altered = original.clone();
+                let document = &mut altered["outcome"]["items"][0]["certificate"]["document"];
+                document["scope"][field] = json!({
+                    "name": format!("{field}.json"),
+                    "sha256": "0".repeat(64),
+                });
+                let bytes = serde_json::to_vec(&altered).unwrap();
+                assert!(matches!(
+                    reader.read(&bytes, LIMITS),
+                    Err(command::AnalyzeReadError::InductionCertificate(refusal))
+                        if matches!(*refusal, InductionEvidenceRefusal::ScopeMismatch(member)
+                            if member == field)
+                ));
+
+                altered["outcome"]["items"][0]["certificate"]["document"]["scope"][field] =
+                    Value::Null;
+                let bytes = serde_json::to_vec(&altered).unwrap();
+                assert!(matches!(
+                    reader.read(&bytes, LIMITS),
+                    Err(command::AnalyzeReadError::Json(_))
+                ));
+            }
+
             for format in ["authored-induction-smt/unknown", "authored-induction-smt/2"] {
                 let mut altered = original.clone();
                 let document = &mut altered["outcome"]["items"][0]["certificate"]["document"];
