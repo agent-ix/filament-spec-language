@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked source-to-projection tests using the actual package and exact kernel.
 
-use filament_eval::{FamilyOutcome, SessionLimits, StopAtStep};
+use filament_eval::{CallFailure, Evaluation, FamilyOutcome, SessionLimits, StopAtStep};
 use filament_exact::{
-    Cancel, CancelCause, Origin, Outcome, Role, StorageBudget, StorageClass, Value,
+    Cancel, CancelCause, Origin, Outcome, Role, SemanticStop, Stop, StorageBudget, StorageClass,
+    Undefined, Value,
 };
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -130,15 +131,29 @@ fn aot_projection_executes_option_operations_with_interpreter_parity() {
         WireLimits::new(&value_bounds, &storage),
     )
     .expect("bind None payload read");
-    let expected = interpreted_stopping(&missing, "missing", &[], ROOMY, None);
-    let actual = run_projected_entry(&projection, &runtime, "missing", &[], &value_bounds);
-    assert_eq!(actual.result, expected.result);
-    assert_eq!(
-        actual.result.verdict(),
-        expected.result.verdict(),
-        "the option payload's typed NoneValue stop is preserved"
-    );
-    assert!(actual.result.contains("NoneValue"));
+    let expected = interpreted_over(&missing, "missing", &[], &value_bounds, None)
+        .expect("interpreter returns a stopped evaluation");
+    let actual = run_projected_result(&projection, &runtime, "missing", &[], &value_bounds)
+        .expect("projection returns a stopped evaluation");
+    assert!(matches!(
+        &actual.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::NoneValue
+        ))))
+    ));
+    assert!(matches!(
+        &expected.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::NoneValue
+        ))))
+    ));
+    assert_eq!(actual.location, expected.location);
+    let actual_stop = actual.stop.as_ref().expect("projection stop record");
+    let expected_stop = expected.stop.as_ref().expect("interpreter stop record");
+    assert_eq!(actual_stop.location, expected_stop.location);
+    assert_eq!(actual_stop.frames, expected_stop.frames);
+    assert_eq!(actual_stop.depth, expected_stop.depth);
+    assert_eq!(actual_stop.canonical, expected_stop.canonical);
 }
 
 fn run_projected_entry(
@@ -148,9 +163,21 @@ fn run_projected_entry(
     arguments: &[Value],
     bounds: &filament_exact::Bounds,
 ) -> crate::common::Run {
+    rendered(run_projected_result(
+        projection, runtime, entry, arguments, bounds,
+    ))
+}
+
+fn run_projected_result(
+    projection: &Projection,
+    runtime: &RuntimePlan<'_>,
+    entry: &str,
+    arguments: &[Value],
+    bounds: &filament_exact::Bounds,
+) -> Result<Evaluation, CallFailure> {
     let function = &projection.functions()[projection.check_embedded_function().unwrap().0];
     let mut run = supplied_run(bounds);
-    let actual = with_ctx(bounds, None, |context| {
+    with_ctx(bounds, None, |context| {
         runtime.call_function(
             0,
             PreparedCall {
@@ -206,8 +233,7 @@ fn run_projected_entry(
                 }
             },
         )
-    });
-    rendered(actual)
+    })
 }
 
 fn transfer_edge(function: &fsl_plan::Function, edge: &fsl_plan::Edge, slots: &mut [i64]) {
