@@ -1333,6 +1333,266 @@ pub struct NativeCandidateWrite {
     pub field: u32,
 }
 
+/// A candidate row's canonical identity in the global successor stream.
+///
+/// Batch boundaries never reset or narrow this ordinal. Consumers must retain
+/// the complete `u128` value when correlating prepared rows and replies.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct NativeRowOrdinal(pub u128);
+
+/// Rank of one finite candidate dimension. This is an ordinal only; it is not
+/// a carrier for the typed value represented by that ordinal. `Present` keeps
+/// the full `u128` rank, including values above `u64::MAX`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeRank {
+    /// The optional dimension has no value and therefore no rank.
+    Absent,
+    /// The dimension's full-width canonical rank.
+    Present(u128),
+}
+
+/// Typed candidate value supplied to a prepared phase batch.
+///
+/// Integer values use canonical signed decimal text, preserving the complete
+/// checked integer range. Binary64 values retain their exact IEEE bit pattern.
+/// Boolean, bounded integer, declaration-order enum, canonical reference and
+/// recursively optional values use their admitted exact representation in
+/// every phase that consumes them. Binary64 is carried as an exact bit pattern
+/// for packed field-value work and is consumed by expression phases only where
+/// the existing checked native expression profile admits that operation.
+/// Binary32, rational, text/bytes, composite, collection/map, dynamic-extent,
+/// dynamic-call and probabilistic shapes remain typed refusals; this batch
+/// contract does not widen native admission.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NativeFiniteValue {
+    /// Boolean payload.
+    Boolean(bool),
+    /// Exact binary64 IEEE-754 payload bits.
+    Binary64Bits(u64),
+    /// Canonical signed decimal integer in its admitted finite domain.
+    Integer(String),
+    /// Declaration-order enum member ordinal.
+    EnumerationOrdinal(u128),
+    /// Canonical packed-layout reference identity ordinal.
+    ReferenceOrdinal(u128),
+    /// One explicit optional-presence layer.
+    Optional(NativeOptionalValue),
+}
+
+/// One optional layer with presence represented independently of its payload.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NativeOptionalValue {
+    /// No payload is present at this nesting level.
+    Absent,
+    /// The payload is present and retains its own typed value and rank.
+    Present(Box<NativeCandidateValue>),
+}
+
+/// One typed finite value and its independent canonical rank.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeCandidateValue {
+    /// Full-width rank for this dimension, or `Absent` when no value exists.
+    pub rank: NativeRank,
+    /// Typed payload, with every optional layer represented explicitly.
+    pub value: NativeFiniteValue,
+}
+
+/// Candidate work represented by one prepared batch. These are provider
+/// phases only and do not represent EN-1 search or settlement phases.
+///
+/// | Phase | Prepared work | Finite values |
+/// | --- | --- | --- |
+/// | `Precondition` | Already-bound operation row | Boolean, bounded integer, enum, reference, and optional values admitted by the existing expression profile; Binary64 only where that profile admits the expression |
+/// | `FrameMembership` | CPU-selected fixed-universe membership choices | Boolean and canonical finite ranks with explicit optional presence; it does not widen Binary64 expression support |
+/// | `FieldValues` | CPU-enumerated final field choices and packed bytes | Every admitted packed field domain, including exact Binary64 bits and recursively optional presence/payload |
+/// | `Postcondition` | Prepared candidate post-state | Existing checked expression domains only; Binary64 only where currently admitted |
+/// | `Invariant` | Prepared candidate post-state | Existing checked expression domains only; Binary64 only where currently admitted |
+///
+/// The native refusal vocabulary remains `NativeIrUnsupported`; the batch
+/// interface does not admit a refused construct by representing it as bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeCandidatePhase {
+    /// Evaluate checked preconditions for an already-bound operation row.
+    Precondition,
+    /// Check CPU-prepared frame membership and selection choices.
+    FrameMembership,
+    /// Check CPU-prepared final field values and their exact packed encoding.
+    FieldValues,
+    /// Evaluate checked postconditions over the prepared candidate state.
+    Postcondition,
+    /// Evaluate checked invariants over the prepared candidate state.
+    Invariant,
+}
+
+/// A CPU-prepared candidate row for an optional phase verifier.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativePreparedCandidateRow {
+    /// Global canonical row identity, stable across all batches.
+    pub ordinal: NativeRowOrdinal,
+    /// Operation index in the checked native model.
+    pub operation: u32,
+    /// Receiver identity ordinal in the shared packed layout.
+    pub receiver: u32,
+    /// Parameter values in checked declaration order.
+    pub parameters: Vec<NativeCandidateValue>,
+    /// Frame selections and field values in checked candidate order.
+    pub frame_values: Vec<NativeCandidateValue>,
+    /// Exact packed predecessor bytes owned and produced by the CPU path.
+    pub predecessor_state: Vec<u8>,
+    /// Exact packed candidate bytes when this phase has a post-state.
+    pub candidate_state: Option<Vec<u8>>,
+}
+
+/// A bounded, ordered set of CPU-prepared candidate rows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativePreparedCandidateBatch {
+    phase: NativeCandidatePhase,
+    row_limit: std::num::NonZeroUsize,
+    rows: Vec<NativePreparedCandidateRow>,
+    /// First ordinal omitted by this batch; `None` means the stream is complete.
+    next_row: Option<NativeRowOrdinal>,
+}
+
+/// Invalid shape of a prepared batch or its verifier reply.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeCandidateBatchError {
+    /// A row count exceeded the explicitly supplied batch limit.
+    ExceedsRowLimit,
+    /// Prepared row ordinals were not strictly increasing.
+    RowsNotStrictlyIncreasing,
+    /// A continuation ordinal did not follow every row in this batch.
+    ContinuationNotAfterRows,
+    /// The verifier replied for a different candidate phase.
+    PhaseMismatch,
+    /// The verifier omitted one or more row outcomes.
+    MissingOutcome,
+    /// The verifier returned an outcome that has no input row.
+    ExtraOutcome,
+    /// An outcome did not echo the corresponding input ordinal in order.
+    OrdinalMismatch,
+}
+
+/// The result of checking one prepared candidate row in a provider phase.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeCandidatePhaseDisposition {
+    /// The row passed this phase check.
+    Accepted,
+    /// The row failed this phase check.
+    Rejected,
+}
+
+/// One verifier result, correlated to its exact global row ordinal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeCandidatePhaseOutcome {
+    /// The input row this result answers.
+    pub ordinal: NativeRowOrdinal,
+    /// The candidate's disposition for this phase only.
+    pub disposition: NativeCandidatePhaseDisposition,
+}
+
+/// Ordered reply from an optional prepared-candidate phase verifier.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeCandidatePhaseReply {
+    /// The phase evaluated by this reply.
+    pub phase: NativeCandidatePhase,
+    /// One outcome per input row, in the exact input order.
+    pub outcomes: Vec<NativeCandidatePhaseOutcome>,
+}
+
+impl NativePreparedCandidateBatch {
+    /// Construct an explicitly bounded batch without silently dropping rows.
+    pub fn new(
+        phase: NativeCandidatePhase,
+        row_limit: std::num::NonZeroUsize,
+        rows: Vec<NativePreparedCandidateRow>,
+        next_row: Option<NativeRowOrdinal>,
+    ) -> Result<Self, NativeCandidateBatchError> {
+        if rows.len() > row_limit.get() {
+            return Err(NativeCandidateBatchError::ExceedsRowLimit);
+        }
+        if rows
+            .windows(2)
+            .any(|pair| pair[0].ordinal >= pair[1].ordinal)
+        {
+            return Err(NativeCandidateBatchError::RowsNotStrictlyIncreasing);
+        }
+        if next_row.is_some_and(|next| rows.last().is_some_and(|last| next <= last.ordinal)) {
+            return Err(NativeCandidateBatchError::ContinuationNotAfterRows);
+        }
+        Ok(Self {
+            phase,
+            row_limit,
+            rows,
+            next_row,
+        })
+    }
+
+    /// Candidate phase represented by this batch.
+    #[must_use]
+    pub const fn phase(&self) -> NativeCandidatePhase {
+        self.phase
+    }
+
+    /// Explicit maximum number of rows this batch may contain.
+    #[must_use]
+    pub const fn row_limit(&self) -> usize {
+        self.row_limit.get()
+    }
+
+    /// CPU-prepared rows in canonical global order.
+    #[must_use]
+    pub fn rows(&self) -> &[NativePreparedCandidateRow] {
+        &self.rows
+    }
+
+    /// First omitted row ordinal, or `None` for a complete stream.
+    #[must_use]
+    pub const fn next_row(&self) -> Option<NativeRowOrdinal> {
+        self.next_row
+    }
+
+    /// Validate that a verifier returned exactly one ordered outcome per row.
+    pub fn validate_reply(
+        &self,
+        reply: &NativeCandidatePhaseReply,
+    ) -> Result<(), NativeCandidateBatchError> {
+        if reply.phase != self.phase {
+            return Err(NativeCandidateBatchError::PhaseMismatch);
+        }
+        if reply.outcomes.len() < self.rows.len() {
+            return Err(NativeCandidateBatchError::MissingOutcome);
+        }
+        if reply.outcomes.len() > self.rows.len() {
+            return Err(NativeCandidateBatchError::ExtraOutcome);
+        }
+        if self
+            .rows
+            .iter()
+            .zip(&reply.outcomes)
+            .any(|(row, outcome)| row.ordinal != outcome.ordinal)
+        {
+            return Err(NativeCandidateBatchError::OrdinalMismatch);
+        }
+        Ok(())
+    }
+}
+
+/// Optional verifier for CPU-prepared candidate work.
+///
+/// Implementations may check only the named phase and must preserve the row
+/// order and exact ordinals. They do not enumerate candidates, apply writes,
+/// charge or settle work, materialize EN-1 results, or replay counterexamples.
+/// Their phase reply is a verification result; the CPU path remains the
+/// authority for final successor results. A stop returns the existing exact
+/// expansion failure identity unchanged.
+pub trait NativeCandidatePhaseVerifier: Send + Sync {
+    /// Verify one bounded batch, returning one ordered outcome for each row.
+    fn verify(
+        &self,
+        batch: &NativePreparedCandidateBatch,
+    ) -> Result<NativeCandidatePhaseReply, crate::simulation::ExpansionFailure>;
+}
+
 /// One invariant outcome in checked invariant order and fixed object order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeInvariantOutcome {
@@ -1467,6 +1727,108 @@ mod packed_view_tests {
                     NativeFrameCandidateIdentityOrder::FrameMembershipThenFinalStateFieldsLastFastest,
                 duplicates: NativeSuccessorDuplicatePolicy::PreserveOccurrences,
             }
+        );
+    }
+
+    #[test]
+    fn candidate_batches_preserve_full_ordinals_and_reject_bad_replies() {
+        let row = |ordinal| NativePreparedCandidateRow {
+            ordinal: NativeRowOrdinal(ordinal),
+            operation: 3,
+            receiver: 8,
+            parameters: vec![NativeCandidateValue {
+                rank: NativeRank::Present(u128::from(u64::MAX) + 1),
+                value: NativeFiniteValue::Integer("18446744073709551616".to_owned()),
+            }],
+            frame_values: vec![NativeCandidateValue {
+                rank: NativeRank::Absent,
+                value: NativeFiniteValue::Optional(NativeOptionalValue::Absent),
+            }],
+            predecessor_state: vec![0x12],
+            candidate_state: None,
+        };
+        let batch = NativePreparedCandidateBatch::new(
+            NativeCandidatePhase::Precondition,
+            std::num::NonZeroUsize::new(2).expect("non-zero batch limit"),
+            vec![
+                row(u128::from(u64::MAX) + 10),
+                row(u128::from(u64::MAX) + 11),
+            ],
+            Some(NativeRowOrdinal(u128::from(u64::MAX) + 12)),
+        )
+        .expect("ordered rows fit the explicit limit");
+        assert_eq!(batch.row_limit(), 2);
+        assert_eq!(batch.rows()[0].ordinal.0, u128::from(u64::MAX) + 10);
+        assert_eq!(
+            batch.next_row(),
+            Some(NativeRowOrdinal(u128::from(u64::MAX) + 12))
+        );
+        assert_eq!(
+            batch.validate_reply(&NativeCandidatePhaseReply {
+                phase: NativeCandidatePhase::Precondition,
+                outcomes: vec![
+                    NativeCandidatePhaseOutcome {
+                        ordinal: batch.rows()[0].ordinal,
+                        disposition: NativeCandidatePhaseDisposition::Accepted,
+                    },
+                    NativeCandidatePhaseOutcome {
+                        ordinal: batch.rows()[1].ordinal,
+                        disposition: NativeCandidatePhaseDisposition::Rejected,
+                    },
+                ],
+            }),
+            Ok(())
+        );
+        let bad_reply = NativeCandidatePhaseReply {
+            phase: NativeCandidatePhase::Precondition,
+            outcomes: vec![
+                NativeCandidatePhaseOutcome {
+                    ordinal: batch.rows()[1].ordinal,
+                    disposition: NativeCandidatePhaseDisposition::Accepted,
+                },
+                NativeCandidatePhaseOutcome {
+                    ordinal: batch.rows()[0].ordinal,
+                    disposition: NativeCandidatePhaseDisposition::Accepted,
+                },
+            ],
+        };
+        assert_eq!(
+            batch.validate_reply(&bad_reply),
+            Err(NativeCandidateBatchError::OrdinalMismatch)
+        );
+    }
+
+    #[test]
+    fn candidate_batches_refuse_over_limit_and_non_increasing_rows() {
+        let row = |ordinal| NativePreparedCandidateRow {
+            ordinal: NativeRowOrdinal(ordinal),
+            operation: 0,
+            receiver: 0,
+            parameters: Vec::new(),
+            frame_values: Vec::new(),
+            predecessor_state: Vec::new(),
+            candidate_state: None,
+        };
+        let limit = std::num::NonZeroUsize::new(1).expect("non-zero batch limit");
+        assert_eq!(
+            NativePreparedCandidateBatch::new(
+                NativeCandidatePhase::FieldValues,
+                limit,
+                vec![row(1), row(2)],
+                None,
+            )
+            .err(),
+            Some(NativeCandidateBatchError::ExceedsRowLimit)
+        );
+        assert_eq!(
+            NativePreparedCandidateBatch::new(
+                NativeCandidatePhase::FieldValues,
+                std::num::NonZeroUsize::new(2).expect("non-zero batch limit"),
+                vec![row(2), row(1)],
+                None,
+            )
+            .err(),
+            Some(NativeCandidateBatchError::RowsNotStrictlyIncreasing)
         );
     }
 }
