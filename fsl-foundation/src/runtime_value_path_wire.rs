@@ -7,7 +7,7 @@ use crate::value_wire::{
 };
 use alloc::{borrow::ToOwned, boxed::Box, string::String, vec::Vec};
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
-use filament_exact::{NodeKey, Origin, PathSegmentView, Role};
+use filament_exact::{NodeKey, Origin, PathSegmentView, Role, Stop, StorageLease};
 use filament_semantic_value::{
     provenance::OccurrenceKey,
     value_path::{
@@ -167,6 +167,48 @@ enum StepWire {
     },
 }
 
+struct CanonicalPathReservation<'a> {
+    bounds: &'a filament_exact::Bounds,
+    lease: StorageLease,
+    stop: Option<Stop>,
+}
+
+impl CanonicalPathReservation<'_> {
+    fn refused(&mut self, stop: Stop) -> filament_canonical::ReservationDenied {
+        self.stop = Some(stop);
+        filament_canonical::ReservationDenied
+    }
+}
+
+impl filament_canonical::Reservation for CanonicalPathReservation<'_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        let total = self
+            .lease
+            .bytes()
+            .checked_add(filament_exact::length_amount(bytes))
+            .ok_or_else(|| {
+                self.refused(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: bytes,
+                }))
+            })?;
+        self.lease.resize(total).map_err(|stop| self.refused(stop))
+    }
+
+    fn request(
+        &mut self,
+        request: filament_canonical::ReservationRequest,
+    ) -> Result<(), filament_canonical::ReservationDenied> {
+        match request {
+            filament_canonical::ReservationRequest::Capacity { bytes } => self.reserve(bytes),
+            filament_canonical::ReservationRequest::Work { .. }
+            | filament_canonical::ReservationRequest::Initialized { .. } => {
+                self.bounds.poll().map_err(|stop| self.refused(stop))
+            }
+            _ => self.bounds.poll().map_err(|stop| self.refused(stop)),
+        }
+    }
+}
+
 fn deserialize_map_key<'de, D>(decoder: D) -> Result<Box<RawValue>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -268,6 +310,7 @@ impl RuntimeValuePathWire {
     pub(crate) fn write_canonical<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
+        bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<(), ValueWireError> {
         writer.begin_object()?;
@@ -288,7 +331,7 @@ impl RuntimeValuePathWire {
         writer.name("steps")?;
         writer.begin_array()?;
         for step in &self.steps {
-            step.write_canonical(writer, storage)?;
+            step.write_canonical(writer, bounds, storage)?;
         }
         writer.end_array()?;
         Ok(writer.end_object()?)
@@ -1013,6 +1056,7 @@ impl StepWire {
     fn write_canonical<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
+        bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<(), ValueWireError> {
         writer.begin_object()?;
@@ -1041,13 +1085,23 @@ impl StepWire {
             }
             Self::MapKey { key } => {
                 writer.name("key")?;
-                let scratch = key
-                    .get()
-                    .len()
-                    .checked_mul(16)
-                    .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
-                let _lease = storage.reserve(filament_exact::length_amount(scratch))?;
-                let document = filament_canonical::read(key.get().as_bytes(), u64::MAX)?;
+                let mut reservation = CanonicalPathReservation {
+                    bounds,
+                    lease: storage.reserve(0)?,
+                    stop: None,
+                };
+                let document = filament_canonical::read_exact_with_reservation(
+                    key.get().as_bytes(),
+                    u64::MAX,
+                    &mut reservation,
+                )
+                .map_err(|error| {
+                    reservation
+                        .stop
+                        .take()
+                        .map(ValueWireError::Stopped)
+                        .unwrap_or(ValueWireError::Read(error))
+                })?;
                 document.root().encode_into(writer)?;
                 writer.name("tag")?;
                 writer.string("map_key")?;
