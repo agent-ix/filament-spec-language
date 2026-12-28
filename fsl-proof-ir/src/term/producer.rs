@@ -544,6 +544,7 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
             return Err(invalid().into());
         }
     }
+    drop(original_sizes);
     Ok(prepared)
 }
 
