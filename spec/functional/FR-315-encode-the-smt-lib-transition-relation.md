@@ -1199,6 +1199,13 @@ ADR-023 HV-3 reads.
   declarations SHALL be ordered by position, then trace variable in
   quantifier order, then object and field as for one subject, with `m<i>`
   after the copies at position `i`.
+- **Parameter declarations.** At each position `i < depth`, after the
+  copies for every trace variable at `i`, the query SHALL declare one fresh
+  symbol for each symbolic parameter of each receiver and operation of that
+  variable's subject. Names use the symbolic parameter rule above. Their
+  type-range assertions follow the field ranges of that position, in trace
+  variable, receiver, operation and parameter order. A joint operation step
+  reads exactly its own component tuple's parameter symbols.
 - **Initial states.** `InductionBase` SHALL assert each trace variable's
   subject's initial-state predicate on that variable's copy 0, one
   assertion per variable in quantifier order, so the initial joint states
@@ -1233,16 +1240,22 @@ ADR-023 HV-3 reads.
   joint disjunct is the conjunction of its component disjuncts, each over
   its variable's copies `i` and `i+1`. A tuple SHALL be a joint disjunct
   exactly when `μ_U`, evaluated through the one clause evaluator (FR-107)
-  over the tuple's step labels (HS-5), is true or undefined. The encoder
-  evaluates `μ_U`'s conjuncts as
+  over the tuple's step labels (HS-5), is true or undefined. For tuples whose
+  parameters are enumerated, the encoder evaluates `μ_U`'s conjuncts through
   [FR-487](FR-487-lower-hyper-atoms-and-match-conjuncts-to-checked-nodes.md)
-  lowers and evaluates them (`CheckedStepMatch::universal`): `Holds` and
-  `Undefined` keep the tuple, `Fails` drops it. The label of an operation
-  disjunct is the `ModelTransition` that FR-120 gives the same application
-  (operation, receiver and argument vector), and the label of the
-  proof-query stutter is `StepLabel::Stutter`. `μ_U` reads no state, so the
-  script prints no term for it, and every tuple is evaluated once whatever
-  `depth` and `kind` are. An empty `μ_U` admits every tuple.
+  (`CheckedStepMatch::universal`): `Holds` and `Undefined` keep the tuple,
+  `Fails` drops it. A tuple with symbolic parameters SHALL lower each accepted
+  `μ_U` conjunct over the same typed symbolic argument terms used in its
+  operation disjunct. Its contribution SHALL be constrained by the lowered
+  Boolean value and definedness condition: a defined false conjunct drops
+  the tuple, a defined true conjunct keeps it, and an undefined conjunct
+  keeps it and contributes the undefined-match failure. A `μ_U` construct
+  outside the linear SMT expression fragment is refused `out-of-fragment` at
+  its conjunct; a parameter is not refused merely because its range is
+  symbolic. The label of an operation disjunct is the `ModelTransition` that
+  FR-120 gives the same application (operation, receiver and argument
+  vector), and the label of the proof-query stutter is `StepLabel::Stutter`.
+  An empty `μ_U` admits every tuple.
 - **Undefined match.** A tuple on which `μ_U` evaluates undefined SHALL be a
   definedness failure at position `i+1` when its component disjuncts hold
   between copies `i` and `i+1` (ADR-023 HV-8, ADR-018 UE-1).
@@ -1724,6 +1737,7 @@ sidecar transport remain outside this bounded model disposition.
 | FR-315-AC-70 | A temporal or hyper transition disjunction admits a symbolic parameter tuple as an existential witness. Deadlock and false-extension terminal predicates universally quantify a separate tuple and hold only when no admissible tuple enables any operation. A state with some enabled tuple is not terminal, while a state with none is. | Test |
 | FR-315-AC-71 | Through the Codegen SMT consumer and a real LIA solver, a planted transition fault requiring `n = 70000`, above the former enumeration cutoff, is SAT and yields a witness carrying 70000. FR-314 rebuilds the same temporal query byte-for-byte. | Test |
 | FR-315-AC-72 | In a refinement `Step` query, each symbolic concrete operation parameter value that satisfies the transition is the argument value used by the refinement mapping rule for that application. | Test |
+| FR-315-AC-73 | In a hyper query whose `μ_U` compares a translated symbolic operation parameter in the linear SMT fragment, the query keeps the joint tuple when the conjunct is true or undefined and drops it when false. An undefined conjunct contributes the existing undefined-match failure. A `μ_U` expression with no linear SMT translation refuses `out-of-fragment` at that conjunct; the parameter's translated type does not itself cause `parameter-domain`. | Test |
 
 ## Dependencies
 

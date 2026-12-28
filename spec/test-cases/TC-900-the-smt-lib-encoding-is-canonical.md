@@ -15,12 +15,13 @@ query behavior, accept translated symbolic operation parameters with correct
 terminality, and refuse constructs with no encoding. The Codegen consumer
 also verifies the planted large-parameter fault through a real LIA solver.
 
-Scope: FR-315-AC-1 to FR-315-AC-6, FR-315-AC-15 to FR-315-AC-32, FR-315-AC-53 to FR-315-AC-57, FR-315-AC-62 to FR-315-AC-66, FR-315-AC-69 to FR-315-AC-72.
+Scope: FR-315-AC-1 to FR-315-AC-6, FR-315-AC-15 to FR-315-AC-32, FR-315-AC-53 to FR-315-AC-57, FR-315-AC-62 to FR-315-AC-66, FR-315-AC-69 to FR-315-AC-73.
 
 Steps 8, 10, 18 and 20 read scripts with a `QF_LIA` solver, steps 18 and
 20 with replay as well; step 29 reads normalized terms, and every other step
-reads the printed script or the stated refusal. Step 34 reads quantified
-parameter queries with an LIA solver through the Codegen SMT consumer.
+reads the printed script or the stated refusal. Steps 34 and 35 read
+quantified parameter queries with an LIA solver through the Codegen SMT
+consumer.
 
 ## Test Procedure
 
@@ -142,6 +143,13 @@ parameter queries with an LIA solver through the Codegen SMT consumer.
     existential tuple that witnesses a transition. Confirm a refinement row
     uses the same symbolic concrete arguments in its transition and mapping
     rule.
+35. Over a hyper clause whose `μ_U` reads `widen`'s `Int[0,70000]` parameter,
+    solve cases where the linear conjunct is true and false for the symbolic
+    value. The true case keeps the tuple, the false case drops it, and a read
+    of the absent parameter on a different operation retains the tuple as an
+    undefined-match failure. A non-linear `μ_U` expression over that parameter
+    refuses `out-of-fragment` at the conjunct, with no `parameter-domain`
+    refusal for the translated parameter type.
 
 Tag the tests `#[trace("TC-900", "FR-315-AC-n")]`.
 
@@ -274,3 +282,6 @@ and no other application is enabled, so the script is unsatisfiable.
   unbounded parameter's terminality check is independent of the transition's
   existential tuple. Refinement mapping rules consume the same symbolic
   concrete arguments as their operation transition.
+- Step 35: the hyper query keeps true and undefined `μ_U` tuples and drops a
+  false one; the non-linear expression refuses `out-of-fragment` at the
+  conjunct.
