@@ -342,7 +342,9 @@ impl PackedLayout {
             })?;
         let lease_bytes = ModelRowArena::one_row_storage_bytes(byte_len);
         bounds.poll()?;
-        let lease = storage.reserve(u64::try_from(lease_bytes).unwrap_or(u64::MAX))?;
+        let Ok(lease) = storage.reserve(u64::try_from(lease_bytes).unwrap_or(u64::MAX)) else {
+            return Ok(None);
+        };
         let mut writer = BitWriter::with_capacity(byte_len).map_err(|()| {
             Stop::Physical(filament_exact::PhysicalStop::Allocation {
                 requested_bytes: byte_len,
@@ -1477,6 +1479,18 @@ mod tests {
             left_row, unequal_row,
             "schema identity distinguishes equal bits"
         );
+    }
+
+    #[trace("FR-101-AC-21")]
+    #[test]
+    fn insufficient_optional_row_storage_declines_packing() {
+        let layout = layout(ValueType::Boolean);
+        let (bounds, _) = crate::test_support::context();
+        let storage = StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+        assert!(layout
+            .pack(&state_with_value(Value::Boolean(true)), &bounds, &storage)
+            .expect("packing refusal is optional")
+            .is_none());
     }
 
     #[trace("TC-1417", "FR-101-AC-21")]
