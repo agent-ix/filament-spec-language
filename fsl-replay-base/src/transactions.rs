@@ -4,21 +4,19 @@
 use std::ops::Range;
 
 use ix_trace_rs::implements;
-use ix_trace_rs::trace;
 
 /// Why a vector transaction edit could not be applied.
 #[derive(Debug)]
 pub enum JournalError {
     /// The operation could not reserve the storage it needed.
-    Allocation(std::collections::TryReserveError),
+    Allocation {
+        /// Minimum bytes required by the failed reservation.
+        requested_bytes: usize,
+        /// The allocator's original reservation failure.
+        source: std::collections::TryReserveError,
+    },
     /// A requested index or range was outside the current vector.
     InvalidRange,
-}
-
-impl From<std::collections::TryReserveError> for JournalError {
-    fn from(error: std::collections::TryReserveError) -> Self {
-        Self::Allocation(error)
-    }
 }
 
 /// Reversible changes to one vector. Appends are represented by the original
@@ -35,9 +33,32 @@ pub struct VecJournal<T> {
 }
 
 enum Undo<T> {
-    Removed { at: usize, rows: Vec<T> },
-    Replaced { at: usize, row: T },
-    Sorted { range: Range<usize>, rows: Vec<T> },
+    Removed {
+        at: usize,
+        rows: Vec<T>,
+    },
+    Replaced {
+        at: usize,
+        row: T,
+    },
+    Sorted {
+        range: Range<usize>,
+        swaps: Vec<(usize, usize)>,
+    },
+}
+
+fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), JournalError> {
+    let requested_bytes = values
+        .len()
+        .checked_add(additional)
+        .and_then(|length| length.checked_mul(std::mem::size_of::<T>()))
+        .unwrap_or(usize::MAX);
+    values
+        .try_reserve_exact(additional)
+        .map_err(|source| JournalError::Allocation {
+            requested_bytes,
+            source,
+        })
 }
 
 impl<T> VecJournal<T> {
@@ -62,15 +83,14 @@ impl<T> VecJournal<T> {
         values: &mut Vec<T>,
         additional: usize,
     ) -> Result<(), JournalError> {
-        values.try_reserve(additional)?;
-        Ok(())
+        reserve(values, additional)
     }
 
     /// Replace one row, retaining its prior value for rollback.
     #[implements("FR-643-AC-29")]
     pub fn replace(&mut self, values: &mut [T], at: usize, row: T) -> Result<(), JournalError> {
         let current = values.get_mut(at).ok_or(JournalError::InvalidRange)?;
-        self.undo.try_reserve(1)?;
+        reserve(&mut self.undo, 1)?;
         let old = std::mem::replace(current, row);
         self.undo.push(Undo::Replaced { at, row: old });
         Ok(())
@@ -82,9 +102,9 @@ impl<T> VecJournal<T> {
         if range.start > range.end || range.end > values.len() {
             return Err(JournalError::InvalidRange);
         }
-        self.undo.try_reserve(1)?;
+        reserve(&mut self.undo, 1)?;
         let mut rows = Vec::new();
-        rows.try_reserve(range.len())?;
+        reserve(&mut rows, range.len())?;
         rows.extend(values.drain(range.clone()));
         self.undo.push(Undo::Removed {
             at: range.start,
@@ -93,27 +113,111 @@ impl<T> VecJournal<T> {
         Ok(())
     }
 
-    /// Stable-sort a range while retaining only that range for rollback.
+    /// Stable-sort a range without cloning rows or allocating sort scratch.
+    /// The order index is a temporary scratch vector; the undo record retains
+    /// only the swaps made by the permutation.
     #[implements("FR-643-AC-29")]
     pub fn sort_by<F>(
         &mut self,
         values: &mut [T],
         range: Range<usize>,
-        compare: F,
+        mut compare: F,
     ) -> Result<(), JournalError>
     where
-        T: Clone,
         F: FnMut(&T, &T) -> std::cmp::Ordering,
     {
         if range.start > range.end || range.end > values.len() {
             return Err(JournalError::InvalidRange);
         }
-        self.undo.try_reserve(1)?;
-        let mut rows = Vec::new();
-        rows.try_reserve(range.len())?;
-        rows.extend_from_slice(&values[range.clone()]);
-        values[range.clone()].sort_by(compare);
-        self.undo.push(Undo::Sorted { range, rows });
+        reserve(&mut self.undo, 1)?;
+        let length = range.len();
+        let mut order = Vec::new();
+        reserve(&mut order, length)?;
+        order.extend(0..length);
+        let mut inverse = Vec::new();
+        reserve(&mut inverse, length)?;
+        inverse.resize(length, 0);
+        let mut swaps = Vec::new();
+        reserve(&mut swaps, length)?;
+        order.sort_unstable_by(|left, right| {
+            compare(&values[range.start + *left], &values[range.start + *right])
+                .then_with(|| left.cmp(right))
+        });
+        for (new_position, old_position) in order.into_iter().enumerate() {
+            inverse[old_position] = new_position;
+        }
+        for at in 0..length {
+            while inverse[at] != at {
+                let other = inverse[at];
+                values.swap(range.start + at, range.start + other);
+                inverse.swap(at, other);
+                swaps.push((at, other));
+            }
+        }
+        self.undo.push(Undo::Sorted { range, swaps });
+        Ok(())
+    }
+
+    /// Stable-sort a range and remove a prefix as one failure-atomic edit.
+    /// Every journal and scratch allocation is reserved before either edit.
+    #[implements("FR-643-AC-29")]
+    pub fn sort_then_remove_by<F>(
+        &mut self,
+        values: &mut Vec<T>,
+        sort_range: Range<usize>,
+        remove_range: Range<usize>,
+        mut compare: F,
+    ) -> Result<(), JournalError>
+    where
+        F: FnMut(&T, &T) -> std::cmp::Ordering,
+    {
+        if sort_range.start > sort_range.end
+            || sort_range.end > values.len()
+            || remove_range.start > remove_range.end
+            || remove_range.end > values.len()
+        {
+            return Err(JournalError::InvalidRange);
+        }
+        let sort_len = sort_range.len();
+        let mut order = Vec::new();
+        reserve(&mut order, sort_len)?;
+        order.extend(0..sort_len);
+        let mut inverse = Vec::new();
+        reserve(&mut inverse, sort_len)?;
+        inverse.resize(sort_len, 0);
+        let mut swaps = Vec::new();
+        reserve(&mut swaps, sort_len)?;
+        let mut removed = Vec::new();
+        reserve(&mut removed, remove_range.len())?;
+        reserve(&mut self.undo, 2)?;
+
+        order.sort_unstable_by(|left, right| {
+            compare(
+                &values[sort_range.start + *left],
+                &values[sort_range.start + *right],
+            )
+            .then_with(|| left.cmp(right))
+        });
+        for (new_position, old_position) in order.into_iter().enumerate() {
+            inverse[old_position] = new_position;
+        }
+        for at in 0..sort_len {
+            while inverse[at] != at {
+                let other = inverse[at];
+                values.swap(sort_range.start + at, sort_range.start + other);
+                inverse.swap(at, other);
+                swaps.push((at, other));
+            }
+        }
+        self.undo.push(Undo::Sorted {
+            range: sort_range,
+            swaps,
+        });
+        removed.extend(values.drain(remove_range.clone()));
+        self.undo.push(Undo::Removed {
+            at: remove_range.start,
+            rows: removed,
+        });
         Ok(())
     }
 
@@ -125,8 +229,10 @@ impl<T> VecJournal<T> {
                 Undo::Replaced { at, row } => {
                     let _ = std::mem::replace(&mut values[at], row);
                 }
-                Undo::Sorted { range, mut rows } => {
-                    values[range].swap_with_slice(&mut rows);
+                Undo::Sorted { range, swaps } => {
+                    for (left, right) in swaps.into_iter().rev() {
+                        values.swap(range.start + left, range.start + right);
+                    }
                 }
             };
         }
@@ -139,7 +245,9 @@ impl<T> VecJournal<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::VecJournal;
+    use ix_trace_rs::trace;
+
+    use super::{JournalError, VecJournal};
 
     #[test]
     #[trace("FR-643-AC-29")]
@@ -153,6 +261,37 @@ mod tests {
         assert_ne!(values, [4, 3, 2, 1]);
         journal.rollback(&mut values);
         assert_eq!(values, [4, 3, 2, 1]);
+    }
+
+    #[test]
+    #[trace("FR-643-AC-29")]
+    fn timestamped_sort_then_remove_is_stable_and_reversible() {
+        let mut values = vec![(0, 'a'), (2, 'b'), (1, 'c'), (1, 'd')];
+        let mut journal = VecJournal::new(&values);
+        journal
+            .sort_then_remove_by(&mut values, 0..4, 0..1, |left, right| left.0.cmp(&right.0))
+            .unwrap();
+        assert_eq!(values, [(1, 'c'), (1, 'd'), (2, 'b')]);
+        journal.rollback(&mut values);
+        assert_eq!(values, [(0, 'a'), (2, 'b'), (1, 'c'), (1, 'd')]);
+    }
+
+    #[test]
+    #[trace("FR-643-AC-29")]
+    fn nontrivial_sort_order_is_stable_before_removal_and_rollback() {
+        let original = vec![(2, 'a'), (0, 'b'), (1, 'c')];
+        let mut values = original.clone();
+        let mut journal = VecJournal::new(&values);
+
+        journal
+            .sort_by(&mut values, 0..3, |left, right| left.0.cmp(&right.0))
+            .unwrap();
+        assert_eq!(values, [(0, 'b'), (1, 'c'), (2, 'a')]);
+        journal.remove(&mut values, 0..1).unwrap();
+        assert_eq!(values, [(1, 'c'), (2, 'a')]);
+
+        journal.rollback(&mut values);
+        assert_eq!(values, original);
     }
 
     #[test]
@@ -174,7 +313,7 @@ mod tests {
         journal.push(&mut values, 3).unwrap();
 
         let result = journal.reserve_append(&mut values, usize::MAX);
-        assert!(matches!(result, Err(JournalError::Allocation(_))));
+        assert!(matches!(result, Err(JournalError::Allocation { .. })));
         assert_eq!(values, [1, 2, 3]);
 
         journal.rollback(&mut values);

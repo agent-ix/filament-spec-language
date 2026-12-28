@@ -48,13 +48,13 @@ fn release_monitor_session_retention() {
             MonitorTraceKind::Progressed,
             Some(events_binding()),
         ),
-        "timestamped" => (
+        "timestamp-increasing-end" | "timestamp-increasing-128" => (
             format!("{UNIT}\ntemporal LongTime using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ holds(r.level < 2) }}"),
             &["LongTime"][..],
             MonitorTraceKind::Timestamped,
             Some(stamped_binding()),
         ),
-        "timestamp-tied" => (
+        "timestamp-tied-end" | "timestamp-tied-128" => (
             format!("{UNIT}\ntemporal LongTime using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ holds(r.level < 2) }}"),
             &["LongTime"][..],
             MonitorTraceKind::Timestamped,
@@ -100,7 +100,7 @@ fn release_monitor_session_retention() {
                 order_key: None,
                 missing: &[],
             },
-            MonitorTraceKind::Timestamped if scenario == "timestamp-tied" => {
+            MonitorTraceKind::Timestamped if scenario.starts_with("timestamp-tied-") => {
                 let mut tied = stamped(letters, position / 2);
                 tied.order_key = Some(spine::TimestampedOrderKey {
                     authority: "measurement".into(),
@@ -114,11 +114,14 @@ fn release_monitor_session_retention() {
         let start = Instant::now();
         let first = session.step(observation, &cancel).unwrap();
         let should_assert = match scenario.as_str() {
-            "progressed" | "timestamped" | "timestamp-tied" => true,
+            "progressed" => true,
+            "timestamp-increasing-128" | "timestamp-tied-128" => {
+                (position + 1) % 128 == 0 || position + 1 == length
+            }
             "progress-128" => (position + 1) % 128 == 0 || position + 1 == length,
             _ => false,
         };
-        let progress_through = if scenario == "timestamp-tied" {
+        let progress_through = if scenario.starts_with("timestamp-tied-") {
             position / 2
         } else {
             position
@@ -155,10 +158,18 @@ fn release_monitor_session_retention() {
             }
         }
     }
-    if scenario == "progress-end" {
-        let step = session
-            .assert_progress(progress(length - 1), &cancel)
-            .unwrap();
+    if scenario == "progress-end"
+        || scenario == "timestamp-increasing-end"
+        || scenario == "timestamp-tied-end"
+    {
+        let started = Instant::now();
+        let through = if scenario == "timestamp-tied-end" {
+            (length - 1) / 2
+        } else {
+            length - 1
+        };
+        let step = session.assert_progress(progress(through), &cancel).unwrap();
+        late += started.elapsed();
         for (name, status) in step.statuses {
             let category = status.record().category.exit_code();
             assert_ne!(category, 22, "{scenario} at end");

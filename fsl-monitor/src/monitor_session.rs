@@ -1687,6 +1687,18 @@ impl<'a> MonitorSession<'a> {
                                 limit.value,
                                 u128::from(limit.value) + 1,
                             )),
+                            ClauseDisposition::TemporalRefusal(
+                                fsl_replay::spine::TemporalTraceRefusal::NativeConstruction(
+                                    NativeConstructionFailure::KernelStop(stop),
+                                ),
+                            ) => StageFailure::Stopped(stop.clone()),
+                            ClauseDisposition::TemporalRefusal(
+                                fsl_replay::spine::TemporalTraceRefusal::NativeConstruction(
+                                    outcome,
+                                ),
+                            ) => StageFailure::Refused(MonitorRefusal::NativeConstruction(
+                                outcome.clone(),
+                            )),
                             ClauseDisposition::EvaluateFault(_) => StageFailure::Fault(
                                 (*disposition)
                                     .into_evaluation_fault()

@@ -6,7 +6,10 @@ use std::collections::BTreeSet;
 use filament_semantic_value::catalog::InternalFault;
 use serde::{Deserialize, Serialize};
 
-use super::{canonical_order, AdmittedPosition, ClauseRefusal, ClauseState, ClauseTraceKind, Seen};
+use super::{
+    canonical_order, AdmittedPosition, ClauseRefusal, ClauseState, ClauseTraceKind,
+    NativeConstructionFailure, Seen, TemporalTraceRefusal,
+};
 use crate::spine::clause::temporal::{progress_refusal, sample_fingerprint_with};
 use crate::spine::clause::ClauseDisposition;
 use fsl_eval::temporal::ProgressLedger;
@@ -18,6 +21,29 @@ use fsl_replay_spine::spine::trace_input::{
 use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
+
+fn allocation_failure(requested: usize) -> Box<ClauseDisposition> {
+    Box::new(ClauseDisposition::TemporalRefusal(
+        TemporalTraceRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+            requested,
+            location: None,
+        }),
+    ))
+}
+
+fn journal_failure(error: fsl_replay_base::transactions::JournalError) -> Box<ClauseDisposition> {
+    match error {
+        fsl_replay_base::transactions::JournalError::Allocation {
+            requested_bytes, ..
+        } => allocation_failure(requested_bytes),
+        fsl_replay_base::transactions::JournalError::InvalidRange => {
+            Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
+                "clause-state",
+                "progress-transaction-range-is-valid",
+            )))
+        }
+    }
+}
 
 /// Position metadata retained solely for real progress assertions after
 /// settlement. No atom, aggregate or clause evaluator runs through this type.
@@ -251,7 +277,17 @@ impl ClauseProgress {
                     absent,
                 },
             )
-            .map_err(|_| super::refusal::fault("progress-transaction-reserves-before-append"))
+            .map_err(|error| match error {
+                fsl_replay_base::transactions::JournalError::Allocation {
+                    requested_bytes, ..
+                } => ClauseRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+                    requested: requested_bytes,
+                    location: None,
+                }),
+                fsl_replay_base::transactions::JournalError::InvalidRange => {
+                    super::refusal::fault("progress-transaction-range-is-valid")
+                }
+            })
     }
 
     /// Retain an indexed record observation for a later real progress
@@ -274,15 +310,26 @@ impl ClauseProgress {
                     absent: position.absent.clone(),
                 },
             )
-            .map_err(|_| super::refusal::fault("progress-transaction-reserves-before-append"))
+            .map_err(|error| match error {
+                fsl_replay_base::transactions::JournalError::Allocation {
+                    requested_bytes, ..
+                } => ClauseRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+                    requested: requested_bytes,
+                    location: None,
+                }),
+                fsl_replay_base::transactions::JournalError::InvalidRange => {
+                    super::refusal::fault("progress-transaction-range-is-valid")
+                }
+            })
     }
 
     /// Validate a real assertion using FR-502's existing admission, retaining
     /// canonical metadata only for positions still beyond its watermark.
     ///
     /// # Errors
-    /// The native progress contradiction, capacity limit, or fingerprint fault.
-    /// Neither this tracker nor the input ledger changes on refusal.
+    /// The native progress contradiction, capacity limit, fingerprint fault,
+    /// or the original typed allocation failure. Neither this tracker nor the
+    /// input ledger changes on refusal.
     #[implements("FR-643-AC-29")]
     #[ix_trace_rs::string_edge]
     pub fn admit(
@@ -294,11 +341,12 @@ impl ClauseProgress {
         mark: &mut ClauseProgressMark,
     ) -> Result<ProgressLedger, Box<ClauseDisposition>> {
         let mut order = Vec::new();
-        order.try_reserve(self.positions.len()).map_err(|_| {
-            Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
-                "clause-state",
-                "progress-transaction-reserves-order-index",
-            )))
+        order.try_reserve_exact(self.positions.len()).map_err(|_| {
+            allocation_failure(
+                self.positions
+                    .len()
+                    .saturating_mul(std::mem::size_of::<usize>()),
+            )
         })?;
         order.extend(0..self.positions.len());
         if self.timestamped {
@@ -307,11 +355,12 @@ impl ClauseProgress {
             });
         }
         let mut observed = Vec::new();
-        observed.try_reserve(order.len()).map_err(|_| {
-            Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
-                "clause-state",
-                "progress-transaction-reserves-observations",
-            )))
+        observed.try_reserve_exact(order.len()).map_err(|_| {
+            allocation_failure(
+                order
+                    .len()
+                    .saturating_mul(std::mem::size_of::<ObservedPosition>()),
+            )
         })?;
         for (offset, index) in order.iter().copied().enumerate() {
             let position = &self.positions[index];
@@ -362,22 +411,18 @@ impl ClauseProgress {
         if self.timestamped {
             let end = self.positions.len();
             mark.positions
-                .sort_by(&mut self.positions, self.fixed..end, canonical_order)
-                .map_err(|_| {
-                    Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
-                        "clause-state",
-                        "progress-transaction-reserves-sort-undo",
-                    )))
-                })?;
+                .sort_then_remove_by(
+                    &mut self.positions,
+                    self.fixed..end,
+                    0..covered,
+                    canonical_order,
+                )
+                .map_err(journal_failure)?;
+        } else {
+            mark.positions
+                .remove(&mut self.positions, 0..covered)
+                .map_err(journal_failure)?;
         }
-        mark.positions
-            .remove(&mut self.positions, 0..covered)
-            .map_err(|_| {
-                Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
-                    "clause-state",
-                    "progress-transaction-reserves-removal-undo",
-                )))
-            })?;
         self.first = self
             .first
             .saturating_add(u64::try_from(covered).unwrap_or(u64::MAX));

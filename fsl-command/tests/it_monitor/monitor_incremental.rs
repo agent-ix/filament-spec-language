@@ -1974,6 +1974,82 @@ fn a_deadline_during_open_resume_or_progress_preserves_monitor_state() {
     );
 }
 
+#[test]
+#[trace("FR-643-AC-29")]
+fn later_clause_progress_limit_rolls_back_an_earlier_settlement() {
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal First using e over (r: Reading) clock \"events\" on origin {{ eventually[0,2] holds(r.level = 2) }}\n\
+         temporal Second using e over (r: Reading) clock \"events\" on origin {{ eventually[0,2] holds(r.level = 1) }}"
+    ));
+    let names = ["First", "Second"];
+    let cancel = Cancel::new();
+    let base = limits(DEFAULT_RETAINED_POSITIONS);
+    let bounded = MonitorLimits {
+        clause: fsl_replay::spine::CarriedClauseLimits {
+            covered_positions: 2,
+            ..base.clause
+        },
+        ..base
+    };
+    let open = || {
+        MonitorSession::open(
+            world.unit.package(),
+            MonitorOpen {
+                clauses: clauses(&names),
+                kind: MonitorTraceKind::Progressed,
+                lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+                binding: Some(events_binding()),
+                cover: None,
+                ledger: None,
+                packages: &world.packages,
+                sources: &world.sources,
+                temporal_selections: &world.selections,
+            },
+            &bounded,
+            &cancel,
+        )
+        .expect("opens")
+    };
+    let mut failed = open();
+    let mut uninterrupted = open();
+    let first = failed.step(sample(&text(1)), &cancel).unwrap();
+    assert!(!first.statuses[0].1.is_settled());
+    assert!(first.statuses[1].1.is_settled());
+    let first = uninterrupted.step(sample(&text(1)), &cancel).unwrap();
+    assert!(!first.statuses[0].1.is_settled());
+    assert!(first.statuses[1].1.is_settled());
+    for session in [&mut failed, &mut uninterrupted] {
+        let step = session.step(sample(&text(0)), &cancel).unwrap();
+        assert!(!step.statuses[0].1.is_settled());
+        assert!(step.statuses[1].1.is_settled());
+    }
+    let before = failed.checkpoint().unwrap();
+    assert_eq!(before.as_bytes(), uninterrupted.checkpoint().unwrap().as_bytes());
+
+    let Err(StageFailure::Limit(limit)) = failed.step(sample(&text(2)), &cancel) else {
+        panic!("the later settled clause reaches its progress-retention cap");
+    };
+    assert_eq!(limit.setting(), fsl_foundation::Setting::ProgressCoveredPositions);
+    assert_eq!(limit.configured_bound(), 2);
+    assert_eq!(limit.actual(), 3);
+    assert_eq!(failed.checkpoint().unwrap().as_bytes(), before.as_bytes());
+
+    failed.assert_progress(progress(1), &cancel).unwrap();
+    uninterrupted.assert_progress(progress(1), &cancel).unwrap();
+    let after_refusal = failed.step(sample(&text(2)), &cancel).unwrap();
+    let uninterrupted_step = uninterrupted.step(sample(&text(2)), &cancel).unwrap();
+    assert!(after_refusal.statuses[0].1.is_settled());
+    assert_eq!(
+        after_refusal.statuses[0].1.record().verdict,
+        uninterrupted_step.statuses[0].1.record().verdict
+    );
+    assert_eq!(
+        failed.checkpoint().unwrap().as_bytes(),
+        uninterrupted.checkpoint().unwrap().as_bytes()
+    );
+}
+
 fn refusal(failure: StageFailure<MonitorRefusal>) -> MonitorRefusal {
     match failure {
         StageFailure::Refused(refusal) => refusal,
