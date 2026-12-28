@@ -6,6 +6,7 @@
 //! Eclipse Temurin JRE container. The official jar is downloaded to a Rust-
 //! owned temporary directory, verified by SHA256, and removed at exit.
 
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,7 @@ use fsl_bench::rss::peak_rss_kib;
 use fsl_bench::world::{Model, Operation, World};
 use fsl_cst::ParserContext;
 use fsl_replay::{InvariantClause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
+use stateright::{Checker, Model as StaterightModel};
 
 const TLC_JAR_SHA256: &str = "660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8";
 const TLC_JAR_URL: &str =
@@ -122,6 +124,308 @@ impl Family {
     }
 }
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct ByteAction {
+    label: usize,
+    successor: Vec<u8>,
+}
+
+#[derive(Clone)]
+struct ByteModel {
+    family: Family,
+    size: usize,
+}
+
+impl StaterightModel for ByteModel {
+    type State = Vec<u8>;
+    type Action = ByteAction;
+
+    fn init_states(&self) -> Vec<Self::State> {
+        let fields = match self.family {
+            Family::TwoPhaseCommit => self.size + 1,
+            Family::Mutex => self.size + 1,
+            Family::Hanoi | Family::ModFourRing => self.size,
+        };
+        vec![vec![0; fields]]
+    }
+
+    fn actions(&self, state: &Self::State, actions: &mut Vec<Self::Action>) {
+        actions.extend(
+            logical_successors(self.family, self.size, state)
+                .into_iter()
+                .map(|(label, successor)| ByteAction { label, successor }),
+        );
+    }
+
+    fn next_state(&self, _last_state: &Self::State, action: Self::Action) -> Option<Self::State> {
+        Some(action.successor)
+    }
+}
+
+#[derive(Debug)]
+struct OracleMeasurement {
+    states: u64,
+    edges: u64,
+    depth: u64,
+    level_counts: BTreeMap<u64, u64>,
+    projected_edges: BTreeMap<(u64, usize, u64), u64>,
+    elapsed_secs: f64,
+    peak_rss_kib: Option<u64>,
+}
+
+#[derive(Debug)]
+struct StaterightMeasurement {
+    states: u64,
+    generated: u64,
+    depth: u64,
+    elapsed_secs: f64,
+    peak_rss_kib: Option<u64>,
+}
+
+fn action_count(family: Family, size: usize) -> usize {
+    match family {
+        Family::TwoPhaseCommit => 3 + 3 * size,
+        Family::Mutex => 3 * size,
+        Family::Hanoi => 6 * size,
+        Family::ModFourRing => 4 * size,
+    }
+}
+
+fn logical_successors(family: Family, size: usize, state: &[u8]) -> Vec<(usize, Vec<u8>)> {
+    let mut successors = Vec::new();
+    match family {
+        Family::TwoPhaseCommit => {
+            if state.first() == Some(&0) {
+                let mut next = state.to_vec();
+                next[0] = 1;
+                successors.push((0, next));
+            }
+            if state.first() == Some(&1) && state.iter().skip(1).all(|value| *value == 1) {
+                let mut next = state.to_vec();
+                next[0] = 2;
+                successors.push((1, next));
+            }
+            if state.first() == Some(&1) {
+                let mut next = state.to_vec();
+                next[0] = 3;
+                successors.push((2, next));
+            }
+            for participant in 0..size {
+                let position = participant + 1;
+                let Some(phase) = state.get(position).copied() else {
+                    continue;
+                };
+                if state[0] == 1 && phase == 0 {
+                    let mut next = state.to_vec();
+                    next[position] = 1;
+                    successors.push((3 + participant * 3, next));
+                }
+                if state[0] == 2 && phase == 1 {
+                    let mut next = state.to_vec();
+                    next[position] = 2;
+                    successors.push((4 + participant * 3, next));
+                }
+                if state[0] == 3 && (phase == 0 || phase == 1) {
+                    let mut next = state.to_vec();
+                    next[position] = 3;
+                    successors.push((5 + participant * 3, next));
+                }
+            }
+        }
+        Family::Mutex => {
+            for participant in 0..size {
+                let position = participant + 1;
+                let Some(phase) = state.get(position).copied() else {
+                    continue;
+                };
+                if phase == 0 {
+                    let mut next = state.to_vec();
+                    next[position] = 1;
+                    successors.push((participant * 3, next));
+                }
+                if state.first() == Some(&0) && phase == 1 {
+                    let mut next = state.to_vec();
+                    next[0] = u8::try_from(participant + 1).unwrap_or(u8::MAX);
+                    next[position] = 2;
+                    successors.push((participant * 3 + 1, next));
+                }
+                if state.first() == Some(&u8::try_from(participant + 1).unwrap_or(u8::MAX))
+                    && phase == 2
+                {
+                    let mut next = state.to_vec();
+                    next[0] = 0;
+                    next[position] = 0;
+                    successors.push((participant * 3 + 2, next));
+                }
+            }
+        }
+        Family::Hanoi => {
+            let mut label = 0;
+            for disk in 0..size {
+                let Some(source) = state.get(disk).copied() else {
+                    continue;
+                };
+                for from in 0..3u8 {
+                    for destination in 0..3u8 {
+                        if from == destination {
+                            continue;
+                        }
+                        let operation = label;
+                        label += 1;
+                        if source != from {
+                            continue;
+                        }
+                        let blocked = state[..disk]
+                            .iter()
+                            .any(|smaller| *smaller == from || *smaller == destination);
+                        if !blocked {
+                            let mut next = state.to_vec();
+                            next[disk] = destination;
+                            successors.push((operation, next));
+                        }
+                    }
+                }
+            }
+        }
+        Family::ModFourRing => {
+            for cell in 0..size {
+                let Some(value) = state.get(cell).copied() else {
+                    continue;
+                };
+                if value < 4 {
+                    let mut next = state.to_vec();
+                    next[cell] = (value + 1) % 4;
+                    successors.push((cell * 4 + usize::from(value), next));
+                }
+            }
+        }
+    }
+    let mut no_op = state.to_vec();
+    if no_op.is_empty() {
+        no_op.push(0);
+    }
+    successors.push((action_count(family, size), no_op));
+    successors
+}
+
+fn oracle_measurement(family: Family, size: usize) -> OracleMeasurement {
+    let started = Instant::now();
+    let model = ByteModel { family, size };
+    let mut seen = HashMap::<Vec<u8>, u64>::new();
+    let mut frontier = VecDeque::<Vec<u8>>::new();
+    for initial in model.init_states() {
+        if seen.insert(initial.clone(), 0).is_none() {
+            frontier.push_back(initial);
+        }
+    }
+    let mut level_counts = BTreeMap::<u64, u64>::new();
+    let mut projected_edges = BTreeMap::<(u64, usize, u64), u64>::new();
+    let mut edges = 0_u64;
+    let mut depth = 0_u64;
+    while let Some(state) = frontier.pop_front() {
+        let source_depth = seen.get(&state).copied().unwrap_or_default();
+        *level_counts.entry(source_depth).or_default() += 1;
+        depth = depth.max(source_depth);
+        for (label, successor) in logical_successors(family, size, &state) {
+            edges += 1;
+            let candidate_depth = source_depth.saturating_add(1);
+            let target_depth = match seen.get(&successor).copied() {
+                Some(existing) => existing,
+                None => {
+                    seen.insert(successor.clone(), candidate_depth);
+                    frontier.push_back(successor);
+                    candidate_depth
+                }
+            };
+            *projected_edges
+                .entry((source_depth, label, target_depth))
+                .or_default() += 1;
+        }
+    }
+    OracleMeasurement {
+        states: u64::try_from(seen.len()).unwrap_or(u64::MAX),
+        edges,
+        depth,
+        level_counts,
+        projected_edges,
+        elapsed_secs: started.elapsed().as_secs_f64(),
+        peak_rss_kib: peak_rss_kib(),
+    }
+}
+
+fn stateright_measurement(family: Family, size: usize) -> StaterightMeasurement {
+    let started = Instant::now();
+    let checker = ByteModel { family, size }
+        .checker()
+        .threads(1)
+        .spawn_bfs()
+        .join();
+    StaterightMeasurement {
+        states: u64::try_from(checker.unique_state_count()).unwrap_or(u64::MAX),
+        generated: u64::try_from(checker.state_count()).unwrap_or(u64::MAX),
+        depth: u64::try_from(checker.max_depth()).unwrap_or(u64::MAX),
+        elapsed_secs: started.elapsed().as_secs_f64(),
+        peak_rss_kib: peak_rss_kib(),
+    }
+}
+
+fn level_profile(levels: &BTreeMap<u64, u64>) -> String {
+    levels
+        .iter()
+        .map(|(depth, count)| format!("{depth}={count}"))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn projection_profile(projection: &BTreeMap<(u64, usize, u64), u64>) -> String {
+    projection
+        .iter()
+        .map(|((from, label, to), count)| format!("{from}>{to}#step{label}={count}"))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn graph_profiles(
+    run: &fsl_analyze::model_check::StateGraphRun,
+) -> Result<(String, String), String> {
+    let mut levels = BTreeMap::<u64, u64>::new();
+    for node in &run.graph.nodes {
+        *levels.entry(node.depth).or_default() += 1;
+    }
+    let mut projected = BTreeMap::<(u64, usize, u64), u64>::new();
+    for edge in &run.graph.edges {
+        let source_depth = run
+            .graph
+            .nodes
+            .get(edge.source.index())
+            .ok_or_else(|| "QSL graph edge has no source node".to_owned())?
+            .depth;
+        let target_depth = run
+            .graph
+            .nodes
+            .get(edge.target.index())
+            .ok_or_else(|| "QSL graph edge has no target node".to_owned())?
+            .depth;
+        let transition = run
+            .graph
+            .transition(edge)
+            .ok_or_else(|| "QSL graph edge has no transition identity".to_owned())?;
+        let operation = serde_json::from_str::<String>(transition.operation())
+            .map_err(|error| format!("decode QSL operation identity: {error}"))?;
+        let suffix = operation
+            .rsplit("step")
+            .next()
+            .ok_or_else(|| "QSL operation identity lacks a step label".to_owned())?;
+        let label = suffix
+            .parse::<usize>()
+            .map_err(|error| format!("invalid QSL operation label {operation:?}: {error}"))?;
+        *projected
+            .entry((source_depth, label, target_depth))
+            .or_default() += 1;
+    }
+    Ok((level_profile(&levels), projection_profile(&projected)))
+}
+
 #[derive(Debug)]
 struct Measurement {
     states: u64,
@@ -131,6 +435,8 @@ struct Measurement {
     peak_rss_kib: Option<u64>,
     workers: usize,
     version: Option<String>,
+    levels: String,
+    projection: String,
 }
 
 impl Measurement {
@@ -152,6 +458,7 @@ fn main() -> ExitCode {
     let mut arguments = std::env::args().skip(1);
     match arguments.next().as_deref() {
         Some("--qsl-child") => run_qsl_child(&mut arguments),
+        Some("--stateright-child") => run_stateright_child(&mut arguments),
         Some("matrix") => run_matrix(&mut arguments),
         Some("case") => run_case(&mut arguments),
         Some("safety") => run_safety_case(&mut arguments),
@@ -170,7 +477,7 @@ fn run_matrix(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    println!("family,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_end_to_end_states_s,qsl_peak_rss_kib,qsl_workers,tlc_states,tlc_successors,tlc_wall_s,tlc_java_process_states_s,tlc_peak_rss_kib,tlc_workers,tlc_version,expected_states,counts_match,action_edges_match");
+    println!("family,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_states_s,qsl_peak_rss_kib,qsl_workers,oracle_states,oracle_edges,oracle_action_edges,oracle_wall_s,oracle_states_s,oracle_peak_rss_kib,oracle_depth,oracle_levels,oracle_projected_edges,stateright_states,stateright_generated_including_initial,stateright_depth,stateright_wall_s,stateright_states_s,stateright_peak_rss_kib,tlc_states,tlc_successors,tlc_wall_s,tlc_states_s,tlc_peak_rss_kib,tlc_workers,tlc_version,expected_states,counts_match,action_edges_match,oracle_match,stateright_match");
     let mut failed = false;
     for family in [
         Family::TwoPhaseCommit,
@@ -343,6 +650,8 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
         ));
     }
     let qsl = parse_qsl_measurement(&qsl_output.stdout)?;
+    let oracle = oracle_measurement(family, size);
+    let stateright = run_stateright_child_process(family, size)?;
     let tlc = run_tlc(family, size, jar)?;
     let expected = family.expected_states(size);
     let qsl_action_edges = qsl
@@ -351,8 +660,23 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
         .ok_or_else(|| "QSL no-op edge count exceeds retained edges".to_owned())?;
     let matches = qsl.states == tlc.states && qsl.states == expected;
     let action_edges_match = qsl_action_edges == tlc.edges;
+    let oracle_action_edges = oracle
+        .edges
+        .checked_sub(oracle.states)
+        .ok_or_else(|| "oracle no-op edges exceed total edges".to_owned())?;
+    let oracle_levels = level_profile(&oracle.level_counts);
+    let oracle_projection = projection_profile(&oracle.projected_edges);
+    let level_match = qsl.levels == oracle_levels;
+    let projection_match = qsl.projection == oracle_projection;
+    let oracle_match = qsl.states == oracle.states
+        && qsl_action_edges == oracle_action_edges
+        && level_match
+        && projection_match;
+    let stateright_match = stateright.states == oracle.states
+        && stateright.generated.saturating_sub(1) == oracle.edges
+        && stateright.depth == oracle.depth;
     println!(
-        "{},{size},{},{},{qsl_action_edges},{},{:.3},{:.3},{},{},{},{},{:.3},{:.3},{},{},{},{expected},{matches},{action_edges_match}",
+        "{},{size},{},{},{qsl_action_edges},{},{:.3},{:.3},{},{},{},{},{:.3},{:.3},{},{},{},{},{},{:.3},{:.3},{},{},{},{},{:.3},{:.3},{},{},{},{expected},{matches},{action_edges_match},{oracle_match},{stateright_match}",
         family.label(),
         qsl.states,
         qsl.edges,
@@ -362,6 +686,23 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
         qsl.peak_rss_kib
             .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
         qsl.workers,
+        oracle.states,
+        oracle.edges,
+        oracle_action_edges,
+        oracle.elapsed_secs,
+        oracle.states as f64 / oracle.elapsed_secs,
+        oracle.peak_rss_kib
+            .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
+        oracle.depth,
+        oracle_levels,
+        oracle_projection,
+        stateright.states,
+        stateright.generated,
+        stateright.depth,
+        stateright.elapsed_secs,
+        stateright.states as f64 / stateright.elapsed_secs,
+        stateright.peak_rss_kib
+            .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
         tlc.states,
         tlc.edges,
         tlc.elapsed_secs,
@@ -371,11 +712,11 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
         tlc.workers,
         tlc.version.as_deref().unwrap_or("unknown"),
     );
-    if matches && action_edges_match {
+    if matches && action_edges_match && oracle_match && stateright_match {
         Ok(())
     } else {
         Err(format!(
-            "{}({size}) mismatch: QSL states {}, TLC states {}, expected {expected}; QSL action edges {qsl_action_edges}, TLC successors {}",
+            "{}({size}) mismatch: QSL states {}, TLC states {}, expected {expected}; QSL action edges {qsl_action_edges}, TLC successors {}; oracle_match={oracle_match}, stateright_match={stateright_match}",
             family.label(),
             qsl.states,
             tlc.states,
@@ -407,7 +748,7 @@ fn run_qsl_child(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
     match check_qsl(family, size, variant) {
         Ok(measurement) => {
             println!(
-                "{} {} {} {} {} {:.9} {} {}",
+                "{} {} {} {} {} {:.9} {} {} {} {}",
                 family.label(),
                 size,
                 measurement.states,
@@ -418,6 +759,8 @@ fn run_qsl_child(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
                     .peak_rss_kib
                     .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
                 measurement.workers,
+                measurement.levels,
+                measurement.projection,
             );
             ExitCode::SUCCESS
         }
@@ -426,6 +769,71 @@ fn run_qsl_child(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_stateright_child(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
+    let Some(family) = arguments.next().as_deref().and_then(Family::parse) else {
+        return usage();
+    };
+    let Some(size) = arguments
+        .next()
+        .and_then(|value| value.parse::<usize>().ok())
+    else {
+        return usage();
+    };
+    if arguments.next().is_some() || !SIZES.contains(&size) {
+        return usage();
+    }
+    let measurement = stateright_measurement(family, size);
+    println!(
+        "{} {} {} {} {} {:.9} {}",
+        family.label(),
+        size,
+        measurement.states,
+        measurement.generated,
+        measurement.depth,
+        measurement.elapsed_secs,
+        measurement
+            .peak_rss_kib
+            .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
+    );
+    ExitCode::SUCCESS
+}
+
+fn run_stateright_child_process(
+    family: Family,
+    size: usize,
+) -> Result<StaterightMeasurement, String> {
+    let executable =
+        std::env::current_exe().map_err(|error| format!("current executable: {error}"))?;
+    let output = Command::new(executable)
+        .arg("--stateright-child")
+        .arg(family.label())
+        .arg(size.to_string())
+        .output()
+        .map_err(|error| format!("start Stateright control: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Stateright control failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let output = String::from_utf8(output.stdout)
+        .map_err(|error| format!("Stateright control output: {error}"))?;
+    let mut fields = output.split_whitespace();
+    let _family = fields
+        .next()
+        .ok_or_else(|| "missing Stateright family".to_owned())?;
+    let _size = fields
+        .next()
+        .ok_or_else(|| "missing Stateright size".to_owned())?;
+    Ok(StaterightMeasurement {
+        states: parse_u64(fields.next(), "Stateright unique states")?,
+        generated: parse_u64(fields.next(), "Stateright generated states")?,
+        depth: parse_u64(fields.next(), "Stateright depth")?,
+        elapsed_secs: parse_f64(fields.next(), "Stateright wall seconds")?,
+        peak_rss_kib: parse_optional_u64(fields.next(), "Stateright peak RSS")?,
+    })
 }
 
 fn parse_qsl_measurement(output: &[u8]) -> Result<Measurement, String> {
@@ -442,6 +850,14 @@ fn parse_qsl_measurement(output: &[u8]) -> Result<Measurement, String> {
     let elapsed_secs = parse_f64(fields.next(), "QSL elapsed seconds")?;
     let peak_rss_kib = parse_optional_u64(fields.next(), "QSL peak RSS")?;
     let workers = parse_usize(fields.next(), "QSL workers")?;
+    let levels = fields
+        .next()
+        .ok_or_else(|| "missing QSL level profile".to_owned())?
+        .to_owned();
+    let projection = fields
+        .next()
+        .ok_or_else(|| "missing QSL projection profile".to_owned())?
+        .to_owned();
     Ok(Measurement {
         states,
         edges,
@@ -450,6 +866,8 @@ fn parse_qsl_measurement(output: &[u8]) -> Result<Measurement, String> {
         peak_rss_kib,
         workers,
         version: None,
+        levels,
+        projection,
     })
 }
 
@@ -497,6 +915,7 @@ fn check_qsl(family: Family, size: usize, variant: Variant) -> Result<Measuremen
     if run.graph.stats.edges < no_op_edges {
         return Err("QSL graph is missing an explicit no-op edge for a state".to_owned());
     }
+    let (levels, projection) = graph_profiles(&run)?;
     Ok(Measurement {
         states: run.graph.stats.nodes,
         edges: run.graph.stats.edges,
@@ -505,6 +924,8 @@ fn check_qsl(family: Family, size: usize, variant: Variant) -> Result<Measuremen
         peak_rss_kib: peak_rss_kib(),
         workers: 1,
         version: None,
+        levels,
+        projection,
     })
 }
 
@@ -563,6 +984,8 @@ fn check_safety(family: Family, size: usize) -> Result<Measurement, String> {
         peak_rss_kib: peak_rss_kib(),
         workers: 1,
         version: None,
+        levels: String::new(),
+        projection: String::new(),
     })
 }
 
@@ -911,6 +1334,8 @@ fn run_tlc(family: Family, size: usize, jar: &Path) -> Result<Measurement, Strin
         peak_rss_kib,
         workers: 1,
         version: Some(version),
+        levels: String::new(),
+        projection: String::new(),
     })
 }
 
