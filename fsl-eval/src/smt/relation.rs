@@ -541,8 +541,8 @@ impl CopyFacts {
                 route,
             ) {
                 Ok((pre, post, enable)) => {
-                    precondition_failures.push(application.failure_witness(pre, copy, route)?);
-                    postcondition_failures.push(application.failure_witness(post, copy, route)?);
+                    precondition_failures.push(application.failure_witness(pre, copy, route)?)?;
+                    postcondition_failures.push(application.failure_witness(post, copy, route)?)?;
                     if terminal {
                         if let Some(enable) = enable {
                             if application.has_symbolic_arguments() {

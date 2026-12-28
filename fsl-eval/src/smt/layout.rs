@@ -3041,13 +3041,6 @@ impl StateLayout {
     ) -> Result<(), Stop> {
         for object in &self.objects {
             for field in &object.fields {
-                if field.optional {
-                    if let Term::Const(name) =
-                        &Self::constant(copy, object, field, ".present", bounds, storage)?
-                    {
-                        script.declare(name, Sort::Bool)?;
-                    }
-                }
                 Self::declare_sort(
                     copy,
                     object,
@@ -3058,6 +3051,13 @@ impl StateLayout {
                     bounds,
                     storage,
                 )?;
+                if field.optional {
+                    if let Term::Const(name) =
+                        &Self::constant(copy, object, field, ".present", bounds, storage)?
+                    {
+                        script.declare(name, Sort::Bool)?;
+                    }
+                }
             }
         }
         Ok(())
@@ -3228,21 +3228,12 @@ impl StateLayout {
                 let terms = self
                     .terms(copy, object_index, field_index, bounds, storage)?
                     .expect("indices came from this layout's object and field iterators");
-                let constraints = Self::sort_constraints(&field.sort, &terms, bounds, storage)?;
-                if field.optional {
-                    if let Some(present) = terms.present {
-                        ranges.extend(
-                            constraints
-                                .into_iter()
-                                .map(|constraint| {
-                                    present.clone().implies(constraint, bounds, storage)
-                                })
-                                .collect::<Result<Vec<_>, _>>()?,
-                        );
-                    }
-                } else {
-                    ranges.extend(constraints);
-                }
+                ranges.extend(Self::sort_constraints(
+                    &field.sort,
+                    &terms,
+                    bounds,
+                    storage,
+                )?);
             }
         }
         Ok(ranges)
