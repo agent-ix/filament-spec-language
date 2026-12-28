@@ -346,15 +346,63 @@ mod tests {
         packages
     }
 
+    fn checked_protocol_package(
+        source: &str,
+        identity: &str,
+        package_name: &str,
+    ) -> fsl_package_base::CheckedPackage {
+        use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+        use fsl_semantics::check::PackageDeclarations;
+
+        let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
+            fsl_foundation::SourceIdentity::new("qsl-5080", identity),
+            "protocol.native",
+            source.as_bytes(),
+            fsl_cst::SyntaxLimits::default(),
+        )
+        .expect("protocol source parses");
+        assert!(
+            parsed.is_admissible(),
+            "protocol source checks: {:?}",
+            parsed.diagnostics()
+        );
+        let unit = fsl_forms::build_unit(&parsed).expect("protocol forms build");
+        let (bounds, storage) = crate::term_scan::deep::limits();
+        let packages = model_input();
+        let selected_models = fsl_semantics::model::intake::admit_unit(
+            &unit.selections().models,
+            &packages,
+            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
+        )
+        .unwrap_or_else(|error| panic!("protocol model input admits: {error:?}"));
+        let graph = PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            package_name.to_owned(),
+            unit,
+            selected_models,
+            Vec::new(),
+            &bounds,
+            &storage,
+        )
+        .unwrap_or_else(|error| panic!("protocol package assembles: {error:?}"))
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|error| panic!("protocol package checks: {error:?}"));
+        fsl_package_base::CheckedPackage::link(graph)
+    }
+
     fn package_with_protocol_captures(
         count: usize,
     ) -> (
         fsl_package_base::CheckedPackage,
         std::sync::Arc<fsl_package_base::Emission>,
     ) {
-        use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-        use fsl_semantics::check::PackageDeclarations;
-
         let captures = (0..count)
             .map(|ordinal| format!("capture capture_{ordinal}: Integer = input.code;\n"))
             .collect::<String>();
@@ -370,47 +418,7 @@ mod tests {
              finish Done as (answer: Boolean) {{ true }};\n\
              }}\n"
         );
-        let parsed = fsl_cst::parse(
-            &fsl_cst::ParserContext::new(),
-            fsl_foundation::SourceIdentity::new("qsl-5080", "scale"),
-            "scale.native",
-            source.as_bytes(),
-            fsl_cst::SyntaxLimits::default(),
-        )
-        .expect("capture scale source parses");
-        assert!(
-            parsed.is_admissible(),
-            "capture source checks: {:?}",
-            parsed.diagnostics()
-        );
-        let unit = fsl_forms::build_unit(&parsed).expect("capture scale forms build");
-        let (bounds, storage) = crate::term_scan::deep::limits();
-        let packages = model_input();
-        let selected_models = fsl_semantics::model::intake::admit_unit(
-            &unit.selections().models,
-            &packages,
-            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            &bounds,
-            &storage,
-        )
-        .unwrap_or_else(|error| panic!("capture model input admits: {error:?}"));
-        let graph = PackageDeclarations::assemble(
-            parsed.source().reference().clone(),
-            "scale".to_owned(),
-            unit,
-            selected_models,
-            Vec::new(),
-            &bounds,
-            &storage,
-        )
-        .expect("capture package assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|error| panic!("capture package checks: {error:?}"));
-        let package = fsl_package_base::CheckedPackage::link(graph);
+        let package = checked_protocol_package(&source, "scale", "scale");
         let emission = fsl_package_write::emit(
             &package,
             &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 30)),
@@ -426,57 +434,18 @@ mod tests {
              model M = \"acme/orders\";\n\
              protocol P using p over (input: M::Widget) on origin {\n\
              capture Alpha: Integer = input.code;\n\
-             capture Beta: Integer = input.code;\n\
+             capture Beta: Integer = input.code + 1;\n\
              role R on M::Widget;\n\
              run sequence Main { }\n\
              finish Done as (answer: Boolean) { true };\n\
              }\n";
-        let parsed = fsl_cst::parse(
-            &fsl_cst::ParserContext::new(),
-            fsl_foundation::SourceIdentity::new("qsl-5080", "mutations"),
-            "mutations.native",
-            source.as_bytes(),
-            fsl_cst::SyntaxLimits::default(),
-        )
-        .expect("mutation source parses");
-        assert!(
-            parsed.is_admissible(),
-            "mutation source checks: {:?}",
-            parsed.diagnostics()
-        );
-        let unit = fsl_forms::build_unit(&parsed).expect("mutation forms build");
-        let (bounds, storage) = crate::term_scan::deep::limits();
-        let packages = model_input();
-        let selected_models = fsl_semantics::model::intake::admit_unit(
-            &unit.selections().models,
-            &packages,
-            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            &bounds,
-            &storage,
-        )
-        .unwrap_or_else(|error| panic!("mutation model input admits: {error:?}"));
-        let graph = fsl_semantics::check::PackageDeclarations::assemble(
-            parsed.source().reference().clone(),
-            "mutations".to_owned(),
-            unit,
-            selected_models,
-            Vec::new(),
-            &bounds,
-            &storage,
-        )
-        .expect("mutation package assembles")
-        .check(
-            filament_semantic_value::checking::CheckMode::Linked,
-            filament_semantic_value::checking::CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|error| panic!("mutation package checks: {error:?}"));
-        let package = fsl_package_base::CheckedPackage::link(graph);
+        let package_for_emission = checked_protocol_package(&source, "mutations", "mutations");
         let emission = fsl_package_write::emit(
-            &package,
+            &package_for_emission,
             &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 30)),
         )
         .unwrap_or_else(|_| panic!("mutation package emits"));
+        drop(package_for_emission);
         let mut bytes: serde_json::Value =
             serde_json::from_slice(emission.package().bytes()).expect("emission is JSON");
         mutate(&mut bytes);
@@ -487,6 +456,7 @@ mod tests {
             ),
             Err(_) => panic!("new emission has one owner before mutation"),
         };
+        let package = checked_protocol_package(&source, "mutations", "mutations");
         let identity = fsl_semantics::library::LibraryName::new("mutations")
             .expect("the library name is valid");
         let packages = model_input();
