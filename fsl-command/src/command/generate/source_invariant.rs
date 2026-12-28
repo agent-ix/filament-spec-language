@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Effective operations retained by the original native source checker.
 
-use filament_checked::model::capability::Capability;
 use filament_checked::model::operation::OperationDeclaration;
 use filament_contract_model::{
     ApplicationOperator, CapabilityKind, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
     CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, StateClauseKind, StateForm,
 };
 use filament_exact::{Bounds, StorageBudget};
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::eval_storage::LeasedVec;
 use fsl_foundation::exec::StorageOwner;
 use fsl_foundation::Source;
@@ -18,7 +16,7 @@ use fsl_package::proof::{
 use fsl_package_base::wire_id::{try_structural_id_bounded, BoundedStructuralIdError};
 use ix_trace_rs::implements;
 
-use super::{GenerateAdmittedInputs, GenerateClaimContext, GeneratePrepared};
+use super::{GenerateAdmittedInputs, GeneratePrepared};
 
 /// The original source invariant and its checked effective operations.
 pub struct NativeInvariantMembers<'a> {
@@ -75,7 +73,6 @@ pub(super) fn select<'a>(
     original_document: Option<&Source>,
     prepared: &'a impl GeneratePrepared,
     job: &ProofJob<'a>,
-    claim: &GenerateClaimContext,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Option<NativeInvariantMembers<'a>>, ProofSelectionRefusal> {
@@ -86,15 +83,7 @@ pub(super) fn select<'a>(
     let source = inputs
         .proof_source(original_document, prepared, original.package())?
         .ok_or(ProofSelectionRefusal::Target)?;
-    lend_members(
-        original,
-        context,
-        source.package(),
-        claim.occurrence(),
-        bounds,
-        storage,
-    )
-    .map(Some)
+    lend_members(original, context, source.package(), bounds, storage).map(Some)
 }
 
 fn native_context<'a>(
@@ -136,7 +125,6 @@ fn lend_members<'a>(
     original: Occurrence<'a>,
     context: &CheckedNodeId,
     source: &'a fsl_package::CheckedPackage,
-    claim: &OccurrenceKey,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<NativeInvariantMembers<'a>, ProofSelectionRefusal> {
@@ -145,19 +133,6 @@ fn lend_members<'a>(
     let target = || ProofSelectionRefusal::Target;
     let package = original.package();
     let source = source.checker_record();
-    let source_claim =
-        try_structural_id_bounded(claim.node(), bounds, storage).map_err(key_refusal)?;
-    let source_key = package.structural_key(&source_claim).ok_or_else(foreign)?;
-    if package.structural_key(original.node()) != Some(source_key)
-        || original.site().role.as_wire() != claim.origin().role().as_str()
-        || original.site().ordinal != claim.origin().ordinal()
-        || source
-            .requirements()
-            .get_kind(claim, Capability::OperationContract)
-            .is_none()
-    {
-        return Err(foreign());
-    }
     let key = fsl_package::BarePackage::new(package)
         .node_key(context, bounds, storage)
         .map_err(stopped)?

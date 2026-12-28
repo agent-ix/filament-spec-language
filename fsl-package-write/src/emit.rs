@@ -346,6 +346,14 @@ impl<T: EmitProbe + ?Sized> EmitProbe for &mut T {
     fn repeated_compile_index_rewrites(&self) -> bool {
         (**self).repeated_compile_index_rewrites()
     }
+    #[cfg(test)]
+    fn override_consuming_source_map(
+        &mut self,
+        keys: &[NodeKey],
+        rows: &[CheckedSourceMapEntry],
+    ) -> Option<Vec<CheckedSourceMapEntry>> {
+        (**self).override_consuming_source_map(keys, rows)
+    }
     fn event(&mut self, event: EmitProbeEvent<'_>) {
         (**self).event(event);
     }
@@ -4666,6 +4674,7 @@ fn checked_term_data(
     use_budget: &mut impl use_locations::UseProducerBudget,
     bounds: &Bounds,
     storage: &StorageBudget,
+    _probe: &mut dyn EmitProbe,
 ) -> Result<Option<filament_contract_model::CheckedTermDataV2>, EmitRefusal> {
     let mut term_data = checked_equality_term_data(
         graph,
@@ -4714,6 +4723,10 @@ fn checked_term_data(
     )?;
     meter.charge(&term_data.clause_population_bounds)?;
     meter.charge(&term_data.clause_population_domains)?;
+    #[cfg(test)]
+    let override_rows = _probe.override_consuming_source_map(use_source_keys, source_map);
+    #[cfg(test)]
+    let source_map = override_rows.as_deref().unwrap_or(source_map);
     term_data.use_locations = Some(use_locations::checked_use_locations(
         graph,
         use_locations::UseGraph {
@@ -9260,6 +9273,7 @@ fn emit_package_nodes_with(
         &mut use_budget,
         bounds,
         storage,
+        probe,
     )?;
     drop(omitted_use_keys);
     if value_validity.renumbering.renumbers() {

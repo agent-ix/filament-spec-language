@@ -8,9 +8,94 @@ use filament_contract_model::{
     CheckedPackageEvidenceInsertionError, CheckedPackageReadLimits, CheckedPackageV2,
 };
 use filament_exact::{Bounds, Stop, StorageBudget};
+use fsl_replay::spine::{self, CompileRefusal, FrontEndFailure, ProfileCheckFailure};
 use fsl_replay_spine::spine::bind::supply_model_admission_documents;
-use fsl_replay_spine::spine::{CheckedUnit, EmittedDependencyRefusal, EmittedUnit};
+use fsl_replay_spine::spine::{
+    CheckedUnit, EmittedDependencyRefusal, EmittedUnit, ProfileCatalogInput, UnitCheckOptions,
+};
 use ix_trace_rs::implements;
+
+use super::GenerateSourceInputs;
+
+impl GenerateSourceInputs {
+    /// Complete the original source acquisition once using this request's inputs and limits.
+    #[implements("FSpec-FR-834-AC-1", "FSpec-FR-840-AC-6")]
+    pub fn acquire(&mut self) -> Result<GenerateSourceHandoff, GenerateSourceAcquisitionRefusal> {
+        use GenerateSourceAcquisitionRefusal as Refusal;
+        let parsed = self
+            .take_parsed_program()
+            .ok_or(Refusal::ParseUnavailable)?
+            .map_err(Refusal::FrontEnd)?;
+        let (bounds, storage) = (&self.bounds, &self.storage);
+        let limits = self.spine_limits();
+        let models = spine::select(
+            &parsed,
+            self.model_packages(),
+            limits.model,
+            bounds,
+            storage,
+        )
+        .map_err(Refusal::FrontEnd)?
+        .into_value();
+        let selections = self
+            .clocks()
+            .map(|clocks| spine::request_check_selections(clocks, &parsed))
+            .unwrap_or_default();
+        let mut options = UnitCheckOptions::new(
+            self.package_name().to_owned(),
+            &models,
+            self.dependency_input(),
+            *limits,
+            bounds,
+            storage,
+        );
+        options.refinement_internals = self.refinement_internals();
+        options.temporal_selections = &selections;
+        options.clocks = self.clocks();
+        options.check_mode = Some(self.check_mode());
+        options.integer_division = self.integer_division().copied();
+        let checked = spine::check_with_profile_catalog(
+            &parsed,
+            ProfileCatalogInput {
+                catalog: self.extension_catalog(),
+                limits: *self.profile_limits(),
+            },
+            options,
+        )
+        .map_err(Refusal::Profile)?
+        .into_value();
+        let clocks = self
+            .clocks()
+            .map(|clocks| spine::request_package_selections(clocks, &checked, &[&parsed]))
+            .transpose()
+            .map_err(Refusal::PackageSelections)?
+            .unwrap_or_default();
+        let emitted = spine::package_with_temporal_selections(
+            &checked,
+            &clocks,
+            limits.package,
+            bounds.cancel(),
+        )
+        .map_err(Refusal::FrontEnd)?
+        .into_value();
+        GenerateSourceHandoff::read(checked, emitted, bounds, storage).map_err(Refusal::Handoff)
+    }
+}
+
+/// A failure of the original source-backed Generate acquisition.
+#[derive(Debug)]
+pub enum GenerateSourceAcquisitionRefusal {
+    /// The request has no remaining admitted S1/S2 parse.
+    ParseUnavailable,
+    /// One of S1/S2, model selection or E4 refused.
+    FrontEnd(FrontEndFailure),
+    /// The registered-profile closure or S3 check refused.
+    Profile(ProfileCheckFailure),
+    /// The checked source's package clock selections could not be prepared.
+    PackageSelections(Box<CompileRefusal>),
+    /// Strict admission could not retain the original source package.
+    Handoff(GenerateSourceHandoffRefusal),
+}
 
 /// The original checked source, its E4 output and the strict admission of that output.
 #[derive(Debug)]
@@ -23,7 +108,7 @@ pub struct GenerateSourceHandoff {
 impl GenerateSourceHandoff {
     /// Admit the original emission exactly once, with the original model and import evidence.
     #[implements("FSpec-FR-840-AC-6", "FSpec-FR-834-AC-6")]
-    pub fn read(
+    fn read(
         checked: CheckedUnit,
         emitted: EmittedUnit,
         bounds: &Bounds,

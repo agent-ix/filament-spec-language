@@ -61,8 +61,8 @@ pub use generate::{
     GeneratePackageRequirementRows, GeneratePreparation, GeneratePrepared, GenerateProofTarget,
     GenerateRegistryEntry,
     GenerateRequest, GenerateRequestItem, GenerateResult, GenerateRouteInputs, GenerateRunFailure,
-    GenerateSelection, GenerateSettlement, GenerateSettlementError, GenerateSourceHandoff,
-    GenerateSourceHandoffRefusal, GenerateSourceInputs,
+    GenerateSelection, GenerateSettlement, GenerateSettlementError, GenerateSourceAcquisitionRefusal,
+    GenerateSourceHandoff, GenerateSourceHandoffRefusal, GenerateSourceInputs,
     GenerateSourceMapEntry, GenerateTarget, GenerateTerminal, GenerateValueValidityRecord,
     NativeInvariantMembers, NativeInvariantOperation,
 };

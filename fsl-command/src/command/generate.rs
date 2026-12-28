@@ -35,7 +35,9 @@ mod source_invariant;
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod refinement_mapping_fixture;
 pub use proof::{GenerateDispatch, GenerateProofTarget};
-pub use source_handoff::{GenerateSourceHandoff, GenerateSourceHandoffRefusal};
+pub use source_handoff::{
+    GenerateSourceAcquisitionRefusal, GenerateSourceHandoff, GenerateSourceHandoffRefusal,
+};
 pub use source_invariant::{NativeInvariantMembers, NativeInvariantOperation};
 
 const FORMAT: &str = fsl_foundation::wire_format::WireFormat::GenerateRequest.as_str();
@@ -3495,7 +3497,7 @@ fn generate_admitted<E: GenerateExecutor>(
                     let proof_target = proof
                         .as_ref()
                         .map(|job| inputs.prepare_proof_target(
-                            source_document.as_ref(), &prepared, job, claim, bounds, storage,
+                            source_document.as_ref(), &prepared, job, bounds, storage,
                         ))
                         .transpose()?;
                     let dispatch = GenerateDispatch {

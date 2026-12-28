@@ -382,8 +382,16 @@ fn prepared_protocol_target_keeps_the_exact_local_binding() {
         };
         admitted
     };
-    let original = read(&reference_unit());
-    let changed = read(&reference_unit().replace("Fill", "Store"));
+    let unit = |name: &str| {
+        let reference = REFERS_TO_FILL.replace("Fill", name);
+        selecting(&format!(
+            "{reference}{}{}",
+            protocol("Fill"),
+            protocol("Store")
+        ))
+    };
+    let original = read(&unit("Fill"));
+    let changed = read(&unit("Store"));
     fn select(
         package: &filament_contract_model::CheckedPackageV2,
     ) -> fsl_foundation::eval_storage::LeasedVec<ProtocolTarget<'_>> {
@@ -414,9 +422,13 @@ fn prepared_protocol_target_keeps_the_exact_local_binding() {
     let [updated] = changed_targets.as_slice() else {
         panic!("one updated carrier");
     };
-    assert_ne!(actual.carrier().node(), updated.carrier().node());
-    assert_ne!(actual.target().node_id, updated.target().node_id);
-    assert_ne!(original, changed);
+    assert_ne!(
+        original.structural_key(&actual.target().node_id),
+        changed.structural_key(&updated.target().node_id),
+    );
+    assert!(std::ptr::eq(actual.carrier().package(), original.as_ref()));
+    assert!(std::ptr::eq(updated.carrier().package(), changed.as_ref()));
+    assert!(!actual.same_visit(updated));
 
     let (bounds, storage) = crate::emit::tests::execution();
     let target = actual.target();
@@ -793,23 +805,55 @@ fn protocol_carrier_consuming_slot_keeps_source_visits_and_refuses_unlocated_sec
         })
         .unwrap()
         .key();
-    let (_, _, missing) = graph
-        .occurrences(&bounds, &storage)
-        .unwrap()
-        .find(|(candidate, origin, _)| {
-            candidate == &key && origin.role().as_str() == "expression" && origin.ordinal() == 1
-        })
-        .unwrap();
-    let missing = missing.clone();
-    let package = CheckedPackage::link(graph);
-    let refusal = emit_package(&package, |location| {
-        if location == &missing {
-            None
-        } else {
-            regions.region(location)
+    struct OmitSourceMap {
+        carrier: filament_exact::NodeKey,
+        applied: bool,
+    }
+
+    impl crate::test_support::EmitProbe for OmitSourceMap {
+        fn override_consuming_source_map(
+            &mut self,
+            keys: &[filament_exact::NodeKey],
+            rows: &[filament_contract_model::CheckedSourceMapEntry],
+        ) -> Option<Vec<filament_contract_model::CheckedSourceMapEntry>> {
+            let mut rows = rows.to_vec();
+            let row = rows
+                .iter_mut()
+                .zip(keys)
+                .find_map(|(row, key)| {
+                    (key == &self.carrier
+                        && row.role == CheckedOccurrenceRole::Expression
+                        && row.ordinal == 1)
+                        .then_some(row)
+                })
+                .expect("the original second occurrence has a sourced entry");
+            assert!(!row.regions.is_empty());
+            row.ordinal = 2;
+            self.applied = true;
+            Some(rows)
         }
-    })
-    .expect_err("the second occurrence lacks source capture");
+
+        fn event(&mut self, _: crate::test_support::EmitProbeEvent<'_>) {}
+    }
+
+    let package = CheckedPackage::link(graph);
+    let probe = std::cell::RefCell::new(OmitSourceMap {
+        carrier: key.clone(),
+        applied: false,
+    });
+    let location_region = |location: &_| regions.region(location);
+    let request = crate::EmitRequest::new(crate::EmitLimits::fixture())
+        .regions(&location_region)
+        .probe(&probe);
+    let refusal = if crate::has_original_source_operation(&package) {
+        crate::original_source_operation(&package)
+            .unwrap()
+            .emit(&request)
+    } else {
+        crate::emit(&package, &request)
+    }
+    .expect_err("consuming use has no source-map entry for the second occurrence");
+    assert!(probe.borrow().applied);
     assert!(
         matches!(
             refusal,

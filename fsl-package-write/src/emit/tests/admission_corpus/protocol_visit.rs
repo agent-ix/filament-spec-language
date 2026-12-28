@@ -49,6 +49,11 @@ fn prepared_protocol_targets_follow_both_visits_of_the_checked_imported_callee()
     let models = super::super::model_input(documents.iter().map(Vec::as_slice)).unwrap();
     let read_original = || {
         let mut evidence = super::super::read_evidence(&emission);
+        for (identity, document) in models.iter() {
+            evidence
+                .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
+                .unwrap();
+        }
         crate::supply_closure(
             &linked,
             &models,
@@ -58,8 +63,15 @@ fn prepared_protocol_targets_follow_both_visits_of_the_checked_imported_callee()
             &filament_exact::Cancel::new(),
         )
         .unwrap();
-        let Read::Verified { admitted, .. } = super::super::read_with(&emission, &evidence) else {
-            panic!("the original checked import must admit");
+        let root = fsl_semantics::library::LibraryName::new(emission.package().name()).unwrap();
+        let read = crate::read::read_v2(
+            emission.package().bytes(),
+            root,
+            crate::V2ReadLimits::fixture(),
+            &evidence,
+        );
+        let Read::Verified { admitted, .. } = read else {
+            panic!("the original checked import must admit: {read:?}");
         };
         admitted
     };

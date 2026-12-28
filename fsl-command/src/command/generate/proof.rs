@@ -39,11 +39,10 @@ impl GenerateAdmittedInputs {
         document: Option<&fsl_foundation::Source>,
         prepared: &'a impl GeneratePrepared,
         job: &ProofJob<'a>,
-        claim: &GenerateClaimContext,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<GenerateProofTarget<'a>, ProofSelectionRefusal> {
-        match source_invariant::select(self, document, prepared, job, claim, bounds, storage)? {
+        match source_invariant::select(self, document, prepared, job, bounds, storage)? {
             Some(members) => Ok(GenerateProofTarget::NativeInvariant(members)),
             None => job
                 .target(bounds, storage)
