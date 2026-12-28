@@ -460,7 +460,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                         }
                     };
                     let cause = |reason| match law.operation().recipe() {
-                        Recipe::Ieee | Recipe::Quantity | Recipe::Collection => {
+                        Recipe::Ieee | Recipe::Quantity | Recipe::Collection | Recipe::Fraction => {
                             Cause::Semantic(*law_id, reason)
                         }
                         _ if law.operation() == OperationId::RationalNarrow => {

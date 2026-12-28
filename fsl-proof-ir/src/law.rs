@@ -17,8 +17,10 @@ use crate::term::{Instantiation, Occurrence, Profile, ShapeId};
 
 mod ieee;
 mod quantity;
+mod rational;
 use ieee::IeeeConversion;
 use quantity::{QuantityApplication, QuantitySource};
+use rational::RationalApplication;
 
 /// An observation retained by a reached scalar primitive in the proof program.
 #[derive(Debug, Eq, PartialEq)]
@@ -410,7 +412,10 @@ impl<'a> CatalogLaw<'a> {
             operation => STRICT_EXACT
                 .iter()
                 .find(|(id, _)| *id == operation)
-                .map(|(_, evaluator)| *evaluator),
+                .map(|(_, evaluator)| *evaluator)
+                .or_else(|| {
+                    RationalApplication::from_operation(operation).map(ExactApplication::Rational)
+                }),
         }
     }
 }
@@ -424,6 +429,7 @@ pub(crate) enum ExactApplication<'a> {
     IntegerDivision(DivisionProfile, DivisionMember),
     IntegerModulus,
     BooleanNot,
+    Rational(RationalApplication),
     RationalNarrow,
     QuantityConvert(QuantityApplication<'a>),
     ReferenceUpcast,
@@ -472,6 +478,7 @@ impl ExactApplication<'_> {
                     && operands.len() == 1
                     && operands.next() == Some(&ValueType::Boolean)
             }
+            Self::Rational(application) => application.admits(operands, result),
             Self::RationalNarrow => {
                 matches!(result, ValueType::Rational(_))
                     && operands.len() == 1
@@ -673,6 +680,9 @@ impl ExactApplication<'_> {
                 };
             }
             (Self::BooleanNot, [Value::Boolean(value)]) => return Ok(Some(Value::Boolean(!value))),
+            (Self::Rational(application), operands) => {
+                return application.evaluate(operands, target, bounds, storage);
+            }
             (Self::ReferenceUpcast, [value @ Value::Reference(_)]) => {
                 return value.checked_copy(bounds, storage).map(Some);
             }
