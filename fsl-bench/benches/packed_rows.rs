@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use filament_exact::{Integer, StorageBox, Value};
 use fsl_bench::{mc, route};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PackedLayout, PackedModelState};
 use fsl_eval::simulation::TransitionSystem;
@@ -79,12 +80,15 @@ fn production(c: &mut Criterion) {
             .expect("native state has measurable retained storage");
         let descriptor_bytes = layout.estimated_descriptor_bytes();
         let row_bytes = layout.packed_row_bytes();
+        let packed = measured_production_rows(&layout, &state, &bounds, 1_000);
         let retained = [1_usize, 100, 1_000].map(|states| {
-            let arena_bytes = measured_row_arena_bytes(row_bytes, states);
+            let (arena_bytes, handle_bytes) = packed[states - 1];
             (
                 states,
                 native_state_bytes.saturating_mul(states),
-                descriptor_bytes.saturating_add(arena_bytes),
+                descriptor_bytes
+                    .saturating_add(arena_bytes)
+                    .saturating_add(handle_bytes),
             )
         });
         let crossover = retained
@@ -105,7 +109,7 @@ fn production(c: &mut Criterion) {
                 })
             });
         eprintln!(
-            "packed row estimate {label}: native_state={native_state_bytes}B, descriptor_capacity={descriptor_bytes}B, packed_row={row_bytes}B, pack_buffer={row_bytes}B, estimated_native_vs_measured_packed_bytes_for_1_100_1000_states={retained:?}, descriptor_amortization_crossover_states={crossover:?}"
+            "packed row estimate {label}: one_native_state={native_state_bytes}B, descriptor_capacity={descriptor_bytes}B, packed_row={row_bytes}B, pack_scratch_bound={row_bytes}B, measured_native_payload_times_count_vs_production_packed_arena_and_handles_for_1_100_1000_states={retained:?}, descriptor_amortization_crossover_states={crossover:?}"
         );
         group.throughput(Throughput::Elements(
             u64::try_from(total_fields).unwrap_or(u64::MAX),
@@ -140,25 +144,69 @@ fn production(c: &mut Criterion) {
     group.finish();
 }
 
-fn measured_row_arena_bytes(row_bytes: usize, count: usize) -> usize {
-    let arena = ModelRowArena::new();
-    let mut handles = Vec::new();
-    handles
-        .try_reserve_exact(count)
-        .expect("packed row handles allocate");
-    for index in 0..count {
-        let mut row = Vec::new();
-        row.try_reserve_exact(row_bytes)
-            .expect("packed row buffer allocates");
-        row.resize(row_bytes, 0);
-        let word = u64::try_from(index).expect("benchmark row index fits u64");
-        let encoded = word.to_le_bytes();
-        let prefix = row.len().min(encoded.len());
-        row[..prefix].copy_from_slice(&encoded[..prefix]);
-        handles.push(arena.intern_owned(row).expect("packed row allocates"));
+fn measured_production_rows(
+    layout: &PackedLayout,
+    initial: &ModelSimState,
+    bounds: &filament_exact::Bounds,
+    count: usize,
+) -> Vec<(usize, usize)> {
+    let mut slots = Vec::new();
+    for (population, objects) in &initial.state().populations {
+        for (key, object) in objects.iter() {
+            for field in object.fields.keys() {
+                slots.push((population.clone(), key.clone(), field.clone()));
+                if slots.len() == 3 {
+                    break;
+                }
+            }
+            if slots.len() == 3 {
+                break;
+            }
+        }
+        if slots.len() == 3 {
+            break;
+        }
     }
-    arena.estimated_resident_bytes()
-        + handles.capacity() * std::mem::size_of::<fsl_eval_kernel::model_rows::ModelRowId>()
+    assert_eq!(slots.len(), 3, "fixture has three bounded integer fields");
+
+    let mut storage = route::root(bounds);
+    let mut states = Vec::new();
+    states
+        .try_reserve_exact(count)
+        .expect("packed state handles allocate");
+    let mut estimates = Vec::new();
+    estimates
+        .try_reserve_exact(count)
+        .expect("retained estimates allocate");
+    for index in 0..count {
+        let mut model = initial.state().clone();
+        for (digit, (population, object, field)) in slots.iter().enumerate() {
+            let value = i64::try_from((index / 10_usize.pow(digit as u32)) % 10)
+                .expect("base ten digit fits i64");
+            let object = model
+                .object_mut(population, object)
+                .expect("fixture object exists");
+            object.fields.insert(
+                field.clone(),
+                StorageBox::admitted(
+                    Value::Integer(Integer::from(value)),
+                    storage.bounds(),
+                    storage.builder(),
+                )
+                .expect("digit admits in the checked finite field"),
+            );
+        }
+        let packed = layout
+            .pack(&model, storage.bounds(), storage.builder())
+            .expect("production pack succeeds")
+            .expect("fixture state has a packed representation");
+        states.push(packed);
+        estimates.push((
+            layout.estimated_row_storage_bytes(),
+            states.capacity() * std::mem::size_of::<PackedModelState>(),
+        ));
+    }
+    estimates
 }
 
 const SYNTHETIC_ROWS: usize = 2_048;

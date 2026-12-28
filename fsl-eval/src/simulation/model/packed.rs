@@ -248,6 +248,13 @@ impl PackedLayout {
         self.schema.estimated_resident_bytes()
     }
 
+    /// Estimate retained row-arena bytes from the actual arena capacities.
+    #[must_use]
+    #[implements("FR-101-AC-22")]
+    pub fn estimated_row_storage_bytes(&self) -> usize {
+        self.rows.estimated_resident_bytes()
+    }
+
     /// Fixed packed-row buffer size in bytes, including word padding.
     #[must_use]
     #[implements("FR-101-AC-21")]

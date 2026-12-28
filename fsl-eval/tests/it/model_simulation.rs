@@ -1005,6 +1005,14 @@ fn typed_product_directory_restores_original_sharing_for_a_checked_write() {
         .as_array_mut()
         .expect("Counter fields")
         .retain(|field| field["name"] != "next");
+    counter["fields"]
+        .as_array_mut()
+        .expect("Counter fields")
+        .push(wire_field(
+            "zz_enabled",
+            "ix://filament/native/Boolean",
+            "required",
+        ));
     let mut world = build_world_document(
         serde_json::to_vec(&document).expect("fixture serializes"),
         "post Inc using v on M::Counter::increment { self.value - pre(self.value) = 1 }",
@@ -1017,6 +1025,7 @@ fn typed_product_directory_restores_original_sharing_for_a_checked_write() {
         .as_object_mut()
         .expect("counter fields")
         .remove("next");
+    initial["fields"]["zz_enabled"] = json!(true);
     let root = store_counter_snapshot(&mut world, "s0", initial);
     let system = system(&world, vec![root], &["c1"]);
     let bounds = route::bounds();

@@ -114,13 +114,13 @@ impl ModelSystem<'_> {
             for field in fields.iter() {
                 append_identity_text(&mut identity, &field.key.package)?;
                 append_identity_text(&mut identity, &field.key.node)?;
-                identity.try_reserve(2 + 16).ok()?;
                 identity.push(u8::from(field.optional));
                 match &*field.value_type {
                     ValueType::Boolean => identity.push(0),
                     ValueType::Int(interval) => {
                         let lower = interval.lower().to_u64()?;
                         let upper = interval.upper().to_u64()?;
+                        identity.try_reserve(16).ok()?;
                         identity.push(1);
                         identity.extend_from_slice(&lower.to_le_bytes());
                         identity.extend_from_slice(&upper.to_le_bytes());
@@ -129,7 +129,7 @@ impl ModelSystem<'_> {
                 }
             }
         }
-        Some(identity)
+        (identity.len() == schema_bytes).then_some(identity)
     }
 
     /// The conservative backing envelope of an existing native donor directory.
