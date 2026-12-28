@@ -17,11 +17,17 @@ relationships:
 ## Description
 
 For a temporal clause that FR-527 classifies as supported under a versioned
-TL correspondence, FSL SHALL lower the clause's checked formula to a
-`tl-syntax` Formula-v2 value under that correspondence, and SHALL evaluate
-the lowered formula with `tl-mltl` beside its native evaluation on the same
-finite trace, treating any disagreement as a fault. The correspondence is
-then a lowering, not only a classification.
+TL correspondence, FSL SHALL lower the clause's checked formula to the
+correspondence's `tl-syntax` formula edition and SHALL evaluate that formula
+with `tl-mltl` beside FSL's native `TemporalTrace` reading on the same
+semantic inputs. For ordinary supported discrete FSL evaluation, the TL
+evaluator is the producer whether or not the caller requests a lowering
+record. FSL's native `TemporalTrace` remains an independent reference for
+differential qualification, not a second producer in ordinary evaluation. A
+disagreement is a fault. Neither a TL classification nor a TL verdict
+certifies a result or replaces the independent checker/replay path. The
+`tl_lowering` request in FR-931 is the optional formula/classification record
+and cross-evaluation interface; it does not enable the TL production route.
 
 ## Inputs
 
@@ -45,10 +51,42 @@ unsupported disposition, unchanged.
   the native value of `e` there; operators and intervals SHALL map one to one
   under the correspondence's table, with no rewrite, profile substitution or
   bound change.
-- Cross-evaluation SHALL evaluate the lowered formula with `tl-mltl` over the
-  atom valuation the native evaluator computes, and compare its verdict with
-  the native verdict at every activation position; a disagreement SHALL be a
-  `correspondence-loss` fault naming the clause, position and both verdicts.
+- The finite-trace correspondences SHALL use the `tl-syntax` Formula-v2
+  edition. `mltl.infinite-trace/v1` SHALL use the unbounded formula edition
+  required by FR-931. A correspondence version identifies semantics; it does
+  not change the formula edition or authorize a second FSL lowering route.
+- When cross-evaluation is requested, it SHALL evaluate the lowered formula
+  with `tl-mltl` over the checked clause's atom valuation and compare its
+  verdict with the independent native `TemporalTrace` verdict at every
+  activation position. The native and TL evaluators SHALL retain independent
+  evaluation and automaton/monitor construction. The native checker SHALL
+  reconstruct its atom-to-predicate mapping from authenticated source and
+  observations and SHALL NOT consume the TL producer's atom table. The
+  comparison may share only authenticated checked semantic inputs. A
+  disagreement SHALL be a `correspondence-loss` fault naming the clause,
+  position and both verdicts. The TL result SHALL NOT be used as evidence that
+  the native checker agrees with itself.
+- The FSL-to-TL execution adapter SHALL prepare once from the authenticated
+  package, clause occurrence, subject, profile, surrounding closure, clock and
+  explicit slot-equivalence mapping. It SHALL feed each requested position
+  through a typed read boundary equivalent to
+  `read(instance, position, atom) -> Result<Cell, HostStop>`. `Cell` SHALL be
+  `Known(true)` or `Known(false)`, or a keyed `Missing` or `Conflicting` value
+  where the admitted correspondence defines those cells; the key retains the
+  authenticated instance, position and atom. The adapter SHALL not infer slot
+  identity from equal labels or reuse an unauthenticated atom map.
+- The FSL host SHALL supply independent time and storage budget suppliers at
+  prepare time.
+- The TL adapter SHALL charge the supplied budgets.
+- The TL adapter SHALL NOT invent budget defaults.
+- The adapter SHALL expose batch, incremental and property evaluation through
+  the same prepared boundary.
+- The adapter SHALL account each budget before committing the corresponding
+  state or output.
+- A `HostStop` SHALL retain the original payload and priority and name one
+  category: `undefined`, `insufficient`, `unavailable`, `refusal`,
+  `family-incomplete` or `interruption`.
+- A stopped operation SHALL leave no partial commit.
 - The Contract IR bridge SHALL consume this lowering instead of deriving its
   own.
 
@@ -64,4 +102,5 @@ unsupported disposition, unchanged.
 
 - FR-527 and FR-045 (classification); FSpec FR-095 (TL correspondence).
 - FR-931 (the `tl_lowering` request member, correspondence selection and
-  placement in `fsl-command`); FR-932 (the `tl-mltl` differential).
+  `fsl-analyze` adapter exposed by `fsl-command`); FR-932 (the independent
+  `tl-mltl` differential).

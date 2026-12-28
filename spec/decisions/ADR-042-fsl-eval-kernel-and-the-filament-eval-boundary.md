@@ -274,6 +274,37 @@ monitor core needs ports for checked-view facts and clause outcomes. It is
 a separate decision, made after QSL-4412 and K-1 to K-5, on a census of
 resolved references.
 
+This placement decision concerns the FSL-native monitor core only. It does
+not assign ownership of TL production/property automata. Under the QSL-5065
+temporal architecture, TL formula production and evaluation remain in the TL
+libraries, while `TemporalTrace` remains an independent FSL reading for
+comparison and checking. If TL monitor or property automata are placed in a
+separate AGPL layer above the permissive TL libraries, only the owner and
+direct dependency/feature clauses for those automata and the FSL bridge
+change: the FSL adapter calls the AGPL integration crate rather than linking
+the automata from `tl-mltl` directly, and `fsl-command` wires that adapter
+feature. Formula syntax and correspondence semantics remain unchanged. This
+ADR's D-5 independent certificate checker and the semantics/comparison
+requirements in FR-757, FR-931 and FR-932 do not.
+
+### Temporal producer migration and retirement order
+
+The migration SHALL proceed in this order:
+
+1. Establish the shared checked graph/lowering boundary and remove the
+   duplicate graph/lowering implementation.
+2. Switch the finite evaluator to the qualified TL correspondence.
+3. Switch stream progression to the qualified TL incremental path.
+4. Move property automata to the qualified TL property path.
+5. Switch fixtures and exceptions last, after qualification covers the prior
+   steps.
+
+`TemporalTrace` remains as the independent native checker/reference path after
+producer removal. Each stage retains the authenticated prepare/feed boundary,
+typed cells and host stops, independent FSL-supplied time and storage budgets,
+batch/incremental/property entry points, and account-before-commit behavior
+specified by FR-757.
+
 ### D-7 Order of pull requests
 
 Order across the split records (the same text is in ADR-041):
