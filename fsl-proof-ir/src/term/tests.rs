@@ -212,7 +212,7 @@ fn qualified_slot_rejects_swapped_law_owner_and_substituted_dependency() {
     let member = Member::inputs(occurrence, &domain);
 
     let mut draft = Draft::open(&member);
-    let owner = draft
+    let _owner = draft
         .builder
         .law(Law::Builtin(Operator::Read, Profile([2; 32])))
         .unwrap();
