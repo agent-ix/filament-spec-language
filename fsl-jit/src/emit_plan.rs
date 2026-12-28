@@ -1567,10 +1567,10 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                     .builder
                     .ins()
                     .icmp_imm_s(IntCC::SignedLessThan, remainder, 0);
-                let negative_divisor = self
-                    .builder
-                    .ins()
-                    .icmp_imm_s(IntCC::SignedLessThan, divisor, 0);
+                let negative_divisor =
+                    self.builder
+                        .ins()
+                        .icmp_imm_s(IntCC::SignedLessThan, divisor, 0);
                 let added = self.builder.ins().iadd(remainder, divisor);
                 let subtracted = self.builder.ins().isub(remainder, divisor);
                 let adjusted = self

@@ -290,10 +290,7 @@ fn remainder_with_a_zero_in_the_divisor_interval_falls_back_to_exact() {
             if b == 0 {
                 (0, Vec::new())
             } else {
-                (
-                    0,
-                    vec![filament_checked::node::IntegerDivisionOperator::Rem],
-                )
+                (0, vec![filament_checked::node::IntegerDivisionOperator::Rem])
             },
             "the unbounded divisor must retain the exact helper"
         );

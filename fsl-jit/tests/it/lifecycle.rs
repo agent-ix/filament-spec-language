@@ -4,8 +4,8 @@
 
 use filament_eval::CallFailure;
 use filament_exact::{Cancel, CancelCause, Integer, Value};
-use fsl_foundation::Setting;
 use fsl_eval::execution::{ExecutionBackend, PrepareFailure, PrepareLimits, PreparedEntries};
+use fsl_foundation::Setting;
 use fsl_jit::Jit;
 use ix_trace_rs::trace;
 
@@ -20,13 +20,7 @@ const SOURCE: &str = "\
 mod backend_conformance {
     use super::*;
 
-    #[trace(
-        "TC-778",
-        "FR-294-AC-8",
-        "FR-294-AC-9",
-        "FR-255-AC-81",
-        "FR-568-AC-2"
-    )]
+    #[trace("TC-778", "FR-294-AC-8", "FR-294-AC-9", "FR-255-AC-81", "FR-568-AC-2")]
     #[test]
     fn call_session_limit_is_enforced() {
         use filament_eval::FamilyOutcome;

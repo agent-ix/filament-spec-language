@@ -874,11 +874,7 @@ fn small_sequence(length: usize) -> Value {
 /// can be stopped later than a shorter one, and past the last stop point the
 /// call completes with the interpreter's value. A handle tripped before the
 /// call stops it before any dispatch.
-#[trace(
-    "FR-1056-AC-3",
-    "FR-560-AC-2",
-    "FR-560-AC-1"
-)]
+#[trace("FR-1056-AC-3", "FR-560-AC-2", "FR-560-AC-1")]
 #[test]
 fn a_stop_inside_a_compiled_iteration_is_a_cancellation_never_a_verdict() {
     use crate::common::{bounds, jitted_over, jitted_stopping, ROOMY};

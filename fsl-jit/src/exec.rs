@@ -2282,7 +2282,7 @@ mod exit_tests {
                 pending: "storage.session_bytes",
             },
         );
-        let mut frame = EntryFrame::new(&mut exec, package.checker_record(), None, 0, 16);
+        let frame = EntryFrame::new(&mut exec, package.checker_record(), None, 0, 16);
         assert_plain_field_type(&frame.failed);
         assert_plain_field_type(&frame.arguments);
         assert_plain_field_type(&frame.result);
