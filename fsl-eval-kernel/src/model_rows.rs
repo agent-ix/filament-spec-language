@@ -476,12 +476,47 @@ impl ModelRowArena {
                 return Err(ModelRowError::Allocation);
             }
         }
-        if reused.is_some() {
-            if let Some(slot) = data.rows[index_usize].as_mut() {
-                drop(slot.metadata_lease.take());
+        let mut metadata_lease = None;
+        let row_lease = if reused.is_some() {
+            let slot = data.rows[index_usize]
+                .as_mut()
+                .expect("free row slot stays present under arena lock");
+            match lease.take() {
+                None => {
+                    drop(slot.metadata_lease.take());
+                    None
+                }
+                Some(lease)
+                    if lease.bytes()
+                        >= u64::try_from(Self::one_row_storage_bytes(bytes.capacity()))
+                            .unwrap_or(u64::MAX) =>
+                {
+                    drop(slot.metadata_lease.take());
+                    Some(lease)
+                }
+                Some(lease) => {
+                    let Some(mut funded_metadata) = slot.metadata_lease.take() else {
+                        return Err(ModelRowError::InsufficientLease);
+                    };
+                    match funded_metadata.merge(lease) {
+                        Ok(()) => {
+                            let row_lease = funded_metadata
+                                .split(row_bytes)
+                                .ok_or(ModelRowError::InsufficientLease)?;
+                            metadata_lease = Some(funded_metadata);
+                            Some(row_lease)
+                        }
+                        Err(lease) => {
+                            slot.metadata_lease = Some(funded_metadata);
+                            drop(lease);
+                            return Err(ModelRowError::InsufficientLease);
+                        }
+                    }
+                }
             }
-        }
-        let row_lease = lease.take();
+        } else {
+            lease.take()
+        };
         if reused.is_some() {
             let popped = data.free_indices.pop();
             debug_assert_eq!(popped, reused);
@@ -496,7 +531,7 @@ impl ModelRowArena {
             bytes: Some(bytes),
             references: 1,
             hash,
-            metadata_lease: None,
+            metadata_lease,
             lease_groups,
         };
         if index_usize == data.rows.len() {
@@ -613,7 +648,17 @@ fn required_row_lease_bytes(data: &ArenaData, bytes: &[u8], row_bytes: usize) ->
         });
     }
 
-    ModelRowArena::one_row_storage_bytes(row_bytes)
+    let has_funded_tombstone = data
+        .free_indices
+        .last()
+        .and_then(|index| data.rows.get(*index as usize))
+        .and_then(Option::as_ref)
+        .is_some_and(|slot| slot.metadata_lease.is_some());
+    if has_funded_tombstone {
+        row_bytes
+    } else {
+        ModelRowArena::one_row_storage_bytes(row_bytes)
+    }
 }
 
 fn retain_metadata_lease_after_failed_growth(
@@ -1032,10 +1077,10 @@ mod tests {
 
     #[trace("FR-418-AC-15", "FR-101-AC-21")]
     #[test]
-    fn tombstone_reuse_replaces_the_previous_budgets_metadata_charge() {
+    fn same_budget_tombstone_reuses_metadata_without_double_reserving() {
         const CHARGE: u64 = 1_024;
         let first_budget = StorageBudget::new(StorageClass::Workspace, CHARGE);
-        let second_budget = StorageBudget::new(StorageClass::Workspace, CHARGE * 2);
+        let keepalive_budget = StorageBudget::new(StorageClass::Workspace, CHARGE);
         let arena = ModelRowArena::new();
         let first = arena
             .intern_owned_leased(
@@ -1047,27 +1092,30 @@ mod tests {
         let keepalive = arena
             .intern_owned_leased(
                 b"keepalive".to_vec(),
-                second_budget.reserve(CHARGE).expect("keepalive row charge"),
+                keepalive_budget
+                    .reserve(CHARGE)
+                    .expect("keepalive row charge"),
             )
             .expect("keepalive row");
         drop(first);
         let replacement = arena
             .intern_owned_leased(
                 b"third".to_vec(),
-                second_budget
-                    .reserve(CHARGE)
-                    .expect("replacement metadata charge"),
+                first_budget
+                    .reserve(row_bytes)
+                    .expect("remaining row-byte capacity"),
             )
             .expect("funded tombstone reuse");
         assert_eq!(replacement.offset(), offset);
-        assert_eq!(first_budget.live(), 0);
+        assert_eq!(first_budget.live(), CHARGE);
         assert_eq!(
             arena.with_row(&replacement, |bytes| bytes.to_vec()),
             Ok(b"third".to_vec())
         );
         drop(replacement);
         drop(keepalive);
-        assert_eq!(second_budget.live(), 0);
+        assert_eq!(first_budget.live(), 0);
+        assert_eq!(keepalive_budget.live(), 0);
     }
 
     #[trace("FR-418-AC-15", "FR-101-AC-21")]
