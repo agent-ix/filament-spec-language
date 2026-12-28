@@ -161,7 +161,7 @@ fn proof_job_member_source_projects_the_shared_ordered_census() {
             .iter()
             .filter_map(|read| read.binding().map(|binding| binding.position()))
             .collect::<Vec<_>>(),
-        [0, 1],
+        [0],
     );
     assert!(member.reads().iter().all(|read| {
         core::ptr::eq(read.occurrence().package(), &*checked)
@@ -247,6 +247,17 @@ fn named_function_member_joins_its_declaration_and_body_occurrence() {
     let target = job
         .target(&bounds, &storage)
         .expect("the target is checked");
+    let ordinary_job = ProofJob::for_function(original, &function, &bounds, &storage)
+        .expect("the same function can separately select its Function rule");
+    assert!(CheckedProofMember::no_call_rule(
+        &ordinary_job,
+        &target,
+        &reader,
+        &ProofBounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
+        &bounds,
+        &storage,
+    )
+    .is_err());
     let proof_bounds = ProofBounds::admit(Box::new([]), Box::new([]), 0, None)
         .expect("the predicate has no collection or transition bounds");
     let member =

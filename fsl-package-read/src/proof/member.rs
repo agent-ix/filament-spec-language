@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Reader-owned inputs to the shared checked proof-member producer.
 
-use filament_contract_model::{CheckedNodeId, SelectedExactIdentities};
+use filament_contract_model::{
+    CheckedNodeId, SelectedExactIdentities, SelectedExactIdentity, SelectedModelUnionPayload,
+};
 use filament_exact::{
     Bounds as ExecutionBounds, PhysicalStop, Presence as ExactPresence, Stop, StorageBudget,
     StorageLease, ValueType,
@@ -74,6 +76,12 @@ impl<'a, Snapshot, Abi> CheckedProofMember<'a, Snapshot, Abi> {
             }
             _ => return Err(refuse()),
         };
+        if job
+            .selected_function_rule()
+            .is_some_and(|selected| selected != kind)
+        {
+            return Err(refuse());
+        }
         let selected = subject.occurrence();
         if !core::ptr::eq(selected.package(), original.package())
             || !core::ptr::eq(selected.original(), original.original())
@@ -280,7 +288,13 @@ fn declaration_occurrence<'a>(
     let site = declaration
         .occurrences
         .iter()
-        .find(|site| site.role == filament_contract_model::CheckedOccurrenceRole::Declaration)?;
+        .find(|site| {
+            matches!(
+                site.role,
+                filament_contract_model::CheckedOccurrenceRole::Declaration
+                    | filament_contract_model::CheckedOccurrenceRole::Generated
+            )
+        })?;
     super::Occurrence::from_checked(package, &declaration.node_id, site)
 }
 
@@ -298,6 +312,20 @@ impl<'a> CheckedDeclarations<'a> {
             .count()
             .checked_add(identities.source_tuple_rows().count())
             .and_then(|count| count.checked_add(identities.source_union_rows().count()))
+            .and_then(|count| count.checked_add(identities.model_union_rows().count()))
+            .and_then(|count| {
+                count.checked_add(
+                    identities
+                        .declaration_rows()
+                        .filter(|row| {
+                            matches!(
+                                &row.exact_identity,
+                                SelectedExactIdentity::Record(_)
+                            )
+                        })
+                        .count(),
+                )
+            })
             .ok_or_else(|| {
                 Stop::Physical(PhysicalStop::Capacity {
                     requested: filament_exact::Needed::Unrepresentable,
@@ -311,11 +339,32 @@ impl<'a> CheckedDeclarations<'a> {
                     .source_tuple_rows()
                     .map(|row| row.positions.len()),
             )
+            .chain(identities.declaration_rows().filter_map(|row| {
+                matches!(
+                    &row.exact_identity,
+                    SelectedExactIdentity::Record(_)
+                )
+                .then(|| {
+                    reader
+                        .exact_type_projections()
+                        .get(&row.structural_node)
+                        .and_then(|projection| projection.as_ref().ok())
+                        .and_then(|projection| projection.record_view())
+                        .map_or(0, |view| view.fields().len())
+                })
+            }))
             .chain(
                 identities
                     .source_union_rows()
                     .flat_map(|row| row.members.iter().map(|member| member.payload.len())),
             )
+            .chain(identities.model_union_rows().flat_map(|row| {
+                row.cases.iter().map(|case| match case.payload {
+                    SelectedModelUnionPayload::None => 0,
+                    SelectedModelUnionPayload::Clock { .. }
+                    | SelectedModelUnionPayload::Data { .. } => 1,
+                })
+            }))
             .try_fold(0usize, |total, count| total.checked_add(count))
             .ok_or_else(|| {
                 Stop::Physical(PhysicalStop::Capacity {
@@ -325,6 +374,7 @@ impl<'a> CheckedDeclarations<'a> {
         let arm_count = identities
             .source_union_rows()
             .map(|row| row.members.len())
+            .chain(identities.model_union_rows().map(|row| row.cases.len()))
             .try_fold(0usize, |total, count| total.checked_add(count))
             .ok_or_else(|| {
                 Stop::Physical(PhysicalStop::Capacity {
@@ -397,6 +447,67 @@ impl<'a> CheckedDeclarations<'a> {
             }
             nominals.push(CheckedNominal::Product {
                 key: row.record_key.clone(),
+                declaration,
+                tuple: false,
+                fields: fields.into_boxed_slice(),
+            });
+        }
+
+        for row in identities.declaration_rows() {
+            let SelectedExactIdentity::Record(key) = &row.exact_identity else {
+                continue;
+            };
+            bounds.poll()?;
+            let declaration = declaration_occurrence(reader, &row.structural_node)
+                .ok_or_else(|| Diagnostic::at(DiagnosticCode::MissingMember, original))?;
+            let view = reader
+                .exact_type_projections()
+                .get(&row.structural_node)
+                .and_then(|projection| projection.as_ref().ok())
+                .and_then(|projection| projection.record_view())
+                .ok_or_else(|| Diagnostic::at(DiagnosticCode::MissingMember, original))?;
+            let mut selected_fields = Vec::new();
+            selected_fields
+                .try_reserve_exact(view.fields().len())
+                .map_err(|_| {
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: view
+                            .fields()
+                            .len()
+                            .saturating_mul(core::mem::size_of::<&ValueType>()),
+                    })
+                })?;
+            selected_fields.extend(view.fields().iter());
+            selected_fields.sort_by(|left, right| left.ir_identity().cmp(right.ir_identity()));
+            let mut fields = Vec::new();
+            fields.try_reserve_exact(selected_fields.len()).map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: selected_fields
+                        .len()
+                        .saturating_mul(core::mem::size_of::<DeclaredField<'_>>()),
+                })
+            })?;
+            for (position, field) in selected_fields.into_iter().enumerate() {
+                bounds.poll()?;
+                fields.push(DeclaredField {
+                    identity: FieldInput::Named {
+                        declaration,
+                        name: field.name(),
+                        position: u32::try_from(position).map_err(|_| {
+                            Stop::Physical(PhysicalStop::Capacity {
+                                requested: filament_exact::Needed::Unrepresentable,
+                            })
+                        })?,
+                    },
+                    ty: field.value_type(),
+                    presence: match field.presence() {
+                        ExactPresence::Required => Presence::Required,
+                        ExactPresence::Optional => Presence::OptionalNullable,
+                    },
+                });
+            }
+            nominals.push(CheckedNominal::Product {
+                key: key.clone(),
                 declaration,
                 tuple: false,
                 fields: fields.into_boxed_slice(),
@@ -480,6 +591,55 @@ impl<'a> CheckedDeclarations<'a> {
                         ty,
                         presence: Presence::Required,
                     });
+                }
+                arms.push(DeclaredArm {
+                    fields: std::borrow::Cow::Owned(fields.into_boxed_slice().into_vec()),
+                });
+            }
+            nominals.push(CheckedNominal::Sum {
+                key: row.type_handle.clone(),
+                declaration,
+                arms: arms.into_boxed_slice(),
+            });
+        }
+
+        for row in identities.model_union_rows() {
+            bounds.poll()?;
+            let declaration = declaration_occurrence(reader, &row.structural_node)
+                .ok_or_else(|| Diagnostic::at(DiagnosticCode::MissingMember, original))?;
+            let mut arms = Vec::new();
+            arms.try_reserve_exact(row.cases.len()).map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: row
+                        .cases
+                        .len()
+                        .saturating_mul(core::mem::size_of::<DeclaredArm<'_>>()),
+                })
+            })?;
+            for case in &row.cases {
+                bounds.poll()?;
+                let ty = match &case.payload {
+                    SelectedModelUnionPayload::None => None,
+                    SelectedModelUnionPayload::Clock { .. } => Some(&CLOCK_REFERENCE),
+                    SelectedModelUnionPayload::Data { original_type, .. } => {
+                        Some(original_type.as_ref())
+                    }
+                };
+                let mut fields = Vec::new();
+                if let Some(ty) = ty {
+                    fields.try_reserve_exact(1).map_err(|_| {
+                        Stop::Physical(PhysicalStop::Allocation {
+                            requested_bytes: core::mem::size_of::<DeclaredField<'_>>(),
+                        })
+                    })?;
+                    fields.push(DeclaredField {
+                            identity: FieldInput::Position {
+                                declaration,
+                                position: 0,
+                            },
+                            ty,
+                            presence: Presence::Required,
+                        });
                 }
                 arms.push(DeclaredArm {
                     fields: std::borrow::Cow::Owned(fields.into_boxed_slice().into_vec()),

@@ -475,7 +475,10 @@ impl<'a> ReadSite<'a> {
     }
 
     /// Retain an input's exact census-owned population domain.
-    pub fn for_population_binding(binding: ReadBinding<'a>, path: &'a CheckedTerm) -> Option<Self> {
+    pub(super) fn for_population_binding(
+        binding: ReadBinding<'a>,
+        path: &'a CheckedTerm,
+    ) -> Option<Self> {
         Some(Self {
             occurrence: binding.original(),
             binding: Some(binding),

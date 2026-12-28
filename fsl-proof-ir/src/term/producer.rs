@@ -6,7 +6,7 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, CheckedPackageV2, CheckedSemanticNodeV2,
     CheckedTerm, CorrespondenceForm, ExactTypeProjectionBoundedError, FunctionForm, ProtocolForm,
     RelationForm, RequirementItemRow, RequirementRecord, ScalarTypeForm, StateClauseKind,
-    StateForm, TemporalForm,
+    StateForm, TemporalForm, ValueForm,
 };
 use filament_exact::{
     Bounds as ExecutionBounds, Needed, PhysicalStop, Stop, StorageBudget, StorageLease,
@@ -138,14 +138,14 @@ impl<'a> ReadBinding<'a> {
 
     /// Read this binding at entry with the adapter's original Exact type loan.
     pub fn project(self, domain: &'a ValueType) -> Result<ReadSite<'a>, Diagnostic<'a>> {
-        if self
-            .population_domain()
-            .is_some_and(|original| &original != domain)
-        {
-            return Err(Diagnostic::at(
-                DiagnosticCode::InvalidProgram,
-                self.original,
-            ));
+        if let Some(original) = self.population_domain() {
+            if &original != domain {
+                return Err(Diagnostic::at(
+                    DiagnosticCode::InvalidProgram,
+                    self.original,
+                ));
+            }
+            return self.project_population();
         }
         let path = self
             .original
@@ -250,6 +250,7 @@ pub fn original_reads<'a, Snapshot, Abi>(
         && matches!(
             original.package().node_kind(original.node()),
             Some(CheckedNodeKind::Expression(_))
+                | Some(CheckedNodeKind::Value(ValueForm::Literal))
         );
     if !checked_rule(kind, original, requirement) && !named_function_value {
         return Err(invalid().into());
@@ -729,7 +730,8 @@ fn admit_source<'a>(
                         CheckedTerm::Reference { target } => Some(target),
                         _ => None,
                     })
-                    .is_some_and(|target| same_node(original, target, original.node())) =>
+                    .is_some_and(|target| same_node(original, target, original.node()))
+                && named_body_occurrence_owned(original, declaration, bounds)? =>
         {
             Ok(None)
         }
@@ -740,6 +742,74 @@ fn admit_source<'a>(
         }
         _ => Err(invalid()),
     }
+}
+
+fn named_body_occurrence_owned<'a>(
+    original: Occurrence<'a>,
+    declaration: Occurrence<'a>,
+    bounds: &ExecutionBounds,
+) -> Result<bool, ProofRefusal<'a>> {
+    bounds.poll()?;
+    let package = original.package();
+    let Some((_, CheckedTerm::Reference { target })) =
+        checked_function_parts(&declaration.original().body)
+    else {
+        return Ok(false);
+    };
+    if !same_node(original, target, original.node()) {
+        return Ok(false);
+    }
+    let Some(body) = package.resolved_graph().nodes.iter().find(|node| {
+        package
+            .structural_key(&node.node_id)
+            .zip(package.structural_key(original.node()))
+            .is_some_and(|(left, right)| std::ptr::eq(left, right))
+    }) else {
+        return Ok(false);
+    };
+    let shared = body
+        .occurrences
+        .iter()
+        .filter(|site| {
+            matches!(
+                site.role,
+                CheckedOccurrenceRole::Claim | CheckedOccurrenceRole::Declaration
+            )
+        })
+        .take(2)
+        .count()
+        > 1;
+    if !shared {
+        return Ok(true);
+    }
+
+    let mut declaration_regions = None;
+    for row in package.source_map() {
+        bounds.poll()?;
+        if same_node(original, &row.node_id, declaration.node())
+            && row.role == declaration.site().role
+            && row.ordinal == declaration.site().ordinal
+            && !row.regions.is_empty()
+        {
+            declaration_regions = Some(&row.regions);
+            break;
+        }
+    }
+    let Some(declaration_regions) = declaration_regions else {
+        return Ok(false);
+    };
+    for row in package.source_map() {
+        bounds.poll()?;
+        if same_node(original, &row.node_id, original.node())
+            && row.role == original.site().role
+            && row.ordinal == original.site().ordinal
+            && !row.regions.is_empty()
+            && row.regions.as_slice() == declaration_regions.as_slice()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn admit_requirement<'a>(

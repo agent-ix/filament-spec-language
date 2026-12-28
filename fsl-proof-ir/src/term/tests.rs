@@ -352,7 +352,7 @@ fn prepared_member_uses_its_owners_reads_and_invocation() {
         &occurrence.original().body
     ));
     assert!(std::ptr::eq(
-        prepared.reads().next().unwrap().read().domain(),
+        prepared.reads().next().unwrap().read().domain().exact().unwrap(),
         &domain
     ));
     let mut two_reads = Member::inputs(occurrence, &domain);
@@ -361,7 +361,7 @@ fn prepared_member_uses_its_owners_reads_and_invocation() {
         Phase::Result,
         0,
         &occurrence.original().body,
-        &domain,
+        ReadDomain::Exact(&domain),
     ));
     assert!(matches!(
         Draft::open(&two_reads).try_finish(),

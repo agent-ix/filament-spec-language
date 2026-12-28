@@ -785,8 +785,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
     ) -> Result<(), ProofRefusal<'a>> {
         let operands = &self.operands[first..];
         let exact = law.exact_application().ok_or_else(|| self.missing())?;
+        let mut temporary = self.storage.reserve(0)?;
         let mut domains = Vec::new();
-        memory::reserve(&mut domains, operands.len(), self.retained, self.storage)?;
+        memory::reserve(&mut domains, operands.len(), &mut temporary, self.storage)?;
         for operand in operands {
             domains.push(operand.domain.exact().ok_or_else(|| self.invalid())?);
         }
@@ -798,6 +799,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         )? {
             return Err(self.invalid());
         }
+        drop(domains);
+        drop(temporary);
         if matches!(exact, ExactApplication::ReferenceUpcast) {
             let [operand] = operands else {
                 return Err(self.invalid());

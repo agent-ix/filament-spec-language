@@ -7,6 +7,7 @@ use filament_contract_model::{
     ScalarTypeForm,
 };
 use filament_exact::{Bounds, Stop, StorageBudget};
+use fsl_proof_ir::rule::RuleKind;
 use ix_trace_rs::implements;
 
 pub use fsl_proof_ir::term::{
@@ -45,6 +46,17 @@ pub enum ProofSource<'a> {
 }
 
 impl<'a> ProofJob<'a> {
+    pub(super) fn selected_function_rule(&self) -> Option<RuleKind> {
+        match self.source {
+            ProofSource::Function(_) => Some(if self.function_value_validity {
+                RuleKind::Value
+            } else {
+                RuleKind::Function
+            }),
+            ProofSource::Requirement(_) => None,
+        }
+    }
+
     /// Borrow the selected requirement only after it joins the exact original
     /// package occurrence and requested capability.
     #[implements("FSpec-FR-840-AC-6")]
