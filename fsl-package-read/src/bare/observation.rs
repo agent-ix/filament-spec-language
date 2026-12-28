@@ -381,6 +381,36 @@ impl<'a> ProofObservation<'a> {
         Ok(())
     }
 
+    /// Visit proper by-value record descendants from this original model's
+    /// admitted transitive conformance table, in its declaration key order.
+    ///
+    /// # Errors
+    /// The first caller stop or refused declaration visit.
+    #[implements("FSpec-FR-840-AC-5", "FR-359-AC-9")]
+    pub fn visit_record_descendants(
+        self,
+        ancestor: &filament_exact::NodeKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        mut visit: impl FnMut(filament_exact::NodeKey) -> Result<(), ProofRefusal<'a>>,
+    ) -> Result<(), ProofRefusal<'a>> {
+        let types = self.prepared.model().type_environment();
+        for concrete in types.composites() {
+            bounds.poll()?;
+            if !matches!(
+                concrete.shape(),
+                filament_semantic_value::declaration::CompositeShape::Record(_)
+            ) {
+                continue;
+            }
+            let key = concrete.key();
+            if &key != ancestor && types.composite_conforms(&key, ancestor, bounds, storage)? {
+                visit(key)?;
+            }
+        }
+        Ok(())
+    }
+
     fn scoped_population(
         self,
         site: DomainSite<'_, 'a>,
@@ -641,21 +671,7 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         storage: &StorageBudget,
         visit: &mut dyn FnMut(filament_exact::NodeKey) -> Result<(), ProofRefusal<'a>>,
     ) -> Result<(), ProofRefusal<'a>> {
-        let types = self.original.prepared.model().type_environment();
-        for concrete in types.composites() {
-            bounds.poll()?;
-            if !matches!(
-                concrete.shape(),
-                filament_semantic_value::declaration::CompositeShape::Record(_)
-            ) {
-                continue;
-            }
-            let key = concrete.key();
-            if &key != ancestor && types.composite_conforms(&key, ancestor, bounds, storage)? {
-                visit(key)?;
-            }
-        }
-        Ok(())
+        self.original.visit_record_descendants(ancestor, bounds, storage, visit)
     }
 
     fn reference(

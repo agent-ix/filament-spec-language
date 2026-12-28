@@ -1056,6 +1056,70 @@ fn native_candidate_admits_exact_map_fields_of_a_checked_source_object() {
     });
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FR-359-AC-3", "FR-359-AC-9")]
+fn proof_record_families_follow_the_original_model_conformance_table() {
+    use crate::emit::tests::child_composite::fixture;
+    use filament_contract_model::SelectedExactIdentity;
+
+    let (bounds, storage) = crate::emit::tests::execution();
+    let document = crate::emit::tests::wire_bytes(&fixture::document()).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
+    let text = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         model M = {package:?};\n\
+         function occurredAt using v(e: M::OrderPlaced): Integer pure {{ e.occurred_at }}\n\
+         function fromExpress using v(e: M::ExpressOrderPlaced): Integer pure {{ occurredAt(e) }}\n\
+         function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) }}\n",
+        package = fixture::PACKAGE,
+    );
+    with_bare("prepared-record-family", &text, &packages, |bare| {
+        let selections = [DomainPackageRef { identity: fixture::PACKAGE.to_owned() }];
+        let world = bare.world(&bounds, &storage).unwrap();
+        let prepared = bare.prepare_protocol_model(
+            &world, ModelSelections::new(&selections, &[]), &packages,
+            ModelNormalizationLimits::default(), &bounds, &storage,
+        ).unwrap();
+        let state = ModelState {
+            populations: prepared.model().populations().into_iter().map(|population| {
+                (population.key, std::sync::Arc::new(BTreeMap::new()))
+            }).collect(),
+            extents: Vec::new(),
+        };
+        let original = bare.admit_prepared_protocol_state(
+            &prepared, &selections[0], &state, identity(), &bounds, &storage,
+        ).unwrap();
+        let proof = bare.proof_observation(&prepared, original.authority().unwrap()).unwrap();
+        let identities = bare.identities().unwrap();
+        let key = |name: &str| {
+            let requested = fixture::id(name);
+            identities.declaration_rows().iter().find_map(|row| {
+                match &row.exact_identity {
+                    SelectedExactIdentity::Record(key) if row.original_identity.as_ref() == requested => Some(key),
+                    _ => None,
+                }
+            }).expect("the selected model record declaration")
+        };
+        let ancestor = key("OrderPlaced");
+        let express = key("ExpressOrderPlaced");
+        let rush = key("RushOrderPlaced");
+        let mut descendants = Vec::new();
+        proof.visit_record_descendants(ancestor, &bounds, &storage, |key| {
+            descendants.push(key);
+            Ok(())
+        }).unwrap();
+        assert_eq!(descendants.len(), 2);
+        assert!(descendants.contains(express) && descendants.contains(rush));
+        let mut leaf = Vec::new();
+        proof.visit_record_descendants(rush, &bounds, &storage, |key| {
+            leaf.push(key);
+            Ok(())
+        }).unwrap();
+        assert!(leaf.is_empty());
+    });
+}
+
 /// The existing ConfigVersion model with one physical clock and one stored
 /// Clock-reference DATA field, as the actual typed clock fixtures declare.
 fn clock_document(place: &str) -> Vec<u8> {
