@@ -515,6 +515,25 @@ impl<'a> ReferenceDomain<'a> {
         self.population
     }
 
+    pub(crate) fn admits_upcast(
+        &self,
+        target: &Self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<bool>, Stop> {
+        let (Some(source), Some(destination)) = (self.source, target.source) else {
+            return Ok(None);
+        };
+        bounds.poll()?;
+        if self.population != target.population || !std::ptr::eq(source.types, destination.types) {
+            return Ok(Some(false));
+        }
+        source
+            .types
+            .conforms(self.target, target.target, bounds, storage)
+            .map(Some)
+    }
+
     /// Original declared member types and universes, including abstract bases.
     pub fn declared_types(&self) -> Option<&'a [(EffectiveId, UniverseId)]> {
         self.source.map(|source| source.declared)
@@ -811,6 +830,24 @@ mod tests {
             .unwrap()
         };
         let domain = ReferenceDomain::project_members(&model.base, &population, &declared, &model);
+        let child = ReferenceDomain::project_members(&model.child, &population, &declared, &model);
+        assert_eq!(
+            child.admits_upcast(&domain, &bounds, &storage).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            domain.admits_upcast(&child, &bounds, &storage).unwrap(),
+            Some(false)
+        );
+        let foreign_population = PopulationId::construct(node("other"), &bounds, &storage).unwrap();
+        let foreign_domain =
+            ReferenceDomain::project_members(&model.base, &foreign_population, &declared, &model);
+        assert_eq!(
+            child
+                .admits_upcast(&foreign_domain, &bounds, &storage)
+                .unwrap(),
+            Some(false)
+        );
         assert_eq!(domain.declared_types(), Some(declared.as_slice()));
         let mut ranked = Vec::new();
         assert!(domain

@@ -11,7 +11,7 @@ use crate::term::{
     Site, SiteId, Slot, TypedSlot,
 };
 
-use super::{Goal, GoalValue};
+use super::{check_reached_value, Goal, GoalValue};
 
 mod construct;
 
@@ -143,9 +143,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                 .site()
                 .and_then(|site| program.site(site))
                 .ok_or_else(invalid)?;
-            if !site.read().domain().admits(&value, bounds, storage)? {
-                return Err(ProofRefusal::Admission(invalid()));
-            }
+            check_reached_value(program, site, &value, (bounds, storage))?;
             slots[slot.ordinal() as usize] = Some(RuntimeSlot::Value(value));
             Ok(())
         };

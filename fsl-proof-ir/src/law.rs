@@ -209,6 +209,7 @@ pub(crate) enum ExactApplication {
     IntegerModulus,
     BooleanNot,
     RationalNarrow,
+    ReferenceUpcast,
     CollectionLiteral(CollectionKind),
     CollectionSize,
     CollectionContains,
@@ -256,6 +257,11 @@ impl ExactApplication {
                 matches!(result, ValueType::Rational(_))
                     && operands.len() == 1
                     && matches!(operands.next(), Some(ValueType::Rational(_)))
+            }
+            Self::ReferenceUpcast => {
+                matches!(result, ValueType::Reference(_))
+                    && operands.len() == 1
+                    && matches!(operands.next(), Some(ValueType::Reference(_)))
             }
             Self::CollectionLiteral(kind) => {
                 let ValueType::Collection(target) = result else {
@@ -372,6 +378,9 @@ impl ExactApplication {
                 };
             }
             (Self::BooleanNot, [Value::Boolean(value)]) => return Ok(Some(Value::Boolean(!value))),
+            (Self::ReferenceUpcast, [value @ Value::Reference(_)]) => {
+                return value.checked_copy(bounds, storage).map(Some);
+            }
             (Self::CollectionLiteral(kind), elements) => {
                 let ValueType::Collection(target) = target else {
                     return Ok(None);
@@ -494,6 +503,10 @@ const STRICT_EXACT: &[(OperationId, ExactApplication)] = &[
     (
         OperationId::RationalNarrow,
         ExactApplication::RationalNarrow,
+    ),
+    (
+        OperationId::ReferenceUpcast,
+        ExactApplication::ReferenceUpcast,
     ),
     (
         OperationId::CollectionSequence,

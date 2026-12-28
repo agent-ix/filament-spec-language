@@ -8,8 +8,8 @@ use filament_contract_model::{
 use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
 
-use crate::law::{CatalogLaw, Law};
-use crate::shape::Declarations;
+use crate::law::{CatalogLaw, ExactApplication, Law};
+use crate::shape::{Declarations, Shape};
 
 use super::control::{self, Conditional, Demand};
 use super::storage as memory;
@@ -572,6 +572,23 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             self.storage,
         )? {
             return Err(self.invalid());
+        }
+        if matches!(exact, ExactApplication::ReferenceUpcast) {
+            let [operand] = operands else {
+                return Err(self.invalid());
+            };
+            let source = self.builder.slots[operand.slot.ordinal() as usize];
+            let (Some(Shape::Ref(source)), Some(Shape::Ref(destination))) = (
+                &self.builder.shapes[source.ordinal() as usize],
+                &self.builder.shapes[target.1.ordinal() as usize],
+            ) else {
+                return Err(self.invalid());
+            };
+            match source.admits_upcast(destination, self.bounds, self.storage)? {
+                Some(true) => {}
+                Some(false) => return Err(self.invalid()),
+                None => return Err(self.missing()),
+            }
         }
         let CheckedTerm::Application {
             operation,

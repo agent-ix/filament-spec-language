@@ -1,16 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The shared checked assertion and its typed evaluation result.
 
-use filament_exact::Value;
+use filament_exact::{Bounds, StorageBudget, Value};
 use ix_trace_rs::implements;
 
 use crate::rule::RuleKind;
+use crate::shape::Shape;
 use crate::term::{
     BlockId, Diagnostic, DiagnosticCode, Eval, GoalId, Occurrence, Program, ProgramId,
-    ProofRefusal, SiteId, Slot,
+    ProofRefusal, Site, SiteId, Slot,
 };
+use crate::transport::{admit, TransportError};
 
 mod evaluate;
+
+fn check_reached_value<'source>(
+    program: &Program<'source>,
+    site: &Site<'source>,
+    value: &Value,
+    (bounds, storage): (&Bounds, &StorageBudget),
+) -> Result<(), ProofRefusal<'source>> {
+    let refuse = |code| Diagnostic::at(code, program.original());
+    if matches!(program.shape(site.shape()), Some(Shape::Ref(_))) {
+        admit(program, site.shape(), value, bounds, storage).map_err(|error| match error {
+            TransportError::Stopped(stop) => ProofRefusal::Stopped(stop),
+            TransportError::MissingObservation(_) => refuse(DiagnosticCode::MissingMember).into(),
+            _ => refuse(DiagnosticCode::InvalidProgram).into(),
+        })?;
+    } else if !site.read().domain().admits(value, bounds, storage)? {
+        return Err(refuse(DiagnosticCode::InvalidProgram).into());
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GoalRecord<'a> {
@@ -157,9 +178,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                     .program
                     .evaluation
                     .ok_or_else(|| refusal(DiagnosticCode::MissingMember))?;
-                if !site.read().domain().admits(&value, bounds, storage)? {
-                    return Err(refusal(DiagnosticCode::InvalidProgram).into());
-                }
+                check_reached_value(self.program, site, &value, (bounds, storage))?;
                 let value = match (self.kind(), value) {
                     (GoalKind::Definedness, value) => GoalValue::Defined(value),
                     (GoalKind::Truth, Value::Boolean(value)) => GoalValue::Truth(value),
