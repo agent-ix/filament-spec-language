@@ -239,11 +239,13 @@ pub(super) const B15_TYPE_ITEMS: &[&str] = &[
 ];
 
 pub(super) const B12: &[&str] = &[
+    "fsl_replay_base::product_action::copy_identity",
     "fsl_replay_base::shared_wire::diagnostic::stop_record_catalog",
     "fsl_replay_base::shared_wire::diagnostic::stop_catalog",
     "fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog",
     "fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes",
     "fsl_replay_base::shared_wire::rational::whole_rational",
+    "fsl_replay_base::shared_wire::rational::serde_context",
     // Retain the supplied byte ceiling, cancellation handle and typed key refusal.
     "fsl_replay_base::reference_codec::ReferenceScopeExt::resource_identity",
     "fsl_replay_base::reference_codec::ReferenceScopeExt::resource_key_error",
@@ -491,6 +493,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-65"],
     ),
     (
+        "fsl_replay_certificate_check::certificate::smt::check_exact_authored_induction_smt_proof",
+        &["R-65"],
+    ),
+    (
         "fsl_replay_certificate_check::certificate::smt::check_refinement_smt_proof",
         &["R-43"],
     ),
@@ -688,6 +694,13 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_certificate_check::hybrid_replay::HybridInput::source", "C-2"),
     ("fsl_replay_certificate_check::hybrid_replay::HybridInput::package", "C-2"),
     ("fsl_replay_certificate_check::model_check::replay::poll_cancel", "C-4"),
+    // Present existing route bounds and stops without deciding a verdict.
+    ("fsl_replay_base::model_check::identity::ClauseRootRefusal::emission", "C-4"),
+    ("fsl_replay_base::result::terminal_data::ModelCheckLimit::reached", "C-4"),
+    ("fsl_replay_certificate_check::execute::refusal::ReplayRefusal::not_simulated", "C-4"),
+    ("fsl_replay_certificate_check::certificate::resources::storage::checker_storage", "C-4"),
+    ("fsl_replay_certificate_check::model_check::replay::join_owner_refusal", "C-4"),
+    ("fsl_replay_certificate_check::model_check::replay::stop_refusal", "C-4"),
     ("fsl_replay_base::model_check::subject_identity::SubjectIdentity::to_settlement_scope", "C-1"),
     ("fsl_replay_base::model_check::subject_identity::settlement_scope::project_settlement_scope", "C-1"),
     ("fsl_replay_base::certificate::plan::checker::vocabulary::SourcePlanSelection::new", "C-2"),
@@ -921,6 +934,15 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::hybrid_replay::trace::ExactInterval::point", "C-2"),
     ("fsl_replay_certificate_check::hybrid_replay::check::HybridCheckBounds::new", "C-4"),
     ("fsl_replay_certificate_check::hybrid_replay::check::HybridReplayBounds::new", "C-4"),
+    // The hybrid context constructors start with zero counts and supplied bounds.
+    ("fsl_replay_certificate_check::hybrid_replay::check::HybridCheck::certificate", "C-4"),
+    ("fsl_replay_certificate_check::hybrid_replay::check::HybridCheck::replay", "C-4"),
+    ("fsl_replay_certificate_check::hybrid_replay::check::MAX_BOXES", "C-4"),
+    ("fsl_replay_certificate_check::hybrid_replay::check::MAX_COEFFICIENT_BITS", "C-4"),
+    ("fsl_replay_certificate_check::hybrid_replay::check::MAX_CONSTRAINTS", "C-4"),
+    ("fsl_replay_certificate_check::hybrid_replay::check::MAX_REPLAY_STEPS", "C-4"),
+    ("fsl_replay_certificate_check::hybrid_replay::check::MAX_WITNESSES", "C-4"),
+    ("fsl_replay_certificate_check::hybrid_replay::check::wire_ratio", "C-1"),
     ("fsl_replay_base::model_check::identity::node_occurrence", "C-3"),
     ("fsl_replay_base::refinement::read::vocabulary::RefinementRead::name", "C-3"),
     ("fsl_replay_base::refinement::read::vocabulary::RefinementRead::member_view", "C-3"),
