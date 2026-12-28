@@ -735,7 +735,10 @@ impl SafetyTranslation {
         let (context, context_octets) = context.encoded(max_bytes)?;
         Ok(Self {
             item,
-            context,
+            // State-key writes reuse the immutable context. `canonical_state_key`
+            // clones this value into each envelope; sharing keeps that clone a
+            // reference-count bump instead of copying the full context tree.
+            context: Enc::shared(context),
             context_octets,
             max_bytes,
         })
