@@ -925,9 +925,8 @@ fn lower_expression(
                 *pre
             } else {
                 match observation {
-                    fsl_eval::simulation::NativeObservation::Current
-                    | fsl_eval::simulation::NativeObservation::Post => *post,
-                    fsl_eval::simulation::NativeObservation::Pre => *pre,
+                    NativeObservation::Current | NativeObservation::Post => *post,
+                    NativeObservation::Pre => *pre,
                 }
             };
             let selected = if let Some(object) = object {

@@ -183,12 +183,10 @@ fn target(clause: &NativeClause, index: usize, pre: &[[bool; 2]]) -> Option<Targ
         Expr::Not(operand) => return boolean(operand, false),
         _ => return None,
     };
-    let oriented = |left, right, comparison| {
+    let oriented = |left: usize, right: usize, comparison: Comparison| {
         let (object, field) = post_field(clause, left)?;
         let is_argument = matches!(object, TargetObject::Argument(_));
-        if !pre.get(right)?.first().copied()?
-            || (is_argument && !matches!(comparison, Comparison::Equal))
-        {
+        if !pre.get(right)?[0] || (is_argument && !matches!(comparison, Comparison::Equal)) {
             return None;
         }
         Some(Target {
