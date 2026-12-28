@@ -60,7 +60,14 @@ mod worker_determinism_tests {
     }
 
     fn finite_safety_world() -> (World, Atoms<'static>) {
-        let domain = Domain::config_version().with_versions_up_to(2);
+        let mut domain = Domain::config_version().with_versions_up_to(2);
+        let mut model: serde_json::Value = serde_json::from_slice(&domain.document).unwrap();
+        model["types"][1]["operations"][0]
+            .as_object_mut()
+            .expect("the model declares attemptUpdate")
+            .remove("returns")
+            .expect("the shipped fixture declares a result");
+        domain.document = serde_json::to_vec(&model).unwrap();
         let text = unit(
             &domain,
             "Config",
