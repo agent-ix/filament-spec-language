@@ -9,9 +9,15 @@ use fsl_eval::simulation::TransitionSystem;
 
 fn main() {
     let bounds = route::bounds(fsl_bench::world::AMPLE);
-    let world =
-        mc::keys(100, 4, &fsl_cst::ParserContext::new()).expect("the generated model builds");
-    let mut setup = route::root(&bounds);
+    for (objects, fields) in [(1, 100), (1, 200), (1, 400), (1, 800), (100, 4), (400, 1)] {
+        measure_shape(objects, fields, &bounds);
+    }
+}
+
+fn measure_shape(objects: usize, fields: usize, bounds: &filament_exact::Bounds) {
+    let world = mc::keys(objects, fields, &fsl_cst::ParserContext::new())
+        .expect("the generated model builds");
+    let mut setup = route::root(bounds);
     let system = ModelSystem::new(world.simulation(), &mut setup).expect("the subject admits");
     let layout = system
         .packed_layout(&mut setup)
@@ -27,10 +33,12 @@ fn main() {
         .pack_state(&state, &setup)
         .expect("packing succeeds")
         .expect("initial state has packed representation");
-    measure_restore(&layout, &packed, &bounds);
+    measure_restore(objects, fields, &layout, &packed, bounds);
 }
 
 fn measure_restore(
+    objects: usize,
+    fields: usize,
     layout: &PackedLayout,
     packed: &fsl_eval::simulation::model::PackedModelState,
     bounds: &filament_exact::Bounds,
@@ -43,21 +51,18 @@ fn measure_restore(
             .expect("restoration succeeds");
         black_box(restored.as_ref());
     });
-    let restored = restored.expect("packed row restores");
-    let output_bytes = restored
-        .retained_bytes(bounds, &storage)
-        .expect("restored state measurement succeeds")
-        .expect("restored state is measurable");
+    let _restored = restored.expect("packed row restores");
     let retained_allocator_bytes =
         u64::try_from(allocations.bytes_current).expect("restored allocations are nonnegative");
     let transient_over_output = allocations
         .bytes_max
         .saturating_sub(retained_allocator_bytes);
     println!(
-        "shape=100x4 fields=400 row_bytes={} descriptor_bytes={} restore_output_retained_bytes={} restore_allocated_bytes={} restore_peak_allocated_bytes={} restore_transient_over_output_bytes={}",
+        "shape={objects}x{fields} total_fields={} row_bytes={} descriptor_bytes={} restore_output_allocator_bytes={} restore_allocated_bytes={} restore_peak_allocator_bytes={} restore_transient_over_output_bytes={}",
+        objects.saturating_mul(fields),
         layout.packed_row_bytes(),
         layout.estimated_descriptor_bytes(),
-        output_bytes,
+        retained_allocator_bytes,
         allocations.bytes_total,
         allocations.bytes_max,
         transient_over_output,

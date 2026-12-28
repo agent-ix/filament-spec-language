@@ -121,7 +121,7 @@ fn production(c: &mut Criterion) {
                     (packed < native).then_some(states)
                 });
         eprintln!(
-            "packed row estimate {label}: one_native_state={native_state_bytes}B, descriptor_capacity={descriptor_bytes}B, packed_row={row_bytes}B, pack_scratch_bound={row_bytes}B, restore_peak_upper_bound={native_state_bytes}B, measured_native_payload_times_count_vs_fresh_production_packed_arena_and_snapshot_shells_for_1_100_1000_states={retained:?}, first_measured_descriptor_amortization_crossover_states={crossover:?}"
+            "packed row estimate {label}: one_native_state={native_state_bytes}B, descriptor_capacity={descriptor_bytes}B, packed_row={row_bytes}B, pack_scratch_bound={row_bytes}B, measured_native_payload_times_count_vs_fresh_production_packed_arena_and_handle_capacity_for_1_100_1000_states={retained:?}, first_measured_descriptor_amortization_crossover_states={crossover:?}, restore_peak=see_packed_row_memory_probe"
         );
         group.throughput(Throughput::Elements(
             u64::try_from(total_fields).unwrap_or(u64::MAX),
@@ -163,11 +163,6 @@ fn measured_production_rows(
     count: usize,
 ) -> (Vec<(usize, usize)>, Vec<Vec<u8>>) {
     let storage = route::root(bounds);
-    let snapshot_shell_bytes = layout.estimated_snapshot_shell_bytes();
-    let snapshot_custody_bytes = layout
-        .estimated_snapshot_custody_bytes(initial, storage.bounds(), storage.builder())
-        .expect("snapshot metadata measurement succeeds")
-        .expect("snapshot metadata is measurable");
     let mut states = Vec::new();
     let mut estimates = Vec::new();
     estimates
@@ -193,8 +188,7 @@ fn measured_production_rows(
             layout.estimated_row_storage_bytes(),
             states
                 .capacity()
-                .saturating_mul(snapshot_shell_bytes)
-                .saturating_add(states.len().saturating_mul(snapshot_custody_bytes)),
+                .saturating_mul(std::mem::size_of::<PackedModelState>()),
         ));
     }
     (estimates, row_bytes)

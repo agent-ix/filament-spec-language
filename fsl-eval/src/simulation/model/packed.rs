@@ -263,25 +263,6 @@ impl PackedLayout {
         self.rows.estimated_resident_bytes()
     }
 
-    /// Size of one packed snapshot shell, excluding shared custody backing.
-    #[must_use]
-    #[implements("FR-101-AC-22")]
-    pub fn estimated_snapshot_shell_bytes(&self) -> usize {
-        std::mem::size_of::<PackedModelSnapshot>()
-    }
-
-    /// Estimate the backing retained by one snapshot's custody handles.
-    #[must_use]
-    #[implements("FR-101-AC-22", "FR-277-AC-1")]
-    pub fn estimated_snapshot_custody_bytes(
-        &self,
-        state: &ModelSimState,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<Option<usize>, Stop> {
-        state.packed_metadata_retained_bytes(bounds, storage)
-    }
-
     /// Estimate one snapshot's shell and the backing retained by its handles.
     #[must_use]
     #[implements("FR-101-AC-22", "FR-277-AC-1")]
@@ -291,13 +272,11 @@ impl PackedLayout {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<usize>, Stop> {
-        let Some(custody_bytes) = self.estimated_snapshot_custody_bytes(state, bounds, storage)?
-        else {
+        let Some(metadata_bytes) = state.packed_metadata_retained_bytes(bounds, storage)? else {
             return Ok(None);
         };
-        Ok(self
-            .estimated_snapshot_shell_bytes()
-            .checked_add(custody_bytes)
+        Ok(std::mem::size_of::<PackedModelSnapshot>()
+            .checked_add(metadata_bytes)
             .filter(|bytes| *bytes != usize::MAX))
     }
 

@@ -1571,6 +1571,7 @@ name = "fsl-bench"
 layer = "acceptance-support"
 core = false
 normal = [
+    "allocation-counter",
     "fsl-model-intake",
     "filament-eval",
     "filament-exact",

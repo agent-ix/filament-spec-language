@@ -1338,6 +1338,7 @@ dependencies = [
 name = "fsl-bench"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
  "criterion",
  "filament-canonical",
  "filament-checked",
