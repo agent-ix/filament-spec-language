@@ -238,8 +238,9 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let limits = command::RecoveryLimits {
         bytes: 64 * 1024,
+        meaning_bytes: 2 * 1024 * 1024,
         projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        workspace_bytes: 64 * 1024 * 1024,
+        workspace_bytes: 160 * 1024 * 1024,
     };
     let raw = std::fs::read(path).unwrap();
     let request = command::RecoveryRequest::from_retained(&raw, [9; 32], limits, &exec).unwrap();
@@ -405,8 +406,9 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let limits = command::RecoveryLimits {
         bytes: 64 * 1024,
+        meaning_bytes: 2 * 1024 * 1024,
         projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        workspace_bytes: 64 * 1024 * 1024,
+        workspace_bytes: 160 * 1024 * 1024,
     };
     let request_bytes = std::fs::read(path).unwrap();
     let request = command::RecoveryRequest::from_retained(&request_bytes, [7; 32], limits, &exec)
@@ -425,9 +427,19 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
             cancel: &cancel,
         },
         &mut |admission| {
+            let insufficient_meaning = command::RecoveryLimits {
+                meaning_bytes: 1,
+                ..limits
+            };
+            assert!(matches!(
+                admission.project_recovery(request.binding(), insufficient_meaning, &exec),
+                Err(command::RecoveryRefusal::CanonicalMeaning(_))
+            ));
             let receipt = admission
                 .project_recovery(request.binding(), limits, &exec)
-                .expect("native recovery receipt");
+                .unwrap_or_else(|error| {
+                    panic!("native recovery receipt for {}: {error:?}", path.display())
+                });
             let commitment = receipt.commitment();
             let wrong =
                 command::RecoveryRequest::from_retained(&request_bytes, [8; 32], limits, &exec)
@@ -521,7 +533,8 @@ fn prove_observer_retains_the_component_owners_of_composition_members() {
     case.write("part-b.fsl", SOURCE.as_bytes());
     let program = SOURCE.replace(
         "model Queue",
-        "import \"test/part-a\" as A;\nimport \"test/part-b\" as B;\nmodel Queue",
+        "profile m0 = \"filament.model.complete/v1\";\n\
+         import \"test/part-a\" as A;\nimport \"test/part-b\" as B;\nmodel Queue",
     ) + "\ncompose Combined rule interface {
         component PA from A using Queue; component PB from B using Queue;
         guarantee PA::WithinCapacity; guarantee PB::WithinCapacity;

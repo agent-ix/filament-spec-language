@@ -47,6 +47,8 @@ pub struct RecoveryCommitment {
 #[derive(Clone, Copy)]
 pub struct RecoveryLimits {
     pub bytes: u64,
+    /// The original effective request may embed more material than its receipt.
+    pub meaning_bytes: u64,
     pub projected_nodes: u64,
     pub workspace_bytes: u64,
 }
@@ -59,6 +61,10 @@ pub enum RecoveryRefusal {
     Association,
     #[error("the proof recovery projection requires its live worker owner")]
     Unavailable,
+    #[error("the proof recovery projection requires {0} from its live worker owner")]
+    UnavailableProjection(&'static str),
+    #[error("the retained effective proof request cannot be encoded: {0}")]
+    CanonicalMeaning(#[source] filament_canonical::Error),
     #[error("the private proof recovery receipt exceeds its authorized bound")]
     Limit,
     #[error("the private proof recovery receipt is malformed")]
@@ -172,7 +178,7 @@ impl SettledLedger {
         exec: &EvalContext<'_>,
     ) -> Result<EncodedRecovery, RecoveryRefusal> {
         if limits.diagnostics.is_some() {
-            return Err(RecoveryRefusal::Unavailable);
+            return Err(RecoveryRefusal::UnavailableProjection("diagnostic context"));
         }
         let members = self.prove_members().ok_or(RecoveryRefusal::Inventory)?;
         let open = self.open.borrow();
@@ -235,7 +241,9 @@ impl SettledLedger {
             }
             let pre_engine = if let Some(settled) = records.get(&member.request_index) {
                 if member.occurrence.is_some() || !settled.record.settled_by_disposition() {
-                    return Err(RecoveryRefusal::Unavailable);
+                    return Err(RecoveryRefusal::UnavailableProjection(
+                        "pre-engine item graph",
+                    ));
                 }
                 if let Some(name) = &settled.claim_name {
                     spend_wire(&mut room, name.len())?;
@@ -258,15 +266,21 @@ impl SettledLedger {
                 .as_ref()
                 .map(fsl_replay::claim_locus_wire)
                 .transpose()
-                .map_err(|_| RecoveryRefusal::Unavailable)?;
+                .map_err(|_| {
+                    RecoveryRefusal::UnavailableProjection("checked occurrence spelling")
+                })?;
             let identity_sha256 = member
                 .occurrence
                 .as_ref()
                 .zip(member.owning_model.as_ref())
                 .map(|(occurrence, model)| {
-                    let identity =
-                        fsl_replay::certificate_identity_wire(occurrence, model.as_str())
-                            .map_err(|_| RecoveryRefusal::Unavailable)?;
+                    let identity = fsl_replay::certificate_identity_wire(
+                        occurrence,
+                        model.as_str(),
+                    )
+                    .map_err(|_| {
+                        RecoveryRefusal::UnavailableProjection("checked obligation identity")
+                    })?;
                     canonical_digest(&identity, bytes)
                 })
                 .transpose()?;
@@ -859,7 +873,9 @@ fn project_record(
         Some(wire),
     )?;
     if !graph_free(&item) {
-        return Err(RecoveryRefusal::Unavailable);
+        return Err(RecoveryRefusal::UnavailableProjection(
+            "graph-free disposition",
+        ));
     }
     project_prove_results(std::slice::from_mut(&mut item))?;
     Ok(item)

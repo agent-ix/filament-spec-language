@@ -2253,14 +2253,34 @@ impl<'a> AnalyzeExecution<'a> {
             return Err(super::RecoveryRefusal::Association);
         }
         let canonical = {
-            let _storage = fsl_analyze::analyze::document::prove_recovery::reserve_workspace(
-                limits.bytes,
-                limits,
-                exec,
-            )?;
+            // Full effective meaning embeds existing package and model bytes.
+            // Fund canonical writer scratch independently of the receipt.
+            let workspace = limits
+                .meaning_bytes
+                .checked_mul(64)
+                .filter(|bytes| *bytes <= limits.workspace_bytes)
+                .ok_or(super::RecoveryRefusal::Limit)?;
+            let _storage = exec
+                .builder()
+                .reserve(workspace)
+                .map_err(super::RecoveryRefusal::Stopped)?;
+            if matches!(&self.inputs.package, execution::Package::Source(_))
+                && self.selection().source_emission().is_none()
+            {
+                return Err(super::RecoveryRefusal::UnavailableProjection(
+                    "the admitted source emission",
+                ));
+            }
             let bytes = self
-                .canonical_request(limits.bytes)
-                .map_err(|_| super::RecoveryRefusal::Unavailable)?;
+                .canonical_request(limits.meaning_bytes)
+                .map_err(|error| match error {
+                    AnalyzeMeaningError::Canonical(error) => {
+                        super::RecoveryRefusal::CanonicalMeaning(error)
+                    }
+                    _ => super::RecoveryRefusal::UnavailableProjection(
+                        "the complete effective request",
+                    ),
+                })?;
             Sha256::digest(bytes).into()
         };
         ledger.project_prove_recovery(
