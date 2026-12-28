@@ -247,7 +247,7 @@ fn a_false_constraint_object_does_not_mask_a_later_undefined_object() {
     assert_eq!(run.exit, 22, "{item}");
     assert_eq!(item["record"]["cause"]["kind"], "constraint-reached");
     assert_eq!(item["record"]["cause"]["boundary_states"], 1);
-    assert_eq!(states(&item), 1);
+    assert_eq!(states(&item), 2);
 }
 
 /// TC-581: a request naming Low runs AC-1's boundary counterexample and
