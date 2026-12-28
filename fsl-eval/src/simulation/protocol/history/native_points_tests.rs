@@ -920,7 +920,9 @@ fn unavailable_sequence_request(
         let argument = crate::test_support::collection(
             CollectionType::new(
                 CollectionKind::Sequence,
-                element.clone(),
+                element
+                    .checked_copy(owner.bounds(), owner.workspace())
+                    .expect("the original sequence element descriptor fits its owner"),
                 Some(CardinalityBound::new(0, 4).expect("original declared bound")),
             ),
             members,
