@@ -317,7 +317,6 @@ pub(super) type AuthoredInductionHandoff<'a> =
 
 pub(super) struct AnalyzeInputs<'a> {
     pub(super) package: Package<'a>,
-    pub(super) source_handoff: Option<AuthoredInductionHandoff<'a>>,
     pub(super) documents: &'a DocumentProvision,
     pub(super) limits: AnalyzeLimits,
     pub(super) effective_certification: CertificationPolicy,
@@ -334,11 +333,9 @@ impl<'a> AnalyzeInputs<'a> {
         package: &'a CheckedPackage,
         routed: &'a RoutedItems,
         provider_options: &'a ProviderOptions,
-        source_handoff: Option<AuthoredInductionHandoff<'a>>,
     ) -> Self {
         Self {
             package: Package::Source(package),
-            source_handoff,
             documents: &routed.documents,
             limits: routed.limits,
             effective_certification: CertificationPolicy::for_profile_selected(
@@ -353,11 +350,12 @@ impl<'a> AnalyzeInputs<'a> {
         }
     }
 
-    /// Read the original handoff if native preparation retained it for this route.
+    /// Read an original handoff supplied as package input to this request.
+    /// A cold source request has no original handoff files to read.
     #[implements("FR-621-AC-51")]
     pub(super) fn authored_induction_handoff(&self) -> Option<AuthoredInductionHandoff<'a>> {
         match self.package {
-            Package::Source(_) => self.source_handoff,
+            Package::Source(_) => None,
             Package::Admitted(_, _, supply, package) => Some((package, supply)),
         }
     }

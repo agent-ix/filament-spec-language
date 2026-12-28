@@ -78,6 +78,7 @@ fn proof(path: &Path, query: &[u8]) -> Vec<u8> {
         .args([
             "--lang=smt2",
             "--tlimit=1000",
+            "--produce-proofs",
             "--dump-proofs",
             "--proof-format-mode=alethe",
             "--proof-granularity=dsl-rewrite-strict",
@@ -97,6 +98,127 @@ fn proof(path: &Path, query: &[u8]) -> Vec<u8> {
         String::from_utf8_lossy(&captured.stderr),
     );
     captured.stdout
+}
+
+#[derive(Debug)]
+struct ExactCertificateRefusal(PathBuf);
+
+impl ExternalProvider for ExactCertificateRefusal {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        cancel: &Cancel,
+        output: &mut OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
+        let (original, supply) = request
+            .authored_induction_handoff()
+            .expect("the exact induction owns its original handoff");
+        assert_eq!(original.package().name(), request.package().name());
+        assert!(!supply.identities.is_empty());
+        assert!(supply.equality.is_some_and(|bytes| !bytes.is_empty()));
+        let bounds = filament_exact::Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            cancel.clone(),
+        );
+        let mut exec = EvalContext::route_root_with_owner(
+            &bounds,
+            StorageBudget::new(StorageClass::Workspace, 67_108_864),
+        );
+        let [item] = request.items() else {
+            panic!("one exact induction was selected");
+        };
+        let selected = request.induction_selection(item.index()).unwrap();
+        let queries = selected
+            .encode(&SmtEncodingLimits::default(), output, &exec)
+            .unwrap();
+        assert!(queries.has_exact_coordinates());
+        let run = |part, attempt| {
+            let invocation = selected
+                .invocation(&queries, part, NonZeroU64::new(attempt).unwrap())
+                .unwrap();
+            let response = proof(&self.0, invocation.query_bytes());
+            ProofRun {
+                invocation,
+                response,
+            }
+        };
+        let base = run(InductionQueryPart::Base, 1);
+        let step = run(InductionQueryPart::Step, 2);
+        let refusal = selected
+            .certified_answer(&queries, &base, &step, output, &mut exec)
+            .expect_err("the real cvc5 proof contains an unchecked rule");
+        assert!(
+            matches!(
+                &refusal,
+                InductionEvidenceRefusal::Unverified(SmtProofCheck::Unverifiable {
+                    part: fsl_replay::QueryPart::Base,
+                    ..
+                })
+            ),
+            "expected the independent checker's unchecked Base command, got {refusal:?}",
+        );
+        Ok(vec![selected
+            .evidence_refusal_answer(refusal, &exec)
+            .unwrap()])
+    }
+}
+
+#[test]
+#[ignore = "requires the qualification cvc5 in QSL_4480_CVC5"]
+#[trace("FR-621-AC-51")]
+fn exact_induction_keeps_unchecked_proof_refused_in_source_and_package() {
+    use filament_checked::model::capability::Capability;
+
+    let solver = PathBuf::from(std::env::var_os("QSL_4480_CVC5").unwrap());
+    let source = r#"
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+predicate P using v(x: Rational[0, 1; 1, 2]): Boolean { x = x }
+predicate B using v(x: Rational[0, 1; 1, 2]): Boolean { x = rational(0, 1) }
+predicate S using v(x: Rational[0, 1; 1, 2], y: Rational[0, 1; 1, 2]): Boolean {
+    x < rational(1, 1) and y = x + rational(1, 2) and x * x = x * x and x / x = x / x
+}
+function O using v(x: Rational[0, 1; 1, 2]): Integer pure {
+    if x = rational(0, 1) then 0 else if x = rational(1, 2) then 1 else 2
+}
+induction I of P { base B; step S; order O; }
+"#;
+    let mut input = request(json!([{"claim":"P","kind":"value-validity","backend":BACKEND}]));
+    let provision = input["request"].as_object_mut().unwrap();
+    provision.insert("models".to_owned(), json!([]));
+    provision.remove("documents");
+    let (case, inputs) = checked_source_and_package(source, input);
+    for input in inputs {
+        let descriptor = BackendDescriptor::new(
+            Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
+            ProviderOrigin::Linked,
+            ProviderParty::FirstParty,
+            [
+                (Capability::ValueValidity, Mode::Unbounded),
+                (Capability::ValueValidity, Mode::Bounded),
+            ],
+            None,
+            None,
+        )
+        .unwrap()
+        .with_obligation_forms([ObligationForm::Induction])
+        .with_induction();
+        let engine = Engine::external(
+            descriptor,
+            BackendTool::new(BACKEND, "1").unwrap(),
+            Box::new(ExactCertificateRefusal(solver.clone())),
+        )
+        .unwrap();
+        let document = prove(&case, &input, vec![engine]);
+        let item = &document["items"][0];
+        assert_eq!(item["record"]["result"], "incomplete", "{item}");
+        assert_eq!(
+            item["record"]["cause"],
+            json!({"type":"bounded-search-incomplete","reason":"certificate-unchecked"}),
+            "{item}"
+        );
+        assert!(item.get("certificate").is_none(), "{item}");
+    }
 }
 
 #[derive(Debug)]

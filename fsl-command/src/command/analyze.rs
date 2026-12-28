@@ -762,7 +762,6 @@ fn run_package_with<R>(
                     run_supply,
                     &package,
                 ),
-                source_handoff: None,
                 documents: &documents,
                 limits,
                 effective_certification: CertificationPolicy::for_assurance_selections(
@@ -2778,7 +2777,7 @@ fn run_admitted_input_with<R>(
                     stopped: None,
                 },
                 operation,
-                |admitted, source_handoff| {
+                |admitted| {
                     visit(AnalyzeExecution {
                         admitted: admitted.map_settlement(|settled| {
                             settled.or_else(|cause| open.settle(cancel, cause, ledger))
@@ -2792,7 +2791,6 @@ fn run_admitted_input_with<R>(
                             checked.package(),
                             &routed,
                             options,
-                            source_handoff,
                         ),
                     })
                 },
@@ -2863,7 +2861,7 @@ pub(super) fn settle_items<'u>(
         routed,
         settle,
         fsl_replay::Operation::Analyze,
-        |admitted, _| admitted.execute().map(|(_, result)| result),
+        |admitted| admitted.execute().map(|(_, result)| result),
     )?
 }
 
@@ -3259,12 +3257,7 @@ fn settle_over_admitted_package<R>(
     routed: &RoutedItems,
     settle: &Settle<'_, '_>,
     route_ctx: &mut fsl_eval::context::EvalContext<'_>,
-    visit: &mut Option<
-        impl for<'a> FnOnce(
-            AdmittedAnalyze<'a, RunCause>,
-            Option<execution::AuthoredInductionHandoff<'a>>,
-        ) -> R,
-    >,
+    visit: &mut Option<impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R>,
 ) -> AdmittedAttempt<R> {
     over_admitted_package(
         package,
@@ -3285,7 +3278,6 @@ fn settle_over_admitted_package<R>(
         },
         |run, protocol_ordinals, route_ctx| {
             let name = run.package.package().name().to_owned();
-            let handoff = (run.package, run.supply);
             let settled = with_admitted_package_and_checkpoint(
                 run,
                 &mut *settle.negotiator(),
@@ -3295,7 +3287,7 @@ fn settle_over_admitted_package<R>(
                 settle.ledger,
                 |admitted| {
                     let visit = visit.take().expect("the visitor runs once");
-                    let admitted = admitted.map_settlement(|result| {
+                    visit(admitted.map_settlement(|result| {
                         let mut settled = result
                             .map_err(|failure| package_run_cause(failure, &name, route_ctx))?;
                         settled
@@ -3307,8 +3299,7 @@ fn settle_over_admitted_package<R>(
                             .map_err(document_cause)?;
                         settled.bind_run(&routed.request).map_err(document_cause)?;
                         Ok(settled)
-                    });
-                    visit(admitted, Some(handoff))
+                    }))
                 },
             );
             match settled {
@@ -3521,10 +3512,7 @@ fn with_settled_items<'u, R>(
     routed: &RoutedItems,
     settle: &Settle<'_, '_>,
     operation: fsl_replay::Operation,
-    visit: impl for<'a> FnOnce(
-        AdmittedAnalyze<'a, RunCause>,
-        Option<execution::AuthoredInductionHandoff<'a>>,
-    ) -> R,
+    visit: impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R,
 ) -> Result<R> {
     let bounds = fsl_replay_spine::route::route_bounds(routed.limits.value, settle.cancel);
     let mut route_ctx = package_route_ctx(&bounds, &routed.storage);
@@ -3697,7 +3685,7 @@ fn with_settled_items<'u, R>(
         &|index| settle.checkpoint(index),
         settle.ledger,
         |admitted| {
-            let admitted = admitted.map_settlement(|result| {
+            visit(admitted.map_settlement(|result| {
                 let mut settled = result.map_err(document_cause)?;
                 if operation == fsl_replay::Operation::Prove {
                     settled = execution::normalize(settled).map_err(document_cause)?;
@@ -3711,8 +3699,7 @@ fn with_settled_items<'u, R>(
                     .map_err(document_cause)?;
                 settled.bind_run(&routed.request).map_err(document_cause)?;
                 Ok(settled)
-            });
-            visit(admitted, None)
+            }))
         },
     )
     .map_err(document_cause)
