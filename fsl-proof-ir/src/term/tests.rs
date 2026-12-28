@@ -728,9 +728,9 @@ fn ieee_observation_retains_signed_zero_separately_from_expression_equality() {
 #[trace("FSpec-FR-840-AC-2", "FSpec-FR-840-AC-5")]
 fn population_transport_retains_snapshot_order_and_distinguishes_empty_completeness() {
     use crate::shape::{
-        PopulationObject, PopulationObservation, PopulationRelationship, PopulationValues,
-        ReferenceDomain, ReferenceTypeCatalog, RelationshipDeclaration, RelationshipDirection,
-        RelationshipEnd, RelationshipLink,
+        PopulationObject, PopulationObservation, PopulationRelationship, PopulationSnapshot,
+        PopulationValues, ReferenceDomain, ReferenceTypeCatalog, RelationshipDeclaration,
+        RelationshipDirection, RelationshipEnd, RelationshipLink,
     };
     use crate::transport::{admit, Occurrence as Event, TransportError};
     use filament_exact::{
@@ -755,6 +755,32 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
     impl PopulationValues for ObservedFields {
         fn field(&self, _: &ObjectReference, position: usize) -> Option<(&str, &FieldValue)> {
             (position == 0).then_some(("enabled", &self.0))
+        }
+    }
+    struct Snapshot<'a> {
+        original: &'a ObservedFields,
+        candidate: PopulationObservation<'a>,
+    }
+    impl PopulationSnapshot for Snapshot<'_> {
+        fn population<'a>(
+            &'a self,
+            _: &PopulationId,
+            original: PopulationObservation<'_>,
+        ) -> Option<PopulationObservation<'a>> {
+            original.has_field_owner(self.original).then_some(self.candidate)
+        }
+
+        fn relationship<'a>(
+            &'a self,
+            _: RelationshipDeclaration<'_>,
+            _: &ExecutionBounds,
+            _: &StorageBudget,
+            visit: &mut dyn FnMut(
+                Option<bool>,
+                &mut dyn Iterator<Item = RelationshipLink<'a>>,
+            ) -> Result<(), Stop>,
+        ) -> Result<(), Stop> {
+            visit(Some(true), &mut std::iter::empty())
         }
     }
 
@@ -915,6 +941,42 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
         admit(program, too_many, &handle, &bounds, &storage),
         Err(TransportError::Cardinality(shape)) if shape == too_many
     ));
+    let changed = ObservedFields(FieldValue::Present(Value::Boolean(true)));
+    let updated = PopulationObservation::project(&members[1..], true).with_values(&changed);
+    let candidate = Snapshot {
+        original: &fields,
+        candidate: updated,
+    };
+    let admitted = admit(program, live, &handle, &bounds, &storage).unwrap();
+    let mut changed_fields = 0;
+    let mut remaining = Vec::new();
+    admitted
+        .walk_snapshot(&candidate, &bounds, &storage, |event| {
+            match event {
+                Event::PopulationMember(member) => remaining.push(member),
+                Event::Exact(Value::Boolean(true)) => changed_fields += 1,
+                Event::RelationshipLink(..) => panic!("the candidate removed its link"),
+                _ => {}
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(remaining, [&members[1]]);
+    assert_eq!(changed_fields, 1);
+
+    let foreign = Snapshot {
+        original: &changed,
+        candidate: updated,
+    };
+    let mut events = 0;
+    assert!(matches!(
+        admitted.walk_snapshot(&foreign, &bounds, &storage, |_| {
+            events += 1;
+            Ok(())
+        }),
+        Err(TransportError::MissingObservation(shape)) if shape == live
+    ));
+    assert_eq!(events, 0);
 }
 
 #[test]

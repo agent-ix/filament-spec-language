@@ -35,7 +35,7 @@ use super::BarePackage;
 use crate::AdmittedProtocolObservation;
 use fsl_proof_ir::shape::{
     Declarations, DeclaredField, DomainSite, FieldInput, Nominal, PopulationObservation,
-    Presence, ReferenceDomain, ReferenceTypeCatalog, RelationshipDeclaration,
+    PopulationSnapshot, Presence, ReferenceDomain, ReferenceTypeCatalog, RelationshipDeclaration,
     RelationshipDirection, RelationshipEnd, RelationshipLink, RelationshipMultiplicity,
 };
 use fsl_proof_ir::term::{
@@ -62,6 +62,13 @@ pub struct ProofSnapshotCandidate<'a> {
     pub relationships: &'a [EnvironmentRelationship<'a>],
 }
 
+/// Read-only candidate rows joined to their original proof snapshot.
+#[derive(Clone, Copy, Debug)]
+pub struct ProofPopulationSnapshot<'a> {
+    original: ProofObservation<'a>,
+    candidate: &'a AdmittedProtocolObservation<'static>,
+}
+
 impl<'a> ProofObservation<'a> {
     /// The exact prepared observation. A second admission of the same bytes
     /// is not the same loan.
@@ -72,6 +79,22 @@ impl<'a> ProofObservation<'a> {
     /// Whether another observation is this exact admitted instance.
     pub fn same(self, other: &AdmittedProtocolObservation<'static>) -> bool {
         std::ptr::eq(self.observation, other)
+    }
+
+    /// Join a candidate admitted through this exact prepared model to its
+    /// original proof snapshot. The transport checks the original field
+    /// owner again at each population occurrence.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn candidate_rows(
+        self,
+        candidate: &'a AdmittedProtocolObservation<'static>,
+    ) -> Option<ProofPopulationSnapshot<'a>> {
+        (candidate.is_for_preparation(&self.prepared.instance)
+            && candidate.model_selection() == self.observation.model_selection())
+            .then_some(ProofPopulationSnapshot {
+                original: self,
+                candidate,
+            })
     }
 
     /// Borrow the selected proof member together with this exact observation.
@@ -227,6 +250,67 @@ impl<'a> ProofObservation<'a> {
     }
 }
 
+fn population_observation<'a>(
+    observation: &'a AdmittedProtocolObservation<'static>,
+    key: &PopulationId,
+) -> Option<PopulationObservation<'a>> {
+    let environment = observation.environment();
+    let binding = environment.population_provenance(key.node())?;
+    let key = binding.declaration().node.as_str();
+    Some(
+        PopulationObservation::project(
+            environment.population_members_by_declaration(key)?,
+            environment.population_completeness().get(key).copied()?,
+        )
+        .with_values(observation.population_values()),
+    )
+}
+
+impl PopulationSnapshot for ProofPopulationSnapshot<'_> {
+    fn population<'a>(
+        &'a self,
+        key: &PopulationId,
+        original: PopulationObservation<'_>,
+    ) -> Option<PopulationObservation<'a>> {
+        if !original.has_field_owner(self.original.observation.population_values()) {
+            return None;
+        }
+        population_observation(self.candidate, key)
+    }
+
+    fn relationship<'a>(
+        &'a self,
+        declaration: RelationshipDeclaration<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        visit: &mut dyn FnMut(
+            Option<bool>,
+            &mut dyn Iterator<Item = RelationshipLink<'a>>,
+        ) -> Result<(), Stop>,
+    ) -> Result<(), Stop> {
+        let model = self.original.prepared.model();
+        let mut observed = None;
+        for original in model.relationship_declarations() {
+            bounds.poll()?;
+            if original.key.package == declaration.package && original.key.node == declaration.node {
+                if let Some(extents) = self.candidate.environment().extents() {
+                    observed = extents.observed_extent(&original.key, bounds, storage)?;
+                }
+                break;
+            }
+        }
+        if let Some(extent) = observed {
+            let mut links = extent.links().map(|link| RelationshipLink {
+                ends: [link.source, link.target],
+                positions: [link.positions.source, link.positions.target],
+            });
+            visit(Some(extent.complete()), &mut links)
+        } else {
+            visit(None, &mut std::iter::empty())
+        }
+    }
+}
+
 /// An original checked proof member borrowing the same admitted observation
 /// through preparation, material construction and confirmation.
 pub struct ObservedProofMember<'a, Job, D> {
@@ -367,16 +451,7 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         &self,
         identity: &filament_exact::PopulationId,
     ) -> Option<PopulationObservation<'a>> {
-        let environment = self.original.observation.environment();
-        let binding = environment.population_provenance(identity.node())?;
-        let key = binding.declaration().node.as_str();
-        Some(
-            PopulationObservation::project(
-                environment.population_members_by_declaration(key)?,
-                environment.population_completeness().get(key).copied()?,
-            )
-            .with_values(self.original.observation.population_values()),
-        )
+        population_observation(self.original.observation, identity)
     }
 
     fn population_objects(

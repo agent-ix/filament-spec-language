@@ -10,8 +10,9 @@ use ix_trace_rs::implements;
 
 use crate::law::Law;
 use crate::shape::{
-    Field, FieldInput, Order, PopulationRelationship, PopulationValues, Presence, QuantityDomain,
-    RelationshipDeclaration, RelationshipLink, ScalarLaw, Shape, Size, SumDeclaration, Tag,
+    Field, FieldInput, Order, PopulationRelationship, PopulationSnapshot, PopulationValues,
+    Presence, QuantityDomain, RelationshipDeclaration, RelationshipLink, ScalarLaw, Shape, Size,
+    SumDeclaration, Tag,
 };
 use crate::term::{FieldId, LawId, Program, ShapeId};
 use crate::visit::Edge;
@@ -227,6 +228,21 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
         self.drive(bounds, storage, false, visit)
     }
 
+    /// Visit a separately admitted snapshot through the original shapes and
+    /// declaration slots. The candidate is checked in full before emitting
+    /// any occurrence to the caller.
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+    pub fn walk_snapshot<'walk>(
+        &'walk self,
+        snapshot: &'walk dyn PopulationSnapshot,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        visit: impl FnMut(Occurrence<'walk>) -> Result<(), Stop>,
+    ) -> Result<(), TransportError> {
+        self.drive_with_snapshot(Some(snapshot), bounds, storage, true, |_| Ok(()))?;
+        self.drive_with_snapshot(Some(snapshot), bounds, storage, false, visit)
+    }
+
     /// Apply a checked expression equality law through Exact.
     pub fn expression_equal(
         &self,
@@ -318,11 +334,23 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
         bounds: &Bounds,
         storage: &StorageBudget,
         checking: bool,
+        visit: impl FnMut(Occurrence<'walk>) -> Result<(), Stop>,
+    ) -> Result<(), TransportError> {
+        self.drive_with_snapshot(None, bounds, storage, checking, visit)
+    }
+
+    fn drive_with_snapshot<'walk>(
+        &'walk self,
+        snapshot: Option<&'walk dyn PopulationSnapshot>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        checking: bool,
         mut visit: impl FnMut(Occurrence<'walk>) -> Result<(), Stop>,
     ) -> Result<(), TransportError> {
         require_scope(self.program, bounds, storage)?;
         let mut walk = Walk {
             program: self.program,
+            snapshot,
             bounds,
             storage,
             occupied: storage.reserve(0)?,
@@ -366,10 +394,10 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
                     let child = child_shape(self.program, shape, Edge::Element)?;
                     walk.native_element(child, index, Occurrence::Octet(byte), &mut visit)?;
                 }
-                Some(Child::PopulationMember(index, member)) => {
+                Some(Child::PopulationMember(index, member, records)) => {
                     let child = child_shape(self.program, shape, Edge::PopulationObject)?;
                     walk.population_member(child, index, member, &mut visit)?;
-                    walk.population_fields(shape, member)?;
+                    walk.population_fields(shape, member, records)?;
                 }
                 Some(Child::PopulationField(index, field, slot)) => {
                     let (name, slot) = slot.ok_or(TransportError::MissingObservation(shape))?;
@@ -405,15 +433,28 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
                     }
                 }
                 Some(Child::PopulationRelationship(index, relationship)) => {
-                    visit(Occurrence::PopulationRelationship(
-                        index,
-                        relationship.declaration(),
-                        relationship.complete(),
-                    ))?;
-                    for (position, link) in relationship.links().iter().enumerate() {
-                        bounds.poll()?;
-                        walk.count()?;
-                        visit(Occurrence::RelationshipLink(index, position, *link))?;
+                    let declaration = relationship.declaration();
+                    let mut emit =
+                        |complete, links: &mut dyn Iterator<Item = RelationshipLink<'walk>>| {
+                            visit(Occurrence::PopulationRelationship(
+                                index,
+                                declaration,
+                                complete,
+                            ))?;
+                            for (position, link) in links.enumerate() {
+                                bounds.poll()?;
+                                walk.count()?;
+                                visit(Occurrence::RelationshipLink(index, position, link))?;
+                            }
+                            Ok(())
+                        };
+                    if let Some(snapshot) = snapshot {
+                        snapshot.relationship(declaration, bounds, storage, &mut emit)?;
+                    } else {
+                        emit(
+                            relationship.complete(),
+                            &mut relationship.links().iter().copied(),
+                        )?;
                     }
                 }
                 None => {
@@ -441,6 +482,7 @@ type Emit<'visit, 'value> = dyn FnMut(Occurrence<'value>) -> Result<(), Stop> + 
 
 struct Walk<'program, 'source, 'value> {
     program: &'program Program<'source>,
+    snapshot: Option<&'value dyn PopulationSnapshot>,
     bounds: &'program Bounds,
     storage: &'program StorageBudget,
     occupied: StorageLease,
@@ -642,6 +684,12 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
                 Value::Population(population),
             ) if *key == population => {
                 let observation = observation.ok_or(TransportError::MissingObservation(id))?;
+                let observation = match self.snapshot {
+                    Some(snapshot) => snapshot
+                        .population(key, observation)
+                        .ok_or(TransportError::MissingObservation(id))?,
+                    None => observation,
+                };
                 let members = observation.members();
                 check_count(id, *cap, members.len())?;
                 visit(Occurrence::Exact(value))?;
@@ -650,6 +698,7 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
                 Children::Population {
                     members: members.iter().enumerate(),
                     relationships: relationships.iter().enumerate(),
+                    records: observation.values(),
                 }
             }
             (
@@ -798,16 +847,11 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
         &mut self,
         id: ShapeId,
         member: &'value ObjectReference,
+        records: Option<&'value dyn PopulationValues>,
     ) -> Result<(), TransportError> {
-        let Some(Shape::Population {
-            objects,
-            observation,
-            ..
-        }) = self.program.shape(id)
-        else {
+        let Some(Shape::Population { objects, .. }) = self.program.shape(id) else {
             return Err(TransportError::Domain(id));
         };
-        let records = observation.and_then(|original| original.values());
         if records.is_none() && objects.is_empty() {
             return Ok(());
         }
@@ -1012,6 +1056,7 @@ enum Children<'program, 'value> {
     Population {
         members: Indexed<'value, ObjectReference>,
         relationships: Indexed<'program, PopulationRelationship<'value>>,
+        records: Option<&'value dyn PopulationValues>,
     },
     PopulationFields {
         fields: Indexed<'program, Field>,
@@ -1026,7 +1071,11 @@ enum Child<'program, 'value> {
     Unavailable(Position),
     Unicode(usize, char),
     Octet(usize, u8),
-    PopulationMember(usize, &'value ObjectReference),
+    PopulationMember(
+        usize,
+        &'value ObjectReference,
+        Option<&'value dyn PopulationValues>,
+    ),
     PopulationField(
         usize,
         &'program Field,
@@ -1100,8 +1149,9 @@ impl<'program, 'value> Children<'program, 'value> {
             Self::Population {
                 members,
                 relationships,
+                records,
             } => match members.next() {
-                Some((index, member)) => Child::PopulationMember(index, member),
+                Some((index, member)) => Child::PopulationMember(index, member, *records),
                 None => {
                     let (index, relationship) = relationships.next()?;
                     Child::PopulationRelationship(index, relationship)

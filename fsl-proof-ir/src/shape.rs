@@ -324,6 +324,12 @@ impl<'a> PopulationObservation<'a> {
     pub(crate) const fn values(&self) -> Option<&'a dyn PopulationValues> {
         self.values
     }
+
+    /// Whether these slots are borrowed from the exact supplied snapshot store.
+    pub fn has_field_owner(&self, candidate: &dyn PopulationValues) -> bool {
+        self.values
+            .is_some_and(|original| std::ptr::addr_eq(original, candidate))
+    }
 }
 
 /// The checked field layout for one concrete population object type.
@@ -390,6 +396,31 @@ pub struct RelationshipLink<'a> {
     pub ends: [&'a ObjectReference; 2],
     /// Original positions at the corresponding ends, preserving gaps.
     pub positions: [Option<u64>; 2],
+}
+
+/// An alternate admitted snapshot for the original program's population shapes.
+/// Its rows remain borrowed for the duration of one transport walk.
+pub trait PopulationSnapshot {
+    /// Resolve the original population key through the supplied snapshot's
+    /// authority. The original census provides the source custody check.
+    fn population<'a>(
+        &'a self,
+        key: &PopulationId,
+        original: PopulationObservation<'_>,
+    ) -> Option<PopulationObservation<'a>>;
+
+    /// Visit a relationship's listed completeness and original link order
+    /// using the declaration selected by the program.
+    fn relationship<'a>(
+        &'a self,
+        declaration: RelationshipDeclaration<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        visit: &mut dyn FnMut(
+            Option<bool>,
+            &mut dyn Iterator<Item = RelationshipLink<'a>>,
+        ) -> Result<(), Stop>,
+    ) -> Result<(), Stop>;
 }
 
 /// An original population relationship and its optional listed observation.
