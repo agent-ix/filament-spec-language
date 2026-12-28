@@ -124,6 +124,8 @@ fn row_inputs() -> Vec<Vec<u8>> {
                 *byte = u8::try_from((key.wrapping_mul(31) + offset * 17) % 251)
                     .expect("residue is a byte");
             }
+            row[..std::mem::size_of::<u64>()]
+                .copy_from_slice(&u64::try_from(key).expect("row key fits u64").to_le_bytes());
             row
         })
         .collect()
