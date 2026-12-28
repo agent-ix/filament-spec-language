@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Authored numeric domains reach the same checked proof Program.
 
+use super::chained_conversion::{ConversionDomains, ConversionMember};
 use super::*;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
@@ -70,9 +71,10 @@ function convert_value using v{signature_and_body}
     let package = read_fixture(&compiled, None);
     let handle = compiled.handle();
     let environment = fsl_replay::ApplicationEnvironment::new(Default::default());
-    with_emitted_generated_goal(
+    with_native_conversion_goal(
         compiled.package(),
         &package,
+        operation,
         &bounds,
         &storage,
         |goal, binder| {
@@ -148,6 +150,110 @@ function convert_value using v{signature_and_body}
             }
         },
     );
+}
+
+fn with_native_conversion_goal(
+    emitted: &fsl_replay::EmittedUnit,
+    package: &CheckedPackageV2,
+    operation: OperationId,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+    check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
+) {
+    if operation != OperationId::RationalNarrow {
+        return with_emitted_generated_goal(emitted, package, bounds, storage, check);
+    }
+    use fsl_package::{EvaluationWitnessSupplier, SourceWitnessSupplier};
+
+    let function = package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| {
+            matches!(
+                package.node_kind(&node.node_id),
+                Some(CheckedNodeKind::Function(_))
+            )
+        })
+        .unwrap();
+    let declaration = function
+        .occurrences
+        .iter()
+        .find(|row| row.role == CheckedOccurrenceRole::Declaration)
+        .unwrap();
+    let original = Occurrence::from_checked(package, &function.node_id, declaration).unwrap();
+    let invocation = Invocation::<(), ()>::InputsOnly;
+    let census = original_reads(
+        MemberOrigin::Function(original),
+        RuleKind::Function,
+        original,
+        &invocation,
+        bounds,
+        storage,
+    )
+    .unwrap();
+    let binding = census.bindings().next().unwrap();
+    let condition = census.condition();
+    let CheckedTerm::Application { arguments, .. } =
+        package.term(condition.type_subject()).unwrap()
+    else {
+        panic!("expected the original let application");
+    };
+    let [CheckedTerm::Binding {
+        binder: Some(local),
+        value,
+        ..
+    }, _] = arguments.as_slice()
+    else {
+        panic!("expected the original annotated initializer");
+    };
+    let intermediate = match value.as_ref() {
+        CheckedTerm::Reference { target } => target,
+        CheckedTerm::Literal { type_id, .. } => type_id,
+        _ => panic!("expected a checked Rational literal initializer"),
+    };
+    let identities = SourceWitnessSupplier::new(emitted.shared_emission())
+        .supply(package, bounds, storage)
+        .unwrap()
+        .identities
+        .unwrap();
+    let project = |subject| {
+        package
+            .project_exact_type_bounded(subject, &identities, bounds, storage)
+            .unwrap()
+    };
+    let loan = project(intermediate);
+    let annotated = project(local);
+    assert!(matches!(loan.value_type(), ValueType::Rational(_)));
+    assert!(loan
+        .value_type()
+        .try_eq_bounded(annotated.value_type(), bounds, storage)
+        .unwrap());
+    let input = project(binding.target());
+    let output = project(condition.type_subject());
+    let job = ConversionMember {
+        original,
+        declarations: ConversionDomains {
+            package,
+            intermediate,
+            loan: loan.value_type(),
+            identities: &identities,
+        },
+        bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
+        reads: [
+            binding.project(input.value_type()).unwrap(),
+            ReadSite::project(
+                original,
+                condition.phase(),
+                0,
+                condition.path(),
+                output.value_type(),
+            ),
+        ],
+        invocation,
+    };
+    let prepared = prepare_member(&job, bounds, storage).unwrap();
+    check(prepared.program().goals().next().unwrap(), binding.target());
 }
 
 #[derive(Debug)]

@@ -349,6 +349,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         let location = self.original.occurrence();
         let package = location.package();
         let mut term = path;
+        let mut subject = None;
         let mut references = 0;
         while let CheckedTerm::Reference { target } = term {
             self.bounds.poll()?;
@@ -385,10 +386,13 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     .ok_or_else(|| self.missing())?;
                 return self.begin_union(path, node, placement);
             }
+            subject = Some(target);
             term = package.term(target).ok_or_else(|| self.missing())?;
         }
         match term {
-            CheckedTerm::Literal { type_id, .. } => self.literal(path, term, type_id, placement),
+            CheckedTerm::Literal { type_id, .. } => {
+                self.literal(path, term, (type_id, subject.unwrap_or(type_id)), placement)
+            }
             CheckedTerm::Application {
                 operation,
                 arguments,
@@ -437,7 +441,12 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     })?;
                     return Ok(());
                 }
-                let target = self.result_site(path, result_type, placement)?;
+                let target = self.result_site_with_reference(
+                    path,
+                    (result_type, subject.unwrap_or(result_type)),
+                    placement,
+                    None,
+                )?;
                 if identity == Some(OperationId::ControlCase) {
                     let [scrutinee, ..] = arguments.as_slice() else {
                         return Err(self.invalid());
@@ -564,7 +573,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         &mut self,
         path: &'a CheckedTerm,
         term: &'a CheckedTerm,
-        type_id: &CheckedNodeId,
+        types: (&CheckedNodeId, &CheckedNodeId),
         placement: Placement<'a>,
     ) -> Result<(), ProofRefusal<'a>> {
         let literal = term
@@ -573,8 +582,16 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         let value = match literal.value {
             CheckedLiteralValue::Boolean(value) => Value::Boolean(value),
             CheckedLiteralValue::Integer(value) => Value::Integer(value),
-            CheckedLiteralValue::Rational { .. }
-            | CheckedLiteralValue::Decimal { .. }
+            CheckedLiteralValue::Rational {
+                numerator,
+                denominator,
+            } => Value::Rational(filament_exact::Rational::from_parts(
+                &numerator,
+                &denominator,
+                self.bounds,
+                self.storage,
+            )?),
+            CheckedLiteralValue::Decimal { .. }
             | CheckedLiteralValue::Float32Bits(_)
             | CheckedLiteralValue::Float64Bits(_)
             | CheckedLiteralValue::Text(_)
@@ -587,7 +604,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             | CheckedLiteralValue::None
             | CheckedLiteralValue::Reference(_) => return Err(self.missing()),
         };
-        let target = self.result_site(path, type_id, placement)?;
+        let target = self.result_site_with_reference(path, types, placement, None)?;
         self.constant(value, target, None)
     }
 
@@ -617,17 +634,19 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         type_id: &CheckedNodeId,
         placement: Placement<'a>,
     ) -> Result<Target<'a>, ProofRefusal<'a>> {
-        self.result_site_with_reference(path, type_id, placement, None)
+        self.result_site_with_reference(path, (type_id, type_id), placement, None)
     }
 
     fn result_site_with_reference(
         &mut self,
         path: &'a CheckedTerm,
-        type_id: &CheckedNodeId,
+        (type_id, subject): (&CheckedNodeId, &CheckedNodeId),
         placement: Placement<'a>,
         reference_source: Option<ReferenceDomain<'a>>,
     ) -> Result<Target<'a>, ProofRefusal<'a>> {
-        let projected = self.project_type(type_id)?;
+        // Project the original expression or value when it owns the result.
+        // In isolation, a declared type node can project only its carrier.
+        let projected = self.project_type(subject)?;
         let expected = match placement {
             Placement::Root => Some((self.target.0, self.target.1, self.original.domain())),
             Placement::Arm(target) => Some(target),
@@ -652,7 +671,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             } else {
                 let domain = self
                     .declarations
-                    .inferred_type(original.package(), type_id)
+                    .inferred_type(original.package(), subject)
+                    .or_else(|| self.declarations.inferred_type(original.package(), type_id))
                     .ok_or_else(|| self.missing())?;
                 if !domain.try_eq_bounded(projected, self.bounds, self.storage)? {
                     return Err(self.invalid());
@@ -730,8 +750,12 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         else {
             return Err(self.invalid());
         };
-        let target =
-            self.result_site_with_reference(path, result_type, placement, Some(*source))?;
+        let target = self.result_site_with_reference(
+            path,
+            (result_type, result_type),
+            placement,
+            Some(*source),
+        )?;
         self.apply(term, law, target, first)
     }
 
