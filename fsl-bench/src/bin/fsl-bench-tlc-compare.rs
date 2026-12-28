@@ -167,7 +167,12 @@ fn run_matrix(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
     };
     println!("family,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_end_to_end_states_s,qsl_peak_rss_kib,qsl_workers,tlc_states,tlc_successors,tlc_wall_s,tlc_java_process_states_s,tlc_peak_rss_kib,tlc_workers,tlc_version,expected_states,counts_match,action_edges_match");
     let mut failed = false;
-    for family in [Family::TwoPhaseCommit, Family::Mutex] {
+    for family in [
+        Family::TwoPhaseCommit,
+        Family::Mutex,
+        Family::Hanoi,
+        Family::ModFourRing,
+    ] {
         for size in SIZES {
             if let Err(error) = run_pair(family, size, &jar) {
                 eprintln!("{error}");
