@@ -3,6 +3,8 @@
 
 use ix_trace_rs::implements;
 
+use crate::shape::{Extent, ScalarLaw, Shape};
+
 use super::{
     storage, Block, BlockId, DiagnosticCode, EffectSet, GoalRecord, Instruction, Op,
     PreparedMember, Program, ProgramBuilder, ProgramId, ProofRefusal, TypedSlot,
@@ -28,6 +30,9 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         for &(slot, shape) in &params {
             bounds.poll()?;
             self.check_typed_slot(slot, shape)?;
+            if slot.site().is_some() {
+                return Err(self.diagnostic(DiagnosticCode::InvalidProgram).into());
+            }
             if std::mem::replace(&mut defined[slot.index as usize], true) {
                 return Err(self.diagnostic(DiagnosticCode::DuplicateMember).into());
             }
@@ -220,17 +225,15 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                         if results.len() != instruction.outputs.len() {
                             return Err(invalid.into());
                         }
-                        for (result, (destination, shape)) in
-                            results.iter().zip(&instruction.outputs)
-                        {
+                        for (result, (_, shape)) in results.iter().zip(&instruction.outputs) {
                             bounds.poll()?;
-                            if self.slots[result.index as usize] != *shape
+                            let result_shape = self.slots[result.index as usize];
+                            if result_shape != *shape
                                 && !(matches!(instruction.operation, Op::Branch)
                                     && instruction.checked_application().is_some()
                                     && Self::same_native_join_domain(
-                                        &self.sites,
-                                        *result,
-                                        *destination,
+                                        &shapes[result_shape.index as usize],
+                                        &shapes[shape.index as usize],
                                     ))
                             {
                                 return Err(invalid.into());
@@ -280,18 +283,14 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
 
     /// Each occurrence can project its own shape ID for a native Boolean or
     /// integer. A checked branch may join those identical declared domains.
-    fn same_native_join_domain(
-        sites: &[super::Site<'a>],
-        result: super::Slot,
-        destination: super::Slot,
-    ) -> bool {
-        let domain = |slot: super::Slot| {
-            slot.site()
-                .map(|site| sites[site.index as usize].read().domain())
-        };
+    fn same_native_join_domain(result: &Shape<'a>, destination: &Shape<'a>) -> bool {
         matches!(
-            domain(result),
-            Some(super::ValueType::Boolean | super::ValueType::Integer)
-        ) && domain(result) == domain(destination)
+            (result, destination),
+            (Shape::Bool, Shape::Bool)
+                | (
+                    Shape::Scalar(ScalarLaw::Integral(Extent::Mathematical)),
+                    Shape::Scalar(ScalarLaw::Integral(Extent::Mathematical)),
+                )
+        )
     }
 }

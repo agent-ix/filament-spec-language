@@ -103,9 +103,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             self.bounds.poll()?;
             let parent = self.captured(position);
             let shape = self.builder.slots[parent.ordinal() as usize];
-            let site = parent.site().ok_or_else(|| self.invalid())?;
             memory::reserve(&mut self.builder.slots, 1, self.retained, self.storage)?;
-            let slot = self.builder.slot_at(shape, site)?;
+            let slot = self.builder.slot(shape)?;
             buffered.push((slot, shape));
         }
         let params = memory::boxed(buffered.into_iter(), self.retained, self.storage)?;

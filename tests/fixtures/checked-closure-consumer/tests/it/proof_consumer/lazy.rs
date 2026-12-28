@@ -90,6 +90,37 @@ function choose using v(input: Integer): Integer pure {
             && branch.children().len() == 2
             && branch.checked_application().is_some()
     }));
+    let outer = branches
+        .iter()
+        .find(|branch| branch.site() == goal.site())
+        .unwrap();
+    let [(left, arguments), (_, _)] = outer.children() else {
+        panic!("both original arms");
+    };
+    let [entry] = arguments.as_ref() else {
+        panic!("one original binding");
+    };
+    let [(left_capture, _)] = program.blocks()[left.ordinal() as usize].params() else {
+        panic!("one regional argument");
+    };
+    let entry_site = entry.site().expect("original read site");
+    program
+        .representation(
+            entry_site,
+            Box::new([*entry]),
+            RepresentationValidity::ExactDomain,
+        )
+        .expect("the original entry slot can represent its read");
+    assert!(
+        program
+            .representation(
+                entry_site,
+                Box::new([*left_capture]),
+                RepresentationValidity::ExactDomain
+            )
+            .is_err(),
+        "the left capture cannot claim the original read on the right path"
+    );
     for (input, expected) in [(1i64, Some(1i64)), (-1, Some(-2)), (0, None)] {
         let mut reads = 0;
         let result = goal
