@@ -150,7 +150,8 @@ pub(crate) use producer::{admit_requirement, checked_rule};
 #[cfg(test)]
 mod tests;
 pub use producer::{
-    checked_function_parts, checked_operation, prepare_member, CheckedOperation, MemberOrigin,
+    checked_function_parts, checked_operation, original_reads, prepare_member, CheckedOperation,
+    MemberOrigin, ReadCensus, ReadCondition,
 };
 
 /// A declaration represented by its original checked declaration occurrence.

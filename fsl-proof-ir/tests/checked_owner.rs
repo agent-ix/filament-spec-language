@@ -8,9 +8,9 @@ use fsl_proof_ir::inventory::ProofTool;
 use fsl_proof_ir::rule::{ClaimRoute, RuleKind};
 use fsl_proof_ir::shape::{Declarations, Nominal, ReferenceDomain, Shape};
 use fsl_proof_ir::term::{
-    prepare_member, BoundId, Bounds, CheckedOperation, Encoding, Eval, Invocation, MemberOrigin,
-    MemberSource, Occurrence, Phase, PhysicalPlan, Program, ProgramId, ReadSite, Receipt,
-    Representation, Selected,
+    original_reads, prepare_member, BoundId, Bounds, CheckedOperation, Encoding, Eval, Invocation,
+    MemberOrigin, MemberSource, Occurrence, Phase, PhysicalPlan, Program, ProgramId, ReadSite,
+    Receipt, Representation, Selected,
 };
 use ix_trace_rs::trace;
 
@@ -205,6 +205,20 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
         bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
         reads: vec![entry, read],
     };
+    let census = original_reads(
+        member.selected,
+        member.kind,
+        member.original,
+        member.invocation(),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    assert!(census.inputs().eq([root]));
+    let condition = census.condition();
+    assert!(std::ptr::eq(condition.type_subject(), original.node()));
+    assert!(std::ptr::eq(condition.path(), read.path()));
+    assert_eq!(condition.phase(), read.phase());
     let prepared = prepare_member(&member, &bounds, &storage).unwrap();
     assert!(std::ptr::eq(prepared.job(), &member));
     let program = prepared.program();

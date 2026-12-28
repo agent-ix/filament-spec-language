@@ -29,6 +29,114 @@ pub enum MemberOrigin<'a> {
     Invariant(InvariantProofMember<'a>),
 }
 
+/// Read coordinates derived from the original checked selection.
+pub struct ReadCensus<'a> {
+    inputs: Inputs<'a>,
+    condition: ReadCondition<'a>,
+    requirement: Option<&'a RequirementItemRow>,
+    operation: Option<CheckedOperation<'a>>,
+}
+
+impl<'a> ReadCensus<'a> {
+    /// Input targets in original order. Each is read from its own occurrence
+    /// at entry, through that occurrence's original body.
+    pub fn inputs(&self) -> impl Iterator<Item = &'a CheckedNodeId> + Clone + use<'a> {
+        self.inputs.clone()
+    }
+
+    /// The required condition read after the input census.
+    pub const fn condition(&self) -> ReadCondition<'a> {
+        self.condition
+    }
+}
+
+/// The exact checked occurrence, path and type subject of the goal read.
+#[derive(Clone, Copy)]
+pub struct ReadCondition<'a> {
+    original: Occurrence<'a>,
+    path: &'a CheckedTerm,
+    phase: Phase,
+    type_subject: &'a CheckedNodeId,
+}
+
+impl<'a> ReadCondition<'a> {
+    /// The selected original checked occurrence.
+    pub const fn original(self) -> Occurrence<'a> {
+        self.original
+    }
+
+    /// The exact condition path.
+    pub const fn path(self) -> &'a CheckedTerm {
+        self.path
+    }
+
+    /// The evaluation phase selected by the checked rule.
+    pub const fn phase(self) -> Phase {
+        self.phase
+    }
+
+    /// The node from which the checked condition type is projected.
+    pub const fn type_subject(self) -> &'a CheckedNodeId {
+        self.type_subject
+    }
+}
+
+/// Borrow the read census the producer will require when sealing this selection.
+#[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+pub fn original_reads<'a, Snapshot, Abi>(
+    source: MemberOrigin<'a>,
+    kind: RuleKind,
+    original: Occurrence<'a>,
+    invocation: &Invocation<'a, Snapshot, Abi>,
+    bounds: &ExecutionBounds,
+    storage: &StorageBudget,
+) -> Result<ReadCensus<'a>, ProofRefusal<'a>> {
+    bounds.poll()?;
+    let invalid = || Diagnostic::at(DiagnosticCode::InvalidProgram, original);
+    let missing = || Diagnostic::at(DiagnosticCode::MissingMember, original);
+    let requirement = admit_source(source, kind, original, bounds)?;
+    if kind.requires_product() {
+        return Err(missing().into());
+    }
+    if !checked_rule(kind, original, requirement) {
+        return Err(invalid().into());
+    }
+    if matches!(source, MemberOrigin::Invariant(member) if member.operation().is_some()) {
+        // A preserved invariant requires a selected transition and premises.
+        return Err(missing().into());
+    }
+    let original_term = &original.original().body;
+    let path = match (kind, original_term) {
+        (
+            RuleKind::Precondition
+            | RuleKind::Postcondition
+            | RuleKind::Initial
+            | RuleKind::Preserved
+            | RuleKind::Constraint,
+            CheckedTerm::Application { arguments, .. },
+        ) => arguments.last().ok_or_else(missing)?,
+        (RuleKind::Function, function) => checked_function_parts(function).ok_or_else(missing)?.1,
+        (_, body) => body,
+    };
+    let type_subject = if std::ptr::eq(path, original_term) {
+        original.node()
+    } else {
+        term_reference(path).ok_or_else(invalid)?
+    };
+    let operation = admit_invocation(original, requirement, kind, invocation, bounds, storage)?;
+    Ok(ReadCensus {
+        inputs: original_inputs(original, requirement, kind, operation)?,
+        condition: ReadCondition {
+            original,
+            path,
+            phase: goal_phase(kind),
+            type_subject,
+        },
+        requirement,
+        operation,
+    })
+}
+
 /// Prepare the shared checked-read program from its original selected member.
 ///
 /// The admitted condition is read through its original checked access path.
@@ -77,51 +185,28 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
     let source = original.selection().ok_or_else(missing)?;
     let declarations = original.declarations();
     let package = occurrence.package();
-    let requirement = admit_source(source, builder.kind, occurrence, bounds)?;
-    if builder.kind.requires_product() {
-        return Err(missing().into());
-    }
-    if !checked_rule(builder.kind, occurrence, requirement) {
-        return Err(invalid().into());
-    }
-    builder.requirement = requirement;
-    if let MemberOrigin::Invariant(member) = source {
-        if member.operation().is_some() {
-            // A preserved invariant needs the selected transition and its
-            // applicable premises. The invariant term alone cannot prove it.
-            return Err(missing().into());
-        }
-        builder.invariant_member = Some(member);
-    }
-    let original_term = &occurrence.original().body;
-    let condition_term = match (builder.kind, original_term) {
-        (
-            RuleKind::Precondition
-            | RuleKind::Postcondition
-            | RuleKind::Initial
-            | RuleKind::Preserved
-            | RuleKind::Constraint,
-            CheckedTerm::Application { arguments, .. },
-        ) => arguments.last().ok_or_else(missing)?,
-        (RuleKind::Function, function) => checked_function_parts(function).ok_or_else(missing)?.1,
-        (_, body) => body,
-    };
-    builder.operation = admit_invocation(
-        occurrence,
-        requirement,
+    let census = original_reads(
+        source,
         builder.kind,
+        occurrence,
         builder.invocation,
         bounds,
         storage,
     )?;
-    let mut inputs = original_inputs(occurrence, requirement, builder.kind, builder.operation)?;
+    builder.requirement = census.requirement;
+    builder.operation = census.operation;
+    if let MemberOrigin::Invariant(member) = source {
+        builder.invariant_member = Some(member);
+    }
+    let condition_spec = census.condition();
+    let mut inputs = census.inputs();
     let entry = builder.reserve_block()?;
     let mut sites = Vec::new();
     let mut goal = None;
     for read in builder.expected_reads {
         bounds.poll()?;
-        let condition =
-            read.occurrence().same(occurrence) && std::ptr::eq(read.path(), condition_term);
+        let condition = read.occurrence().same(condition_spec.original())
+            && std::ptr::eq(read.path(), condition_spec.path());
         if read.lane() != 0 || !std::ptr::eq(read.occurrence().package(), package) {
             return Err(invalid().into());
         }
@@ -134,8 +219,8 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
                 return Err(invalid().into());
             }
         }
-        let type_subject = if condition && !std::ptr::eq(condition_term, original_term) {
-            term_reference(condition_term).ok_or_else(invalid)?
+        let type_subject = if condition {
+            condition_spec.type_subject()
         } else {
             if !std::ptr::eq(read.path(), &read.occurrence().original().body) {
                 return Err(invalid().into());
@@ -162,7 +247,7 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         builder.record_read(site)?;
         if condition {
             if !builder.kind.completion_goal() && !matches!(read.domain(), ValueType::Boolean)
-                || read.phase() != goal_phase(builder.kind)
+                || read.phase() != condition_spec.phase()
             {
                 return Err(invalid().into());
             }
@@ -372,6 +457,7 @@ fn term_reference(term: &CheckedTerm) -> Option<&CheckedNodeId> {
     }
 }
 
+#[derive(Clone)]
 enum Inputs<'a> {
     Nodes(std::slice::Iter<'a, CheckedNodeId>),
     Terms(std::slice::Iter<'a, CheckedTerm>),

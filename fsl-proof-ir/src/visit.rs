@@ -88,6 +88,15 @@ impl Edges {
     }
 }
 
+/// The original ordered edges of one shape, without following child IDs.
+///
+/// A sum yields each arm before its payload. Repeated elements and entries
+/// yield their single schema edge regardless of their eventual cardinality.
+pub fn edges<'a>(shape: &'a Shape<'_>) -> impl Iterator<Item = (Edge, Option<ShapeId>)> + 'a {
+    let mut edges = Edges::default();
+    std::iter::from_fn(move || edges.next(shape))
+}
+
 struct Frame {
     shape: ShapeId,
     edges: Edges,
