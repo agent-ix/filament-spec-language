@@ -151,6 +151,8 @@ pub use fsl_semantics::model::observation::{
     NativeSnapshotField, NativeSnapshotObject, NativeSnapshotPopulation,
 };
 #[cfg(feature = "std")]
+pub use filament_semantic_value::admission::ObservationAdmission as ProofSnapshotAdmission;
+#[cfg(feature = "std")]
 pub use bare_slot::{
     BareProtocolPreparationError, BareProtocolProof, BareSelectionFailure, BareSlot, BareSource,
     BareSourceOperationFailure, CallableReadFailure, ProtocolProofKind,
