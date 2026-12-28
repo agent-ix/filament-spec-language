@@ -146,9 +146,16 @@ fn checked_no_call_member_uses_ordered_original_reads_and_rejects_mutations() {
         .expect("the selected function target is checked");
     let proof_bounds = ProofBounds::admit(Box::new([]), Box::new([]), 0, None)
         .expect("the scalar predicate has no collection or transition bounds");
-    let member =
-        CheckedProofMember::no_call_rule(&job, &target, &bare, &proof_bounds, &bounds, &storage)
-            .expect("the reader projects the original scalar rule");
+    let member = CheckedProofMember::rule(
+        &job,
+        &target,
+        &bare,
+        &proof_bounds,
+        Invocation::InputsOnly,
+        &bounds,
+        &storage,
+    )
+    .expect("the reader projects the original scalar rule through the generic invocation seam");
 
     let bindings = member
         .reads()

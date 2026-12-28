@@ -5,15 +5,15 @@ use filament_contract_model::{CheckedNodeId, SelectedExactIdentities};
 use filament_exact::{Bounds as ExecutionBounds, Stop, StorageBudget, ValueType};
 use fsl_foundation::eval_storage::LeasedVec;
 use fsl_foundation::exec::StorageOwner;
-use ix_trace_rs::implements;
 use fsl_proof_ir::{
     rule::RuleKind,
     shape::{Declarations, DomainSite, Nominal, ReferenceDomain},
     term::{
-        original_reads, Bounds as ProofBounds, Diagnostic, DiagnosticCode, Invocation,
+        original_reads, Bounds as ProofBounds, CallResult, Diagnostic, DiagnosticCode, Invocation,
         MemberOrigin, MemberSource, ProofRefusal, ReadSite,
     },
 };
+use ix_trace_rs::implements;
 
 use super::{ProofJob, ProofSource, ProofTarget};
 use crate::BarePackage;
@@ -23,30 +23,28 @@ use crate::BarePackage;
 /// This adapter borrows the same package reader that retains the joined
 /// identities and exact type projections. The shared producer validates each
 /// domain again against that same package before preparing the program.
-pub struct CheckedProofMember<'a> {
+pub struct CheckedProofMember<'a, Snapshot = (), Abi = ()> {
     original: super::Occurrence<'a>,
     source: MemberOrigin<'a>,
     kind: RuleKind,
     declarations: CheckedDeclarations<'a>,
     reads: LeasedVec<ReadSite<'a>>,
-    invocation: Invocation<'a, (), ()>,
+    invocation: Invocation<'a, Snapshot, Abi>,
     proof_bounds: &'a ProofBounds,
     execution_bounds: &'a ExecutionBounds,
     storage: &'a StorageBudget,
 }
 
-impl<'a> CheckedProofMember<'a> {
-    /// Project the selected no-call rule from its original checked reader.
-    ///
-    /// This first slice admits scalar/Boolean domains only. Composite,
-    /// collection, reference and population rules remain refused until the
-    /// reader can lend the corresponding original declarations.
+impl<'a, Snapshot, Abi> CheckedProofMember<'a, Snapshot, Abi> {
+    /// Project one selected rule from its original checked reader and the
+    /// provider's existing invocation, when the rule requires a call.
     #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
-    pub fn no_call_rule(
+    pub fn rule(
         job: &'a ProofJob<'a>,
         target: &ProofTarget<'a>,
         reader: &'a BarePackage<'a>,
         proof_bounds: &'a ProofBounds,
+        invocation: Invocation<'a, Snapshot, Abi>,
         bounds: &'a ExecutionBounds,
         storage: &'a StorageBudget,
     ) -> Result<Self, ProofRefusal<'a>> {
@@ -56,13 +54,7 @@ impl<'a> CheckedProofMember<'a> {
             return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original).into());
         }
 
-        let ProofTarget::Rule {
-            subject,
-            kind,
-            call: None,
-            ..
-        } = target
-        else {
+        let ProofTarget::Rule { subject, kind, .. } = target else {
             return Err(refuse());
         };
         let selected = subject.occurrence();
@@ -77,7 +69,6 @@ impl<'a> CheckedProofMember<'a> {
             ProofSource::Requirement(row) => MemberOrigin::Requirement(row),
             ProofSource::Function(_) => MemberOrigin::Function(original),
         };
-        let invocation = Invocation::InputsOnly;
         let census = original_reads(source, *kind, original, &invocation, bounds, storage)?;
         let identities = reader
             .identities()
@@ -129,7 +120,34 @@ impl<'a> CheckedProofMember<'a> {
     }
 }
 
-impl<'a> MemberSource<'a, (), ()> for CheckedProofMember<'a> {
+impl<'a> CheckedProofMember<'a, (), ()> {
+    /// Project the selected no-call rule from its original checked reader.
+    ///
+    /// This first slice admits scalar/Boolean domains only. Composite,
+    /// collection, reference and population rules remain refused until the
+    /// reader can lend the corresponding original declarations.
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+    pub fn no_call_rule(
+        job: &'a ProofJob<'a>,
+        target: &ProofTarget<'a>,
+        reader: &'a BarePackage<'a>,
+        proof_bounds: &'a ProofBounds,
+        bounds: &'a ExecutionBounds,
+        storage: &'a StorageBudget,
+    ) -> Result<Self, ProofRefusal<'a>> {
+        Self::rule(
+            job,
+            target,
+            reader,
+            proof_bounds,
+            Invocation::InputsOnly,
+            bounds,
+            storage,
+        )
+    }
+}
+
+impl<'a, Snapshot, Abi> MemberSource<'a, Snapshot, Abi> for CheckedProofMember<'a, Snapshot, Abi> {
     type Declarations = CheckedDeclarations<'a>;
 
     fn original(&self) -> super::Occurrence<'a> {
@@ -160,8 +178,22 @@ impl<'a> MemberSource<'a, (), ()> for CheckedProofMember<'a> {
         self.reads.as_slice()
     }
 
-    fn invocation(&self) -> &Invocation<'a, (), ()> {
+    fn invocation(&self) -> &Invocation<'a, Snapshot, Abi> {
         &self.invocation
+    }
+
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+    fn call_result_domain(&self, result: CallResult<'a>) -> Option<&'a ValueType> {
+        if !core::ptr::eq(
+            result.original().package(),
+            self.declarations.reader.package(),
+        ) {
+            return None;
+        }
+        self.declarations
+            .exact_type(result.type_subject())
+            .ok()
+            .flatten()
     }
 }
 
