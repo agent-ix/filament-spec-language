@@ -38,6 +38,16 @@ impl Scope for (&Bounds, &StorageBudget) {
     }
 }
 
+impl<S: Scope + ?Sized> Scope for &mut S {
+    fn bounds(&self) -> &Bounds {
+        (**self).bounds()
+    }
+
+    fn builder(&self) -> &StorageBudget {
+        (**self).builder()
+    }
+}
+
 /// Why a collection operation did not produce a value.
 #[derive(Debug)]
 pub enum ValueCollectionHalt {
