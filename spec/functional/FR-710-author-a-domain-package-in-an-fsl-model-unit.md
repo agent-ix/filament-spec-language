@@ -183,7 +183,8 @@ For an object field whose outer type reference is `Sequence<T>`, `Set<T>`,
 `Bag<T>` or `OrderedSet<T>`, the compiler SHALL use the single shared type
 lowering contract: lower `T` as the field's element `value_type` and lower the
 collection's inclusive bounds and kind to the field's admitted
-`Multiplicity` (FSpec FR-154; FR-322). The collection constructor does not
+`Multiplicity` ([FSpec FR-154](https://github.com/agent-ix/filament-specification/blob/main/spec/functional/type-model/FR-154-admit-domain-package-model.md);
+[FSpec FR-322, “Model-owned members,” step 4](https://github.com/agent-ix/filament-specification/blob/main/spec/objects/interfaces/FR-322-checked-package-artifact.md#model-owned-members)). The collection constructor does not
 become a separate field value-type node. Its `ordered` and `unique` flags
 SHALL be, respectively: Sequence `(true, false)`, Set `(false, true)`, Bag
 `(false, false)` and OrderedSet `(true, true)`. The collection bounds and
@@ -196,6 +197,20 @@ non-collection element type (for example, Option) through the existing
 type-reference representation. This contract covers one outer collection
 wrapper over its element type; it does not require a representation for
 nested collection wrappers or their cardinalities.
+
+When the resulting field multiplicity is `[1,1]`, the model-owned member
+meaning SHALL be the element type `T` regardless of the collection's
+`ordered` or `unique` flags, as FSpec FR-322 “Model-owned members” step 4
+requires. The field still retains the authored `[1,1]` multiplicity and its
+collection flags. The `typeRef` names `T`; the collection wrapper is not
+emitted as a separate value-type node.
+
+The field grammar permits a collection type-reference bound and, after the
+optional field-presence marker, a separate field multiplicity suffix. These
+are independent source meanings. Because an FR-154 field has only one
+`Multiplicity`, a collection field that supplies both suffixes SHALL refuse
+`invalid_model_binding`/`unpreserved-model-meaning` at the second suffix and
+emit no package document; it SHALL NOT silently replace either multiplicity.
 
 For example, `slots: Sequence<Option<Boolean>>[2,2];` SHALL compile as a field
 whose `typeRef` resolves to the admitted Option type, whose `inner` resolves
@@ -476,7 +491,9 @@ checked package (FR-810).
 | FR-710-AC-18 | A model unit that opens with a line comment or blank lines before `language` is a model unit: supplied as `native-model-unit/1` it compiles, and its document equals that of the unit without the comment up to the source spans. | Test (TC-1942) |
 | FR-710-AC-19 | With `enum E { A, B }`, `object O { e: E; operation f() modifies self.e { pre p { self.e = N::E::A }; } }` and `namespace N { members O; }`, the unit is admitted and the clause checks. With `self.e = E::A` in that unit, and in the unit with no `namespace`, the clause refuses `missing_declaration`/`missing-name` at the first segment, and the message gives the spelling `N::E::A`. | Test (TC-1942) |
 | FR-710-AC-20 | A model unit declaring a field `role` and operations `release`, `send` and `clock` is admitted, and a consuming unit reads `self.role` and names `M::Order::release` in a state clause. | Test (TC-1942) |
-| FR-710-AC-21 | The W01 Ring model field `slots: Sequence<Option<Boolean>>[2,2];` compiles to a document admitted by FSpec FR-154. Its field `typeRef` resolves to the Option type whose `inner` is `ix://filament/native/Boolean`; no Sequence value-type node is emitted. Its field multiplicity is `{lower: 2, upper: 2, ordered: true, unique: false}`, and field presence remains required. The same unit's `unboundedMembers: Bag<Boolean>;` field has native Boolean `typeRef`, typed multiplicity `{lower: 0, upper: None, ordered: false, unique: false}`, and required presence; the admitted JSON omits `upper`. The field and generated type nodes retain the source identity and source spans, and repeated compilation gives equal bytes. | Test (TC-1942) |
+| FR-710-AC-21 | The W01 Ring model field `slots: Sequence<Option<Boolean>>[2,2];` compiles to a document admitted by FSpec FR-154. Its field `typeRef` resolves to the Option type whose `inner` is `ix://filament/native/Boolean`; no Sequence value-type node is emitted. Its multiplicity is `{lower: 2, upper: 2, ordered: true, unique: false}`, with required presence. `unboundedMembers: Bag<Boolean>;` has native Boolean `typeRef`, typed multiplicity `{lower: 0, upper: None, ordered: false, unique: false}` and required presence; its admitted JSON omits `upper`. Field and generated type origins retain source identity and source spans, and repeated compilation gives equal bytes. | Test (TC-1942) |
+| FR-710-AC-22 | The model field `items: Sequence<Boolean>[2,2]? [0,3];` refuses `invalid_model_binding`/`unpreserved-model-meaning` at the second `[0,3]` suffix because the collection type bound and the field multiplicity are independent meanings that the one FR-154 field multiplicity cannot preserve together. Compilation emits no package document. | Test (TC-1942) |
+| FR-710-AC-23 | In one admitted model, `members: Set<Boolean>[3,4];`, `entries: Bag<Boolean>[1,5];` and `orderedMembers: OrderedSet<Boolean>[0,6];` resolve to native Boolean `typeRef` and multiplicities `{lower: 3, upper: 4, ordered: false, unique: true}`, `{lower: 1, upper: 5, ordered: false, unique: false}` and `{lower: 0, upper: 6, ordered: true, unique: true}`. `optionalMembers: Set<Boolean>[0,2]?;` has optional presence independently of multiplicity. `singleton: Sequence<Boolean>[1,1];` resolves to native Boolean and retains `{lower: 1, upper: 1, ordered: true, unique: false}`; FSpec FR-322 gives it Boolean member meaning regardless of those flags. No collection constructor becomes a value-type node. | Test (TC-1942) |
 
 ## Dependencies
 

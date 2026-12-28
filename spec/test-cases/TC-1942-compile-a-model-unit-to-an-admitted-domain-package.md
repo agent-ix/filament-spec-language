@@ -12,7 +12,7 @@ relationships:
 
 Verify that a model unit compiles to a domain package document that FSpec
 FR-154 admits, covering the smallest model, relationships and every
-declaration form. Scope: FR-710-AC-1 to FR-710-AC-3 and FR-710-AC-17 to FR-710-AC-21.
+declaration form. Scope: FR-710-AC-1 to FR-710-AC-3 and FR-710-AC-17 to FR-710-AC-23.
 
 ## Test Procedure
 
@@ -46,10 +46,14 @@ type OrderId = Int[0,99];
 5. Compile the AC-17 to AC-20 units: the refused `domain` strings, a unit
    opening with comments, the `N::E::case` and `E::case` clause spellings,
    and reserved words as member names used by a consuming unit.
-6. Compile the W01 Ring model fields `slots: Sequence<Option<Boolean>>[2,2];`
-   and `unboundedMembers: Bag<Boolean>;`; inspect the element type-reference
-   chain, bounded collection multiplicity, unbounded collection default and
-   field presence.
+6. Compile a model with the W01 Ring field `slots: Sequence<Option<Boolean>>[2,2];`,
+   plus Set, Bag, OrderedSet, optional Set, unbounded Bag and
+   `singleton: Sequence<Boolean>[1,1]` fields. Inspect each element type,
+   multiplicity flags and field presence; admit the document and compile it
+   again to compare canonical bytes.
+7. Compile `items: Sequence<Boolean>[2,2]? [0,3];`; inspect the refusal code,
+   cause and source span at the second suffix, and confirm no document is
+   emitted.
 
 ## Expected Results
 
@@ -76,8 +80,13 @@ Step 6: admitted with the `slots` field type reference resolving to the
 Option type whose `inner` edge resolves to native Boolean; no Sequence
 value-type node is emitted. The field multiplicity is `{lower: 2, upper: 2,
 ordered: true, unique: false}`, and field presence is required. The
-`unboundedMembers` field's type is native Boolean, its multiplicity is
-`{lower: 0, upper: None, ordered: false, unique: false}` in the admitted
-record (the serialized field multiplicity omits `upper`), and its presence is
-required. Origins identify the W01 model source and the generated chain
-retains its authored spans. Repeated compilation produces equal bytes.
+unbounded Bag has typed multiplicity `{lower: 0, upper: None, ordered: false,
+unique: false}` (serialized without `upper`) and required presence. Origins
+identify the model source and the generated Option type retains its authored
+origin. Repeated compilation produces equal canonical bytes.
+Step 7: refuses `invalid_model_binding`/`unpreserved-model-meaning` at the
+second `[0,3]` suffix, with no package document.
+The Set, Bag, OrderedSet, optional Set and singleton Sequence observations
+from AC-23 hold in the same admitted model; no collection wrapper emits a
+separate value-type node, and `[1,1]` has Boolean member meaning under FSpec
+FR-322 regardless of its flags.
