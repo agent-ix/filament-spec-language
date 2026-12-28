@@ -782,7 +782,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     execution: AnalyzeExecution<'_>,
     visit: impl FnOnce(
         Option<&fsl_package::AdmittedPackageRead<'_>>,
-        Option<crate::provider::AuthoredInductionHandoff<'_>>,
+        crate::provider::SourceAuthoredInductionHandoff<'_>,
         fsl_eval::simulation::model::ModelCheckInput<'a>,
         Box<
             dyn FnOnce() -> Result<
@@ -888,73 +888,33 @@ pub(crate) fn with_analyze_bound<'a, R>(
     admission.map_err(binding_stage)?;
     check_provision(package, provision)
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Provision(failure)))?;
-    let exact_source = read.as_ref().zip(source_catalog).filter(|_| {
-        requested.iter().any(|item| {
-            let item = &item.item;
-            let graph = package.checker_record();
-            if !super::document::induction::applies(package, item) {
-                return false;
-            }
-            let Some(function) = super::document::induction::clause_owner(package, &item.claim)
-                .and_then(|name| graph.checked().functions().callable(name))
-                .and_then(|callable| {
-                    graph
-                        .checked()
-                        .functions()
-                        .function_by_identity(callable.identity())
-                })
-            else {
-                return false;
-            };
-            match function.parameters() {
-                [(_, filament_exact::ValueType::Rational(_))] => true,
-                [(_, filament_exact::ValueType::Decimal(domain))] => {
-                    domain.rounding() == filament_exact::RoundingMode::Exact
-                }
-                _ => false,
-            }
-        })
-    });
-    let original_sidecars = if let Some((read, catalog)) = exact_source {
-        let storage = limits.read.native_join_owner();
-        let supply = fsl_package::source_supply(read, exec.bounds(), &storage)
-            .map_err(authored_supply_failure)?;
-        let equality = supply
-            .equality_bytes(read, exec.bounds(), &storage)
-            .map_err(authored_supply_failure)?;
-        Some((read, catalog, storage, supply, equality))
-    } else {
-        None
+    // The live thunk initializes the pair before provider execution. The
+    // joined view borrows the supply, which precedes it in scope so it drops last.
+    let original_sidecars = std::sync::OnceLock::<(
+        fsl_package::SourceSupply,
+        Vec<u8>,
+        &fsl_semantics::library::bundle::DefinitionCatalog,
+    )>::new();
+    let original_bare = std::sync::OnceLock::<fsl_package::BarePackage<'_>>::new();
+    let authored_induction_handoff = || {
+        let bare = original_bare.get()?;
+        let (supply, equality, catalog) = original_sidecars.get()?;
+        Some((
+            bare,
+            fsl_replay::HandoffSupply {
+                dependencies: supply.dependencies(),
+                identities: supply.identity_bytes(),
+                equality: Some(equality),
+                definition_catalog: catalog,
+            },
+        ))
     };
-    let bare = if let Some((read, _, storage, supply, _)) = &original_sidecars {
-        Some(
-            supply
-                .bare(read, exec.bounds(), storage)
-                .map_err(authored_join_failure)?
-                .with_canonical_bytes(read.canonical_bytes()),
-        )
-    } else {
-        None
-    };
-    let authored_induction_handoff = bare.as_ref().zip(original_sidecars.as_ref()).map(
-        |(bare, (_, catalog, _, supply, equality))| {
-            (
-                bare,
-                fsl_replay::HandoffSupply {
-                    dependencies: supply.dependencies(),
-                    identities: supply.identity_bytes(),
-                    equality: Some(equality),
-                    definition_catalog: catalog,
-                },
-            )
-        },
-    );
     let shared = read.as_ref().map(|read| {
         crate::provider::Shared::of(
             read,
             binding.packages,
             &selections,
-            authored_induction_handoff,
+            &authored_induction_handoff,
         )
     });
     let read_graph = |bytes: &[u8]| {
@@ -1087,6 +1047,25 @@ pub(crate) fn with_analyze_bound<'a, R>(
     let execute = Box::new(|| {
         let route_root = limits.route_root(cancel);
         let mut exec = route_root.exec();
+        if let Some((read, catalog)) = read.as_ref().zip(source_catalog).filter(|_| {
+            requested.iter().any(|item| {
+                !components.contains_key(&item.item.request_index)
+                    && selected_exact_authored_induction(package, item, engines)
+            })
+        }) {
+            let storage = limits.read.native_join_owner();
+            let supply = fsl_package::source_supply(read, exec.bounds(), &storage)
+                .map_err(authored_supply_failure)?;
+            let equality = supply
+                .equality_bytes(read, exec.bounds(), &storage)
+                .map_err(authored_supply_failure)?;
+            let (supply, _, _) = original_sidecars.get_or_init(|| (supply, equality, catalog));
+            let bare = supply
+                .bare(read, exec.bounds(), &storage)
+                .map_err(authored_join_failure)?
+                .with_canonical_bytes(read.canonical_bytes());
+            original_bare.get_or_init(|| bare);
+        }
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
@@ -1183,7 +1162,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     });
     Ok(visit(
         read.as_ref(),
-        authored_induction_handoff,
+        &authored_induction_handoff,
         source_input,
         execute,
     ))
@@ -1234,6 +1213,47 @@ pub(crate) struct AnalyzeExecution<'a> {
     )>,
     /// The original source request's definition catalog, when supplied.
     pub(crate) source_catalog: Option<&'a fsl_semantics::library::bundle::DefinitionCatalog>,
+}
+
+fn selected_exact_authored_induction(
+    package: &fsl_package::CheckedPackage,
+    requested: &NegotiatedItem,
+    engines: &super::Engines,
+) -> bool {
+    let item = &requested.item;
+    if item.form.is_some() || !super::document::induction::applies(package, item) {
+        return false;
+    }
+    let Some(engine) = requested
+        .disposition
+        .target()
+        .and_then(|target| engines.get(target.id()))
+    else {
+        return false;
+    };
+    let descriptor = engine.descriptor();
+    if engine.provider().is_none()
+        || !descriptor.supports_induction()
+        || descriptor.origin() != fsl_route::ProviderOrigin::Linked
+        || descriptor.party() != fsl_route::ProviderParty::FirstParty
+    {
+        return false;
+    }
+    let graph = package.checker_record();
+    let functions = graph.checked().functions();
+    let Some(function) = super::document::induction::clause_owner(package, &item.claim)
+        .and_then(|name| functions.callable(name))
+        .and_then(|callable| functions.function_by_identity(callable.identity()))
+    else {
+        return false;
+    };
+    match function.parameters() {
+        [(_, filament_exact::ValueType::Rational(_))] => true,
+        [(_, filament_exact::ValueType::Decimal(domain))] => {
+            domain.rounding() == filament_exact::RoundingMode::Exact
+        }
+        _ => false,
+    }
 }
 
 fn authored_supply_failure(

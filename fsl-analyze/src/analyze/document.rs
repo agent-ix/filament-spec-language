@@ -6222,7 +6222,7 @@ pub fn with_admitted_source_and_checkpoint<'a, R>(
                 AnalyzeSelection {
                     registry,
                     source_read,
-                    source_authored_induction_handoff,
+                    source_authored_induction_handoff: Some(source_authored_induction_handoff),
                     selected,
                     requests,
                     claim_names,
@@ -6266,7 +6266,7 @@ fn with_settlement<'a, R>(
         BTreeMap<RequestIndex, super::ItemRoute>,
         BTreeMap<RequestIndex, bool>,
         Option<&fsl_package::AdmittedPackageRead<'_>>,
-        Option<crate::provider::AuthoredInductionHandoff<'_>>,
+        crate::provider::SourceAuthoredInductionHandoff<'_>,
         fsl_eval::simulation::model::ReferenceBudget,
         admitted::ExecuteAnalyze<'_, AnalyzeDocumentError>,
     ) -> R,

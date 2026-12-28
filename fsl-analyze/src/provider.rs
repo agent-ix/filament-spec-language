@@ -583,6 +583,9 @@ pub type AuthoredInductionHandoff<'a> = (
     fsl_replay::HandoffSupply<'a>,
 );
 
+pub(crate) type SourceAuthoredInductionHandoff<'a> =
+    &'a (dyn Fn() -> Option<AuthoredInductionHandoff<'a>> + Sync);
+
 /// The package a provider item's request is built from.
 #[derive(Clone)]
 enum WorkPackage<'a> {
@@ -649,7 +652,7 @@ pub struct ProviderRequest<'r> {
 impl<'r> ProviderRequest<'r> {
     /// The original strict view and retained handoff bytes, if both were acquired.
     #[implements("FR-621-AC-51")]
-    pub fn authored_induction_handoff(&self) -> Option<AuthoredInductionHandoff<'r>> {
+    pub(crate) fn authored_induction_handoff(&self) -> Option<AuthoredInductionHandoff<'r>> {
         self.authored_induction_handoff
     }
 
@@ -3849,7 +3852,7 @@ pub(crate) struct Shared<'r> {
     pub(crate) read: fsl_package::SourceRead<'r>,
     /// The bytes that were read.
     pub(crate) emitted: &'r EmittedPackage,
-    authored_induction_handoff: Option<AuthoredInductionHandoff<'r>>,
+    authored_induction_handoff: SourceAuthoredInductionHandoff<'r>,
 }
 
 impl<'r> Shared<'r> {
@@ -3859,7 +3862,7 @@ impl<'r> Shared<'r> {
         read: &'r fsl_package::AdmittedPackageRead<'_>,
         domain_packages: &'r ModelPackageInput,
         selections: &'r [fsl_package_base::TemporalClockSelection],
-        authored_induction_handoff: Option<AuthoredInductionHandoff<'r>>,
+        authored_induction_handoff: SourceAuthoredInductionHandoff<'r>,
     ) -> Self {
         Self {
             read: fsl_package::SourceRead::new(read, domain_packages, selections),
@@ -4175,7 +4178,7 @@ pub(crate) fn settle_items(
                 WorkPackage::Admitted(admitted) => Some(admitted.handoff),
                 WorkPackage::Checked(_) => first
                     .shared
-                    .and_then(|shared| shared.authored_induction_handoff),
+                    .and_then(|shared| (shared.authored_induction_handoff)()),
             },
             graph: &graph,
             items: routed,

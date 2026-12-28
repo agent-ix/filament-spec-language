@@ -149,7 +149,7 @@ pub struct AnalyzeSelection<'a> {
     pub(super) registry: &'a Registry,
     pub(super) source_read: Option<&'a fsl_package::AdmittedPackageRead<'a>>,
     pub(super) source_authored_induction_handoff:
-        Option<crate::provider::AuthoredInductionHandoff<'a>>,
+        Option<crate::provider::SourceAuthoredInductionHandoff<'a>>,
     pub(super) selected: Vec<(RequestIndex, BackendId, bool)>,
     pub(super) requests: Vec<Value>,
     pub(super) claim_names: Vec<String>,
@@ -163,12 +163,14 @@ pub struct AnalyzeSelection<'a> {
 }
 
 impl<'a> AnalyzeSelection<'a> {
-    /// Borrow the authored source item's original strictly joined handoff.
+    /// Borrow the original strictly joined handoff after this analysis has
+    /// executed. Selection alone never produces handoff files.
     #[implements("FR-621-AC-51")]
     pub fn source_authored_induction_handoff(
         &self,
     ) -> Option<crate::provider::AuthoredInductionHandoff<'a>> {
         self.source_authored_induction_handoff
+            .and_then(|read| read())
     }
 
     /// The original privately retained reference budget.
