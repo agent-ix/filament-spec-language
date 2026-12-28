@@ -1033,13 +1033,13 @@ mod tests {
         let result = CompositeParityResult::Disagreed;
         assert!(parity_verdict_matches(
             &result,
-            &super::ProviderVerdict::Refuted {
+            &super::super::ProviderVerdict::Refuted {
                 counterexample: Vec::new(),
             }
         ));
         assert!(!parity_verdict_matches(
             &result,
-            &super::ProviderVerdict::Proved
+            &super::super::ProviderVerdict::Proved
         ));
     }
 
