@@ -90,13 +90,18 @@ fn production(c: &mut Criterion) {
             .expect("measurement layout is supported");
         let (packed_samples, production_rows) =
             measured_production_rows(&measurement_layout, &state, &bounds, 1_000);
-        let dense = dense_assigned_id(&production_rows);
-        let sparse = sparse_full_key(&production_rows);
-        let chunk_tree = shared_chunk_tree(&production_rows);
         let direct_rank_bitmap_bytes = direct_rank_bitmap_bytes(total_fields);
+        let representation_sizes = [1_usize, 100, 1_000].map(|count| {
+            let rows = &production_rows[..count];
+            (
+                count,
+                dense_assigned_id(rows).1,
+                sparse_full_key(rows).1,
+                shared_chunk_tree(rows).1,
+            )
+        });
         eprintln!(
-            "packed row representations {label}: dense_assigned_id_dictionary={}B, sparse_full_key_arena={}B, exact_chunk_tree={}B, direct_checked_rank_bitmap_bytes={direct_rank_bitmap_bytes:?}",
-            dense.1, sparse.1, chunk_tree.1
+            "packed row representation estimates {label}: states,dense_assigned_id_dictionary_bytes,sparse_full_key_arena_bytes,exact_chunk_tree_bytes={representation_sizes:?}, direct_checked_rank_bitmap_minimum_bytes={direct_rank_bitmap_bytes:?}"
         );
         let retained = [1_usize, 100, 1_000].map(|states| {
             let (arena_bytes, handle_bytes) = packed_samples[states - 1];
