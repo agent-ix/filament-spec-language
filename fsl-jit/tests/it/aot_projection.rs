@@ -53,7 +53,7 @@ fn original_read(package: &CheckedPackage) -> OriginalPackageRead<'_> {
 
 #[test]
 #[trace("FR-1059-AC-4")]
-fn aot_projection_refuses_option_construction_at_its_checked_occurrence() {
+fn aot_projection_binds_checked_option_operations() {
     let package = package_of("function has using v(x: Boolean): Boolean pure { present(Some(x)) }");
     let original = original_read(&package);
     let graph = package.checker_record();
@@ -66,15 +66,6 @@ fn aot_projection_refuses_option_construction_at_its_checked_occurrence() {
         .function_state(0)
         .expect("checked function");
     let body = checked.body();
-    let option = body
-        .children_iter()
-        .find(|child| {
-            matches!(
-                child.kind(),
-                filament_checked::node::NodeKind::OptionSome(_)
-            )
-        })
-        .expect("Some is admitted at its checked occurrence");
     let (node, origin, _) = graph
         .occurrences(&value_bounds, &storage)
         .expect("checked occurrences")
@@ -84,11 +75,17 @@ fn aot_projection_refuses_option_construction_at_its_checked_occurrence() {
     let prepare = PrepareLimits::default();
     let cancel = Cancel::new();
     let mut meter = PrepareSteps::new(&prepare, &cancel);
-    assert!(matches!(
-        Projection::lower_source(&[(&occurrence, 0)], &original, &wire, &mut meter),
-        Err(ProjectionError::Unsupported { construct: "option construction", location })
-            if location.as_ref() == option.location()
-    ));
+    let projection = Projection::lower_source(&[(&occurrence, 0)], &original, &wire, &mut meter)
+        .expect("checked option operations are projected through the shared executor");
+    assert_eq!(projection.check_embedded_function().unwrap().0, 0);
+    let kernel_operations = projection
+        .functions()
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.instrs)
+        .filter(|instruction| matches!(instruction, Instr::Kernel { .. }))
+        .count();
+    assert!(kernel_operations >= 2, "Some and present are both lowered");
 }
 
 #[test]
