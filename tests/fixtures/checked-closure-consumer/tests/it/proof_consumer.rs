@@ -1241,6 +1241,8 @@ mod quantity;
 mod quantity_sum;
 #[path = "proof_consumer/rational.rs"]
 mod rational;
+#[path = "proof_consumer/scalar_equality.rs"]
+mod scalar_equality;
 #[path = "proof_consumer/sum.rs"]
 mod sum;
 #[path = "proof_consumer/union_constructor.rs"]

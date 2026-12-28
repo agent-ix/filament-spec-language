@@ -3,11 +3,12 @@
 
 use filament_contract_model::{CheckedApplicationOperation, LawRole, OperationModeKind};
 use filament_exact::{
-    divide, evaluate_integer_arithmetic, modulo, order_numbers, Bounds, CollectionKind,
-    DivisionMember, DivisionProfile, IeeeExactLoss, IeeeFlags, IntegerArithmetic, IntegerDomain,
-    OrderedOperands, OrderingOperator, Outcome, Refusal, SemanticStop, Stop, StorageBox,
-    StorageBudget, Value, ValueType,
+    divide, evaluate_integer_arithmetic, modulo, order_numbers, planned_equality, Bounds,
+    CollectionKind, DivisionMember, DivisionProfile, IeeeExactLoss, IeeeFlags, IntegerArithmetic,
+    IntegerDomain, OrderedOperands, OrderingOperator, Outcome, Refusal, SemanticStop, Stop,
+    StorageBox, StorageBudget, Value, ValueType,
 };
+use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::quantity::UnitScope;
 use ix_trace_rs::implements;
 
@@ -433,6 +434,8 @@ pub(crate) enum ExactApplication<'a> {
     IntegerDivision(DivisionProfile, DivisionMember),
     IntegerModulus,
     BooleanNot,
+    BooleanEquality(EqualityOperator),
+    IntegerEquality(EqualityOperator),
     OptionPresent,
     OptionValue,
     Rational(RationalApplication),
@@ -485,6 +488,19 @@ impl ExactApplication<'_> {
                 result == &ValueType::Boolean
                     && operands.len() == 1
                     && operands.next() == Some(&ValueType::Boolean)
+            }
+            Self::BooleanEquality(_) => {
+                result == &ValueType::Boolean
+                    && operands.len() == 2
+                    && operands.all(|operand| operand == &ValueType::Boolean)
+            }
+            Self::IntegerEquality(_) if result == &ValueType::Boolean && operands.len() == 2 => {
+                match (operands.next(), operands.next()) {
+                    (Some(left), Some(right)) if is_integer(left) && is_integer(right) => {
+                        left.try_eq_bounded(right, bounds, storage)?
+                    }
+                    _ => false,
+                }
             }
             Self::OptionPresent => {
                 result == &ValueType::Boolean
@@ -598,7 +614,8 @@ impl ExactApplication<'_> {
                 }
             }
             Self::CollectionDropFirst(_) | Self::CollectionRemoveOne => false,
-            Self::OptionValue
+            Self::IntegerEquality(_)
+            | Self::OptionValue
             | Self::CollectionContains
             | Self::CollectionConvert
             | Self::CollectionFlatten => false,
@@ -712,6 +729,21 @@ impl ExactApplication<'_> {
                 };
             }
             (Self::BooleanNot, [Value::Boolean(value)]) => return Ok(Some(Value::Boolean(!value))),
+            (
+                Self::BooleanEquality(operator),
+                [left @ Value::Boolean(_), right @ Value::Boolean(_)],
+            )
+            | (
+                Self::IntegerEquality(operator),
+                [left @ Value::Integer(_), right @ Value::Integer(_)],
+            ) => {
+                return match planned_equality(left, right, bounds, storage) {
+                    Outcome::Completed(equal) => {
+                        Ok(Some(Value::Boolean(operator.apply_to_equality(equal))))
+                    }
+                    Outcome::Stopped(stop) => Err(stop),
+                };
+            }
             (Self::OptionPresent, [Value::Option(option)]) => {
                 return Ok(Some(Value::Boolean(option.payload().is_some())));
             }
@@ -854,6 +886,22 @@ const STRICT_EXACT: &[(OperationId, ExactApplication<'static>)] = &[
         ExactApplication::IntegerOrder(OrderingOperator::GreaterOrEqual),
     ),
     (OperationId::BooleanNot, ExactApplication::BooleanNot),
+    (
+        OperationId::BooleanEq,
+        ExactApplication::BooleanEquality(EqualityOperator::Equal),
+    ),
+    (
+        OperationId::BooleanNe,
+        ExactApplication::BooleanEquality(EqualityOperator::NotEqual),
+    ),
+    (
+        OperationId::IntegerEq,
+        ExactApplication::IntegerEquality(EqualityOperator::Equal),
+    ),
+    (
+        OperationId::IntegerNe,
+        ExactApplication::IntegerEquality(EqualityOperator::NotEqual),
+    ),
     (OperationId::OptionPresent, ExactApplication::OptionPresent),
     (OperationId::OptionValue, ExactApplication::OptionValue),
     (OperationId::IntegerMod, ExactApplication::IntegerModulus),
