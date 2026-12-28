@@ -55,6 +55,8 @@ impl Variant {
 enum Family {
     TwoPhaseCommit,
     Mutex,
+    Hanoi,
+    ModFourRing,
 }
 
 impl Family {
@@ -62,6 +64,8 @@ impl Family {
         match value {
             "two-phase-commit" => Some(Self::TwoPhaseCommit),
             "mutex" => Some(Self::Mutex),
+            "hanoi" => Some(Self::Hanoi),
+            "mod-four-ring" => Some(Self::ModFourRing),
             _ => None,
         }
     }
@@ -70,6 +74,8 @@ impl Family {
         match self {
             Self::TwoPhaseCommit => "two-phase-commit",
             Self::Mutex => "mutex",
+            Self::Hanoi => "hanoi",
+            Self::ModFourRing => "mod-four-ring",
         }
     }
 
@@ -77,6 +83,8 @@ impl Family {
         match self {
             Self::TwoPhaseCommit => "TwoPhaseCommit",
             Self::Mutex => "Mutex",
+            Self::Hanoi => "Hanoi",
+            Self::ModFourRing => "ModFourRing",
         }
     }
 
@@ -86,6 +94,8 @@ impl Family {
                 include_str!("../../models/qsl-1907/TwoPhaseCommit.tla")
             }
             Self::Mutex => include_str!("../../models/qsl-1907/Mutex.tla"),
+            Self::Hanoi => include_str!("../../models/qsl-1907/Hanoi.tla"),
+            Self::ModFourRing => include_str!("../../models/qsl-1907/ModFourRing.tla"),
         }
     }
 
@@ -93,6 +103,8 @@ impl Family {
         match self {
             Self::TwoPhaseCommit => "DecisionSafety",
             Self::Mutex => "MutualExclusion",
+            Self::Hanoi => "HanoiInvariant",
+            Self::ModFourRing => "RingInvariant",
         }
     }
 
@@ -101,6 +113,8 @@ impl Family {
         match self {
             Self::TwoPhaseCommit => 1 + 2 * 2u64.pow(size) + 3u64.pow(size),
             Self::Mutex => 2u64.pow(size) + u64::from(size) * 2u64.pow(size - 1),
+            Self::Hanoi => 3u64.pow(size),
+            Self::ModFourRing => 4u64.pow(size),
         }
     }
 }
@@ -513,6 +527,52 @@ fn fixture(family: Family, size: usize, variant: Variant) -> Model {
                     ],
                     &[("owner", 0), (field.as_str(), 0)],
                 ));
+            }
+        }
+        Family::Hanoi => {
+            integer_types.push(("Peg".to_owned(), 0, 2));
+            for disk in 0..size {
+                let field = format!("disk{disk}");
+                fields.push((field.clone(), format!("ix://{package}/Peg")));
+                initial.push((field, 0));
+            }
+            for disk in 0..size {
+                let field = format!("disk{disk}");
+                for source in 0..3 {
+                    for destination in 0..3 {
+                        if source == destination {
+                            continue;
+                        }
+                        let mut preconditions = vec![format!("pre(self.{field}) = {source}")];
+                        for smaller in 0..disk {
+                            let smaller_field = format!("disk{smaller}");
+                            preconditions.push(format!(
+                                "pre(self.{smaller_field}) != {source} and pre(self.{smaller_field}) != {destination}"
+                            ));
+                        }
+                        transitions.push(action(
+                            &preconditions,
+                            &[(field.as_str(), i64::from(destination))],
+                        ));
+                    }
+                }
+            }
+        }
+        Family::ModFourRing => {
+            integer_types.push(("Value".to_owned(), 0, 3));
+            for cell in 0..size {
+                let field = format!("cell{cell}");
+                fields.push((field.clone(), format!("ix://{package}/Value")));
+                initial.push((field, 0));
+            }
+            for cell in 0..size {
+                let field = format!("cell{cell}");
+                for value in 0..4 {
+                    transitions.push(action(
+                        &[format!("pre(self.{field}) = {value}")],
+                        &[(field.as_str(), (value + 1) % 4)],
+                    ));
+                }
             }
         }
     }
