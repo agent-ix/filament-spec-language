@@ -118,9 +118,9 @@ impl CanonicalModelSnapshot {
         &self.key
     }
 
-    pub(crate) fn restore(&self, state: &ModelSimState) -> ModelSimState {
+    pub(crate) fn restore(&self, state: ModelSimState) -> ModelSimState {
         ModelSimState::from_packed_parts_with_metadata(
-            state.state().clone(),
+            state.into_state(),
             self.provenance.clone(),
             self.metadata.clone(),
         )
@@ -1604,7 +1604,11 @@ mod tests {
             original.provenance().clone(),
             original.packed_metadata(),
         );
-        let restored = snapshot.restore(&original);
+        let decoded = ModelSimState::new(
+            original.state().clone(),
+            ModelStateProvenance::RestoredFromKey { effect: None },
+        );
+        let restored = snapshot.restore(decoded);
         let (restored_indices, Some(restored_writes)) =
             restored.origin_custody().expect("restored origin indices")
         else {
@@ -1613,6 +1617,7 @@ mod tests {
         assert!(indices.shares_storage_with(restored_indices));
         assert!(Arc::ptr_eq(writes, restored_writes));
         assert!(original.shares_key_memo(&restored));
+        assert_eq!(restored.provenance(), original.provenance());
     }
 
     #[trace("TC-1417", "FR-101-AC-21")]

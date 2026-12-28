@@ -84,7 +84,7 @@ impl ModelSimState {
         scope.shared() // canonical_key Arc; never inspect its payload/cache
     }
 
-    fn new(state: ModelState, provenance: ModelStateProvenance) -> Self {
+    pub(super) fn new(state: ModelState, provenance: ModelStateProvenance) -> Self {
         Self {
             state,
             provenance,
