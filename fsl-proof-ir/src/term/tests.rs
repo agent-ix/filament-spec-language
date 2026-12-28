@@ -888,3 +888,66 @@ fn transported_set_rejects_duplicate_and_unsorted_supplied_members() {
         Err(TransportError::DuplicateMember(shape)) if shape == root
     ));
 }
+
+#[test]
+#[trace("FSpec-FR-840-AC-2")]
+fn deep_active_transport_uses_funded_frames_on_a_small_native_stack() {
+    use crate::transport::{admit, Occurrence as Event};
+    use filament_exact::OptionValue;
+
+    const DEPTH: usize = 512;
+    std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(|| {
+            let package = crate::test_support::checked_package();
+            let owner = selected(&package);
+            let bounds = exact_fixture::bounds();
+            let storage = exact_fixture::storage();
+            let mut domain = ValueType::Boolean;
+            let mut value = Value::Boolean(true);
+            for _ in 0..DEPTH {
+                value = OptionValue::construct_admitted(
+                    domain.checked_copy(&bounds, &storage).unwrap(),
+                    Some(value),
+                    &bounds,
+                    &storage,
+                )
+                .completed()
+                .unwrap();
+                domain = ValueType::option(domain, &bounds, &storage).unwrap();
+            }
+            let boolean = ValueType::Boolean;
+            let member = Member::inputs(owner, &boolean);
+            let mut draft = Draft::open(&member);
+            let root = draft
+                .builder
+                .project_shape(
+                    ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &domain),
+                    &NoDeclarations,
+                    &bounds,
+                    &storage,
+                )
+                .unwrap();
+            let prepared = draft.finish();
+            let held = storage.live();
+            let admitted = admit(prepared.program(), root, &value, &bounds, &storage).unwrap();
+            let mut enter = 0;
+            let mut exit = 0;
+            admitted
+                .walk(&bounds, &storage, |event| {
+                    match event {
+                        Event::Enter(..) => enter += 1,
+                        Event::Exit(..) => exit += 1,
+                        _ => {}
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(enter, DEPTH + 1);
+            assert_eq!(exit, enter);
+            assert_eq!(storage.live(), held);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

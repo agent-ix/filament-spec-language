@@ -233,7 +233,9 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
         self.require_owner(other)?;
         require_scope(self.program, bounds, storage)?;
         let same_domain = match self.program.law(law) {
-            Some(Law::Equality(shape)) => self.same_domain(*shape) && other.same_domain(*shape),
+            Some(Law::Equality(shape)) => {
+                self.same_domain(*shape, bounds)? && other.same_domain(*shape, bounds)?
+            }
             Some(Law::EqualityPair(left, right)) => *left == self.shape && *right == other.shape,
             _ => return Err(TransportError::ForeignLaw(law)),
         };
@@ -293,12 +295,17 @@ impl<'program, 'source, 'value> AdmittedValue<'program, 'source, 'value> {
         Ok(())
     }
 
-    fn same_domain(&self, other: ShapeId) -> bool {
-        self.shape == other
-            || matches!(
-                (self.program.shape_domain(self.shape), self.program.shape_domain(other)),
-                (Some(left), Some(right)) if left == right
-            )
+    fn same_domain(&self, other: ShapeId, bounds: &Bounds) -> Result<bool, Stop> {
+        if self.shape == other {
+            return Ok(true);
+        }
+        match (
+            self.program.shape_domain(self.shape),
+            self.program.shape_domain(other),
+        ) {
+            (Some(left), Some(right)) => same_descriptors(left, right, bounds),
+            _ => Ok(false),
+        }
     }
 
     fn drive<'walk>(
@@ -455,10 +462,13 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
             ) => {
                 let tag = usize::from(option.payload().is_some());
                 let arm = arms.get(tag).ok_or_else(invalid)?;
-                if self.checking
-                    && !matches!(domain, Some(ValueType::Option(expected)) if expected.payload() == option.payload_type())
-                {
-                    return Err(wrong());
+                if self.checking {
+                    let Some(ValueType::Option(expected)) = domain else {
+                        return Err(wrong());
+                    };
+                    if !same_descriptors(expected.payload(), option.payload_type(), self.bounds)? {
+                        return Err(wrong());
+                    }
                 }
                 visit(Occurrence::Arm(arm.tag()))?;
                 Children::Option(arm.tag(), arm.payload(), option.payload())
@@ -487,11 +497,18 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
             }
             (Shape::Seq { size, order, .. }, Value::Collection(collection)) => {
                 let actual = collection.collection_type();
-                if Order::from(actual.kind()) != *order
-                    || (self.checking
-                        && !matches!(domain, Some(ValueType::Collection(expected)) if actual == &**expected))
-                {
+                if Order::from(actual.kind()) != *order {
                     return Err(wrong());
+                }
+                if self.checking {
+                    let Some(ValueType::Collection(expected)) = domain else {
+                        return Err(wrong());
+                    };
+                    if expected.bound() != actual.bound()
+                        || !same_descriptors(expected.element(), actual.element(), self.bounds)?
+                    {
+                        return Err(wrong());
+                    }
                 }
                 let elements = collection.elements();
                 check_count(id, *size, elements.len())?;
@@ -502,10 +519,17 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
                 Children::Sequence(*order, elements.iter().enumerate())
             }
             (Shape::Map { size, .. }, Value::Map(map)) => {
-                if self.checking
-                    && !matches!(domain, Some(ValueType::Map(expected)) if map.map_type() == &**expected)
-                {
-                    return Err(wrong());
+                if self.checking {
+                    let Some(ValueType::Map(expected)) = domain else {
+                        return Err(wrong());
+                    };
+                    let actual = map.map_type();
+                    if expected.bound() != actual.bound()
+                        || expected.key() != actual.key()
+                        || !same_descriptors(expected.values(), actual.values(), self.bounds)?
+                    {
+                        return Err(wrong());
+                    }
                 }
                 let entries = map.entries();
                 check_count(id, *size, entries.len())?;
@@ -765,6 +789,36 @@ fn membership_stop(failure: NumericMembershipFailure) -> Stop {
             needed: Needed::Exact(measured_bits),
         },
         NumericMembershipFailure::Cancelled(cause) => Stop::Cancelled { cause },
+    }
+}
+
+fn same_descriptors(
+    mut left: &ValueType,
+    mut right: &ValueType,
+    bounds: &Bounds,
+) -> Result<bool, Stop> {
+    // Exact shares the child descriptors of copied types. Stop at the shared
+    // tail so a deeply nested value need not compare its full type at each node.
+    loop {
+        bounds.poll()?;
+        if std::ptr::eq(left, right) {
+            return Ok(true);
+        }
+        (left, right) = match (left, right) {
+            (ValueType::Option(a), ValueType::Option(b)) => (a.payload(), b.payload()),
+            (ValueType::Collection(a), ValueType::Collection(b))
+                if a.kind() == b.kind() && a.bound() == b.bound() =>
+            {
+                (a.element(), b.element())
+            }
+            (ValueType::Map(a), ValueType::Map(b))
+                if a.bound() == b.bound() && a.key() == b.key() =>
+            {
+                (a.values(), b.values())
+            }
+            (ValueType::Collection(_) | ValueType::Map(_), _) => return Ok(false),
+            _ => return Ok(left == right),
+        };
     }
 }
 
