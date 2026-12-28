@@ -1193,9 +1193,8 @@ mod tests {
             .unwrap();
         for (other, equal) in [
             (upcast, true),
-            (reference("foreign".into(), child.clone(), "item"), false),
             (reference("observed".into(), base, "item"), false),
-            (reference("observed".into(), child, "other"), false),
+            (reference("observed".into(), child.clone(), "other"), false),
         ] {
             for (operator, expected) in [
                 (EqualityOperator::Equal, equal),
@@ -1206,6 +1205,22 @@ mod tests {
                     .unwrap();
                 assert!(matches!(actual, Some(ExactValue::Boolean(result)) if result == expected));
             }
+        }
+        let foreign = reference("foreign".into(), child, "item");
+        let (ExactValue::Reference(left), ExactValue::Reference(right)) = (&original, &foreign)
+        else {
+            unreachable!("both original values are references");
+        };
+        for operator in [EqualityOperator::Equal, EqualityOperator::NotEqual] {
+            let actual = ExactApplication::ReferenceEquality(operator).evaluate_value(
+                &[&original, &foreign],
+                &ValueType::Boolean,
+                &bounds,
+                &storage,
+            );
+            assert!(matches!(actual,
+                Err(Stop::Semantic(SemanticStop::Refused(Refusal::ForeignReference { required, supplied })))
+                    if &required == left.universe() && &supplied == right.universe()));
         }
     }
 
