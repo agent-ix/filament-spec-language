@@ -226,7 +226,7 @@ pub struct ProductKey {
 
 impl ProductKey {
     /// Build an ordered product key from rows owned by `arena`.
-    #[implements("FR-101-AC-22")]
+    #[implements("FR-101-AC-21")]
     pub fn new(arena: &ModelRowArena, rows: Vec<ModelRowId>) -> Result<Self, ModelRowError> {
         if rows.iter().any(|row| !arena.owns(row)) {
             return Err(ModelRowError::WrongOwner);
@@ -239,13 +239,13 @@ impl ProductKey {
 
     /// The ordered row handles in this product key.
     #[must_use]
-    #[implements("FR-101-AC-22")]
+    #[implements("FR-101-AC-21")]
     pub fn rows(&self) -> &[ModelRowId] {
         &self.rows
     }
 
     /// Compare product keys across owners by exact component rows.
-    #[implements("FR-101-AC-22")]
+    #[implements("FR-101-AC-21")]
     pub fn structurally_eq(
         &self,
         left_arena: &ModelRowArena,
@@ -303,7 +303,7 @@ mod tests {
         assert_eq!(right.get(&left_a), Err(ModelRowError::WrongOwner));
     }
 
-    #[trace("FR-101-AC-22")]
+    #[trace("FR-101-AC-21")]
     #[test]
     fn product_keys_preserve_order_and_compare_rows_across_owners() {
         let left = ModelRowArena::new();
