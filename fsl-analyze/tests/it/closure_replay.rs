@@ -399,40 +399,21 @@ fn exact_transition_replay_rejects_nested_option_with_missing_reference() {
         .find(|(_, name, _)| *name == "setTo")
         .map(|(_, _, operation)| operation.to_owned())
         .expect("setTo is declared");
-    let valid = system
+    let receiver = system
         .successors(&initial, &mut exec)
         .expect("the state expands")
         .successors
         .into_iter()
-        .find(|(transition, _)| {
-            transition.operation() == operation
-                && serde_json::from_str::<serde_json::Value>(&transition.arguments()[0])
-                    .is_ok_and(|value| value["value"].is_object())
-        })
-        .map(|(transition, _)| transition)
-        .expect("a present optional reference is enabled");
-    let mut argument: serde_json::Value =
-        serde_json::from_str(&valid.arguments()[0]).expect("canonical option argument");
-    fn replace_identity(value: &mut serde_json::Value) -> bool {
-        match value {
-            serde_json::Value::Object(fields) => {
-                if fields.get("type").and_then(serde_json::Value::as_str) == Some("reference") {
-                    fields.insert("identity".to_owned(), serde_json::json!("missing"));
-                    return true;
-                }
-                fields.values_mut().any(replace_identity)
-            }
-            serde_json::Value::Array(values) => values.iter_mut().any(replace_identity),
-            _ => false,
-        }
-    }
-    assert!(
-        replace_identity(&mut argument),
-        "the argument contains a reference"
-    );
+        .next()
+        .and_then(|(transition, _)| transition.receiver().map(str::to_owned))
+        .expect("the state has a native receiver");
+    let mut reference: serde_json::Value =
+        serde_json::from_str(&receiver).expect("canonical receiver reference");
+    reference["identity"] = serde_json::json!("missing");
+    let argument = serde_json::json!({"type": "option", "value": reference});
     let forged = ModelTransition::new(
         operation,
-        valid.receiver().map(str::to_owned),
+        Some(receiver),
         vec![serde_json::to_string(&argument).expect("forged option argument")],
         filament_canonical::Limits::new(u64::MAX),
     )
@@ -464,7 +445,7 @@ fn exact_transition_replay_admits_reference_to_present_subtype() {
             "displayName": "Derived",
             "kind": {"module": counter::PACKAGE, "name": "object_type"},
             "roles": [],
-            "origin": {"generated": {"generatorIdentity": "Derived", "generatorVersion": "1.0.0", "inputIdentities": ["Derived"]}},
+            "origin": {"generated": {"generatorIdentity": derived_type, "generatorVersion": "1.0.0", "inputIdentities": [derived_type]}},
             "constraints": [], "extensions": [], "unknownPolicy": "reject",
             "supertypes": [counter_type], "fields": [], "operations": [], "relationships": []
         }));
