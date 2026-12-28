@@ -246,7 +246,6 @@ mod tests {
     #[trace("FR-226-AC-13")]
     #[test]
     fn path_cache_roots_remain_separate_for_each_exact_origin() {
-        let row = protocol_location("Claim", &[1, 2]);
         let mut left_cache = LocationPathCache::new("Claim");
         let mut right_cache = LocationPathCache::new("Claim");
 
@@ -255,6 +254,76 @@ mod tests {
 
         assert_eq!(left.path(), right.path());
         assert!(!left.shares_chain_with(&right));
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn swapped_path_rows_keep_their_original_path_identity() {
+        let mut cache = LocationPathCache::new("Claim");
+        let later = admitted_location(&mut cache, "Claim", &[1, 2, 4]);
+        let earlier = admitted_location(&mut cache, "Claim", &[1, 2, 3]);
+
+        assert_eq!(later.path(), [1, 2, 4]);
+        assert_eq!(earlier.path(), [1, 2, 3]);
+        assert!(!later.shares_chain_with(&earlier));
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn deep_protocol_paths_are_built_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let path = vec![1; 20_000];
+                let mut cache = LocationPathCache::new("Claim");
+                let location = admitted_location(&mut cache, "Claim", &path);
+                assert_eq!(location.depth(), path.len());
+            })
+            .expect("small-stack test thread starts")
+            .join()
+            .expect("protocol path construction stays iterative");
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn protocol_path_scale_records_prefixes_links_peak_decode_and_total_time() {
+        use std::time::Instant;
+
+        for count in [1_000, 2_000, 4_000] {
+            let rows: Vec<_> = (0..count)
+                .map(|ordinal| protocol_location("Claim", &[1, ordinal]))
+                .collect();
+            let bytes = serde_json::to_vec(&rows).expect("path rows serialize");
+            let started = Instant::now();
+            let mut result = None;
+            let measured = allocation_counter::measure(|| {
+                let decode_started = Instant::now();
+                let decoded: Vec<CheckedProtocolLocation> =
+                    serde_json::from_slice(&bytes).expect("path rows decode");
+                let decode = decode_started.elapsed();
+
+                let mut cache = LocationPathCache::new("Claim");
+                for row in &decoded {
+                    let location = Admission(None)
+                        .location(row, &mut cache)
+                        .unwrap_or_else(|_| panic!("valid protocol path admits"));
+                    drop(location);
+                }
+                let links = cache.links.len + cache.ordinals.len();
+                result = Some((count + 1, links, decode));
+            });
+            let total = started.elapsed();
+            let (distinct_prefixes, links, decode) =
+                result.expect("the measurement records its counters");
+            assert_eq!(links, distinct_prefixes);
+            assert!(links <= PATH_INDEX_MAX_ENTRIES + 2);
+            eprintln!(
+                "protocol_path_scale rows={count} distinct_prefixes={distinct_prefixes} links={links} peak_bytes={} decode_us={} total_us={}",
+                measured.bytes_max,
+                decode.as_micros(),
+                total.as_micros(),
+            );
+        }
     }
 
     #[trace("FR-226-AC-13")]
