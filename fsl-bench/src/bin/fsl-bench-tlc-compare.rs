@@ -481,7 +481,12 @@ fn action(preconditions: &[String], changes: &[(&str, i64)]) -> (String, Vec<Str
         terms.push(format!("self.{variable} = {value}"));
         modifies.push((*variable).to_owned());
     }
-    (format!("({})", terms.join(" and ")), modifies)
+    let expression = if terms.is_empty() {
+        "true".to_owned()
+    } else {
+        format!("({})", terms.join(" and "))
+    };
+    (expression, modifies)
 }
 
 fn run_tlc(family: Family, size: usize, jar: &Path) -> Result<Measurement, String> {
