@@ -6,10 +6,9 @@ use filament_contract_model::{
 };
 use fsl_proof_ir::rule::RuleKind;
 use fsl_proof_ir::term::{
-    prepare_member, Bounds as ProofBounds, DiagnosticCode, Invocation, MemberSource, Phase,
-    Resolved, SiteEntry,
+    prepare_member, Bounds as ProofBounds, DiagnosticCode, Invocation, MemberSource, Resolved,
+    SiteEntry,
 };
-use filament_exact::ValueType;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -408,9 +407,9 @@ fn invariant_proof_members_keep_initialization_then_the_checked_operation_order(
 fn postcondition_member_joins_the_original_linked_frame() {
     let domain = fixture::document();
     let mut source = super::package(
-        "post Updated using v on M::ConfigVersion::attemptUpdate { result = true }\n\
+        "post Updated using v on M::ConfigVersion::attemptUpdate { true }\n\
          abstraction A using v {\n\
-           operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"store\" (n to \"count\" means Integer, m to \"limit\" means Integer) result means Boolean;\n\
+           operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"store\" (n to \"count\" means Integer, m to \"limit\" means Integer);\n\
          }\n",
     );
     let (bind_bounds, bind_storage) = limits();
@@ -501,16 +500,6 @@ fn postcondition_member_joins_the_original_linked_frame() {
         .site_entries()
         .iter()
         .any(|entry| matches!(entry, SiteEntry::Call(_))));
-    let result_site = prepared
-        .program()
-        .sites()
-        .find(|site| site.read().call_result().is_some())
-        .expect("the linked call retains its typed result site");
-    let result = result_site.read().call_result().unwrap();
-    assert_eq!(result_site.read().phase(), Phase::Result);
-    assert_eq!(result_site.read().domain().exact(), Some(&ValueType::Boolean));
-    assert!(core::ptr::eq(result.frame(), frame));
-    assert!(result.binding().is_some());
 
     let mut substituted_frame = frame.clone();
     substituted_frame.operation = "differentOperation".into();
