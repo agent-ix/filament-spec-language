@@ -79,9 +79,9 @@ Different complete product tuples stay distinct even when their concrete
 model bytes match. Identical observation and enabledness contexts may share
 raw application enumeration; any changed enabledness-relevant component
 prevents sharing. False and undecided preconditions are not enabled, and
-undecided outcomes retain their FR-120 finding. A postcondition or product
-Product-predicate rejection preserves its model transition but contributes no
-product edge. Postcondition rejection contributes no model transition. Fairness and
+undecided outcomes retain their FR-120 finding. A product-predicate rejection
+preserves its model transition but contributes no product edge. Postcondition
+rejection contributes no model transition. Fairness and
 deadlock observe the FR-120 model-transition set before product filtering,
 including protocol-cut rules. Both adapters agree with the exact generic route on
 ordered identities, edges, findings, diagnostics,
