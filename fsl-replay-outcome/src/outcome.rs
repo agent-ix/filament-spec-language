@@ -3400,6 +3400,7 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
         fields: None,
         value_path: None,
         occurrence_index: None,
+        detail: None,
     } = cause
     else {
         return Err(NativeProtocolPrefixRefusal::Fault(
