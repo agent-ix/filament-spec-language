@@ -124,7 +124,7 @@ fn run_matrix(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    println!("family,n,qsl_states,qsl_edges,qsl_end_to_end_states_s,qsl_peak_rss_kib,qsl_workers,tlc_states,tlc_java_process_states_s,tlc_peak_rss_kib,tlc_workers,tlc_version,expected_states,counts_match");
+    println!("family,n,qsl_states,qsl_edges,qsl_end_to_end_states_s,qsl_peak_rss_kib,qsl_workers,tlc_states,tlc_successors,tlc_java_process_states_s,tlc_peak_rss_kib,tlc_workers,tlc_version,expected_states,counts_match");
     let mut failed = false;
     for family in [Family::TwoPhaseCommit, Family::Mutex] {
         for size in SIZES {
@@ -193,7 +193,7 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
     let expected = family.expected_states(size);
     let matches = qsl.states == tlc.states && qsl.states == expected;
     println!(
-        "{},{size},{},{},{:.3},{},{},{},{:.3},{},{},{},{expected},{matches}",
+        "{},{size},{},{},{:.3},{},{},{},{},{:.3},{},{},{},{expected},{matches}",
         family.label(),
         qsl.states,
         qsl.edges,
@@ -202,6 +202,7 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
             .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
         qsl.workers,
         tlc.states,
+        tlc.edges,
         tlc.states_per_second(),
         tlc.peak_rss_kib
             .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
@@ -562,11 +563,11 @@ fn run_tlc(family: Family, size: usize, jar: &Path) -> Result<Measurement, Strin
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    let (states, elapsed_secs, peak_rss_kib, version) =
+    let (states, successors, elapsed_secs, peak_rss_kib, version) =
         parse_tlc_measurement(&output.stdout, &output.stderr)?;
     Ok(Measurement {
         states,
-        edges: 0,
+        edges: successors,
         elapsed_secs,
         peak_rss_kib,
         workers: 1,
@@ -628,7 +629,7 @@ fn verify_jar(jar: &Path) -> Result<(), String> {
 fn parse_tlc_measurement(
     stdout: &[u8],
     stderr: &[u8],
-) -> Result<(u64, f64, Option<u64>, String), String> {
+) -> Result<(u64, u64, f64, Option<u64>, String), String> {
     let stdout = String::from_utf8_lossy(stdout);
     let stderr = String::from_utf8_lossy(stderr);
     let output = format!("{stdout}\n{stderr}");
@@ -651,11 +652,23 @@ fn parse_tlc_measurement(
                 .copied()
         })
         .ok_or_else(|| "TLC did not report distinct states".to_owned())?;
+    let generated_word = output
+        .lines()
+        .find(|line| line.contains(" states generated"))
+        .and_then(|line| line.split_whitespace().next())
+        .ok_or_else(|| "TLC did not report generated states".to_owned())?;
     let words: Vec<&str> = output.split_whitespace().collect();
     let states = count_word
         .replace(',', "")
         .parse::<u64>()
         .map_err(|error| format!("invalid TLC distinct states: {error}"))?;
+    let generated = generated_word
+        .replace(',', "")
+        .parse::<u64>()
+        .map_err(|error| format!("invalid TLC generated states: {error}"))?;
+    let successors = generated
+        .checked_sub(1)
+        .ok_or_else(|| "TLC generated-state count omitted its initial state".to_owned())?;
     let peak_rss_kib = words
         .iter()
         .find_map(|word| word.strip_prefix("peak_rss_kib="))
@@ -671,7 +684,7 @@ fn parse_tlc_measurement(
         .ok_or_else(|| "GNU time did not report TLC elapsed seconds".to_owned())?
         .parse::<f64>()
         .map_err(|error| format!("invalid TLC elapsed seconds: {error}"))?;
-    Ok((states, elapsed_secs, peak_rss_kib, version))
+    Ok((states, successors, elapsed_secs, peak_rss_kib, version))
 }
 
 fn parse_u64(value: Option<&str>, label: &str) -> Result<u64, String> {
