@@ -342,7 +342,7 @@ fn exact_transition_replay_rejects_argument_outside_random_support() {
         .operations()
         .into_iter()
         .find(|(_, name, _)| *name == "setTo")
-        .map(|(_, name, text)| (name, text))
+        .map(|(_, name, text)| (name.to_owned(), text.to_owned()))
         .expect("setTo is declared");
     let valid = system
         .successors(&initial, &mut exec)
@@ -354,7 +354,7 @@ fn exact_transition_replay_rejects_argument_outside_random_support() {
         .expect("the supported setTo value is enabled");
     assert_eq!(valid.arguments(), [r#"{"type":"integer","value":"0"}"#]);
     let outside_support = ModelTransition::new(
-        text.to_owned(),
+        text,
         valid.receiver().map(str::to_owned),
         vec![r#"{"type":"integer","value":"1"}"#.to_owned()],
         filament_canonical::Limits::new(u64::MAX),
@@ -395,6 +395,7 @@ fn exact_transition_replay_rejects_nested_option_with_missing_reference() {
         .operations()
         .into_iter()
         .find(|(_, name, _)| *name == "setTo")
+        .map(|(_, _, operation)| operation.to_owned())
         .expect("setTo is declared");
     let valid = system
         .successors(&initial, &mut exec)
@@ -428,7 +429,7 @@ fn exact_transition_replay_rejects_nested_option_with_missing_reference() {
         "the argument contains a reference"
     );
     let forged = ModelTransition::new(
-        operation.to_owned(),
+        operation,
         valid.receiver().map(str::to_owned),
         vec![serde_json::to_string(&argument).expect("forged option argument")],
         filament_canonical::Limits::new(u64::MAX),
@@ -496,6 +497,7 @@ fn exact_transition_replay_admits_reference_to_present_subtype() {
         .operations()
         .into_iter()
         .find(|(_, name, _)| *name == "setTo")
+        .map(|(_, _, operation)| operation.to_owned())
         .expect("setTo is declared");
     let transition = system
         .successors(&initial, &mut exec)
