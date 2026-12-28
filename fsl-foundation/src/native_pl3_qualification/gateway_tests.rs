@@ -13,7 +13,9 @@ use super::{Binding, FrameBudget, FrameError, Kind, NativeCallCodec, NativeCallW
 
 #[path = "gateway_fixture.rs"]
 mod fixture;
-use fixture::{binding, bounds, exchange_budget, Owners, FUNCTION, REQUEST_ID};
+use fixture::{
+    binding, bounds, exchange_budget, owners, owners_with_registry, FUNCTION, REQUEST_ID,
+};
 
 #[test]
 #[trace("FR-1059-AC-3", "FR-1059-AC-4", "FR-1059-AC-6")]
@@ -21,12 +23,14 @@ fn native_call_correlates_before_decoding_and_retains_the_typed_refusal() {
     let parent_bounds = bounds(Cancel::new());
     let parent_storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
     let parent_wire = WireLimits::new(&parent_bounds, &parent_storage);
-    let parent_owners = Owners::default();
+    let parent_types = filament_semantic_value::declaration::TypeEnvironment::default();
+    let parent_owners = owners(&parent_bounds, &parent_storage, &parent_types);
     let parent = NativeCallCodec::new(&parent_owners, parent_wire);
 
     let child_bounds = bounds(Cancel::new());
     let child_storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
-    let child_owners = Owners::default();
+    let child_types = filament_semantic_value::declaration::TypeEnvironment::default();
+    let child_owners = owners(&child_bounds, &child_storage, &child_types);
     let child = NativeCallCodec::new(
         &child_owners,
         WireLimits::new(&child_bounds, &child_storage),
@@ -103,7 +107,7 @@ fn native_call_correlates_before_decoding_and_retains_the_typed_refusal() {
         ),
         Err(NativeCallWireError::Frame(FrameError::Trailing))
     ));
-    assert_eq!(parent_owners.reads.get(), 0);
+    assert_eq!(parent_owners.leaves().reads.get(), 0);
     assert_eq!(parent_storage.live(), baseline);
 
     let retained = parent
@@ -118,8 +122,291 @@ fn native_call_correlates_before_decoding_and_retains_the_typed_refusal() {
         retained.as_result(),
         Err(CallFailure::Input(InputRefusal::UnknownFunction(name))) if name == FUNCTION
     ));
-    assert_eq!(parent_owners.reads.get(), 1);
+    assert_eq!(parent_owners.leaves().reads.get(), 1);
     assert_eq!(parent_storage.live(), baseline + FUNCTION.len() as u64);
     drop(retained);
     assert_eq!(parent_storage.live(), baseline);
+}
+
+#[test]
+#[trace("FSL-FR-1059-AC-3", "FSL-FR-1059-AC-4")]
+fn registered_family_results_round_trip_every_public_field() {
+    use std::collections::BTreeMap;
+
+    use filament_canonical::{Limits, Writer};
+    use filament_eval::result_wire::{self, ResultOwners};
+    use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
+    use filament_semantic_value::catalog::{
+        projection, CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
+    };
+    use filament_semantic_value::incomplete::IncompleteCoded;
+    use filament_semantic_value::value_path::{
+        InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath,
+        ValuePathSubject,
+    };
+
+    use super::super::result_owner::{
+        FamilyResultCategory, FamilyResultDefinition, FamilyResultRegistry,
+    };
+
+    #[derive(Debug)]
+    struct Refusal {
+        fields: BTreeMap<&'static str, String>,
+    }
+    impl CatalogCoded for Refusal {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("fixture_refusal", "checked-cause")
+        }
+        fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
+            Some(self.fields.clone())
+        }
+        fn project_catalog_fields(
+            &self,
+            output: &mut projection::FieldFormatter<'_>,
+        ) -> Result<Option<()>, projection::ProjectionFailure> {
+            for (name, value) in &self.fields {
+                output.text(name, value)?;
+            }
+            Ok(Some(()))
+        }
+    }
+
+    #[derive(Debug)]
+    struct Undefined {
+        fields: BTreeMap<&'static str, String>,
+    }
+    impl UndefinedCoded for Undefined {
+        fn undefined_record(&self) -> UndefinedRecord {
+            UndefinedRecord {
+                reason: UndefinedReason::OnlyNotOne,
+                fields: self.fields.clone(),
+            }
+        }
+
+        fn project_undefined_record(
+            &self,
+            output: &mut projection::FieldFormatter<'_>,
+        ) -> Result<UndefinedReason, projection::ProjectionFailure> {
+            for (name, value) in &self.fields {
+                output.text(name, value)?;
+            }
+            Ok(UndefinedReason::OnlyNotOne)
+        }
+    }
+
+    #[derive(Debug)]
+    struct Incomplete {
+        fields: BTreeMap<&'static str, String>,
+        path: Option<RuntimeValuePath>,
+    }
+    impl IncompleteCoded for Incomplete {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("fixture_incomplete", "missing-input")
+        }
+        fn value_path(&self) -> Option<&RuntimeValuePath> {
+            self.path.as_ref()
+        }
+        fn occurrence_index(&self) -> Option<usize> {
+            Some(9)
+        }
+        fn project_incomplete_fields(
+            &self,
+            output: &mut projection::FieldFormatter<'_>,
+        ) -> Result<Option<()>, projection::ProjectionFailure> {
+            for (name, value) in &self.fields {
+                output.text(name, value)?;
+            }
+            Ok(Some(()))
+        }
+    }
+
+    const DEFINITIONS: &[FamilyResultDefinition] = &[
+        FamilyResultDefinition {
+            category: FamilyResultCategory::Refused,
+            code: "fixture_refusal",
+            cause: "checked-cause",
+            prefix: None,
+            fields: &["member"],
+        },
+        FamilyResultDefinition {
+            category: FamilyResultCategory::Undefined,
+            code: "only-not-one",
+            cause: "only-not-one",
+            prefix: None,
+            fields: &["population"],
+        },
+        FamilyResultDefinition {
+            category: FamilyResultCategory::Incomplete,
+            code: "fixture_incomplete",
+            cause: "missing-input",
+            prefix: None,
+            fields: &["index"],
+        },
+    ];
+
+    fn round_trip(
+        case: &str,
+        owners: &impl ResultOwners,
+        evaluation: Evaluation,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> filament_eval::result_wire::RetainedResult {
+        let mut bytes = Vec::new();
+        let mut writer = Writer::new(&mut bytes, Limits::new(8192));
+        result_wire::write_result(&Ok(evaluation), owners, &mut writer)
+            .unwrap_or_else(|error| panic!("{case} write failed: {error}"));
+        writer.finish().unwrap();
+        let document = filament_canonical::read(&bytes, 8192).unwrap();
+        result_wire::read_result(document.root(), owners, bounds, storage)
+            .unwrap_or_else(|error| panic!("{case} read failed: {error}"))
+    }
+
+    fn make_eval(result: FamilyResult) -> Evaluation {
+        Evaluation {
+            outcome: FamilyOutcome::FamilyEvaluated(result),
+            location: None,
+            losses: Vec::new(),
+            stop: None,
+            peak_live_occurrences: 0,
+        }
+    }
+
+    fn fields(name: &'static str, value: &str) -> BTreeMap<&'static str, String> {
+        BTreeMap::from([(name, value.to_owned())])
+    }
+
+    let bounds = bounds(Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+    let types = filament_semantic_value::declaration::TypeEnvironment::default();
+    let registry = FamilyResultRegistry::new(DEFINITIONS).unwrap();
+    let owners = owners_with_registry(&bounds, &storage, &types, registry);
+
+    let retained = round_trip(
+        "refused",
+        &owners,
+        make_eval(FamilyResult::Refused(Box::new(Refusal {
+            fields: fields("member", "customer-7"),
+        }))),
+        &bounds,
+        &storage,
+    );
+    let Ok(evaluation) = retained.as_result() else {
+        panic!("family refusal changed to a call failure");
+    };
+    let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(refusal)) = &evaluation.outcome else {
+        panic!("family refusal category changed");
+    };
+    assert_eq!(
+        refusal.catalog_code(),
+        CatalogCode::new("fixture_refusal", "checked-cause")
+    );
+    assert_eq!(
+        refusal.catalog_fields(),
+        Some(fields("member", "customer-7"))
+    );
+    drop(retained);
+
+    let retained = round_trip(
+        "undefined",
+        &owners,
+        make_eval(FamilyResult::Undefined(Box::new(Undefined {
+            fields: fields("population", "customers"),
+        }))),
+        &bounds,
+        &storage,
+    );
+    let Ok(evaluation) = retained.as_result() else {
+        panic!("family undefined changed to a call failure");
+    };
+    let FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(undefined)) = &evaluation.outcome
+    else {
+        panic!("family undefined category changed");
+    };
+    assert_eq!(undefined.catalog_code(), "only-not-one");
+    assert_eq!(
+        undefined.undefined_record(),
+        UndefinedRecord {
+            reason: UndefinedReason::OnlyNotOne,
+            fields: fields("population", "customers"),
+        }
+    );
+    drop(retained);
+
+    let retained = round_trip(
+        "incomplete without path",
+        &owners,
+        make_eval(FamilyResult::Incomplete(Box::new(Incomplete {
+            fields: fields("index", "9"),
+            path: None,
+        }))),
+        &bounds,
+        &storage,
+    );
+    let Ok(evaluation) = retained.as_result() else {
+        panic!("family incomplete changed to a call failure");
+    };
+    let FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(incomplete)) = &evaluation.outcome
+    else {
+        panic!("family incomplete category changed");
+    };
+    assert_eq!(
+        incomplete.catalog_code(),
+        CatalogCode::new("fixture_incomplete", "missing-input")
+    );
+    assert_eq!(incomplete.occurrence_index(), Some(9));
+    assert!(incomplete.value_path().is_none());
+    let projected =
+        projection::incomplete_fields(incomplete.as_ref(), &bounds, &storage, &mut |_| {
+            Ok::<_, filament_exact::Stop>(())
+        })
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(projected.get("index"), Some("9"));
+    drop(retained);
+
+    let expected_path = RuntimeValuePath {
+        observation: ObservationIdentity {
+            authority: "fixture-authority".to_owned(),
+            identity: "fixture-observation".to_owned(),
+        },
+        subject: ValuePathSubject::Invocation {
+            invocation: InvocationIdentity::Observation(ObservationIdentity {
+                authority: "fixture-authority".to_owned(),
+                identity: "fixture-invocation".to_owned(),
+            }),
+            binding: InvocationBinding::Result,
+        },
+        steps: Vec::new(),
+    };
+    let retained = round_trip(
+        "incomplete with path",
+        &owners,
+        make_eval(FamilyResult::Incomplete(Box::new(Incomplete {
+            fields: fields("index", "9"),
+            path: Some(expected_path),
+        }))),
+        &bounds,
+        &storage,
+    );
+    let Ok(evaluation) = retained.as_result() else {
+        panic!("family incomplete changed to a call failure");
+    };
+    let FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(incomplete)) = &evaluation.outcome
+    else {
+        panic!("family incomplete category changed");
+    };
+    let path = incomplete.value_path().expect("value path must round-trip");
+    assert_eq!(path.observation.authority, "fixture-authority");
+    assert_eq!(path.observation.identity, "fixture-observation");
+    let ValuePathSubject::Invocation {
+        invocation: InvocationIdentity::Observation(invocation),
+        binding: InvocationBinding::Result,
+    } = &path.subject
+    else {
+        panic!("value path subject changed");
+    };
+    assert_eq!(invocation.authority, "fixture-authority");
+    assert_eq!(invocation.identity, "fixture-invocation");
+    assert!(path.steps.is_empty());
 }
