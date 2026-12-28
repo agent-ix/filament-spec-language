@@ -12,10 +12,64 @@ use ix_trace_rs::implements;
 struct OwnerTag;
 
 /// A row handle meaningful only in the arena that allocated it.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ModelRowId {
     owner: Arc<OwnerTag>,
+    data: Arc<Mutex<ArenaData>>,
     index: u64,
+}
+
+impl Clone for ModelRowId {
+    fn clone(&self) -> Self {
+        let mut data = self
+            .data
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let Some(row) = data
+            .rows
+            .get_mut(usize::try_from(self.index).expect("row index fits usize"))
+            .and_then(Option::as_mut)
+        {
+            row.references = row
+                .references
+                .checked_add(1)
+                .expect("live row reference count does not overflow");
+        }
+        Self {
+            owner: Arc::clone(&self.owner),
+            data: Arc::clone(&self.data),
+            index: self.index,
+        }
+    }
+}
+
+impl Drop for ModelRowId {
+    fn drop(&mut self) {
+        let Ok(index) = usize::try_from(self.index) else {
+            return;
+        };
+        let mut data = self
+            .data
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let Some(row) = data.rows.get_mut(index).and_then(Option::as_mut) else {
+            return;
+        };
+        row.references -= 1;
+        if row.references != 0 {
+            return;
+        }
+        let Some(row) = data.rows[index].take() else {
+            return;
+        };
+        if let Some(bucket) = data.buckets.get_mut(&row.hash) {
+            bucket.retain(|candidate| *candidate != self.index);
+            if bucket.is_empty() {
+                data.buckets.remove(&row.hash);
+            }
+        }
+        data.free_indices.push(self.index);
+    }
 }
 
 impl ModelRowId {
@@ -52,6 +106,8 @@ pub enum ModelRowError {
     Allocation,
     /// The arena exhausted its representable row offsets.
     OffsetOverflow,
+    /// The arena exhausted the reference count for a live row.
+    ReferenceOverflow,
     /// The supplied lease is smaller than the owned row.
     InsufficientLease,
     /// A product key contains a row from a different owner.
@@ -62,10 +118,18 @@ pub enum ModelRowError {
 
 #[derive(Debug)]
 struct ArenaData {
-    rows: Vec<Arc<[u8]>>,
-    leases: Vec<StorageLease>,
+    rows: Vec<Option<RowSlot>>,
+    free_indices: Vec<u64>,
     buckets: HashMap<u64, Vec<u64>>,
     hash: fn(&[u8]) -> u64,
+}
+
+#[derive(Debug)]
+struct RowSlot {
+    bytes: Vec<u8>,
+    references: usize,
+    hash: u64,
+    _lease: Option<StorageLease>,
 }
 
 /// An exact byte-row arena. Hashes select candidate rows only; every collision
@@ -90,12 +154,30 @@ impl ModelRowArena {
         Self::default()
     }
 
+    /// A conservative resident-byte estimate for one row plus an ordered
+    /// one-row product key. The arena wrapper itself is accounted by its
+    /// containing owner; this covers the shared allocation headers, first
+    /// index buckets, row metadata and row bytes.
+    #[must_use]
+    pub fn one_row_storage_bytes(row_bytes: usize) -> usize {
+        row_bytes
+            .saturating_add(std::mem::size_of::<OwnerTag>())
+            .saturating_add(std::mem::size_of::<Mutex<ArenaData>>())
+            .saturating_add(std::mem::size_of::<RowSlot>())
+            .saturating_add(std::mem::size_of::<Option<RowSlot>>())
+            .saturating_add(std::mem::size_of::<ModelRowId>())
+            .saturating_add(std::mem::size_of::<(u64, Vec<u64>)>())
+            .saturating_add(std::mem::size_of::<u64>().saturating_mul(2))
+            .saturating_add(std::mem::size_of::<usize>().saturating_mul(4))
+            .saturating_add(256)
+    }
+
     fn with_hash(hash: fn(&[u8]) -> u64) -> Self {
         Self {
             owner: Arc::new(OwnerTag),
             data: Arc::new(Mutex::new(ArenaData {
                 rows: Vec::new(),
-                leases: Vec::new(),
+                free_indices: Vec::new(),
                 buckets: HashMap::new(),
                 hash,
             })),
@@ -147,23 +229,39 @@ impl ModelRowArena {
         let hash = (data.hash)(&bytes);
         if let Some(indices) = data.buckets.get(&hash) {
             for index in indices {
-                if data.rows[*index as usize].as_ref() == bytes.as_slice() {
+                if data.rows[*index as usize]
+                    .as_ref()
+                    .is_some_and(|row| row.bytes.as_slice() == bytes.as_slice())
+                {
+                    let slot = data.rows[*index as usize]
+                        .as_mut()
+                        .expect("matching row stays present under arena lock");
+                    slot.references = slot
+                        .references
+                        .checked_add(1)
+                        .ok_or(ModelRowError::ReferenceOverflow)?;
                     return Ok(ModelRowId {
                         owner: Arc::clone(&self.owner),
+                        data: Arc::clone(&self.data),
                         index: *index,
                     });
                 }
             }
         }
-        let index = u64::try_from(data.rows.len()).map_err(|_| ModelRowError::OffsetOverflow)?;
-        data.rows
-            .try_reserve(1)
+        data.free_indices
+            .try_reserve(data.rows.len().saturating_add(1))
             .map_err(|_| ModelRowError::Allocation)?;
-        if lease.is_some() {
-            data.leases
+        let reused = data.free_indices.last().copied();
+        let index = if let Some(index) = reused {
+            index
+        } else {
+            let index =
+                u64::try_from(data.rows.len()).map_err(|_| ModelRowError::OffsetOverflow)?;
+            data.rows
                 .try_reserve(1)
                 .map_err(|_| ModelRowError::Allocation)?;
-        }
+            index
+        };
         match data.buckets.get_mut(&hash) {
             Some(bucket) => bucket
                 .try_reserve(1)
@@ -173,22 +271,40 @@ impl ModelRowArena {
                 .try_reserve(1)
                 .map_err(|_| ModelRowError::Allocation)?,
         }
-        data.rows.push(Arc::from(bytes));
-        if let Some(lease) = lease {
-            data.leases.push(lease);
+        if reused.is_some() {
+            let popped = data.free_indices.pop();
+            debug_assert_eq!(popped, reused);
+        }
+        let slot = RowSlot {
+            bytes,
+            references: 1,
+            hash,
+            _lease: lease,
+        };
+        let index_usize = usize::try_from(index).map_err(|_| ModelRowError::OffsetOverflow)?;
+        if index_usize == data.rows.len() {
+            data.rows.push(Some(slot));
+        } else {
+            data.rows[index_usize] = Some(slot);
         }
         let bucket = data.buckets.entry(hash).or_default();
         bucket.push(index);
         Ok(ModelRowId {
             owner: Arc::clone(&self.owner),
+            data: Arc::clone(&self.data),
             index,
         })
     }
 
-    /// Borrow an exact row through an owner-checked ID.
+    /// Borrow an exact row through an owner-checked ID while its storage lease
+    /// remains live.
     #[implements("FR-101-AC-21")]
-    pub fn get(&self, id: &ModelRowId) -> Result<Arc<[u8]>, ModelRowError> {
-        if !id.belongs_to(&self.owner) {
+    pub fn with_row<R>(
+        &self,
+        id: &ModelRowId,
+        use_row: impl FnOnce(&[u8]) -> R,
+    ) -> Result<R, ModelRowError> {
+        if !id.belongs_to(&self.owner) || !Arc::ptr_eq(&id.data, &self.data) {
             return Err(ModelRowError::WrongOwner);
         }
         let data = self
@@ -197,7 +313,8 @@ impl ModelRowArena {
             .unwrap_or_else(|poison| poison.into_inner());
         data.rows
             .get(usize::try_from(id.index).map_err(|_| ModelRowError::UnknownRow)?)
-            .cloned()
+            .and_then(Option::as_ref)
+            .map(|row| use_row(&row.bytes))
             .ok_or(ModelRowError::UnknownRow)
     }
 
@@ -209,7 +326,17 @@ impl ModelRowArena {
         other: &Self,
         right: &ModelRowId,
     ) -> Result<bool, ModelRowError> {
-        Ok(self.get(left)?.as_ref() == other.get(right)?.as_ref())
+        if Arc::ptr_eq(&self.data, &other.data) {
+            return Ok(left == right);
+        }
+        let left_bytes = self.with_row(left, |bytes| {
+            let mut copy = Vec::new();
+            copy.try_reserve_exact(bytes.len())
+                .map_err(|_| ModelRowError::Allocation)?;
+            copy.extend_from_slice(bytes);
+            Ok::<_, ModelRowError>(copy)
+        })??;
+        other.with_row(right, |bytes| bytes == left_bytes.as_slice())
     }
 
     fn owns(&self, id: &ModelRowId) -> bool {
@@ -218,10 +345,10 @@ impl ModelRowArena {
 }
 
 /// An ordered product of model rows under one owning arena.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ProductKey {
     owner: Arc<OwnerTag>,
-    rows: Arc<[ModelRowId]>,
+    rows: Vec<ModelRowId>,
 }
 
 impl ProductKey {
@@ -233,7 +360,7 @@ impl ProductKey {
         }
         Ok(Self {
             owner: Arc::clone(&arena.owner),
-            rows: Arc::from(rows),
+            rows,
         })
     }
 
@@ -300,7 +427,10 @@ mod tests {
         assert!(!left
             .structurally_eq(&left_b, &right, &right_a)
             .expect("different exact bytes stay distinct"));
-        assert_eq!(right.get(&left_a), Err(ModelRowError::WrongOwner));
+        assert_eq!(
+            right.with_row(&left_a, |_| ()),
+            Err(ModelRowError::WrongOwner)
+        );
     }
 
     #[trace("FR-101-AC-21")]
@@ -330,7 +460,7 @@ mod tests {
         assert_eq!(left_key.rows(), &[left_key.rows()[0].clone(), left_b]);
     }
 
-    #[trace("FR-101-AC-21")]
+    #[trace("FSpec-FR-418-AC-15")]
     #[test]
     fn row_lease_is_retained_once_and_released_with_the_arena() {
         let budget = StorageBudget::new(StorageClass::Workspace, 32);
@@ -344,6 +474,28 @@ mod tests {
         assert_eq!(row, duplicate);
         assert_eq!(budget.live(), 3, "duplicate rows retain one lease");
         drop(arena);
-        assert_eq!(budget.live(), 0, "dropping the arena releases its row");
+        assert_eq!(budget.live(), 3, "a live row handle owns its lease");
+        drop(row);
+        drop(duplicate);
+        assert_eq!(
+            budget.live(),
+            0,
+            "dropping the final handle releases its row"
+        );
+    }
+
+    #[trace("FR-101-AC-21")]
+    #[test]
+    fn released_row_offsets_return_to_the_free_queue() {
+        let arena = ModelRowArena::new();
+        let first = arena.intern(b"first").expect("row allocation");
+        let offset = first.offset();
+        drop(first);
+        let reused = arena.intern(b"second").expect("row allocation");
+        assert_eq!(reused.offset(), offset);
+        assert_eq!(
+            arena.with_row(&reused, |bytes| bytes.to_vec()),
+            Ok(b"second".to_vec())
+        );
     }
 }

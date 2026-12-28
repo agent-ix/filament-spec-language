@@ -71,7 +71,7 @@ impl ModelSystem<'_> {
     pub fn product_packing_conversion_bytes(&self, donor: &ModelSimState) -> usize {
         self.product_packing_shell_bytes(donor)
             .saturating_add(std::mem::size_of::<PreparedProductDirectory>())
-            .saturating_add(PRODUCT_RECORD_BYTES)
+            .saturating_add(ModelRowArena::one_row_storage_bytes(PRODUCT_RECORD_BYTES))
     }
 
     /// Initialize a complete packed sidecar without changing the original state.
@@ -119,11 +119,16 @@ impl ModelSystem<'_> {
             }
             Some(())
         })?;
-        let rows = ModelRowArena::new();
+        let rows = self.product_rows.get_or_init(ModelRowArena::new).clone();
         let Ok(row) = rows.intern(&record) else {
             return None;
         };
-        let Ok(key) = ProductKey::new(&rows, vec![row]) else {
+        let mut product_rows = Vec::new();
+        if product_rows.try_reserve_exact(1).is_err() {
+            return None;
+        }
+        product_rows.push(row);
+        let Ok(key) = ProductKey::new(&rows, product_rows) else {
             return None;
         };
         let prepared = PreparedProductDirectory(PackedProductDirectory {
@@ -158,7 +163,16 @@ impl ModelSystem<'_> {
             .key
             .rows()
             .first()
-            .and_then(|row| packed.rows.get(row).ok())
+            .and_then(|row| {
+                packed
+                    .rows
+                    .with_row(row, |bytes| {
+                        let mut archived = [0; PRODUCT_RECORD_BYTES];
+                        archived.copy_from_slice(bytes);
+                        archived
+                    })
+                    .ok()
+            })
             .expect("packed product has one archived row");
         let loan = Loan::new(state, donor, packed);
         let mut offset = 0;

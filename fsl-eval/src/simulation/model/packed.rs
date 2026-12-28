@@ -14,6 +14,7 @@ use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 
+use super::sim_state::PackedStateMetadata;
 use super::{ModelSimState, ModelStateProvenance};
 
 /// One immutable layout for the finite scalar state fields of a checked model.
@@ -23,14 +24,19 @@ use super::{ModelSimState, ModelStateProvenance};
 /// key bytes as their fallback representation.
 #[derive(Clone, Debug)]
 pub struct PackedLayout {
+    schema: Arc<PackedSchema>,
+    rows: ModelRowArena,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PackedSchema {
     populations: Vec<PackedPopulation>,
     bit_len: usize,
-    rows: ModelRowArena,
 }
 
 impl PartialEq for PackedLayout {
     fn eq(&self, other: &Self) -> bool {
-        self.populations == other.populations && self.bit_len == other.bit_len
+        self.schema == other.schema
     }
 }
 
@@ -41,11 +47,16 @@ impl Eq for PackedLayout {}
 pub struct PackedModelState {
     _rows: ModelRowArena,
     id: ModelRowId,
+    schema: Arc<PackedSchema>,
 }
 
 impl PartialEq for PackedModelState {
     fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
+        self.schema == other.schema
+            && self
+                ._rows
+                .structurally_eq(&self.id, &other._rows, &other.id)
+                .unwrap_or(false)
     }
 }
 
@@ -53,12 +64,23 @@ impl Eq for PackedModelState {}
 
 /// A packed model payload with the provenance needed to restore its simulator
 /// state exactly.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct PackedModelSnapshot {
     layout: Arc<PackedLayout>,
     state: PackedModelState,
     provenance: ModelStateProvenance,
+    metadata: PackedStateMetadata,
 }
+
+impl PartialEq for PackedModelSnapshot {
+    fn eq(&self, other: &Self) -> bool {
+        self.layout == other.layout
+            && self.state == other.state
+            && self.provenance == other.provenance
+    }
+}
+
+impl Eq for PackedModelSnapshot {}
 
 /// Canonical-byte fallback retained when the checked model has no finite
 /// packed layout or a particular state falls outside that layout.
@@ -95,6 +117,7 @@ impl PackedModelSnapshot {
                 state: packed,
                 layout,
                 provenance: state.provenance().clone(),
+                metadata: state.packed_metadata(),
             }))
     }
 
@@ -106,7 +129,13 @@ impl PackedModelSnapshot {
         Ok(self
             .layout
             .unpack(&self.state, bounds, storage)?
-            .map(|state| ModelSimState::from_packed_parts(state, self.provenance.clone())))
+            .map(|state| {
+                ModelSimState::from_packed_parts_with_metadata(
+                    state,
+                    self.provenance.clone(),
+                    self.metadata.clone(),
+                )
+            }))
     }
 }
 
@@ -260,8 +289,10 @@ impl PackedLayout {
             });
         }
         Ok(Some(Self {
-            populations: packed_populations,
-            bit_len,
+            schema: Arc::new(PackedSchema {
+                populations: packed_populations,
+                bit_len,
+            }),
             rows: ModelRowArena::new(),
         }))
     }
@@ -278,10 +309,11 @@ impl PackedLayout {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<PackedModelState>, Stop> {
-        if !state.extents.is_empty() || state.populations.len() != self.populations.len() {
+        if !state.extents.is_empty() || state.populations.len() != self.schema.populations.len() {
             return Ok(None);
         }
         let byte_len = self
+            .schema
             .bit_len
             .checked_add(7)
             .map(|bits| bits / 8)
@@ -290,13 +322,14 @@ impl PackedLayout {
                     requested_bytes: usize::MAX,
                 })
             })?;
+        bounds.poll()?;
         let lease = storage.reserve(u64::try_from(byte_len).unwrap_or(u64::MAX))?;
         let mut writer = BitWriter::with_capacity(byte_len).map_err(|()| {
             Stop::Physical(filament_exact::PhysicalStop::Allocation {
                 requested_bytes: byte_len,
             })
         })?;
-        for population in &self.populations {
+        for population in &self.schema.populations {
             bounds.poll()?;
             let Some(members) = state.populations.get(&population.key) else {
                 return Ok(None);
@@ -362,10 +395,11 @@ impl PackedLayout {
         }
         if state.populations.keys().any(|key| {
             !self
+                .schema
                 .populations
                 .iter()
                 .any(|population| population.key == *key)
-        }) || writer.bit_len != self.bit_len
+        }) || writer.bit_len != self.schema.bit_len
         {
             return Ok(None);
         }
@@ -378,6 +412,7 @@ impl PackedLayout {
             }
             Err(
                 ModelRowError::OffsetOverflow
+                | ModelRowError::ReferenceOverflow
                 | ModelRowError::WrongOwner
                 | ModelRowError::UnknownRow
                 | ModelRowError::InsufficientLease,
@@ -388,6 +423,7 @@ impl PackedLayout {
         Ok(Some(PackedModelState {
             _rows: self.rows.clone(),
             id,
+            schema: Arc::clone(&self.schema),
         }))
     }
 
@@ -404,13 +440,26 @@ impl PackedLayout {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<ModelState>, Stop> {
-        let bytes = match self.rows.get(&packed.id) {
-            Ok(bytes) => bytes,
-            Err(_) => return Ok(None),
-        };
-        let mut reader = BitReader::new(&bytes, self.bit_len);
+        if self.schema != packed.schema {
+            return Ok(None);
+        }
+        match packed._rows.with_row(&packed.id, |bytes| {
+            self.unpack_bytes(bytes, bounds, storage)
+        }) {
+            Ok(restored) => restored,
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn unpack_bytes(
+        &self,
+        bytes: &[u8],
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<ModelState>, Stop> {
+        let mut reader = BitReader::new(bytes, self.schema.bit_len);
         let mut populations = BTreeMap::new();
-        for population in &self.populations {
+        for population in &self.schema.populations {
             bounds.poll()?;
             let mut members = BTreeMap::new();
             for object in &population.objects {
@@ -472,10 +521,12 @@ impl PackedLayout {
             }
             populations.insert(population.key.clone(), Arc::new(members));
         }
-        Ok((reader.bit_index == self.bit_len).then_some(ModelState {
-            populations,
-            extents: Vec::new(),
-        }))
+        Ok(
+            (reader.bit_index == self.schema.bit_len).then_some(ModelState {
+                populations,
+                extents: Vec::new(),
+            }),
+        )
     }
 }
 

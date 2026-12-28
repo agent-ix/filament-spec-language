@@ -36,13 +36,21 @@ pub struct ModelSimState {
     canonical_key: Arc<KeyMemo>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct KeyMemo {
     key: OnceLock<Arc<StateKey>>,
     encoding: Mutex<()>,
     /// The run's cache reservation for a key published as an optional
     /// cache entry, released with the last state sharing this memo.
     lease: OnceLock<filament_exact::StorageLease>,
+}
+
+/// Native identity custody that a packed snapshot must preserve verbatim.
+#[derive(Clone, Debug)]
+pub(super) struct PackedStateMetadata {
+    origin_indices: Option<ReferenceOriginIndices>,
+    origin_writes: Option<Arc<ReferenceOriginWrites>>,
+    canonical_key: Arc<KeyMemo>,
 }
 
 impl std::fmt::Debug for ModelSimState {
@@ -88,6 +96,28 @@ impl ModelSimState {
 
     pub(super) fn from_packed_parts(state: ModelState, provenance: ModelStateProvenance) -> Self {
         Self::new(state, provenance)
+    }
+
+    pub(super) fn packed_metadata(&self) -> PackedStateMetadata {
+        PackedStateMetadata {
+            origin_indices: self.origin_indices.clone(),
+            origin_writes: self.origin_writes.clone(),
+            canonical_key: Arc::clone(&self.canonical_key),
+        }
+    }
+
+    pub(super) fn from_packed_parts_with_metadata(
+        state: ModelState,
+        provenance: ModelStateProvenance,
+        metadata: PackedStateMetadata,
+    ) -> Self {
+        Self {
+            state,
+            provenance,
+            origin_indices: metadata.origin_indices,
+            origin_writes: metadata.origin_writes,
+            canonical_key: metadata.canonical_key,
+        }
     }
 
     pub(super) fn with_provenance(mut self, provenance: ModelStateProvenance) -> Self {

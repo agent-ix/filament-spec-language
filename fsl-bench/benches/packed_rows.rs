@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Production packed-state work and synthetic exact row-index candidates.
+
+use std::collections::{HashMap, HashSet};
+
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use fsl_bench::{mc, route};
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PackedLayout, PackedModelState};
+use fsl_eval_kernel::model_rows::ModelRowArena;
+
+const FIELD_TOTALS: [usize; 4] = [100, 200, 400, 800];
+const OBJECT_SHAPES: [(usize, usize); 3] = [(1, 400), (100, 4), (400, 1)];
+
+fn new_system<'a>(
+    world: &'a fsl_bench::world::World,
+    bounds: &filament_exact::Bounds,
+) -> ModelSystem<'a> {
+    let mut admission = route::root(bounds);
+    ModelSystem::new(world.simulation(), &mut admission).expect("the subject admits")
+}
+
+fn packed_fixture(
+    system: &ModelSystem<'_>,
+    bounds: &filament_exact::Bounds,
+) -> (
+    std::sync::Arc<PackedLayout>,
+    ModelSimState,
+    PackedModelState,
+) {
+    let mut ctx = route::root(bounds);
+    let layout = system
+        .packed_layout(&ctx)
+        .expect("layout derivation succeeds")
+        .expect("finite integer fields have a packed layout");
+    let state = system
+        .try_initial(&mut ctx)
+        .expect("initial state admits")
+        .into_iter()
+        .next()
+        .expect("the subject has an initial state");
+    let packed = system
+        .pack_state(&state, &ctx)
+        .expect("packing succeeds")
+        .expect("initial state has packed representation");
+    let restored = layout
+        .unpack(&packed, ctx.bounds(), ctx.builder())
+        .expect("restoration succeeds")
+        .expect("packed state restores");
+    assert_eq!(
+        restored,
+        *state.state(),
+        "packed round trip preserves state"
+    );
+    let repacked = layout
+        .pack(&restored, ctx.bounds(), ctx.builder())
+        .expect("repacking succeeds")
+        .expect("restored state packs");
+    assert_eq!(repacked, packed, "restored state preserves packed identity");
+    (layout, state, packed)
+}
+
+fn production(c: &mut Criterion) {
+    let bounds = route::bounds(route::AMPLE);
+    let mut group = c.benchmark_group("model/packed_rows");
+    let cases = FIELD_TOTALS
+        .into_iter()
+        .map(|fields| ("field_total", 1, fields))
+        .chain(
+            OBJECT_SHAPES
+                .into_iter()
+                .map(|(objects, fields)| ("object_shape", objects, fields)),
+        );
+    for (category, objects, fields) in cases {
+        let world = mc::keys(objects, fields, &fsl_cst::ParserContext::new())
+            .expect("the generated model builds");
+        let system = new_system(&world, &bounds);
+        let (layout, state, packed) = packed_fixture(&system, &bounds);
+        let label = format!("{category}/{objects}x{fields}");
+        let total_fields = objects.saturating_mul(fields);
+        group.throughput(Throughput::Elements(
+            u64::try_from(total_fields).unwrap_or(u64::MAX),
+        ));
+
+        group.bench_with_input(BenchmarkId::new("layout", &label), &(), |b, ()| {
+            b.iter_batched(
+                || new_system(&world, &bounds),
+                |fresh| {
+                    fresh
+                        .packed_layout(&route::root(&bounds))
+                        .expect("layout derivation succeeds")
+                },
+                criterion::BatchSize::SmallInput,
+            )
+        });
+        group.bench_with_input(BenchmarkId::new("pack", &label), &(), |b, ()| {
+            b.iter(|| {
+                layout
+                    .pack(state.state(), &bounds, &route::builder())
+                    .expect("packing succeeds")
+            })
+        });
+        group.bench_with_input(BenchmarkId::new("restore", &label), &(), |b, ()| {
+            b.iter(|| {
+                layout
+                    .unpack(&packed, &bounds, &route::builder())
+                    .expect("restoration succeeds")
+            })
+        });
+    }
+    group.finish();
+}
+
+const SYNTHETIC_ROWS: usize = 2_048;
+const ROW_BYTES: usize = 128;
+const CHUNK_BYTES: usize = 16;
+
+fn row_inputs() -> Vec<Vec<u8>> {
+    (0..SYNTHETIC_ROWS)
+        .map(|index| {
+            // Four occurrences per exact key exercise deduplication while
+            // keeping all three candidates on the same full-key sequence.
+            let key = index / 4;
+            let mut row = vec![0; ROW_BYTES];
+            for (offset, byte) in row.iter_mut().enumerate() {
+                *byte = u8::try_from((key.wrapping_mul(31) + offset * 17) % 251)
+                    .expect("residue is a byte");
+            }
+            row
+        })
+        .collect()
+}
+
+fn dense_assigned_id(rows: &[Vec<u8>]) -> (usize, usize) {
+    let mut dictionary = HashMap::<Vec<u8>, usize>::new();
+    let mut bitmap = Vec::<u64>::new();
+    for row in rows {
+        let next = dictionary.len();
+        let id = *dictionary.entry(row.clone()).or_insert(next);
+        if bitmap.len() <= id / 64 {
+            bitmap.resize(id / 64 + 1, 0);
+        }
+        bitmap[id / 64] |= 1_u64 << (id % 64);
+    }
+    let hits = rows
+        .iter()
+        .filter_map(|row| dictionary.get(row))
+        .filter(|id| bitmap[**id / 64] & (1_u64 << (**id % 64)) != 0)
+        .count();
+    assert_eq!(hits, rows.len());
+    let estimate = dictionary.capacity() * (ROW_BYTES + std::mem::size_of::<usize>())
+        + bitmap.capacity() * std::mem::size_of::<u64>();
+    (hits, estimate)
+}
+
+fn sparse_full_key(rows: &[Vec<u8>]) -> (usize, usize) {
+    let arena = ModelRowArena::new();
+    let ids = rows
+        .iter()
+        .map(|row| arena.intern(row).expect("row intern succeeds"))
+        .collect::<Vec<_>>();
+    let hits = ids
+        .iter()
+        .filter(|id| arena.with_row(id, |_| ()).is_ok())
+        .count();
+    assert_eq!(hits, rows.len());
+    // Includes exact retained row bytes plus conservative per-row handle and
+    // bucket overhead; allocator/hash-table metadata is estimated, not read.
+    let unique_rows = rows.len() / 4;
+    let estimate = unique_rows * ROW_BYTES
+        + unique_rows * (std::mem::size_of::<usize>() * 4 + 32)
+        + ids.capacity() * std::mem::size_of::<fsl_eval_kernel::model_rows::ModelRowId>();
+    (hits, estimate)
+}
+
+fn shared_chunk_tree(rows: &[Vec<u8>]) -> (usize, usize) {
+    let mut chunks = HashMap::<Vec<u8>, usize>::new();
+    let mut edges = HashMap::<(usize, usize), usize>::new();
+    let mut terminal = HashSet::<usize>::new();
+    let mut next_node = 1_usize;
+    for row in rows {
+        let mut node = 0_usize;
+        for bytes in row.chunks(CHUNK_BYTES) {
+            let next_chunk = chunks.len();
+            let chunk = *chunks.entry(bytes.to_vec()).or_insert(next_chunk);
+            let next = next_node;
+            node = *edges.entry((node, chunk)).or_insert_with(|| {
+                next_node += 1;
+                next
+            });
+        }
+        terminal.insert(node);
+    }
+    // Exact membership follows the entire fixed-length chunk path and checks
+    // the terminal node. Chunk hash equality only selects an exact Vec key.
+    let hits = rows
+        .iter()
+        .filter(|row| {
+            let mut node = 0_usize;
+            for bytes in row.chunks(CHUNK_BYTES) {
+                let Some(chunk) = chunks.get(bytes) else {
+                    return false;
+                };
+                let Some(next) = edges.get(&(node, *chunk)) else {
+                    return false;
+                };
+                node = *next;
+            }
+            terminal.contains(&node)
+        })
+        .count();
+    assert_eq!(hits, rows.len());
+    let estimate = chunks
+        .iter()
+        .map(|(bytes, _)| bytes.capacity() + std::mem::size_of::<usize>() * 3)
+        .sum::<usize>()
+        + edges.capacity()
+            * (std::mem::size_of::<(usize, usize)>() + std::mem::size_of::<usize>() + 16)
+        + terminal.capacity() * std::mem::size_of::<usize>();
+    (hits, estimate)
+}
+
+fn synthetic(c: &mut Criterion) {
+    let rows = row_inputs();
+    let estimates = [
+        (
+            "dense_assigned_id_bitmap_with_full_key_dictionary",
+            dense_assigned_id(&rows).1,
+        ),
+        ("sparse_full_key_model_row_arena", sparse_full_key(&rows).1),
+        (
+            "exact_shared_chunk_tree_candidate",
+            shared_chunk_tree(&rows).1,
+        ),
+    ];
+    eprintln!("synthetic row-index memory estimates (bytes): {estimates:?}");
+    let mut group = c.benchmark_group("model/packed_rows/synthetic_assigned_rows");
+    group.throughput(Throughput::Elements(rows.len() as u64));
+    group.bench_function("dense_bitmap_plus_full_key_dictionary", |b| {
+        b.iter(|| dense_assigned_id(&rows))
+    });
+    group.bench_function("sparse_full_key_model_row_arena", |b| {
+        b.iter(|| sparse_full_key(&rows))
+    });
+    group.bench_function("exact_shared_chunk_tree_candidate", |b| {
+        b.iter(|| shared_chunk_tree(&rows))
+    });
+}
+
+criterion_group!(benches, production, synthetic);
+criterion_main!(benches);
