@@ -205,11 +205,23 @@ mod tests {
         }
         let fixture = FixtureContext::new();
         let exec = fixture.exec();
+        let target = ValueType::Float(FloatType::new(
+            IeeeWidth::Binary64,
+            RoundingMode::NearestEven,
+        ));
         for text in [
             "1E3", "1e+3", "1e03", "1e-0", ".5", "5.", "1e", "Infinity", "NaN", "-nan", "+inf",
             "0x1p3",
         ] {
-            assert!(parse_float(text, &exec).unwrap().is_none(), "{text}");
+            assert!(
+                matches!(
+                    run(text, &target, &exec),
+                    Err(Stop::Semantic(SemanticStop::Undefined(
+                        Undefined::MalformedNumber { .. }
+                    )))
+                ),
+                "{text}"
+            );
         }
     }
 
