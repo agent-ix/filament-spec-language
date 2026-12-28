@@ -358,7 +358,7 @@ impl ModelRowArena {
                 .references
                 .checked_add(1)
                 .ok_or(ModelRowError::ReferenceOverflow)?;
-            let lease_group = if let Some(mut lease) = lease {
+            let lease_group = if let Some(lease) = lease {
                 let backing_bytes = slot
                     .bytes
                     .as_ref()
