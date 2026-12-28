@@ -11,7 +11,7 @@ use filament_contract_model::{
 };
 use filament_exact::{
     Bounds, Integer, Needed, NodeKey, PhysicalStop, Rational, SemanticStop, Stop, StorageBox,
-    StorageBudget,
+    StorageBudget, StorageLease,
 };
 use filament_semantic_value::quantity::UnitTable;
 use fsl_semantics::value::{
@@ -36,6 +36,7 @@ pub struct UnitDefinitions<'p> {
     units: Vec<(UnitPreimage, NodeKey)>,
     owners: Vec<NodeOwner>,
     admitted: UnitTable,
+    _storage: Option<StorageLease>,
 }
 
 impl<'p> UnitDefinitions<'p> {
@@ -177,17 +178,25 @@ impl<'p, 'b> PackageCensus<'p, 'b> {
 }
 
 fn reserve_slot<T>(items: &mut Vec<T>, ledger: &mut NativeLedger<'_>) -> Result<(), Stop> {
+    reserve_items(items, 1, ledger)
+}
+
+fn reserve_items<T>(
+    items: &mut Vec<T>,
+    count: usize,
+    ledger: &mut NativeLedger<'_>,
+) -> Result<(), Stop> {
     let bytes = std::mem::size_of::<T>();
     let requested_bytes = items
         .len()
-        .checked_add(1)
+        .checked_add(count)
         .and_then(|length| length.checked_mul(bytes))
         .ok_or(Stop::Physical(PhysicalStop::Capacity {
             requested: Needed::Unrepresentable,
         }))?;
-    ledger.reserve_bytes(bytes as u128)?;
+    ledger.reserve_bytes(count as u128 * bytes as u128)?;
     items
-        .try_reserve_exact(1)
+        .try_reserve_exact(count)
         .map_err(|_| Stop::Physical(PhysicalStop::Allocation { requested_bytes }))
 }
 
@@ -397,14 +406,70 @@ pub fn owner(package_name: &str, owner: Option<&CheckedNodeOwner>) -> Option<Nod
     }
 }
 
-fn name(declaration: Option<&filament_contract_model::CheckedDeclaration>) -> Option<Vec<String>> {
-    Some(
-        declaration?
-            .qualified_name
-            .iter()
-            .map(ToString::to_string)
-            .collect(),
-    )
+fn copy_text(text: &str, ledger: &mut NativeLedger<'_>) -> Result<String, Stop> {
+    ledger.reserve_bytes(text.len() as u128)?;
+    let mut copy = String::new();
+    copy.try_reserve_exact(text.len()).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: text.len(),
+        })
+    })?;
+    copy.push_str(text);
+    Ok(copy)
+}
+
+fn copy_source_owner(
+    authority: &str,
+    identity: &str,
+    package_name: &str,
+    ledger: &mut NativeLedger<'_>,
+) -> Result<NodeOwner, Stop> {
+    Ok(NodeOwner::Source(OwnerSubject::new(
+        copy_text(authority, ledger)?,
+        copy_text(identity, ledger)?,
+        copy_text(package_name, ledger)?,
+    )))
+}
+
+fn preimage_subject(
+    package_name: &str,
+    owner: Option<&CheckedNodeOwner>,
+    declaration: Option<&filament_contract_model::CheckedDeclaration>,
+    ledger: &mut NativeLedger<'_>,
+) -> Result<(NodeOwner, Vec<String>), UnitTableReadFailure> {
+    use UnitDefinitionRefusal::Graph;
+    let Some(CheckedNodeOwner::Source {
+        authority,
+        identity,
+    }) = owner
+    else {
+        return Err(Graph.into());
+    };
+    let declaration = declaration.ok_or(Graph)?;
+    let owner = copy_source_owner(authority, identity, package_name, ledger)?;
+    let mut name = Vec::new();
+    reserve_items(&mut name, declaration.qualified_name.len(), ledger)?;
+    for segment in &declaration.qualified_name {
+        name.push(copy_text(segment, ledger)?);
+    }
+    Ok((owner, name))
+}
+
+fn copy_requested_id(
+    id: &CheckedNodeId,
+    ledger: &mut NativeLedger<'_>,
+) -> Result<CheckedNodeId, Stop> {
+    let mut path = Vec::new();
+    reserve_items(&mut path, id.path.len(), ledger)?;
+    for segment in &id.path {
+        ledger.poll()?;
+        path.push(segment.clone());
+    }
+    Ok(CheckedNodeId {
+        package: id.package.clone(),
+        path,
+        ordinal: id.ordinal,
+    })
 }
 
 /// The unit table of the source-owned units `rows` select. A selected row
@@ -430,15 +495,11 @@ pub fn read_unit_table<'p>(
     if rows.is_empty() {
         return Ok(UnitDefinitions::empty_for_package(package));
     }
-    let mut preparation = crate::native_row::NativeLedger::new(bounds, storage)?;
-    preparation.reserve_bytes(
-        rows.len() as u128 * std::mem::size_of::<NominalDeclarationRow<'_>>() as u128,
-    )?;
-    preparation.reserve_bytes(
-        rows.len() as u128 * std::mem::size_of::<filament_contract_model::CheckedNodeId>() as u128,
-    )?;
-    let mut declared = Vec::with_capacity(rows.len());
-    let mut requested = Vec::with_capacity(rows.len());
+    let mut preparation = NativeLedger::new(bounds, storage)?;
+    let mut declared = Vec::new();
+    let mut requested = Vec::new();
+    reserve_items(&mut declared, rows.len(), &mut preparation)?;
+    reserve_items(&mut requested, rows.len(), &mut preparation)?;
     for row in rows {
         let mut selected = None;
         for node in &package.resolved_graph().nodes {
@@ -475,13 +536,7 @@ pub fn read_unit_table<'p>(
             declaration,
             identity: NominalIdentity::Unit(&row.unit_id),
         });
-        crate::native_row::node(&mut preparation, UNIT_LOCUS, &row.structural_node).map_err(
-            |failure| match failure.into_stop() {
-                Ok(stop) => UnitTableReadFailure::Stopped(stop),
-                Err(_) => Unjoined.into(),
-            },
-        )?;
-        requested.push(row.structural_node.clone());
+        requested.push(copy_requested_id(&row.structural_node, &mut preparation)?);
     }
     let read = package
         .read_unit_definition_bounded(&requested, &declared, bounds, storage)
@@ -490,17 +545,24 @@ pub fn read_unit_table<'p>(
             NominalReadBoundedError::Refused(refusal) => Read(refusal.code).into(),
         })?;
     let mut key = |id: &CheckedNodeId| package_key(package, id, &mut preparation);
+    let mut retained = NativeLedger::new(bounds, storage)?;
     let mut dimensions = Vec::new();
+    reserve_items(&mut dimensions, read.dimensions.len(), &mut retained)?;
     for dimension in &read.dimensions {
         let mut terms = Vec::new();
+        reserve_items(&mut terms, dimension.terms.len(), &mut retained)?;
         for term in dimension.terms {
             let exponent = integer(&term.exponent, bounds, storage)?.ok_or(Graph)?;
             terms.push((key(&term.dimension_node_id)?, exponent));
         }
-        terms.sort_by(|left, right| left.0.cmp(&right.0));
+        terms.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         // A dimension no selected source owns is not in the owner selection.
-        let owner = owner(package.name(), dimension.node.owner.as_ref()).ok_or(Graph)?;
-        let qualified = name(dimension.node.declaration.as_ref()).ok_or(Graph)?;
+        let (owner, qualified) = preimage_subject(
+            package.name(),
+            dimension.node.owner.as_ref(),
+            dimension.node.declaration.as_ref(),
+            &mut retained,
+        )?;
         let preimage = if dimension.base {
             DimensionPreimage::new(owner, qualified, terms, bounds, storage)
         } else {
@@ -510,14 +572,20 @@ pub fn read_unit_table<'p>(
         dimensions.push((preimage, key(&dimension.node.node_id)?));
     }
     let mut units = Vec::new();
+    reserve_items(&mut units, read.units.len(), &mut retained)?;
     for unit in &read.units {
-        let owner = owner(package.name(), unit.node.owner.as_ref()).ok_or(Graph)?;
+        let (owner, qualified) = preimage_subject(
+            package.name(),
+            unit.node.owner.as_ref(),
+            unit.node.declaration.as_ref(),
+            &mut retained,
+        )?;
         let target = unit.target.map(|target| key(&target.node_id)).transpose()?;
         let scale = rational(unit.scale, bounds, storage)?.ok_or(Graph)?;
         let offset = rational(unit.offset, bounds, storage)?.ok_or(Graph)?;
         let preimage = UnitPreimage::new(
             owner,
-            name(unit.node.declaration.as_ref()).ok_or(Graph)?,
+            qualified,
             key(&unit.dimension.node_id)?,
             target,
             (&scale, &offset),
@@ -534,41 +602,88 @@ pub fn read_unit_table<'p>(
         }
         units.push((preimage, unit_key));
     }
+    drop(read);
+    drop(requested);
+    drop(declared);
+    drop(preparation);
     // The owners the package selected: its locked raw sources.
-    let owners: Vec<_> = package
-        .lock()
-        .sources
-        .iter()
-        .map(|source| {
-            NodeOwner::Source(OwnerSubject::new(
-                &*source.authority,
-                &*source.identity,
-                package.name(),
-            ))
-        })
-        .collect();
-    let mut admitted_dimensions = Vec::new();
-    for (definition, key) in &dimensions {
-        admitted_dimensions.push((definition.checked_copy(bounds, storage)?, key.clone()));
+    let sources = &package.lock().sources;
+    let mut owners = Vec::new();
+    reserve_items(&mut owners, sources.len(), &mut retained)?;
+    for source in sources {
+        owners.push(copy_source_owner(
+            &source.authority,
+            &source.identity,
+            package.name(),
+            &mut retained,
+        )?);
     }
-    let mut admitted_units = Vec::new();
-    for (definition, key) in &units {
-        admitted_units.push((definition.checked_copy(bounds, storage)?, key.clone()));
-    }
-    let admitted = admit(
-        admitted_dimensions,
-        admitted_units,
-        &OwnerSelection::new(owners.clone()),
-        bounds,
-        storage,
-    )?;
+    let admitted = admit_read_definitions(&dimensions, &units, &owners, bounds, storage)?;
     Ok(UnitDefinitions {
         source: Some(package),
         dimensions,
         units,
         owners,
         admitted,
+        _storage: Some(retained.into_lease()),
     })
+}
+
+fn reserve_preimage_subject(
+    owner: &NodeOwner,
+    name: &[String],
+    scratch: &mut NativeLedger<'_>,
+) -> Result<(), Stop> {
+    scratch.reserve_bytes(owner_text_bytes(owner))?;
+    scratch.reserve_bytes(name.len() as u128 * std::mem::size_of::<String>() as u128)?;
+    for segment in name {
+        scratch.reserve_bytes(segment.len() as u128)?;
+    }
+    Ok(())
+}
+
+fn admit_read_definitions(
+    dimensions: &[(DimensionPreimage, NodeKey)],
+    units: &[(UnitPreimage, NodeKey)],
+    owners: &[NodeOwner],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<UnitTable, UnitTableReadFailure> {
+    let mut scratch = NativeLedger::new(bounds, storage)?;
+    let mut admitted_dimensions = Vec::new();
+    reserve_items(&mut admitted_dimensions, dimensions.len(), &mut scratch)?;
+    for (definition, key) in dimensions {
+        reserve_preimage_subject(
+            definition.owner(),
+            definition.qualified_declaration(),
+            &mut scratch,
+        )?;
+        scratch.reserve_bytes(
+            definition.terms().len() as u128 * std::mem::size_of::<(NodeKey, Integer)>() as u128,
+        )?;
+        admitted_dimensions.push((definition.checked_copy(bounds, storage)?, key.clone()));
+    }
+    let mut admitted_units = Vec::new();
+    reserve_items(&mut admitted_units, units.len(), &mut scratch)?;
+    for (definition, key) in units {
+        reserve_preimage_subject(
+            definition.owner(),
+            definition.qualified_declaration(),
+            &mut scratch,
+        )?;
+        admitted_units.push((definition.checked_copy(bounds, storage)?, key.clone()));
+    }
+    for owner in owners {
+        reserve_ordered_row::<NodeOwner>(&mut scratch)?;
+        scratch.reserve_bytes(owner_text_bytes(owner))?;
+    }
+    admit(
+        admitted_dimensions,
+        admitted_units,
+        &OwnerSelection::new(owners.iter().cloned()),
+        bounds,
+        storage,
+    )
 }
 
 /// Rebuild the world's graph from its admitted package definitions, then apply

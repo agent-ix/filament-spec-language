@@ -230,6 +230,11 @@ impl<'a> NativeLedger<'a> {
     pub fn owner(&self) -> &'a StorageBudget {
         self.storage
     }
+
+    /// Keep this phase's reservation with the values it allocated.
+    pub(crate) fn into_lease(self) -> StorageLease {
+        self.held
+    }
 }
 
 /// Continue an unrefused caller phase.
