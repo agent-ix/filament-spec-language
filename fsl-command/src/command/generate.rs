@@ -3737,9 +3737,10 @@ fn generate_admitted<E: GenerateExecutor>(
                         proof_source,
                         caller_limits,
                     )?;
-                    let execution = match (item.target, &inputs) {
-                        (GenerateTarget::AotCrate, GenerateAdmittedInputs::Package(package))
-                            if !prepared.checked_package().retains(&package.package().admission_binding()) =>
+                    let execution = match item.target {
+                        GenerateTarget::AotCrate
+                            if matches!(&inputs, GenerateAdmittedInputs::Package(package)
+                                if !prepared.checked_package().retains(&package.package().admission_binding())) =>
                         {
                             GenerateExecution {
                                 settlement: internal_invariant_settlement(
@@ -3748,7 +3749,7 @@ fn generate_admitted<E: GenerateExecutor>(
                                 artifacts: Vec::new(),
                             }
                         }
-                        (GenerateTarget::AotCrate, _) => executor.generate_aot_item(
+                        GenerateTarget::AotCrate => executor.generate_aot_item(
                             &prepared,
                             GenerateAotRequest {
                                 inputs: &inputs,
@@ -4889,7 +4890,7 @@ mod tests {
 
         fn generate_aot_item(
             &mut self,
-            prepared: &mut Self::Prepared,
+            prepared: &Self::Prepared,
             request: GenerateAotRequest<'_>,
         ) -> GenerateExecution {
             let GenerateAotRequest {
