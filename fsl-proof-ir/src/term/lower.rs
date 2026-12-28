@@ -599,8 +599,16 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             )?),
             CheckedLiteralValue::Float32Bits(bits) => Value::Float(IeeeValue::binary32(bits)),
             CheckedLiteralValue::Float64Bits(bits) => Value::Float(IeeeValue::binary64(bits)),
-            CheckedLiteralValue::Decimal { .. }
-            | CheckedLiteralValue::Text(_)
+            CheckedLiteralValue::Decimal { coefficient, scale } => {
+                let scale = u32::try_from(scale).map_err(|_| self.invalid())?;
+                Value::Decimal(filament_exact::Decimal::from_coefficient(
+                    coefficient,
+                    scale,
+                    self.bounds,
+                    self.storage,
+                )?)
+            },
+            CheckedLiteralValue::Text(_)
             | CheckedLiteralValue::String(_)
             | CheckedLiteralValue::Bytes(_)
             | CheckedLiteralValue::JsonObject(_)
