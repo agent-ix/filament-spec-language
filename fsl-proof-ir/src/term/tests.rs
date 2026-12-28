@@ -572,6 +572,107 @@ fn active_transport_preserves_nested_options_and_foreign_shapes_refuse() {
 }
 
 #[test]
+#[trace("FSpec-FR-840-AC-2", "FSpec-FR-840-AC-5", "FR-359-AC-4", "FR-359-AC-9")]
+fn an_ancestor_slot_roundtrips_the_concrete_record_and_its_fields() {
+    use crate::transport::{
+        admit, reify_node, ActiveField, ActiveNode, Occurrence as TransportEvent, ReifiedValue,
+        TransportError,
+    };
+    use filament_exact::{from_admitted_slots, FieldValue, PathSegment};
+
+    let package = crate::test_support::checked_package();
+    let owner = selected(&package);
+    let bounds = exact_fixture::bounds();
+    let storage = exact_fixture::storage();
+    let key = |name: &str| {
+        exact_fixture::node_key("record-family", vec![PathSegment::Text(name.into())], 0).unwrap()
+    };
+    let ancestor = key("Ancestor");
+    let child = key("Child");
+    let domain = ValueType::Composite(ancestor.clone());
+    let boolean = ValueType::Boolean;
+    let member = Member::inputs(owner, &boolean);
+    let mut draft = Draft::open(&member);
+    let root = draft.builder.reserve_shape().unwrap();
+    let [base, extra, inherited] = [("base", 0), ("extra", 0), ("base", 1)]
+        .map(|(name, position)| {
+        draft.builder.field(
+            FieldInput::Named { declaration: owner, name, position },
+            draft.boolean,
+            Presence::Required,
+        ).unwrap()
+    });
+    let extra_id = extra.name();
+    let inherited_id = inherited.name();
+    let mut base_arm = draft.builder.arm(0, Box::new([base])).unwrap();
+    base_arm.record = Some(ancestor.clone());
+    let mut child_arm = draft.builder.arm(1, Box::new([extra, inherited])).unwrap();
+    child_arm.record = Some(child.clone());
+    let child_tag = child_arm.tag();
+    let boolean_shape = draft.boolean;
+    draft.builder.define_projected_shape(
+        root,
+        &domain,
+        Shape::Sum {
+            declaration: SumDeclaration::RecordFamily(owner),
+            arms: Box::new([base_arm, child_arm]),
+        },
+    ).unwrap();
+    let equality = draft.builder.law(Law::Equality(root)).unwrap();
+    let prepared = draft.finish();
+    let program = prepared.program();
+    let true_value = ReifiedValue::leaf(program, boolean_shape, Value::Boolean(true), &bounds, &storage).unwrap();
+    let false_value = ReifiedValue::leaf(program, boolean_shape, Value::Boolean(false), &bounds, &storage).unwrap();
+    let reified = reify_node(
+        program, root,
+        ActiveNode::Arm(child_tag, &[
+            ActiveField::Present(extra_id, &true_value),
+            ActiveField::Present(inherited_id, &false_value),
+        ]),
+        &bounds, &storage,
+    ).unwrap();
+    let Value::Composite(actual) = reified.exact() else { panic!("the concrete record"); };
+    assert_eq!(actual.declaration(), &child);
+    assert!(matches!(actual.slots(), [
+        FieldValue::Present(Value::Boolean(true)),
+        FieldValue::Present(Value::Boolean(false)),
+    ]));
+    let source = from_admitted_slots(
+        child,
+        Box::new([FieldValue::Present(Value::Boolean(true)), FieldValue::Present(Value::Boolean(false))]),
+        &bounds, &storage,
+    ).completed().unwrap();
+    let original = admit(program, root, &source, &bounds, &storage).unwrap();
+    let reconstructed = admit(program, root, reified.exact(), &bounds, &storage).unwrap();
+    assert!(original.same_observation(&reconstructed, &bounds, &storage).unwrap());
+    let base = from_admitted_slots(
+        ancestor,
+        Box::new([FieldValue::Present(Value::Boolean(false))]),
+        &bounds, &storage,
+    ).completed().unwrap();
+    let base = admit(program, root, &base, &bounds, &storage).unwrap();
+    assert!(!original.expression_equal(equality, &base, &bounds, &storage).unwrap());
+    let mut slots = Vec::new();
+    original.walk(&bounds, &storage, |event| {
+        if let TransportEvent::Enter(_, Some(position)) = event {
+            slots.push(position.edge);
+        }
+        Ok(())
+    }).unwrap();
+    assert_eq!(slots, [Edge::Payload(child_tag, extra_id), Edge::Payload(child_tag, inherited_id)]);
+
+    let impostor = from_admitted_slots(
+        key("Unrelated"),
+        Box::new([FieldValue::Present(Value::Boolean(true)), FieldValue::Present(Value::Boolean(false))]),
+        &bounds, &storage,
+    ).completed().unwrap();
+    assert!(matches!(
+        admit(program, root, &impostor, &bounds, &storage),
+        Err(TransportError::Domain(shape)) if shape == root
+    ));
+}
+
+#[test]
 #[trace("FSpec-FR-840-AC-2")]
 fn canonical_json_walk_visits_recursive_active_arms_and_original_number_text() {
     use crate::transport::{admit, Occurrence as Event};

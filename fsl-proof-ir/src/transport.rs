@@ -578,7 +578,33 @@ impl<'program, 'source: 'value, 'value> Walk<'program, 'source, 'value> {
                 if fields.len() != composite.slots().len() {
                     return Err(TransportError::Cardinality(id));
                 }
-                Children::Product(fields, composite.slots().iter().enumerate())
+                Children::Product(None, fields, composite.slots().iter().enumerate())
+            }
+            (
+                Shape::Sum {
+                    declaration: SumDeclaration::RecordFamily(_),
+                    arms,
+                },
+                Value::Composite(composite),
+            ) => {
+                let mut selected = None;
+                for arm in arms {
+                    self.bounds.poll()?;
+                    if arm.record() == Some(composite.declaration()) {
+                        selected = Some(arm);
+                        break;
+                    }
+                }
+                let arm = selected.ok_or_else(wrong)?;
+                if arm.payload().len() != composite.slots().len() {
+                    return Err(TransportError::Cardinality(id));
+                }
+                visit(Occurrence::Arm(arm.tag()))?;
+                Children::Product(
+                    Some(arm.tag()),
+                    arm.payload(),
+                    composite.slots().iter().enumerate(),
+                )
             }
             (
                 Shape::Sum {
@@ -1081,7 +1107,7 @@ type Indexed<'a, T> = std::iter::Enumerate<std::slice::Iter<'a, T>>;
 
 enum Children<'program, 'value> {
     None,
-    Product(&'program [Field], Indexed<'value, FieldValue>),
+    Product(Option<Tag>, &'program [Field], Indexed<'value, FieldValue>),
     Option(Tag, &'program [Field], Option<&'value Value>),
     Union(Tag, &'program [Field], Indexed<'value, Value>),
     Sequence(Order, Indexed<'value, Value>),
@@ -1123,13 +1149,18 @@ impl<'program, 'value> Children<'program, 'value> {
     fn next(&mut self) -> Option<Child<'program, 'value>> {
         let child = match self {
             Self::None => return None,
-            Self::Product(fields, slots) => {
+            Self::Product(tag, fields, slots) => {
                 let (i, slot) = slots.next()?;
                 let field = &fields[i];
                 match slot {
-                    FieldValue::Present(value) => {
-                        present(field, Edge::Field(field.name()), i, value)
-                    }
+                    FieldValue::Present(value) => present(
+                        field,
+                        tag.map_or(Edge::Field(field.name()), |tag| {
+                            Edge::Payload(tag, field.name())
+                        }),
+                        i,
+                        value,
+                    ),
                     FieldValue::Absent => Child::Field(field, FieldState::Absent),
                     FieldValue::Null => Child::Field(field, FieldState::Null),
                 }

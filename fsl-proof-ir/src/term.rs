@@ -1446,9 +1446,15 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                 self.require(child.arena, child.index, self.shapes.len())?;
             }
         }
-        if let Shape::Sum { arms, .. } = &shape {
+        if let Shape::Sum { arms, declaration } = &shape {
+            let family = matches!(declaration, crate::shape::SumDeclaration::RecordFamily(_));
+            if family && arms.len() < 2 {
+                return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
+            }
             for (position, arm) in arms.iter().enumerate() {
-                if arm.tag().position() as usize != position {
+                if arm.tag().position() as usize != position
+                    || family != arm.record().is_some()
+                {
                     return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
                 }
             }
@@ -1502,6 +1508,8 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             tag: crate::shape::Tag(position),
             payload,
             member: None,
+            record: None,
+            clock_places: Box::new([]),
         })
     }
 

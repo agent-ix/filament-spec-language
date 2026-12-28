@@ -179,6 +179,8 @@ pub struct Arm {
     pub(crate) tag: Tag,
     pub(crate) payload: Box<[Field]>,
     pub(crate) member: Option<UnionMember>,
+    pub(crate) record: Option<NodeKey>,
+    pub(crate) clock_places: Box<[u64]>,
 }
 
 impl Arm {
@@ -193,6 +195,16 @@ impl Arm {
     /// The original admitted member of a nominal union.
     pub fn member(&self) -> Option<&UnionMember> {
         self.member.as_ref()
+    }
+
+    /// The original concrete record declaration in a record family arm.
+    pub fn record(&self) -> Option<&NodeKey> {
+        self.record.as_ref()
+    }
+
+    /// Original declared clock-place positions, separate from data payload slots.
+    pub fn clock_places(&self) -> &[u64] {
+        &self.clock_places
     }
 }
 
@@ -223,6 +235,8 @@ pub enum SumDeclaration<'a> {
     Option,
     /// A checked declaration with its original instance.
     Union(Declaration<'a>),
+    /// An ancestor slot with multiple original concrete record declarations.
+    RecordFamily(Declaration<'a>),
     /// The recursive Exact JSON object value.
     Json,
 }

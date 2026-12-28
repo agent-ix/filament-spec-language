@@ -154,6 +154,16 @@ impl<'program, 'source> Reifier<'program, 'source> {
                 let arm = arms
                     .get(tag.position() as usize)
                     .ok_or(TransportError::Discriminant(id))?;
+                if let SumDeclaration::RecordFamily(_) = declaration {
+                    let key = arm.record().ok_or_else(mismatch)?;
+                    let (fields, _held) = self.fields(id, arm.payload(), slots, Ok)?;
+                    return exact_result(from_admitted_slots(
+                        key.clone(),
+                        fields.into_boxed_slice(),
+                        self.bounds,
+                        self.storage,
+                    ));
+                }
                 let (mut payload, _held) =
                     self.fields(id, arm.payload(), slots, |slot| match slot {
                         FieldValue::Present(value) => Ok(value),

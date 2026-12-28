@@ -634,6 +634,30 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         self.declarations.nominal(key)
     }
 
+    fn record_descendants(
+        &self,
+        ancestor: &filament_exact::NodeKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        visit: &mut dyn FnMut(filament_exact::NodeKey) -> Result<(), ProofRefusal<'a>>,
+    ) -> Result<(), ProofRefusal<'a>> {
+        let types = self.original.prepared.model().type_environment();
+        for concrete in types.composites() {
+            bounds.poll()?;
+            if !matches!(
+                concrete.shape(),
+                filament_semantic_value::declaration::CompositeShape::Record(_)
+            ) {
+                continue;
+            }
+            let key = concrete.key();
+            if &key != ancestor && types.composite_conforms(&key, ancestor, bounds, storage)? {
+                visit(key)?;
+            }
+        }
+        Ok(())
+    }
+
     fn reference(
         &self,
         site: DomainSite<'_, 'a>,

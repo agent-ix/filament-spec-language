@@ -52,7 +52,7 @@ pub enum Nominal<'a> {
 pub enum DomainStep<'a> {
     /// A declared field or tuple position.
     Field(FieldInput<'a>),
-    /// A declared union alternative.
+    /// A checked union or concrete record alternative.
     Alternative(u32),
     /// The present value of an option.
     Present,
@@ -109,6 +109,17 @@ pub trait Declarations<'a> {
     fn exact_identities(&self) -> &SelectedExactIdentities;
     /// The original declaration of a named type, if it is available.
     fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>>;
+    /// Visit proper record descendants from the original declaration
+    /// owner's conformance table, in that table's original order.
+    fn record_descendants(
+        &self,
+        _: &NodeKey,
+        _: &Bounds,
+        _: &StorageBudget,
+        _: &mut dyn FnMut(NodeKey) -> Result<'a, ()>,
+    ) -> Result<'a, ()> {
+        Ok(())
+    }
     /// The original population of this positional reference type.
     fn reference(&self, site: DomainSite<'_, 'a>) -> Result<'a, Option<ReferenceDomain<'a>>>;
     /// The object type and identity owned by this positional population.
@@ -209,7 +220,7 @@ struct Projection<'work, 'a, J, S, A, D> {
     storage: &'work StorageBudget,
     read: ReadSite<'a>,
     pending: Vec<(ShapeId, &'a ValueType, Option<usize>)>,
-    nominal: Vec<(&'a NodeKey, ShapeId, Option<usize>)>,
+    nominal: Vec<(&'a NodeKey, ShapeId, Option<usize>, bool)>,
     positions: Vec<DomainPosition<'a>>,
     position: Option<usize>,
     scratch: StorageLease,
@@ -218,14 +229,15 @@ struct Projection<'work, 'a, J, S, A, D> {
 
 impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
     fn enqueue(&mut self, ty: &'a ValueType, position: Option<usize>) -> Result<'a, ShapeId> {
+        let exact = self.exact_map_slot(position);
         let nominal = match ShapeInput::from_exact(ty) {
             ShapeInput::Composite(key) => Some(key),
             _ => None,
         };
         if let Some(key) = nominal {
-            for (seen, id, enclosing) in &self.nominal {
+            for (seen, id, enclosing, same_slot) in &self.nominal {
                 self.bounds.poll()?;
-                if *seen == key && self.encloses(*enclosing, position)? {
+                if *seen == key && *same_slot == exact && self.encloses(*enclosing, position)? {
                     return Ok(*id);
                 }
             }
@@ -240,12 +252,24 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         if let Some(key) = nominal {
             push(
                 &mut self.nominal,
-                (key, id, position),
+                (key, id, position, exact),
                 &mut self.scratch,
                 self.storage,
             )?;
         }
         Ok(id)
+    }
+
+    fn exact_map_slot(&self, position: Option<usize>) -> bool {
+        // Exact's map admission checks the direct key and value against their
+        // exact descriptors. FR-359's conformance rule for the fields inside
+        // an admitted record still applies to those nested slots.
+        position.is_some_and(|position| {
+            matches!(
+                self.positions[position].step,
+                DomainStep::Key | DomainStep::Value
+            )
+        })
     }
 
     fn encloses(&self, ancestor: Option<usize>, mut position: Option<usize>) -> Result<'a, bool> {
@@ -335,6 +359,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             }
             ShapeInput::Composite(key) => {
                 match self.nominal(self.declarations.exact_identities(), key)? {
+                    (Nominal::Product(ProductDeclaration::Record(declaration), fields), _) => {
+                        self.record_family(key, declaration, fields)?
+                    }
                     (Nominal::Product(declaration, fields), _) => Shape::Product {
                         declaration,
                         fields: self.fields(fields, self.position)?,
@@ -349,11 +376,21 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                                 self.position(DomainStep::Alternative(ordinal), self.position)?;
                             let fields = self.fields(arm.fields, Some(position))?;
                             let mut arm = self.builder.arm(ordinal, fields)?;
-                            arm.member = Some(copy_member(
-                                &original.members[ordinal as usize].member,
-                                self.bounds,
-                                self.storage,
-                            )?);
+                            let original = &original.members[ordinal as usize];
+                            arm.member =
+                                Some(copy_member(&original.member, self.bounds, self.storage)?);
+                            let mut clock_places = Vec::new();
+                            retain::<u64>(&mut self.retained, original.clock_payload.len())?;
+                            for clock in &original.clock_payload {
+                                self.bounds.poll()?;
+                                push(
+                                    &mut clock_places,
+                                    clock.ordinal,
+                                    &mut self.scratch,
+                                    self.storage,
+                                )?;
+                            }
+                            arm.clock_places = clock_places.into_boxed_slice();
                             push(&mut arms, arm, &mut self.scratch, self.storage)?;
                         }
                         Shape::Sum {
@@ -508,9 +545,10 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 _,
             )
             | Nominal::Sum(SumDeclaration::Union(declaration), _) => declaration,
-            Nominal::Sum(SumDeclaration::Option | SumDeclaration::Json, _) => {
-                return Err(invalid().into())
-            }
+            Nominal::Sum(
+                SumDeclaration::Option | SumDeclaration::Json | SumDeclaration::RecordFamily(_),
+                _,
+            ) => return Err(invalid().into()),
         };
         if declaration.site().role != CheckedOccurrenceRole::Declaration {
             return Err(invalid().into());
@@ -601,9 +639,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 }
                 for (arm, original) in arms.iter().zip(&row.members) {
                     self.bounds.poll()?;
-                    if !original.clock_payload.is_empty()
-                        || arm.fields.len() != original.payload.len()
-                    {
+                    if arm.fields.len() != original.payload.len() {
                         return Err(missing().into());
                     }
                     for (position, (field, ty)) in
@@ -671,6 +707,91 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             return Ok((nominal, None));
         }
         Err(missing().into())
+    }
+
+    fn record_family(
+        &mut self,
+        original: &NodeKey,
+        declaration: Occurrence<'a>,
+        fields: &'a [DeclaredField<'a>],
+    ) -> Result<'a, Shape<'a>> {
+        if self.exact_map_slot(self.position) {
+            return Ok(Shape::Product {
+                declaration: ProductDeclaration::Record(declaration),
+                fields: self.fields(fields, self.position)?,
+            });
+        }
+        let mut descendants = Vec::new();
+        self.declarations.record_descendants(
+            original,
+            self.bounds,
+            self.storage,
+            &mut |descendant| {
+                self.bounds.poll()?;
+                if &descendant == original {
+                    return Err(Diagnostic::at(DiagnosticCode::DuplicateMember, declaration).into());
+                }
+                for previous in &descendants {
+                    self.bounds.poll()?;
+                    if previous == &descendant {
+                        return Err(
+                            Diagnostic::at(DiagnosticCode::DuplicateMember, declaration).into()
+                        );
+                    }
+                }
+                push(
+                    &mut descendants,
+                    descendant,
+                    &mut self.scratch,
+                    self.storage,
+                )?;
+                Ok(())
+            },
+        )?;
+        if descendants.is_empty() {
+            return Ok(Shape::Product {
+                declaration: ProductDeclaration::Record(declaration),
+                fields: self.fields(fields, self.position)?,
+            });
+        }
+
+        let members = descendants
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| Diagnostic::new(DiagnosticCode::Capacity))?;
+        retain::<super::Arm>(&mut self.retained, members)?;
+        let mut arms = Vec::new();
+        let initial = self.record_arm(0, original.clone(), fields)?;
+        push(&mut arms, initial, &mut self.scratch, self.storage)?;
+        for (index, key) in descendants.into_iter().enumerate() {
+            self.bounds.poll()?;
+            let position = u32::try_from(index + 1)
+                .map_err(|_| Diagnostic::at(DiagnosticCode::Capacity, declaration))?;
+            let (Nominal::Product(ProductDeclaration::Record(_), fields), _) =
+                self.nominal(self.declarations.exact_identities(), &key)?
+            else {
+                return Err(Diagnostic::at(DiagnosticCode::InvalidProgram, declaration).into());
+            };
+            let arm = self.record_arm(position, key, fields)?;
+            push(&mut arms, arm, &mut self.scratch, self.storage)?;
+        }
+        Ok(Shape::Sum {
+            declaration: SumDeclaration::RecordFamily(declaration),
+            arms: arms.into_boxed_slice(),
+        })
+    }
+
+    fn record_arm(
+        &mut self,
+        tag: u32,
+        key: NodeKey,
+        fields: &'a [DeclaredField<'a>],
+    ) -> Result<'a, super::Arm> {
+        let position = self.position(DomainStep::Alternative(tag), self.position)?;
+        let fields = self.fields(fields, Some(position))?;
+        let mut arm = self.builder.arm(tag, fields)?;
+        arm.record = Some(key);
+        Ok(arm)
     }
 
     fn sequence(&mut self, scalar: ScalarLaw<'a>, size: Size) -> Result<'a, Shape<'a>> {
