@@ -1094,7 +1094,7 @@ fn proof_record_families_follow_the_original_model_conformance_table() {
         let identities = bare.identities().unwrap();
         let key = |name: &str| {
             let requested = fixture::id(name);
-            identities.declaration_rows().iter().find_map(|row| {
+            identities.declaration_rows().find_map(|row| {
                 match &row.exact_identity {
                     SelectedExactIdentity::Record(key) if row.original_identity.as_ref() == requested => Some(key),
                     _ => None,
