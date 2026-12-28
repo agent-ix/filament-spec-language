@@ -915,7 +915,7 @@ fn with_emitted_function_goal(
         rule,
         bounds,
         storage,
-        check,
+        |goal, input| check(goal, input.expect("at least one declared argument")),
     )
     .unwrap();
 }
@@ -937,7 +937,16 @@ fn try_with_generated_goal(
     storage: &StorageBudget,
     check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
 ) -> Result<(), DiagnosticCode> {
-    try_with_function_goal(package, types, RuleKind::Function, bounds, storage, check)
+    try_with_function_goal(
+        package,
+        types,
+        RuleKind::Function,
+        bounds,
+        storage,
+        |goal, input| {
+            check(goal, input.expect("at least one declared argument"));
+        },
+    )
 }
 
 fn try_with_function_goal(
@@ -946,7 +955,7 @@ fn try_with_function_goal(
     rule: RuleKind,
     bounds: &filament_exact::Bounds,
     storage: &StorageBudget,
-    check: impl FnOnce(Goal<'_, '_>, &filament_contract_model::CheckedNodeId),
+    check: impl FnOnce(Goal<'_, '_>, Option<&filament_contract_model::CheckedNodeId>),
 ) -> Result<(), DiagnosticCode> {
     let function = package
         .resolved_graph()
@@ -966,8 +975,10 @@ fn try_with_function_goal(
         .unwrap();
     let original = Occurrence::from_checked(package, &function.node_id, declaration).unwrap();
     let (parameters, body) = checked_function_parts(&function.body).unwrap();
-    let [CheckedTerm::Reference { target: input }, ..] = parameters else {
-        panic!("at least one declared argument")
+    let input = match parameters.first() {
+        Some(CheckedTerm::Reference { target }) => Some(target),
+        Some(_) => panic!("a declared argument must reference its checked node"),
+        None => None,
     };
     let CheckedTerm::Reference { target: result } = body else {
         panic!("one exact source body")

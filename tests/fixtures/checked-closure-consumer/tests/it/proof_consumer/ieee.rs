@@ -41,7 +41,14 @@ function probe using v(): {domain} pure {{ {literal} }}
         );
         let compiled = compile_fixture(&source, None, &bounds, &storage);
         let package = read_fixture(&compiled, None);
-        with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+        let identities = SelectedExactIdentities::default();
+        let types = OriginalTypes {
+            identities: &identities,
+            nominal: None,
+            quantity_scope: None,
+        };
+        try_with_function_goal(&package, types, RuleKind::Function, &bounds, &storage, |goal, input| {
+            assert!(input.is_none());
             let handle = compiled.handle();
             let key = compiled
                 .context()
@@ -72,7 +79,8 @@ function probe using v(): {domain} pure {{ {literal} }}
             assert!(
                 matches!(checked, Eval::Val(GoalValue::Defined(Value::Float(actual)), ()) if actual == expected)
             );
-        });
+        })
+        .unwrap();
     }
 }
 
