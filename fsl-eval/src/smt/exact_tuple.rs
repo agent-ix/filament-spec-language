@@ -144,9 +144,9 @@ impl ExactBindings {
         let scalar = match value {
             Value::Boolean(value) => Some(Sym::Bool(Term::literal(*value))),
             Value::Integer(value) => {
-                Some(Sym::Int(Term::Real(value.checked_copy(bounds, storage)?)))
+                Some(Sym::Int(Term::real(value.checked_copy(bounds, storage)?)))
             }
-            Value::Enum(member) => Some(Sym::Int(Term::Real(Integer::from(u64::from(
+            Value::Enum(member) => Some(Sym::Int(Term::real(Integer::from(u64::from(
                 member.rank(),
             ))))),
             Value::Rational(_) | Value::Decimal(_) => {
@@ -303,11 +303,11 @@ pub(super) fn rational_term(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Term, Stop> {
-    let numerator = Term::Real(value.numerator().checked_copy(bounds, storage)?);
+    let numerator = Term::real(value.numerator().checked_copy(bounds, storage)?);
     if value.denominator() == &Integer::one() {
         return Ok(numerator);
     }
-    let denominator = Term::Real(value.denominator().checked_copy(bounds, storage)?);
+    let denominator = Term::real(value.denominator().checked_copy(bounds, storage)?);
     Ok(Term::Quotient(Box::new(numerator), Box::new(denominator)))
 }
 
@@ -355,7 +355,7 @@ mod tests {
         assert!(matches!(
             exact.bind_result(
                 ExactDomain::Rational(&domain),
-                &Term::Real(Integer::zero()),
+                &Term::real(Integer::zero()),
                 &bounds,
                 &storage
             ),

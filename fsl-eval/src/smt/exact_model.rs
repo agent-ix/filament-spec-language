@@ -432,8 +432,9 @@ impl ExactModelQuery<'_> {
         for object in self.layout.objects() {
             for field in object.fields() {
                 ctx.bounds().poll()?;
-                let value =
-                    |suffix| lookup(&StateLayout::constant_name(&copy, object, field, suffix));
+                let value = |suffix: &str| -> Option<&'m ExactModelValue> {
+                    lookup(&StateLayout::constant_name(&copy, object, field, suffix))
+                };
                 let sort_agrees = model_sort_complete(field.sort(), "", &value);
                 if !sort_agrees
                     || (field.is_optional()
@@ -474,8 +475,9 @@ impl ExactModelQuery<'_> {
             for (field, symbol) in object.fields().iter().zip(&symbol.fields) {
                 ctx.bounds().poll()?;
                 let expected = held.fields.get(&symbol.key).map(|value| &**value);
-                let value =
-                    |suffix| lookup(&StateLayout::constant_name(&copy, object, field, suffix));
+                let value = |suffix: &str| -> Option<&'m ExactModelValue> {
+                    lookup(&StateLayout::constant_name(&copy, object, field, suffix))
+                };
                 if field.is_optional()
                     && !matches!(value(".present"), Some(ExactModelValue::Bool(found)) if *found == expected.is_some())
                 {

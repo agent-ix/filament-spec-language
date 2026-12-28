@@ -139,9 +139,11 @@ impl Fold for Normalizing<'_> {
             Term::Add(_) => Rewrite::Add,
             Term::Subtract(..) => Rewrite::Subtract,
             Term::Negate(_) => Rewrite::Negate,
-            Term::Scale(factor, _) => Rewrite::Scale(std::mem::replace(factor, Integer::zero())),
+            Term::Scale(factor, _) => {
+                Rewrite::Scale(factor.checked_copy(self.bounds, self.storage)?)
+            }
             Term::Modulo(_, divisor) => {
-                Rewrite::Modulo(std::mem::replace(divisor, Integer::zero()))
+                Rewrite::Modulo(divisor.checked_copy(self.bounds, self.storage)?)
             }
             Term::If(..) => Rewrite::If,
         };
@@ -274,11 +276,11 @@ fn shifted(n: Normalizing<'_>, mut left: Term, mut right: Term) -> Result<(Term,
     Ok(match (&mut left, &mut right) {
         (Term::Add(terms), Term::Int(bound)) => {
             let (rest, moved) = split_literal(n, std::mem::take(terms))?;
-            (rest, Term::Int(n.sub(bound, &moved)?))
+            (rest, Term::integer(n.sub(bound, &moved)?))
         }
         (Term::Int(bound), Term::Add(terms)) => {
             let (rest, moved) = split_literal(n, std::mem::take(terms))?;
-            (Term::Int(n.sub(bound, &moved)?), rest)
+            (Term::integer(n.sub(bound, &moved)?), rest)
         }
         _ => (left, right),
     })
@@ -289,7 +291,7 @@ fn shifted(n: Normalizing<'_>, mut left: Term, mut right: Term) -> Result<(Term,
 fn split_literal(n: Normalizing<'_>, mut terms: Vec<Term>) -> Result<(Term, Integer), Stop> {
     let moved = match terms.last_mut() {
         Some(Term::Int(value)) => {
-            let moved = std::mem::replace(value, Integer::zero());
+            let moved = n.copy(value)?;
             terms.pop();
             moved
         }
@@ -312,10 +314,10 @@ fn sum(n: Normalizing<'_>, terms: impl IntoIterator<Item = Term>) -> Result<Term
         }
     }
     if !literal.is_zero() {
-        kept.push(Term::Int(literal));
+        kept.push(Term::integer(literal));
     }
     Ok(match kept.len() {
-        0 => Term::Int(Integer::zero()),
+        0 => Term::integer(Integer::zero()),
         1 => kept.remove(0),
         2 => {
             let mut second = kept.remove(1);
@@ -332,7 +334,7 @@ fn sum(n: Normalizing<'_>, terms: impl IntoIterator<Item = Term>) -> Result<Term
 /// `(- t)` of a normal `t`.
 fn opposite(n: Normalizing<'_>, mut term: Term) -> Result<Term, Stop> {
     Ok(match &mut term {
-        Term::Int(value) => Term::Int(n.neg(value)?),
+        Term::Int(value) => Term::integer(n.neg(value)?),
         Term::Negate(twice) => twice.take(),
         _ => Term::Negate(Box::new(term)),
     })
@@ -342,7 +344,7 @@ fn opposite(n: Normalizing<'_>, mut term: Term) -> Result<Term, Stop> {
 /// `[0, |divisor|)`, when `t` is a literal and `divisor` is not 0.
 fn remainder(n: Normalizing<'_>, term: Term, divisor: Integer) -> Result<Term, Stop> {
     Ok(match &term {
-        Term::Int(value) if !divisor.is_zero() => Term::Int(into_stop(divide(
+        Term::Int(value) if !divisor.is_zero() => Term::integer(into_stop(divide(
             DivisionProfile::Euclidean,
             DivisionMember::Remainder,
             value,
@@ -351,17 +353,17 @@ fn remainder(n: Normalizing<'_>, term: Term, divisor: Integer) -> Result<Term, S
             n.bounds,
             n.storage,
         ))?),
-        _ => Term::Modulo(Box::new(term), divisor),
+        _ => term.modulo(divisor),
     })
 }
 
 /// `(- l r)` of normal `l` and `r`.
 fn difference(n: Normalizing<'_>, left: Term, right: Term) -> Result<Term, Stop> {
     Ok(match (&left, &right) {
-        (Term::Int(l), Term::Int(r)) => Term::Int(n.sub(l, r)?),
+        (Term::Int(l), Term::Int(r)) => Term::integer(n.sub(l, r)?),
         (_, Term::Int(r)) if r.is_zero() => left,
         (Term::Int(l), _) if l.is_zero() => opposite(n, right)?,
-        _ if left == right => Term::Int(Integer::zero()),
+        _ if left == right => Term::integer(Integer::zero()),
         _ => Term::Subtract(Box::new(left), Box::new(right)),
     })
 }
@@ -371,18 +373,18 @@ fn difference(n: Normalizing<'_>, left: Term, right: Term) -> Result<Term, Stop>
 fn product(n: Normalizing<'_>, mut factor: Integer, mut term: Term) -> Result<Term, Stop> {
     loop {
         if factor.is_zero() {
-            return Ok(Term::Int(Integer::zero()));
+            return Ok(Term::integer(Integer::zero()));
         }
         if factor == Integer::one() {
             return Ok(term);
         }
         match &mut term {
-            Term::Int(value) => return Ok(Term::Int(n.mul(&factor, value)?)),
+            Term::Int(value) => return Ok(Term::integer(n.mul(&factor, value)?)),
             Term::Scale(inner, base) => {
                 factor = n.mul(&factor, inner)?;
                 term = base.take();
             }
-            _ => return Ok(Term::Scale(factor, Box::new(term))),
+            _ => return Ok(Term::scaled(factor, term)),
         }
     }
 }
@@ -438,14 +440,14 @@ fn linear_form(n: Normalizing<'_>, term: Term) -> Result<Term, Stop> {
         } else if coefficient == Integer::from(-1_i64) {
             Term::Negate(Box::new(atom))
         } else {
-            Term::Scale(coefficient, Box::new(atom))
+            Term::scaled(coefficient, atom)
         });
     }
     if !constant.is_zero() {
-        terms.push(Term::Int(constant));
+        terms.push(Term::integer(constant));
     }
     Ok(match terms.len() {
-        0 => Term::Int(Integer::zero()),
+        0 => Term::integer(Integer::zero()),
         1 => terms.remove(0),
         2 => {
             let mut second = terms.remove(1);
@@ -512,12 +514,12 @@ mod tests {
     fn linear_integer_normal_form_collects_terms() {
         let x = c("x");
         let left = || {
-            Term::Scale(
+            Term::scaled(
                 Integer::one(),
-                Box::new(Term::Subtract(
+                Term::Subtract(
                     Box::new(Term::Add(vec![Term::int(1), c("x")])),
                     Box::new(c("y")),
-                )),
+                ),
             )
         };
         let right = Term::Subtract(
@@ -535,7 +537,7 @@ mod tests {
         );
         assert_eq!(
             normal(Term::Add(vec![
-                Term::Scale(Integer::from(2_i64), Box::new(c("x"))),
+                Term::scaled(Integer::from(2_i64), c("x")),
                 c("y").negated(),
             ])),
             "(+ (* 2 x) (- y))"
@@ -544,14 +546,14 @@ mod tests {
             normal(Term::Add(vec![
                 c("x"),
                 c("x"),
-                Term::Scale(Integer::from(2_i64), Box::new(c("x")))
+                Term::scaled(Integer::from(2_i64), c("x"))
             ])),
             "(* 4 x)"
         );
         assert_eq!(
-            normal(Term::Scale(
+            normal(Term::scaled(
                 Integer::from(2_i64),
-                Box::new(Term::Scale(Integer::from(3_i64), Box::new(x)))
+                Term::scaled(Integer::from(3_i64), x),
             )),
             "(* 6 x)"
         );
@@ -654,13 +656,13 @@ mod tests {
         assert_eq!(normal(c("x").minus(Term::int(0))), "x");
         assert_eq!(normal(c("x").minus(c("x"))), "0");
         assert_eq!(
-            normal(Term::Scale(
+            normal(Term::scaled(
                 Integer::from(2_i64),
-                Box::new(Term::Scale(Integer::from(3_i64), Box::new(c("x"))))
+                Term::scaled(Integer::from(3_i64), c("x")),
             )),
             "(* 6 x)"
         );
-        assert_eq!(normal(Term::Scale(Integer::zero(), Box::new(c("x")))), "0");
+        assert_eq!(normal(Term::scaled(Integer::zero(), c("x"))), "0");
         assert_eq!(normal(Term::int(0).minus(c("x"))), "(- x)");
         assert_eq!(normal(Term::int(0).minus(c("x").negated())), "x");
         assert_eq!(normal(c("x").plus(c("y").negated())), "(- x y)");
@@ -668,9 +670,9 @@ mod tests {
             normal(Term::Add(vec![c("x"), c("y").negated(), Term::int(1)])),
             "(+ x (- y) 1)"
         );
-        assert_eq!(normal(Term::Scale(Integer::one(), Box::new(c("x")))), "x");
+        assert_eq!(normal(Term::scaled(Integer::one(), c("x"))), "x");
         assert_eq!(
-            normal(Term::Scale(Integer::from(2_i64), Box::new(Term::int(3)))),
+            normal(Term::scaled(Integer::from(2_i64), Term::int(3))),
             "6"
         );
     }
@@ -820,17 +822,17 @@ mod walk_tests {
     /// The recursive `product` body replaced.
     fn product_recursive(n: Normalizing<'_>, factor: Integer, mut term: Term) -> Term {
         if factor.is_zero() {
-            return Term::Int(Integer::zero());
+            return Term::integer(Integer::zero());
         }
         if factor == Integer::one() {
             return term;
         }
         match &mut term {
-            Term::Int(value) => Term::Int(n.mul(&factor, value).expect("folds")),
+            Term::Int(value) => Term::integer(n.mul(&factor, value).expect("folds")),
             Term::Scale(inner, base) => {
                 product_recursive(n, n.mul(&factor, inner).expect("folds"), base.take())
             }
-            _ => Term::Scale(factor, Box::new(term)),
+            _ => Term::scaled(factor, term),
         }
     }
 
@@ -911,14 +913,14 @@ mod walk_tests {
             } else if coefficient == Integer::from(-1_i64) {
                 Term::Negate(Box::new(atom))
             } else {
-                Term::Scale(coefficient, Box::new(atom))
+                Term::scaled(coefficient, atom)
             });
         }
         if !constant.is_zero() {
-            terms.push(Term::Int(constant));
+            terms.push(Term::integer(constant));
         }
         match terms.len() {
-            0 => Term::Int(Integer::zero()),
+            0 => Term::integer(Integer::zero()),
             1 => terms.remove(0),
             2 => {
                 let mut second = terms.remove(1);
@@ -1046,7 +1048,7 @@ mod walk_tests {
         match choice {
             0 => Term::Bool(rng.below(2) == 0),
             1 => Term::Cond(rng.below(2) == 0),
-            2 => Term::Int(rng.integer()),
+            2 => Term::integer(rng.integer()),
             3 => Term::constant(["a", "b", "c"][rng.below(3)]),
             4 => Term::Not(boxed(rng)),
             5 => Term::And(many(rng)),
@@ -1065,8 +1067,8 @@ mod walk_tests {
             10 | 11 => Term::Add(many(rng)),
             12 => Term::Subtract(boxed(rng), boxed(rng)),
             13 => Term::Negate(boxed(rng)),
-            14 => Term::Scale(rng.integer(), boxed(rng)),
-            15 => Term::Modulo(boxed(rng), rng.integer()),
+            14 => Term::scaled(rng.integer(), *boxed(rng)),
+            15 => boxed(rng).modulo(rng.integer()),
             _ => Term::If(boxed(rng), boxed(rng), boxed(rng)),
         }
     }

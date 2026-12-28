@@ -871,7 +871,9 @@ pub(crate) fn symbol_of(
 ) -> Result<Option<Sym>, Stop> {
     Ok(match value {
         Value::Boolean(value) => Some(Sym::Bool(Term::literal(*value))),
-        Value::Integer(value) => Some(Sym::Int(Term::Int(value.checked_copy(bounds, storage)?))),
+        Value::Integer(value) => Some(Sym::Int(Term::integer(
+            value.checked_copy(bounds, storage)?,
+        ))),
         Value::Enum(member) => Some(Sym::Int(Term::int(i64::from(member.rank())))),
         Value::Reference(reference) => subject
             .objects

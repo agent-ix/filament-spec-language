@@ -16,6 +16,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::mem::size_of;
 use std::ops::Not;
+use std::sync::Arc;
 
 use filament_exact::{
     length_amount, Bounds, Integer, Needed, PhysicalStop, Stop, StorageBudget, StorageLease,
@@ -86,9 +87,9 @@ pub enum Term {
     /// prints as it does.
     Cond(bool),
     /// An integer literal.
-    Int(Integer),
+    Int(Arc<Integer>),
     /// A real literal with an integral value, for the exact tuple encoding.
-    Real(Integer),
+    Real(Arc<Integer>),
     /// An explicit promotion of an Int term to an exact Real.
     ToReal(Box<Term>),
     /// A declared constant, by its printed symbol.
@@ -112,13 +113,13 @@ pub enum Term {
     /// `(- t)`.
     Negate(Box<Term>),
     /// `(* n t)` for a literal `n`.
-    Scale(Integer, Box<Term>),
+    Scale(Arc<Integer>, Box<Term>),
     /// A product of real terms in the exact tuple encoding.
     Product(Box<Term>, Box<Term>),
     /// An exact quotient of real terms in the exact tuple encoding.
     Quotient(Box<Term>, Box<Term>),
     /// `(mod t n)` for a literal `n` other than zero.
-    Modulo(Box<Term>, Integer),
+    Modulo(Box<Term>, Arc<Integer>),
     /// `(ite c t e)`.
     If(Box<Term>, Box<Term>, Box<Term>),
 }
@@ -137,8 +138,8 @@ impl Clone for Term {
                 Work::Visit(term) if term.is_leaf() => built.push(match term {
                     Self::Bool(value) => Self::Bool(*value),
                     Self::Cond(value) => Self::Cond(*value),
-                    Self::Int(value) => Self::Int(value.clone()),
-                    Self::Real(value) => Self::Real(value.clone()),
+                    Self::Int(value) => Self::Int(Arc::clone(value)),
+                    Self::Real(value) => Self::Real(Arc::clone(value)),
                     Self::Const(value) => Self::Const(value.clone()),
                     _ => unreachable!("leaf classification is exhaustive"),
                 }),
@@ -170,12 +171,14 @@ impl Clone for Term {
                         Self::Add(_) => Self::Add(children.collect()),
                         Self::Subtract(..) => Self::Subtract(Box::new(next!()), Box::new(next!())),
                         Self::Negate(_) => Self::Negate(Box::new(next!())),
-                        Self::Scale(factor, _) => Self::Scale(factor.clone(), Box::new(next!())),
+                        Self::Scale(factor, _) => {
+                            Self::Scale(Arc::clone(factor), Box::new(next!()))
+                        }
                         Self::Product(..) => Self::Product(Box::new(next!()), Box::new(next!())),
                         Self::Quotient(..) => Self::Quotient(Box::new(next!()), Box::new(next!())),
                         Self::ToReal(_) => Self::ToReal(Box::new(next!())),
                         Self::Modulo(_, divisor) => {
-                            Self::Modulo(Box::new(next!()), divisor.clone())
+                            Self::Modulo(Box::new(next!()), Arc::clone(divisor))
                         }
                         Self::If(..) => {
                             Self::If(Box::new(next!()), Box::new(next!()), Box::new(next!()))
@@ -206,7 +209,22 @@ impl Term {
 
     /// The integer literal `value`.
     pub fn int(value: i64) -> Self {
-        Self::Int(Integer::from(value))
+        Self::integer(Integer::from(value))
+    }
+
+    /// An integer literal shared by shallow term copies.
+    pub(crate) fn integer(value: Integer) -> Self {
+        Self::Int(Arc::new(value))
+    }
+
+    /// An exact real literal shared by shallow term copies.
+    pub(crate) fn real(value: Integer) -> Self {
+        Self::Real(Arc::new(value))
+    }
+
+    /// A scale by an exact integer shared by shallow term copies.
+    pub(crate) fn scaled(factor: Integer, term: Self) -> Self {
+        Self::Scale(Arc::new(factor), Box::new(term))
     }
 
     /// The declared constant `symbol`.
@@ -308,11 +326,11 @@ impl Term {
     /// the product of two non-literals is not linear.
     pub fn times(mut self, mut other: Self) -> Option<Self> {
         if let Self::Int(factor) = &mut self {
-            let factor = std::mem::replace(factor, Integer::zero());
+            let factor = std::mem::replace(factor, Arc::new(Integer::zero()));
             return Some(Self::Scale(factor, Box::new(other)));
         }
         if let Self::Int(factor) = &mut other {
-            let factor = std::mem::replace(factor, Integer::zero());
+            let factor = std::mem::replace(factor, Arc::new(Integer::zero()));
             return Some(Self::Scale(factor, Box::new(self)));
         }
         None
@@ -321,7 +339,7 @@ impl Term {
     /// `self mod divisor` for a literal `divisor` other than zero.
     #[must_use]
     pub fn modulo(self, divisor: Integer) -> Self {
-        Self::Modulo(Box::new(self), divisor)
+        Self::Modulo(Box::new(self), Arc::new(divisor))
     }
 
     /// `if self then then else otherwise`, folding a constant condition.
@@ -346,8 +364,8 @@ impl Term {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, Stop> {
-        let lower = Self::Int(lower.checked_copy(bounds, storage)?);
-        let upper = Self::Int(upper.checked_copy(bounds, storage)?);
+        let lower = Self::integer(lower.checked_copy(bounds, storage)?);
+        let upper = Self::integer(upper.checked_copy(bounds, storage)?);
         Ok(Self::all([
             lower.compare(Comparison::LessOrEqual, self.checked_copy(bounds, storage)?),
             self.checked_copy(bounds, storage)?
@@ -642,18 +660,20 @@ impl Term {
         Ok(match shape {
             Self::Bool(value) => Self::Bool(*value),
             Self::Cond(value) => Self::Cond(*value),
-            Self::Int(value) => Self::Int(value.checked_copy(bounds, storage)?),
-            Self::Real(value) => Self::Real(value.checked_copy(bounds, storage)?),
+            Self::Int(value) => Self::Int(Arc::new(value.checked_copy(bounds, storage)?)),
+            Self::Real(value) => Self::Real(Arc::new(value.checked_copy(bounds, storage)?)),
             Self::Const(symbol) => Self::Const(symbol.clone()),
             Self::Not(_) => Self::Not(Self::boxed(next)),
             Self::Negate(_) => Self::Negate(Self::boxed(next)),
             Self::ToReal(_) => Self::ToReal(Self::boxed(next)),
-            Self::Scale(factor, _) => {
-                Self::Scale(factor.checked_copy(bounds, storage)?, Self::boxed(next))
-            }
-            Self::Modulo(_, divisor) => {
-                Self::Modulo(Self::boxed(next), divisor.checked_copy(bounds, storage)?)
-            }
+            Self::Scale(factor, _) => Self::Scale(
+                Arc::new(factor.checked_copy(bounds, storage)?),
+                Self::boxed(next),
+            ),
+            Self::Modulo(_, divisor) => Self::Modulo(
+                Self::boxed(next),
+                Arc::new(divisor.checked_copy(bounds, storage)?),
+            ),
             Self::Implies(..) => Self::Implies(Self::boxed(next), Self::boxed(next)),
             Self::Equal(..) => Self::Equal(Self::boxed(next), Self::boxed(next)),
             Self::Compare(op, ..) => Self::Compare(*op, Self::boxed(next), Self::boxed(next)),
@@ -1252,14 +1272,8 @@ mod tests {
             Box::new(Term::Add(vec![Term::int(1), Term::Cond(true)])),
             Box::new(Term::Compare(
                 Comparison::Less,
-                Box::new(Term::Scale(
-                    Integer::from(2_i64),
-                    Box::new(Term::Bool(false)),
-                )),
-                Box::new(Term::Modulo(
-                    Box::new(Term::And(Vec::new())),
-                    Integer::from(3_i64),
-                )),
+                Box::new(Term::scaled(Integer::from(2_i64), Term::Bool(false))),
+                Box::new(Term::And(Vec::new()).modulo(Integer::from(3_i64))),
             )),
         );
         let integer = |value: i64| format!("{:?}", Integer::from(value));

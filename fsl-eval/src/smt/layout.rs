@@ -45,7 +45,6 @@ use crate::smt::exact_tuple::{decimal_term, rational_term};
 use crate::smt::expression::ExactKind;
 use crate::smt::script::{symbol, Script, Sort, Term};
 use crate::smt::{Refusal, SmtEncodingRefusal};
-use crate::value::stop::into_stop;
 
 /// One state copy: the prefix of the names of its constants, `s<i>`.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -180,7 +179,7 @@ fn sort_of_inner(
     types: Option<&filament_semantic_value::declaration::TypeEnvironment>,
     bounds: &Bounds,
     storage: &StorageBudget,
-    active: &mut Vec<ValueType>,
+    active: &mut Vec<filament_exact::NodeKey>,
 ) -> Result<Result<FieldSort, NoSort>, Stop> {
     let held = |end: Integer| StorageBox::admitted(end, bounds, storage);
     Ok(match value_type {
@@ -224,10 +223,10 @@ fn sort_of_inner(
         }
         ValueType::Option(_) => Err(NoSort("an Option")),
         ValueType::Composite(key) if exact => {
-            if active.iter().any(|ancestor| ancestor == value_type) {
+            if active.iter().any(|ancestor| ancestor == key) {
                 return Ok(Err(NoSort("a recursive composite needs a user bound")));
             }
-            active.push(value_type.clone());
+            active.push(key.clone());
             let result = match types {
                 Some(types) => match types.composite(key, bounds, storage)? {
                     Some(declaration) => match declaration.shape() {
@@ -695,10 +694,10 @@ impl InductionValueLayout {
 
     /// Reconstruct one checked value from the same flattened leaf names used
     /// by [`Self::leaves`]. A missing or mistyped leaf yields `None`.
-    pub fn recover(
+    pub fn recover<'m>(
         &self,
         prefix: &str,
-        lookup: &impl Fn(&str) -> Option<InductionValueModel<'_>>,
+        lookup: &impl Fn(&str) -> Option<InductionValueModel<'m>>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<Value>, Stop> {
@@ -714,11 +713,11 @@ impl InductionValueLayout {
     }
 }
 
-fn recover_induction_value(
+fn recover_induction_value<'m>(
     sort: &FieldSort,
     value_type: &ValueType,
     prefix: &str,
-    lookup: &impl Fn(&str) -> Option<InductionValueModel<'_>>,
+    lookup: &impl Fn(&str) -> Option<InductionValueModel<'m>>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     bounds: &Bounds,
     storage: &StorageBudget,
@@ -736,7 +735,7 @@ fn recover_induction_value(
         _ => None,
     };
     let recovered = match (sort, value_type) {
-        (FieldSort::Bool, ValueType::Boolean) => boolean("").map(Value::Boolean),
+        (FieldSort::Bool, ValueType::Boolean) => boolean("").map(|value| Value::Boolean(*value)),
         (FieldSort::Int(_), ValueType::Integer | ValueType::Int(_)) => match integer("") {
             Some(value) => Some(Value::Integer(value.checked_copy(bounds, storage)?)),
             None => None,
@@ -771,7 +770,7 @@ fn recover_induction_value(
             let (Some(value), Some(scale)) = (real(""), integer(".repr")) else {
                 return Ok(None);
             };
-            let Some(scale) = scale.to_u32() else {
+            let Some(scale) = scale.to_u64().and_then(|scale| u32::try_from(scale).ok()) else {
                 return Ok(None);
             };
             let ten = Integer::from(10_u64);
@@ -831,7 +830,7 @@ fn recover_induction_value(
                 let mut slots = Vec::with_capacity(fields.len());
                 for (index, (sort, child_type)) in fields.iter().zip(declared).enumerate() {
                     let Some(value) = recover_induction_value(
-                        sort.1,
+                        &sort.1,
                         child_type,
                         &format!("{prefix}.f{index}"),
                         lookup,
@@ -1071,7 +1070,9 @@ fn recover_induction_value(
             ) else {
                 return Ok(None);
             };
-            filament_exact::from_admitted_map(map_type, entries, bounds, storage).map(Some)
+            Some(filament_exact::from_admitted_map(
+                map_type, entries, bounds, storage,
+            )?)
         }
         (
             FieldSort::Text {
@@ -1087,7 +1088,10 @@ fn recover_induction_value(
             }
             let mut text = String::new();
             for index in 0..length {
-                let Some(scalar) = integer(&format!(".s{index}")).and_then(Integer::to_u32) else {
+                let Some(scalar) = integer(&format!(".s{index}"))
+                    .and_then(Integer::to_u64)
+                    .and_then(|scalar| u32::try_from(scalar).ok())
+                else {
                     return Ok(None);
                 };
                 let Some(character) = char::from_u32(scalar) else {
@@ -1107,7 +1111,7 @@ fn recover_induction_value(
             let Some(present) = boolean("") else {
                 return Ok(None);
             };
-            let payload = if present {
+            let payload = if *present {
                 let Some(value) = recover_induction_value(
                     inner,
                     option.payload(),
@@ -1145,10 +1149,8 @@ fn symbolic_terms(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<FieldTerms, Stop> {
-    let constant = |name: String| -> Result<Term, Stop> {
-        StorageBox::admitted(Term::constant(name), bounds, storage)
-    };
-    let scalar = |name: String| {
+    let constant = |name: String| -> Result<Term, Stop> { Ok(Term::constant(name)) };
+    let scalar = |name: String| -> Result<FieldTerms, Stop> {
         Ok(FieldTerms {
             value: constant(name)?,
             present: None,
@@ -1392,27 +1394,29 @@ pub(super) fn value_terms(
     storage: &StorageBudget,
 ) -> Result<Option<FieldTerms>, Stop> {
     let scalar = |value| {
-        Ok(Some(FieldTerms {
+        Some(FieldTerms {
             value,
             present: None,
             representation: None,
             parts: Vec::new(),
-        }))
+        })
     };
     Ok(match (sort, value) {
-        (FieldSort::Bool, Value::Boolean(value)) => scalar(Term::literal(*value))?,
+        (FieldSort::Bool, Value::Boolean(value)) => scalar(Term::literal(*value)),
         (FieldSort::Int(_), Value::Integer(value)) => {
-            scalar(Term::Int(value.checked_copy(bounds, storage)?))?
+            scalar(Term::integer(value.checked_copy(bounds, storage)?))
         }
         (FieldSort::Int(_), Value::Enum(member)) => {
-            scalar(Term::Int(Integer::from(u64::from(member.rank()))))?
+            scalar(Term::integer(Integer::from(u64::from(member.rank()))))
         }
         (FieldSort::Exact(ExactKind::Rational), Value::Rational(value)) => {
-            scalar(rational_term(value, bounds, storage)?)?
+            scalar(rational_term(value, bounds, storage)?)
         }
         (FieldSort::Exact(ExactKind::Decimal), Value::Decimal(value)) => {
-            let mut terms = scalar(decimal_term(value, bounds, storage)?)?;
-            terms.representation = Some(Term::Int(Integer::from(u64::from(
+            let Some(mut terms) = scalar(decimal_term(value, bounds, storage)?) else {
+                return Ok(None);
+            };
+            terms.representation = Some(Term::integer(Integer::from(u64::from(
                 value.representation().scale(),
             ))));
             Some(terms)
@@ -1483,7 +1487,7 @@ pub(super) fn value_terms(
                 }
             }
             Some(FieldTerms {
-                value: Term::Int(Integer::from(arm_index)),
+                value: Term::integer(Integer::from(arm_index)),
                 present: None,
                 representation: None,
                 parts,
@@ -1518,7 +1522,7 @@ pub(super) fn value_terms(
                 parts.push(terms);
             }
             Some(FieldTerms {
-                value: Term::Int(Integer::from(value.elements().len() as u64)),
+                value: Term::integer(Integer::from(value.elements().len() as u64)),
                 present: None,
                 representation: None,
                 parts,
@@ -1548,7 +1552,7 @@ pub(super) fn value_terms(
                 parts.extend([dummy_terms(key), dummy_terms(value_sort)]);
             }
             Some(FieldTerms {
-                value: Term::Int(Integer::from(value.entries().len() as u64)),
+                value: Term::integer(Integer::from(value.entries().len() as u64)),
                 present: None,
                 representation: None,
                 parts,
@@ -1568,7 +1572,7 @@ pub(super) fn value_terms(
             let mut parts = chars
                 .iter()
                 .map(|scalar| FieldTerms {
-                    value: Term::Int(Integer::from(u64::from(*scalar as u32))),
+                    value: Term::integer(Integer::from(u64::from(*scalar as u32))),
                     present: None,
                     representation: None,
                     parts: Vec::new(),
@@ -1576,17 +1580,17 @@ pub(super) fn value_terms(
                 .collect::<Vec<_>>();
             while parts.len() < *maximum as usize {
                 parts.push(FieldTerms {
-                    value: Term::Int(Integer::zero()),
+                    value: Term::integer(Integer::zero()),
                     present: None,
                     representation: None,
                     parts: Vec::new(),
                 });
             }
             Some(FieldTerms {
-                value: Term::Int(Integer::from(chars.len() as u64)),
+                value: Term::integer(Integer::from(chars.len() as u64)),
                 present: None,
                 representation: (*profile == TextProfile::BinaryUtf8)
-                    .then(|| Term::Int(Integer::from(retained.len() as u64))),
+                    .then(|| Term::integer(Integer::from(retained.len() as u64))),
                 parts,
             })
         }
@@ -1621,15 +1625,15 @@ pub(super) fn dummy_terms(sort: &FieldSort) -> FieldTerms {
             parts: Vec::new(),
         },
         FieldSort::Int(_) => FieldTerms {
-            value: Term::Int(Integer::zero()),
+            value: Term::integer(Integer::zero()),
             present: None,
             representation: None,
             parts: Vec::new(),
         },
         FieldSort::Exact(kind) => FieldTerms {
-            value: Term::Real(Integer::zero()),
+            value: Term::real(Integer::zero()),
             present: None,
-            representation: (*kind == ExactKind::Decimal).then(|| Term::Int(Integer::zero())),
+            representation: (*kind == ExactKind::Decimal).then(|| Term::integer(Integer::zero())),
             parts: Vec::new(),
         },
         FieldSort::Product(fields) => FieldTerms {
@@ -1639,7 +1643,7 @@ pub(super) fn dummy_terms(sort: &FieldSort) -> FieldTerms {
             parts: fields.iter().map(|(_, sort)| dummy_terms(sort)).collect(),
         },
         FieldSort::Union(arms) => FieldTerms {
-            value: Term::Int(Integer::zero()),
+            value: Term::integer(Integer::zero()),
             present: None,
             representation: None,
             parts: arms
@@ -1653,7 +1657,7 @@ pub(super) fn dummy_terms(sort: &FieldSort) -> FieldTerms {
             element,
             ..
         } => FieldTerms {
-            value: Term::Int(Integer::zero()),
+            value: Term::integer(Integer::zero()),
             present: None,
             representation: None,
             parts: (0..*maximum)
@@ -1672,7 +1676,7 @@ pub(super) fn dummy_terms(sort: &FieldSort) -> FieldTerms {
             value,
             ..
         } => FieldTerms {
-            value: Term::Int(Integer::zero()),
+            value: Term::integer(Integer::zero()),
             present: None,
             representation: None,
             parts: (0..*maximum)
@@ -1682,13 +1686,13 @@ pub(super) fn dummy_terms(sort: &FieldSort) -> FieldTerms {
         FieldSort::Text {
             maximum, profile, ..
         } => FieldTerms {
-            value: Term::Int(Integer::zero()),
+            value: Term::integer(Integer::zero()),
             present: None,
             representation: (*profile == TextProfile::BinaryUtf8)
-                .then(|| Term::Int(Integer::zero())),
+                .then(|| Term::integer(Integer::zero())),
             parts: (0..*maximum)
                 .map(|_| FieldTerms {
-                    value: Term::Int(Integer::zero()),
+                    value: Term::integer(Integer::zero()),
                     present: None,
                     representation: None,
                     parts: Vec::new(),
@@ -1741,7 +1745,7 @@ pub(super) fn field_terms_equal(sort: &FieldSort, left: &FieldTerms, right: &Fie
                 let active = left
                     .value
                     .clone()
-                    .equal(Term::Int(Integer::from(arm_index)));
+                    .equal(Term::integer(Integer::from(arm_index)));
                 parts.push(active.implies(payload_equal));
                 offset += positions.len();
             }
@@ -1759,7 +1763,7 @@ pub(super) fn field_terms_equal(sort: &FieldSort, left: &FieldTerms, right: &Fie
                     .present
                     .clone()
                     .unwrap_or_else(|| {
-                        Term::Int(Integer::from(index))
+                        Term::integer(Integer::from(index))
                             .compare(crate::smt::script::Comparison::Less, terms.value.clone())
                     })
             };
@@ -1780,8 +1784,10 @@ pub(super) fn field_terms_equal(sort: &FieldSort, left: &FieldTerms, right: &Fie
                     Term::Add(
                         (0..=index)
                             .map(|prior| {
-                                active(terms, prior)
-                                    .select(Term::Int(Integer::one()), Term::Int(Integer::zero()))
+                                active(terms, prior).select(
+                                    Term::integer(Integer::one()),
+                                    Term::integer(Integer::zero()),
+                                )
                             })
                             .collect(),
                     )
@@ -1870,7 +1876,7 @@ pub(super) fn field_terms_equal(sort: &FieldSort, left: &FieldTerms, right: &Fie
                                         .present
                                         .clone()
                                         .unwrap_or_else(|| {
-                                            Term::Int(Integer::from(candidate)).compare(
+                                            Term::integer(Integer::from(candidate)).compare(
                                                 crate::smt::script::Comparison::Less,
                                                 len.clone(),
                                             )
@@ -1881,11 +1887,11 @@ pub(super) fn field_terms_equal(sort: &FieldSort, left: &FieldTerms, right: &Fie
                                         &items[candidate as usize],
                                     );
                                     let contribution = equal.select(
-                                        Term::Int(Integer::from(1_u64)),
-                                        Term::Int(Integer::zero()),
+                                        Term::integer(Integer::from(1_u64)),
+                                        Term::integer(Integer::zero()),
                                     );
                                     candidate_active
-                                        .select(contribution, Term::Int(Integer::zero()))
+                                        .select(contribution, Term::integer(Integer::zero()))
                                 })
                                 .collect(),
                         )
@@ -1904,7 +1910,7 @@ pub(super) fn field_terms_equal(sort: &FieldSort, left: &FieldTerms, right: &Fie
                                         .present
                                         .clone()
                                         .unwrap_or_else(|| {
-                                            Term::Int(Integer::from(candidate)).compare(
+                                            Term::integer(Integer::from(candidate)).compare(
                                                 crate::smt::script::Comparison::Less,
                                                 len.clone(),
                                             )
@@ -1915,11 +1921,11 @@ pub(super) fn field_terms_equal(sort: &FieldSort, left: &FieldTerms, right: &Fie
                                         &items[candidate as usize],
                                     );
                                     let contribution = equal.select(
-                                        Term::Int(Integer::from(1_u64)),
-                                        Term::Int(Integer::zero()),
+                                        Term::integer(Integer::from(1_u64)),
+                                        Term::integer(Integer::zero()),
                                     );
                                     candidate_active
-                                        .select(contribution, Term::Int(Integer::zero()))
+                                        .select(contribution, Term::integer(Integer::zero()))
                                 })
                                 .collect(),
                         )
@@ -1943,10 +1949,10 @@ pub(super) fn field_terms_equal(sort: &FieldSort, left: &FieldTerms, right: &Fie
         } => {
             let same_length = left.value.clone().equal(right.value.clone());
             let left_matches = (0..*maximum).map(|left_index| {
-                let active = Term::Int(Integer::from(left_index))
+                let active = Term::integer(Integer::from(left_index))
                     .compare(crate::smt::script::Comparison::Less, left.value.clone());
                 let any_right = Term::any((0..*maximum).map(|right_index| {
-                    let right_active = Term::Int(Integer::from(right_index))
+                    let right_active = Term::integer(Integer::from(right_index))
                         .compare(crate::smt::script::Comparison::Less, right.value.clone());
                     let left_offset = left_index as usize * 2;
                     let right_offset = right_index as usize * 2;
@@ -1967,10 +1973,10 @@ pub(super) fn field_terms_equal(sort: &FieldSort, left: &FieldTerms, right: &Fie
                 active.implies(any_right)
             });
             let right_matches = (0..*maximum).map(|right_index| {
-                let active = Term::Int(Integer::from(right_index))
+                let active = Term::integer(Integer::from(right_index))
                     .compare(crate::smt::script::Comparison::Less, right.value.clone());
                 let any_left = Term::any((0..*maximum).map(|left_index| {
-                    let left_active = Term::Int(Integer::from(left_index))
+                    let left_active = Term::integer(Integer::from(left_index))
                         .compare(crate::smt::script::Comparison::Less, left.value.clone());
                     let left_offset = left_index as usize * 2;
                     let right_offset = right_index as usize * 2;
@@ -1994,7 +2000,7 @@ pub(super) fn field_terms_equal(sort: &FieldSort, left: &FieldTerms, right: &Fie
         FieldSort::Text { maximum, .. } => Term::all(
             std::iter::once(left.value.clone().equal(right.value.clone())).chain(
                 (0..*maximum).map(|index| {
-                    Term::Int(Integer::from(index))
+                    Term::integer(Integer::from(index))
                         .compare(crate::smt::script::Comparison::Less, left.value.clone())
                         .implies(
                             left.parts[index as usize]
@@ -2056,7 +2062,7 @@ fn representation_equal(sort: &FieldSort, left: &FieldTerms, right: &FieldTerms)
         FieldSort::Union(arms) => {
             let mut offset = 0;
             Term::all(arms.iter().enumerate().map(|(arm, (_, children))| {
-                let selected = left.value.clone().equal(Term::Int(Integer::from(arm)));
+                let selected = left.value.clone().equal(Term::integer(Integer::from(arm)));
                 let same = Term::all(children.iter().enumerate().map(|(index, child)| {
                     representation_equal(
                         child,
@@ -2079,7 +2085,7 @@ fn representation_equal(sort: &FieldSort, left: &FieldTerms, right: &FieldTerms)
                     .present
                     .clone()
                     .unwrap_or_else(|| {
-                        Term::Int(Integer::from(index))
+                        Term::integer(Integer::from(index))
                             .compare(crate::smt::script::Comparison::Less, terms.value.clone())
                     })
             };
@@ -2125,11 +2131,14 @@ fn representation_equal(sort: &FieldSort, left: &FieldTerms, right: &FieldTerms)
                                     same_value,
                                     same_representation,
                                 ])
-                                .select(Term::Int(Integer::one()), Term::Int(Integer::zero()))
+                                .select(
+                                    Term::integer(Integer::one()),
+                                    Term::integer(Integer::zero()),
+                                )
                             })
                             .collect::<Vec<_>>();
                         if counts.is_empty() {
-                            Term::Int(Integer::zero())
+                            Term::integer(Integer::zero())
                         } else {
                             Term::Add(counts)
                         }
@@ -2145,8 +2154,10 @@ fn representation_equal(sort: &FieldSort, left: &FieldTerms, right: &FieldTerms)
                     Term::Add(
                         (0..=index)
                             .map(|prior| {
-                                active(terms, prior)
-                                    .select(Term::Int(Integer::one()), Term::Int(Integer::zero()))
+                                active(terms, prior).select(
+                                    Term::integer(Integer::one()),
+                                    Term::integer(Integer::zero()),
+                                )
                             })
                             .collect(),
                     )
@@ -2175,7 +2186,7 @@ fn representation_equal(sort: &FieldSort, left: &FieldTerms, right: &FieldTerms)
             ..
         } => {
             let active = |terms: &FieldTerms, index: u64| {
-                Term::Int(Integer::from(index))
+                Term::integer(Integer::from(index))
                     .compare(crate::smt::script::Comparison::Less, terms.value.clone())
             };
             Term::all((0..*maximum).map(|left_index| {
@@ -2347,7 +2358,7 @@ pub(crate) fn value_term(
 ) -> Result<Option<Term>, Stop> {
     Ok(match value {
         Value::Boolean(value) => Some(Term::literal(*value)),
-        Value::Integer(value) => Some(Term::Int(value.checked_copy(bounds, storage)?)),
+        Value::Integer(value) => Some(Term::integer(value.checked_copy(bounds, storage)?)),
         Value::Enum(member) => Some(Term::int(i64::from(member.rank()))),
         _ => None,
     })
@@ -2855,7 +2866,7 @@ impl StateLayout {
         storage: &StorageBudget,
     ) -> Result<Vec<Term>, Stop> {
         let active = |index: u64, length: &Term| {
-            Term::Int(Integer::from(index))
+            Term::integer(Integer::from(index))
                 .compare(crate::smt::script::Comparison::Less, length.clone())
         };
         let mut constraints = Vec::new();
@@ -2897,7 +2908,7 @@ impl StateLayout {
                     let selected = terms
                         .value
                         .clone()
-                        .equal(Term::Int(Integer::from(arm_index)));
+                        .equal(Term::integer(Integer::from(arm_index)));
                     for position in positions {
                         constraints.extend(
                             Self::sort_constraints(
@@ -3008,11 +3019,11 @@ impl StateLayout {
                         Term::any([
                             scalar_value.clone().compare(
                                 crate::smt::script::Comparison::Less,
-                                Term::Int(Integer::from(0xD800_u64)),
+                                Term::integer(Integer::from(0xD800_u64)),
                             ),
                             scalar_value.clone().compare(
                                 crate::smt::script::Comparison::Greater,
-                                Term::Int(Integer::from(0xDFFF_u64)),
+                                Term::integer(Integer::from(0xDFFF_u64)),
                             ),
                         ]),
                     ]);
@@ -3044,36 +3055,36 @@ impl StateLayout {
                                 .clone()
                                 .compare(
                                     crate::smt::script::Comparison::LessOrEqual,
-                                    Term::Int(Integer::from(0x7F_u64)),
+                                    Term::integer(Integer::from(0x7F_u64)),
                                 )
                                 .select(
-                                    Term::Int(Integer::from(1_u64)),
+                                    Term::integer(Integer::from(1_u64)),
                                     value
                                         .clone()
                                         .compare(
                                             crate::smt::script::Comparison::LessOrEqual,
-                                            Term::Int(Integer::from(0x7FF_u64)),
+                                            Term::integer(Integer::from(0x7FF_u64)),
                                         )
                                         .select(
-                                            Term::Int(Integer::from(2_u64)),
+                                            Term::integer(Integer::from(2_u64)),
                                             value
                                                 .clone()
                                                 .compare(
                                                     crate::smt::script::Comparison::LessOrEqual,
-                                                    Term::Int(Integer::from(0xFFFF_u64)),
+                                                    Term::integer(Integer::from(0xFFFF_u64)),
                                                 )
                                                 .select(
-                                                    Term::Int(Integer::from(3_u64)),
-                                                    Term::Int(Integer::from(4_u64)),
+                                                    Term::integer(Integer::from(3_u64)),
+                                                    Term::integer(Integer::from(4_u64)),
                                                 ),
                                         ),
                                 );
                             active(index as u64, &terms.value)
-                                .select(width, Term::Int(Integer::zero()))
+                                .select(width, Term::integer(Integer::zero()))
                         });
                         let widths = widths.collect::<Vec<_>>();
                         let encoded_width = if widths.is_empty() {
-                            Term::Int(Integer::zero())
+                            Term::integer(Integer::zero())
                         } else {
                             Term::Add(widths)
                         };
@@ -3291,13 +3302,13 @@ mod recursive_equality_tests {
 
     fn pair(left: &str, right: &str) -> (FieldTerms, FieldTerms) {
         let left = FieldTerms {
-            value: super::Term::Int(Integer::from(2_u64)),
+            value: super::Term::integer(Integer::from(2_u64)),
             present: None,
             representation: None,
             parts: vec![item(&format!("{left}0")), item(&format!("{left}1"))],
         };
         let right = FieldTerms {
-            value: super::Term::Int(Integer::from(2_u64)),
+            value: super::Term::integer(Integer::from(2_u64)),
             present: None,
             representation: None,
             parts: vec![item(&format!("{right}0")), item(&format!("{right}1"))],
@@ -3342,13 +3353,13 @@ mod recursive_equality_tests {
         let left = FieldTerms {
             value: super::Term::constant("normalized"),
             present: None,
-            representation: Some(super::Term::Int(Integer::from(1_u64))),
+            representation: Some(super::Term::integer(Integer::from(1_u64))),
             parts: Vec::new(),
         };
         let right = FieldTerms {
             value: super::Term::constant("normalized"),
             present: None,
-            representation: Some(super::Term::Int(Integer::from(2_u64))),
+            representation: Some(super::Term::integer(Integer::from(2_u64))),
             parts: Vec::new(),
         };
         assert_eq!(
@@ -3375,7 +3386,7 @@ mod recursive_equality_tests {
         };
         let optional_text = FieldSort::Option(Box::new(text.clone()));
         let text_terms = |prefix: &str| FieldTerms {
-            value: super::Term::Int(Integer::from(1_u64)),
+            value: super::Term::integer(Integer::from(1_u64)),
             present: None,
             representation: None,
             parts: vec![item(&format!("{prefix}.0")), item(&format!("{prefix}.1"))],
@@ -3420,7 +3431,7 @@ mod recursive_equality_tests {
             ("WithLabel".to_owned(), vec![text.clone()]),
         ]);
         let union_terms = |tag, scalar| FieldTerms {
-            value: super::Term::Int(Integer::from(tag)),
+            value: super::Term::integer(Integer::from(tag)),
             present: None,
             representation: None,
             parts: vec![text_terms(scalar)],
@@ -3444,16 +3455,32 @@ mod recursive_equality_tests {
             value: Box::new(optional_text),
         };
         let map_left = FieldTerms {
-            value: super::Term::Int(Integer::from(1_u64)),
+            value: super::Term::integer(Integer::from(1_u64)),
             present: None,
             representation: None,
-            parts: vec![item("left.key"), product_left.parts[1].clone()],
+            parts: vec![
+                item("left.key"),
+                FieldTerms {
+                    value: super::Term::truth(true),
+                    present: None,
+                    representation: None,
+                    parts: vec![text_terms("left.scalar")],
+                },
+            ],
         };
         let map_right = FieldTerms {
-            value: super::Term::Int(Integer::from(1_u64)),
+            value: super::Term::integer(Integer::from(1_u64)),
             present: None,
             representation: None,
-            parts: vec![item("right.key"), product_right.parts[1].clone()],
+            parts: vec![
+                item("right.key"),
+                FieldTerms {
+                    value: super::Term::truth(true),
+                    present: None,
+                    representation: None,
+                    parts: vec![text_terms("right.scalar")],
+                },
+            ],
         };
         assert_ne!(
             field_terms_equal(&map, &map_left, &map_right),

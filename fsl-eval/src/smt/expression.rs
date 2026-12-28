@@ -80,6 +80,24 @@ impl Sym {
     pub(crate) fn take(&mut self) -> Self {
         std::mem::replace(self, Self::Object(0))
     }
+
+    /// Remove a structured value while leaving a leaf placeholder for Drop.
+    fn take_structured(&mut self) -> Option<(FieldSort, FieldTerms)> {
+        let Self::Structured(sort, terms) = self else {
+            return None;
+        };
+        let sort = std::mem::replace(sort, FieldSort::Bool);
+        let terms = std::mem::replace(
+            terms,
+            FieldTerms {
+                value: Term::truth(false),
+                present: None,
+                representation: None,
+                parts: Vec::new(),
+            },
+        );
+        Some((sort, terms))
+    }
 }
 
 impl Drop for Sym {
@@ -469,7 +487,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             ArithmeticOperator::Subtract => left.minus(right),
             ArithmeticOperator::Multiply => Term::Product(Box::new(left), Box::new(right)),
             ArithmeticOperator::Divide => {
-                let zero = || Term::Real(Integer::zero());
+                let zero = || Term::real(Integer::zero());
                 nonzero = !self.copy(&right)?.equal(zero());
                 self.copy(&nonzero)?
                     .select(Term::Quotient(Box::new(left), Box::new(right)), zero())
@@ -554,8 +572,8 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
         let sym = match value {
             Value::Boolean(value) => Sym::Bool(Term::literal(*value)),
-            Value::Integer(value) => Sym::Int(Term::Int(self.copy_integer(value)?)),
-            Value::Enum(member) => Sym::Int(Term::Int(Integer::from(u64::from(member.rank())))),
+            Value::Integer(value) => Sym::Int(Term::integer(self.copy_integer(value)?)),
+            Value::Enum(member) => Sym::Int(Term::integer(Integer::from(u64::from(member.rank())))),
             Value::Reference(reference) => {
                 // A literal belongs to no model read, so under components it
                 // names an object only if every component's layout puts that
@@ -778,7 +796,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                         parts.extend(positions.iter().map(dummy_terms));
                     }
                 }
-                value_term = Term::Int(Integer::from(*member));
+                value_term = Term::integer(Integer::from(*member));
             }
             NodeKind::Record { slots, .. } => {
                 let FieldSort::Product(fields) = &sort else {
@@ -870,22 +888,22 @@ impl<'r, 'a> Reader<'r, 'a> {
                         parts.push(terms);
                     }
                     value_term = if active_members.is_empty() {
-                        Term::Int(Integer::zero())
+                        Term::integer(Integer::zero())
                     } else {
                         Term::Add(
                             active_members
                                 .into_iter()
                                 .map(|active| {
                                     active.select(
-                                        Term::Int(Integer::one()),
-                                        Term::Int(Integer::zero()),
+                                        Term::integer(Integer::one()),
+                                        Term::integer(Integer::zero()),
                                     )
                                 })
                                 .collect(),
                         )
                     };
                 } else {
-                    value_term = Term::Int(Integer::from(elements.len()));
+                    value_term = Term::integer(Integer::from(elements.len()));
                     while parts.len() < *maximum as usize {
                         parts.push(dummy_terms(element));
                     }
@@ -928,7 +946,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 while parts.len() < (*maximum as usize).saturating_mul(2) {
                     parts.extend([dummy_terms(key), dummy_terms(value)]);
                 }
-                value_term = Term::Int(Integer::from(entries.len()));
+                value_term = Term::integer(Integer::from(entries.len()));
             }
             _ => {
                 return Err(SmtEncodingRefusal::fault(
@@ -955,12 +973,12 @@ impl<'r, 'a> Reader<'r, 'a> {
         &self,
         node: CheckedNode<'_>,
         sort: &FieldSort,
-        sym: Sym,
+        mut sym: Sym,
     ) -> Result<FieldTerms, SmtEncodingRefusal> {
-        Ok(match (sort, sym) {
+        let recovered = match (sort, &mut sym) {
             (FieldSort::Bool, Sym::Bool(value)) | (FieldSort::Int(_), Sym::Int(value)) => {
                 FieldTerms {
-                    value,
+                    value: std::mem::replace(value, Term::truth(false)),
                     present: None,
                     representation: None,
                     parts: Vec::new(),
@@ -968,7 +986,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             }
             (FieldSort::Exact(ExactKind::Rational), Sym::Exact(ExactKind::Rational, value)) => {
                 FieldTerms {
-                    value,
+                    value: std::mem::replace(value, Term::truth(false)),
                     present: None,
                     representation: None,
                     parts: Vec::new(),
@@ -976,27 +994,39 @@ impl<'r, 'a> Reader<'r, 'a> {
             }
             (FieldSort::Exact(ExactKind::Decimal), Sym::Exact(ExactKind::Decimal, value)) => {
                 FieldTerms {
-                    value,
+                    value: std::mem::replace(value, Term::truth(false)),
                     present: None,
                     representation: None,
                     parts: Vec::new(),
                 }
             }
             (FieldSort::Option(inner), Sym::Option { present, value }) => FieldTerms {
-                value: present,
+                value: std::mem::replace(present, Term::truth(false)),
                 present: None,
                 representation: None,
                 parts: vec![self.terms_from_sym(node, inner, value.take())?],
             },
             (FieldSort::Slot(inner), Sym::Option { present, value }) => FieldTerms {
                 value: Term::truth(true),
-                present: Some(present),
+                present: Some(std::mem::replace(present, Term::truth(false))),
                 representation: None,
                 parts: vec![self.terms_from_sym(node, inner, value.take())?],
             },
-            (expected, Sym::Structured(found, terms)) if expected == &found => terms,
+            (expected, Sym::Structured(found, terms)) if expected == found => {
+                let _ = std::mem::replace(found, FieldSort::Bool);
+                std::mem::replace(
+                    terms,
+                    FieldTerms {
+                        value: Term::truth(false),
+                        present: None,
+                        representation: None,
+                        parts: Vec::new(),
+                    },
+                )
+            }
             _ => return Err(self.refuse(node, "product operand matches its declared shape")),
-        })
+        };
+        Ok(recovered)
     }
 
     fn project(
@@ -1006,7 +1036,10 @@ impl<'r, 'a> Reader<'r, 'a> {
         position: usize,
         expected_name: Option<&str>,
     ) -> Result<Encoded, SmtEncodingRefusal> {
-        let Sym::Structured(FieldSort::Product(fields), mut terms) = holder.sym.take() else {
+        let Some((sort, mut terms)) = holder.sym.take_structured() else {
+            return Err(self.refuse(node, "projection of a non-product value"));
+        };
+        let FieldSort::Product(fields) = sort else {
             return Err(self.refuse(node, "projection of a non-product value"));
         };
         let index = match expected_name {
@@ -1878,7 +1911,7 @@ fn form_name(kind: &NodeKind<filament_checked::node::NodeId>) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Encoded, Reader, Sym, Views};
+    use super::{sym_equal, Encoded, Reader, Sym, Views};
     use crate::simulation::model::SymbolicSubject;
     use crate::smt::layout::{StateCopy, StateLayout, StateRef};
     use crate::smt::script::{Comparison, Term};
@@ -2647,7 +2680,7 @@ mod tests {
             options(3),
             Sym::Object(255),
             Sym::Bool(Term::int(300)),
-            Sym::Exact(super::ExactKind::Decimal, Term::Real(Integer::one())),
+            Sym::Exact(super::ExactKind::Decimal, Term::real(Integer::one())),
             Sym::Structured(
                 super::FieldSort::Product(Vec::new()),
                 super::FieldTerms {

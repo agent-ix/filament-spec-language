@@ -434,37 +434,42 @@ fn copy_bindings(
 }
 
 /// The terms a mapping row's value gives a field of `optional` presence.
-fn field_terms(sym: Sym, optional: bool) -> Option<FieldTerms> {
-    match &sym {
+fn field_terms(
+    sym: &Sym,
+    optional: bool,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<FieldTerms>, Stop> {
+    Ok(match sym {
         Sym::Option { present, value } => {
             if !optional {
-                return None;
+                return Ok(None);
             }
             let value = match value.as_ref() {
-                Sym::Bool(value) | Sym::Int(value) => value.clone(),
-                _ => return None,
+                Sym::Bool(value) | Sym::Int(value) => value.checked_copy(bounds, storage)?,
+                _ => return Ok(None),
             };
             Some(FieldTerms {
                 value,
-                present: Some(present.clone()),
+                present: Some(present.checked_copy(bounds, storage)?),
                 representation: None,
                 parts: Vec::new(),
             })
         }
         Sym::Bool(value) | Sym::Int(value) => Some(FieldTerms {
-            value: value.clone(),
+            value: value.checked_copy(bounds, storage)?,
             present: optional.then(|| Term::literal(true)),
             representation: None,
             parts: Vec::new(),
         }),
-        Sym::Structured(_, terms) if !optional => Some(terms.clone()),
+        Sym::Structured(_, terms) if !optional => Some(terms.checked_copy(bounds, storage)?),
         Sym::Structured(_, terms) => {
-            let mut terms = terms.clone();
+            let mut terms = terms.checked_copy(bounds, storage)?;
             terms.present = optional.then(|| Term::literal(true));
             Some(terms)
         }
         Sym::Object(_) | Sym::Exact(_, _) => None,
-    }
+    })
 }
 
 impl<'q> Sides<'q, '_> {
@@ -541,7 +546,7 @@ impl<'q> Sides<'q, '_> {
                     vec![Some(Sym::Object(preimage))],
                 )?;
                 let optional = layout.fields()[field].is_optional();
-                let terms = field_terms(encoded.sym, optional)
+                let terms = field_terms(&encoded.sym, optional, self.bounds, self.storage)?
                     .ok_or_else(|| out_of_fragment(&site, "a mapping row of another sort"))?;
                 defined.push(encoded.defined);
                 fields.push(((index, field), terms));

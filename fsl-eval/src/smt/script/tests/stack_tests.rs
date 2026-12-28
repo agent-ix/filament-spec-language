@@ -4,6 +4,7 @@
 
 use super::{copy, derived, Comparison, Integer, Term};
 use ix_trace_rs::trace;
+use std::sync::Arc;
 
 fn leaves() -> Vec<Term> {
     vec![
@@ -11,8 +12,8 @@ fn leaves() -> Vec<Term> {
         Term::Bool(true),
         Term::Cond(false),
         Term::Cond(true),
-        Term::Int(Integer::from(-255_i64)),
-        Term::Int(Integer::from(256_i64)),
+        Term::integer(Integer::from(-255_i64)),
+        Term::integer(Integer::from(256_i64)),
         Term::Const(String::new()),
         Term::Const("quoted\"\\\n-symbol".to_owned()),
     ]
@@ -22,35 +23,23 @@ fn every_shape() -> Vec<Term> {
     let mut terms = leaves();
     terms.extend([
         Term::Not(Box::new(Term::Bool(true))),
-        Term::Negate(Box::new(Term::Int(Integer::from(-31_i64)))),
-        Term::Scale(
-            Integer::from(-255_i64),
-            Box::new(Term::Const("scaled".to_owned())),
-        ),
-        Term::Scale(
-            Integer::from(-254_i64),
-            Box::new(Term::Const("scaled".to_owned())),
-        ),
-        Term::Modulo(
-            Box::new(Term::Const("dividend".to_owned())),
-            Integer::from(16_i64),
-        ),
-        Term::Modulo(
-            Box::new(Term::Const("dividend".to_owned())),
-            Integer::from(17_i64),
-        ),
+        Term::Negate(Box::new(Term::integer(Integer::from(-31_i64)))),
+        Term::scaled(Integer::from(-255_i64), Term::Const("scaled".to_owned())),
+        Term::scaled(Integer::from(-254_i64), Term::Const("scaled".to_owned())),
+        Term::constant("dividend").modulo(Integer::from(16_i64)),
+        Term::constant("dividend").modulo(Integer::from(17_i64)),
         Term::Implies(Box::new(Term::Bool(true)), Box::new(Term::Bool(false))),
         Term::Equal(
             Box::new(Term::Const("left".to_owned())),
             Box::new(Term::Const("right".to_owned())),
         ),
         Term::Subtract(
-            Box::new(Term::Int(Integer::from(19_i64))),
-            Box::new(Term::Int(Integer::from(-7_i64))),
+            Box::new(Term::integer(Integer::from(19_i64))),
+            Box::new(Term::integer(Integer::from(-7_i64))),
         ),
         Term::Subtract(
-            Box::new(Term::Int(Integer::from(-7_i64))),
-            Box::new(Term::Int(Integer::from(19_i64))),
+            Box::new(Term::integer(Integer::from(-7_i64))),
+            Box::new(Term::integer(Integer::from(19_i64))),
         ),
         Term::If(
             Box::new(Term::Cond(false)),
@@ -85,7 +74,7 @@ fn generated(seed: &mut u64, depth: usize) -> Term {
     match shape {
         0 => Term::Bool(*seed & 16 != 0),
         1 => Term::Cond(*seed & 16 != 0),
-        2 => Term::Int(Integer::from(value - 2048)),
+        2 => Term::integer(Integer::from(value - 2048)),
         3 => Term::Const(format!("symbol-{value}")),
         4 => Term::Not(Box::new(generated(seed, depth - 1))),
         5 => Term::And(vec![generated(seed, depth - 1), generated(seed, depth - 1)]),
@@ -109,11 +98,8 @@ fn generated(seed: &mut u64, depth: usize) -> Term {
             Box::new(generated(seed, depth - 1)),
         ),
         12 => Term::Negate(Box::new(generated(seed, depth - 1))),
-        13 => Term::Scale(Integer::from(value), Box::new(generated(seed, depth - 1))),
-        14 => Term::Modulo(
-            Box::new(generated(seed, depth - 1)),
-            Integer::from(value + 1),
-        ),
+        13 => Term::scaled(Integer::from(value), generated(seed, depth - 1)),
+        14 => generated(seed, depth - 1).modulo(Integer::from(value + 1)),
         _ => Term::If(
             Box::new(generated(seed, depth - 1)),
             Box::new(generated(seed, depth - 1)),
@@ -145,6 +131,38 @@ fn term_traits_match_derived_semantics_on_every_shape_and_generated_inputs() {
     }
 }
 
+#[test]
+#[trace("FR-356-AC-11", "FR-356-AC-14", "TC-902")]
+fn term_clone_shares_exact_literals_and_checked_copy_reowns_them() {
+    let terms = [
+        Term::integer(Integer::from(17_i64)),
+        Term::real(Integer::from(19_i64)),
+        Term::scaled(Integer::from(23_i64), Term::constant("x")),
+        Term::constant("x").modulo(Integer::from(29_i64)),
+    ];
+
+    for term in terms {
+        let cloned = term.clone();
+        let copied = copy(&term);
+        match (&term, &cloned, &copied) {
+            (Term::Int(source), Term::Int(shared), Term::Int(owned))
+            | (Term::Real(source), Term::Real(shared), Term::Real(owned)) => {
+                assert!(Arc::ptr_eq(source, shared));
+                assert!(!Arc::ptr_eq(source, owned));
+            }
+            (Term::Scale(source, _), Term::Scale(shared, _), Term::Scale(owned, _)) => {
+                assert!(Arc::ptr_eq(source, shared));
+                assert!(!Arc::ptr_eq(source, owned));
+            }
+            (Term::Modulo(_, source), Term::Modulo(_, shared), Term::Modulo(_, owned)) => {
+                assert!(Arc::ptr_eq(source, shared));
+                assert!(!Arc::ptr_eq(source, owned));
+            }
+            _ => panic!("each term keeps its literal shape"),
+        }
+    }
+}
+
 /// Every unary child, both children of each binary form, every If child,
 /// and the first/middle/last slot of every vector form carry the deep spine.
 fn mixed(depth: usize) -> Term {
@@ -155,8 +173,8 @@ fn mixed(depth: usize) -> Term {
         term = match level % 24 {
             0 => Term::Not(boxed),
             1 => Term::Negate(boxed),
-            2 => Term::Scale(Integer::from(-17_i64), boxed),
-            3 => Term::Modulo(boxed, Integer::from(31_i64)),
+            2 => Term::scaled(Integer::from(-17_i64), *boxed),
+            3 => (*boxed).modulo(Integer::from(31_i64)),
             4 => Term::Implies(boxed, Box::new(leaf())),
             5 => Term::Implies(Box::new(leaf()), boxed),
             6 => Term::Equal(boxed, Box::new(leaf())),
