@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original unit and loss loans for Exact's numeric text conversion.
 
-use crate::value_stop::refused;
 use filament_exact::{
-    convert_numeric_text, Bounds, CheckedInvariantCause, NumericTextLoss, Refusal, Stop,
-    StorageBudget, UnitId, Value, ValueType,
+    convert_numeric_text, Bounds, NumericTextLoss, Stop, StorageBudget, UnitId, Value, ValueType,
 };
 use filament_semantic_value::loss::ValueLoss;
 use filament_semantic_value::quantity::{UnitScope, UnitTable};
@@ -23,12 +21,9 @@ pub fn convert(
     storage: &StorageBudget,
 ) -> Result<(Value, Option<ValueLoss>), Stop> {
     let unit_name = match target {
-        ValueType::Quantity(unit) => {
-            let (table, scope) = units.ok_or_else(unresolved_unit)?;
-            let name = declared_unit_name(table, unit).ok_or_else(unresolved_unit)?;
-            scope.get(unit.clone()).ok_or_else(unresolved_unit)?;
-            Some(name)
-        }
+        ValueType::Quantity(unit) => units
+            .filter(|(_, scope)| scope.get(unit.clone()).is_some())
+            .and_then(|(table, _)| declared_unit_name(table, unit)),
         _ => None,
     };
     let (value, loss) = convert_numeric_text(source, target, unit_name, bounds, storage)?;
@@ -49,10 +44,4 @@ fn declared_unit_name<'a>(table: &'a UnitTable, unit: &UnitId) -> Option<&'a str
         .qualified_declaration
         .last()
         .map(String::as_str)
-}
-
-fn unresolved_unit() -> Stop {
-    refused(Refusal::CheckedInvariant {
-        cause: CheckedInvariantCause::ValueKindMismatch,
-    })
 }
