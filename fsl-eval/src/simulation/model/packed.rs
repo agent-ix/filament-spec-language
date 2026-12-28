@@ -556,7 +556,13 @@ impl PackedLayout {
                                 return Ok(None);
                             }
                         }
-                        None if field.optional => writer.write_bit(false),
+                        None if field.optional => {
+                            writer.write_bit(false);
+                            let Some(payload_bits) = field.value.bit_len() else {
+                                return Ok(None);
+                            };
+                            writer.write_zeroes(payload_bits);
+                        }
                         None => return Ok(None),
                     }
                 }
@@ -643,6 +649,13 @@ impl PackedLayout {
                             field.key.clone(),
                             StorageBox::admitted(value, bounds, storage)?,
                         );
+                    } else {
+                        let Some(payload_bits) = field.value.bit_len() else {
+                            return Ok(None);
+                        };
+                        if reader.skip(payload_bits).is_none() {
+                            return Ok(None);
+                        }
                     }
                 }
                 if object
@@ -871,7 +884,13 @@ impl PackedValueType {
                     writer.write_bit(true);
                     return payload.pack(value, writer, bounds, storage);
                 }
-                None => writer.write_bit(false),
+                None => {
+                    writer.write_bit(false);
+                    let Some(payload_bits) = payload.bit_len() else {
+                        return Ok(None);
+                    };
+                    writer.write_zeroes(payload_bits);
+                }
             },
             _ => return Ok(None),
         }
@@ -939,6 +958,12 @@ impl PackedValueType {
                     };
                     Some(value)
                 } else {
+                    let Some(payload_bits) = payload.bit_len() else {
+                        return Ok(None);
+                    };
+                    if reader.skip(payload_bits).is_none() {
+                        return Ok(None);
+                    }
                     None
                 };
                 Some(completed(OptionValue::construct(
@@ -1114,6 +1139,10 @@ mod tests {
     }
 
     fn state_with_value(value: Value) -> ModelState {
+        state_with_named_values(vec![("field", value)])
+    }
+
+    fn state_with_named_values(values: Vec<(&str, Value)>) -> ModelState {
         ModelState {
             populations: BTreeMap::from([(
                 declaration("population"),
@@ -1121,7 +1150,10 @@ mod tests {
                     Arc::<str>::from("member"),
                     Arc::new(StateObject {
                         type_identity: declaration("object-type"),
-                        fields: BTreeMap::from([(declaration("field"), admitted(value))]),
+                        fields: values
+                            .into_iter()
+                            .map(|(name, value)| (declaration(name), admitted(value)))
+                            .collect(),
                     }),
                 )])),
             )]),
@@ -1145,6 +1177,13 @@ mod tests {
         value_type: ValueType,
         references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
     ) -> PackedLayout {
+        layout_with_fields(vec![("field", value_type, false)], references)
+    }
+
+    fn layout_with_fields(
+        field_specs: Vec<(&str, ValueType, bool)>,
+        references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
+    ) -> PackedLayout {
         let population = StatePopulation {
             key: declaration("population"),
             member_types: vec![declaration("object-type")],
@@ -1152,12 +1191,17 @@ mod tests {
         };
         let fields = BTreeMap::from([(
             declaration("object-type"),
-            std::sync::Arc::new(vec![StateField {
-                key: declaration("field"),
-                name: "value".to_owned(),
-                value_type: admitted(value_type),
-                optional: false,
-            }]),
+            std::sync::Arc::new(
+                field_specs
+                    .into_iter()
+                    .map(|(name, value_type, optional)| StateField {
+                        key: declaration(name),
+                        name: name.to_owned(),
+                        value_type: admitted(value_type),
+                        optional,
+                    })
+                    .collect(),
+            ),
         )]);
         roomy(|bounds, storage| {
             PackedLayout::new(
@@ -1313,5 +1357,73 @@ mod tests {
             panic!("unpacked reference keeps its type");
         };
         assert_eq!(actual, &reference);
+    }
+
+    #[trace("TC-1417", "FR-101-AC-21")]
+    #[test]
+    fn absent_optional_boolean_reserves_zero_bits_before_required_true() {
+        let layout = layout_with_fields(
+            vec![
+                ("optional", ValueType::Boolean, true),
+                ("required", ValueType::Boolean, false),
+            ],
+            &BTreeMap::new(),
+        );
+        let state = state_with_named_values(vec![("required", Value::Boolean(true))]);
+
+        let packed = pack(&layout, &state).expect("optional field may be absent");
+        assert_eq!(packed.0, [0b0000_1001]);
+
+        let unpacked = unpack(&layout, &packed).expect("the reserved field payload is skipped");
+        let object = &unpacked.populations[&declaration("population")]["member"];
+        assert!(!object.fields.contains_key(&declaration("optional")));
+        assert!(matches!(
+            &*object.fields[&declaration("required")],
+            Value::Boolean(true)
+        ));
+    }
+
+    #[trace("TC-1417", "FR-101-AC-21")]
+    #[test]
+    fn nested_none_reserves_zero_bits_before_following_field() {
+        let nested_type = roomy(|bounds, storage| {
+            let inner = ValueType::option(ValueType::Boolean, bounds, storage)
+                .expect("roomy bounds for inner option");
+            ValueType::option(inner, bounds, storage).expect("roomy bounds for outer option")
+        });
+        let inner_type = roomy(|bounds, storage| {
+            ValueType::option(ValueType::Boolean, bounds, storage)
+                .expect("roomy bounds for inner option value")
+        });
+        let layout = layout_with_fields(
+            vec![
+                ("nested", nested_type, false),
+                ("tail", ValueType::Boolean, false),
+            ],
+            &BTreeMap::new(),
+        );
+        let inner_none = option_value(&ValueType::Boolean, None);
+        let nested_some_none = option_value(&inner_type, Some(inner_none));
+        let state = state_with_named_values(vec![
+            ("nested", nested_some_none),
+            ("tail", Value::Boolean(true)),
+        ]);
+
+        let packed = pack(&layout, &state).expect("nested options pack");
+        assert_eq!(packed.0, [0b0001_0011]);
+
+        let unpacked = unpack(&layout, &packed).expect("the nested reserved payload is skipped");
+        let object = &unpacked.populations[&declaration("population")]["member"];
+        assert!(matches!(
+            &*object.fields[&declaration("tail")],
+            Value::Boolean(true)
+        ));
+        let Value::Option(outer) = &*object.fields[&declaration("nested")] else {
+            panic!("outer optional value remains present");
+        };
+        let Some(Value::Option(inner)) = outer.payload() else {
+            panic!("outer option contains the nested option");
+        };
+        assert!(inner.payload().is_none());
     }
 }
