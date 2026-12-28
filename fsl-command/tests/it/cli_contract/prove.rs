@@ -652,19 +652,19 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
         workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
     };
     let caller = CommandLimits::prove();
-    let opened = command::OpenedProve::open(
-        &path,
-        RunLimits::default(),
-        &caller,
-        &cancel,
-        exec.builder(),
-    )
-    .unwrap();
-    let mut accepted = None;
     let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let terminal = opened
-        .settle_native_terminal(
-            &caller,
+    let run_proof = |caller: &CommandLimits, session| {
+        let opened = command::OpenedProve::open(
+            &path,
+            RunLimits::default(),
+            caller,
+            &cancel,
+            exec.builder(),
+        )
+        .unwrap();
+        let mut accepted = None;
+        let terminal = opened.settle_native_terminal(
+            caller,
             &mut crate::negotiation::Fr290,
             vec![proof_backend("kani", Arc::clone(&recorded))],
             &ProviderOptions::default(),
@@ -675,7 +675,7 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
                 assert!(checked.occurrence.is_some());
                 let request = command::RecoveryRequest::from_retained(
                     admission.opened_request_bytes(),
-                    [11; 32],
+                    session,
                     limits,
                     &exec,
                 )
@@ -698,10 +698,12 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
             },
             limits,
             &exec,
-        )
-        .unwrap();
+        );
+        (terminal, accepted.unwrap())
+    };
+    let (terminal, accepted) = run_proof(&caller, [11; 32]);
+    let terminal = terminal.unwrap();
     assert!(recorded.lock().unwrap().is_empty());
-    let accepted = accepted.unwrap();
     let proof = command::verify_native_prove_terminal(
         &accepted,
         terminal.outcome_bytes(),
@@ -755,11 +757,25 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
     let checked = checked.clone();
     drop(proof);
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
     use fsl_foundation::stop_record::{StopCause, StopUnit};
     let bound = limits.projected_nodes;
     let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: bound });
     owner.admit_projected_nodes(bound).unwrap();
-    let refused = owner.admit_projected_nodes(1).unwrap_err();
+    let original = SemanticIncomplete {
+        code: "semantic_incomplete".to_owned(),
+        cause: "missing-value".to_owned(),
+        fields: IncompleteFields::Projected(None),
+        occurrence_index: None,
+        value_path: None,
+        source: None,
+    };
+    let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
+    let Err(fsl_replay::CauseCodecError::OutputAdmission(refused)) =
+        fsl_replay_base::result::wire::temporal::retained_family_wire(&original, Some(&mut owner), wire)
+    else {
+        panic!("the native codec must report the real projected-node admission denial");
+    };
     assert!(matches!(
         accepted.projection_stop(command::ProofProjectionLimit::ProjectedNodes {
             bound: bound - 1,
@@ -782,6 +798,33 @@ function CheckedSibling using values(n: Int[0, 3]): Boolean pure { n >= 0 }
     assert_eq!(open["record"]["result"], "incomplete");
     assert_eq!(open["record"]["cause"]["setting"], "output.projected_nodes");
     assert_eq!(*retained, checked);
+    drop(recovered);
+
+    let byte_bound = u64::try_from(terminal.outcome_bytes().len()).unwrap() - 1;
+    drop(terminal);
+    let mut limited = caller;
+    limited
+        .set(fsl_foundation::Setting::ReplayInputBytes, byte_bound)
+        .unwrap();
+    let (refused, accepted) = run_proof(&limited, [12; 32]);
+    let Err(command::NativeProofError::Recovery(command::RecoveryRefusal::ChargedProjection(
+        limit @ command::ProofProjectionLimit::ReplayBytes { bound, needed },
+    ))) = refused else {
+        panic!(
+            "the native writer must report its registered replay byte denial: {:?}",
+            refused.err()
+        );
+    };
+    assert_eq!(bound, byte_bound);
+    assert!(needed > bound);
+    let stop = accepted.projection_stop(limit).unwrap();
+    let recovered = accepted.settle(stop, &exec).unwrap();
+    let [open, _, retained] = recovered.outcome().items() else {
+        panic!("byte-limit recovery must retain the complete acknowledged roster");
+    };
+    assert_eq!(open["record"]["cause"]["setting"], "replay.input_bytes");
+    assert_eq!(*retained, checked);
+    assert!(recorded.lock().unwrap().is_empty());
 }
 
 #[test]
