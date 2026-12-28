@@ -297,6 +297,13 @@ fn compare_with_native(
             .unwrap()
             .run()
             .unwrap();
+        let native_operation = native.stop.as_ref().and_then(|stop| stop.operation);
+        if matches!(expected, Expected::Malformed(_)) {
+            let operation = conversion.checked_application().unwrap().identity().unwrap();
+            assert_eq!(native_operation, Some(operation));
+        } else {
+            assert_eq!(native_operation, None);
+        }
         let mut events = Vec::new();
         let mut read = false;
         let checked = goal
