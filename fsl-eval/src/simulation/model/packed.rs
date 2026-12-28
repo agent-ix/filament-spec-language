@@ -8,8 +8,8 @@ use crate::context::EvalContext;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     evaluate_integer_arithmetic, Bounds, EffectiveId, EnumMember, IeeeValue, IeeeWidth, Integer,
-    IntegerArithmetic, ObjectReference, OptionValue, Outcome, Stop, StorageBox, StorageBudget,
-    Value, ValueType,
+    IntegerArithmetic, NativeIntegerInterval, ObjectReference, OptionValue, Outcome, Stop,
+    StorageBox, StorageBudget, Value, ValueType,
 };
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
@@ -201,6 +201,8 @@ enum PackedValueType {
     Integer {
         lower: StorageBox<Integer>,
         upper: StorageBox<Integer>,
+        native_lower: Option<i128>,
+        span: u64,
         bits: u8,
     },
     Enum {
@@ -801,18 +803,18 @@ impl PackedValueType {
                 Some(Self::Binary64)
             }
             ValueType::Int(interval) => {
-                let distance = completed(evaluate_integer_arithmetic(
+                let distance = packed_integer_offset(
                     IntegerArithmetic::Subtract(interval.upper(), interval.lower()),
-                    None,
+                    interval.upper(),
+                    interval.lower(),
                     bounds,
                     storage,
-                ))
+                )
                 .map_err(PackedLayoutBuildError::Model)?;
-                let Some(bits) = distance
-                    .to_u64()
-                    .and_then(|distance| distance.checked_add(1))
-                    .and_then(bits_for_u64)
-                else {
+                let Some(span) = distance.to_u64() else {
+                    return Ok(None);
+                };
+                let Some(bits) = span.checked_add(1).and_then(bits_for_u64) else {
                     return Ok(None);
                 };
                 Some(Self::Integer {
@@ -834,6 +836,10 @@ impl PackedValueType {
                         storage,
                     )
                     .map_err(PackedLayoutBuildError::Model)?,
+                    native_lower: NativeIntegerInterval::try_from(interval)
+                        .ok()
+                        .map(NativeIntegerInterval::lower),
+                    span,
                     bits,
                 })
             }
@@ -905,16 +911,22 @@ impl PackedValueType {
             (Self::Binary64, Value::Float(value)) if value.width() == IeeeWidth::Binary64 => {
                 writer.write(value.bits(), 64);
             }
-            (Self::Integer { lower, upper, bits }, Value::Integer(value)) => {
+            (
+                Self::Integer {
+                    lower, upper, bits, ..
+                },
+                Value::Integer(value),
+            ) => {
                 if value < &**lower || value > &**upper {
                     return Ok(None);
                 }
-                let offset = completed(evaluate_integer_arithmetic(
+                let offset = packed_integer_offset(
                     IntegerArithmetic::Subtract(value, lower),
-                    None,
+                    value,
+                    lower,
                     bounds,
                     storage,
-                ))?;
+                )?;
                 let Some(offset) = offset.to_u64() else {
                     return Ok(None);
                 };
@@ -971,16 +983,32 @@ impl PackedValueType {
             Self::Binary64 => reader
                 .read(64)
                 .map(|bits| Value::Float(IeeeValue::binary64(bits))),
-            Self::Integer { lower, bits, .. } => {
+            Self::Integer {
+                lower,
+                native_lower,
+                span,
+                bits,
+                ..
+            } => {
                 let Some(offset) = reader.read(*bits) else {
                     return Ok(None);
                 };
-                Some(Value::Integer(completed(evaluate_integer_arithmetic(
-                    IntegerArithmetic::Add(lower, &Integer::from(offset)),
-                    None,
-                    bounds,
-                    storage,
-                ))?))
+                if offset > *span {
+                    return Ok(None);
+                }
+                let integer = if let Some(lower) = native_lower {
+                    Integer::from(lower + i128::from(offset))
+                } else {
+                    let offset = Integer::from(offset);
+                    packed_integer_offset(
+                        IntegerArithmetic::Add(lower, &offset),
+                        lower,
+                        &offset,
+                        bounds,
+                        storage,
+                    )?
+                };
+                Some(Value::Integer(integer))
             }
             Self::Enum { variants, bits, .. } => {
                 let Some(rank) = reader.read(*bits).and_then(|rank| u32::try_from(rank).ok())
@@ -1037,6 +1065,29 @@ impl PackedValueType {
             }
         })
     }
+}
+
+/// Packing uses finite layout ordinals, whose magnitude is unrelated to the
+/// semantic value limit (for example, 4 has ordinal 8 within [-4, 4]).
+/// Arbitrary-precision codec scratch still uses the caller's live storage and
+/// cancellation. The canonical writer admits the decoded integer itself.
+fn packed_integer_offset(
+    operation: IntegerArithmetic<'_>,
+    left: &Integer,
+    right: &Integer,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Integer, Stop> {
+    let mut limits = *bounds.limits();
+    limits.integer_bits = left
+        .magnitude_bits()
+        .max(right.magnitude_bits())
+        .saturating_add(1);
+    limits.value_occurrences = limits.value_occurrences.max(1);
+    let scratch = Bounds::new(limits, bounds.cancel().clone());
+    completed(evaluate_integer_arithmetic(
+        operation, None, &scratch, storage,
+    ))
 }
 
 fn bits_for_count(count: usize) -> Option<u8> {

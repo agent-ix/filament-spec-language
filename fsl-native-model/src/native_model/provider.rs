@@ -525,9 +525,8 @@ fn live_parameter_ranks(
                     let reference = &entry.reference;
                     (
                         (
-                            reference.universe(),
-                            reference.object().as_str().as_bytes(),
                             reference.object_type(),
+                            reference.object().as_str().as_bytes(),
                         ),
                         index,
                     )
@@ -543,14 +542,8 @@ fn live_parameter_ranks(
                 }
                 let tag = read_bits(state, object.variant_bit, usize::from(object.variant_width))?;
                 let variant = object.variants.get(tag as usize).ok_or_else(broken)?;
-                let (Some(universe), Some(effective)) =
-                    (&object.identity.universe, &variant.effective)
-                else {
-                    return Err(broken());
-                };
-                if let Some(&rank) =
-                    encoded.get(&(universe, object.identity.key.as_slice(), effective))
-                {
+                let effective = variant.effective.as_ref().ok_or_else(broken)?;
+                if let Some(&rank) = encoded.get(&(effective, object.identity.key.as_slice())) {
                     if seen.insert(rank) {
                         ranks.push(u64::try_from(rank).map_err(|_| broken())?);
                     }
@@ -870,14 +863,7 @@ fn reference_ordinal(
         .references
         .iter()
         .position(|reference| {
-            reference.reference.universe()
-                == object
-                    .identity
-                    .universe
-                    .as_ref()
-                    .unwrap_or(reference.reference.universe())
-                && reference.reference.object().as_str().as_bytes() == object.identity.key
-                && reference.reference.object_type() == effective
+            reference.reference.object_type() == effective && object.contains_reference(reference)
         })
         .ok_or_else(broken)?;
     u64::try_from(reference_index).map_err(|_| broken())

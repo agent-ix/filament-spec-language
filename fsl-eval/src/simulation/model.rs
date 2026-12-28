@@ -4229,9 +4229,24 @@ impl<'a> ModelSystem<'a> {
                                 NativeIrExportError::Model(ExpansionFailure::from_stop(stop))
                             })?
                     {
+                        let parameter = self
+                            .model
+                            .operation_by_key(&application.key)
+                            .and_then(|operation| {
+                                operation.parameters.iter().find(|parameter| {
+                                    fsl_semantics::model::intake::member_identity_name(
+                                        &application.key.node,
+                                        &parameter.key.node,
+                                    ) == Some(name.as_str())
+                                })
+                            })
+                            .ok_or(NativeIrExportError::UnrepresentableLayout)?;
                         return Err(NativeIrExportError::Unsupported {
                             kind: NativeIrUnsupported::ValueShape,
-                            locus,
+                            locus: NativeSourceLocus {
+                                node: NativeIrNodeIdentity::Declaration(parameter.key.clone()),
+                                ..locus
+                            },
                         });
                     }
                 }
@@ -4456,14 +4471,7 @@ impl<'a> ModelSystem<'a> {
             .references
             .iter()
             .find(|reference| {
-                reference.reference.universe()
-                    == receiver_object
-                        .identity
-                        .universe
-                        .as_ref()
-                        .unwrap_or(reference.reference.universe())
-                    && reference.reference.object().as_str().as_bytes()
-                        == receiver_object.identity.key
+                receiver_object.contains_reference(reference)
                     && receiver_variant.effective.as_ref()
                         == Some(reference.reference.object_type())
             })
@@ -5440,6 +5448,26 @@ impl<'a> ModelSystem<'a> {
         #[cfg(feature = "engine-probe")]
         self.record_work(probe::ModelWorkEvent::BudgetedStateEncode, 1);
         encode::bounded::model_bytes(&self.model, state.state(), self.typing(), identity, ctx)
+    }
+
+    /// Stage a canonical key using a worker's reserved scratch. The caller
+    /// keeps the route context and decides whether to accept this result or
+    /// run the authoritative key walk in order.
+    #[implements("FR-167-AC-8")]
+    pub fn stage_state_key(
+        &self,
+        state: &ModelSimState,
+        bounds: &Bounds,
+        scratch: &StorageBudget,
+    ) -> Result<crate::simulation::StateKey, ModelKeyError> {
+        let bytes = encode::bounded::model_bytes(
+            &self.model,
+            state.state(),
+            self.typing(),
+            self.identity_limits(),
+            &key_budget::KeyBounds::new(bounds, scratch),
+        )?;
+        Ok(crate::simulation::StateKey::from_canonical_bytes(bytes))
     }
 
     /// The full canonical state key used by the FR-101 simulator.

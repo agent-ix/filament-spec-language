@@ -31,8 +31,7 @@
 //! with the canonical breadth-first path to it.
 
 use ix_trace_rs::implements;
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::BTreeMap;
 
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::location::ExpressionLocation;
@@ -67,9 +66,7 @@ use super::{
     cancelled, expansion_stop, kernel_halt, stopped, Budgets, ExploredStateGraph, GraphEdge,
     GraphNode, GraphStats, Halt, InstanceView, ParentLink, PredicateLabel, StateGraphNodeIndex,
 };
-use crate::model_check::check::{
-    key_refusal, parallel_map, stopped_refusal, widen, EN1_STATE_OVERHEAD_BYTES,
-};
+use crate::model_check::check::{key_refusal, stopped_refusal, widen, EN1_STATE_OVERHEAD_BYTES};
 use crate::model_check::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use crate::model_check::initial::{admit_initial, Refused};
 use crate::model_check::refusal::fault;
@@ -823,8 +820,15 @@ impl Exploration<'_, '_, '_> {
             }
             return Ok(Ok(()));
         }
-        // Keyed in the expansion's order, one successor at a time: canonical
-        // keying reads the route context, which is not shared across threads.
+        let staged = self.stage_successor_keys(&expansion.successors, ctx);
+        #[cfg(feature = "test-support")]
+        if let Some(batches) = &staged {
+            walk.graph.stats.successor_key_workers =
+                walk.graph.stats.successor_key_workers.max(batches.len());
+        }
+        let mut staged = staged.into_iter().flatten().flatten();
+        // Consume identities in the original expansion order. A rejected
+        // stage leaves the caller to report the first original refusal.
         let mut successors = Vec::with_capacity(expansion.successors.len());
         for (transition, state) in expansion.successors {
             let order = self.system.shared_transition_key(&transition)?;
@@ -839,20 +843,17 @@ impl Exploration<'_, '_, '_> {
                     Err(stop) => return expansion_stop(stop, self.budgets, ctx).map(Err),
                 }
             };
-            let key = self
-                .system
-                .canonical_state_key(&state, ctx)
-                .map_err(key_refusal)?;
+            let key = match staged.next() {
+                Some(key) => key,
+                None => self
+                    .system
+                    .canonical_state_key(&state, ctx)
+                    .map_err(key_refusal)?,
+            };
             let identity = self.record_identity(key.as_bytes(), walk, accounting.as_deref_mut());
             successors.push((order, key, identity, transition, state, permutation));
         }
-        if self.workers == 1 || self.spill_memory_ceiling_bytes.is_some() {
-            successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
-        } else {
-            sort_worker_keys(&mut successors, self.workers, |row| {
-                (row.0.as_ref(), row.1.as_bytes())
-            });
-        }
+        successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         let root = walk.graph.root[at];
         let selected = if let Some(por) = self.por {
             let mut enabled: Vec<_> = successors
@@ -1057,6 +1058,58 @@ impl Exploration<'_, '_, '_> {
         usize::try_from(walk.graph.nodes[at].depth).map_err(|_| fault("node-depth-fits-usize"))
     }
 
+    /// The finite-state encoder has no dispatch effects. Give each worker a
+    /// disjoint part of the caller's free scratch, withholding all results if
+    /// any part cannot encode its assigned rows under that smaller budget.
+    /// Symmetry, fingerprint attribution and spill keep their serial route.
+    #[implements("FR-167-AC-8")]
+    fn stage_successor_keys(
+        &self,
+        successors: &[(ModelTransition, ModelSimState)],
+        ctx: &EvalContext<'_>,
+    ) -> Option<Vec<Vec<StateKey>>> {
+        let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        let workers = self.workers.min(available).min(successors.len());
+        if workers < 2
+            || !self.symmetry.is_trivial()
+            || self.fingerprint.is_some()
+            || self.spill_memory_ceiling_bytes.is_some()
+        {
+            return None;
+        }
+        let builder = ctx.builder();
+        let per_worker = builder.bound().saturating_sub(builder.live()) / workers as u64;
+        let _reserved = builder.reserve(per_worker * workers as u64).ok()?;
+        let bounds = ctx.bounds();
+        let system = self.system;
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers);
+            let mut remaining = successors;
+            for worker in 0..workers {
+                let len =
+                    successors.len() / workers + usize::from(worker < successors.len() % workers);
+                let (batch, rest) = remaining.split_at(len);
+                remaining = rest;
+                handles.push(scope.spawn(move || {
+                    let scratch = filament_exact::StorageBudget::new(
+                        filament_exact::StorageClass::Builder,
+                        per_worker,
+                    );
+                    batch
+                        .iter()
+                        .map(|(_, state)| system.stage_state_key(state, bounds, &scratch).ok())
+                        .collect::<Option<Vec<_>>>()
+                }));
+            }
+            let keys = handles
+                .into_iter()
+                .map(|handle| handle.join().expect("state key worker"))
+                .collect::<Option<Vec<_>>>()?;
+            bounds.poll().ok()?;
+            Some(keys)
+        })
+    }
+
     /// The graph's statistics and the deadlock-freedom item's outcome.
     #[implements("FR-126-AC-26")]
     fn finish(
@@ -1067,6 +1120,8 @@ impl Exploration<'_, '_, '_> {
         walk.graph.stats = GraphStats {
             #[cfg(feature = "test-support")]
             generated_model_initial_states: self.system.generated_initial_count(),
+            #[cfg(feature = "test-support")]
+            successor_key_workers: walk.graph.stats.successor_key_workers,
             nodes: widen(walk.graph.nodes.len()),
             edges: widen(walk.transitions),
             depth: walk
@@ -1234,57 +1289,6 @@ impl Exploration<'_, '_, '_> {
                 },
             },
         })
-    }
-}
-
-/// Order the completed parent expansion. Workers borrow only immutable key
-/// bytes. They cannot evaluate letters, dispatch candidates, or reserve from
-/// the caller's budget. The FIFO coordinator consumes the merged order.
-#[implements("FR-101-AC-1")]
-fn sort_worker_keys<T>(rows: &mut [T], workers: usize, bytes: impl Fn(&T) -> (&[u8], &[u8])) {
-    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    let workers = workers.min(available).min(rows.len());
-    if workers <= 1 {
-        rows.sort_by(|left, right| bytes(left).cmp(&bytes(right)));
-        return;
-    }
-
-    let keys = rows.iter().map(bytes).collect::<Vec<_>>();
-    let mut start = 0;
-    let ranges = (0..workers)
-        .map(|worker| {
-            let width = keys.len() / workers + usize::from(worker < keys.len() % workers);
-            let range = start..start + width;
-            start = range.end;
-            range
-        })
-        .collect();
-    let mut sorted = parallel_map(ranges, workers, |range: &std::ops::Range<usize>| {
-        let mut indices = range.clone().collect::<Vec<_>>();
-        indices.sort_unstable_by_key(|&index| (keys[index], index));
-        indices.into_iter()
-    });
-    let mut heads = BinaryHeap::with_capacity(workers);
-    for (worker, sorted) in sorted.iter_mut().enumerate() {
-        if let Some(index) = sorted.next() {
-            heads.push(Reverse((keys[index], index, worker)));
-        }
-    }
-    let mut destinations = vec![0; rows.len()];
-    let mut position = 0;
-    while let Some(Reverse((_, index, worker))) = heads.pop() {
-        destinations[index] = position;
-        position += 1;
-        if let Some(next) = sorted[worker].next() {
-            heads.push(Reverse((keys[next], next, worker)));
-        }
-    }
-    for source in 0..rows.len() {
-        while destinations[source] != source {
-            let target = destinations[source];
-            rows.swap(source, target);
-            destinations.swap(source, target);
-        }
     }
 }
 

@@ -716,6 +716,62 @@ fn live_packed_expansion_charges_only_present_reference_bindings() {
 }
 
 #[test]
+#[trace("FR-1070-AC-1")]
+fn live_packed_expansion_uses_the_active_variant_reference_universe() {
+    let (model, mut document) = live_reference_model();
+    let cell = "ix://test/native-live-reference/Cell";
+    let first = "ix://test/native-live-reference/A";
+    let mut other = document["types"][0].clone();
+    other["identity"] = serde_json::json!(first);
+    other["displayName"] = serde_json::json!("A");
+    other["fields"] = serde_json::json!([]);
+    other["operations"] = serde_json::json!([]);
+    document["types"].as_array_mut().unwrap().insert(0, other);
+    document["populations"][0]["members"] = serde_json::json!([first, cell]);
+    let starts = [("z-live", &[("flag", 1)][..])];
+    let world = crate::graph_world::World::from_model_document(
+        model,
+        serde_json::to_vec(&document).unwrap(),
+        LIVE_FIXTURE_PROFILE,
+        "pre Keep using v on M::Cell::keep { self.flag = true }\n\
+         temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }\n",
+        &[&starts],
+        filament_semantic_value::checking::CheckMode::Linked,
+    );
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let (reference, native) = prepare_live_fixture(&world, &["a-absent", "z-live"], 2, &mut ctx);
+    let starts = native.try_initial(&mut ctx).unwrap();
+    let mut visited = 0;
+    assert_eq!(
+        native.native_expand_live(
+            NativeExpansionParent::State(&starts[0]),
+            &mut ctx,
+            &mut |row, _| {
+                let slot = &row.model.layout.objects[row.receiver as usize];
+                assert_eq!(slot.variants[0].declaration.node, first);
+                let NativeValueDomain::Reference { identities, .. } =
+                    &row.model.operations[row.operation as usize].parameters[0].domain
+                else {
+                    panic!("keep takes a reference");
+                };
+                let argument = &identities[row.argument_ranks[0] as usize].reference;
+                assert_eq!(argument.object().as_str(), "z-live");
+                assert_ne!(slot.identity.universe.as_ref(), Some(argument.universe()));
+                visited += 1;
+                Ok(())
+            },
+        ),
+        Some(Ok(2)),
+    );
+    assert_eq!(visited, 1);
+    let expected = reference.successors(&starts[0], &mut ctx).unwrap();
+    let actual = native.successors(&starts[0], &mut ctx).unwrap();
+    assert_eq!(expected.successors.len(), 1);
+    assert_eq!(actual.successors[0].0, expected.successors[0].0);
+}
+
+#[test]
 #[trace("FR-1070-AC-2", "FR-1070-AC-5")]
 fn live_packed_expansion_refuses_missing_subtype_reference_codes_before_search() {
     let (model, mut document) = live_reference_model();
@@ -751,6 +807,64 @@ fn live_packed_expansion_refuses_missing_subtype_reference_codes_before_search()
         locus.declaration.node,
         "ix://test/native-live-reference/Cell/keep"
     );
+    assert_eq!(
+        locus.node,
+        fsl_eval::simulation::NativeIrNodeIdentity::Declaration(
+            filament_checked::key::DeclarationKey {
+                package: locus.declaration.package.clone(),
+                node: "ix://test/native-live-reference/Cell/keep/argument".into(),
+            },
+        )
+    );
+}
+
+#[test]
+#[trace("FR-101-AC-2")]
+fn live_packed_expansion_orders_integer_bits_at_the_semantic_value_limit() {
+    let mut model = live_fixture_model("test/native-live-key-bits", &["keep"]);
+    model.fields.push(crate::graph_world::Field {
+        name: "count",
+        range: Some((-4, 4)),
+        boolean: false,
+    });
+    let starts = [("x", &[("flag", 1), ("count", 4)][..])];
+    let world = crate::graph_world::World::with_profiles(
+        model,
+        LIVE_FIXTURE_PROFILE,
+        "temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }\n",
+        &[&starts],
+    );
+    let setup = TestRoot::new();
+    let mut setup_ctx = setup.exec();
+    let (reference, native) = prepare_live_fixture(&world, &["x"], 2, &mut setup_ctx);
+    let starts = native.try_initial(&mut setup_ctx).unwrap();
+    let mut rows = Vec::new();
+    assert_eq!(
+        native.native_expand_live(
+            NativeExpansionParent::State(&starts[0]),
+            &mut setup_ctx,
+            &mut |candidate, _| {
+                rows.push(candidate.post_state);
+                Ok(())
+            },
+        ),
+        Some(Ok(2))
+    );
+    assert_eq!(rows.len(), 1);
+    let limits = filament_exact::ValueLimits {
+        integer_bits: 3,
+        ..crate::route::value_limits()
+    };
+    let limited = TestRoot::with_limits(limits, &filament_exact::Cancel::new());
+    let ctx = limited.exec();
+    let identity = native.identity_limits();
+    let expected = reference
+        .state_key_bytes_with_budget(&starts[0], identity, &ctx)
+        .expect("EN-1 writes 4 within three magnitude bits");
+    let actual = native
+        .native_packed_order_key(&rows[0], identity, &ctx)
+        .expect("the packed ordinal 8 consumes no semantic integer bits");
+    assert_eq!(actual.as_bytes(), expected);
 }
 
 #[test]
@@ -921,20 +1035,26 @@ fn live_packed_expansion_canonicalizes_delete_and_recreate_rows() {
 }
 
 #[test]
-#[trace("FR-101-AC-1", "FR-167-AC-7")]
+#[trace("FR-101-AC-1", "FR-167-AC-8")]
 fn live_packed_expansion_state_graph_workers_preserve_order_and_adjacent_limits() {
-    let model = live_fixture_model(
-        "test/native-live-workers",
-        &["last", "alpha", "third", "beta"],
-    );
-    let cell = [("x", &[("flag", 1)][..])];
+    let mut model = live_fixture_model("test/native-live-workers", &[]);
+    model.fields.push(crate::graph_world::Field {
+        name: "count",
+        range: Some((0, 3)),
+        boolean: false,
+    });
+    model.operations.push(crate::graph_world::Operation {
+        name: "choose",
+        modifies: &["count"],
+    });
+    let cell = [("x", &[("flag", 1), ("count", 0)][..])];
     let world = crate::graph_world::World::new(
         model,
-        "possible Q using v over (c: M::Cell) { c.flag = true }\n",
+        "possible Q using v over (c: M::Cell) { c.count = 3 }\n",
         &[&cell],
     );
     let root = TestRoot::new();
-    for max_transitions in [3, 4] {
+    for max_states in [3, 4] {
         let run = |workers| {
             check_state_graph(
                 StateGraphRequest {
@@ -946,7 +1066,7 @@ fn live_packed_expansion_state_graph_workers_preserve_order_and_adjacent_limits(
                     max_depth: None,
                     limits: ModelCheckLimits {
                         limits: ExplorationLimits {
-                            max_transitions,
+                            max_states,
                             ..ExplorationLimits::default()
                         },
                         witness_samples: 0,
@@ -963,19 +1083,38 @@ fn live_packed_expansion_state_graph_workers_preserve_order_and_adjacent_limits(
             .expect("the state graph settles")
         };
         let serial = run(1);
-        assert_eq!(serial.graph.edges.len(), max_transitions);
+        assert_eq!(serial.graph.nodes.len(), max_states);
+        assert_eq!(serial.graph.stats.successor_key_workers, 0);
         assert_eq!(
             matches!(&serial.graph.end, fsl_replay::RunEnd::Completed),
-            max_transitions == 4
+            max_states == 4
         );
-        for workers in [2, 4] {
+        if max_states == 4 {
+            assert_eq!(serial.graph.edges.len(), 16);
+        }
+        let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        for workers in [2, 4, 64] {
             let parallel = run(workers);
+            let used = workers.min(available).min(4);
+            assert_eq!(
+                parallel.graph.stats.successor_key_workers,
+                if used > 1 { used } else { 0 },
+                "every reported worker independently encoded a successor key",
+            );
+            assert_eq!(
+                format!("{:?}", parallel.graph.nodes),
+                format!("{:?}", serial.graph.nodes)
+            );
             assert_eq!(parallel.graph.edges, serial.graph.edges);
             assert_eq!(parallel.graph.transitions(), serial.graph.transitions());
             assert_eq!(parallel.graph.open, serial.graph.open);
             assert_eq!(
                 format!("{:?}", parallel.graph.end),
                 format!("{:?}", serial.graph.end)
+            );
+            assert_eq!(
+                format!("{:?}", parallel.items),
+                format!("{:?}", serial.items)
             );
         }
     }

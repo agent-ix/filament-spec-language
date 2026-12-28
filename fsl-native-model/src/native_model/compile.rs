@@ -342,13 +342,11 @@ fn emit_frame(
                         let value = load_local(&mut builder, *locals, *parameter)?;
                         for (reference_index, reference) in ir.layout.references.iter().enumerate()
                         {
-                            let Some(identity_index) =
-                                ir.layout.objects.iter().position(|candidate| {
-                                    candidate.identity.universe.as_ref()
-                                        == Some(reference.reference.universe())
-                                        && candidate.identity.key.as_slice()
-                                            == reference.reference.object().as_str().as_bytes()
-                                })
+                            let Some(identity_index) = ir
+                                .layout
+                                .objects
+                                .iter()
+                                .position(|candidate| candidate.contains_reference(reference))
                             else {
                                 continue;
                             };
@@ -1152,14 +1150,12 @@ fn lower_field(
 ) -> Result<Value, CompileError> {
     let mut output = builder.ins().iconst(types::I64, 0);
     for reference in &ir.layout.references {
-        let Some(object_index) = ir.layout.objects.iter().position(|object| {
-            object.identity.universe.as_ref() == Some(reference.reference.universe())
-                && object.identity.key.as_slice()
-                    == reference.reference.object().as_str().as_bytes()
-                && object.variants.iter().any(|variant| {
-                    variant.effective.as_ref() == Some(reference.reference.object_type())
-                })
-        }) else {
+        let Some(object_index) = ir
+            .layout
+            .objects
+            .iter()
+            .position(|object| object.contains_reference(reference))
+        else {
             continue;
         };
         let ref_index = match selected_domain {

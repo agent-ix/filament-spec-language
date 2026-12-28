@@ -55,6 +55,12 @@ Operation frames and candidate post-states must stay within the fixed identity
 universe and the declared field domains. All clauses and operations in the
 model must be in profile before the router selects native execution.
 
+Operation reference parameters, including an option containing a reference,
+use the codebook of their declared target type. When the finite universe also
+contains a conforming subtype whose identity has no code in that codebook,
+native preparation returns `unsupported` for the parameter's value shape
+at the checked parameter occurrence in the owning operation.
+
 The provider refuses before search with a stable `requires-explicit-bound`
 code and the authored field or population locus when an integer or identity
 domain is not proven finite. It refuses with a stable `unsupported` code and

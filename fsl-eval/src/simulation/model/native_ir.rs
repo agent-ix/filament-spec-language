@@ -158,6 +158,19 @@ pub struct NativeObjectLayout {
     pub variant_width: u8,
 }
 
+impl NativeObjectLayout {
+    /// Match an admitted reference to this slot using the reference's own
+    /// effective variant. Each effective type has one checked universe. The
+    /// slot's descriptor universe identifies its first layout variant only.
+    #[must_use]
+    pub fn contains_reference(&self, reference: &NativeReferenceIdentity) -> bool {
+        self.identity.key == reference.reference.object().as_str().as_bytes()
+            && self.variants.iter().any(|variant| {
+                variant.effective.as_ref() == Some(reference.reference.object_type())
+            })
+    }
+}
+
 /// One variant's packed field region.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeVariantLayout {

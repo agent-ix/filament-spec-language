@@ -174,10 +174,9 @@ fn selection_dimensions(
                         ir.layout.references.iter().enumerate().any(
                             |(reference_index, reference)| {
                                 value == reference_index as u64
-                                    && reference.reference.object().as_str().as_bytes()
-                                        == layout.identity.key
-                                    && layout.identity.universe.as_ref()
-                                        == Some(reference.reference.universe())
+                                    && layout.contains_reference(reference)
+                                    && variant.effective.as_ref()
+                                        == Some(reference.reference.object_type())
                             },
                         )
                     });

@@ -259,6 +259,9 @@ pub struct GraphStats {
     /// Model initial states generated during this exploration (test-support attribution).
     #[cfg(feature = "test-support")]
     pub generated_model_initial_states: u64,
+    /// Largest number of workers that each encoded at least one successor.
+    #[cfg(feature = "test-support")]
+    pub successor_key_workers: usize,
     /// Distinct nodes discovered.
     pub nodes: u64,
     /// Edges retained.
