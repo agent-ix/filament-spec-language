@@ -1371,6 +1371,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+ "triomphe",
 ]
 
 [[package]]
@@ -1773,6 +1774,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "thiserror",
+ "triomphe",
  "unicode-normalization",
 ]
 

@@ -23,11 +23,7 @@ fn new_system<'a>(
 fn packed_fixture(
     system: &ModelSystem<'_>,
     bounds: &filament_exact::Bounds,
-) -> (
-    std::sync::Arc<PackedLayout>,
-    ModelSimState,
-    PackedModelState,
-) {
+) -> (triomphe::Arc<PackedLayout>, ModelSimState, PackedModelState) {
     let mut ctx = route::root(bounds);
     let layout = system
         .packed_layout(&ctx)

@@ -15,6 +15,7 @@ use filament_exact::{
 use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
+use triomphe::Arc as SharedArc;
 
 use super::sim_state::PackedStateMetadata;
 use super::{ModelSimState, ModelStateProvenance};
@@ -26,7 +27,7 @@ use super::{ModelSimState, ModelStateProvenance};
 /// key bytes as their fallback representation.
 #[derive(Clone, Debug)]
 pub struct PackedLayout {
-    schema: Arc<PackedSchema>,
+    schema: SharedArc<PackedSchema>,
     rows: ModelRowArena,
 }
 
@@ -49,7 +50,7 @@ impl Eq for PackedLayout {}
 pub struct PackedModelState {
     _rows: ModelRowArena,
     id: ModelRowId,
-    schema: Arc<PackedSchema>,
+    schema: SharedArc<PackedSchema>,
 }
 
 impl PartialEq for PackedModelState {
@@ -68,7 +69,7 @@ impl Eq for PackedModelState {}
 /// state exactly.
 #[derive(Clone, Debug)]
 pub struct PackedModelSnapshot {
-    layout: Arc<PackedLayout>,
+    layout: SharedArc<PackedLayout>,
     state: PackedModelState,
     provenance: ModelStateProvenance,
     metadata: PackedStateMetadata,
@@ -129,7 +130,7 @@ impl CanonicalModelSnapshot {
 
 impl PackedModelSnapshot {
     pub(crate) fn pack(
-        layout: Arc<PackedLayout>,
+        layout: SharedArc<PackedLayout>,
         state: &ModelSimState,
         bounds: &Bounds,
         storage: &StorageBudget,
@@ -327,18 +328,21 @@ impl PackedLayout {
                 objects,
             });
         }
+        let schema = SharedArc::try_new(PackedSchema {
+            populations: packed_populations,
+            bit_len,
+        })
+        .map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: std::mem::size_of::<PackedSchema>(),
+            })
+        })?;
         let rows = ModelRowArena::try_new().map_err(|_| {
             Stop::Physical(PhysicalStop::Allocation {
                 requested_bytes: ModelRowArena::one_row_storage_bytes(0),
             })
         })?;
-        Ok(Some(Self {
-            schema: Arc::new(PackedSchema {
-                populations: packed_populations,
-                bit_len,
-            }),
-            rows,
-        }))
+        Ok(Some(Self { schema, rows }))
     }
 
     /// Pack a state in this layout, or return `None` when it lies outside it.
@@ -465,7 +469,7 @@ impl PackedLayout {
         Ok(Some(PackedModelState {
             _rows: self.rows.clone(),
             id,
-            schema: Arc::clone(&self.schema),
+            schema: SharedArc::clone(&self.schema),
         }))
     }
 
@@ -1537,7 +1541,7 @@ mod tests {
     #[trace("FR-101-AC-21")]
     #[test]
     fn snapshot_restore_preserves_origin_and_key_memo_custody() {
-        let layout = Arc::new(layout(ValueType::Boolean));
+        let layout = SharedArc::new(layout(ValueType::Boolean));
         let anchor = fsl_semantics::model::observation::SelectedAnchor {
             kind: fsl_semantics::model::observation::AnchorKind::Initialization,
             name: "packed-snapshot".to_owned(),
@@ -1563,9 +1567,10 @@ mod tests {
         };
 
         let (bounds, storage) = crate::test_support::context();
-        let snapshot = PackedModelSnapshot::pack(Arc::clone(&layout), &original, &bounds, &storage)
-            .expect("snapshot pack succeeds")
-            .expect("state fits the checked layout");
+        let snapshot =
+            PackedModelSnapshot::pack(SharedArc::clone(&layout), &original, &bounds, &storage)
+                .expect("snapshot pack succeeds")
+                .expect("state fits the checked layout");
         let restored = snapshot
             .unpack(&bounds, &storage)
             .expect("snapshot restore succeeds")
@@ -1577,7 +1582,7 @@ mod tests {
             panic!("restored write mask is retained");
         };
         assert!(original_indices.shares_storage_with(restored_indices));
-        assert!(Arc::ptr_eq(original_writes, restored_writes));
+        assert!(std::sync::Arc::ptr_eq(original_writes, restored_writes));
         assert!(original.shares_key_memo(&restored));
     }
 
@@ -1620,7 +1625,7 @@ mod tests {
             panic!("restored write mask");
         };
         assert!(indices.shares_storage_with(restored_indices));
-        assert!(Arc::ptr_eq(writes, restored_writes));
+        assert!(std::sync::Arc::ptr_eq(writes, restored_writes));
         assert!(original.shares_key_memo(&restored));
         assert_eq!(restored.provenance(), original.provenance());
     }

@@ -1774,10 +1774,10 @@ pub struct ModelSystem<'a> {
     >,
     /// The checked finite scalar layout, or `None` when this model requires
     /// canonical-key fallback.
-    packed_layout: std::sync::OnceLock<Option<std::sync::Arc<PackedLayout>>>,
+    packed_layout: std::sync::OnceLock<Option<triomphe::Arc<PackedLayout>>>,
     /// Layout used by the existing reconstruction hook, with its original
     /// eligibility so an independently retained graph keeps its fallback.
-    reconstruction_layout: std::sync::OnceLock<Option<std::sync::Arc<PackedLayout>>>,
+    reconstruction_layout: std::sync::OnceLock<Option<triomphe::Arc<PackedLayout>>>,
     /// Shared exact row owner for packed product sidecars in this system.
     product_rows: std::sync::OnceLock<fsl_eval_kernel::model_rows::ModelRowArena>,
     /// FR-1000: subject-specific resolutions for checked reference literals.
@@ -3737,7 +3737,7 @@ impl<'a> ModelSystem<'a> {
     pub fn packed_layout(
         &self,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<std::sync::Arc<PackedLayout>>, ExpansionFailure> {
+    ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
         self.packed_layout_for(true, ctx)
     }
 
@@ -3745,7 +3745,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         binary64: bool,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<std::sync::Arc<PackedLayout>>, ExpansionFailure> {
+    ) -> Result<Option<triomphe::Arc<PackedLayout>>, ExpansionFailure> {
         let cache = if binary64 {
             &self.packed_layout
         } else {
@@ -3796,7 +3796,11 @@ impl<'a> ModelSystem<'a> {
             ctx.builder(),
         );
         let layout = match layout {
-            Ok(layout) => layout.map(std::sync::Arc::new),
+            Ok(Some(layout)) => match triomphe::Arc::try_new(layout) {
+                Ok(layout) => Some(layout),
+                Err(_) => return Ok(None),
+            },
+            Ok(None) => None,
             Err(Stop::Physical(PhysicalStop::Allocation { .. })) => return Ok(None),
             Err(stop) => return Err(ExpansionFailure::from_stop(stop)),
         };
