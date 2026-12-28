@@ -198,10 +198,8 @@ nested collection wrappers or their cardinalities.
 For example, `slots: Sequence<Option<Boolean>>[2,2];` SHALL compile as a field
 whose `typeRef` resolves to the admitted Option type, whose `inner` resolves
 to native Boolean, and whose field multiplicity is lower `2`, upper `2`,
-ordered `true`, unique `false`. Where FR-531 source-object identity is
-emitted, the corresponding `slots` member retains the element `member_type`.
-The field is required. The field and generated type nodes retain the model
-unit's source identity and source spans.
+ordered `true`, unique `false`. The field is required. The field and generated
+type nodes retain the model unit's source identity and source spans.
 
 An invariant declared on a model-unit type is a type-level invariant under
 FR-366. A run request selects it with a `value_invariants` entry inside
