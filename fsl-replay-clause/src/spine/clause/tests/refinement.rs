@@ -900,6 +900,28 @@ fn a_cancelled_argument_refusal_is_incomplete_at_admit() {
         );
     }
 
+    for (source, label) in [
+        (filament_exact::CancelCause::Requested, "requested"),
+        (filament_exact::CancelCause::Deadline, "deadline"),
+    ] {
+        report.disposition = ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::KernelStop(
+            filament_exact::Stop::Cancelled { cause: source },
+        )));
+        let classified = assert_run(&report, RefinementClass::Incomplete, ClauseRunStage::Admit);
+        assert_eq!(
+            classified.classification.causes,
+            [cause(Code::Cancelled, Some(label))]
+        );
+    }
+
+    report.disposition =
+        ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::WrongValueKind { position: 0 }));
+    let classified = assert_run(&report, RefinementClass::Refused, ClauseRunStage::Admit);
+    assert_eq!(
+        classified.classification.causes,
+        [cause(Code::InvalidRuntimeInput, None)]
+    );
+
     let stop = StopRecord::search_limit("value.integer_bits", 17, 18);
     report.disposition =
         ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Stopped(Box::new(stop.clone()))));
