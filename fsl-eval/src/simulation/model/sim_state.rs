@@ -94,10 +94,6 @@ impl ModelSimState {
         }
     }
 
-    pub(super) fn from_packed_parts(state: ModelState, provenance: ModelStateProvenance) -> Self {
-        Self::new(state, provenance)
-    }
-
     pub(super) fn packed_metadata(&self) -> PackedStateMetadata {
         PackedStateMetadata {
             origin_indices: self.origin_indices.clone(),

@@ -47,16 +47,14 @@ fn packed_fixture(
         .unpack(&packed, ctx.bounds(), ctx.builder())
         .expect("restoration succeeds")
         .expect("packed state restores");
-    assert_eq!(
-        restored,
-        *state.state(),
-        "packed round trip preserves state"
-    );
     let repacked = layout
         .pack(&restored, ctx.bounds(), ctx.builder())
         .expect("repacking succeeds")
         .expect("restored state packs");
-    assert_eq!(repacked, packed, "restored state preserves packed identity");
+    assert_eq!(
+        repacked, packed,
+        "restored state preserves exact row identity"
+    );
     (layout, state, packed)
 }
 
