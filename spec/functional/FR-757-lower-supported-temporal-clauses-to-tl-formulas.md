@@ -51,10 +51,17 @@ unsupported disposition, unchanged.
   the native value of `e` there; operators and intervals SHALL map one to one
   under the correspondence's table, with no rewrite, profile substitution or
   bound change.
-- The finite-trace correspondences SHALL use the `tl-syntax` Formula-v2
-  edition. `mltl.infinite-trace/v1` SHALL use the unbounded formula edition
-  required by FR-931. A correspondence version identifies semantics; it does
-  not change the formula edition or authorize a second FSL lowering route.
+- A finite future-only correspondence SHALL emit the `tl-syntax.formula/v1`
+  wire edition with `mltl.closed-trace/v1` or `mltl.online-prefix/v1`, as
+  selected by surrounding closure.
+- A finite bounded-past-only correspondence SHALL emit the
+  `tl-syntax.formula/v2` wire edition with
+  `mltl.origin-complete-history/v1`.
+- The closed-past-only infinite-trace correspondence SHALL emit
+  `tl-syntax.formula-unbounded/v1` and use `mltl.infinite-trace/v1`.
+- Formula-v1, Formula-v2 and formula-unbounded/v1 identify wire editions; each
+  `mltl.*` identifier names its semantic profile. The correspondence profile
+  does not change the wire edition or authorize a second FSL lowering route.
 - When cross-evaluation is requested, it SHALL evaluate the lowered formula
   with `tl-mltl` over the checked clause's atom valuation and compare its
   verdict with the independent native `TemporalTrace` verdict at every
