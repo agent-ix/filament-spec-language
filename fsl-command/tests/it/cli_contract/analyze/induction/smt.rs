@@ -509,7 +509,8 @@ fn check_caller_limits(case: &Case, input: &Value, stored: &Value, solver: &Path
     "FR-1064-AC-12",
     "FR-621-AC-48",
     "FR-621-AC-49",
-    "FR-621-AC-50"
+    "FR-621-AC-50",
+    "FR-621-AC-51"
 )]
 fn checked_induction_round_trips_from_source_and_package() {
     let solver = PathBuf::from(std::env::var_os("QSL_4480_CVC5").unwrap());
@@ -616,6 +617,12 @@ fn checked_induction_round_trips_from_source_and_package() {
                         .remove("step");
                 });
                 reject(&|certificate| certificate["document"]["scope"]["request_index"] = 1.into());
+                reject(&|certificate| {
+                    certificate["document"]["scope"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("claim");
+                });
                 reject(&|certificate| certificate["document"]["unchecked"] = true.into());
                 reject(&|certificate| {
                     certificate["identity"]["node_id"] =
@@ -679,6 +686,29 @@ fn check_cold_readback(case: &Case, input: &Value, original: &Value) {
                     record.value().certification(),
                     Some(fsl_replay::Certification::Certified)
                 );
+            }
+
+            let integer = &original["outcome"]["items"][0]["certificate"]["document"];
+            assert_eq!(integer["format"], "authored-induction-smt/1");
+            assert!(integer["scope"].get("identities").is_none());
+            assert!(integer["scope"].get("equality").is_none());
+
+            for format in ["authored-induction-smt/unknown", "authored-induction-smt/2"] {
+                let mut altered = original.clone();
+                let document = &mut altered["outcome"]["items"][0]["certificate"]["document"];
+                document["format"] = format.into();
+                if format == "authored-induction-smt/2" {
+                    for file in ["identities", "equality"] {
+                        document["scope"][file] = json!({
+                            "name": format!("{file}.json"),
+                            "sha256": "0".repeat(64),
+                        });
+                    }
+                }
+                let bytes = serde_json::to_vec(&altered).unwrap();
+                assert!(matches!(reader.read(&bytes, LIMITS),
+                        Err(command::AnalyzeReadError::InductionCertificate(refusal))
+                            if matches!(*refusal, InductionEvidenceRefusal::Response)));
             }
 
             let mut foreign = original.clone();

@@ -15,6 +15,7 @@ const INVALID_VALUE: AnalyzeReadError = AnalyzeReadError::Context("/items/counte
 
 /// Recheck a proof only after the parent admitted its exact item and basis.
 #[implements("FR-621-AC-48")]
+#[implements("FR-621-AC-51")]
 pub(super) fn verify_certificate(
     inputs: &super::AnalyzeInputs<'_>,
     selection: &super::AnalyzeSelection<'_>,
@@ -92,6 +93,33 @@ pub(super) fn verify_certificate(
     if certificate.identity != scope.certificate_identity(target).map_err(evidence_error)? {
         return Err(AnalyzeReadError::Context("/items/certificate/identity"));
     }
+    let limits = induction_check_limits(&inputs.limits.engines);
+    let domain = target
+        .induction()
+        .ok_or_else(|| evidence_error(InductionEvidenceRefusal::Scope))?
+        .domain();
+    if certificate.document.is_exact() {
+        use filament_exact::{RoundingMode, ValueType};
+        let exact_domain = match domain {
+            ValueType::Rational(_) => true,
+            ValueType::Decimal(decimal) => decimal.rounding() == RoundingMode::Exact,
+            _ => false,
+        };
+        if !exact_domain {
+            return Err(evidence_error(InductionEvidenceRefusal::Response));
+        }
+        let original = inputs
+            .authored_induction_handoff()
+            .or_else(|| selection.source_authored_induction_handoff())
+            .ok_or_else(|| evidence_error(InductionEvidenceRefusal::Scope))?;
+        return certificate
+            .document
+            .verify_exact(&scope, original, target, &limits, ctx)
+            .map_err(evidence_error);
+    }
+    if !matches!(domain, filament_exact::ValueType::Integer) {
+        return Err(evidence_error(InductionEvidenceRefusal::Response));
+    }
     let admitted = match &inputs.package {
         super::Package::Source(_) => selection.source_admitted_package(),
         super::Package::Admitted(admitted, _, _, _) => Some(*admitted),
@@ -101,13 +129,7 @@ pub(super) fn verify_certificate(
     ))?;
     certificate
         .document
-        .verify(
-            &scope,
-            admitted,
-            target.claim(),
-            &induction_check_limits(&inputs.limits.engines),
-            ctx,
-        )
+        .verify(&scope, admitted, target.claim(), &limits, ctx)
         .map_err(evidence_error)
 }
 

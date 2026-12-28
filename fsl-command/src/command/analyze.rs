@@ -3693,6 +3693,7 @@ fn with_settled_items<'u, R>(
         &mut *settle.negotiator(),
         &mut owner,
         operation,
+        catalog,
         &|index| settle.checkpoint(index),
         settle.ledger,
         |admitted| {
