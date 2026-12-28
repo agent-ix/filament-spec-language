@@ -94,6 +94,7 @@ struct Compiled {
 /// ```compile_fail
 /// use fsl_jit::exec::EntryFrame;
 /// ```
+#[implements("FR-568-AC-2")]
 pub struct PreparedJit<'p> {
     package: &'p CheckedPackage,
     #[cfg(feature = "test-support")]
