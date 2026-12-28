@@ -227,29 +227,30 @@ impl ModelRowArena {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         let hash = (data.hash)(&bytes);
-        if let Some(indices) = data.buckets.get(&hash) {
-            for index in indices {
-                if data.rows[*index as usize]
+        let matching_index = data.buckets.get(&hash).and_then(|indices| {
+            indices.iter().copied().find(|index| {
+                data.rows[*index as usize]
                     .as_ref()
                     .is_some_and(|row| row.bytes.as_slice() == bytes.as_slice())
-                {
-                    let slot = data.rows[*index as usize]
-                        .as_mut()
-                        .expect("matching row stays present under arena lock");
-                    slot.references = slot
-                        .references
-                        .checked_add(1)
-                        .ok_or(ModelRowError::ReferenceOverflow)?;
-                    return Ok(ModelRowId {
-                        owner: Arc::clone(&self.owner),
-                        data: Arc::clone(&self.data),
-                        index: *index,
-                    });
-                }
-            }
+            })
+        });
+        if let Some(index) = matching_index {
+            let slot = data.rows[index as usize]
+                .as_mut()
+                .expect("matching row stays present under arena lock");
+            slot.references = slot
+                .references
+                .checked_add(1)
+                .ok_or(ModelRowError::ReferenceOverflow)?;
+            return Ok(ModelRowId {
+                owner: Arc::clone(&self.owner),
+                data: Arc::clone(&self.data),
+                index,
+            });
         }
+        let free_capacity = data.rows.len().saturating_add(1);
         data.free_indices
-            .try_reserve(data.rows.len().saturating_add(1))
+            .try_reserve(free_capacity)
             .map_err(|_| ModelRowError::Allocation)?;
         let reused = data.free_indices.last().copied();
         let index = if let Some(index) = reused {
