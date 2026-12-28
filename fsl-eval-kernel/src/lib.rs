@@ -10,6 +10,7 @@ mod order;
 pub mod policy_budget;
 pub mod probabilistic;
 pub mod quantity_conversion;
+pub mod scalar_conversion;
 #[cfg(any(test, feature = "test-support"))]
 mod state_key_index;
 pub mod temporal_subject;

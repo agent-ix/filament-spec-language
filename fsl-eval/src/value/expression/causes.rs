@@ -22,6 +22,7 @@ use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::call::WrongSnapshotCause;
+pub use fsl_eval_kernel::scalar_conversion::NonintegralNarrowing;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 use fsl_semantics::model::observation::AdmissionRecord;
@@ -170,30 +171,6 @@ impl CatalogCoded for ClockOriginUnavailable {
             fields.insert("origin", origin_spelling(locus));
         }
         Some(fields)
-    }
-}
-
-/// An exact rational cannot be placed in unbounded `Integer`. Unlike a
-/// bounded target, it has no interval for a kernel domain-refusal payload.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NonintegralNarrowing;
-
-impl CatalogCoded for NonintegralNarrowing {
-    fn catalog_code(&self) -> CatalogCode {
-        CatalogCode::new("undefined_expression", "unproved-range")
-    }
-
-    fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
-        Some(BTreeMap::new())
-    }
-
-    /// The original cause writes its own fields through the native owner.
-    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
-    fn project_catalog_fields(
-        &self,
-        _output: &mut FieldFormatter<'_>,
-    ) -> Result<Option<()>, ProjectionFailure> {
-        Ok(Some(()))
     }
 }
 

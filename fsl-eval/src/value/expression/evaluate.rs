@@ -17,8 +17,7 @@ use std::sync::Arc;
 
 use super::causes::{
     ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
-    NavigationRefusal, NonintegralNarrowing, OnlyNotOneCause, ProtocolClauseSnapshot,
-    UnsupportedConstruct,
+    NavigationRefusal, OnlyNotOneCause, ProtocolClauseSnapshot, UnsupportedConstruct,
 };
 use super::consequent::{
     ConsequentObservation, ConsequentObservationRefusal, ConsequentState, ContextEntry,
@@ -86,8 +85,8 @@ use filament_exact::{FloatType, Rational};
 use filament_exact::{Outcome, PhysicalStop, Refusal, Undefined};
 use filament_semantic_value::catalog::{render_identity, CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::declaration::{
-    operand_value, CompositeShape, EqualityOperand, EqualityOperator, FieldDeclaration, FieldRef,
-    OperandValue, TypeEnvironment,
+    CompositeShape, EqualityOperand, EqualityOperator, FieldDeclaration, FieldRef, OperandValue,
+    TypeEnvironment,
 };
 use filament_semantic_value::enumeration::{compare_enum, EnumMemberIndex};
 use filament_semantic_value::incomplete::UnavailableObservation;
@@ -99,6 +98,8 @@ use filament_semantic_value::quantity::{
 use filament_semantic_value::relationship_extent::Resolution;
 use filament_semantic_value::semantic_node::IDENTITY_LIMITS;
 use fsl_eval_kernel::quantity_conversion::{self, QuantityConversionError};
+use fsl_eval_kernel::scalar_conversion;
+pub use fsl_eval_kernel::scalar_conversion::ScalarConversionStop;
 use fsl_eval_kernel::text_conversion;
 use fsl_foundation::diagnostic::{kernel_refusal_record, Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
@@ -109,85 +110,10 @@ use fsl_semantics::model::population::PopulationBinding;
 use fsl_semantics::value::divide as integer_divide;
 use ix_trace_rs::implements;
 
-/// The checked-operand layer reports target admission as an invariant.
-/// Standalone narrowing in Kernel mode exposes the refused domain.
-#[implements("FR-093-AC-67")]
-fn standalone_refusal<T>(
-    result: &Result<T, Stop>,
-    source_type: &ValueType,
-    target_type: &ValueType,
-    units: &UnitScope<'_>,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> Result<Option<Stop>, Stop> {
-    let Some(stop) = result.as_ref().err() else {
-        return Ok(None);
-    };
-    // Standalone narrowing can meet an unproved obligation in
-    // Kernel mode. Equality's target admission is the usual refusal.
-    use filament_exact::CheckedInvariantCause;
-    let numeric_source = matches!(
-        source_type,
-        ValueType::Integer | ValueType::Int(_) | ValueType::Rational(_) | ValueType::Decimal(_)
-    );
-    let narrowing = numeric_source
-        && !filament_semantic_value::declaration::admits_equality_conversion(
-            source_type,
-            target_type,
-            units,
-            bounds,
-            storage,
-        )?;
-    Ok(Some(match (stop, target_type) {
-        (
-            Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant {
-                cause:
-                    CheckedInvariantCause::EqualityOperandTargetNotAdmitted
-                    | CheckedInvariantCause::EqualityConversionShapeMismatch,
-            })),
-            ValueType::Int(target),
-        ) if narrowing => refused(Refusal::IntegerOutOfDomain {
-            target: StorageBox::admitted(target.checked_copy(bounds, storage)?, bounds, storage)?,
-        }),
-        (
-            Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant {
-                cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
-            })),
-            ValueType::Rational(target),
-        ) if narrowing => refused(Refusal::RationalOutOfDomain {
-            target: StorageBox::admitted(target.checked_copy(bounds, storage)?, bounds, storage)?,
-        }),
-        (
-            Stop::Semantic(SemanticStop::Refused(Refusal::CheckedInvariant {
-                cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
-            })),
-            ValueType::Decimal(target),
-        ) if narrowing => refused(Refusal::DecimalOutOfDomain {
-            target: StorageBox::admitted(target.checked_copy(bounds, storage)?, bounds, storage)?,
-        }),
-        _ => return Ok(None),
-    }))
-}
-
-/// Why an already checked exact scalar conversion stopped.
-pub enum ScalarConversionStop {
-    /// A typed exact kernel stop.
-    Kernel(Stop),
-    /// Fractional narrowing to the unbounded Integer type has no target interval.
-    Nonintegral(NonintegralNarrowing),
-}
-
-impl From<Stop> for ScalarConversionStop {
-    fn from(stop: Stop) -> Self {
-        Self::Kernel(stop)
-    }
-}
-
 /// Evaluate a standalone scalar conversion for an already read operand.
 ///
 /// # Errors
 /// Returns the original kernel stop or the typed standalone narrowing refusal.
-#[implements("FR-093-AC-67", "FR-563-AC-23")]
 pub fn convert_exact_scalar<'a>(
     types: &TypeEnvironment,
     operand: &EqualityOperand,
@@ -197,20 +123,15 @@ pub fn convert_exact_scalar<'a>(
     units: &UnitScope<'_>,
     ctx: &EvalContext<'_>,
 ) -> Result<OperandValue<'a>, ScalarConversionStop> {
-    let (bounds, storage) = (ctx.bounds(), ctx.builder());
-    if matches!(target_type, ValueType::Integer)
-        && source_type.admits(value, bounds, storage)?
-        && matches!(value, Value::Rational(value) if !value.is_integer())
-    {
-        return Err(ScalarConversionStop::Nonintegral(NonintegralNarrowing));
-    }
-    let converted = operand_value(types, operand, value, units, bounds, storage);
-    if let Some(stop) =
-        standalone_refusal(&converted, source_type, target_type, units, bounds, storage)?
-    {
-        return Err(stop.into());
-    }
-    converted.map_err(Into::into)
+    scalar_conversion::convert_exact_scalar(
+        types,
+        operand,
+        value,
+        source_type,
+        target_type,
+        units,
+        (ctx.bounds(), ctx.builder()),
+    )
 }
 
 #[cfg(kani)]
