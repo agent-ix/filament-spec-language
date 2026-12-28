@@ -58,11 +58,13 @@ type OrderId = Int[0,99];
 8. Compile and admit the AC-24 W01-shaped model. Resolve the bounded Int
    element to its generated alias and check inclusive `min`/`max` constraints
    and source origins. Resolve `dequeue`'s result `typeRef` to the generated
-   Option node, assert its `inner` is native Boolean and its display name is
-   exactly `Option<Boolean>`. Resolve the admitted `dequeue` operation and
-   assert its `returns.typeRef` resolves to this same Option node. Admit record
-   and interface collection-field fixtures and assert their element type and
-   multiplicity. Compile each AC-24 event and process refusal fixture; assert
+   Option node, assert its `inner` is native Boolean, exact display name and
+   owner/operation-scoped identity. Resolve the admitted `dequeue` operation
+   and assert its `returns.typeRef` resolves to this same Option node. Admit
+   record and interface collection-field fixtures and assert their element
+   type and multiplicity. On the interface fixture, check Set and OrderedSet
+   flags and the non-collection field's existing `unique=false` behavior.
+   Compile each AC-24 event and process refusal fixture; assert
    `invalid_model_binding`/`unpreserved-model-meaning` at the second field
    suffix and no package document. Apply the same refusal expectation to
    object and machine fields.
@@ -106,8 +108,10 @@ separate value-type node, and `[1,1]` has Boolean member meaning under FSpec
 FR-322 regardless of its flags.
 Step 8: the bounded collection element preserves the inclusive integer domain
 and origins; `dequeue` resolves to an admitted Option result with native
-Boolean inner and exact display name `Option<Boolean>`, and the admitted
-operation returns that same node. Record and interface collection fields
-retain element type and multiplicity. Event and process fixtures refuse at
-their second suffix with no document, demonstrating that the shared preflight
-covers declaration forms whose grammar permits that suffix.
+Boolean inner, exact display name `Option<Boolean>` and an owner/operation-
+scoped identity, and the admitted operation returns that same node. Record
+and interface collection fields retain element type and multiplicity;
+interface Set and OrderedSet flags remain intact, while plain interface field
+uniqueness remains false. Event and process fixtures refuse at their second
+suffix with no document, demonstrating that the shared preflight covers
+declaration forms whose grammar permits that suffix.
