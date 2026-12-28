@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use filament_contract_model::{
-    CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult, CheckedTerm,
+    CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
 use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Quantity, Value, ValueType};
@@ -49,39 +49,60 @@ fn authored_quantity_conversion_distinguishes_the_wrong_addend() {
             panic!("{path}: strict IR admission failed: {read:?}");
         };
         let nodes = &package.resolved_graph().nodes;
-        assert!(nodes.iter().any(|node| matches!(
-            &node.body,
-            CheckedTerm::Application { operation, .. }
-                if operation.identity() == Some("filament.op.quantity.add")
-        )));
-        let wire: serde_json::Value = serde_json::from_slice(emitted.package().bytes()).unwrap();
-        let wire_nodes = wire["semantic_graph"]["nodes"].as_array().unwrap();
+        // Read the resolved graph because the wire's operand indices are local to each row.
+        let graph = serde_json::to_value(package.resolved_graph()).unwrap();
+        let graph_nodes = graph["nodes"].as_array().unwrap();
         let application = |identity| {
-            wire_nodes
+            graph_nodes
                 .iter()
                 .filter(move |node| node["body"]["operation"]["identity"] == identity)
+        };
+        let referenced = |term: &serde_json::Value| {
+            graph_nodes
+                .iter()
+                .find(|node| node["node_id"] == term["target"])
+                .expect("reference into the admitted graph")
+        };
+        let unit = |name| {
+            graph_nodes
+                .iter()
+                .find(|node| {
+                    node["semantic_form"] == "unit"
+                        && node["declaration"]["qualified_name"][0] == name
+                })
+                .expect("source unit in the admitted graph")
         };
         let equality = application("filament.op.quantity.eq")
             .next()
             .expect("emitted quantity equality");
         let conversions: Vec<_> = application("filament.op.quantity.convert").collect();
         assert_eq!(conversions.len(), 2);
-        let outer_id = &equality["body"]["arguments"][0]["target"];
-        let outer = conversions
-            .iter()
-            .find(|node| &node["node_id"] == outer_id)
-            .unwrap();
-        let inner_id = &outer["body"]["arguments"][0]["target"];
-        let inner = conversions
-            .iter()
-            .find(|node| &node["node_id"] == inner_id)
-            .unwrap();
-        assert_ne!(inner["semantic_type"], outer["semantic_type"]);
-        for conversion in conversions {
+        let outer = referenced(&equality["body"]["arguments"][0]);
+        let inner = referenced(&outer["body"]["arguments"][0]);
+        assert_eq!(outer["semantic_type"], unit("m")["node_id"]);
+        assert_eq!(inner["semantic_type"], unit("km")["node_id"]);
+        for conversion in [outer, inner] {
+            assert!(conversions.contains(&conversion));
             assert_eq!(
                 conversion["body"]["operation"]["mode"],
                 serde_json::json!({"kind": "rounding", "value": "exact"})
             );
+        }
+        let left_add = referenced(&inner["body"]["arguments"][0]);
+        let right_add = referenced(&equality["body"]["arguments"][1]);
+        for (add, right_name) in [
+            (left_add, "b"),
+            (right_add, if expected { "b" } else { "a" }),
+        ] {
+            assert_eq!(
+                add["body"]["operation"]["identity"],
+                "filament.op.quantity.add"
+            );
+            for (index, name) in ["a", right_name].into_iter().enumerate() {
+                let parameter = referenced(&add["body"]["arguments"][index]);
+                assert_eq!(parameter["semantic_form"], "parameter");
+                assert_eq!(parameter["body"]["members"][0]["value"]["value"], name);
+            }
         }
 
         let function = nodes
