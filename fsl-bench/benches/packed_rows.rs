@@ -73,37 +73,39 @@ fn production(c: &mut Criterion) {
         let label = format!("{category}/{objects}x{fields}");
         let total_fields = objects.saturating_mul(fields);
         let mut key_ctx = route::root(&bounds);
-        let _ = system
-            .state_key(&state, Default::default(), &key_ctx)
-            .expect("canonical key measurement succeeds");
         let native_state_bytes = state
             .retained_bytes(key_ctx.bounds(), key_ctx.builder())
             .expect("native state measurement succeeds")
             .expect("native state has measurable retained storage");
         let descriptor_bytes = layout.estimated_descriptor_bytes();
         let row_bytes = layout.packed_row_bytes();
-        let per_packed_row = row_bytes
-            .saturating_add(std::mem::size_of::<fsl_eval_kernel::model_rows::ModelRowId>())
-            .saturating_add(std::mem::size_of::<u64>() * 2)
-            .saturating_add(std::mem::size_of::<usize>() * 4);
-        let descriptor_amortization_states = if native_state_bytes > per_packed_row {
-            descriptor_bytes.div_ceil(native_state_bytes - per_packed_row)
-        } else {
-            usize::MAX
-        };
         let retained = [1_usize, 100, 1_000].map(|states| {
-            let fixed_index = ModelRowArena::one_row_storage_bytes(0);
-            let packed_total = descriptor_bytes
-                .saturating_add(fixed_index)
-                .saturating_add(per_packed_row.saturating_mul(states));
+            let arena_bytes = measured_row_arena_bytes(row_bytes, states);
             (
                 states,
                 native_state_bytes.saturating_mul(states),
-                packed_total,
+                descriptor_bytes.saturating_add(arena_bytes),
             )
         });
+        let crossover = retained
+            .iter()
+            .find(|(_, native, packed)| packed < native)
+            .map(|(states, _, _)| *states)
+            .or_else(|| {
+                let (low_states, _, low_packed) = retained[1];
+                let (high_states, _, high_packed) = retained[2];
+                let packed_per_state = high_packed.saturating_sub(low_packed)
+                    / high_states.saturating_sub(low_states).max(1);
+                (native_state_bytes > packed_per_state).then(|| {
+                    high_states.saturating_add(
+                        high_packed
+                            .saturating_sub(native_state_bytes.saturating_mul(high_states))
+                            .div_ceil(native_state_bytes - packed_per_state),
+                    )
+                })
+            });
         eprintln!(
-            "packed row estimate {label}: native_state={native_state_bytes}B, descriptor={descriptor_bytes}B, row={row_bytes}B, pack_scratch={row_bytes}B, restore_scratch<={native_state_bytes}B, descriptor_amortization_states={descriptor_amortization_states}, estimated_native_vs_packed_retained_for_1_100_1000_states={retained:?}"
+            "packed row estimate {label}: native_state={native_state_bytes}B, descriptor_capacity={descriptor_bytes}B, packed_row={row_bytes}B, pack_buffer={row_bytes}B, estimated_native_vs_measured_packed_bytes_for_1_100_1000_states={retained:?}, descriptor_amortization_crossover_states={crossover:?}"
         );
         group.throughput(Throughput::Elements(
             u64::try_from(total_fields).unwrap_or(u64::MAX),
@@ -136,6 +138,27 @@ fn production(c: &mut Criterion) {
         });
     }
     group.finish();
+}
+
+fn measured_row_arena_bytes(row_bytes: usize, count: usize) -> usize {
+    let arena = ModelRowArena::new();
+    let mut handles = Vec::new();
+    handles
+        .try_reserve_exact(count)
+        .expect("packed row handles allocate");
+    for index in 0..count {
+        let mut row = Vec::new();
+        row.try_reserve_exact(row_bytes)
+            .expect("packed row buffer allocates");
+        row.resize(row_bytes, 0);
+        let word = u64::try_from(index).expect("benchmark row index fits u64");
+        let encoded = word.to_le_bytes();
+        let prefix = row.len().min(encoded.len());
+        row[..prefix].copy_from_slice(&encoded[..prefix]);
+        handles.push(arena.intern_owned(row).expect("packed row allocates"));
+    }
+    arena.estimated_resident_bytes()
+        + handles.capacity() * std::mem::size_of::<fsl_eval_kernel::model_rows::ModelRowId>()
 }
 
 const SYNTHETIC_ROWS: usize = 2_048;

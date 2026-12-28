@@ -625,14 +625,12 @@ impl PackedSchema {
                         .saturating_mul(std::mem::size_of::<PackedObject>()),
                 );
             for object in &population.objects {
-                bytes = bytes
-                    .saturating_add(declaration_text_bytes(&object.key))
-                    .saturating_add(
-                        object
-                            .variants
-                            .capacity()
-                            .saturating_mul(std::mem::size_of::<PackedObjectType>()),
-                    );
+                bytes = bytes.saturating_add(object.key.capacity()).saturating_add(
+                    object
+                        .variants
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<PackedObjectType>()),
+                );
                 for variant in &object.variants {
                     bytes = bytes
                         .saturating_add(declaration_text_bytes(&variant.identity))
@@ -1875,7 +1873,7 @@ mod tests {
         }
         assert!(pack(&layout, &state(101)).is_none());
 
-        let bounded = layout(integer_type(0, 2));
+        let bounded = self::layout(integer_type(0, 2));
         roomy(|bounds, storage| {
             let mut writer = BitWriter::with_capacity(bounded.schema.bit_len)
                 .expect("malformed rank row has the right word capacity");

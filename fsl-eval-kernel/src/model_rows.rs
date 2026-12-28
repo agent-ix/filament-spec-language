@@ -820,6 +820,7 @@ fn compare_locked_rows(
 #[derive(Debug)]
 pub struct ProductKey {
     owner: Arc<OwnerTag>,
+    schema: Arc<[u8]>,
     rows: Vec<ModelRowId>,
 }
 
@@ -827,11 +828,23 @@ impl ProductKey {
     /// Build an ordered product key from rows owned by `arena`.
     #[implements("FR-101-AC-21")]
     pub fn new(arena: &ModelRowArena, rows: Vec<ModelRowId>) -> Result<Self, ModelRowError> {
+        Self::new_scoped(arena, rows, Arc::<[u8]>::from(Vec::<u8>::new()))
+    }
+
+    /// Build an ordered product key with an exact checked-layout identity.
+    /// Cross-owner equality requires both this identity and every row to match.
+    #[implements("FR-101-AC-21")]
+    pub fn new_scoped(
+        arena: &ModelRowArena,
+        rows: Vec<ModelRowId>,
+        schema: Arc<[u8]>,
+    ) -> Result<Self, ModelRowError> {
         if rows.iter().any(|row| !arena.owns(row)) {
             return Err(ModelRowError::WrongOwner);
         }
         Ok(Self {
             owner: Arc::clone(&arena.owner),
+            schema,
             rows,
         })
     }
@@ -855,6 +868,9 @@ impl ProductKey {
             || !Arc::ptr_eq(&other.owner, &right_arena.owner)
         {
             return Err(ModelRowError::WrongOwner);
+        }
+        if self.schema != other.schema {
+            return Ok(false);
         }
         if self.rows.len() != other.rows.len() {
             return Ok(false);
@@ -912,7 +928,7 @@ mod tests {
     fn resident_estimate_tracks_retained_row_and_index_capacity() {
         let arena = ModelRowArena::new();
         let empty = arena.estimated_resident_bytes();
-        arena.intern(&[0x5a; 128]).expect("row allocation succeeds");
+        let _row = arena.intern(&[0x5a; 128]).expect("row allocation succeeds");
         let populated = arena.estimated_resident_bytes();
         assert!(populated >= empty + 128);
     }
@@ -942,6 +958,39 @@ mod tests {
             Err(ModelRowError::WrongOwner)
         ));
         assert_eq!(left_key.rows(), &[left_key.rows()[0].clone(), left_b]);
+    }
+
+    #[trace("FR-101-AC-21")]
+    #[test]
+    fn product_keys_require_equal_checked_layout_identity() {
+        let left = ModelRowArena::new();
+        let right = ModelRowArena::new();
+        let left_row = left.intern(b"same row").expect("row allocation");
+        let right_row = right.intern(b"same row").expect("row allocation");
+        let left_key = ProductKey::new_scoped(
+            &left,
+            vec![left_row],
+            std::sync::Arc::from(&b"schema-a"[..]),
+        )
+        .expect("one owner");
+        let same_schema = ProductKey::new_scoped(
+            &right,
+            vec![right_row.clone()],
+            std::sync::Arc::from(&b"schema-a"[..]),
+        )
+        .expect("one owner");
+        let other_schema = ProductKey::new_scoped(
+            &right,
+            vec![right_row],
+            std::sync::Arc::from(&b"schema-b"[..]),
+        )
+        .expect("one owner");
+        assert!(left_key
+            .structurally_eq(&left, &same_schema, &right)
+            .expect("same schema compares across owners"));
+        assert!(!left_key
+            .structurally_eq(&left, &other_schema, &right)
+            .expect("different schema is a distinct product key"));
     }
 
     #[trace("FSpec-FR-418-AC-15")]

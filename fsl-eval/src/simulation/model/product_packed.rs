@@ -52,6 +52,52 @@ impl PreparedProductDirectory {
 }
 
 impl ModelSystem<'_> {
+    fn product_key_schema(&self) -> Option<Arc<[u8]>> {
+        self.product_key_schema
+            .get_or_init(|| {
+                let mut identity = Vec::new();
+                identity.try_reserve(1).ok()?;
+                identity.push(1);
+                for population in &self.populations {
+                    append_identity_text(&mut identity, &population.key.package)?;
+                    append_identity_text(&mut identity, &population.key.node)?;
+                    let [member_type] = population.member_types.as_slice() else {
+                        return None;
+                    };
+                    append_identity_text(&mut identity, &member_type.package)?;
+                    append_identity_text(&mut identity, &member_type.node)?;
+                    let universe = self.universes.get(&population.key)?;
+                    identity.try_reserve(8).ok()?;
+                    identity.extend_from_slice(&u64::try_from(universe.len()).ok()?.to_le_bytes());
+                    for object in universe {
+                        append_identity_text(&mut identity, object)?;
+                    }
+                    let fields = self.fields.get(member_type)?;
+                    identity.try_reserve(8).ok()?;
+                    identity.extend_from_slice(&u64::try_from(fields.len()).ok()?.to_le_bytes());
+                    for field in fields.iter() {
+                        append_identity_text(&mut identity, &field.key.package)?;
+                        append_identity_text(&mut identity, &field.key.node)?;
+                        identity.try_reserve(2 + 16).ok()?;
+                        identity.push(u8::from(field.optional));
+                        match &field.value_type {
+                            ValueType::Boolean => identity.push(0),
+                            ValueType::Int(interval) => {
+                                let lower = interval.lower().to_u64()?;
+                                let upper = interval.upper().to_u64()?;
+                                identity.push(1);
+                                identity.extend_from_slice(&lower.to_le_bytes());
+                                identity.extend_from_slice(&upper.to_le_bytes());
+                            }
+                            _ => return None,
+                        }
+                    }
+                }
+                Some(Arc::from(identity))
+            })
+            .clone()
+    }
+
     /// The conservative backing envelope of an existing native donor directory.
     /// The donor remains a live native node for every restoration that uses it.
     #[must_use]
@@ -72,6 +118,7 @@ impl ModelSystem<'_> {
         self.product_packing_shell_bytes(donor)
             .saturating_add(std::mem::size_of::<PreparedProductDirectory>())
             .saturating_add(ModelRowArena::one_row_storage_bytes(PRODUCT_RECORD_BYTES))
+            .saturating_add(self.product_key_schema().map_or(0, |schema| schema.len()))
     }
 
     /// Initialize a complete packed sidecar without changing the original state.
@@ -108,6 +155,7 @@ impl ModelSystem<'_> {
             return None;
         }
         let mut record = [0; PRODUCT_RECORD_BYTES];
+        let schema = self.product_key_schema()?;
         let mut offset = 0;
         self.product_bits(state.state(), |word, width| {
             for bit in 0..width {
@@ -119,11 +167,7 @@ impl ModelSystem<'_> {
             }
             Some(())
         })?;
-        let rows = if let Some(rows) = self.product_rows.get() {
-            rows.clone()
-        } else {
-            ModelRowArena::try_new().ok()?
-        };
+        let rows = ModelRowArena::try_new().ok()?;
         let Ok(row) = rows.intern(&record) else {
             return None;
         };
@@ -132,14 +176,9 @@ impl ModelSystem<'_> {
             return None;
         }
         product_rows.push(row);
-        let Ok(key) = ProductKey::new(&rows, product_rows) else {
+        let Ok(key) = ProductKey::new_scoped(&rows, product_rows, schema) else {
             return None;
         };
-        if self.product_rows.get().is_none() {
-            // Publish only after row and ordered key admission both succeed;
-            // a refused conversion must not retain an empty arena.
-            let _ = self.product_rows.set(rows.clone());
-        }
         let prepared = PreparedProductDirectory(PackedProductDirectory {
             rows,
             key,
@@ -253,6 +292,15 @@ impl ModelSystem<'_> {
         }
         Some(())
     }
+}
+
+fn append_identity_text(identity: &mut Vec<u8>, value: &str) -> Option<()> {
+    identity
+        .try_reserve(8_usize.checked_add(value.len())?)
+        .ok()?;
+    identity.extend_from_slice(&u64::try_from(value.len()).ok()?.to_le_bytes());
+    identity.extend_from_slice(value.as_bytes());
+    Some(())
 }
 
 fn scalar(ty: &ValueType, value: Option<&Value>) -> Option<(u64, u8)> {

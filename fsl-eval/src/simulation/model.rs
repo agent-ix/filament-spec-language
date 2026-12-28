@@ -1777,8 +1777,8 @@ pub struct ModelSystem<'a> {
     /// Layout used by the existing reconstruction hook, with its original
     /// eligibility so an independently retained graph keeps its fallback.
     reconstruction_layout: std::sync::OnceLock<Option<triomphe::Arc<PackedLayout>>>,
-    /// Shared exact row owner for packed product sidecars in this system.
-    product_rows: std::sync::OnceLock<fsl_eval_kernel::model_rows::ModelRowArena>,
+    /// Exact schema identity shared by product keys prepared for this system.
+    product_key_schema: std::sync::OnceLock<Option<std::sync::Arc<[u8]>>>,
     /// FR-1000: subject-specific resolutions for checked reference literals.
     reference_bindings: ReferenceBindings,
     /// FR-125 "Instancing": the type of the member record the initial states
@@ -3602,7 +3602,7 @@ impl<'a> ModelSystem<'a> {
             precheck_native_observation: std::sync::OnceLock::new(),
             packed_layout: std::sync::OnceLock::new(),
             reconstruction_layout: std::sync::OnceLock::new(),
-            product_rows: std::sync::OnceLock::new(),
+            product_key_schema: std::sync::OnceLock::new(),
             reference_bindings,
             admitted_types,
             split_identities,
