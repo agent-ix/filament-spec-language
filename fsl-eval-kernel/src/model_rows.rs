@@ -234,6 +234,61 @@ impl ModelRowArena {
             .saturating_add(256)
     }
 
+    /// Estimate the arena's current resident allocation from retained
+    /// capacities, including row bytes, index vectors, lease groups and
+    /// allocator bookkeeping allowance.
+    #[must_use]
+    #[implements("FR-101-AC-22")]
+    pub fn estimated_resident_bytes(&self) -> usize {
+        let data = self
+            .data
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let mut bytes = std::mem::size_of::<Self>()
+            .saturating_add(std::mem::size_of::<OwnerTag>())
+            .saturating_add(std::mem::size_of::<Mutex<ArenaData>>())
+            .saturating_add(
+                data.rows
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<Option<RowSlot>>()),
+            )
+            .saturating_add(
+                data.free_indices
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<u64>()),
+            )
+            .saturating_add(
+                data.buckets
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(u64, Vec<u64>)>() + 16),
+            )
+            .saturating_add(
+                data.metadata_leases
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<StorageLease>()),
+            );
+        for indices in data.buckets.values() {
+            bytes = bytes.saturating_add(
+                indices
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<u64>()),
+            );
+        }
+        for row in data.rows.iter().flatten() {
+            bytes = bytes.saturating_add(
+                row.lease_groups
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<Option<LeaseGroup>>()),
+            );
+            if let Some(payload) = &row.bytes {
+                bytes = bytes
+                    .saturating_add(payload.capacity())
+                    .saturating_add(2 * std::mem::size_of::<usize>());
+            }
+        }
+        bytes
+    }
+
     fn try_with_hash(hash: fn(&[u8]) -> u64) -> Result<Self, ModelRowError> {
         let owner = Arc::try_new(OwnerTag).map_err(|_| ModelRowError::Allocation)?;
         let data = Arc::try_new(Mutex::new(ArenaData {
@@ -850,6 +905,16 @@ mod tests {
             right.with_row(&left_a, |_| ()),
             Err(ModelRowError::WrongOwner)
         );
+    }
+
+    #[trace("FR-101-AC-22")]
+    #[test]
+    fn resident_estimate_tracks_retained_row_and_index_capacity() {
+        let arena = ModelRowArena::new();
+        let empty = arena.estimated_resident_bytes();
+        arena.intern(&[0x5a; 128]).expect("row allocation succeeds");
+        let populated = arena.estimated_resident_bytes();
+        assert!(populated >= empty + 128);
     }
 
     #[trace("FR-101-AC-21")]

@@ -617,7 +617,7 @@ impl PackedSchema {
         );
         for population in &self.populations {
             bytes = bytes
-                .saturating_add(std::mem::size_of_val(&population.key))
+                .saturating_add(declaration_text_bytes(&population.key))
                 .saturating_add(
                     population
                         .objects
@@ -626,7 +626,7 @@ impl PackedSchema {
                 );
             for object in &population.objects {
                 bytes = bytes
-                    .saturating_add(std::mem::size_of_val(&object.key))
+                    .saturating_add(declaration_text_bytes(&object.key))
                     .saturating_add(
                         object
                             .variants
@@ -635,7 +635,7 @@ impl PackedSchema {
                     );
                 for variant in &object.variants {
                     bytes = bytes
-                        .saturating_add(std::mem::size_of_val(&variant.identity))
+                        .saturating_add(declaration_text_bytes(&variant.identity))
                         .saturating_add(
                             variant
                                 .fields
@@ -644,7 +644,7 @@ impl PackedSchema {
                         );
                     for field in &variant.fields {
                         bytes = bytes
-                            .saturating_add(std::mem::size_of_val(&field.key))
+                            .saturating_add(declaration_text_bytes(&field.key))
                             .saturating_add(field.value.estimated_resident_bytes());
                     }
                 }
@@ -652,6 +652,10 @@ impl PackedSchema {
         }
         bytes
     }
+}
+
+fn declaration_text_bytes(key: &DeclarationKey) -> usize {
+    key.package.capacity().saturating_add(key.node.capacity())
 }
 
 #[implements("FR-101-AC-21")]
@@ -702,16 +706,19 @@ impl PackedValueType {
                 payload,
                 payload_type,
             } => inline
-                .saturating_add(std::mem::size_of::<ValueType>())
                 .saturating_add(payload.estimated_resident_bytes())
-                .saturating_add(std::mem::size_of_val(&**payload_type)),
+                .saturating_add(2 * std::mem::size_of::<usize>())
+                .saturating_add(std::mem::size_of_val(&**payload_type))
+                .saturating_add(2 * std::mem::size_of::<usize>()),
             Self::Collection {
                 element,
                 collection_type,
                 ..
             } => inline
                 .saturating_add(element.estimated_resident_bytes())
-                .saturating_add(std::mem::size_of_val(&**collection_type)),
+                .saturating_add(2 * std::mem::size_of::<usize>())
+                .saturating_add(std::mem::size_of_val(&**collection_type))
+                .saturating_add(2 * std::mem::size_of::<usize>()),
             Self::Map {
                 key,
                 value,
@@ -719,8 +726,11 @@ impl PackedValueType {
                 ..
             } => inline
                 .saturating_add(key.estimated_resident_bytes())
+                .saturating_add(2 * std::mem::size_of::<usize>())
                 .saturating_add(value.estimated_resident_bytes())
-                .saturating_add(std::mem::size_of_val(&**map_type)),
+                .saturating_add(2 * std::mem::size_of::<usize>())
+                .saturating_add(std::mem::size_of_val(&**map_type))
+                .saturating_add(2 * std::mem::size_of::<usize>()),
         }
     }
 
@@ -770,8 +780,8 @@ impl PackedValueType {
                 })
             }
             ValueType::Enum(shape) => {
-                let mut variants = fallible_vec(shape.variants().len())?;
-                variants.extend(shape.variants().iter().cloned());
+                let mut variants = fallible_vec(shape.variants().count())?;
+                variants.extend(shape.variants().cloned());
                 bits_for_count(variants.len()).map(|bits| Self::Enum { bits, variants })
             }
             ValueType::Reference(target) => {
@@ -1092,16 +1102,20 @@ impl PackedValueType {
             Self::Binary64 => reader
                 .read(64)
                 .map(|bits| Value::Float(IeeeValue::binary64(bits))),
-            Self::Integer { lower, bits, .. } => {
+            Self::Integer { lower, upper, bits } => {
                 let Some(offset) = reader.read(*bits) else {
                     return Ok(None);
                 };
-                Some(Value::Integer(completed(evaluate_integer_arithmetic(
+                let value = completed(evaluate_integer_arithmetic(
                     IntegerArithmetic::Add(lower, &Integer::from(offset)),
                     None,
                     bounds,
                     storage,
-                ))?))
+                ))?;
+                if value > **upper {
+                    return Ok(None);
+                }
+                Some(Value::Integer(value))
             }
             Self::Enum { variants, bits } => {
                 let Some(rank) = reader.read(*bits).and_then(|rank| u32::try_from(rank).ok())
@@ -1860,6 +1874,28 @@ mod tests {
             }
         }
         assert!(pack(&layout, &state(101)).is_none());
+
+        let bounded = layout(integer_type(0, 2));
+        roomy(|bounds, storage| {
+            let mut writer = BitWriter::with_capacity(bounded.schema.bit_len)
+                .expect("malformed rank row has the right word capacity");
+            writer.write_bit(true);
+            writer.write(3, 2);
+            writer.write_zeroes(bounded.schema.bit_len - writer.bit_len);
+            let id = bounded
+                .rows
+                .intern_owned(writer.bytes)
+                .expect("the malformed fixture row is stored");
+            let malformed = PackedModelState {
+                _rows: bounded.rows.clone(),
+                id,
+                schema: SharedArc::clone(&bounded.schema),
+            };
+            assert!(bounded
+                .unpack(&malformed, bounds, storage)
+                .expect("malformed rank declines packed restoration")
+                .is_none());
+        });
     }
 
     #[trace("FR-101-AC-21")]

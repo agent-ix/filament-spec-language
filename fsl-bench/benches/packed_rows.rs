@@ -72,24 +72,38 @@ fn production(c: &mut Criterion) {
         let (layout, state, packed) = packed_fixture(&system, &bounds);
         let label = format!("{category}/{objects}x{fields}");
         let total_fields = objects.saturating_mul(fields);
+        let mut key_ctx = route::root(&bounds);
+        let _ = system
+            .state_key(&state, Default::default(), &key_ctx)
+            .expect("canonical key measurement succeeds");
+        let native_state_bytes = state
+            .retained_bytes(key_ctx.bounds(), key_ctx.builder())
+            .expect("native state measurement succeeds")
+            .expect("native state has measurable retained storage");
         let descriptor_bytes = layout.estimated_descriptor_bytes();
         let row_bytes = layout.packed_row_bytes();
-        let descriptor_row_equivalent = descriptor_bytes.div_ceil(row_bytes.max(1));
+        let per_packed_row = row_bytes
+            .saturating_add(std::mem::size_of::<fsl_eval_kernel::model_rows::ModelRowId>())
+            .saturating_add(std::mem::size_of::<u64>() * 2)
+            .saturating_add(std::mem::size_of::<usize>() * 4);
+        let descriptor_amortization_states = if native_state_bytes > per_packed_row {
+            descriptor_bytes.div_ceil(native_state_bytes - per_packed_row)
+        } else {
+            usize::MAX
+        };
         let retained = [1_usize, 100, 1_000].map(|states| {
             let fixed_index = ModelRowArena::one_row_storage_bytes(0);
-            let per_row = row_bytes
-                .saturating_add(std::mem::size_of::<fsl_eval_kernel::model_rows::ModelRowId>())
-                .saturating_add(std::mem::size_of::<u64>() * 2)
-                .saturating_add(std::mem::size_of::<usize>() * 4);
+            let packed_total = descriptor_bytes
+                .saturating_add(fixed_index)
+                .saturating_add(per_packed_row.saturating_mul(states));
             (
                 states,
-                descriptor_bytes
-                    .saturating_add(fixed_index)
-                    .saturating_add(per_row.saturating_mul(states)),
+                native_state_bytes.saturating_mul(states),
+                packed_total,
             )
         });
         eprintln!(
-            "packed row estimate {label}: descriptor={descriptor_bytes}B, row={row_bytes}B, pack_scratch={row_bytes}B, descriptor_row_equivalent={descriptor_row_equivalent}, estimated_retained_for_1_100_1000_states={retained:?}"
+            "packed row estimate {label}: native_state={native_state_bytes}B, descriptor={descriptor_bytes}B, row={row_bytes}B, pack_scratch={row_bytes}B, restore_scratch<={native_state_bytes}B, descriptor_amortization_states={descriptor_amortization_states}, estimated_native_vs_packed_retained_for_1_100_1000_states={retained:?}"
         );
         group.throughput(Throughput::Elements(
             u64::try_from(total_fields).unwrap_or(u64::MAX),
@@ -179,11 +193,9 @@ fn sparse_full_key(rows: &[Vec<u8>]) -> (usize, usize) {
         .filter(|row| arena.contains(row).is_ok_and(|present| present))
         .count();
     assert_eq!(hits, rows.len());
-    // Includes exact retained row bytes plus conservative per-row handle and
-    // bucket overhead; allocator/hash-table metadata is estimated, not read.
-    let unique_rows = rows.len() / 4;
-    let estimate = unique_rows * ROW_BYTES
-        + unique_rows * (std::mem::size_of::<usize>() * 4 + 32)
+    // Read actual arena capacities and retained payload sizes; include the
+    // separate occurrence-to-row handle vector retained by the caller.
+    let estimate = arena.estimated_resident_bytes()
         + ids.capacity() * std::mem::size_of::<fsl_eval_kernel::model_rows::ModelRowId>();
     (hits, estimate)
 }

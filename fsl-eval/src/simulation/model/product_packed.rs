@@ -122,12 +122,7 @@ impl ModelSystem<'_> {
         let rows = if let Some(rows) = self.product_rows.get() {
             rows.clone()
         } else {
-            let rows = ModelRowArena::try_new().ok()?;
-            if self.product_rows.set(rows.clone()).is_err() {
-                self.product_rows.get()?.clone()
-            } else {
-                rows
-            }
+            ModelRowArena::try_new().ok()?
         };
         let Ok(row) = rows.intern(&record) else {
             return None;
@@ -140,6 +135,11 @@ impl ModelSystem<'_> {
         let Ok(key) = ProductKey::new(&rows, product_rows) else {
             return None;
         };
+        if self.product_rows.get().is_none() {
+            // Publish only after row and ordered key admission both succeed;
+            // a refused conversion must not retain an empty arena.
+            let _ = self.product_rows.set(rows.clone());
+        }
         let prepared = PreparedProductDirectory(PackedProductDirectory {
             rows,
             key,

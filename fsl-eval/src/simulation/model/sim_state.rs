@@ -404,7 +404,7 @@ impl ModelSimState {
     /// # Errors
     /// The stop of measuring a held value.
     #[implements("FR-277-AC-1")]
-    pub(super) fn retained_bytes(
+    pub fn retained_bytes(
         &self,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
