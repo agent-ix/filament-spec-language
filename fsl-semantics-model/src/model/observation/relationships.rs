@@ -11,6 +11,7 @@
 use super::{admission_record, AdmissionRecordExt};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem::size_of;
 use std::sync::Arc;
 
 use filament_exact::{Bounds, EffectiveId, ObjectReference, PopulationId, StorageBudget, UniverseId};
@@ -720,6 +721,100 @@ pub(super) struct CheckedExtent {
     relationship: DeclarationKey,
     complete: bool,
     instances: Vec<CheckedInstance>,
+}
+
+/// The checked relationship entries in their original document order.
+#[derive(Debug)]
+pub(super) struct SnapshotRelationshipRows {
+    entries: Vec<CheckedExtent>,
+    _storage: filament_exact::StorageLease,
+}
+
+impl SnapshotRelationshipRows {
+    pub(super) fn retain(
+        entries: Vec<CheckedExtent>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let mut bytes = entries.capacity() as u128 * size_of::<CheckedExtent>() as u128;
+        for entry in &entries {
+            bounds.poll()?;
+            bytes += entry.relationship.node.capacity() as u128;
+            bytes += entry.relationship.package.capacity() as u128;
+            bytes += entry.instances.capacity() as u128 * size_of::<CheckedInstance>() as u128;
+            for instance in &entry.instances {
+                bounds.poll()?;
+                for end in [&instance.source, &instance.target] {
+                    bytes += end.population.capacity() as u128;
+                    bytes += end.key.capacity() as u128;
+                }
+            }
+        }
+        let bytes = u64::try_from(bytes).map_err(|_| {
+            Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
+        let lease = storage.reserve(bytes)?;
+        Ok(Self {
+            entries,
+            _storage: lease,
+        })
+    }
+
+    pub(super) fn extent(
+        &self,
+        declaration: &DeclarationKey,
+        bounds: &Bounds,
+    ) -> Result<Option<DocumentRelationshipExtent<'_>>, Stop> {
+        for entry in &self.entries {
+            bounds.poll()?;
+            if &entry.relationship == declaration {
+                return Ok(Some(DocumentRelationshipExtent(entry)));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// One original checked relationship extent, with its document-specific end
+/// names. A full object reference can occur in multiple populations.
+#[derive(Clone, Copy, Debug)]
+pub struct DocumentRelationshipExtent<'a>(&'a CheckedExtent);
+
+/// One checked document link with both native references and the actual
+/// population-qualified names that the document used.
+#[derive(Clone, Copy, Debug)]
+pub struct DocumentRelationshipLink<'a> {
+    /// Whole source and target references in document side order.
+    pub ends: [&'a ObjectReference; 2],
+    /// Authored population and object key at each end.
+    pub authored: [super::EnvironmentRelationshipEnd<'a>; 2],
+    /// Original source and target positions.
+    pub positions: RelationshipPositions,
+}
+
+impl<'a> DocumentRelationshipExtent<'a> {
+    /// Whether the document listed a complete extent.
+    pub fn complete(self) -> bool {
+        self.0.complete
+    }
+
+    /// Every validated link in document order.
+    pub fn links(self) -> impl Iterator<Item = DocumentRelationshipLink<'a>> {
+        self.0.instances.iter().filter_map(|instance| {
+            let source = &instance.source;
+            let target = &instance.target;
+            Some(DocumentRelationshipLink {
+                ends: [source.reference.as_ref()?, target.reference.as_ref()?],
+                authored: [source, target].map(|end| super::EnvironmentRelationshipEnd {
+                    population: &end.population,
+                    key: &end.key,
+                }),
+                positions: instance.positions,
+            })
+        })
+    }
 }
 
 /// The objects a snapshot lists, by population and key.

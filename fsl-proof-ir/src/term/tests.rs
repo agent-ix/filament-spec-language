@@ -853,6 +853,7 @@ fn population_transport_retains_snapshot_order_and_distinguishes_empty_completen
     let link = RelationshipLink {
         ends: [&members[0], &members[1]],
         positions: [Some(7), Some(29)],
+        authored_populations: Some(["primary", "alias"]),
     };
     let [live, incomplete, complete, missing, too_many] = [
         (Some(with_live), 2),

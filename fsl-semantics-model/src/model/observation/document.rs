@@ -5762,6 +5762,16 @@ pub(super) fn finish_populations(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<AdmittedEnvironment, AdmissionFailure> {
+    finish_population_source(types, values, false, bounds, storage)
+}
+
+fn finish_population_source(
+    types: &TypeEnvironment,
+    values: PopulationValues<'_>,
+    retain_document_rows: bool,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<AdmittedEnvironment, AdmissionFailure> {
     // The dangling targets check 8 tolerated: references naming no object
     // of this snapshot, into a population the snapshot lists as incomplete
     // (FR-106 check 7: "skip the dangling check over an incomplete
@@ -5804,6 +5814,11 @@ pub(super) fn finish_populations(
         bounds,
         storage,
     )?;
+    let extents = if retain_document_rows {
+        extents.with_document_rows(values.extents, bounds, storage)?
+    } else {
+        extents
+    };
     let population_sizes = values
         .keys_by_population
         .iter()
@@ -6341,6 +6356,7 @@ pub(super) fn admit_argument_populations(
     arguments: &[ObjectReference],
     named: &[String],
     ancestor_steps: u64,
+    retain_document_rows: bool,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<AdmittedEnvironment, AdmissionFailure> {
@@ -6375,7 +6391,7 @@ pub(super) fn admit_argument_populations(
         &values.extents,
         &values.clock_references,
     )?;
-    finish_populations(types, values, bounds, storage)
+    finish_population_source(types, values, retain_document_rows, bounds, storage)
 }
 
 /// The name of the slot that stands for the declared field `key` of `owner`

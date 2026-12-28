@@ -396,6 +396,9 @@ pub struct RelationshipLink<'a> {
     pub ends: [&'a ObjectReference; 2],
     /// Original positions at the corresponding ends, preserving gaps.
     pub positions: [Option<u64>; 2],
+    /// Original population names when this link came from a document.
+    /// The reference supplies each associated object key.
+    pub authored_populations: Option<[&'a str; 2]>,
 }
 
 /// An alternate admitted snapshot for the original program's population shapes.

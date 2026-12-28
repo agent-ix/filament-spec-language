@@ -292,6 +292,143 @@ fn reified_snapshot_rechecks_rows_under_the_original_preparation() {
 }
 
 #[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6", "FR-106-AC-72")]
+fn reified_snapshot_keeps_authored_link_ends_when_populations_share_objects() {
+    use filament_checked::key::DeclarationKey;
+    use fsl_package_read::ProofSnapshotCandidate;
+    use fsl_semantics::model::observation::{
+        EnvironmentObject, EnvironmentPopulation, EnvironmentRelationship,
+        EnvironmentRelationshipEnd, EnvironmentRelationshipInstance, SnapshotValue,
+    };
+
+    const ALIAS: &str = "ix://example/config-version/other_configs";
+    const LINK: &str = "ix://example/config-version/relationship/ConfigVersion-links-ConfigVersion";
+    let mut document: serde_json::Value = serde_json::from_slice(DOCUMENT).unwrap();
+    let mut alternate = document["populations"][0].clone();
+    alternate["identity"] = json!(ALIAS);
+    alternate["displayName"] = json!(ALIAS);
+    alternate["origin"]["generated"]["generatorIdentity"] = json!(ALIAS);
+    alternate["origin"]["generated"]["inputIdentities"] = json!([ALIAS]);
+    document["populations"].as_array_mut().unwrap().push(alternate);
+    let object = document["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["identity"] == OBJECT)
+        .unwrap();
+    let end = |role| json!({
+        "type": OBJECT, "role": role,
+        "multiplicity": {"lower": 0, "upper": 3, "ordered": true, "unique": true},
+    });
+    object["relationships"] = json!([{
+        "identity": LINK, "category": "structural", "composite": false,
+        "direction": "bidirectional",
+        "sourceEnd": end("peers"), "targetEnd": end("reversePeers"),
+        "origin": {"source": {
+            "sourceIdentity": "ix://example/config-version/spec",
+            "path": "spec.fspec", "startLine": 1, "startColumn": 1,
+        }},
+    }]);
+    let document = crate::emit::tests::wire_bytes(&document).unwrap();
+    let (bounds, storage) = crate::emit::tests::execution();
+    let packages = fsl_model_intake::package_input([document.as_slice()], &bounds, &storage)
+        .unwrap();
+    with_bare("prepared-relationship", HEADER, &packages, |bare| {
+        let world = bare.world(&bounds, &storage).unwrap();
+        let selections = [selection()];
+        let prepared = bare
+            .prepare_protocol_model(
+                &world,
+                ModelSelections::new(&selections, &[]),
+                &packages,
+                ModelNormalizationLimits::default(),
+                &bounds,
+                &storage,
+            )
+            .unwrap();
+        let initial = bare
+            .admit_prepared_protocol_state(
+                &prepared,
+                &selections[0],
+                &admit_state(&prepared, None),
+                identity(),
+                &bounds,
+                &storage,
+            )
+            .unwrap();
+        let initial = initial.authority().unwrap();
+        let proof = bare.proof_observation(&prepared, initial).unwrap();
+        let population = PopulationKey::decode(POPULATION.to_owned());
+        let c1 = &initial.environment().population_members(&population).unwrap()[0];
+        let mut domains = Vec::new();
+        assert!(proof
+            .visit_endpoint_references(c1.object_type(), &bounds, &storage, |owner, ty, universe| {
+                assert_eq!(ty, c1.object_type());
+                assert_eq!(universe, c1.universe());
+                domains.push(owner.node.as_str());
+                Ok(())
+            })
+            .unwrap());
+        assert_eq!(domains.len(), 2);
+        assert!(domains.contains(&POPULATION) && domains.contains(&ALIAS));
+
+        let rows = [POPULATION, ALIAS].map(|population| EnvironmentPopulation {
+            population: PopulationKey::decode(population.to_owned()),
+            complete: true,
+            objects: ["c1", "c9"]
+                .map(|key| EnvironmentObject {
+                    key: key.to_owned(),
+                    type_identity: DeclarationKey { package: MODEL.to_owned(), node: OBJECT.to_owned() },
+                    fields: vec![
+                        ("versionNumber".to_owned(), SnapshotValue::integer("1")),
+                        ("parent".to_owned(), SnapshotValue::absent()),
+                    ],
+                })
+                .into(),
+        });
+        let end = |population, key| EnvironmentRelationshipEnd { population, key };
+        let instances = [
+            EnvironmentRelationshipInstance {
+                ends: [end(ALIAS, "c9"), end(POPULATION, "c1")],
+                positions: [Some(17), Some(31)],
+            },
+            EnvironmentRelationshipInstance {
+                ends: [end(POPULATION, "c1"), end(ALIAS, "c9")],
+                positions: [Some(9), Some(23)],
+            },
+        ];
+        let relationships = [EnvironmentRelationship {
+            relationship: LINK,
+            complete: true,
+            instances: &instances,
+        }];
+        let candidate = bare
+            .admit_proof_snapshot(
+                proof,
+                ProofSnapshotCandidate { populations: &rows, relationships: &relationships },
+                ObservationLimits::default(),
+                &bounds,
+                &storage,
+            )
+            .unwrap();
+        let observed = candidate.authority().expect("the linked candidate admits");
+        let extents = observed.environment().extents().unwrap();
+        let key = DeclarationKey { package: MODEL.to_owned(), node: LINK.to_owned() };
+        let extent = extents.document_extent(&key, &bounds).unwrap().unwrap();
+        assert!(extent.complete());
+        let projected = extent.links().collect::<Vec<_>>();
+        assert_eq!(projected.len(), 2);
+        for (link, expected) in projected.iter().zip(instances) {
+            assert_eq!(link.authored, expected.ends);
+            assert_eq!([link.positions.source, link.positions.target], expected.positions);
+        }
+        let native = extents.observed_extent(&key, &bounds, &storage).unwrap().unwrap();
+        assert_eq!(native.links().next().unwrap().source.object().as_str(), "c1");
+        assert_eq!(projected[0].ends[0].object().as_str(), "c9");
+    });
+}
+
+#[test]
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn observed_member_material_borrows_the_original_admission() {
     use filament_contract_model::{

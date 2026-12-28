@@ -11,7 +11,7 @@ use filament_contract_model::{
 };
 use filament_exact::{
     Bounds, CardinalityBound, CollectionKind, CollectionType, EffectiveId, Integer, IntegerInterval,
-    PopulationId, Stop, StorageBudget, ValueType,
+    PopulationId, Stop, StorageBudget, UniverseId, ValueType,
 };
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
@@ -176,6 +176,43 @@ impl<'a> ProofObservation<'a> {
         Ok(None)
     }
 
+    /// Visit the original population-qualified concrete type and universe
+    /// combinations that can conform to a relationship end. Empty and
+    /// unlisted populations contribute their declaration identities.
+    ///
+    /// False indicates that the original owner could not enumerate its
+    /// complete concrete type catalog.
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+    pub fn visit_endpoint_references(
+        self,
+        target: &'a EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        mut visit: impl FnMut(
+            &'a filament_checked::key::DeclarationKey,
+            &'a EffectiveId,
+            &'a UniverseId,
+        ) -> Result<(), Stop>,
+    ) -> Result<bool, Stop> {
+        let environment = self.observation.environment();
+        for binding in environment.retained_population_provenance() {
+            bounds.poll()?;
+            let domain = ReferenceDomain::project_members(
+                target,
+                binding.population_id(),
+                binding.member_types(),
+                self.prepared,
+            );
+            let complete = domain.visit_concrete_members(bounds, storage, |concrete, universe| {
+                visit(binding.declaration(), concrete, universe)
+            })?;
+            if !complete {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn scoped_population(
         self,
         site: DomainSite<'_, 'a>,
@@ -289,26 +326,52 @@ impl PopulationSnapshot for ProofPopulationSnapshot<'_> {
         ) -> Result<(), Stop>,
     ) -> Result<(), Stop> {
         let model = self.original.prepared.model();
-        let mut observed = None;
         for original in model.relationship_declarations() {
             bounds.poll()?;
             if original.key.package == declaration.package && original.key.node == declaration.node {
-                if let Some(extents) = self.candidate.environment().extents() {
-                    observed = extents.observed_extent(&original.key, bounds, storage)?;
-                }
-                break;
+                return observed_relationship(
+                    self.candidate.environment(),
+                    &original.key,
+                    bounds,
+                    storage,
+                    visit,
+                );
             }
         }
-        if let Some(extent) = observed {
-            let mut links = extent.links().map(|link| RelationshipLink {
-                ends: [link.source, link.target],
-                positions: [link.positions.source, link.positions.target],
-            });
-            visit(Some(extent.complete()), &mut links)
-        } else {
-            visit(None, &mut std::iter::empty())
-        }
+        visit(None, &mut std::iter::empty())
     }
+}
+
+fn observed_relationship<'a, E: From<Stop>>(
+    environment: &'a fsl_semantics::model::object_environment::ObjectEnvironment,
+    original: &filament_checked::key::DeclarationKey,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+    mut visit: impl FnMut(
+        Option<bool>,
+        &mut dyn Iterator<Item = RelationshipLink<'a>>,
+    ) -> Result<(), E>,
+) -> Result<(), E> {
+    let Some(extents) = environment.extents() else {
+        return visit(None, &mut std::iter::empty());
+    };
+    if let Some(extent) = extents.document_extent(original, bounds)? {
+        let mut links = extent.links().map(|link| RelationshipLink {
+            ends: link.ends,
+            positions: [link.positions.source, link.positions.target],
+            authored_populations: Some(link.authored.map(|end| end.population)),
+        });
+        return visit(Some(extent.complete()), &mut links);
+    }
+    if let Some(extent) = extents.observed_extent(original, bounds, storage)? {
+        let mut links = extent.links().map(|link| RelationshipLink {
+            ends: [link.source, link.target],
+            positions: [link.positions.source, link.positions.target],
+            authored_populations: None,
+        });
+        return visit(Some(extent.complete()), &mut links);
+    }
+    visit(None, &mut std::iter::empty())
 }
 
 /// An original checked proof member borrowing the same admitted observation
@@ -581,20 +644,13 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
                     ModelDirection::Undirected => RelationshipDirection::Undirected,
                 },
             };
-            let observed = if let Some(extents) = environment.extents() {
-                extents.observed_extent(&relationship.key, self.bounds, self.storage)?
-            } else {
-                None
-            };
-            if let Some(extent) = observed {
-                let mut links = extent.links().map(|link| RelationshipLink {
-                    ends: [link.source, link.target],
-                    positions: [link.positions.source, link.positions.target],
-                });
-                visit(declaration, Some(extent.complete()), &mut links)?;
-            } else {
-                visit(declaration, None, &mut std::iter::empty())?;
-            }
+            observed_relationship(
+                environment,
+                &relationship.key,
+                self.bounds,
+                self.storage,
+                |complete, links| visit(declaration, complete, links),
+            )?;
         }
         Ok(())
     }

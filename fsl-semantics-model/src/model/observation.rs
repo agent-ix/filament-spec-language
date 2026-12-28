@@ -2976,6 +2976,7 @@ pub fn admit_value_invariants_snapshot<'a>(
         &[],
         &[],
         model_limits.ancestor_steps,
+        false,
         bounds,
         storage,
     )?;
@@ -3288,6 +3289,7 @@ fn admit_current_environment_with_views<'a>(
         arguments,
         required,
         model_limits.ancestor_steps,
+        false,
         bounds,
         storage,
     )?;
@@ -3321,6 +3323,7 @@ pub fn admit_prepared_snapshot(
         &[],
         &[],
         model.ancestor_steps(),
+        true,
         bounds,
         storage,
     )
@@ -3333,6 +3336,7 @@ fn admit_read_current_environment(
     arguments: &[ObjectReference],
     required: &[String],
     ancestor_steps: u64,
+    retain_document_rows: bool,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(ObjectEnvironment, AdmissionUsage), AdmissionFailure> {
@@ -3354,6 +3358,7 @@ fn admit_read_current_environment(
         arguments,
         required,
         ancestor_steps,
+        retain_document_rows,
         bounds,
         storage,
     )?;
@@ -3780,7 +3785,7 @@ mod relationships;
 mod test_support;
 mod tree;
 mod write;
-pub use relationships::ModelFacts;
+pub use relationships::{DocumentRelationshipExtent, DocumentRelationshipLink, ModelFacts};
 #[cfg(feature = "test-support")]
 pub use test_support::{model_views_for_test, ObservationFixtureRefusal};
 
