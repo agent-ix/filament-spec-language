@@ -138,7 +138,10 @@ impl<'program, 'source> Goal<'program, 'source> {
             entered.push(false);
         }
         entered[entry] = true;
-        let store = |slots: &mut [Option<RuntimeSlot>], slot: Slot, value: Value| {
+        let store = |slots: &mut [Option<RuntimeSlot>],
+                     slot: Slot,
+                     value: Value|
+         -> Result<(), ProofRefusal<'source>> {
             let site = slot
                 .site()
                 .and_then(|site| program.site(site))
