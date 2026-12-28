@@ -26,7 +26,7 @@ use ix_trace_rs::implements;
 use crate::simulation::model::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 use crate::smt::expression::{Reader, Sym, Views};
 use crate::smt::layout::{dummy_terms, value_terms, FieldTerms, StateCopy, StateLayout, StateRef};
-use crate::smt::script::Term;
+use crate::smt::script::{ChargedTerms, Term};
 use crate::smt::{Measure, Refusal, SmtEncodingRefusal};
 
 /// One application: a receiver, an operation of it and an argument vector.
@@ -293,8 +293,8 @@ impl StepRelation {
 /// copy is terminal.
 #[derive(Debug)]
 pub(crate) struct CopyFacts {
-    precondition_failures: Vec<Term>,
-    postcondition_failures: Vec<Term>,
+    precondition_failures: ChargedTerms,
+    postcondition_failures: ChargedTerms,
     terminal: Option<Term>,
 }
 
@@ -364,8 +364,8 @@ impl CopyFacts {
         best: &mut Option<SmtEncodingRefusal>,
     ) -> Result<Self, SmtEncodingRefusal> {
         let before = Views::of(StateRef::Copy(copy.clone()));
-        let mut precondition_failures = Vec::new();
-        let mut postcondition_failures = Vec::new();
+        let mut precondition_failures = ChargedTerms::new(route.1)?;
+        let mut postcondition_failures = ChargedTerms::new(route.1)?;
         let mut enabled = Vec::new();
         for application in applications {
             match Self::read_application(
@@ -376,8 +376,8 @@ impl CopyFacts {
                 route,
             ) {
                 Ok((pre, post, enable)) => {
-                    precondition_failures.push(pre);
-                    postcondition_failures.push(post);
+                    precondition_failures.push(pre)?;
+                    postcondition_failures.push(post)?;
                     enabled.extend(enable);
                 }
                 Err(stop @ SmtEncodingRefusal::Stopped(_)) => return Err(stop),
@@ -480,10 +480,11 @@ impl CopyFacts {
                 // FR-120 stops at the first result the postcondition
                 // accepts, so a later result's failure needs every earlier
                 // one rejected.
-                let mut failure: Vec<Term> = Term::copies(&accepted, bounds, storage)?
-                    .into_iter()
-                    .map(|term| Term::not(term, bounds, storage))
-                    .collect::<Result<_, _>>()?;
+                let mut failure = Term::copies(&accepted, bounds, storage)?;
+                for term in &mut failure[..] {
+                    *term =
+                        Term::not(std::mem::replace(term, Term::truth(false)), bounds, storage)?;
+                }
                 failure.push(Term::all(
                     [
                         Term::all(kept, bounds, storage)?,

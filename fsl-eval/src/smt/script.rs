@@ -16,6 +16,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::mem::size_of;
 use std::ops::Deref;
+use std::ops::DerefMut;
 use std::sync::Arc;
 
 use filament_exact::{
@@ -290,6 +291,86 @@ impl Deref for SharedTerms {
     }
 }
 
+/// Owned term copies whose vector allocation remains charged while the
+/// collection or its consuming iterator is alive.
+pub(crate) struct ChargedTerms {
+    terms: Vec<Term>,
+    _payload: StorageLease,
+}
+
+impl fmt::Debug for ChargedTerms {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(&self.terms).finish()
+    }
+}
+
+impl ChargedTerms {
+    pub(crate) fn new(storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(Self {
+            terms: Vec::new(),
+            _payload: storage.reserve(0)?,
+        })
+    }
+
+    pub(crate) fn push(&mut self, term: Term) -> Result<(), Stop> {
+        push_term(&mut self.terms, &mut self._payload, term)
+    }
+}
+
+impl Deref for ChargedTerms {
+    type Target = [Term];
+
+    fn deref(&self) -> &Self::Target {
+        &self.terms
+    }
+}
+
+impl DerefMut for ChargedTerms {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.terms
+    }
+}
+
+pub(crate) struct ChargedTermsIntoIter {
+    terms: std::vec::IntoIter<Term>,
+    _payload: StorageLease,
+}
+
+impl Iterator for ChargedTermsIntoIter {
+    type Item = Term;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.terms.next()
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.terms.size_hint()
+    }
+}
+
+impl ExactSizeIterator for ChargedTermsIntoIter {}
+
+impl IntoIterator for ChargedTerms {
+    type Item = Term;
+    type IntoIter = ChargedTermsIntoIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        ChargedTermsIntoIter {
+            terms: self.terms.into_iter(),
+            _payload: self._payload,
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a ChargedTerms {
+    type Item = &'a Term;
+    type IntoIter = std::slice::Iter<'a, Term>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.terms.iter()
+    }
+}
+
 impl Term {
     /// The condition constant `value`: "no condition" or "no failure".
     pub const fn truth(value: bool) -> Self {
@@ -451,13 +532,16 @@ impl Term {
 
     /// The declared constant `symbol`, admitted under `bounds` and `storage`.
     pub fn constant(
-        symbol: impl Into<String>,
+        symbol: impl AsRef<str>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, Stop> {
         bounds.poll()?;
-        let value = symbol.into();
-        let payload = storage.reserve(length_amount(value.capacity()))?;
+        let symbol = symbol.as_ref();
+        let mut value = String::new();
+        let mut payload = storage.reserve(0)?;
+        grow_text(&mut value, &mut payload, symbol.len())?;
+        value.push_str(symbol);
         StorageBox::admitted(
             StoredText {
                 value,
@@ -698,12 +782,10 @@ impl Term {
     /// # Errors
     /// The stop of an integer spelling.
     pub fn text(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<String, Stop> {
-        let mut out = String::new();
-        self.print(bounds, storage, None, |piece| {
-            out.push_str(piece);
-            Ok(true)
-        })?;
-        Ok(out)
+        let (text, _held) = self
+            .bounded_text(u64::MAX, bounds, storage)?
+            .expect("the unlimited text bound does not refuse");
+        Ok(text)
     }
 
     pub(super) fn bounded_text(
@@ -1222,11 +1304,12 @@ impl Term {
         terms: impl IntoIterator<Item = &'t Self>,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Vec<Self>, Stop> {
-        terms
-            .into_iter()
-            .map(|term| term.checked_copy(bounds, storage))
-            .collect()
+    ) -> Result<ChargedTerms, Stop> {
+        let mut copied = ChargedTerms::new(storage)?;
+        for term in terms {
+            copied.push(term.checked_copy(bounds, storage)?)?;
+        }
+        Ok(copied)
     }
 }
 
