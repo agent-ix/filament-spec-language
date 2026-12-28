@@ -643,13 +643,27 @@ fn required_row_lease_bytes(data: &ArenaData, bytes: &[u8], row_bytes: usize) ->
         });
     }
 
-    let has_funded_tombstone = data
-        .free_indices
-        .last()
-        .and_then(|index| data.rows.get(*index as usize))
+    let reused = data.free_indices.last().copied();
+    let free_capacity = data.rows.len().saturating_add(1);
+    let metadata_growth = data.metadata_leases.len().saturating_add(1)
+        > data.metadata_leases.capacity()
+        || (reused.is_none()
+            && data
+                .free_indices
+                .len()
+                .checked_add(free_capacity)
+                .is_none_or(|needed| needed > data.free_indices.capacity()))
+        || (reused.is_none() && data.rows.len().saturating_add(1) > data.rows.capacity())
+        || if let Some(bucket) = data.buckets.get(&hash) {
+            bucket.len().saturating_add(1) > bucket.capacity()
+        } else {
+            data.buckets.len().saturating_add(1) > data.buckets.capacity()
+        };
+    let retained_slot_metadata = reused
+        .and_then(|index| data.rows.get(index as usize))
         .and_then(Option::as_ref)
         .is_some_and(|slot| slot.metadata_lease.is_some());
-    if has_funded_tombstone {
+    if retained_slot_metadata && !metadata_growth {
         row_bytes
     } else {
         ModelRowArena::one_row_storage_bytes(row_bytes)
