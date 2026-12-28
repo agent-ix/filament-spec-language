@@ -1613,7 +1613,9 @@ fn parse_tlc_measurement(
     let generated = generated_word
         .replace(',', "")
         .parse::<u64>()
-        .map_err(|error| format!("invalid TLC generated states: {error}"))?;
+        .map_err(|error| {
+            format!("invalid TLC generated states token {generated_word:?}: {error}")
+        })?;
     let successors = generated
         .checked_sub(1)
         .ok_or_else(|| "TLC generated-state count omitted its initial state".to_owned())?;
