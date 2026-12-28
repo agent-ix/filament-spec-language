@@ -495,7 +495,7 @@ fn run_matrix(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    println!("family,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_states_s,qsl_peak_rss_kib,qsl_workers,oracle_states,oracle_edges,oracle_action_edges,oracle_wall_s,oracle_states_s,oracle_peak_rss_kib,oracle_depth,oracle_levels,oracle_projected_edges,stateright_states,stateright_generated_including_initial,stateright_depth,stateright_wall_s,stateright_states_s,stateright_peak_rss_kib,tlc_ordinary_states,tlc_ordinary_successors,tlc_ordinary_wall_s,tlc_ordinary_states_s,tlc_ordinary_peak_rss_kib,tlc_ordinary_workers,tlc_c1_states,tlc_c1_successors,tlc_c1_wall_s,tlc_c1_states_s,tlc_c1_peak_rss_kib,tlc_c1_workers,tlc_version,tlc_jvm_image,tlc_ordinary_options,tlc_c1_options,expected_states,counts_match,action_edges_match,oracle_match,stateright_match,tlc_tiers_match");
+    println!("family,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_states_s,qsl_peak_rss_kib,qsl_workers,oracle_states,oracle_edges,oracle_action_edges,oracle_wall_s,oracle_states_s,oracle_peak_rss_kib,oracle_depth,oracle_level_buckets,oracle_projected_multigraph_rows,stateright_states,stateright_generated_including_initial,stateright_depth,stateright_wall_s,stateright_states_s,stateright_peak_rss_kib,tlc_ordinary_states,tlc_ordinary_successors,tlc_ordinary_wall_s,tlc_ordinary_states_s,tlc_ordinary_peak_rss_kib,tlc_ordinary_workers,tlc_c1_states,tlc_c1_successors,tlc_c1_wall_s,tlc_c1_states_s,tlc_c1_peak_rss_kib,tlc_c1_workers,tlc_version,tlc_jvm_image,tlc_ordinary_options,tlc_c1_options,expected_states,counts_match,action_edges_match,oracle_level_match,oracle_multigraph_match,stateright_match,tlc_tiers_match");
     let mut failed = false;
     for family in [
         Family::TwoPhaseCommit,
@@ -765,8 +765,8 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
             .peak_rss_kib
             .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
         oracle.depth.to_string(),
-        oracle_levels,
-        oracle_projection,
+        oracle.level_counts.len().to_string(),
+        oracle.projected_edges.len().to_string(),
         stateright.states.to_string(),
         stateright.generated.to_string(),
         stateright.depth.to_string(),
@@ -797,7 +797,8 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
         expected.to_string(),
         matches.to_string(),
         action_edges_match.to_string(),
-        oracle_match.to_string(),
+        level_match.to_string(),
+        projection_match.to_string(),
         stateright_match.to_string(),
         tlc_tiers_match.to_string(),
     ];
