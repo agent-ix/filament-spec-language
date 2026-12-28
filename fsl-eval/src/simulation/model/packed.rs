@@ -1221,8 +1221,8 @@ mod tests {
             let range = || {
                 ValueType::Int(
                     filament_exact::IntegerInterval::construct(
-                        Integer::from(0),
-                        Integer::from(7),
+                        Integer::from(0_i64),
+                        Integer::from(7_i64),
                         bounds,
                         storage,
                     )
@@ -1240,8 +1240,8 @@ mod tests {
                 let value = completed(form_collection(
                     &collection_type,
                     vec![
-                        Value::Integer(Integer::from(3)),
-                        Value::Integer(Integer::from(1)),
+                        Value::Integer(Integer::from(3_i64)),
+                        Value::Integer(Integer::from(1_i64)),
                     ],
                     bounds,
                     storage,
@@ -1262,12 +1262,12 @@ mod tests {
                     .expect("map type copy"),
                 vec![
                     (
-                        Value::Integer(Integer::from(2)),
-                        Value::Integer(Integer::from(5)),
+                        Value::Integer(Integer::from(2_i64)),
+                        Value::Integer(Integer::from(5_i64)),
                     ),
                     (
-                        Value::Integer(Integer::from(1)),
-                        Value::Integer(Integer::from(4)),
+                        Value::Integer(Integer::from(1_i64)),
+                        Value::Integer(Integer::from(4_i64)),
                     ),
                 ],
                 bounds,
