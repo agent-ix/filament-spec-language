@@ -4,11 +4,7 @@
 use filament_contract_model::{CheckedApplicationOperation, LawRole, OperationModeKind};
 use filament_exact::{
     divide, evaluate_integer_arithmetic, modulo, order_numbers, planned_equality, Bounds,
-    CollectionKind, DivisionMember, DivisionProfile, IeeeExactLoss, IeeeFlags, IntegerArithmetic,
-    IntegerDomain, OrderedOperands, OrderingOperator, Outcome, Refusal, SemanticStop, Stop,
-    StorageBox, StorageBudget, Value, ValueType,
-    divide, evaluate_integer_arithmetic, modulo, order_numbers, Bounds, CollectionKind,
-    ComparisonOperator, DivisionMember, DivisionProfile, IeeeExactLoss, IeeeFlags,
+    CollectionKind, ComparisonOperator, DivisionMember, DivisionProfile, IeeeExactLoss, IeeeFlags,
     IntegerArithmetic, IntegerDomain, OrderedOperands, OrderingOperator, Outcome, Refusal,
     SemanticStop, Stop, StorageBox, StorageBudget, Value, ValueType,
 };
