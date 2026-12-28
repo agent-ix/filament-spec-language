@@ -398,6 +398,16 @@ pub fn compile_model_unit_with_causes(
         validate_declaration_inheritance_syntax(&tokens, index, parsed)?;
         match tokens.get(index).map(|token| token.text.as_str()) {
             Some("object") => {
+                if let Some(span) = collection_field_second_multiplicity(&tokens, index) {
+                    return Err(vec![diagnostic(
+                        parsed,
+                        CompleteCode::InvalidModelBinding,
+                        CompleteCause::UnpreservedModelMeaning,
+                        span,
+                        "a collection type bound and a separate field multiplicity cannot both be preserved by one admitted field multiplicity",
+                    )]
+                    .into());
+                }
                 let Some((mut object, next)) = read_object(&tokens, index, &identity, parsed)
                 else {
                     return Err(vec![diagnostic(
@@ -1919,6 +1929,28 @@ fn read_object(
                 let mut type_name = tokens.get(index)?.text.clone();
                 index += 1;
                 let mut type_reference = None;
+                let mut collection_multiplicity = None;
+                if let Some((ordered, unique)) = collection_flags(&type_name) {
+                    let collection = read_collection_field_type(
+                        tokens,
+                        index - 1,
+                        &name,
+                        &field_name,
+                        package,
+                        parsed,
+                        &mut additional_types,
+                        ordered,
+                        unique,
+                    )?;
+                    type_reference = Some(collection.type_reference);
+                    collection_multiplicity = Some((
+                        collection.lower,
+                        collection.upper,
+                        collection.ordered,
+                        collection.unique,
+                    ));
+                    index = collection.next;
+                }
                 if type_name == "Reference" && tokens.get(index).is_some_and(|t| t.text == "<") {
                     let target = tokens.get(index + 1)?.text.clone();
                     if target == "Clock" && tokens.get(index + 2)?.text == ">" {
@@ -2009,10 +2041,8 @@ fn read_object(
                     optional = true;
                     index += 1;
                 }
-                let mut lower = 1u64;
-                let mut upper = Some(1u64);
-                let mut ordered = false;
-                let mut unique = type_name != "Clock";
+                let (mut lower, mut upper, mut ordered, mut unique) =
+                    collection_multiplicity.unwrap_or((1, Some(1), false, type_name != "Clock"));
                 if tokens.get(index).is_some_and(|token| token.text == "[") {
                     let (field_lower, field_upper, field_ordered, field_unique, next) =
                         read_multiplicity(tokens, index)?;
@@ -2049,7 +2079,7 @@ fn read_object(
                     "presence": if optional {"optional"} else {"required"},
                     "nullable": false,
                     "defaultKind": "none",
-                    "multiplicity": {"lower": lower, "upper": upper, "ordered": ordered, "unique": unique},
+                    "multiplicity": end_multiplicity(lower, upper, ordered, unique),
                     "origin": source_origin(parsed, Span { start: member_start, end: tokens[index - 1].span.end }),
                 }));
             }
@@ -2874,6 +2904,231 @@ fn end_multiplicity(lower: u64, upper: Option<u64>, ordered: bool, unique: bool)
         multiplicity["upper"] = json!(upper);
     }
     multiplicity
+}
+
+struct CollectionFieldType {
+    type_reference: String,
+    lower: u64,
+    upper: Option<u64>,
+    ordered: bool,
+    unique: bool,
+    next: usize,
+}
+
+/// The admitted field multiplicity flags for one outer collection wrapper.
+#[ix_trace_rs::string_edge]
+fn collection_flags(kind: &str) -> Option<(bool, bool)> {
+    match kind {
+        "Sequence" => Some((true, false)),
+        "Set" => Some((false, true)),
+        "Bag" => Some((false, false)),
+        "OrderedSet" => Some((true, true)),
+        _ => None,
+    }
+}
+
+/// Find a collection field whose type-reference bounds are followed by the
+/// separate field-multiplicity suffix allowed by `DomainField` grammar.
+#[ix_trace_rs::string_edge]
+fn collection_field_second_multiplicity(tokens: &[Token], object_start: usize) -> Option<Span> {
+    let mut index = object_start;
+    while tokens.get(index)?.text != "{" {
+        index += 1;
+    }
+    index += 1;
+    while tokens.get(index)?.text != "}" {
+        if tokens.get(index + 1).is_some_and(|token| token.text == ":") {
+            let type_start = index + 2;
+            let kind = tokens.get(type_start)?.text.as_str();
+            if collection_flags(kind).is_some() && tokens.get(type_start + 1)?.text == "<" {
+                let mut depth = 0usize;
+                let mut end = type_start + 1;
+                while let Some(token) = tokens.get(end) {
+                    match token.text.as_str() {
+                        "<" => depth += 1,
+                        ">" => {
+                            depth = depth.checked_sub(1)?;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                if tokens.get(end)?.text != ">" {
+                    return None;
+                }
+                end += 1;
+                if tokens.get(end).is_some_and(|token| token.text == "[") {
+                    end = read_collection_bounds(tokens, end)?.2;
+                }
+                if tokens.get(end).is_some_and(|token| token.text == "?") {
+                    end += 1;
+                }
+                if tokens.get(end).is_some_and(|token| token.text == "[") {
+                    return tokens.get(end).map(|token| token.span);
+                }
+            }
+            index = skip_statement(tokens, index)?;
+        } else {
+            // Operations, invariants, relationships and other braced members
+            // are not field declarations; skip their whole member body so a
+            // parameter or body expression cannot be mistaken for a field.
+            index = skip_object_member(tokens, index)?;
+        }
+    }
+    None
+}
+
+#[ix_trace_rs::string_edge]
+fn skip_object_member(tokens: &[Token], mut index: usize) -> Option<usize> {
+    let mut brace_depth = 0usize;
+    while let Some(token) = tokens.get(index) {
+        match token.text.as_str() {
+            "{" => brace_depth += 1,
+            "}" if brace_depth > 0 => {
+                brace_depth -= 1;
+                if brace_depth == 0 {
+                    return Some(index + 1);
+                }
+            }
+            ";" if brace_depth == 0 => return Some(index + 1),
+            "}" => return Some(index),
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Lower a top-level collection wrapper to the field's element type and
+/// multiplicity. The collection itself is not emitted as a value-type node.
+#[ix_trace_rs::string_edge]
+fn read_collection_field_type(
+    tokens: &[Token],
+    start: usize,
+    owner: &str,
+    field: &str,
+    package: &str,
+    parsed: &FormsSource,
+    additional_types: &mut Vec<Value>,
+    ordered: bool,
+    unique: bool,
+) -> Option<CollectionFieldType> {
+    if tokens.get(start + 1)?.text != "<" {
+        return None;
+    }
+    let element_start = start + 2;
+    let (type_reference, element_end) = read_collection_element_type(
+        tokens,
+        element_start,
+        package,
+        parsed,
+        additional_types,
+        format!("Option_{owner}_{field}"),
+    )?;
+    if tokens.get(element_end)?.text != ">" {
+        return None;
+    }
+    let mut next = element_end + 1;
+    let (lower, upper) = if tokens.get(next).is_some_and(|token| token.text == "[") {
+        let (lower, upper, after) = read_collection_bounds(tokens, next)?;
+        next = after;
+        (lower, upper)
+    } else {
+        (0, None)
+    };
+    Some(CollectionFieldType {
+        type_reference,
+        lower,
+        upper,
+        ordered,
+        unique,
+        next,
+    })
+}
+
+/// Lower an element type recursively through Option while retaining native
+/// or package types as the terminal value type. Nested collection wrappers
+/// are outside this field lowering contract.
+#[ix_trace_rs::string_edge]
+fn read_collection_element_type(
+    tokens: &[Token],
+    start: usize,
+    package: &str,
+    parsed: &FormsSource,
+    additional_types: &mut Vec<Value>,
+    option_identity: String,
+) -> Option<(String, usize)> {
+    let type_name = tokens.get(start)?.text.as_str();
+    if type_name == "Option" {
+        if tokens.get(start + 1)?.text != "<" {
+            return None;
+        }
+        let inner_start = start + 2;
+        let (inner, inner_end) = read_collection_element_type(
+            tokens,
+            inner_start,
+            package,
+            parsed,
+            additional_types,
+            format!("{option_identity}_inner"),
+        )?;
+        if tokens.get(inner_end)?.text != ">" {
+            return None;
+        }
+        let identity = format!("ix://{package}/{option_identity}");
+        additional_types.push(json!({
+            "identity": identity,
+            "displayName": format!("Option<{}>", type_name_for_display(tokens, inner_start, inner_end)),
+            "kind": "option",
+            "roles": [],
+            "inner": inner,
+            "constraints": [],
+            "extensions": [],
+            "unknownPolicy": "reject",
+            "origin": source_origin(parsed, Span {
+                start: tokens[start].span.start,
+                end: tokens[inner_end].span.end,
+            }),
+        }));
+        return Some((identity, inner_end + 1));
+    }
+    if collection_flags(type_name).is_some() {
+        return None;
+    }
+    Some((type_ref(type_name, package), start + 1))
+}
+
+#[ix_trace_rs::string_edge]
+fn type_name_for_display(tokens: &[Token], start: usize, end: usize) -> String {
+    tokens[start..=end]
+        .iter()
+        .map(|token| token.text.as_str())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+#[ix_trace_rs::string_edge]
+fn read_collection_bounds(tokens: &[Token], mut index: usize) -> Option<(u64, Option<u64>, usize)> {
+    index += 1;
+    let lower = tokens.get(index)?.text.parse().ok()?;
+    index += 1;
+    if tokens.get(index)?.text != "," {
+        return None;
+    }
+    index += 1;
+    let upper = if tokens.get(index)?.text == "*" {
+        None
+    } else {
+        Some(tokens.get(index)?.text.parse().ok()?)
+    };
+    index += 1;
+    if tokens.get(index)?.text != "]" {
+        return None;
+    }
+    Some((lower, upper, index + 1))
 }
 
 #[ix_trace_rs::string_edge]
