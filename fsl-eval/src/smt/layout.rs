@@ -16,23 +16,57 @@ use crate::smt::{Refusal, SmtEncodingRefusal};
 
 /// One state copy: the prefix of the names of its constants, `s<i>`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct StateCopy(String);
+pub(crate) struct StateCopy {
+    state: String,
+    parameters: String,
+}
 
 impl StateCopy {
     /// The printed prefix used by this copy's constants.
     pub(crate) fn name(&self) -> &str {
-        &self.0
+        &self.state
+    }
+
+    /// The prefix used by this copy's operation-parameter constants.
+    pub(crate) fn parameter_name(&self) -> &str {
+        &self.parameters
     }
 
     /// The copy at `position` of a single subject.
     pub(crate) fn at(position: u64) -> Self {
-        Self(format!("s{position}"))
+        let name = format!("s{position}");
+        Self {
+            state: name.clone(),
+            parameters: name,
+        }
     }
 
     /// The copy of trace variable `variable` at joint position `position` of
     /// a hyper query, `s<i>.<t>`.
     pub(crate) fn hyper(position: u64, variable: &str) -> Self {
-        Self(format!("s{position}.{variable}"))
+        let name = format!("s{position}.{variable}");
+        Self {
+            state: name.clone(),
+            parameters: name,
+        }
+    }
+
+    /// The state at `position` and an independent tuple used only to witness
+    /// operation partiality at that state.
+    pub(crate) fn failure(position: u64) -> Self {
+        Self {
+            state: format!("s{position}"),
+            parameters: format!("f{position}"),
+        }
+    }
+
+    /// The hyper state at `position` and an independent tuple for a partial
+    /// operation failure at that state.
+    pub(crate) fn hyper_failure(position: u64, variable: &str) -> Self {
+        Self {
+            state: format!("s{position}.{variable}"),
+            parameters: format!("f{position}.{variable}"),
+        }
     }
 }
 

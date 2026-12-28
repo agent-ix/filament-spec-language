@@ -590,7 +590,7 @@ fn encode_query<'a>(
         let read = CopyFacts::read(
             (&symbolic, &layout),
             &built,
-            &StateCopy::at(0),
+            &StateCopy::failure(0),
             expands,
             limits.max_candidates,
             (bounds, storage),
@@ -875,7 +875,7 @@ impl<'q> Query<'q, '_> {
         CopyFacts::read(
             (self.subject, self.layout),
             &self.apps,
-            &StateCopy::at(position),
+            &StateCopy::failure(position),
             !self.infinite || matches!(self.property, Property::Deadlock),
             self.limits.max_candidates,
             self.route(),
@@ -961,7 +961,9 @@ impl<'q> Query<'q, '_> {
         let (bounds, storage) = self.route();
         let mut script = if self.exact {
             Script::exact_model(self.limits.max_script_bytes, storage)?
-        } else if has_symbolic_parameters(self.subject) && (depth > 0 || !self.infinite) {
+        } else if has_symbolic_parameters(self.subject)
+            && (depth > 0 || !self.infinite || matches!(self.property, Property::Deadlock))
+        {
             Script::with_lia(self.limits.max_script_bytes, storage)?
         } else {
             Script::with_max_bytes(self.limits.max_script_bytes, storage)?
@@ -980,6 +982,12 @@ impl<'q> Query<'q, '_> {
             if position < depth {
                 declare_parameters(self.subject, &copy, &mut script, (bounds, storage))?;
             }
+            declare_parameters(
+                self.subject,
+                &StateCopy::failure(position),
+                &mut script,
+                (bounds, storage),
+            )?;
             self.check_size(&script)?;
         }
         let exact_fields = footprint
@@ -1003,6 +1011,13 @@ impl<'q> Query<'q, '_> {
                 {
                     script.assert(&range, bounds, storage)?;
                 }
+            }
+            for range in parameter_ranges(
+                self.subject,
+                &StateCopy::failure(position),
+                (bounds, storage),
+            )? {
+                script.assert(&range, bounds, storage)?;
             }
             if let Some(table) = self.monitor() {
                 for instance in 0..self.monitor_count() {
@@ -1125,7 +1140,7 @@ impl<'q> Query<'q, '_> {
             copies.push(atoms.read(
                 *atom,
                 0,
-                &StateCopy::at(position),
+                &StateCopy::failure(position),
                 Some((&mut bindings, footprint.take())),
             )?);
         }

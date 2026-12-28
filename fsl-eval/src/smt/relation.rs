@@ -60,8 +60,10 @@ pub(crate) fn check_domains(
 ) -> Result<(), SmtEncodingRefusal> {
     for object in &subject.objects {
         for operation in &object.operations {
-            for (name, value_type) in &operation.parameters {
-                if translated_sort(value_type, bounds, storage)?.is_err() {
+            for ((name, value_type), domain) in operation.parameters.iter().zip(&operation.domains)
+            {
+                if !is_enumerated(domain) && translated_sort(value_type, bounds, storage)?.is_err()
+                {
                     return Err(Refusal::ParameterDomain {
                         operation: operation.name.clone(),
                         parameter: name.clone(),
@@ -241,14 +243,14 @@ pub(crate) fn declare_parameters(
                     FieldSort::Bool => (
                         format!(
                             "{}.a{receiver}.o{operation_index}.p{parameter}",
-                            copy.name()
+                            copy.parameter_name()
                         ),
                         Sort::Bool,
                     ),
                     FieldSort::Int(_) => (
                         format!(
                             "{}.a{receiver}.o{operation_index}.p{parameter}",
-                            copy.name()
+                            copy.parameter_name()
                         ),
                         Sort::Int,
                     ),
@@ -288,7 +290,7 @@ pub(crate) fn parameter_ranges(
                 };
                 let symbol = Term::constant(format!(
                     "{}.a{receiver}.o{operation_index}.p{parameter}",
-                    copy.name()
+                    copy.parameter_name()
                 ));
                 ranges.push(symbol.within(&lower, &upper, route.0, route.1)?);
             }
@@ -508,7 +510,8 @@ impl CopyFacts {
         let before = Views::of(StateRef::Copy(copy.clone()));
         let mut precondition_failures = Vec::new();
         let mut postcondition_failures = Vec::new();
-        let mut enabled = Vec::new();
+        let mut enumerated_enabled = Vec::new();
+        let mut symbolic_exclusions = Vec::new();
         for application in applications {
             match Self::read_application(
                 (subject, layout),
@@ -522,7 +525,12 @@ impl CopyFacts {
                     postcondition_failures.push(post);
                     if terminal {
                         if let Some(enable) = enable {
-                            enabled.push(application.terminal_exclusion(enable, copy, route)?);
+                            if application.has_symbolic_arguments() {
+                                symbolic_exclusions
+                                    .push(application.terminal_exclusion(enable, copy, route)?);
+                            } else {
+                                enumerated_enabled.push(enable);
+                            }
                         }
                     }
                 }
@@ -530,7 +538,11 @@ impl CopyFacts {
                 Err(refusal) => keep(best, refusal),
             }
         }
-        let terminal = terminal.then(|| Term::all(enabled));
+        let terminal = terminal.then(|| {
+            Term::all(
+                std::iter::once(Term::any(enumerated_enabled).not()).chain(symbolic_exclusions),
+            )
+        });
         Ok(Self {
             precondition_failures,
             postcondition_failures,
@@ -762,7 +774,7 @@ impl<'s, 'a> Application<'s, 'a> {
                     };
                     let symbol = format!(
                         "{}.a{}.o{}.p{}",
-                        copy.name(),
+                        copy.parameter_name(),
                         self.receiver,
                         self.operation_index,
                         index
@@ -835,14 +847,14 @@ impl<'s, 'a> Application<'s, 'a> {
         for (index, sort) in &symbolic {
             let free = format!(
                 "{}.a{}.o{}.p{}",
-                copy.name(),
+                copy.parameter_name(),
                 self.receiver,
                 self.operation_index,
                 index
             );
             let bound = format!(
                 "u0.{}.a{}.o{}.p{}",
-                copy.name(),
+                copy.parameter_name(),
                 self.receiver,
                 self.operation_index,
                 index
@@ -869,9 +881,18 @@ impl<'s, 'a> Application<'s, 'a> {
                 }
             }
         }
-        substitutions.sort_by_key(|(free, _)| std::cmp::Reverse(free.len()));
-        for (free, bound) in substitutions {
-            body = body.replace(&free, &bound);
+        // Replace in two passes so a generated binder such as `u0...p10`
+        // cannot itself be rewritten while replacing the free `p1` name.
+        let placeholders: Vec<(String, String)> = substitutions
+            .iter()
+            .enumerate()
+            .map(|(index, (free, _))| (free.clone(), format!("__smt_substitution_{index}__")))
+            .collect();
+        for (free, placeholder) in &placeholders {
+            body = replace_symbol(&body, free, placeholder);
+        }
+        for ((_, bound), (_, placeholder)) in substitutions.iter().zip(&placeholders) {
+            body = replace_symbol(&body, placeholder, bound);
         }
         let guard = Term::all(ranges).text(route.0, route.1)?;
         Ok(Term::raw(format!(
@@ -933,6 +954,34 @@ impl<'s, 'a> Application<'s, 'a> {
         conjuncts.extend(self.frame(subject, layout, from, to));
         Ok(conjuncts)
     }
+}
+
+/// Replace complete SMT-LIB symbols, never a prefix inside another symbol.
+fn replace_symbol(source: &str, needle: &str, replacement: &str) -> String {
+    let mut result = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(at) = rest.find(needle) {
+        let end = at + needle.len();
+        let before_is_delimiter = at == 0
+            || rest[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|character| character.is_whitespace() || "()".contains(character));
+        let after_is_delimiter = end == rest.len()
+            || rest[end..]
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_whitespace() || "()".contains(character));
+        result.push_str(&rest[..at]);
+        if before_is_delimiter && after_is_delimiter {
+            result.push_str(replacement);
+        } else {
+            result.push_str(needle);
+        }
+        rest = &rest[end..];
+    }
+    result.push_str(rest);
+    result
 }
 
 /// The clause `clause` of an operation applied to the object `receiver`,
