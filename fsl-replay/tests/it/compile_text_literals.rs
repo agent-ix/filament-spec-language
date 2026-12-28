@@ -48,7 +48,7 @@ fn authored_text_symmetry_distinguishes_the_wrong_comparison() {
             &fixture.exec(),
         )
         .expect("the checked predicate emits");
-        let emitted = compiled.package();
+        let emitted = compiled.shared_emission();
         let read = CheckedPackageV2::read(
             emitted.package().bytes(),
             CheckedPackageReadLimits::bounded(),
