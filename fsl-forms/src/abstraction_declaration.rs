@@ -172,8 +172,8 @@ pub struct FrameBindingForm {
     pub parameters: Vec<ParameterBindingForm>,
     /// The implementation function's result meaning, when present.
     pub result_view: Option<ValueViewForm>,
-    /// The authored union outcome arms.
-    pub outcomes: Option<Vec<OutcomeForm>>,
+    /// The authored union outcome list.
+    pub outcomes: Option<OutcomeBindingsForm>,
     /// Rust type arguments in source order.
     pub type_arguments: Option<Vec<RustSpelling>>,
     /// Model writes, with their source locations.
@@ -182,6 +182,15 @@ pub struct FrameBindingForm {
     pub executor: Option<RustSpelling>,
     /// The span of the whole binding, `;` included.
     pub span: Span,
+}
+
+/// The cases in an operation's result adapter.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OutcomeBindingsForm {
+    /// The authored outcomes in source order.
+    pub arms: Vec<OutcomeForm>,
+    /// The closing brace, where omitted arms are diagnosed.
+    pub closing_brace: Span,
 }
 
 /// One case in an operation's result adapter.
@@ -442,7 +451,11 @@ fn frame_binding(cst: &LosslessCst, node: &CstNode) -> Result<FrameBindingForm, 
         outcomes: nodes_of(&binding_items, Production::BindingOutcomes)
             .first()
             .map(|outcomes| {
-                nodes_of(&items(cst, outcomes), Production::BindingOutcome)
+                let outcome_items = items(cst, outcomes);
+                let Some(Item::Token(closing_brace)) = outcome_items.last() else {
+                    return Err(unexpected(outcomes));
+                };
+                let arms = nodes_of(&outcome_items, Production::BindingOutcome)
                     .into_iter()
                     .map(|outcome| {
                         let items = items(cst, outcome);
@@ -454,7 +467,11 @@ fn frame_binding(cst: &LosslessCst, node: &CstNode) -> Result<FrameBindingForm, 
                             tag: named(tag, outcome)?,
                         })
                     })
-                    .collect::<Result<_, _>>()
+                    .collect::<Result<_, _>>()?;
+                Ok(OutcomeBindingsForm {
+                    arms,
+                    closing_brace: closing_brace.span(),
+                })
             })
             .transpose()?,
         type_arguments: nodes_of(&binding_items, Production::BindingTypeArguments)
