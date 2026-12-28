@@ -314,114 +314,51 @@ fn mixed(depth: usize, bounds: &Bounds, storage: &StorageBudget) -> Term {
     term
 }
 
-fn change_deepest(mut term: Term, depth: usize, bounds: &Bounds, storage: &StorageBudget) -> Term {
-    if depth == 0 {
-        return constant("deep-target-changed", bounds, storage);
+fn target(term: &mut Term, depth: usize) -> &mut Term {
+    let mut at = term;
+    for level in (0..depth).rev() {
+        at = match at {
+            Term::Not(child)
+            | Term::Negate(child)
+            | Term::Scale(_, child)
+            | Term::Modulo(child, _) => child
+                .get_mut()
+                .expect("the checked copy has unique child ownership"),
+            Term::Implies(left, right) => (if level % 24 == 4 { left } else { right })
+                .get_mut()
+                .expect("the checked copy has unique child ownership"),
+            Term::Equal(left, right) => (if level % 24 == 6 { left } else { right })
+                .get_mut()
+                .expect("the checked copy has unique child ownership"),
+            Term::Compare(_, left, right) => (if level % 24 == 8 { left } else { right })
+                .get_mut()
+                .expect("the checked copy has unique child ownership"),
+            Term::Subtract(left, right) => (if level % 24 == 10 { left } else { right })
+                .get_mut()
+                .expect("the checked copy has unique child ownership"),
+            Term::If(condition, then, otherwise) => {
+                let child = match level % 24 {
+                    12 => condition,
+                    13 => then,
+                    _ => otherwise,
+                };
+                child
+                    .get_mut()
+                    .expect("the checked copy has unique child ownership")
+            }
+            Term::And(items) | Term::Or(items) | Term::Add(items) => {
+                let children = items
+                    .get_mut()
+                    .expect("the checked copy has unique child-list ownership");
+                let selected = (level % 24 - 15) % 3;
+                children[selected]
+                    .get_mut()
+                    .expect("the checked copy has unique child ownership")
+            }
+            other => panic!("the fixture spine ended before its declared depth: {other:?}"),
+        };
     }
-    let level = depth - 1;
-    let changed = |child| change_deepest(child, depth - 1, bounds, storage);
-    match &mut term {
-        Term::Not(child) => {
-            Term::not(changed(child.take_term()), bounds, storage).expect("not fits")
-        }
-        Term::Negate(child) => changed(child.take_term())
-            .negated(bounds, storage)
-            .expect("negate fits"),
-        Term::Scale(_factor, child) => Term::scaled(
-            Integer::from(-17_i64),
-            changed(child.take_term()),
-            bounds,
-            storage,
-        )
-        .expect("scale fits"),
-        Term::Modulo(child, _divisor) => changed(child.take_term())
-            .modulo(Integer::from(31_i64), bounds, storage)
-            .expect("modulo fits"),
-        Term::Implies(left, right) => {
-            let (left, right) = if level % 24 == 4 {
-                (changed(left.take_term()), right.take_term())
-            } else {
-                (left.take_term(), changed(right.take_term()))
-            };
-            Term::implies(left, right, bounds, storage).expect("implies fits")
-        }
-        Term::Equal(left, right) => {
-            let (left, right) = if level % 24 == 6 {
-                (changed(left.take_term()), right.take_term())
-            } else {
-                (left.take_term(), changed(right.take_term()))
-            };
-            left.equal(right, bounds, storage).expect("equal fits")
-        }
-        Term::Compare(op, left, right) => {
-            let (left, right) = if level % 24 == 8 {
-                (changed(left.take_term()), right.take_term())
-            } else {
-                (left.take_term(), changed(right.take_term()))
-            };
-            left.compare(*op, right, bounds, storage)
-                .expect("compare fits")
-        }
-        Term::Subtract(left, right) => {
-            let (left, right) = if level % 24 == 10 {
-                (changed(left.take_term()), right.take_term())
-            } else {
-                (left.take_term(), changed(right.take_term()))
-            };
-            left.minus(right, bounds, storage).expect("subtract fits")
-        }
-        Term::If(condition, then, otherwise) => match level % 24 {
-            12 => changed(condition.take_term())
-                .select(then.take_term(), otherwise.take_term(), bounds, storage)
-                .expect("if fits"),
-            13 => condition
-                .take_term()
-                .select(
-                    changed(then.take_term()),
-                    otherwise.take_term(),
-                    bounds,
-                    storage,
-                )
-                .expect("if fits"),
-            _ => condition
-                .take_term()
-                .select(
-                    then.take_term(),
-                    changed(otherwise.take_term()),
-                    bounds,
-                    storage,
-                )
-                .expect("if fits"),
-        },
-        Term::And(items) => {
-            let mut children = items
-                .iter()
-                .map(|child| (**child).clone())
-                .collect::<Vec<_>>();
-            let selected = (level % 24 - 15) % 3;
-            children[selected] = changed(children[selected].clone());
-            Term::and(children, bounds, storage).expect("and fits")
-        }
-        Term::Or(items) => {
-            let mut children = items
-                .iter()
-                .map(|child| (**child).clone())
-                .collect::<Vec<_>>();
-            let selected = (level % 24 - 15) % 3;
-            children[selected] = changed(children[selected].clone());
-            Term::or(children, bounds, storage).expect("or fits")
-        }
-        Term::Add(items) => {
-            let mut children = items
-                .iter()
-                .map(|child| (**child).clone())
-                .collect::<Vec<_>>();
-            let selected = (level % 24 - 15) % 3;
-            children[selected] = changed(children[selected].clone());
-            Term::add(children, bounds, storage).expect("add fits")
-        }
-        other => panic!("fixture spine ended at unexpected term {other:?}"),
-    }
+    at
 }
 
 #[test]
@@ -441,7 +378,7 @@ fn term_deep_mixed_owners_clone_compare_format_and_drop_on_a_small_stack() {
             assert_eq!(text.matches("Const(\"deep-target\")").count(), 1);
             assert_eq!(text.matches("Not(").count(), (DEPTH - 1) / 24 + 1);
             assert_eq!(format!("{copy:?}"), text);
-            copy = change_deepest(copy, DEPTH, &bounds, &storage);
+            *target(&mut copy, DEPTH) = constant("deep-target-changed", &bounds, &storage);
             assert_ne!(
                 term, copy,
                 "the differing deepest leaf must affect equality"

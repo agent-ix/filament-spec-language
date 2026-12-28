@@ -164,6 +164,10 @@ impl SharedTerm {
             None => Term::truth(false),
         }
     }
+
+    pub(crate) fn get_mut(&mut self) -> Option<&mut Term> {
+        Arc::get_mut(self.0.as_mut()?)?.term.as_mut()
+    }
 }
 
 impl Deref for SharedTerm {
@@ -360,6 +364,11 @@ fn push_term(terms: &mut Vec<Term>, held: &mut StorageLease, term: Term) -> Resu
 impl SharedTerms {
     fn take(&mut self) -> Option<Arc<ChargedTermList>> {
         self.0.take()
+    }
+
+    pub(crate) fn get_mut(&mut self) -> Option<&mut [SharedTerm]> {
+        let terms = Arc::get_mut(self.0.as_mut()?)?;
+        Some(&mut terms.value.as_mut()?.children)
     }
 }
 
