@@ -24,7 +24,7 @@ Verify the structured refusal codes of malformed export members, the `unsupporte
 8. Export a program whose checked package admission refuses `invalid_package`, and one with a missing import.
 9. Export with a `protocols` binding an analyze request accepts, then with an unknown member in it.
 10. On a host with neither `FSL_TOOL_JAVA` nor `FSL_TOOL_TLA2TOOLS` set, export the counter's `Bounded` to TLA+ with `observer` `tlc` and `output` `{"file": "m.tla"}`, then with `export.nodes` 1 added.
-11. Export the counter's no-initial temporal clause `T` to TLA+ without limits to read its conditional prelude. Count one statement for `CONSTANTS`, each contiguous `ASSUME`, and `VARIABLES`. Independently find the least `export.nodes` C that permits classification, then export with `export.steps` C + N and C + N - 1, with a fresh output path for each.
+11. Export the counter's no-initial temporal clause `T` to TLA+ without limits. Count all export definitions N in the target text, counting one statement for `CONSTANTS`, each contiguous `ASSUME`, and `VARIABLES` separately. Independently find the least `export.nodes` C that permits classification, then export with `export.steps` C + N and C + N - 1, with a fresh output path for each.
 
 ## Expected Results
 

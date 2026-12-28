@@ -536,7 +536,29 @@ fn tla_conditional_prelude_steps_have_an_exact_boundary() {
             .all(|line| line.starts_with("ASSUME ")),
         "{text}"
     );
-    let n = 2 + lines[constants + 1..variables].len();
+    let prelude_statements = 2 + lines[constants + 1..variables].len();
+    let n = text
+        .split("\n\n")
+        .filter_map(|block| {
+            let statements: Vec<_> = block
+                .lines()
+                .filter(|line| {
+                    !line.starts_with("\\*")
+                        && !line.starts_with("---- MODULE")
+                        && *line != "===="
+                        && !line.starts_with("EXTENDS ")
+                })
+                .collect();
+            (!statements.is_empty()).then_some(statements)
+        })
+        .map(|statements| {
+            if statements.iter().any(|line| line.starts_with("CONSTANTS ")) {
+                prelude_statements
+            } else {
+                1
+            }
+        })
+        .sum::<usize>();
 
     // Determine the classification charge independently through export.nodes.
     let classification_charge = (1..256)
