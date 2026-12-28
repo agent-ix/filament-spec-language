@@ -314,30 +314,30 @@ fn mixed(depth: usize, bounds: &Bounds, storage: &StorageBudget) -> Term {
     term
 }
 
-fn change_deepest(term: Term, depth: usize, bounds: &Bounds, storage: &StorageBudget) -> Term {
+fn change_deepest(mut term: Term, depth: usize, bounds: &Bounds, storage: &StorageBudget) -> Term {
     if depth == 0 {
         return constant("deep-target-changed", bounds, storage);
     }
     let level = depth - 1;
     let changed = |child| change_deepest(child, depth - 1, bounds, storage);
-    match term {
-        Term::Not(mut child) => {
+    match &mut term {
+        Term::Not(child) => {
             Term::not(changed(child.take_term()), bounds, storage).expect("not fits")
         }
-        Term::Negate(mut child) => changed(child.take_term())
+        Term::Negate(child) => changed(child.take_term())
             .negated(bounds, storage)
             .expect("negate fits"),
-        Term::Scale(_factor, mut child) => Term::scaled(
+        Term::Scale(_factor, child) => Term::scaled(
             Integer::from(-17_i64),
             changed(child.take_term()),
             bounds,
             storage,
         )
         .expect("scale fits"),
-        Term::Modulo(mut child, _divisor) => changed(child.take_term())
+        Term::Modulo(child, _divisor) => changed(child.take_term())
             .modulo(Integer::from(31_i64), bounds, storage)
             .expect("modulo fits"),
-        Term::Implies(mut left, mut right) => {
+        Term::Implies(left, right) => {
             let (left, right) = if level % 24 == 4 {
                 (changed(left.take_term()), right.take_term())
             } else {
@@ -345,7 +345,7 @@ fn change_deepest(term: Term, depth: usize, bounds: &Bounds, storage: &StorageBu
             };
             Term::implies(left, right, bounds, storage).expect("implies fits")
         }
-        Term::Equal(mut left, mut right) => {
+        Term::Equal(left, right) => {
             let (left, right) = if level % 24 == 6 {
                 (changed(left.take_term()), right.take_term())
             } else {
@@ -353,16 +353,16 @@ fn change_deepest(term: Term, depth: usize, bounds: &Bounds, storage: &StorageBu
             };
             left.equal(right, bounds, storage).expect("equal fits")
         }
-        Term::Compare(op, mut left, mut right) => {
+        Term::Compare(op, left, right) => {
             let (left, right) = if level % 24 == 8 {
                 (changed(left.take_term()), right.take_term())
             } else {
                 (left.take_term(), changed(right.take_term()))
             };
-            left.compare(op, right, bounds, storage)
+            left.compare(*op, right, bounds, storage)
                 .expect("compare fits")
         }
-        Term::Subtract(mut left, mut right) => {
+        Term::Subtract(left, right) => {
             let (left, right) = if level % 24 == 10 {
                 (changed(left.take_term()), right.take_term())
             } else {
@@ -370,7 +370,7 @@ fn change_deepest(term: Term, depth: usize, bounds: &Bounds, storage: &StorageBu
             };
             left.minus(right, bounds, storage).expect("subtract fits")
         }
-        Term::If(mut condition, mut then, mut otherwise) => match level % 24 {
+        Term::If(condition, then, otherwise) => match level % 24 {
             12 => changed(condition.take_term())
                 .select(then.take_term(), otherwise.take_term(), bounds, storage)
                 .expect("if fits"),
