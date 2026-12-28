@@ -483,10 +483,7 @@ fn structural_induction_decodes_exact_record_witnesses_and_native_replay_control
             vec![fixture.item(&engines, extent)],
         );
         if should_refute {
-            assert!(matches!(
-                outcome.records[0].value(),
-                TerminalValue::Refuted(_)
-            ));
+            assert!(matches!(outcome.records[0].value(), TerminalValue::Refuted));
         } else {
             // A deliberately mutated SAT response for the tautological model
             // must not survive the ordinary native replay route.
@@ -498,6 +495,7 @@ fn structural_induction_decodes_exact_record_witnesses_and_native_replay_control
     }
 }
 
+#[derive(Debug)]
 struct StructuralWitnessProvider;
 
 impl ExternalProvider for StructuralWitnessProvider {
