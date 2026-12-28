@@ -16,32 +16,28 @@ relationships:
     type: realizes_requirement
   - target: ix://agent-ix/filament-spec-language/FR-338
     type: realizes_requirement
-  - target: ix://agent-ix/filament-spec-language/FR-643
-    type: realizes_requirement
 ---
-# ADR-048: Share immutable evidence within FSL runs
+# ADR-048: Share proof keys and move relation edges
 
 ## Status
 
 Proposed, 2026-12-28. The ownership rules below may land only with exact-output,
-failure-order, cancellation, replay, and memory evidence on the QSL-5067 cases.
-The proposal does not change any wire or certificate schema.
+failure-order, replay, and memory evidence on the QSL-5067 proof-key and
+relation-edge cases. The proposal does not change any wire or certificate
+schema.
 
 ## Context
 
-The QSL-5067 profile found large peaks where one immutable proof key or
-location prefix is copied into several owners, where graph edges are cloned
-after the last fallible certificate step, and where monitor rollback snapshots
-progress that normally only grows by append. These values are evidence for one
-run: their owners need independent references or move ownership, while their
-contents and ordering remain the same.
+The QSL-5067 profile found large peaks where one immutable proof key is copied
+into several owners and where graph edges are cloned after the last fallible
+certificate step. These values are evidence for one run: their owners need
+independent references or move ownership, while their contents and ordering
+remain the same.
 
 The affected contracts already define the authoritative outputs and stops:
-FR-338 for automaton key bytes, FR-126 and FR-149 for certificates and
-refinement results, FR-643 for monitor rollback, and FR-226 for admitted reader
-work and storage. Sharing is an in-memory ownership choice. It cannot weaken a
-checker, alter a canonical byte, change a refusal into a fallback, or make
-optional cache retention reject an input the existing walk accepts.
+FR-338 for automaton key bytes and FR-126/FR-149 for certificates and
+refinement results. Sharing is an in-memory ownership choice. It cannot weaken
+a checker, alter a canonical byte, or change a refusal into a fallback.
 
 ## Decision
 
@@ -51,8 +47,8 @@ Share only immutable values whose complete identity is already defined by the
 existing contract. Key equality remains equality of all canonical octets or
 all structural fields. A hash, product-graph index, object address, or
 enumeration position is never a proof identity. Sharing is scoped to one
-translation, certificate build, monitor call, or protocol-pairing operation;
-no cache is shared with replay or another run.
+translation or certificate build; no cache is shared with replay or another
+run.
 
 ### D-2. Automaton keys and contexts
 
@@ -64,6 +60,12 @@ that translation. Context trees are shared after their bounded admission.
 Context envelopes, state bodies, and canonical output bytes remain unchanged.
 
 ### D-3. Liveness product references
+
+Within one translated product graph, memoize an automaton key for each
+run-local automaton state ID so distinct model states that reach the same
+automaton state reuse its admitted canonical octets. The run-local ID is only
+an index into that graph's translation; it is never retained in a product
+reference or certificate.
 
 During one component-certificate build, intern a `ProductStateRef` only after
 constructing its complete model key and automaton key. Reuse references for
@@ -88,56 +90,26 @@ boundary leaves the graph available for the same failure or counterexample
 path as before. Initial-position order and each successor order remain
 unchanged.
 
-### D-5. Monitor progress rollback
-
-For progress metadata that a call can only append to, record its retained
-length and truncate to that mark on refusal or cancellation. When an accepted
-progress assertion can compact or replace the retained prefix, take one
-snapshot immediately before that compaction and restore it on rollback. Keep
-the monitor state, settlement, ledger, checkpoint bytes, and cancellation
-cause identical to the pre-call state. A successful call commits the updated
-progress and ledger together.
-
-### D-6. Protocol location prefixes
-
-Within one protocol pairing, reuse a prefix only when both its owner and its
-entire parent location match. A cache hit performs the original caller's work,
-text, and output-copy admission before returning a shared-path copy. A miss
-uses the existing `LocationAdmission::child` path and its refusal order.
-
-The prefix index is optional scratch owned by the current operation. It must
-reserve live bytes before retaining entries. If the index cannot reserve or
-grow, or if it would consume storage needed by the original walk, discard the
-index and continue through the uncached path. Cache allocation failure and
-cache exhaustion do not become an input refusal. The cache is bounded by the
-call and is dropped before pairing returns. Same-owner text and path prefixes
-may be shared, but the emitted location, origin, ordering, and refusal locus
-are unchanged.
-
-### D-7. Evidence gate
+### D-5. Evidence gate
 
 For each QSL-5067 safety, liveness, multi-instance, monitored, bounded,
-rejected, fair, Rover, and Shop case, report distinct values, retained
-capacities, peak live bytes at handoff, and graph overlap. Compare the
-pre-change and candidate outputs byte for byte, including the first witness
-and refusal. Replay certificates and retain the existing mutation-rejection
-controls. Include rollback checkpoint-byte comparisons for an append to a
-settled tracker and for cancellation after assertion compaction.
+rejected, fair, Rover, and Shop proof/refutation case, report distinct keys,
+retained capacities, peak live bytes at handoff, and graph overlap. Compare
+pre-change and candidate proof outputs byte for byte, including the first
+witness and refusal. Replay certificates and retain the existing
+mutation-rejection controls. For refinement, include the producer-to-checker
+acceptance case and edge-removal, wrong-post, and wrong-Taken rejection cases.
 
-Keep a cache only when the evidence shows lower peak live bytes on its named
+Keep an index only when the evidence shows lower peak live bytes on its named
 case and all exactness and failure-order controls pass. If distinct values
-dominate or an optional cache would consume the caller's required allowance,
-stop its growth and report that outcome rather than claiming a memory win.
+dominate, stop retaining the index for that graph and report the overlap.
 
 ## Consequences
 
 The main benefit is fewer owned copies while a run is live; the output
 representations remain stable. Shared references add index and reference-count
-overhead, and may not help graphs with mostly distinct states. Prefix caches
-can use memory without creating a semantic refusal, so their lifetime and
-fallback path are part of the design rather than a tuning detail. The
-measurement gate decides whether each cache remains enabled for its qualified
-case.
+overhead, and may not help graphs with mostly distinct states. The measurement
+gate decides whether the index remains enabled for its qualified case.
 
 ## Alternatives considered
 
@@ -148,6 +120,3 @@ case.
 - **Keep every cache for the whole process.** This can retain values after
   their owning search or monitor call and make distinct-heavy workloads worse.
   Reject in favor of the operation-scoped lifetimes above.
-- **Treat a cache allocation stop as the caller's stop.** The cache is
-  optional and does not change the accepted input. Reject; the uncached path
-  remains authoritative.

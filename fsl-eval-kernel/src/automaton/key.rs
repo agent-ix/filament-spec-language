@@ -54,7 +54,7 @@ use std::sync::Arc;
 
 use super::capture_vector::{safety_lanes_enc, CapturedLane};
 use super::key_state::{safety_enc, Configuration, FormulaShape, Polarity, Reader};
-use crate::Enc;
+use crate::{Canonicalizer, Enc};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The discriminator of a key's octet encoding (not a digest domain).
@@ -130,9 +130,9 @@ pub fn canonical_key_value(
     value: &Enc,
     max_bytes: u64,
 ) -> Result<AutomatonStateKey, filament_canonical::Error> {
-    filament_canonical::to_vec(value, Limits::new(max_bytes)).map(|octets| {
-        AutomatonStateKey(Arc::from(octets))
-    })
+    Canonicalizer::default()
+        .to_vec(value, Limits::new(max_bytes))
+        .map(|octets| AutomatonStateKey(Arc::from(octets)))
 }
 
 /// The root of a [`StateContext`].
@@ -590,7 +590,7 @@ pub struct SafetyTranslation {
     /// The context, and its canonical octets, which an admitted key's
     /// context must equal.
     context: Enc,
-    context_octets: Vec<u8>,
+    context_octets: Arc<[u8]>,
     max_bytes: u64,
 }
 
@@ -736,12 +736,13 @@ impl SafetyTranslation {
     ) -> Result<Self, KeyRefusal> {
         let max_bytes = identity.input_bytes;
         let (context, context_octets) = context.encoded(max_bytes)?;
+        let context_octets: Arc<[u8]> = context_octets.into();
         Ok(Self {
             item,
             // State-key writes reuse the immutable context. `canonical_state_key`
             // clones this value into each envelope; sharing keeps that clone a
             // reference-count bump instead of copying the full context tree.
-            context: Enc::shared(context),
+            context: Enc::shared_admitted(context, Arc::clone(&context_octets)),
             context_octets,
             max_bytes,
         })

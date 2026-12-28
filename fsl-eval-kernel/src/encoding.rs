@@ -611,7 +611,7 @@ enum CompareStep<'a> {
     /// equal.
     Settled(Ordering),
     /// Compare the bytes two shared values hold.
-    Bytes(&'a Option<Vec<u8>>, &'a Option<Vec<u8>>),
+    Bytes(&'a Option<Arc<[u8]>>, &'a Option<Arc<[u8]>>),
 }
 
 /// Work admission used when comparing retained encoding trees.
@@ -811,7 +811,7 @@ enum DebugStep<'a> {
     Value(&'a Enc),
     Text(&'static str),
     Name(&'a str),
-    Bytes(&'a Option<Vec<u8>>),
+    Bytes(&'a Option<Arc<[u8]>>),
 }
 
 impl fmt::Debug for Enc {
@@ -843,7 +843,11 @@ impl fmt::Debug for Enc {
                 Self::Null => out.write_str("Null")?,
                 Self::Bool(flag) => write!(out, "Bool({flag:?})")?,
                 Self::Str(text) => write!(out, "Str({text:?})")?,
-                Self::Node(key) => write!(out, "Node({})", fsl_foundation::identity_text::node_for_message(key))?,
+                Self::Node(key) => write!(
+                    out,
+                    "Node({})",
+                    fsl_foundation::identity_text::node_for_message(key)
+                )?,
                 Self::Effective(id) => write!(
                     out,
                     "Effective({})",
@@ -1797,21 +1801,35 @@ impl Canonicalizer {
 #[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct SharedEnc {
     value: Enc,
-    bytes: Option<Vec<u8>>,
+    bytes: Option<Arc<[u8]>>,
 }
 
 impl Enc {
     /// Construct a shared value with caller-supplied bytes for test fixtures.
     #[cfg(feature = "test-support")]
     pub fn shared_with_bytes(value: Enc, bytes: Option<Vec<u8>>) -> Self {
-        Self::Shared(Arc::new(SharedEnc { value, bytes }))
+        Self::Shared(Arc::new(SharedEnc {
+            value,
+            bytes: bytes.map(Arc::from),
+        }))
+    }
+
+    /// A value with canonical bytes already produced under its caller's
+    /// admission limit. The canonicalizer can reuse these bytes when this
+    /// value is embedded in a larger key.
+    pub(crate) fn shared_admitted(value: Enc, bytes: Arc<[u8]>) -> Self {
+        Self::Shared(Arc::new(SharedEnc {
+            value,
+            bytes: Some(bytes),
+        }))
     }
 
     /// `value` as an [`Enc::Shared`], its bytes written once now.
     pub fn shared(value: Enc) -> Self {
         let bytes = Canonicalizer::default()
             .to_vec(&value, Limits::new(u64::MAX))
-            .ok();
+            .ok()
+            .map(Arc::from);
         Self::Shared(Arc::new(SharedEnc { value, bytes }))
     }
 

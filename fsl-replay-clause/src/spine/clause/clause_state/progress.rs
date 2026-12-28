@@ -80,16 +80,6 @@ impl ClauseProgress {
         u64::try_from(self.positions.len()).unwrap_or(u64::MAX)
     }
 
-    /// Drop observations appended after a monitor call's rollback mark.
-    ///
-    /// Callers use this only when no progress assertion was admitted during
-    /// the call; admission can also replace the retained prefix and needs a
-    /// full prior snapshot for rollback.
-    pub fn truncate_observations(&mut self, retained: u64) {
-        let retained = usize::try_from(retained).unwrap_or(usize::MAX);
-        self.positions.truncate(retained);
-    }
-
     /// Check that a checkpoint drops only positions the real ledger covers,
     /// and preserves the metadata of the state that decided the clause.
     ///

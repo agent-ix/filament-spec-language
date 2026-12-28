@@ -353,18 +353,7 @@ struct Prior<'a> {
     mark: Option<ClauseMark>,
     /// The state of a clause the call settled, which it would drop.
     dropped: Option<ClauseState<'a>>,
-    progress: ProgressPrior,
-}
-
-/// The monitor rollback record for progress metadata. Ordinary observations
-/// only append, so a length mark is enough; a real assertion can compact the
-/// retained positions and then needs an owned snapshot.
-enum ProgressPrior {
-    Absent,
-    Existing {
-        retained: u64,
-        snapshot: Option<ClauseProgress>,
-    },
+    progress: Option<ClauseProgress>,
 }
 
 /// FR-643's stepping monitor.
@@ -1545,16 +1534,7 @@ impl<'a> MonitorSession<'a> {
             slot.settlement = prior.settlement;
             slot.limited = prior.limited;
             slot.usage = prior.usage;
-            match prior.progress {
-                ProgressPrior::Absent => slot.progress = None,
-                ProgressPrior::Existing { retained, snapshot } => {
-                    if let Some(snapshot) = snapshot {
-                        slot.progress = Some(snapshot);
-                    } else if let Some(progress) = slot.progress.as_mut() {
-                        progress.truncate_observations(retained);
-                    }
-                }
-            }
+            slot.progress = prior.progress;
             slot.later.clear();
             if let Some(state) = prior.dropped {
                 slot.state = Some(state);
@@ -1626,12 +1606,7 @@ impl<'a> MonitorSession<'a> {
                     .transpose()
                     .map_err(|refusal| clause_failure(refusal, context))?,
                 dropped: None,
-                progress: slot.progress.as_ref().map_or(ProgressPrior::Absent, |progress| {
-                    ProgressPrior::Existing {
-                        retained: progress.retained(),
-                        snapshot: None,
-                    }
-                }),
+                progress: slot.progress.clone(),
             });
             let reading_ledger = ledger.clone();
             if let Some(progress) = slot.progress.as_mut() {
@@ -1667,15 +1642,6 @@ impl<'a> MonitorSession<'a> {
                         profile: node.clause().profile().identity().to_owned(),
                     };
                     let fresh = ProgressLedger::new();
-                    if let Some(Prior {
-                        progress: ProgressPrior::Existing { retained, snapshot },
-                        ..
-                    }) = priors.last_mut()
-                    {
-                        let mut previous = progress.clone();
-                        previous.truncate_observations(*retained);
-                        *snapshot = Some(previous);
-                    }
                     let updated = progress
                         .admit(
                             ledger.as_ref().unwrap_or(&fresh),

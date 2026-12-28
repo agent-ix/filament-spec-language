@@ -15,6 +15,7 @@ use filament_canonical::{Node, NodeRef};
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
+use std::sync::Arc;
 
 use super::key::{
     admit_envelope, canonical_state_key, exactly, AutomatonStateKey, ContextActivation, KeyRefusal,
@@ -81,7 +82,7 @@ impl BuchiForm {
 #[derive(Clone, Debug)]
 pub struct BuchiStates {
     context: Enc,
-    context_octets: Vec<u8>,
+    context_octets: Arc<[u8]>,
     max_bytes: u64,
     shape: FormulaShape,
     form: BuchiForm,
@@ -145,10 +146,12 @@ impl BuchiStates {
         let (context, context_octets) = context
             .encoded(max_bytes)
             .map_err(TranslationRefusal::Key)?;
+        let context_octets: Arc<[u8]> = context_octets.into();
         Ok(Self {
             // Büchi keys reuse one immutable context across every reached
-            // state; keep per-key envelope construction from copying it.
-            context: Enc::shared(context),
+            // state; carry its admitted bytes once and reuse them in each
+            // envelope without a second unbounded encoding.
+            context: Enc::shared_admitted(context, Arc::clone(&context_octets)),
             context_octets,
             max_bytes,
             shape,

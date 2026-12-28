@@ -24,6 +24,7 @@ use fsl_replay_base::proof_result::proof_certificate::{
     ClosureCertificate, Component, ComponentCertificate, ComponentWitness, ProductStateRef,
 };
 use ix_trace_rs::implements;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// One binding's product states written as the checker writes them.
@@ -126,6 +127,10 @@ impl<S: LiveSubject> Run<'_, S> {
             return Err(fault("a-liveness-instance-has-a-liveness-translation"));
         };
         let keys = translation.keys();
+        let mut automaton_keys = HashMap::<
+            fsl_eval::automaton::StateId,
+            fsl_eval::automaton::AutomatonStateKey,
+        >::new();
         run.graph
             .states()
             .iter()
@@ -133,15 +138,22 @@ impl<S: LiveSubject> Run<'_, S> {
                 let Property::After(at) = &state.reconstruction.property else {
                     return Err(fault("a-proved-product-state-has-a-letter"));
                 };
-                let structural = {
-                    let automaton = run.product.automaton.borrow();
-                    automaton
-                        .buchi_state(*at, keys.max_key_bytes())
-                        .map_err(ModelCheckRefusal::Translation)?
+                let automaton_key = if let Some(key) = automaton_keys.get(at) {
+                    key.clone()
+                } else {
+                    let structural = {
+                        let automaton = run.product.automaton.borrow();
+                        automaton
+                            .buchi_state(*at, keys.max_key_bytes())
+                            .map_err(ModelCheckRefusal::Translation)?
+                    };
+                    let key = keys.key(&structural)?;
+                    automaton_keys.insert(*at, key.clone());
+                    key
                 };
                 let state = ProductStateRef {
                     model_state: state.reconstruction.model_key.clone(),
-                    automaton_state: keys.key(&structural)?,
+                    automaton_state: automaton_key,
                 };
                 if let Some(shared) = interned.get(&state) {
                     Ok(Arc::clone(shared))
