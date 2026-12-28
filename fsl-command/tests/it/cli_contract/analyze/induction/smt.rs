@@ -129,6 +129,9 @@ impl ExternalProvider for ExactCertificateRefusal {
             .encode(&SmtEncodingLimits::default(), output, &exec)
             .unwrap();
         assert!(queries.has_exact_coordinates());
+        for part in [InductionQueryPart::Base, InductionQueryPart::Step] {
+            assert!(queries.bytes(part).starts_with(b"(set-logic QF_LIA)\n"));
+        }
         let run = |part, attempt| {
             let invocation = selected
                 .invocation(&queries, part, NonZeroU64::new(attempt).unwrap())
