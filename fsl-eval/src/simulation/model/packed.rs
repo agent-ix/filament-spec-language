@@ -345,11 +345,9 @@ impl PackedLayout {
         let Ok(lease) = storage.reserve(u64::try_from(lease_bytes).unwrap_or(u64::MAX)) else {
             return Ok(None);
         };
-        let mut writer = BitWriter::with_capacity(byte_len).map_err(|()| {
-            Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                requested_bytes: byte_len,
-            })
-        })?;
+        let Ok(mut writer) = BitWriter::with_capacity(byte_len) else {
+            return Ok(None);
+        };
         for population in &self.schema.populations {
             bounds.poll()?;
             let Some(members) = state.populations.get(&population.key) else {
@@ -388,12 +386,13 @@ impl PackedLayout {
                             if field.optional {
                                 writer.write_bit(true);
                             }
-                            if field
-                                .value
-                                .pack(value, &mut writer, bounds, storage)?
-                                .is_none()
-                            {
-                                return Ok(None);
+                            match field.value.pack(value, &mut writer, bounds, storage) {
+                                Ok(Some(())) => {}
+                                Ok(None) => return Ok(None),
+                                Err(Stop::Cancelled { cause }) => {
+                                    return Err(Stop::Cancelled { cause });
+                                }
+                                Err(_) => return Ok(None),
                             }
                         }
                         None if field.optional => writer.write_bit(false),
@@ -426,11 +425,7 @@ impl PackedLayout {
         }
         let id = match self.rows.intern_owned_leased(writer.bytes, lease) {
             Ok(id) => id,
-            Err(ModelRowError::Allocation) => {
-                return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                    requested_bytes: lease_bytes,
-                }));
-            }
+            Err(ModelRowError::Allocation) => return Ok(None),
             Err(
                 ModelRowError::OffsetOverflow
                 | ModelRowError::ReferenceOverflow
@@ -832,23 +827,19 @@ impl PackedValueType {
                     return Ok(None);
                 }
                 let mut ordered = Vec::<usize>::new();
-                let order_bytes = value
+                let Some(order_bytes) = value
                     .entries()
                     .len()
                     .checked_mul(std::mem::size_of::<usize>())
-                    .ok_or_else(|| {
-                        Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                            requested_bytes: usize::MAX,
-                        })
-                    })?;
-                let _order_lease = storage.reserve(filament_exact::length_amount(order_bytes))?;
+                else {
+                    return Ok(None);
+                };
+                let Ok(_order_lease) = storage.reserve(filament_exact::length_amount(order_bytes))
+                else {
+                    return Ok(None);
+                };
                 if ordered.try_reserve_exact(value.entries().len()).is_err() {
-                    return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                        requested_bytes: value
-                            .entries()
-                            .len()
-                            .saturating_mul(std::mem::size_of::<usize>()),
-                    }));
+                    return Ok(None);
                 }
                 for index in 0..value.entries().len() {
                     bounds.poll()?;
@@ -877,12 +868,21 @@ impl PackedValueType {
                 for index in ordered {
                     bounds.poll()?;
                     let (entry_key, entry_value) = &value.entries()[index];
-                    if key.pack(entry_key, writer, bounds, storage)?.is_none()
-                        || item_type
-                            .pack(entry_value, writer, bounds, storage)?
-                            .is_none()
-                    {
-                        return Ok(None);
+                    match key.pack(entry_key, writer, bounds, storage) {
+                        Ok(Some(())) => {}
+                        Ok(None) => return Ok(None),
+                        Err(Stop::Cancelled { cause }) => {
+                            return Err(Stop::Cancelled { cause });
+                        }
+                        Err(_) => return Ok(None),
+                    }
+                    match item_type.pack(entry_value, writer, bounds, storage) {
+                        Ok(Some(())) => {}
+                        Ok(None) => return Ok(None),
+                        Err(Stop::Cancelled { cause }) => {
+                            return Err(Stop::Cancelled { cause });
+                        }
+                        Err(_) => return Ok(None),
                     }
                 }
                 let Some(padding) = usize::try_from(*maximum)
@@ -1090,13 +1090,9 @@ impl PackedValueType {
                 }
                 // The constructor funds and retains this same Vec capacity.
                 // Release its temporary decode lease before that admission.
+                let map_type = map_type.checked_copy(bounds, storage)?;
                 drop(_scratch_lease);
-                Some(from_admitted_map(
-                    map_type.checked_copy(bounds, storage)?,
-                    entries,
-                    bounds,
-                    storage,
-                )?)
+                Some(from_admitted_map(map_type, entries, bounds, storage)?)
             }
         })
     }
@@ -1368,7 +1364,7 @@ mod tests {
                 storage,
             )
             .expect("valid bounded map");
-            let reversed = from_admitted_map(
+            let reversed_value = from_admitted_map(
                 map_type
                     .checked_copy(bounds, storage)
                     .expect("map type copy"),
@@ -1389,10 +1385,23 @@ mod tests {
             let value_type = ValueType::Map(admitted(map_type));
             let layout = layout(value_type);
             let packed = pack(&layout, &state_with_value(map_value)).expect("map packs");
-            let reversed = pack(&layout, &state_with_value(reversed)).expect("reversed map packs");
+            let reversed_state = state_with_value(reversed_value);
+            let reversed = pack(&layout, &reversed_state).expect("reversed map packs");
             assert_eq!(packed, reversed, "map rows use canonical key order");
             let restored = unpack(&layout, &packed).expect("map restores");
             assert_eq!(pack(&layout, &restored), Some(packed));
+
+            let row_bytes = layout.schema.bit_len.saturating_add(7) / 8;
+            let row_lease = ModelRowArena::one_row_storage_bytes(row_bytes);
+            let order_lease = 2 * std::mem::size_of::<usize>();
+            let bounded = StorageBudget::new(
+                filament_exact::StorageClass::Workspace,
+                u64::try_from(row_lease + order_lease - 1).expect("fixture size fits"),
+            );
+            assert!(layout
+                .pack(&reversed_state, bounds, &bounded)
+                .expect("optional map sort refusal does not stop execution")
+                .is_none());
         });
     }
 
