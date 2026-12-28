@@ -413,9 +413,12 @@ fn graph_profiles(
         let operation = serde_json::from_str::<serde_json::Value>(transition.operation())
             .map_err(|error| format!("decode QSL operation identity: {error}"))?;
         let operation_name = operation
-            .get("name")
+            .get("node")
             .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| format!("QSL operation identity lacks a name: {operation}"))?;
+            .ok_or_else(|| format!("QSL operation identity lacks a node: {operation}"))?
+            .rsplit('/')
+            .next()
+            .ok_or_else(|| format!("QSL operation identity has an empty node: {operation}"))?;
         let suffix = operation_name
             .strip_prefix("step")
             .ok_or_else(|| format!("unexpected QSL operation name {operation_name:?}"))?;
