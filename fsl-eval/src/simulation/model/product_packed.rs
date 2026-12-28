@@ -53,6 +53,7 @@ impl PreparedProductDirectory {
 }
 
 impl ModelSystem<'_> {
+    #[implements("FR-101-AC-21")]
     fn product_key_schema(&self) -> Option<SharedArc<[u8]>> {
         self.product_key_schema
             .get_or_init(|| {
@@ -295,6 +296,7 @@ impl ModelSystem<'_> {
     }
 }
 
+#[implements("FR-101-AC-21")]
 fn append_identity_text(identity: &mut Vec<u8>, value: &str) -> Option<()> {
     identity
         .try_reserve(8_usize.checked_add(value.len())?)
