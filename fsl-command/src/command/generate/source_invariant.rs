@@ -185,6 +185,8 @@ fn lend_members<'a>(
 }
 
 /// Use the writer's final structural anchor for the same source-declared operation.
+#[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-840-AC-6")]
 fn operation_anchor<'a>(
     package: &'a CheckedPackageV2,
     emission: &fsl_package_base::Emission,
