@@ -164,9 +164,6 @@ struct RowSlot {
     bytes: Option<Arc<Vec<u8>>>,
     references: usize,
     hash: u64,
-    /// Row-index metadata survives payload deletion while its stable slot or
-    /// arena capacity remains allocated.
-    metadata_lease: Option<StorageLease>,
     lease_groups: Vec<Option<LeaseGroup>>,
 }
 
@@ -279,10 +276,10 @@ impl ModelRowArena {
 
     /// Intern an owned row under one live storage lease.
     ///
-    /// The lease must cover the row buffer capacity. Each independent storage
-    /// owner retains its row-byte lease while its returned row handles stay
-    /// live. The remaining lease covers index metadata until its stable slot
-    /// is reclaimed; repeated interning under one owner shares the row lease.
+    /// The lease covers row bytes and a conservative share of index metadata.
+    /// Each independent storage owner retains its own lease while its returned
+    /// row handles stay live; repeated interning under one owner shares one
+    /// lease group.
     #[implements("FR-101-AC-21")]
     pub fn intern_owned_leased(
         &self,
@@ -302,15 +299,7 @@ impl ModelRowArena {
     ) -> Result<ModelRowId, ModelRowError> {
         let row_bytes =
             u64::try_from(bytes.capacity()).map_err(|_| ModelRowError::InsufficientLease)?;
-        let (lease, mut metadata_lease) = if let Some(mut metadata_lease) = lease {
-            let row_lease = metadata_lease
-                .split(row_bytes)
-                .ok_or(ModelRowError::InsufficientLease)?;
-            let metadata_lease = (metadata_lease.bytes() > 0).then_some(metadata_lease);
-            (Some(row_lease), metadata_lease)
-        } else {
-            (None, None)
-        };
+        let mut lease = lease;
         let mut data = self
             .data
             .lock()
@@ -370,14 +359,10 @@ impl ModelRowArena {
             Some(bucket)
         };
         let mut lease_groups = Vec::new();
-        let lease_group = if let Some(lease) = lease {
+        let lease_group = if lease.is_some() {
             lease_groups
                 .try_reserve_exact(1)
                 .map_err(|_| ModelRowError::Allocation)?;
-            lease_groups.push(Some(LeaseGroup {
-                references: 1,
-                lease,
-            }));
             Some(0)
         } else {
             None
@@ -398,7 +383,8 @@ impl ModelRowArena {
                 index_capacity_grew || data.free_indices.capacity() > free_indices_capacity;
             retain_metadata_lease_after_failed_growth(
                 &mut data,
-                metadata_lease.take(),
+                lease.take(),
+                row_bytes,
                 capacity_grew,
             );
             return Err(ModelRowError::Allocation);
@@ -411,7 +397,8 @@ impl ModelRowArena {
                 let capacity_grew = index_capacity_grew || data.rows.capacity() > rows_capacity;
                 retain_metadata_lease_after_failed_growth(
                     &mut data,
-                    metadata_lease.take(),
+                    lease.take(),
+                    row_bytes,
                     capacity_grew,
                 );
                 return Err(ModelRowError::Allocation);
@@ -426,7 +413,8 @@ impl ModelRowArena {
                     index_capacity_grew || data.buckets.capacity() > buckets_capacity;
                 retain_metadata_lease_after_failed_growth(
                     &mut data,
-                    metadata_lease.take(),
+                    lease.take(),
+                    row_bytes,
                     capacity_grew,
                 );
                 return Err(ModelRowError::Allocation);
@@ -444,7 +432,8 @@ impl ModelRowArena {
             if failed {
                 retain_metadata_lease_after_failed_growth(
                     &mut data,
-                    metadata_lease.take(),
+                    lease.take(),
+                    row_bytes,
                     index_capacity_grew || bucket_capacity_grew,
                 );
                 return Err(ModelRowError::Allocation);
@@ -454,23 +443,17 @@ impl ModelRowArena {
             let popped = data.free_indices.pop();
             debug_assert_eq!(popped, reused);
         }
+        if let Some(lease) = lease.take() {
+            lease_groups.push(Some(LeaseGroup {
+                references: 1,
+                lease,
+            }));
+        }
         let slot = RowSlot {
             bytes: Some(bytes),
             references: 1,
             hash,
-            metadata_lease: None,
             lease_groups,
-        };
-        let retained_metadata_lease = if reused.is_some() {
-            data.rows[index_usize]
-                .as_mut()
-                .and_then(|slot| slot.metadata_lease.take())
-        } else {
-            None
-        };
-        let slot = RowSlot {
-            metadata_lease: metadata_lease.take().or(retained_metadata_lease),
-            ..slot
         };
         if index_usize == data.rows.len() {
             data.rows.push(Some(slot));
@@ -569,10 +552,16 @@ impl ModelRowArena {
 fn retain_metadata_lease_after_failed_growth(
     data: &mut ArenaData,
     lease: Option<StorageLease>,
+    row_bytes: u64,
     capacity_grew: bool,
 ) {
     if capacity_grew {
-        if let Some(lease) = lease {
+        if let Some(mut lease) = lease {
+            let metadata_bytes = lease.bytes().saturating_sub(row_bytes);
+            let _ = lease.resize(metadata_bytes);
+            if metadata_bytes == 0 {
+                return;
+            }
             // `metadata_leases` reserved one slot before any other persistent
             // capacity growth, so this cannot allocate while handling failure.
             data.metadata_leases.push(lease);
@@ -862,107 +851,43 @@ mod tests {
 
     #[trace("FR-418-AC-15", "FR-101-AC-21")]
     #[test]
-    fn row_metadata_lease_survives_until_its_stable_slot_is_released() {
+    fn duplicate_rows_keep_metadata_charges_with_each_storage_owner() {
         const CHARGE: u64 = 1_024;
 
-        let budget = StorageBudget::new(StorageClass::Workspace, 8_192);
+        let first_budget = StorageBudget::new(StorageClass::Workspace, 2_048);
+        let second_budget = StorageBudget::new(StorageClass::Workspace, 2_048);
         let arena = ModelRowArena::new();
-        let first_bytes = b"first".to_vec();
-        let first_payload = first_bytes.capacity() as u64;
         let first = arena
             .intern_owned_leased(
-                first_bytes,
-                budget.reserve(CHARGE).expect("first row lease"),
-            )
-            .expect("first row");
-        let first_offset = first.offset();
-        let second_bytes = b"second".to_vec();
-        let second_payload = second_bytes.capacity() as u64;
-        let second = arena
-            .intern_owned_leased(
-                second_bytes,
-                budget.reserve(CHARGE).expect("second row lease"),
-            )
-            .expect("second row");
-
-        assert_eq!(budget.live(), CHARGE * 2);
-        drop(first);
-        assert_eq!(
-            budget.live(),
-            CHARGE * 2 - first_payload,
-            "the freed slot keeps its metadata charge while the arena keeps capacity"
-        );
-
-        let replacement_bytes = b"replacement".to_vec();
-        let replacement = arena
-            .intern_owned_leased(
-                replacement_bytes,
-                budget.reserve(CHARGE).expect("replacement row lease"),
-            )
-            .expect("reused row slot");
-        assert_eq!(replacement.offset(), first_offset);
-        assert_eq!(
-            budget.live(),
-            CHARGE * 2,
-            "the replacement row takes over the reused slot's metadata charge"
-        );
-
-        drop(second);
-        assert_eq!(
-            budget.live(),
-            CHARGE * 2 - second_payload,
-            "the other row's released slot metadata remains charged"
-        );
-        drop(replacement);
-        assert_eq!(budget.live(), 0, "emptying the arena releases all metadata");
-    }
-
-    #[trace("FR-418-AC-15", "FR-101-AC-21")]
-    #[test]
-    fn reusing_a_row_slot_transfers_metadata_charge_to_the_new_storage_owner() {
-        const CHARGE: u64 = 1_024;
-
-        let first_budget = StorageBudget::new(StorageClass::Workspace, 4_096);
-        let second_budget = StorageBudget::new(StorageClass::Workspace, 4_096);
-        let arena = ModelRowArena::new();
-        let first_bytes = b"first".to_vec();
-        let first_payload = first_bytes.capacity() as u64;
-        let first = arena
-            .intern_owned_leased(
-                first_bytes,
+                b"same row".to_vec(),
                 first_budget.reserve(CHARGE).expect("first owner row lease"),
             )
             .expect("first owner row");
-        let first_offset = first.offset();
-        let other = arena
+        let second = arena
             .intern_owned_leased(
-                b"other".to_vec(),
+                b"same row".to_vec(),
                 second_budget
                     .reserve(CHARGE)
-                    .expect("second owner row lease"),
+                    .expect("second owner duplicate lease"),
             )
-            .expect("second owner row");
+            .expect("second owner shares the exact row");
+        assert_eq!(first, second);
+        assert_eq!(first_budget.live(), CHARGE);
+        assert_eq!(second_budget.live(), CHARGE);
 
         drop(first);
-        assert_eq!(first_budget.live(), CHARGE - first_payload);
-        let replacement = arena
-            .intern_owned_leased(
-                b"replacement".to_vec(),
-                second_budget
-                    .reserve(CHARGE)
-                    .expect("replacement owner row lease"),
-            )
-            .expect("second owner reuses the stable slot");
-        assert_eq!(replacement.offset(), first_offset);
         assert_eq!(
             first_budget.live(),
             0,
-            "the prior owner releases metadata when another budget reuses its slot"
+            "the first owner releases its row and index charge independently"
         );
-        assert_eq!(second_budget.live(), CHARGE * 2);
+        assert_eq!(second_budget.live(), CHARGE);
+        assert_eq!(
+            arena.with_row(&second, |bytes| bytes.to_vec()),
+            Ok(b"same row".to_vec())
+        );
 
-        drop(other);
-        drop(replacement);
+        drop(second);
         assert_eq!(second_budget.live(), 0);
     }
 
