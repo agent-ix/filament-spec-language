@@ -39,6 +39,7 @@ impl Eq for PackedLayout {}
 /// A packed model state. Its bytes are private to the model checker.
 #[derive(Clone, Debug)]
 pub struct PackedModelState {
+    _rows: ModelRowArena,
     id: ModelRowId,
 }
 
@@ -280,7 +281,21 @@ impl PackedLayout {
         if !state.extents.is_empty() || state.populations.len() != self.populations.len() {
             return Ok(None);
         }
-        let mut writer = BitWriter::default();
+        let byte_len = self
+            .bit_len
+            .checked_add(7)
+            .map(|bits| bits / 8)
+            .ok_or_else(|| {
+                Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: usize::MAX,
+                })
+            })?;
+        let lease = storage.reserve(u64::try_from(byte_len).unwrap_or(u64::MAX))?;
+        let mut writer = BitWriter::with_capacity(byte_len).map_err(|()| {
+            Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: byte_len,
+            })
+        })?;
         for population in &self.populations {
             bounds.poll()?;
             let Some(members) = state.populations.get(&population.key) else {
@@ -354,18 +369,24 @@ impl PackedLayout {
         {
             return Ok(None);
         }
-        let id = match self.rows.intern_owned(writer.bytes) {
+        let id = match self.rows.intern_owned_leased(writer.bytes, lease) {
             Ok(id) => id,
             Err(ModelRowError::Allocation) => {
                 return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
                     requested_bytes: 1,
                 }));
             }
-            Err(ModelRowError::OffsetOverflow | ModelRowError::WrongOwner | ModelRowError::UnknownRow) => {
+            Err(
+                ModelRowError::OffsetOverflow
+                | ModelRowError::WrongOwner
+                | ModelRowError::UnknownRow
+                | ModelRowError::InsufficientLease,
+            ) => {
                 return Ok(None);
             }
         };
         Ok(Some(PackedModelState {
+            _rows: self.rows.clone(),
             id,
         }))
     }
@@ -708,6 +729,15 @@ struct BitWriter {
 }
 
 impl BitWriter {
+    fn with_capacity(bytes: usize) -> Result<Self, ()> {
+        let mut storage = Vec::new();
+        storage.try_reserve_exact(bytes).map_err(|_| ())?;
+        Ok(Self {
+            bytes: storage,
+            bit_len: 0,
+        })
+    }
+
     fn write_bit(&mut self, value: bool) {
         if self.bit_len.is_multiple_of(8) {
             self.bytes.push(0);

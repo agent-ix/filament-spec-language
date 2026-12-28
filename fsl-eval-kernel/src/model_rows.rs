@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
+use filament_exact::StorageLease;
 
 #[derive(Debug)]
 struct OwnerTag;
@@ -50,6 +51,8 @@ pub enum ModelRowError {
     Allocation,
     /// The arena exhausted its representable row offsets.
     OffsetOverflow,
+    /// The supplied lease is smaller than the owned row.
+    InsufficientLease,
     /// A product key contains a row from a different owner.
     WrongOwner,
     /// A row handle is not live in the named arena.
@@ -59,6 +62,7 @@ pub enum ModelRowError {
 #[derive(Debug)]
 struct ArenaData {
     rows: Vec<Arc<[u8]>>,
+    leases: Vec<StorageLease>,
     buckets: HashMap<u64, Vec<u64>>,
     hash: fn(&[u8]) -> u64,
 }
@@ -89,6 +93,7 @@ impl ModelRowArena {
             owner: Arc::new(OwnerTag),
             data: Arc::new(Mutex::new(ArenaData {
                 rows: Vec::new(),
+                leases: Vec::new(),
                 buckets: HashMap::new(),
                 hash,
             })),
@@ -107,6 +112,29 @@ impl ModelRowArena {
 
     /// Intern an owned complete row without copying its bytes.
     pub fn intern_owned(&self, bytes: Vec<u8>) -> Result<ModelRowId, ModelRowError> {
+        self.intern_owned_with_lease(bytes, None)
+    }
+
+    /// Intern an owned row and retain the storage lease for its arena lifetime.
+    ///
+    /// The lease must cover all row bytes. If the row already exists, the
+    /// unused lease is dropped and the existing row remains the sole owner.
+    pub fn intern_owned_leased(
+        &self,
+        bytes: Vec<u8>,
+        lease: StorageLease,
+    ) -> Result<ModelRowId, ModelRowError> {
+        if u64::try_from(bytes.len()).map_or(true, |size| size > lease.bytes()) {
+            return Err(ModelRowError::InsufficientLease);
+        }
+        self.intern_owned_with_lease(bytes, Some(lease))
+    }
+
+    fn intern_owned_with_lease(
+        &self,
+        bytes: Vec<u8>,
+        lease: Option<StorageLease>,
+    ) -> Result<ModelRowId, ModelRowError> {
         let mut data = self
             .data
             .lock()
@@ -126,6 +154,11 @@ impl ModelRowArena {
         data.rows
             .try_reserve(1)
             .map_err(|_| ModelRowError::Allocation)?;
+        if lease.is_some() {
+            data.leases
+                .try_reserve(1)
+                .map_err(|_| ModelRowError::Allocation)?;
+        }
         match data.buckets.get_mut(&hash) {
             Some(bucket) => bucket
                 .try_reserve(1)
@@ -136,6 +169,9 @@ impl ModelRowArena {
                 .map_err(|_| ModelRowError::Allocation)?,
         }
         data.rows.push(Arc::from(bytes));
+        if let Some(lease) = lease {
+            data.leases.push(lease);
+        }
         let bucket = data.buckets.entry(hash).or_default();
         bucket.push(index);
         Ok(ModelRowId {
@@ -232,6 +268,7 @@ fn hash_row(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{ModelRowArena, ModelRowError, ProductKey};
+    use filament_exact::{StorageBudget, StorageClass};
     use ix_trace_rs::trace;
 
     #[trace("FR-101-AC-20", "FR-101-AC-21")]
@@ -281,5 +318,22 @@ mod tests {
             Err(ModelRowError::WrongOwner)
         ));
         assert_eq!(left_key.rows(), &[left_key.rows()[0].clone(), left_b]);
+    }
+
+    #[trace("FR-101-AC-20", "FR-101-AC-21")]
+    #[test]
+    fn row_lease_is_retained_once_and_released_with_the_arena() {
+        let budget = StorageBudget::new(StorageClass::Workspace, 32);
+        let arena = ModelRowArena::new();
+        let row = arena
+            .intern_owned_leased(b"row".to_vec(), budget.reserve(3).expect("row lease"))
+            .expect("leased row");
+        let duplicate = arena
+            .intern_owned_leased(b"row".to_vec(), budget.reserve(3).expect("duplicate lease"))
+            .expect("same row id");
+        assert_eq!(row, duplicate);
+        assert_eq!(budget.live(), 3, "duplicate rows retain one lease");
+        drop(arena);
+        assert_eq!(budget.live(), 0, "dropping the arena releases its row");
     }
 }
