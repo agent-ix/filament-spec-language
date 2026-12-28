@@ -988,9 +988,61 @@ function narrow using v(input: Float64): Float32 pure {
     });
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_collection_size_matches_native_members_in_each_collection_kind() {
+    let (bounds, storage) = execution();
+    let native = fsl_eval::context::EvalContext::route_root_with_owner(&bounds, storage.clone());
+    for (kind, cardinality) in [
+        ("Sequence", 2_usize),
+        ("Set", 1),
+        ("Bag", 2),
+        ("OrderedSet", 1),
+    ] {
+        let source = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             function cardinality using v(items: {kind}<Boolean>[0, 3]): Integer pure {{ size(items) }}"
+        );
+        let compiled = compile_fixture(&source, None, &bounds, &storage);
+        let package = read_fixture(&compiled, None);
+        with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+            let read = goal
+                .program()
+                .site_instructions()
+                .find(|instruction| matches!(instruction.operation(), Op::Read))
+                .expect("original checked collection input");
+            let ValueType::Collection(domain) = read.site().unwrap().read().domain() else {
+                panic!("the checked input must retain its collection domain");
+            };
+            let formed = filament_exact::form_collection(
+                domain,
+                vec![Value::Boolean(true), Value::Boolean(true)],
+                &bounds,
+                &storage,
+            );
+            let filament_exact::Outcome::Completed(Value::Collection(collection)) = formed else {
+                panic!("the fixture's duplicate input forms an admitted {kind}");
+            };
+            let expected = fsl_eval::value::collections::size(&collection, &native).unwrap();
+            assert_eq!(
+                expected,
+                Value::Integer(filament_exact::Integer::from(cardinality))
+            );
+            let argument = Value::Collection(collection);
+            let result = goal
+                .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds, &storage).unwrap(), ()))
+                .unwrap();
+            assert!(
+                matches!(result, Eval::Val(GoalValue::Defined(value), ()) if value == expected)
+            );
+        });
+    }
+}
+
+#[path = "proof_consumer/chained_conversion.rs"]
+mod chained_conversion;
 #[path = "proof_consumer/lazy.rs"]
 mod lazy;
 #[path = "proof_consumer/linked_result.rs"]
 mod linked_result;
-#[path = "proof_consumer/chained_conversion.rs"]
-mod chained_conversion;

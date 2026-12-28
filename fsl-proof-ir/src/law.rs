@@ -4,9 +4,9 @@
 use filament_contract_model::{CheckedApplicationOperation, LawRole};
 use filament_exact::{
     divide, evaluate_integer_arithmetic, modulo, order_numbers, Bounds, DivisionMember,
-    DivisionProfile, IeeeExactLoss, IeeeFlags, IntegerArithmetic, IntegerDomain, OrderedOperands,
-    OrderingOperator, Outcome, Refusal, SemanticStop, Stop, StorageBox, StorageBudget, Value,
-    ValueType,
+    DivisionProfile, IeeeExactLoss, IeeeFlags, Integer, IntegerArithmetic, IntegerDomain,
+    OrderedOperands, OrderingOperator, Outcome, Refusal, SemanticStop, Stop, StorageBox,
+    StorageBudget, Value, ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -209,6 +209,7 @@ pub(crate) enum ExactApplication {
     IntegerModulus,
     BooleanNot,
     RationalNarrow,
+    CollectionSize,
     Ieee(IeeeConversion),
 }
 
@@ -249,6 +250,11 @@ impl ExactApplication {
                 matches!(result, ValueType::Rational(_))
                     && operands.len() == 1
                     && matches!(operands.next(), Some(ValueType::Rational(_)))
+            }
+            Self::CollectionSize => {
+                is_integer(result)
+                    && operands.len() == 1
+                    && matches!(operands.next(), Some(ValueType::Collection(_)))
             }
             Self::Ieee(conversion) => {
                 operands.len() == 1
@@ -318,6 +324,12 @@ impl ExactApplication {
                 };
             }
             (Self::BooleanNot, [Value::Boolean(value)]) => return Ok(Some(Value::Boolean(!value))),
+            (Self::CollectionSize, [Value::Collection(collection)]) => {
+                let cardinality = Integer::from(collection.elements().len());
+                return Ok(Some(Value::Integer(
+                    cardinality.checked_copy(bounds, storage)?,
+                )));
+            }
             (Self::RationalNarrow, [value @ Value::Rational(_)]) => {
                 let ValueType::Rational(domain) = target else {
                     return Ok(None);
@@ -380,7 +392,14 @@ const STRICT_EXACT: &[(OperationId, ExactApplication)] = &[
     ),
     (OperationId::BooleanNot, ExactApplication::BooleanNot),
     (OperationId::IntegerMod, ExactApplication::IntegerModulus),
-    (OperationId::RationalNarrow, ExactApplication::RationalNarrow),
+    (
+        OperationId::RationalNarrow,
+        ExactApplication::RationalNarrow,
+    ),
+    (
+        OperationId::CollectionSize,
+        ExactApplication::CollectionSize,
+    ),
 ];
 
 /// A law referenced by one typed instruction.
@@ -475,8 +494,8 @@ mod tests {
         let interval = |lower: i64, upper: i64| {
             IntegerInterval::construct(lower.into(), upper.into(), &bounds, &storage).unwrap()
         };
-        let domain = RationalDomain::construct(interval(0, 3), interval(1, 3), &bounds, &storage)
-            .unwrap();
+        let domain =
+            RationalDomain::construct(interval(0, 3), interval(1, 3), &bounds, &storage).unwrap();
         let target = ValueType::Rational(domain);
         let exact = |n: i64, d: i64| {
             filament_exact::Value::Rational(
