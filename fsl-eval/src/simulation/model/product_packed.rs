@@ -9,6 +9,7 @@ use filament_exact::{Value, ValueType};
 use fsl_eval_kernel::model_rows::{ModelRowArena, ProductKey};
 use fsl_semantics::model::state::{ModelState, StateObjects};
 use ix_trace_rs::implements;
+use triomphe::Arc as SharedArc;
 
 use super::{retained, ModelSimState, ModelSystem};
 
@@ -52,7 +53,7 @@ impl PreparedProductDirectory {
 }
 
 impl ModelSystem<'_> {
-    fn product_key_schema(&self) -> Option<Arc<[u8]>> {
+    fn product_key_schema(&self) -> Option<SharedArc<[u8]>> {
         self.product_key_schema
             .get_or_init(|| {
                 let mut identity = Vec::new();
@@ -80,7 +81,7 @@ impl ModelSystem<'_> {
                         append_identity_text(&mut identity, &field.key.node)?;
                         identity.try_reserve(2 + 16).ok()?;
                         identity.push(u8::from(field.optional));
-                        match &field.value_type {
+                        match &*field.value_type {
                             ValueType::Boolean => identity.push(0),
                             ValueType::Int(interval) => {
                                 let lower = interval.lower().to_u64()?;
@@ -93,7 +94,7 @@ impl ModelSystem<'_> {
                         }
                     }
                 }
-                Some(Arc::from(identity))
+                Some(SharedArc::from(identity))
             })
             .clone()
     }

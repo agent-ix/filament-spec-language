@@ -1778,7 +1778,7 @@ pub struct ModelSystem<'a> {
     /// eligibility so an independently retained graph keeps its fallback.
     reconstruction_layout: std::sync::OnceLock<Option<triomphe::Arc<PackedLayout>>>,
     /// Exact schema identity shared by product keys prepared for this system.
-    product_key_schema: std::sync::OnceLock<Option<std::sync::Arc<[u8]>>>,
+    product_key_schema: std::sync::OnceLock<Option<triomphe::Arc<[u8]>>>,
     /// FR-1000: subject-specific resolutions for checked reference literals.
     reference_bindings: ReferenceBindings,
     /// FR-125 "Instancing": the type of the member record the initial states
