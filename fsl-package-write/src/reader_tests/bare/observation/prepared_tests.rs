@@ -551,7 +551,7 @@ fn reified_snapshot_keeps_authored_link_ends_when_populations_share_objects() {
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn explicit_child_population_admits_compatible_ancestor_references() {
     use filament_checked::key::DeclarationKey;
-    use filament_exact::{ObjectId, ObjectReference};
+    use filament_exact::ObjectReference;
 
     const CHILD: &str = "ix://example/config-version/Child";
     const SIBLING: &str = "ix://example/config-version/Sibling";
@@ -589,12 +589,13 @@ fn explicit_child_population_admits_compatible_ancestor_references() {
         let documents = BTreeMap::from([(identity(), serde_json::to_vec(&state).unwrap())]);
         let state = prepared.model().admit_initial(
             &documents, &identity(), ObservationLimits::default(), &bounds, &storage,
-        ).unwrap();
+        ).unwrap().0;
         let original = bare.admit_prepared_protocol_state(
             &prepared, &selections[0], &state,
             identity(), &bounds, &storage,
         ).unwrap();
-        let proof = bare.proof_observation(&prepared, original.authority().unwrap()).unwrap();
+        let original = original.authority().unwrap();
+        let proof = bare.proof_observation(&prepared, original).unwrap();
         let target = |id: &str| prepared.model().type_identity(&DeclarationKey {
             package: MODEL.to_owned(), node: id.to_owned(),
         }).unwrap();
@@ -608,13 +609,14 @@ fn explicit_child_population_admits_compatible_ancestor_references() {
         };
         assert_eq!(declared, &child);
         let domain = proof.reference(&key, &base, &bounds, &storage).unwrap().unwrap();
-        let concrete = |object_type| ObjectReference::construct(
-            universe.clone(), object_type,
-            ObjectId::construct("c1".to_owned(), &bounds, &storage).unwrap(),
-            &bounds, &storage,
+        let concrete = &original.environment().population_members(&key).unwrap()[0];
+        assert_eq!(concrete.object_type(), &child);
+        assert_eq!(concrete.universe(), universe);
+        let unrelated = ObjectReference::construct(
+            universe.clone(), sibling.clone(), concrete.object().clone(), &bounds, &storage,
         ).unwrap();
-        assert_eq!(domain.admits(&concrete(child), &bounds, &storage).unwrap(), Some(true));
-        assert_eq!(domain.admits(&concrete(sibling.clone()), &bounds, &storage).unwrap(), Some(false));
+        assert_eq!(domain.admits(concrete, &bounds, &storage).unwrap(), Some(true));
+        assert_eq!(domain.admits(&unrelated, &bounds, &storage).unwrap(), Some(false));
         assert!(proof.reference(&key, &sibling, &bounds, &storage).unwrap().is_none());
     });
 }
