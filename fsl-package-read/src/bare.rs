@@ -929,12 +929,10 @@ impl<'p> BarePackage<'p> {
                     for record in declarations.records() {
                         crate::native_row::poll(budget, locus)?;
                         crate::native_row::items(budget, locus, record.supertypes().len())?;
-                        if !record.supertypes().is_empty() {
-                            records.insert(
-                                record.view().record_key().clone(),
-                                record.supertypes().to_vec(),
-                            );
-                        }
+                        records.insert(
+                            record.view().record_key().clone(),
+                            record.supertypes().to_vec(),
+                        );
                     }
                     Ok::<_, crate::NativeRowError>(records)
                 };

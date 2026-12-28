@@ -318,10 +318,15 @@ impl<'a> CheckedDeclarations<'a> {
                     identities
                         .declaration_rows()
                         .filter(|row| {
-                            matches!(
-                                &row.exact_identity,
-                                SelectedExactIdentity::Record(_)
-                            )
+                            matches!(&row.exact_identity, SelectedExactIdentity::Record(_))
+                                && reader
+                                    .exact_type_projections()
+                                    .get(&row.structural_node)
+                                    .is_some_and(|projection| {
+                                        projection
+                                            .as_ref()
+                                            .is_ok_and(|projection| projection.record_view().is_some())
+                                    })
                         })
                         .count(),
                 )
@@ -361,8 +366,8 @@ impl<'a> CheckedDeclarations<'a> {
             .chain(identities.model_union_rows().flat_map(|row| {
                 row.cases.iter().map(|case| match case.payload {
                     SelectedModelUnionPayload::None => 0,
-                    SelectedModelUnionPayload::Clock { .. }
-                    | SelectedModelUnionPayload::Data { .. } => 1,
+                    SelectedModelUnionPayload::Clock { .. } => 0,
+                    SelectedModelUnionPayload::Data { .. } => 1,
                 })
             }))
             .try_fold(0usize, |total, count| total.checked_add(count))
@@ -458,14 +463,27 @@ impl<'a> CheckedDeclarations<'a> {
                 continue;
             };
             bounds.poll()?;
+            let Some(Ok(projection)) = reader.exact_type_projections().get(&row.structural_node)
+            else {
+                continue;
+            };
+            let Some(view) = projection.record_view() else {
+                continue;
+            };
             let declaration = declaration_occurrence(reader, &row.structural_node)
                 .ok_or_else(|| Diagnostic::at(DiagnosticCode::MissingMember, original))?;
-            let view = reader
-                .exact_type_projections()
-                .get(&row.structural_node)
-                .and_then(|projection| projection.as_ref().ok())
-                .and_then(|projection| projection.record_view())
-                .ok_or_else(|| Diagnostic::at(DiagnosticCode::MissingMember, original))?;
+            let mut selected_fields_storage = storage.reserve(0)?;
+            let selected_fields_bytes = view
+                .fields()
+                .len()
+                .checked_mul(core::mem::size_of::<&ValueType>())
+                .and_then(|bytes| u64::try_from(bytes).ok())
+                .ok_or_else(|| {
+                    Stop::Physical(PhysicalStop::Capacity {
+                        requested: filament_exact::Needed::Unrepresentable,
+                    })
+                })?;
+            selected_fields_storage.resize(selected_fields_bytes)?;
             let mut selected_fields = Vec::new();
             selected_fields
                 .try_reserve_exact(view.fields().len())
@@ -506,6 +524,7 @@ impl<'a> CheckedDeclarations<'a> {
                     },
                 });
             }
+            drop(selected_fields_storage);
             nominals.push(CheckedNominal::Product {
                 key: key.clone(),
                 declaration,
@@ -607,20 +626,39 @@ impl<'a> CheckedDeclarations<'a> {
             bounds.poll()?;
             let declaration = declaration_occurrence(reader, &row.structural_node)
                 .ok_or_else(|| Diagnostic::at(DiagnosticCode::MissingMember, original))?;
-            let mut arms = Vec::new();
-            arms.try_reserve_exact(row.cases.len()).map_err(|_| {
+            let mut cases_storage = storage.reserve(0)?;
+            let cases_bytes = row
+                .cases
+                .len()
+                .checked_mul(core::mem::size_of::<&filament_contract_model::SelectedModelUnionCaseRow>())
+                .and_then(|bytes| u64::try_from(bytes).ok())
+                .ok_or_else(|| {
+                    Stop::Physical(PhysicalStop::Capacity {
+                        requested: filament_exact::Needed::Unrepresentable,
+                    })
+                })?;
+            cases_storage.resize(cases_bytes)?;
+            let mut cases = Vec::new();
+            cases.try_reserve_exact(row.cases.len()).map_err(|_| {
                 Stop::Physical(PhysicalStop::Allocation {
-                    requested_bytes: row
-                        .cases
+                    requested_bytes: usize::try_from(cases_bytes).unwrap_or(usize::MAX),
+                })
+            })?;
+            cases.extend(row.cases.iter());
+            cases.sort_by_key(|case| case.position);
+            let mut arms = Vec::new();
+            arms.try_reserve_exact(cases.len()).map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: cases
                         .len()
                         .saturating_mul(core::mem::size_of::<DeclaredArm<'_>>()),
                 })
             })?;
-            for case in &row.cases {
+            for case in cases {
                 bounds.poll()?;
                 let ty = match &case.payload {
                     SelectedModelUnionPayload::None => None,
-                    SelectedModelUnionPayload::Clock { .. } => Some(&CLOCK_REFERENCE),
+                    SelectedModelUnionPayload::Clock { .. } => None,
                     SelectedModelUnionPayload::Data { original_type, .. } => {
                         Some(original_type.as_ref())
                     }
@@ -645,6 +683,7 @@ impl<'a> CheckedDeclarations<'a> {
                     fields: std::borrow::Cow::Owned(fields.into_boxed_slice().into_vec()),
                 });
             }
+            drop(cases_storage);
             nominals.push(CheckedNominal::Sum {
                 key: row.type_handle.clone(),
                 declaration,
@@ -760,6 +799,77 @@ impl<'a> Declarations<'a> for CheckedDeclarations<'a> {
             }
         }
         None
+    }
+
+    fn record_descendants(
+        &self,
+        ancestor: &filament_exact::NodeKey,
+        bounds: &ExecutionBounds,
+        storage: &StorageBudget,
+        visit: &mut dyn FnMut(filament_exact::NodeKey) -> Result<(), ProofRefusal<'a>>,
+    ) -> Result<bool, ProofRefusal<'a>> {
+        let records = &self.reader.record_supertypes;
+        if !records.contains_key(ancestor) {
+            return Ok(false);
+        }
+        let capacity = records.len();
+        let bytes = capacity
+            .checked_mul(core::mem::size_of::<filament_exact::NodeKey>())
+            .and_then(|bytes| bytes.checked_mul(2))
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(|| {
+                Stop::Physical(PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                })
+            })?;
+        let scratch_storage = storage.reserve(bytes)?;
+        let mut pending = Vec::new();
+        let mut seen = Vec::new();
+        pending.try_reserve_exact(capacity).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: usize::try_from(bytes).unwrap_or(usize::MAX),
+            })
+        })?;
+        seen.try_reserve_exact(capacity).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: usize::try_from(bytes).unwrap_or(usize::MAX),
+            })
+        })?;
+        for candidate in records.keys() {
+            bounds.poll()?;
+            if candidate == ancestor {
+                continue;
+            }
+            pending.clear();
+            seen.clear();
+            pending.push(candidate.clone());
+            seen.push(candidate.clone());
+            let mut conforms = false;
+            while let Some(current) = pending.pop() {
+                bounds.poll()?;
+                if let Some(supertypes) = records.get(&current) {
+                    for parent in supertypes {
+                        bounds.poll()?;
+                        if parent == ancestor {
+                            conforms = true;
+                            break;
+                        }
+                        if records.contains_key(parent) && !seen.iter().any(|seen| seen == parent) {
+                            seen.push(parent.clone());
+                            pending.push(parent.clone());
+                        }
+                    }
+                }
+                if conforms {
+                    break;
+                }
+            }
+            if conforms {
+                visit(candidate.clone())?;
+            }
+        }
+        drop(scratch_storage);
+        Ok(true)
     }
 
     fn reference(
