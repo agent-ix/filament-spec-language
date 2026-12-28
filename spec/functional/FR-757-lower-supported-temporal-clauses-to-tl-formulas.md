@@ -23,15 +23,14 @@ evaluation uses TL production across its execution domain, whether or not the
 caller requests a lowering record. FR-527's classification is the narrower
 public correspondence admission: an `Unsupported` disposition withholds that
 correspondence formula and record; it does not assert that TL cannot execute
-the clause through ordinary evaluation. FSL SHALL evaluate its native
-`TemporalTrace` reading only when a `tl_lowering.cross_evaluate` request or a
-qualification procedure explicitly requests the independent comparison. That
+the clause through ordinary evaluation. Ordinary producer requests SHALL NOT
+run native `TemporalTrace` as a second evaluator. FSL SHALL run the native
+reading for differential comparison only when a `tl_lowering.cross_evaluate`
+request or a qualification procedure explicitly requests that comparison. The
 differential path uses the same authenticated semantic inputs and SHALL report
-any verdict mismatch as a fault. The native reading is a checker and
-qualification reference, not a second producer in ordinary evaluation.
-`TemporalTrace` SHALL remain required for independent proof checking and
-replay even when an ordinary producer request does not run it as a second
-evaluator.
+any verdict mismatch as a fault. Separately, `TemporalTrace` SHALL remain
+required for independent proof checking and replay; those checker/replay uses
+do not make it a second evaluator in ordinary production.
 Neither a TL classification nor a TL verdict certifies the native result or
 replaces the independent checker/replay path. The `tl_lowering` request in
 FR-931 is an optional formula/classification record and differential interface;

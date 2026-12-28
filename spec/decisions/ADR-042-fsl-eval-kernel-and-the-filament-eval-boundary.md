@@ -293,8 +293,9 @@ The migration SHALL proceed in this order:
 
 1. Establish the shared checked graph/lowering boundary and remove the
    duplicate graph/lowering implementation.
-2. Switch the finite evaluator and closed-past lasso batch path to their
-   qualified TL correspondences.
+2. Switch finite and infinite discrete batch paths to their qualified TL
+   correspondences, including finite trace/history and exact lasso inputs
+   where the selected correspondence admits them.
 3. Switch stream progression to the qualified TL incremental path.
 4. Move property automata to the selected property placement: the TL
    libraries' property API, or a separate AGPL adapter above those libraries.
@@ -313,12 +314,13 @@ lasso rows as the whole qualification population.
 For the shared graph/lowering stage, evidence SHALL compare the checked graph
 and typed formula handoff, including authenticated package, occurrence,
 profile, clock and slot binding, atom-to-predicate mapping, and typed stops.
-For the finite and closed-past lasso batch stage, evidence SHALL compare the
-complete batch product: typed wire edition and semantic correspondence,
-input trace/history or lasso, every activation verdict, typed stops with
-original payload and priority, and time/storage budget usage. For stream
-progression, evidence SHALL compare incremental prefix/carry state and its
-complete typed outcomes across the same domain. These stage gates SHALL not
+For the finite and infinite discrete batch stage, evidence SHALL compare the
+complete batch product across finite and infinite paths: typed wire edition
+and semantic correspondence, input trace/history or exact lasso, every
+activation verdict, typed stops with original payload and priority, and
+time/storage budget usage. For stream progression, evidence SHALL compare
+incremental prefix/carry state and its complete typed outcomes across the same
+domain. These stage gates SHALL not
 require parity for a later operation before that operation is introduced.
 
 Before property automata are retired, qualification SHALL compare the
