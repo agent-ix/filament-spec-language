@@ -1586,7 +1586,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 CallableReadFailure::Selection(selection) => refused(selection),
                 CallableReadFailure::Preparation(original) => original.stop().cloned().map_or_else(
                     || unread(original.to_string()),
-                    GeneratePackageItemError::Stopped,
+                    GeneratePackageItemError::from,
                 ),
                 invalid @ CallableReadFailure::InvalidBinding => unread(invalid.to_string()),
             })?
@@ -1608,7 +1608,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             self.storage,
         ) {
             Ok(extent) => Ok(extent),
-            Err(ClassifyFailure::Stopped(stop)) => Err(GeneratePackageItemError::Stopped(stop)),
+            Err(ClassifyFailure::Stopped(stop)) => Err(stop.into()),
             Err(_) => Ok(ClaimExtent::Bounded),
         }
     }
