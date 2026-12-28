@@ -1997,6 +1997,7 @@ fn authenticated_native_prove_retains_linked_smt_cross_check_accounting() {
 }
 
 fn assert_authenticated_protocol_counterexample(path: &std::path::Path, ordinary_item: &Value) {
+    assert!(ordinary_item["request"]["temporal"]["subject"]["protocol"].is_object());
     let cancel = Cancel::new();
     let bounds = fsl_replay_spine::route::route_bounds(
         fsl_replay_base::limits::default_value_limits(),

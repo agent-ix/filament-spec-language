@@ -1164,7 +1164,7 @@ fn check_native_protocol_refutation(member: &Member, item: &Value) -> Result<(),
         .claim_name
         .as_deref()
         .ok_or(RecoveryRefusal::Association)?;
-    if !item["request"]["subject"]["protocol"].is_object()
+    if !item["request"]["temporal"]["subject"]["protocol"].is_object()
         || item["replay"]["target"]["state_clause"] != claim.replace("::", ".")
     {
         return Err(RecoveryRefusal::Association);
