@@ -8,7 +8,7 @@ use filament_semantic_value::catalog::InternalFault;
 use serde::{Deserialize, Serialize};
 
 use super::{canonical_order, AdmittedPosition, ClauseRefusal, ClauseState, ClauseTraceKind, Seen};
-use crate::spine::clause::temporal::{progress_refusal, sample_fingerprint_with};
+use crate::spine::clause::temporal::{progress_refusal, sample_fingerprint_with_fallible, SampleFingerprintFailure};
 use crate::spine::clause::ClauseDisposition;
 use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_base::transactions::JournalPushError;
@@ -337,8 +337,23 @@ impl ClauseProgress {
                     match indexed_sample(&position.reference) {
                         Some((_, fingerprint)) => fingerprint.map(str::to_owned),
                         None => Some(
-                            sample_fingerprint_with(&position.reference.identity, &position.absent)
-                                .map_err(ClauseRefusal::Fault)?,
+                            sample_fingerprint_with_fallible(
+                                &position.reference.identity,
+                                &position.absent,
+                            )
+                            .map_err(|failure| match failure {
+                                SampleFingerprintFailure::Allocation(requested) => {
+                                    ClauseRefusal::NativeConstruction(
+                                        NativeConstructionFailure::Allocation {
+                                            requested,
+                                            location: None,
+                                        },
+                                    )
+                                }
+                                SampleFingerprintFailure::Fault(fault) => {
+                                    ClauseRefusal::Fault(fault)
+                                }
+                            })?,
                         ),
                     }
                 } else {
@@ -351,7 +366,9 @@ impl ClauseProgress {
                             && held.stamp <= entry.watermark()
                             && held.fingerprint == fingerprint
                             && (fingerprint.is_some()
-                                || held.identity == document_identity(&position.reference))
+                                || held.identity
+                                    == document_identity(&position.reference, None)
+                                        .map_err(|_| mismatch())?)
                     })
                     .ok_or_else(mismatch)?;
                 covered.remove(found);
@@ -371,7 +388,8 @@ impl ClauseProgress {
                         .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX))
             }) || !entry.covered().any(|held| {
                 held.stamp == position.stamp
-                    && held.identity == document_identity(&position.reference)
+                    && held.identity
+                        == document_identity(&position.reference, None).map_err(|_| mismatch())?
                     && held.fingerprint == fingerprint
             }) {
                 return Err(mismatch());
@@ -419,9 +437,19 @@ impl ClauseProgress {
     ) -> Result<(), ClauseRefusal> {
         mark.positions
             .push_with(&mut self.positions, || {
-                let fingerprint =
-                    sample_fingerprint_with(&position.reference.identity, &position.absent)
-                        .map_err(ClauseRefusal::Fault)?;
+                let fingerprint = sample_fingerprint_with_fallible(
+                    &position.reference.identity,
+                    &position.absent,
+                )
+                .map_err(|failure| match failure {
+                    SampleFingerprintFailure::Allocation(requested) => {
+                        ClauseRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+                            requested,
+                            location: None,
+                        })
+                    }
+                    SampleFingerprintFailure::Fault(fault) => ClauseRefusal::Fault(fault),
+                })?;
                 Ok(Seen {
                     reference: copy_sample_index(position.stamp, &fingerprint)?,
                     stamp: position.stamp,
@@ -497,8 +525,18 @@ impl ClauseProgress {
             };
             let fingerprint = if canonical_sample_index.is_some() {
                 Some(
-                    sample_fingerprint_with(&position.reference.identity, &position.absent)
-                        .map_err(|fault| Box::new(ClauseDisposition::EvaluateFault(fault)))?,
+                    sample_fingerprint_with_fallible(
+                        &position.reference.identity,
+                        &position.absent,
+                    )
+                    .map_err(|failure| match failure {
+                        SampleFingerprintFailure::Allocation(requested) => {
+                            allocation_failure(requested)
+                        }
+                        SampleFingerprintFailure::Fault(fault) => {
+                            Box::new(ClauseDisposition::EvaluateFault(fault))
+                        }
+                    })?,
                 )
             } else {
                 indexed_sample(&position.reference)

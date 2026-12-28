@@ -2324,9 +2324,7 @@ impl<'a> ClauseState<'a> {
         let mark = self.mark_in(ctx, asserting_progress || sample_prefix.is_some())?;
         let committed = self.evaluated.map_or(0, |(seen, _)| seen);
         let evaluated = (|| {
-            if asserting_progress || sample_prefix.is_some() {
-                self.order_covered(ctx)?;
-            }
+            self.order_covered(ctx)?;
             let report = {
                 // Observing an uncovered prefix asserts no progress. In
                 // particular, the default open assertion must not regress a
