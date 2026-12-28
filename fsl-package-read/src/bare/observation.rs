@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_contract_model::{
-    CheckedPackageV2, RequirementItemRow, RequirementRecord, SelectedExactIdentities,
-    SelectedExactIdentity,
+    CheckedNodeId, CheckedPackageV2, RequirementItemRow, RequirementRecord,
+    SelectedExactIdentities, SelectedExactIdentity,
 };
 use filament_exact::{
     Bounds, CardinalityBound, CollectionKind, CollectionType, EffectiveId, Integer,
@@ -32,8 +32,8 @@ use super::BarePackage;
 use crate::AdmittedProtocolObservation;
 use fsl_proof_ir::shape::{Declarations, DomainSite, Nominal, ReferenceDomain};
 use fsl_proof_ir::term::{
-    prepare_member, Bounds as ProofBounds, Diagnostic, DiagnosticCode, Invocation, MemberOrigin,
-    MemberSource, Occurrence, PreparedMember, ProofRefusal, ReadSite,
+    prepare_member, Bounds as ProofBounds, CallResult, Diagnostic, DiagnosticCode, Invocation,
+    MemberOrigin, MemberSource, Occurrence, PreparedMember, ProofRefusal, ReadSite,
 };
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::PopulationProvenance;
@@ -261,6 +261,10 @@ where
         self.original.invocation()
     }
 
+    fn call_result_domain(&self, result: CallResult<'a>) -> Option<&'a ValueType> {
+        self.original.call_result_domain(result)
+    }
+
     fn has_observation(&self) -> bool {
         true
     }
@@ -278,6 +282,14 @@ pub struct ObservedDeclarations<'a, D> {
 impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
     fn exact_identities(&self) -> &SelectedExactIdentities {
         self.declarations.exact_identities()
+    }
+
+    fn inferred_type(
+        &self,
+        package: &'a CheckedPackageV2,
+        subject: &CheckedNodeId,
+    ) -> Option<&'a ValueType> {
+        self.declarations.inferred_type(package, subject)
     }
 
     fn nominal(&self, key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
