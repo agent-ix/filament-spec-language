@@ -7,14 +7,14 @@ use filament_semantic_value::catalog::InternalFault;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    canonical_order, AdmittedPosition, ClauseRefusal, ClauseState, ClauseTraceKind,
-    NativeConstructionFailure, Seen, TemporalTraceRefusal,
+    canonical_order, AdmittedPosition, ClauseRefusal, ClauseState, ClauseTraceKind, Seen,
 };
 use crate::spine::clause::temporal::{progress_refusal, sample_fingerprint_with};
 use crate::spine::clause::ClauseDisposition;
 use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_base::transactions::VecJournal;
 use fsl_replay_spine::spine::progress::{LedgerBinding, ObservedPosition, ProgressAssertion};
+use fsl_replay_spine::spine::{NativeConstructionFailure, TemporalTraceRefusal};
 use fsl_replay_spine::spine::trace_input::{
     document_identity, indexed_sample, sample_index, TimestampedOrderKey,
 };
