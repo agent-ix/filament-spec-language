@@ -1126,6 +1126,7 @@ fn proof_record_families_follow_the_original_model_conformance_table() {
         Bounds, Invocation, MemberSource, Occurrence, Phase, ProgramBuilder, ProofRefusal, ReadSite,
     };
 
+    #[derive(Clone)]
     struct Record<'a> {
         key: &'a NodeKey,
         declaration: Occurrence<'a>,
@@ -1203,7 +1204,7 @@ fn proof_record_families_follow_the_original_model_conformance_table() {
         let identities = bare.identities().unwrap();
         let package = bare.package();
         let types = prepared.model().type_environment();
-        let mut records = keys.iter().map(|requested| {
+        let records = keys.iter().map(|requested| {
             let row = identities.declaration_rows().find(|row| row.original_identity.as_ref() == requested.as_str())
                 .expect("the admitted model record identity");
             let SelectedExactIdentity::Record(key) = &row.exact_identity else {
@@ -1257,6 +1258,15 @@ fn proof_record_families_follow_the_original_model_conformance_table() {
         let read = ReadSite::project(
             declaration, Phase::Entry, 0, &declaration.original().body, &domain,
         );
+        let mut reordered = records.clone();
+        let altered = &mut reordered[0];
+        altered.fields.reverse();
+        for (position, field) in altered.fields.iter_mut().enumerate() {
+            let FieldInput::Named { name, .. } = field.identity else { unreachable!() };
+            field.identity = FieldInput::Named {
+                declaration, name, position: u32::try_from(position).unwrap(),
+            };
+        }
         let project = |records| {
             let source = Records {
                 identities, model: &prepared, records,
@@ -1269,15 +1279,7 @@ fn proof_record_families_follow_the_original_model_conformance_table() {
                 })
         };
         assert!(project(&records).is_ok(), "the shared projection admits the original model slot order");
-        let ancestor = &mut records[0];
-        ancestor.fields.reverse();
-        for (position, field) in ancestor.fields.iter_mut().enumerate() {
-            let FieldInput::Named { name, .. } = field.identity else { unreachable!() };
-            field.identity = FieldInput::Named {
-                declaration, name, position: u32::try_from(position).unwrap(),
-            };
-        }
-        assert!(project(&records).is_err(), "changing the original slot order refuses the family");
+        assert!(project(&reordered).is_err(), "changing the original slot order refuses the family");
     });
 }
 
