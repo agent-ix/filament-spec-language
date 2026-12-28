@@ -449,6 +449,76 @@ mod tests {
             &storage,
         )
         .expect("dependency unit witnesses");
+        {
+            use fsl_package_base::unit_world::{
+                read_unit_table, world_units, UnitDefinitionRefusal, UnitTableReadFailure,
+            };
+
+            let root = admitted.as_ref();
+            let retained = dependency.as_ref();
+            let local = read_unit_table(root, root_equality.source_units(), &bounds, &storage)
+                .unwrap();
+            let imported = read_unit_table(retained, equality.source_units(), &bounds, &storage)
+                .unwrap();
+            let root_view = (root, &local);
+            let dependency_view = (retained, &imported);
+            let selected =
+                world_units(root, [root_view, dependency_view], &bounds, &storage).unwrap();
+            assert!(selected.belongs_to(root));
+
+            let (sibling_emission, sibling) = admitted_units(
+                "sibling-unit",
+                "dimension Mass; unit gram : Mass = rational(1, 1);",
+            );
+            let sibling_units = read_unit_table(
+                &sibling,
+                sibling_emission.selected_source_unit_rows(),
+                &bounds,
+                &storage,
+            )
+            .unwrap();
+            let sibling_view = (sibling.as_ref(), &sibling_units);
+            let replay = world_units(
+                root,
+                [root_view, sibling_view, dependency_view],
+                &bounds,
+                &storage,
+            )
+            .unwrap();
+            assert_eq!(selected.table(), replay.table());
+
+            let (unrelated_emission, unrelated) = admitted_units(
+                "time-library",
+                "dimension Time; unit s : Time = rational(1, 1);",
+            );
+            let unrelated_units = read_unit_table(
+                &unrelated,
+                unrelated_emission.selected_source_unit_rows(),
+                &bounds,
+                &storage,
+            )
+            .unwrap();
+            assert_eq!(unrelated.as_ref(), retained);
+            let unrelated_view = (unrelated.as_ref(), &unrelated_units);
+            for views in [
+                &[root_view, sibling_view][..],
+                &[root_view, dependency_view, dependency_view][..],
+                &[root_view, dependency_view, unrelated_view][..],
+            ] {
+                assert!(matches!(
+                    world_units(root, views.iter().copied(), &bounds, &storage),
+                    Err(UnitTableReadFailure::Refused(UnitDefinitionRefusal::Unjoined))
+                ));
+            }
+            let root_clone = (*root).clone();
+            let clone_units =
+                read_unit_table(&root_clone, root_equality.source_units(), &bounds, &storage)
+                    .unwrap();
+            assert!(matches!(
+                world_units(root, [(&root_clone, &clone_units), dependency_view], &bounds, &storage),
+                Err(UnitTableReadFailure::Refused(UnitDefinitionRefusal::Unjoined))
+            ));
+        }
         let identity_bytes = identities.to_bytes(&dependency, &bounds, &storage).expect("identity bytes");
         let equality_bytes = equality.to_bytes(&dependency, &bounds, &storage).expect("equality bytes");
         let artifacts = [fsl_package_read::dependency_artifact::DependencyArtifact::from_transport(

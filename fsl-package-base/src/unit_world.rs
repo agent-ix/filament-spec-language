@@ -5,8 +5,9 @@ use filament_contract_model::nominal_reads::{
     NominalDeclarationRow, NominalIdentity, NominalReadBoundedError, NominalReadCode,
 };
 use filament_contract_model::{
-    CheckedNodeKind, CheckedNodeOwner, CheckedPackageV2, CheckedRational, ScalarTypeForm,
-    SelectedSourceUnitRow,
+    CheckedDimensionOperand, CheckedNodeComparisonError, CheckedNodeId, CheckedNodeKind,
+    CheckedNodeOwner, CheckedPackageV2, CheckedRational, CheckedTerm, NativeJoinLocus,
+    NativeJoinLocusSource, ScalarTypeForm, SelectedSourceUnitRow,
 };
 use filament_exact::{
     Bounds, Integer, Needed, NodeKey, PhysicalStop, Rational, SemanticStop, Stop, StorageBox,
@@ -20,7 +21,12 @@ use fsl_semantics::value::{
 use ix_trace_rs::implements;
 
 use crate::native_row::NativeLedger;
-use crate::wire_id::{WireGraph, WireGraphPreparationError, WireIdError};
+use crate::wire_id::{structural_key, WireIdError};
+
+const UNIT_LOCUS: NativeJoinLocus = NativeJoinLocus {
+    source: NativeJoinLocusSource::Package,
+    form: "unit_definition_rows",
+};
 
 /// Definitions backed by one original admitted package.
 #[derive(Debug, Default)]
@@ -94,7 +100,7 @@ impl<'p, 'b> PackageCensus<'p, 'b> {
         root: &'p CheckedPackageV2,
         bounds: &'b Bounds,
         storage: &'b StorageBudget,
-    ) -> Result<Self, Stop> {
+    ) -> Result<Self, UnitTableReadFailure> {
         let mut census = Self {
             packages: Vec::new(),
             ledger: NativeLedger::new(bounds, storage)?,
@@ -113,31 +119,22 @@ impl<'p, 'b> PackageCensus<'p, 'b> {
         Ok(census)
     }
 
-    fn position(&self, package: &CheckedPackageV2) -> Result<Option<usize>, Stop> {
-        let binding = package.admission_binding();
+    fn position(&self, package: &CheckedPackageV2) -> Result<Option<usize>, UnitTableReadFailure> {
         for (index, (original, _)) in self.packages.iter().enumerate() {
             self.ledger.poll()?;
-            if original.retains(&binding) {
-                return Ok(Some(index));
+            if original.name() == package.name() {
+                return if original.retains(&package.admission_binding()) {
+                    Ok(Some(index))
+                } else {
+                    Err(UnitDefinitionRefusal::Unjoined.into())
+                };
             }
         }
         Ok(None)
     }
 
     fn push(&mut self, package: &'p CheckedPackageV2) -> Result<(), Stop> {
-        let bytes = std::mem::size_of::<(&CheckedPackageV2, bool)>();
-        self.ledger.reserve_bytes(bytes as u128)?;
-        let requested_bytes = self
-            .packages
-            .len()
-            .checked_add(1)
-            .and_then(|length| length.checked_mul(bytes))
-            .ok_or(Stop::Physical(PhysicalStop::Capacity {
-                requested: Needed::Unrepresentable,
-            }))?;
-        self.packages
-            .try_reserve_exact(1)
-            .map_err(|_| Stop::Physical(PhysicalStop::Allocation { requested_bytes }))?;
+        reserve_slot(&mut self.packages, &mut self.ledger)?;
         self.packages.push((package, false));
         Ok(())
     }
@@ -146,15 +143,17 @@ impl<'p, 'b> PackageCensus<'p, 'b> {
         &mut self,
         package: &CheckedPackageV2,
         definitions: &UnitDefinitions<'_>,
-    ) -> Result<&'p CheckedPackageV2, UnitTableReadFailure> {
+    ) -> Result<Option<&'p CheckedPackageV2>, UnitTableReadFailure> {
         use UnitDefinitionRefusal::Unjoined;
+        let Some(index) = self.position(package)? else {
+            return Ok(None);
+        };
         if !definitions
             .source
             .is_some_and(|source| std::ptr::eq(source, package))
         {
             return Err(Unjoined.into());
         }
-        let index = self.position(package)?.ok_or(Unjoined)?;
         let (original, admitted) = &mut self.packages[index];
         if *admitted || index == 0 && !std::ptr::eq(*original, package) {
             return Err(Unjoined.into());
@@ -163,7 +162,7 @@ impl<'p, 'b> PackageCensus<'p, 'b> {
             require_unit_rows(original, 0, self.ledger.bounds())?;
         }
         *admitted = true;
-        Ok(*original)
+        Ok(Some(*original))
     }
 
     fn complete(&self) -> Result<bool, Stop> {
@@ -174,6 +173,38 @@ impl<'p, 'b> PackageCensus<'p, 'b> {
             }
         }
         Ok(true)
+    }
+}
+
+fn reserve_slot<T>(items: &mut Vec<T>, ledger: &mut NativeLedger<'_>) -> Result<(), Stop> {
+    let bytes = std::mem::size_of::<T>();
+    let requested_bytes = items
+        .len()
+        .checked_add(1)
+        .and_then(|length| length.checked_mul(bytes))
+        .ok_or(Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Unrepresentable,
+        }))?;
+    ledger.reserve_bytes(bytes as u128)?;
+    items
+        .try_reserve_exact(1)
+        .map_err(|_| Stop::Physical(PhysicalStop::Allocation { requested_bytes }))
+}
+
+fn reserve_ordered_row<T>(ledger: &mut NativeLedger<'_>) -> Result<(), Stop> {
+    // The native ordered indexes reserve the payload and a logical entry
+    // allowance before tree growth.
+    ledger.reserve_bytes(std::mem::size_of::<T>() as u128 + 256)
+}
+
+fn owner_text_bytes(owner: &NodeOwner) -> u128 {
+    match owner {
+        NodeOwner::Source(subject) | NodeOwner::Definition(subject) => {
+            subject.authority.len() as u128
+                + subject.identity.len() as u128
+                + subject.package_name.len() as u128
+        }
+        NodeOwner::Model(subject) => subject.identity.len() as u128 + subject.node.len() as u128,
     }
 }
 
@@ -211,29 +242,59 @@ fn integer(text: &str, bounds: &Bounds, storage: &StorageBudget) -> Result<Optio
     }
 }
 
-fn wire_graph(
+fn package_key(
     package: &CheckedPackageV2,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<WireGraph, UnitTableReadFailure> {
-    let graph = package.resolved_graph();
-    let mut ledger = NativeLedger::new(bounds, storage)?;
-    WireGraph::try_with_operand_rows(
-        graph.nodes.iter().map(|node| &node.node_id),
-        &graph.operand_rows,
-        &mut ledger,
-    )
-    .map_err(|error| match error {
-        WireGraphPreparationError::Stopped(stop) => stop.into(),
-        WireGraphPreparationError::NativeAllocation { requested, .. } => {
+    id: &CheckedNodeId,
+    ledger: &mut NativeLedger<'_>,
+) -> Result<NodeKey, UnitTableReadFailure> {
+    let canonical = package
+        .structural_key_with_budget(id, ledger, UNIT_LOCUS)
+        .map_err(comparison_stop)?
+        .ok_or(UnitDefinitionRefusal::Graph)?;
+    structural_key(canonical, ledger.bounds(), ledger.owner()).map_err(wire)
+}
+
+fn equivalence_operand(
+    package: &CheckedPackageV2,
+    operand: &CheckedDimensionOperand,
+    ledger: &mut NativeLedger<'_>,
+) -> Result<NodeKey, UnitTableReadFailure> {
+    use UnitDefinitionRefusal::Graph;
+    let (owner, id) = match operand {
+        CheckedDimensionOperand::Local(id) => (package, id),
+        CheckedDimensionOperand::Package(reference) => {
+            let mut owner = None;
+            for dependency in package.direct_dependencies() {
+                ledger.poll()?;
+                if dependency.name() == reference.package.as_ref() {
+                    owner = Some(dependency);
+                    break;
+                }
+            }
+            (owner.ok_or(Graph)?, reference.node.node_id())
+        }
+    };
+    // The original dependency owns the operand, even when the importer
+    // holds a structurally similar dimension.
+    if owner
+        .node_kind_with_budget(id, ledger, UNIT_LOCUS)
+        .map_err(comparison_stop)?
+        != Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Dimension))
+    {
+        return Err(Graph.into());
+    }
+    package_key(owner, id, ledger)
+}
+
+fn comparison_stop(error: CheckedNodeComparisonError<Stop>) -> Stop {
+    match error {
+        CheckedNodeComparisonError::Budget(stop) => stop,
+        CheckedNodeComparisonError::Allocation { requested, .. } => {
             Stop::Physical(PhysicalStop::Allocation {
                 requested_bytes: requested,
             })
-            .into()
         }
-        WireGraphPreparationError::Wire(error) => wire(error),
-        _ => UnitDefinitionRefusal::Graph.into(),
-    })
+    }
 }
 
 /// Why the selected source-unit rows are no unit table.
@@ -370,10 +431,6 @@ pub fn read_unit_table<'p>(
         return Ok(UnitDefinitions::empty_for_package(package));
     }
     let mut preparation = crate::native_row::NativeLedger::new(bounds, storage)?;
-    let locus = filament_contract_model::NativeJoinLocus {
-        source: filament_contract_model::NativeJoinLocusSource::Package,
-        form: "unit_definition_rows",
-    };
     preparation.reserve_bytes(
         rows.len() as u128 * std::mem::size_of::<NominalDeclarationRow<'_>>() as u128,
     )?;
@@ -418,7 +475,7 @@ pub fn read_unit_table<'p>(
             declaration,
             identity: NominalIdentity::Unit(&row.unit_id),
         });
-        crate::native_row::node(&mut preparation, locus, &row.structural_node).map_err(
+        crate::native_row::node(&mut preparation, UNIT_LOCUS, &row.structural_node).map_err(
             |failure| match failure.into_stop() {
                 Ok(stop) => UnitTableReadFailure::Stopped(stop),
                 Err(_) => Unjoined.into(),
@@ -432,9 +489,7 @@ pub fn read_unit_table<'p>(
             NominalReadBoundedError::Stopped(stop) => UnitTableReadFailure::Stopped(stop),
             NominalReadBoundedError::Refused(refusal) => Read(refusal.code).into(),
         })?;
-    let graph = wire_graph(package, bounds, storage)?;
-    let key =
-        |id: &filament_contract_model::CheckedNodeId| graph.key(id, bounds, storage).map_err(wire);
+    let mut key = |id: &CheckedNodeId| package_key(package, id, &mut preparation);
     let mut dimensions = Vec::new();
     for dimension in &read.dimensions {
         let mut terms = Vec::new();
@@ -519,7 +574,8 @@ pub fn read_unit_table<'p>(
 /// Rebuild the world's graph from its admitted package definitions, then apply
 /// the same equivalence classes and runtime projection as the source route.
 /// Supply the root and each retained dependency exactly once. A dependency
-/// view may share the original admission through a package clone.
+/// view may share the original admission through a package clone. Views for
+/// names outside the selected closure are ignored.
 ///
 /// # Errors
 ///
@@ -538,94 +594,75 @@ pub fn world_units<'p, 'v>(
 where
     'p: 'v,
 {
-    use filament_contract_model::{CheckedDimensionOperand, CheckedNodeKind, CheckedTerm};
     use filament_semantic_value::unit::DimensionEquivalenceError;
     use fsl_semantics::check::EquivalenceClasses;
     use UnitDefinitionRefusal::{Disagreement, Graph, Unjoined};
 
     let mut census = PackageCensus::new(root, bounds, storage)?;
+    let mut scratch = NativeLedger::new(bounds, storage)?;
     let mut dimensions = std::collections::BTreeMap::new();
     let mut units = std::collections::BTreeMap::new();
     let mut owners = Vec::new();
     let mut equivalences = std::collections::BTreeMap::new();
     let mut pairs = Vec::new();
     for (admitted, definitions) in views {
-        let admitted = census.admit(admitted, definitions)?;
+        let Some(admitted) = census.admit(admitted, definitions)? else {
+            continue;
+        };
         for (definition, key) in &definitions.dimensions {
+            bounds.poll()?;
             match dimensions.get(key) {
                 Some(held) if held != definition => return Err(Disagreement.into()),
                 Some(_) => {}
                 None => {
+                    reserve_ordered_row::<(NodeKey, DimensionPreimage)>(&mut scratch)?;
                     dimensions.insert(key.clone(), definition.checked_copy(bounds, storage)?);
                 }
             }
         }
         for (definition, key) in &definitions.units {
+            bounds.poll()?;
             match units.get(key) {
                 Some(held) if held != definition => return Err(Disagreement.into()),
                 Some(_) => {}
                 None => {
+                    reserve_ordered_row::<(NodeKey, UnitPreimage)>(&mut scratch)?;
                     units.insert(key.clone(), definition.checked_copy(bounds, storage)?);
                 }
             }
         }
-        owners.extend(definitions.owners.iter().cloned());
-        let mut view_keys = None;
+        for owner in &definitions.owners {
+            reserve_slot(&mut owners, &mut scratch)?;
+            reserve_ordered_row::<NodeOwner>(&mut scratch)?;
+            scratch.reserve_bytes(owner_text_bytes(owner))?;
+            owners.push(owner.clone());
+        }
         for node in &admitted.resolved_graph().nodes {
-            let Some(CheckedTerm::NominalBody(body)) = admitted.term(&node.node_id) else {
+            bounds.poll()?;
+            let CheckedTerm::NominalBody(body) = &node.body else {
                 continue;
             };
             let Some(([first, second], ratio)) = body.dimension_equivalence_details() else {
                 continue;
             };
-            let resolve = |operand: &CheckedDimensionOperand| {
-                let (owner, id) = match operand {
-                    CheckedDimensionOperand::Local(id) => (admitted, id),
-                    CheckedDimensionOperand::Package(reference) => (
-                        admitted
-                            .direct_dependencies()
-                            .find(|dependency| dependency.name() == reference.package.as_ref())
-                            .ok_or(Graph)?,
-                        reference.node.node_id(),
-                    ),
-                };
-                // Resolve in the exact owning package, never the importer's
-                // node table or a guessed transitive edge.
-                if owner.term(id).is_none()
-                    || !matches!(
-                        owner.node_kind(id),
-                        Some(CheckedNodeKind::ScalarType(
-                            filament_contract_model::ScalarTypeForm::Dimension
-                        ))
-                    )
-                {
-                    return Err(Graph.into());
-                }
-                wire_graph(owner, bounds, storage)?
-                    .key(id, bounds, storage)
-                    .map_err(wire)
-            };
             let ratio = rational(ratio, bounds, storage)?.ok_or(Graph)?;
             let pair = (
-                resolve(first)?,
-                resolve(second)?,
+                equivalence_operand(admitted, first, &mut scratch)?,
+                equivalence_operand(admitted, second, &mut scratch)?,
                 StorageBox::admitted(ratio, bounds, storage)?,
             );
-            if view_keys.is_none() {
-                view_keys = Some(wire_graph(admitted, bounds, storage)?);
-            }
-            let key = view_keys
-                .as_ref()
-                .ok_or(Graph)?
-                .key(&node.node_id, bounds, storage)
-                .map_err(wire)?;
+            let key = package_key(admitted, &node.node_id, &mut scratch)?;
             match equivalences.get(&key) {
                 Some(held) if *held != pair => return Err(Disagreement.into()),
                 Some(_) => {}
                 None => {
+                    reserve_ordered_row::<(NodeKey, (NodeKey, NodeKey, StorageBox<Rational>))>(
+                        &mut scratch,
+                    )?;
                     equivalences.insert(key, pair.clone());
                 }
             }
+            reserve_slot(&mut pairs, &mut scratch)?;
             pairs.push(pair);
         }
     }
