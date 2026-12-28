@@ -20,7 +20,7 @@ use fsl_bench::rss::peak_rss_kib;
 use fsl_bench::world::{Model, Operation, World};
 use fsl_cst::ParserContext;
 use fsl_replay::{InvariantClause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
-use stateright::{Checker, Model as StaterightModel};
+use stateright::{Checker, Model as StaterightModel, Property};
 
 const TLC_JAR_SHA256: &str = "660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8";
 const TLC_JAR_URL: &str =
@@ -159,6 +159,10 @@ impl StaterightModel for ByteModel {
 
     fn next_state(&self, _last_state: &Self::State, action: Self::Action) -> Option<Self::State> {
         Some(action.successor)
+    }
+
+    fn properties(&self) -> Vec<Property<Self>> {
+        vec![Property::always("enumerate-all-states", |_, _| true)]
     }
 }
 
