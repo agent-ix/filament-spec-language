@@ -673,7 +673,8 @@ impl<'a, 'e> Executor<'a, 'e> {
     pub fn store_value(&mut self, value: &Value) -> Result<i64, Stop> {
         store(&mut self.values, self.exec, value).map_err(|halt| match halt {
             Halt::Stop(stop) | Halt::LocatedStop(stop, _) => stop,
-            Halt::FamilyRefused(_)
+            Halt::MalformedNumber(..)
+            | Halt::FamilyRefused(_)
             | Halt::FamilyUndefined(_)
             | Halt::FamilyIncomplete(_)
             | Halt::Fault(_) => Stop::Physical(PhysicalStop::Capacity {
@@ -686,7 +687,8 @@ impl<'a, 'e> Executor<'a, 'e> {
     pub fn store_admitted_reference(&mut self, value: &ObjectReference) -> Result<i64, Stop> {
         store_admitted_reference(&mut self.values, self.exec, value).map_err(|halt| match halt {
             Halt::Stop(stop) | Halt::LocatedStop(stop, _) => stop,
-            Halt::FamilyRefused(_)
+            Halt::MalformedNumber(..)
+            | Halt::FamilyRefused(_)
             | Halt::FamilyUndefined(_)
             | Halt::FamilyIncomplete(_)
             | Halt::Fault(_) => Stop::Physical(PhysicalStop::Capacity {

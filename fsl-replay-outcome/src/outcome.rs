@@ -6082,7 +6082,14 @@ fn read_outcome_document_owned_in_context(
         .filter(|result| result["kind"] == "undefined")
     {
         check_undefined_detail(result, "reason", "/result")?;
-        if wire["operation"] == "execute" && result["reason"] == "malformed-number" {
+        if wire["operation"] == "execute" && result["reason"] != "malformed-number" {
+            if result.get("operation").is_some() {
+                return Err(OutcomeReadError::Schema(LocatedReason::new(
+                    "/result/operation",
+                    "only malformed-number carries a conversion catalog operation",
+                )));
+            }
+        } else if wire["operation"] == "execute" {
             if result["operation"]
                 .as_str()
                 .and_then(filament_checked::node::admitted_text_conversion_operation)

@@ -248,6 +248,23 @@ mod tests {
                 OutcomeReadError::Schema(located) if located.at == "/result/operation"
             ));
         }
+        let mut other = wire.clone();
+        let result = other["result"].as_object_mut().unwrap();
+        result.insert("reason".to_owned(), json!("division-by-zero"));
+        result.remove("detail");
+        result.remove("location");
+        let operation = result
+            .remove("operation")
+            .expect("the writer emits the conversion ID");
+        read_outcome_document(&encode_value(&other).unwrap())
+            .expect("another undefined reason has no conversion operation");
+        other["result"]["operation"] = operation;
+        let failure = read_outcome_document(&encode_value(&other).unwrap())
+            .expect_err("another undefined reason cannot carry a conversion operation");
+        assert!(matches!(
+            failure,
+            OutcomeReadError::Schema(located) if located.at == "/result/operation"
+        ));
     }
 
     #[test]
