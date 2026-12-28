@@ -579,7 +579,10 @@ fn linked_temporal_symbolic_parameter_model_decodes_transition_and_post_state() 
     let [step] = counterexample.prefix.as_slice() else {
         panic!("the one-step model produces exactly one prefix step");
     };
-    assert_eq!(step.transition.arguments(), &["70000"]);
+    assert_eq!(
+        step.transition.arguments(),
+        &[r#"{"type":"integer","value":"70000"}"#]
+    );
     assert!(
         step.post_state
             .as_bytes()
