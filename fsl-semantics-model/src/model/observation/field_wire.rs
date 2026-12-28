@@ -165,7 +165,7 @@ impl Encode for NodeWire<'_> {
                         }
                         RawNode::Reference(reference) => {
                             member_object(writer, "reference")?;
-                            string(writer, "population", &reference.population)?;
+                            string(writer, "population", reference.population.as_str())?;
                             string(writer, "key", &reference.key)?;
                             writer.end_object()?;
                             writer.end_object()?;

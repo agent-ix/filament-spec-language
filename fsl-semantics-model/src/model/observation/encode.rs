@@ -14,7 +14,7 @@ use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 
 use super::{
     fault, model_views, AdmissionFailure, ModelNormalizationLimits, ModelSelections, NativeKind,
-    RawNativeKind, RawNode, SnapshotValue,
+    RawNativeKind, SnapshotValue,
 };
 
 use crate::model::intake::ModelPackageInput;

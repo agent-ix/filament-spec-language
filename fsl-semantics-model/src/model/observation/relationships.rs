@@ -14,7 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 use std::sync::Arc;
 
-use filament_exact::{Bounds, EffectiveId, ObjectReference, PopulationId, StorageBudget, UniverseId};
+use filament_exact::{
+    Bounds, EffectiveId, ObjectReference, PopulationId, Stop, StorageBudget, UniverseId,
+};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::relationship_extent::{
     EndSide, NavigationRelationship, PopulationEntry, PopulationEnumerator, RelationshipEnd,
