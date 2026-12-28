@@ -26,8 +26,8 @@ use ix_trace_rs::implements;
 use crate::simulation::model::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 use crate::smt::expression::{Reader, Sym, Views};
 use crate::smt::layout::{
-    dummy_terms, translated_sort, value_term, value_terms, FieldSort, FieldTerms, StateCopy,
-    StateLayout, StateRef,
+    dummy_terms, translated_sort, value_terms, FieldSort, FieldTerms, StateCopy, StateLayout,
+    StateRef,
 };
 use crate::smt::script::{ChargedTerms, Script, Sort, Term};
 use crate::smt::{Measure, Refusal, SmtEncodingRefusal};

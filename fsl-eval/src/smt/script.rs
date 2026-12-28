@@ -681,11 +681,21 @@ impl Term {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, Stop> {
-        let constant = Self::constant(text, bounds, storage)?;
-        match &constant {
-            Self::Const(text) => Ok(Self::Raw(text.checked_copy(bounds, storage)?)),
-            _ => unreachable!("constant constructor returns Const"),
-        }
+        bounds.poll()?;
+        let text = text.as_ref();
+        let mut value = String::new();
+        let mut payload = storage.reserve(0)?;
+        grow_text(&mut value, &mut payload, text.len())?;
+        value.push_str(text);
+        StorageBox::admitted(
+            StoredText {
+                value,
+                _payload: payload,
+            },
+            bounds,
+            storage,
+        )
+        .map(Self::Raw)
     }
 
     /// Whether this term is the Boolean constant `value`.
