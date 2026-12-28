@@ -268,6 +268,7 @@ impl RuntimeValuePathWire {
     pub(crate) fn write_canonical<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), ValueWireError> {
         writer.begin_object()?;
         writer.name("kind")?;
@@ -287,7 +288,7 @@ impl RuntimeValuePathWire {
         writer.name("steps")?;
         writer.begin_array()?;
         for step in &self.steps {
-            step.write_canonical(writer)?;
+            step.write_canonical(writer, storage)?;
         }
         writer.end_array()?;
         Ok(writer.end_object()?)
@@ -1012,6 +1013,7 @@ impl StepWire {
     fn write_canonical<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), ValueWireError> {
         writer.begin_object()?;
         match self {
@@ -1039,6 +1041,12 @@ impl StepWire {
             }
             Self::MapKey { key } => {
                 writer.name("key")?;
+                let scratch = key
+                    .get()
+                    .len()
+                    .checked_mul(16)
+                    .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
+                let _lease = storage.reserve(filament_exact::length_amount(scratch))?;
                 let document = filament_canonical::read(key.get().as_bytes(), u64::MAX)?;
                 document.root().encode_into(writer)?;
                 writer.name("tag")?;
@@ -1261,10 +1269,6 @@ impl RuntimeValuePathWire {
         before(bound).map_err(PathProjectionError::Admission)?;
         let keys = Self::map_key_wire_bytes(path, w)?;
         before(keys).map_err(PathProjectionError::Admission)?;
-        let key_parse_scratch = keys
-            .checked_mul(16)
-            .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
-        before(key_parse_scratch).map_err(PathProjectionError::Admission)?;
         Ok(Self::of(path, w)?)
     }
 

@@ -536,7 +536,8 @@ impl filament_eval::result_wire::ResultLeaf<filament_eval::FamilyResult> for Fam
                 writer.bool(fields_available)?;
                 write_optional_index(index, writer)?;
                 if let Some(path) = path {
-                    path.write_canonical(writer).map_err(value_wire_error)?;
+                    path.write_canonical(writer, self.storage)
+                        .map_err(value_wire_error)?;
                 } else {
                     writer.null()?;
                 }
