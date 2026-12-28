@@ -1955,6 +1955,7 @@ mod tests {
         enum Derived {
             Bool(Term),
             Int(Term),
+            String(String),
             Exact(super::ExactKind, Term),
             Option { present: Term, value: Box<Derived> },
             Object(usize),
@@ -1965,6 +1966,7 @@ mod tests {
             match sym {
                 Sym::Bool(term) => Derived::Bool(copy(term)),
                 Sym::Int(term) => Derived::Int(copy(term)),
+                Sym::String(value) => Derived::String(value.clone()),
                 Sym::Exact(kind, term) => Derived::Exact(*kind, copy(term)),
                 Sym::Option { present, value } => Derived::Option {
                     present: copy(present),

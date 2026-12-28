@@ -833,7 +833,7 @@ fn a_refinement_step_encodes_a_large_range_parameter_symbolically() {
             &cas_refines_counter_add(),
             "step Impl::Counter::peek -> stutter;\n",
             "step Impl::Counter::peek -> stutter;\n\
-             step Impl::Counter::widen -> Spec::Counter::add(self, n);\n",
+             step Impl::Counter::widen -> Spec::Counter::add(self, n mod 2);\n",
         ),
     );
     let widen = row_of(&world, "widen");
@@ -845,11 +845,14 @@ fn a_refinement_step_encodes_a_large_range_parameter_symbolically() {
             .filter(|line| line.starts_with("(assert "))
             .last()
             .expect("the row disjunction is asserted");
+        let transition_parameter = "(>= s0.a0.o8.p0 0)";
+        let mapping_parameter = "(mod s0.a0.o8.p0 2)";
         assert!(
             text.starts_with("(set-logic LIA)\n")
-                && text.contains("(declare-const s0.a0.o1.p0 Int)")
-                && text.contains("(<= s0.a0.o1.p0 70000)")
-                && row_assertion.matches("s0.a0.o1.p0").count() >= 2,
+                && text.contains("(declare-const s0.a0.o8.p0 Int)")
+                && text.contains("(<= s0.a0.o8.p0 70000)")
+                && row_assertion.contains(transition_parameter)
+                && row_assertion.contains(mapping_parameter),
             "{text}"
         );
     });

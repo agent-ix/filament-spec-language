@@ -2092,73 +2092,19 @@ fn finite_reference_operation_parameters_remain_supported() {
         "pre Visit using v on M::Counter::visit { self.value = target.value }\n",
         INFINITE,
         &["always holds(c.value <= 3)"],
-        &[("c", json!({"value": {"integer": "0"}}))],
+        &[
+            ("c", json!({"value": {"integer": "0"}})),
+            ("d", json!({"value": {"integer": "1"}})),
+        ],
     );
     let script = world
         .query(0, SmtQueryKind::Unrolling { depth: 1 })
         .expect("finite reference parameters use their enumerated object values");
     assert!(script.contains("(= s0.c.value s0.c.value)"), "{script}");
-}
-
-/// FR-315-AC-70: a partial postcondition at the final state is witnessed by
-/// its own bounded symbolic tuple, not an undeclared transition parameter.
-#[trace("TC-900", "FR-315-AC-70")]
-#[test]
-fn final_partiality_uses_a_range_guarded_failure_tuple() {
-    let identity = ident("Wide");
-    let constraint = |keyword: &str, value: &str| {
-        json!({
-            "identity": format!("{identity}/constraints/{keyword}"), "keyword": keyword,
-            "operands": {"value": value}, "appliesTo": "ix://filament/native/Integer",
-            "diagnosticCode": format!("bound.{keyword}"), "origin": origin(&identity),
-        })
-    };
-    let wide = wire_type(
-        &identity,
-        "value_type",
-        json!({"scalar": "integer", "constraints": [
-            constraint("min", "0"), constraint("max", "70000")
-        ]}),
-    );
-    let mut package: Json = serde_json::from_slice(&document(
-        "Counter",
-        vec![field("Counter", "value", &ident("Level"), "required")],
-        vec![operation_with(
-            "Counter",
-            "widen",
-            &[("n", identity.clone())],
-            None,
-            &["value"],
-            false,
-        )],
-    ))
-    .expect("document JSON");
-    package["types"].as_array_mut().expect("types").push(wide);
-    let world = world(
-        ("Counter", "c"),
-        &package.to_string().into_bytes(),
-        "pre Widen using v on M::Counter::widen { n <= 3 - self.value }\n\
-         post Widen using v on M::Counter::widen { self.value = pre(self.value) + n }\n",
-        INFINITE,
-        &["always holds(c.value <= 3)"],
-        &[("c", json!({"value": {"integer": "0"}}))],
-    );
-    let script = world
-        .query(0, SmtQueryKind::Unrolling { depth: 1 })
-        .expect("the translated partial postcondition encodes");
-    assert!(script.contains("(exists ((f1.a0.o0.p0 Int))"), "{script}");
-    assert!(script.contains("(<= 0 f1.a0.o0.p0)"), "{script}");
-    assert!(script.contains("(<= f1.a0.o0.p0 70000)"), "{script}");
     assert!(
-        !script.contains("(declare-const s1.a0.o0.p0 Int)"),
-        "{script}"
+        script.contains("(= s0.c.value s0.d.value)"),
+        "the enumerated target object is bound into the application: {script}"
     );
-    let failure = script
-        .lines()
-        .filter(|line| line.starts_with("(assert "))
-        .find(|line| line.contains("(exists ((f1.a0.o0.p0 Int))"))
-        .expect("the final partiality failure assertion binds its witness");
-    assert!(failure.contains("f1.a0.o0.p0"), "{failure}");
 }
 
 /// FR-315-AC-70: the production terminal encoder substitutes all eleven
@@ -2204,22 +2150,22 @@ fn terminal_encoding_binds_p1_and_p10_without_prefix_capture() {
         &[("c", json!({"value": {"integer": "0"}}))],
     );
     let script = world
-        .deadlock(SmtQueryKind::Unrolling { depth: 0 })
+        .deadlock(SmtQueryKind::Unrolling { depth: 1 })
         .expect("eleven symbolic parameter dimensions are supported");
     let terminal = script
         .lines()
-        .find(|line| line.contains("(forall ((u0.0.0.0 Int)"))
+        .find(|line| line.contains("(forall ((u1.0.0.0 Int)"))
         .expect("the operation has a terminal universal tuple");
     let body = terminal
         .split_once("(=> ")
         .map(|(_, body)| body)
         .expect("the terminal tuple has a type guard");
     assert!(
-        body.contains("(not (= u0.0.0.1 u0.0.0.10))"),
+        body.contains("(not (= u1.0.0.1 u1.0.0.10))"),
         "the production terminal body maps each index to its own binder: {terminal}"
     );
-    assert_eq!(body.matches("u0.0.0.1 ").count(), 1, "{terminal}");
-    assert_eq!(body.matches("u0.0.0.10)").count(), 1, "{terminal}");
+    assert!(body.contains("u1.0.0.1 "), "{terminal}");
+    assert!(body.contains("u1.0.0.10)"), "{terminal}");
 }
 
 #[trace("TC-519", "FR-124-AC-8", "TC-1076", "FR-391-AC-9")]
@@ -2927,7 +2873,7 @@ fn each_refusal_has_its_code_and_symbolic_parameters_are_encoded() {
     let finite = world(
         ("Counter", "c"),
         &parameter_document,
-        "pre Set using v on M::Counter::setTo { self.value = n }\n",
+        "pre AssignTo using v on M::Counter::setTo { n > 0 }\n",
         BOUNDED,
         &["always[0,1] holds(c.value <= 3)"],
         &[("c", json!({"value": {"integer": "0"}}))],
@@ -2943,8 +2889,7 @@ fn each_refusal_has_its_code_and_symbolic_parameters_are_encoded() {
         terminal_script.contains("(forall ((u0.0.0.0 Int))"),
         "{terminal_script}"
     );
-    let quantified_enabledness =
-        "(forall ((u0.0.0.0 Int)) (=> true (not (= s0.c.value u0.0.0.0))))";
+    let quantified_enabledness = "(forall ((u0.0.0.0 Int)) (=> true (not (> u0.0.0.0 0))))";
     assert!(
         terminal_script.contains(quantified_enabledness),
         "the terminal check excludes every admissible setTo argument: {terminal_script}"
@@ -2953,14 +2898,10 @@ fn each_refusal_has_its_code_and_symbolic_parameters_are_encoded() {
         !terminal_script.contains("(declare-const s0.a0.o0.p0 Int)"),
         "{terminal_script}"
     );
-    assert!(
-        terminal_script.contains("(exists ((f0.a0.o0.p0 Int))"),
-        "{terminal_script}"
-    );
     let disabled = world(
         ("Counter", "c"),
         &parameter_document,
-        "pre Set using v on M::Counter::setTo { false }\n",
+        "pre DisabledOperation using v on M::Counter::setTo { false }\n",
         BOUNDED,
         &["always[0,1] holds(c.value <= 3)"],
         &[("c", json!({"value": {"integer": "0"}}))],

@@ -823,57 +823,15 @@ impl<'s, 'a> Application<'s, 'a> {
                 Some((index, sort))
             })
             .collect();
-        if symbolic.is_empty() {
-            return Ok(failure);
-        }
-        let mut declarations = Vec::new();
-        let mut ranges = Vec::new();
-        let mut body = failure.text(route.0, route.1)?;
-        let mut substitutions = Vec::new();
-        for (index, sort) in symbolic {
-            let free = format!(
-                "{}.a{}.o{}.p{}",
-                copy.parameter_name(),
-                self.receiver,
-                self.operation_index,
-                index
-            );
-            let bound = format!(
-                "f{}.a{}.o{}.p{}",
-                copy.name().strip_prefix('s').unwrap_or(copy.name()),
-                self.receiver,
-                self.operation_index,
-                index
-            );
-            substitutions.push((free, bound.clone()));
-            match sort {
-                FieldSort::Bool => declarations.push(format!("({bound} Bool)")),
-                FieldSort::Int(range) => {
-                    declarations.push(format!("({bound} Int)"));
-                    if let Some((lower, upper)) = range {
-                        ranges
-                            .push(Term::constant(&bound).within(&lower, &upper, route.0, route.1)?);
-                    }
-                }
-                FieldSort::Exact(_) => {
-                    return Err(Refusal::OutOfFragment {
-                        form: "a symbolic partiality witness without an SMT sort",
-                        locus: crate::smt::refusal::ExpressionLocus {
-                            clause: self.operation.name.clone(),
-                            node: 0,
-                            component: Some("parameter".to_owned()),
-                        },
-                    }
-                    .into());
-                }
-            }
-        }
-        body = substitute_symbols(&body, &substitutions);
-        let guard = Term::all(ranges).text(route.0, route.1)?;
-        Ok(Term::raw(format!(
-            "(exists ({}) (and {guard} {body}))",
-            declarations.join(" ")
-        )))
+        failure_witness_for_symbols(
+            failure,
+            &symbolic,
+            self.receiver,
+            self.operation_index,
+            &self.operation.name,
+            copy,
+            route,
+        )
     }
 
     #[implements("FR-315-AC-70")]
@@ -933,7 +891,17 @@ impl<'s, 'a> Application<'s, 'a> {
                 self.operation_index,
                 index
             );
-            let bound = format!("u0.{}.{}.{}", self.receiver, self.operation_index, index);
+            let position = copy
+                .name()
+                .strip_prefix('s')
+                .unwrap_or(copy.name())
+                .split('.')
+                .next()
+                .unwrap_or(copy.name());
+            let bound = format!(
+                "u{position}.{}.{}.{}",
+                self.receiver, self.operation_index, index
+            );
             substitutions.push((free, bound.clone()));
             match sort {
                 FieldSort::Bool => declarations.push(format!("({bound} Bool)")),
@@ -1021,6 +989,70 @@ impl<'s, 'a> Application<'s, 'a> {
     }
 }
 
+/// Bind the symbolic parameters occurring in a partial-application failure
+/// to one independent, range-guarded tuple.
+fn failure_witness_for_symbols(
+    failure: Term,
+    symbolic: &[(usize, FieldSort)],
+    receiver: usize,
+    operation_index: usize,
+    operation_name: &str,
+    copy: &StateCopy,
+    route: (&Bounds, &StorageBudget),
+) -> Result<Term, SmtEncodingRefusal> {
+    if failure.is_truth(false) || symbolic.is_empty() {
+        return Ok(failure);
+    }
+    let position = copy
+        .name()
+        .strip_prefix('s')
+        .unwrap_or(copy.name())
+        .split('.')
+        .next()
+        .unwrap_or(copy.name());
+    let mut declarations = Vec::new();
+    let mut ranges = Vec::new();
+    let mut body = failure.text(route.0, route.1)?;
+    let mut substitutions = Vec::new();
+    for (index, sort) in symbolic {
+        let free = format!(
+            "{}.a{}.o{}.p{}",
+            copy.parameter_name(),
+            receiver,
+            operation_index,
+            index
+        );
+        let bound = format!("f{position}.a{receiver}.o{operation_index}.p{index}");
+        substitutions.push((free, bound.clone()));
+        match sort {
+            FieldSort::Bool => declarations.push(format!("({bound} Bool)")),
+            FieldSort::Int(range) => {
+                declarations.push(format!("({bound} Int)"));
+                if let Some((lower, upper)) = range {
+                    ranges.push(Term::constant(&bound).within(lower, upper, route.0, route.1)?);
+                }
+            }
+            FieldSort::Exact(_) => {
+                return Err(Refusal::OutOfFragment {
+                    form: "a symbolic partiality witness without an SMT sort",
+                    locus: crate::smt::refusal::ExpressionLocus {
+                        clause: operation_name.to_owned(),
+                        node: 0,
+                        component: Some("parameter".to_owned()),
+                    },
+                }
+                .into());
+            }
+        }
+    }
+    body = substitute_symbols(&body, &substitutions);
+    let guard = Term::all(ranges).text(route.0, route.1)?;
+    Ok(Term::raw(format!(
+        "(exists ({}) (and {guard} {body}))",
+        declarations.join(" ")
+    )))
+}
+
 /// Replace complete SMT-LIB symbols, never a prefix inside another symbol.
 fn replace_symbol(source: &str, needle: &str, replacement: &str) -> String {
     let mut result = String::with_capacity(source.len());
@@ -1068,7 +1100,8 @@ fn substitute_symbols(source: &str, substitutions: &[(String, String)]) -> Strin
 
 #[cfg(test)]
 mod symbolic_parameter_tests {
-    use super::substitute_symbols;
+    use super::{failure_witness_for_symbols, substitute_symbols, FieldSort, StateCopy, Term};
+    use filament_exact::{Integer, StorageBox};
     use ix_trace_rs::trace;
 
     #[trace("TC-900", "FR-315-AC-70")]
@@ -1083,6 +1116,38 @@ mod symbolic_parameter_tests {
             ],
         );
         assert_eq!(bound, "(and (= u0.0.0.1 1) (= u0.0.0.10 2))");
+    }
+
+    /// FR-315-AC-70: the final failure is existential over its own bounded
+    /// tuple, so an induction premise excludes every failing argument even
+    /// when the transition tuple has a different defined value.
+    #[trace("TC-900", "FR-315-AC-70")]
+    #[test]
+    fn partiality_failure_binds_an_independent_range_guarded_tuple() {
+        let (bounds, storage) = crate::test_support::context();
+        let lower = StorageBox::admitted(Integer::from(0_i64), &bounds, &storage)
+            .expect("range endpoint is admitted");
+        let upper = StorageBox::admitted(Integer::from(70_000_i64), &bounds, &storage)
+            .expect("range endpoint is admitted");
+        let failure = Term::raw("(= s0.a0.o0.p0 70000)");
+        let witness = failure_witness_for_symbols(
+            failure,
+            &[(0, FieldSort::Int(Some((lower, upper))))],
+            0,
+            0,
+            "widen",
+            &StateCopy::at(0),
+            (&bounds, &storage),
+        )
+        .expect("the translated parameter has a bounded Int sort");
+        let expected = "(exists ((f0.a0.o0.p0 Int)) (and (and (<= 0 f0.a0.o0.p0) (<= f0.a0.o0.p0 70000)) (= f0.a0.o0.p0 70000)))";
+        let text = witness.text(&bounds, &storage).expect("the witness prints");
+        assert_eq!(text, expected);
+        let premise = std::ops::Not::not(witness)
+            .text(&bounds, &storage)
+            .expect("the induction premise prints");
+        assert_eq!(premise, format!("(not {expected})"));
+        assert!(!text.contains("s0.a0.o0.p0"));
     }
 }
 

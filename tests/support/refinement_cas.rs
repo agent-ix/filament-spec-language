@@ -616,7 +616,7 @@ pub fn unit_text(
          model Third = \"{THIRD}\";\n\
          {}\
          {}\
-         {}{}{}{}{refinement}\n",
+         {}{}{}{}{}{refinement}\n",
         workers,
         if variant.fairness_toggle {
             "pre CanInc using v on Spec::Counter::inc { self.value = 1 }\n\
@@ -656,6 +656,11 @@ pub fn unit_text(
         if variant.add {
             "pre CanAdd using v on Spec::Counter::add { self.value + n <= 2 }\n\
              post Add using v on Spec::Counter::add { pre(self.value) < 2 and self.value = pre(self.value) + n }\n"
+        } else {
+            ""
+        },
+        if variant.wide {
+            "pre WidenNonnegative using v on Impl::Counter::widen { n >= 0 }\n"
         } else {
             ""
         },

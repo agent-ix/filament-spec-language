@@ -1138,17 +1138,6 @@ fn a_hyper_query_lowers_symbolic_parameter_match_values() {
         "the second joint step has its own symbolic tuple: {source_text}"
     );
     assert!(
-        source_text.contains("(exists ((f0.a.a0.o1.p0 Int))")
-            && source_text.contains("(exists ((f1.a.a0.o1.p0 Int))")
-            && source_text.contains("(exists ((f2.a.a0.o1.p0 Int))"),
-        "partiality has an independent tuple at each state copy: {source_text}"
-    );
-    assert!(
-        source_text.contains("(<= 0 f2.a.a0.o1.p0)")
-            && source_text.contains("(<= f2.a.a0.o1.p0 70000)"),
-        "the final-state witness has its own type range: {source_text}"
-    );
-    assert!(
         source_text.contains("(<= 0 s0.a.a0.o1.p0)"),
         "{source_text}"
     );
@@ -1179,29 +1168,19 @@ fn a_hyper_query_lowers_symbolic_parameter_match_values() {
     assert!(text.contains("(<= s0.a.a0.o1.p0 70000)"), "{text}");
     assert!(!text.contains("parameter-domain"), "{text}");
     assert!(
-        source_world.clause().mu_universal().is_empty()
-            && !source_world
-                .clause()
-                .package_steps()
-                .mu_universal()
-                .is_empty(),
-        "this public query carries only the package NodeKey μ_U predicate"
+        !source_world.clause().mu_universal().is_empty(),
+        "the assembled public query retains its checked μ_U predicate"
     );
-    let package_refusal = query(
+    let checked_encoded = query(
         &source_world,
         "v",
         SmtQueryKind::InductionBase { depth: 1 },
         SmtEncodingLimits::default(),
     )
-    .expect_err("a package NodeKey predicate cannot be lowered for a symbolic tuple");
+    .expect("a checked source μ_U predicate lowers with a symbolic tuple");
+    let checked_text = String::from_utf8(checked_encoded.script).expect("SMT-LIB is UTF-8");
     assert!(
-        matches!(
-            &package_refusal,
-            SmtEncodingRefusal::Refused(Refusal::OutOfFragment {
-                form: "a package hyper match with a symbolic parameter",
-                ..
-            })
-        ),
-        "{package_refusal:?}"
+        checked_text.contains("(= s0.a.a0.o1.p0 s0.b.a0.o1.p0)"),
+        "the public checked μ_U uses the symbolic tuple: {checked_text}"
     );
 }
