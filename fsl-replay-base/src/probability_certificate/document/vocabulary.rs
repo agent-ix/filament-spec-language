@@ -138,38 +138,32 @@ impl ProbabilityDocumentLimits {
     /// `max_precision_bits` when its widened term is the binding one,
     /// otherwise `max_rational_bits` (FR-255).
     pub fn interval_scalar_setting(limits: &ExactProbLimits) -> (ModelCheckLimit, u64) {
+        let (limit, value, _) = Self::interval_scalar_setting_with_scale(limits);
+        (limit, value)
+    }
+
+    /// The selected setting together with the document's scalar expansion
+    /// scale, so producer stop projection follows the same bound calculation.
+    pub fn interval_scalar_setting_with_scale(
+        limits: &ExactProbLimits,
+    ) -> (ModelCheckLimit, u64, u64) {
         let widened =
             INTERVAL_BITS_PER_PRECISION_BIT.saturating_mul(u64::from(limits.max_precision_bits));
         if widened > limits.max_rational_bits {
             (
                 ModelCheckLimit::ExactProbMaxPrecisionBits,
                 u64::from(limits.max_precision_bits),
+                INTERVAL_BITS_PER_PRECISION_BIT,
             )
         } else {
             (
                 ModelCheckLimit::ExactProbMaxRationalBits,
                 limits.max_rational_bits,
+                INTERVAL_BITS_PER_PRECISION_BIT,
             )
         }
     }
 
-    /// Project a scalar bit requirement onto the active interval precision
-    /// bound, preserving whether the raw requirement was exact or a lower
-    /// bound. An unrepresentable scalar requirement remains a conservative
-    /// lower bound after scaling.
-    pub fn interval_scalar_needed(needed: filament_exact::Needed) -> filament_exact::Needed {
-        match needed {
-            filament_exact::Needed::Exact(bits) => {
-                filament_exact::Needed::Exact(bits.div_ceil(INTERVAL_BITS_PER_PRECISION_BIT))
-            }
-            filament_exact::Needed::AtLeast(bits) => {
-                filament_exact::Needed::AtLeast(bits.div_ceil(INTERVAL_BITS_PER_PRECISION_BIT))
-            }
-            filament_exact::Needed::Unrepresentable => {
-                filament_exact::Needed::AtLeast(u64::MAX / INTERVAL_BITS_PER_PRECISION_BIT + 1)
-            }
-        }
-    }
 }
 
 /// The two workload states EN-5 refuses until the standard rules between FR-204's

@@ -1073,8 +1073,6 @@ pub use certificate::simulation::{
     check_simulation_certificate, CertifiedEdge, CertifiedPosition, EvaluationOutcome, FailedStep,
     SimulationCertificate, SimulationCertificateRequest, SimulationRefusal, UndeterminedStep,
 };
-#[cfg(feature = "test-support")]
-pub use certificate::smt::check_exact_authored_induction_candidate_proof;
 pub use certificate::smt::{
     check_authored_induction_smt_proof, check_exact_authored_induction_smt_proof,
     check_refinement_smt_proof, check_smt_proof, AuthoredInductionSmtCertificate, ProofFormat,

@@ -386,7 +386,7 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
             (domain, true) if is_exact_domain(domain) => {
                 let (package, supply) =
                     request.authored_induction_handoff().ok_or(Refusal::Scope)?;
-                let sidecars = AuthoredInductionSidecars::from_handoff(supply, exec.bounds())
+                let sidecars = producer_sidecars_from_handoff(supply, exec.bounds())
                     .map_err(sidecar_refusal)?;
                 require_verified(check_exact_authored_induction_smt_proof(
                     package,
@@ -859,6 +859,43 @@ fn sidecar_refusal(refusal: AuthoredInductionSidecarRefusal) -> InductionEvidenc
         MissingEquality | EqualityMismatch => InductionEvidenceRefusal::ScopeMismatch("equality"),
         Stopped(stop) => InductionEvidenceRefusal::Stopped(stop),
     }
+}
+
+#[implements("FR-621-AC-51")]
+fn producer_sidecars_from_handoff(
+    supply: HandoffSupply<'_>,
+    bounds: &filament_exact::Bounds,
+) -> Result<AuthoredInductionSidecars, AuthoredInductionSidecarRefusal> {
+    use AuthoredInductionSidecarRefusal::*;
+
+    bounds.poll().map_err(Stopped)?;
+    if supply.identities.is_empty() {
+        return Err(MissingIdentities);
+    }
+    let equality = supply
+        .equality
+        .filter(|bytes| !bytes.is_empty())
+        .ok_or(MissingEquality)?;
+
+    fn digest(
+        bytes: &[u8],
+        bounds: &filament_exact::Bounds,
+    ) -> Result<[u8; 32], AuthoredInductionSidecarRefusal> {
+        use AuthoredInductionSidecarRefusal::Stopped;
+
+        let mut digest = Sha256::new();
+        for chunk in bytes.chunks(64 * 1024) {
+            bounds.poll().map_err(Stopped)?;
+            digest.update(chunk);
+        }
+        bounds.poll().map_err(Stopped)?;
+        Ok(digest.finalize().into())
+    }
+
+    Ok(AuthoredInductionSidecars::from_sha256(
+        digest(supply.identities, bounds)?,
+        digest(equality, bounds)?,
+    ))
 }
 
 // The attribute default handles omission. A present field must be a typed
