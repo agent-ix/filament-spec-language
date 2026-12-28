@@ -80,9 +80,9 @@ fn production(c: &mut Criterion) {
             .expect("native state has measurable retained storage");
         let descriptor_bytes = layout.estimated_descriptor_bytes();
         let row_bytes = layout.packed_row_bytes();
-        let packed = measured_production_rows(&layout, &state, &bounds, 1_000);
+        let packed_samples = measured_production_rows(&layout, &state, &bounds, 1_000);
         let retained = [1_usize, 100, 1_000].map(|states| {
-            let (arena_bytes, handle_bytes) = packed[states - 1];
+            let (arena_bytes, handle_bytes) = packed_samples[states - 1];
             (
                 states,
                 native_state_bytes.saturating_mul(states),
