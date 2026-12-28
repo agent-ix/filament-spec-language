@@ -108,30 +108,30 @@ impl PackedModelSnapshot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct PackedPopulation {
-    key: DeclarationKey,
-    objects: Vec<PackedObject>,
+pub(super) struct PackedPopulation {
+    pub(super) key: DeclarationKey,
+    pub(super) objects: Vec<PackedObject>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct PackedObject {
-    key: String,
+pub(super) struct PackedObject {
+    pub(super) key: String,
     variants: Vec<PackedObjectType>,
     type_bits: u8,
     payload_bits: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct PackedObjectType {
-    identity: DeclarationKey,
-    fields: Vec<PackedField>,
+pub(super) struct PackedObjectType {
+    pub(super) identity: DeclarationKey,
+    pub(super) fields: Vec<PackedField>,
     bit_len: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct PackedField {
+pub(super) struct PackedField {
     key: DeclarationKey,
-    name: String,
+    pub(super) name: String,
     optional: bool,
     value: PackedValueType,
 }
@@ -141,6 +141,56 @@ impl PackedField {
         self.value
             .bit_len()?
             .checked_add(usize::from(self.optional))
+    }
+
+    /// The outer option indicates a malformed row. The inner option is field
+    /// presence and is separate from a present field whose value is `None`.
+    pub(super) fn read_projected(
+        &self,
+        reader: &mut BitReader<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Option<Value>>, Stop> {
+        if self.optional {
+            match reader.read_bit() {
+                Some(true) => {}
+                Some(false) => {
+                    return Ok(self
+                        .value
+                        .bit_len()
+                        .and_then(|bits| reader.skip(bits))
+                        .map(|()| None))
+                }
+                None => return Ok(None),
+            }
+        }
+        self.value
+            .unpack(reader, bounds, storage)
+            .map(|value| value.map(Some))
+    }
+}
+
+impl PackedObject {
+    /// Return a reader restricted to this active variant's payload. Advance
+    /// the parent reader by the entire slot, including inactive padding.
+    pub(super) fn project<'a, 'b>(
+        &'a self,
+        reader: &mut BitReader<'b>,
+    ) -> Option<Option<(&'a PackedObjectType, BitReader<'b>)>> {
+        if !reader.read_bit()? {
+            reader.skip(usize::from(self.type_bits) + self.payload_bits)?;
+            return Some(None);
+        }
+        let tag = usize::try_from(reader.read(self.type_bits)?).ok()?;
+        let variant = self.variants.get(tag)?;
+        let end = reader.bit_index.checked_add(variant.bit_len)?;
+        let payload = BitReader {
+            bytes: reader.bytes,
+            bit_len: end,
+            bit_index: reader.bit_index,
+        };
+        reader.skip(self.payload_bits)?;
+        (end <= reader.bit_index).then_some(Some((variant, payload)))
     }
 }
 
@@ -170,6 +220,18 @@ enum PackedValueType {
 }
 
 impl PackedLayout {
+    pub(super) fn project<'a, 'b>(
+        &'a self,
+        bytes: &'b [u8],
+    ) -> Option<(&'a [PackedPopulation], BitReader<'b>)> {
+        (bytes.len() == self.bit_len.div_ceil(8)).then(|| {
+            (
+                self.populations.as_slice(),
+                BitReader::new(bytes, self.bit_len),
+            )
+        })
+    }
+
     /// Export the exact packed bit layout as an immutable native-kernel
     /// descriptor. The fixed object identities live beside runtime presence
     /// and variant bits; neither is inferred from the other.
@@ -1029,13 +1091,17 @@ impl BitWriter {
     }
 }
 
-struct BitReader<'a> {
+pub(super) struct BitReader<'a> {
     bytes: &'a [u8],
     bit_len: usize,
     bit_index: usize,
 }
 
 impl<'a> BitReader<'a> {
+    pub(super) fn exhausted(&self) -> bool {
+        self.bit_index == self.bit_len
+    }
+
     fn new(bytes: &'a [u8], bit_len: usize) -> Self {
         Self {
             bytes,

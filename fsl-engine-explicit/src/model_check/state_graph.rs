@@ -1058,6 +1058,7 @@ pub fn check_state_graph_with_accounting(
         limits: &request.limits,
         horizon: request.max_depth,
         budgets,
+        workers: request.workers,
         views: &views,
         constraint: request.reductions.constraint.as_deref(),
         deadlock_freedom: request.deadlock_freedom,

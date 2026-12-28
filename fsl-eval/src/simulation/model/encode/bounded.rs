@@ -1354,6 +1354,31 @@ fn project_model_bytes(
     sink.finish_bytes()
 }
 
+#[implements("FR-101-AC-2", "FR-1070-AC-1")]
+pub(in crate::simulation::model) fn native_packed_bytes<'k>(
+    model: &StateModel,
+    typing: Typing<'_>,
+    layout: &super::super::packed::PackedLayout,
+    bytes: &[u8],
+    identity: IdentityLimits,
+    ctx: &impl KeyRoute<'k>,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let scope = Scope::admitted(identity, ctx);
+    let mut sink = Bounded::new(&scope);
+    scope.poll()?;
+    projection::project_native_packed_state(
+        &mut sink,
+        model,
+        typing,
+        layout,
+        bytes,
+        scope.admission.bounds(),
+        scope.admission.storage(),
+    )?;
+    scope.poll()?;
+    sink.finish_bytes()
+}
+
 #[implements("FR-196-AC-25")]
 pub(crate) fn pending_bytes<'k>(
     scheduled: &super::super::ScheduledIdentity,

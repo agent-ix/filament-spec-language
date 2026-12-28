@@ -31,7 +31,8 @@
 //! with the canonical breadth-first path to it.
 
 use ix_trace_rs::implements;
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
 
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::location::ExpressionLocation;
@@ -66,7 +67,9 @@ use super::{
     cancelled, expansion_stop, kernel_halt, stopped, Budgets, ExploredStateGraph, GraphEdge,
     GraphNode, GraphStats, Halt, InstanceView, ParentLink, PredicateLabel, StateGraphNodeIndex,
 };
-use crate::model_check::check::{key_refusal, stopped_refusal, widen, EN1_STATE_OVERHEAD_BYTES};
+use crate::model_check::check::{
+    key_refusal, parallel_map, stopped_refusal, widen, EN1_STATE_OVERHEAD_BYTES,
+};
 use crate::model_check::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use crate::model_check::initial::{admit_initial, Refused};
 use crate::model_check::refusal::fault;
@@ -251,6 +254,7 @@ pub(super) struct Exploration<'r, 'a, 'v> {
     pub(super) limits: &'r ModelCheckLimits,
     pub(super) horizon: Option<usize>,
     pub(super) budgets: Budgets,
+    pub(super) workers: usize,
     pub(super) views: &'r [Vec<InstanceView<'v>>],
     /// The selected state constraint, which the pre-check resolved.
     pub(super) constraint: Option<&'r str>,
@@ -842,7 +846,13 @@ impl Exploration<'_, '_, '_> {
             let identity = self.record_identity(key.as_bytes(), walk, accounting.as_deref_mut());
             successors.push((order, key, identity, transition, state, permutation));
         }
-        successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+        if self.workers == 1 || self.spill_memory_ceiling_bytes.is_some() {
+            successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+        } else {
+            sort_worker_keys(&mut successors, self.workers, |row| {
+                (row.0.as_ref(), row.1.as_bytes())
+            });
+        }
         let root = walk.graph.root[at];
         let selected = if let Some(por) = self.por {
             let mut enabled: Vec<_> = successors
@@ -1224,6 +1234,57 @@ impl Exploration<'_, '_, '_> {
                 },
             },
         })
+    }
+}
+
+/// Order the completed parent expansion. Workers borrow only immutable key
+/// bytes. They cannot evaluate letters, dispatch candidates, or reserve from
+/// the caller's budget. The FIFO coordinator consumes the merged order.
+#[implements("FR-101-AC-1")]
+fn sort_worker_keys<T>(rows: &mut [T], workers: usize, bytes: impl Fn(&T) -> (&[u8], &[u8])) {
+    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let workers = workers.min(available).min(rows.len());
+    if workers <= 1 {
+        rows.sort_by(|left, right| bytes(left).cmp(&bytes(right)));
+        return;
+    }
+
+    let keys = rows.iter().map(bytes).collect::<Vec<_>>();
+    let mut start = 0;
+    let ranges = (0..workers)
+        .map(|worker| {
+            let width = keys.len() / workers + usize::from(worker < keys.len() % workers);
+            let range = start..start + width;
+            start = range.end;
+            range
+        })
+        .collect();
+    let mut sorted = parallel_map(ranges, workers, |range: &std::ops::Range<usize>| {
+        let mut indices = range.clone().collect::<Vec<_>>();
+        indices.sort_unstable_by_key(|&index| (keys[index], index));
+        indices.into_iter()
+    });
+    let mut heads = BinaryHeap::with_capacity(workers);
+    for (worker, sorted) in sorted.iter_mut().enumerate() {
+        if let Some(index) = sorted.next() {
+            heads.push(Reverse((keys[index], index, worker)));
+        }
+    }
+    let mut destinations = vec![0; rows.len()];
+    let mut position = 0;
+    while let Some(Reverse((_, index, worker))) = heads.pop() {
+        destinations[index] = position;
+        position += 1;
+        if let Some(next) = sorted[worker].next() {
+            heads.push(Reverse((keys[next], next, worker)));
+        }
+    }
+    for source in 0..rows.len() {
+        while destinations[source] != source {
+            let target = destinations[source];
+            rows.swap(source, target);
+            destinations.swap(source, target);
+        }
     }
 }
 

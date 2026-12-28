@@ -4210,6 +4210,32 @@ impl<'a> ModelSystem<'a> {
         let mut parameters = Vec::new();
         for (slot, (name, value_type)) in application.declaration.parameters().iter().enumerate() {
             meter().map_err(NativeIrExportError::Meter)?;
+            // The fixed codebook contains references of the declared target
+            // type. EN-1 also binds conforming subtypes, so refuse an
+            // incomplete codebook before compiling the operation.
+            let mut payload: &ValueType = value_type;
+            while let ValueType::Option(option) = payload {
+                payload = option.payload();
+            }
+            if let ValueType::Reference(target) = payload {
+                for reference in &layout.references {
+                    let actual = reference.reference.object_type();
+                    meter().map_err(NativeIrExportError::Meter)?;
+                    if actual != target
+                        && self
+                            .types
+                            .conforms(actual, target, ctx.bounds(), ctx.builder())
+                            .map_err(|stop| {
+                                NativeIrExportError::Model(ExpansionFailure::from_stop(stop))
+                            })?
+                    {
+                        return Err(NativeIrExportError::Unsupported {
+                            kind: NativeIrUnsupported::ValueShape,
+                            locus,
+                        });
+                    }
+                }
+            }
             let slot =
                 u32::try_from(slot).map_err(|_| NativeIrExportError::UnrepresentableLayout)?;
             let domain = native_domain_at(value_type, layout, ctx, locus.clone())?;
@@ -4963,6 +4989,30 @@ impl<'a> ModelSystem<'a> {
                     ModelKeyError::KernelFailure(stop).into()
                 }
             })
+    }
+
+    /// Write FR-101 state order bytes directly from a row emitted by this
+    /// system's admitted native provider. The bounded identity writer reads
+    /// one field at a time without constructing a simulation state.
+    #[implements("FR-101-AC-2", "FR-1070-AC-1")]
+    pub fn native_packed_order_key(
+        &self,
+        row: &[u8],
+        identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
+    ) -> Result<crate::simulation::StateKey, ModelKeyExpansionError> {
+        let layout = self
+            .packed_layout(ctx)?
+            .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+        let bytes = encode::bounded::native_packed_bytes(
+            &self.model,
+            self.typing(),
+            &layout,
+            row,
+            identity,
+            ctx,
+        )?;
+        Ok(crate::simulation::StateKey::from_canonical_bytes(bytes))
     }
 
     /// The canonical key of a raw model state, its projection bounded by

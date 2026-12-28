@@ -2,7 +2,9 @@
 //! Native and reference EN-1 parity over the admitted finite model catalogue.
 
 use filament_checked::model::temporal::FormulaNodeId;
-use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+use fsl_analyze::model_check::{
+    check_model, check_state_graph, ModelCheckRequest, StateGraphItem, StateGraphRequest,
+};
 use fsl_engine_explicit::model_check::{prepare_native_successors, NativePreparationRoute};
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -10,8 +12,8 @@ use fsl_eval::simulation::{
     model::{ModelSimState, ModelSystem},
     ExpansionFailure, ExplorationLimits, NativeCandidatePhaseDisposition,
     NativeCandidatePhaseOutcome, NativeExpansionOrdinal, NativeExpansionParent, NativeExpression,
-    NativeLiteral, NativePostconditionBatch, NativePostconditionIdentity,
-    NativePreparedCandidateRow, NativeValueDomain, TransitionSystem,
+    NativeIrExportError, NativeIrUnsupported, NativeLiteral, NativePostconditionBatch,
+    NativePostconditionIdentity, NativePreparedCandidateRow, NativeValueDomain, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
@@ -647,9 +649,7 @@ fn prepare_live_fixture<'a>(
 
 const LIVE_FIXTURE_PROFILE: &str = "profile t = \"filament.temporal.infinite-trace/v1\";\n";
 
-#[test]
-#[trace("FR-1070-AC-1")]
-fn live_packed_expansion_charges_only_present_reference_bindings() {
+fn live_reference_model() -> (crate::graph_world::Model, serde_json::Value) {
     let model = live_fixture_model("test/native-live-reference", &["keep"]);
     let mut document: serde_json::Value = serde_json::from_slice(&model.document()).unwrap();
     let cell_type = "ix://test/native-live-reference/Cell";
@@ -663,6 +663,13 @@ fn live_packed_expansion_charges_only_present_reference_bindings() {
         "origin": {"generated": {"generatorIdentity": parameter, "generatorVersion": "1.0.0",
             "inputIdentities": [cell_type]}},
     }]);
+    (model, document)
+}
+
+#[test]
+#[trace("FR-1070-AC-1")]
+fn live_packed_expansion_charges_only_present_reference_bindings() {
+    let (model, document) = live_reference_model();
     let starts = [("z-live", &[("flag", 1)][..])];
     let world = crate::graph_world::World::from_model_document(
         model,
@@ -706,6 +713,44 @@ fn live_packed_expansion_charges_only_present_reference_bindings() {
         .expect("native fits the same bound");
     assert_eq!(actual.successors.len(), 1);
     assert_eq!(actual.successors[0].0, expected.successors[0].0);
+}
+
+#[test]
+#[trace("FR-1070-AC-2", "FR-1070-AC-5")]
+fn live_packed_expansion_refuses_missing_subtype_reference_codes_before_search() {
+    let (model, mut document) = live_reference_model();
+    let cell = "ix://test/native-live-reference/Cell";
+    let child = "ix://test/native-live-reference/Child";
+    let mut subclass = document["types"][0].clone();
+    subclass["identity"] = serde_json::json!(child);
+    subclass["displayName"] = serde_json::json!("Child");
+    subclass["supertypes"] = serde_json::json!([cell]);
+    subclass["fields"] = serde_json::json!([]);
+    subclass["operations"] = serde_json::json!([]);
+    document["types"].as_array_mut().unwrap().push(subclass);
+    document["populations"][0]["members"] = serde_json::json!([cell, child]);
+    let starts = [("x", &[("flag", 1)][..])];
+    let world = crate::graph_world::World::from_model_document(
+        model,
+        serde_json::to_vec(&document).unwrap(),
+        LIVE_FIXTURE_PROFILE,
+        "temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }\n",
+        &[&starts],
+        filament_semantic_value::checking::CheckMode::Linked,
+    );
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(world.subject(&["x", "y"]).simulation, &mut ctx)
+        .expect("the reference model admits the checked subtype");
+    let result = system.native_model_ir(&ctx, &mut || Ok::<(), ()>(()));
+    let Err(NativeIrExportError::Unsupported { kind, locus }) = result else {
+        panic!("the native rank table must refuse the conforming subtype: {result:?}");
+    };
+    assert_eq!(kind, NativeIrUnsupported::ValueShape);
+    assert_eq!(
+        locus.declaration.node,
+        "ix://test/native-live-reference/Cell/keep"
+    );
 }
 
 #[test]
@@ -782,17 +827,59 @@ fn live_packed_expansion_canonicalizes_delete_and_recreate_rows() {
             )
             .expect("live packed provider")
             .expect("the erase frame expands");
-        let mut expected = reference
+        let expected = reference
             .successors(parent, &mut ctx)
             .expect("reference expands")
             .successors
             .into_iter()
             .filter(|(transition, _)| transition.operation() == erase)
-            .map(|(_, state)| pack(&state, &ctx))
+            .map(|(_, state)| {
+                let row = pack(&state, &ctx);
+                let key = reference
+                    .state_key(&state, reference.identity_limits(), &ctx)
+                    .expect("the reference writes its canonical key")
+                    .0;
+                (row, key)
+            })
             .collect::<Vec<_>>();
+        let mut expected_rows = expected
+            .iter()
+            .map(|(row, _)| row.clone())
+            .collect::<Vec<_>>();
+        let mut packed_order = actual
+            .iter()
+            .map(|row| {
+                let key = native
+                    .native_packed_order_key(row, native.identity_limits(), &ctx)
+                    .expect("the bounded identity writer reads the packed row directly");
+                let expected_key = &expected
+                    .iter()
+                    .find(|(candidate, _)| candidate == row)
+                    .expect("the reference produces the same row")
+                    .1;
+                assert_eq!(key.as_bytes(), expected_key, "the order key is byte-equal");
+                (key, row)
+            })
+            .collect::<Vec<_>>();
+        packed_order.sort_unstable();
+        let mut expected_order = expected.iter().collect::<Vec<_>>();
+        expected_order.sort_unstable_by(|(_, left), (_, right)| left.cmp(right));
+        assert_eq!(
+            packed_order
+                .into_iter()
+                .map(|(_, row)| row)
+                .collect::<Vec<_>>(),
+            expected_order
+                .into_iter()
+                .map(|(row, _)| row)
+                .collect::<Vec<_>>(),
+        );
         actual.sort();
-        expected.sort();
-        assert_eq!(actual, expected, "all erase rows match canonical packing");
+        expected_rows.sort();
+        assert_eq!(
+            actual, expected_rows,
+            "all erase rows match canonical packing"
+        );
         assert!(
             actual.contains(&absent),
             "erasing b produces the a-only row"
@@ -830,6 +917,67 @@ fn live_packed_expansion_canonicalizes_delete_and_recreate_rows() {
     );
     for parent in with_b {
         assert!(actual.contains(&pack(parent, &ctx)));
+    }
+}
+
+#[test]
+#[trace("FR-101-AC-1", "FR-167-AC-7")]
+fn live_packed_expansion_state_graph_workers_preserve_order_and_adjacent_limits() {
+    let model = live_fixture_model(
+        "test/native-live-workers",
+        &["last", "alpha", "third", "beta"],
+    );
+    let cell = [("x", &[("flag", 1)][..])];
+    let world = crate::graph_world::World::new(
+        model,
+        "possible Q using v over (c: M::Cell) { c.flag = true }\n",
+        &[&cell],
+    );
+    let root = TestRoot::new();
+    for max_transitions in [3, 4] {
+        let run = |workers| {
+            check_state_graph(
+                StateGraphRequest {
+                    subject: world.subject(&["x"]),
+                    temporal_clock_selections: Vec::new(),
+                    items: vec![StateGraphItem::new(world.claim("Q"))],
+                    reductions: Reductions::default(),
+                    deadlock_freedom: false,
+                    max_depth: None,
+                    limits: ModelCheckLimits {
+                        limits: ExplorationLimits {
+                            max_transitions,
+                            ..ExplorationLimits::default()
+                        },
+                        witness_samples: 0,
+                        ..ModelCheckLimits::default()
+                    },
+                    workers,
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
+                    seed: None,
+                    retained: None,
+                },
+                &mut root.exec(),
+            )
+            .expect("the state graph settles")
+        };
+        let serial = run(1);
+        assert_eq!(serial.graph.edges.len(), max_transitions);
+        assert_eq!(
+            matches!(&serial.graph.end, fsl_replay::RunEnd::Completed),
+            max_transitions == 4
+        );
+        for workers in [2, 4] {
+            let parallel = run(workers);
+            assert_eq!(parallel.graph.edges, serial.graph.edges);
+            assert_eq!(parallel.graph.transitions(), serial.graph.transitions());
+            assert_eq!(parallel.graph.open, serial.graph.open);
+            assert_eq!(
+                format!("{:?}", parallel.graph.end),
+                format!("{:?}", serial.graph.end)
+            );
+        }
     }
 }
 

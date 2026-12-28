@@ -17,6 +17,7 @@ use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObjec
 use ix_trace_rs::implements;
 
 use super::super::key_budget::{KeyBounds, OrdinaryBounds};
+use super::super::packed::PackedLayout;
 use super::{DeclarationRecord, Enc, Funded, KeyNames, Placeholder, Typing};
 use crate::simulation::model::ModelKeyError;
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -1591,9 +1592,16 @@ pub(super) fn project_model_state<S: ValueSink>(
     state: &ModelState,
     typing: Typing<'_>,
 ) -> Result<(), S::Error> {
+    model_state_members(sink, |sink| project_semantic(sink, model, state, typing))
+}
+
+fn model_state_members<S: ValueSink>(
+    sink: &mut S,
+    semantic: impl FnOnce(&mut S) -> Result<(), S::Error>,
+) -> Result<(), S::Error> {
     tagged(sink, "simulation-state", |sink| {
         sink.name("semantic")?;
-        project_semantic(sink, model, state, typing)?;
+        semantic(sink)?;
         for name in [
             "control",
             "queues",
@@ -1606,6 +1614,104 @@ pub(super) fn project_model_state<S: ValueSink>(
             sink.empty_map()?;
         }
         Ok(())
+    })
+}
+
+/// Project the same semantic map directly from a finite row. Each field
+/// value lives only long enough for the identity sink to consume it.
+#[implements("FR-101-AC-2", "FR-1070-AC-1")]
+pub(super) fn project_native_packed_state<S: ValueSink<Error = ModelKeyError>>(
+    sink: &mut S,
+    model: &StateModel,
+    typing: Typing<'_>,
+    layout: &PackedLayout,
+    bytes: &[u8],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), ModelKeyError> {
+    if !(typing.clock_counts.is_empty()
+        && typing.clock_bits.is_empty()
+        && typing.clock_sizes.is_empty())
+    {
+        return Err(ModelKeyError::Unsupported("native packed clock state"));
+    }
+    let invalid = || ModelKeyError::Unsupported("native packed state row");
+    let (populations, mut reader) = layout.project(bytes).ok_or_else(invalid)?;
+    let fresh = KeyNames::default();
+    let names = typing.names.unwrap_or(&fresh);
+    model_state_members(sink, |sink| {
+        map(sink, ArrayOrder::MapKeys, |sink| {
+            for population in populations {
+                sink.visit()?;
+                entry(
+                    sink,
+                    |sink| {
+                        sink.scalar(Scalar::PopulationName {
+                            population: &population.key,
+                            names,
+                        })
+                    },
+                    |sink| {
+                        map(sink, ArrayOrder::MapKeys, |sink| {
+                            for object in &population.objects {
+                                let Some((variant, mut payload)) =
+                                    object.project(&mut reader).ok_or_else(invalid)?
+                                else {
+                                    continue;
+                                };
+                                sink.visit()?;
+                                entry(
+                                    sink,
+                                    |sink| {
+                                        sink.scalar(Scalar::ModelReference {
+                                            model,
+                                            object_type: &variant.identity,
+                                            object: &object.key,
+                                            names,
+                                        })
+                                    },
+                                    |sink| {
+                                        sink.visit()?;
+                                        tagged(sink, "record", |sink| {
+                                            sink.name("name")?;
+                                            sink.scalar(Scalar::DeclarationKey(&variant.identity))?;
+                                            sink.name("fields")?;
+                                            sink.begin_array(ArrayOrder::Retained)?;
+                                            for field in &variant.fields {
+                                                sink.visit()?;
+                                                sink.begin_object()?;
+                                                sink.name("name")?;
+                                                sink.text(&field.name)?;
+                                                sink.name("value")?;
+                                                match field
+                                                    .read_projected(&mut payload, bounds, storage)?
+                                                    .ok_or_else(invalid)?
+                                                {
+                                                    Some(value) => project_value(
+                                                        sink, &value, typing, None, false,
+                                                    )?,
+                                                    None => sink.scalar(Scalar::Null)?,
+                                                }
+                                                sink.end_object()?;
+                                            }
+                                            if !payload.exhausted() {
+                                                return Err(invalid());
+                                            }
+                                            sink.end_array()
+                                        })
+                                    },
+                                )?;
+                            }
+                            Ok(())
+                        })
+                    },
+                )?;
+            }
+            if !reader.exhausted() {
+                return Err(invalid());
+            }
+            Ok(())
+        })
     })
 }
 
