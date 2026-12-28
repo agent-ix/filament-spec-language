@@ -64,6 +64,43 @@ function guarded using v(x: Option<Boolean>): Boolean pure { if present(x) then 
 
 #[test]
 #[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_option_string_retains_the_original_intermediate_domain() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function guarded using v(x: Option<String>, y: String): Boolean pure {
+    if present(x) then value(x) != y else false
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+        let payload = goal.program().site_instructions().find(|instruction| {
+            matches!(instruction.operation(), Op::Apply(id)
+                if matches!(goal.program().law(*id), Some(Law::Catalog(law)) if law.operation() == OperationId::OptionValue))
+        }).unwrap();
+        assert_eq!(payload.site().unwrap().read().domain(), &ValueType::String);
+        for (input, expected) in [(None, false), (Some("same"), false), (Some("other"), true)] {
+            let result = goal
+                .evaluate(|_, site| {
+                    let string = |value| Value::string(value, &bounds, &storage).unwrap();
+                    let value = match site.read().binding().unwrap().position() {
+                        0 => option(site.read().domain(), input.map(string), &bounds, &storage),
+                        1 => string("same"),
+                        _ => panic!("the original function declares two parameters"),
+                    };
+                    Eval::Val(value, ())
+                })
+                .unwrap();
+            assert!(
+                matches!(result, Eval::Val(GoalValue::Defined(Value::Boolean(actual)), ()) if actual == expected)
+            );
+        }
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
 fn generated_option_value_keeps_the_bounded_domain_and_locates_none() {
     let (bounds, storage) = execution();
     let source = r#"language "ix:native" edition "1-draft";
