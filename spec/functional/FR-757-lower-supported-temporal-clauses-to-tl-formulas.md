@@ -35,6 +35,11 @@ Neither a TL classification nor a TL verdict certifies the native result or
 replaces the independent checker/replay path. The `tl_lowering` request in
 FR-931 is an optional formula/classification record and differential interface;
 it does not enable the TL production route.
+The FSL/TL producer and qualification route for `mltl.infinite-trace/v1` is
+distinct from Contract IR FR-350's projection bridge. FR-350's lasso
+projection remains pending the versioned TL lasso-request input and strict
+reader prerequisite; formula production or direct FSL/TL qualification does
+not imply that the bridge can currently issue a lasso projection record.
 
 ## Inputs
 

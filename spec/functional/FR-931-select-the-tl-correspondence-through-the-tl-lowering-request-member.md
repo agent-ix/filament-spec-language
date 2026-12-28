@@ -44,6 +44,11 @@ authoritative origin over a finite history, and `mltl.infinite-trace/v1` reads
 closed past operators over an infinite lasso trace from its origin. Naming it lets a caller require one reading and get a
 typed answer when the clause does not have it, instead of a formula under a
 reading the caller did not ask for.
+This FSL `tl_lowering` producer and qualification route is distinct from
+Contract IR FR-350's projection bridge. For `mltl.infinite-trace/v1`, this
+record route's formula production/qualification does not assert that FR-350
+can currently issue a lasso projection; that bridge remains pending its
+versioned TL lasso-request input and strict-reader prerequisite.
 
 ## Inputs
 
