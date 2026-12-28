@@ -86,6 +86,16 @@ impl<'a> ProofJob<'a> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, ProofSelectionRefusal> {
+        Self::admit_function(original, function, false, bounds, storage)
+    }
+
+    fn admit_function(
+        original: Occurrence<'a>,
+        function: &crate::ValueFunction,
+        function_value_validity: bool,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, ProofSelectionRefusal> {
         use crate::AnalysisView as _;
         let package = original.package();
         let declaration = local_node(package, &function.node, bounds)?
@@ -105,6 +115,12 @@ impl<'a> ProofJob<'a> {
         {
             return Err(ProofSelectionRefusal::WrongRequirement);
         }
+        if function_value_validity
+            && package.node_kind(&declaration.semantic_type)
+                != Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean))
+        {
+            return Err(ProofSelectionRefusal::WrongRequirement);
+        }
         let bare = crate::BarePackage::new(package);
         let body = bare
             .value_function_clause(function, bounds, storage)
@@ -114,12 +130,18 @@ impl<'a> ProofJob<'a> {
             .node_key(original.node(), bounds, storage)
             .map_err(ProofSelectionRefusal::Stopped)?
             .ok_or(ProofSelectionRefusal::WrongRequirement)?;
-        if body.node != original_node
-            || !body.occurrences.iter().any(|occurrence| {
-                occurrence.origin().role().as_str() == original.site().role.as_wire()
-                    && occurrence.origin().ordinal() == original.site().ordinal
-            })
-        {
+        let same_site = |occurrence: &filament_semantic_value::provenance::OccurrenceKey| {
+            occurrence.origin().role().as_str() == original.site().role.as_wire()
+                && occurrence.origin().ordinal() == original.site().ordinal
+        };
+        let selected_site = if function_value_validity {
+            body.named_value_occurrence(bounds)
+                .map_err(ProofSelectionRefusal::Stopped)?
+                .is_some_and(same_site)
+        } else {
+            body.occurrences.iter().any(same_site)
+        };
+        if body.node != original_node || !selected_site {
             return Err(ProofSelectionRefusal::WrongRequirement);
         }
         if package.node_kind(original.node())
@@ -137,7 +159,7 @@ impl<'a> ProofJob<'a> {
         Ok(Self {
             original,
             source: ProofSource::Function(declaration),
-            function_value_validity: false,
+            function_value_validity,
         })
     }
 
@@ -149,17 +171,7 @@ impl<'a> ProofJob<'a> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, ProofSelectionRefusal> {
-        let mut job = Self::for_function(original, function, bounds, storage)?;
-        let ProofSource::Function(declaration) = job.source else {
-            return Err(ProofSelectionRefusal::WrongRequirement);
-        };
-        if original.package().node_kind(&declaration.semantic_type)
-            != Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean))
-        {
-            return Err(ProofSelectionRefusal::WrongRequirement);
-        }
-        job.function_value_validity = true;
-        Ok(job)
+        Self::admit_function(original, function, true, bounds, storage)
     }
 
     /// The exact original claim or generated body occurrence.

@@ -294,13 +294,11 @@ pub fn package_value_claim(
     let Some(body) = view.value_function_clause(&function, bounds, storage)? else {
         return Ok(Some(pending()));
     };
-    let mut clauses: Vec<&OccurrenceKey> = body
-        .occurrences
-        .iter()
-        .filter(|occurrence| matches!(occurrence.origin().role().as_str(), "claim" | "declaration"))
-        .collect();
-    clauses.sort();
-    let Some(claim) = selected.or_else(|| clauses.first().copied()) else {
+    let claim = match selected {
+        Some(selected) => Some(selected),
+        None => body.named_value_occurrence(bounds)?,
+    };
+    let Some(claim) = claim else {
         return Ok(Some(pending()));
     };
     Ok(Some(ValueClaim::Clause {

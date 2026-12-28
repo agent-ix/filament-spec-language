@@ -43,8 +43,8 @@ use filament_contract_model::{
     ModelForm, OperationModeKind, ScalarTypeForm, ValueForm,
 };
 use filament_exact::{
-    ArithmeticOperator, Bounds, NodeKey, OrderingOperator, StorageBudget, Timestamp, Uuid, Value,
-    ValueType,
+    ArithmeticOperator, Bounds, NodeKey, OrderingOperator, Stop, StorageBudget, Timestamp, Uuid,
+    Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{
@@ -3387,6 +3387,26 @@ pub struct ReaderFunctionBody {
     pub semantic_type: Option<NodeKey>,
     /// Every occurrence of the body node, in the package's order.
     pub occurrences: Vec<filament_semantic_value::provenance::OccurrenceKey>,
+}
+
+impl ReaderFunctionBody {
+    /// The least admitted body occurrence eligible for a named value-validity request.
+    #[implements("FR-940-AC-71")]
+    pub fn named_value_occurrence(
+        &self,
+        bounds: &Bounds,
+    ) -> Result<Option<&filament_semantic_value::provenance::OccurrenceKey>, Stop> {
+        let mut least = None;
+        for occurrence in &self.occurrences {
+            bounds.poll()?;
+            if matches!(occurrence.origin().role().as_str(), "claim" | "declaration")
+                && least.is_none_or(|other| occurrence < other)
+            {
+                least = Some(occurrence);
+            }
+        }
+        Ok(least)
+    }
 }
 
 pub(crate) struct ReaderFunctionResultType {
