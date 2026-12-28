@@ -409,6 +409,22 @@ impl ModelSimState {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Option<usize>, filament_exact::Stop> {
+        let Some(metadata) = self.packed_metadata_retained_bytes(bounds, storage)? else {
+            return Ok(None);
+        };
+        let bytes = std::mem::size_of::<Self>()
+            .saturating_add(super::retained::model(&self.state, bounds, storage)?)
+            .saturating_add(metadata);
+        Ok((bytes != usize::MAX).then_some(bytes))
+    }
+
+    /// Retained backing reachable from a packed snapshot's custody handles.
+    #[implements("FR-101-AC-22", "FR-277-AC-1")]
+    pub(super) fn packed_metadata_retained_bytes(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<usize>, filament_exact::Stop> {
         let custody = match self.origin_custody() {
             Some((indices, writes)) => {
                 super::retained::origin_custody(indices, writes, bounds, storage)?
@@ -422,9 +438,7 @@ impl ModelSimState {
             Some(effect) => super::retained::effect(effect, bounds, storage)?,
             None => 0,
         };
-        let bytes = std::mem::size_of::<Self>()
-            .saturating_add(super::retained::model(&self.state, bounds, storage)?)
-            .saturating_add(custody)
+        let bytes = custody
             .saturating_add(self.anchor().map_or(0, |anchor| anchor.name.capacity()))
             .saturating_add(effect)
             .saturating_add(std::mem::size_of::<KeyMemo>())

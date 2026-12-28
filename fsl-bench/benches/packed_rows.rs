@@ -2,6 +2,7 @@
 //! Production packed-state work and synthetic exact row-index candidates.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use filament_exact::{Integer, StorageBox, Value};
@@ -9,6 +10,7 @@ use fsl_bench::{mc, route};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PackedLayout, PackedModelState};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval_kernel::model_rows::ModelRowArena;
+use fsl_semantics::model::state::{ModelState, StateObject, StateObjects};
 
 const FIELD_TOTALS: [usize; 4] = [100, 200, 400, 800];
 const OBJECT_SHAPES: [(usize, usize); 3] = [(1, 400), (100, 4), (400, 1)];
@@ -151,49 +153,18 @@ fn measured_production_rows(
     bounds: &filament_exact::Bounds,
     count: usize,
 ) -> Vec<(usize, usize)> {
-    let mut slots = Vec::new();
-    for (population, objects) in &initial.state().populations {
-        for (key, object) in objects.iter() {
-            for field in object.fields.keys() {
-                slots.push((population.clone(), key.clone(), field.clone()));
-                if slots.len() == 3 {
-                    break;
-                }
-            }
-            if slots.len() == 3 {
-                break;
-            }
-        }
-        if slots.len() == 3 {
-            break;
-        }
-    }
-    assert_eq!(slots.len(), 3, "fixture has three bounded integer fields");
-
     let storage = route::root(bounds);
+    let snapshot_bytes = layout
+        .estimated_snapshot_retained_bytes(initial, storage.bounds(), storage.builder())
+        .expect("snapshot metadata measurement succeeds")
+        .expect("snapshot metadata is measurable");
     let mut states = Vec::new();
     let mut estimates = Vec::new();
     estimates
         .try_reserve_exact(count)
         .expect("retained estimates allocate");
     for index in 0..count {
-        let mut model = initial.state().clone();
-        for (digit, (population, object, field)) in slots.iter().enumerate() {
-            let value = i64::try_from((index / 10_usize.pow(digit as u32)) % 10)
-                .expect("base ten digit fits i64");
-            let object = model
-                .object_mut(population, object)
-                .expect("fixture object exists");
-            object.fields.insert(
-                field.clone(),
-                StorageBox::admitted(
-                    Value::Integer(Integer::from(value)),
-                    storage.bounds(),
-                    storage.builder(),
-                )
-                .expect("digit admits in the checked finite field"),
-            );
-        }
+        let model = independent_state(initial.state(), index, storage.bounds(), storage.builder());
         let packed = layout
             .pack(&model, storage.bounds(), storage.builder())
             .expect("production pack succeeds")
@@ -201,10 +172,58 @@ fn measured_production_rows(
         states.push(packed);
         estimates.push((
             layout.estimated_row_storage_bytes(),
-            states.capacity() * layout.estimated_snapshot_shell_bytes(),
+            states.capacity() * snapshot_bytes,
         ));
     }
     estimates
+}
+
+fn independent_state(
+    source: &ModelState,
+    state_index: usize,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> ModelState {
+    let mut populations = std::collections::BTreeMap::new();
+    let mut ordinal = 0_usize;
+    for (population, source_objects) in &source.populations {
+        let mut objects = StateObjects::new();
+        for (name, source_object) in source_objects.iter() {
+            let mut fields = std::collections::BTreeMap::new();
+            for field in source_object.fields.keys() {
+                let value = if ordinal < 3 {
+                    (state_index / 10_usize.pow(ordinal as u32)) % 10
+                } else {
+                    state_index.wrapping_add(ordinal) % 10
+                };
+                ordinal = ordinal.saturating_add(1);
+                fields.insert(
+                    field.clone(),
+                    StorageBox::admitted(
+                        Value::Integer(Integer::from(
+                            i64::try_from(value).expect("base ten digit fits i64"),
+                        )),
+                        bounds,
+                        storage,
+                    )
+                    .expect("digit admits in the checked finite field"),
+                );
+            }
+            objects.insert(
+                Arc::<str>::from(name.as_ref().to_owned()),
+                Arc::new(StateObject {
+                    type_identity: source_object.type_identity.clone(),
+                    fields,
+                }),
+            );
+        }
+        populations.insert(population.clone(), Arc::new(objects));
+    }
+    assert!(ordinal >= 3, "fixture has three bounded integer fields");
+    ModelState {
+        populations,
+        extents: source.extents.clone(),
+    }
 }
 
 const SYNTHETIC_ROWS: usize = 2_048;

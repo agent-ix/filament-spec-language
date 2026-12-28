@@ -255,11 +255,21 @@ impl PackedLayout {
         self.rows.estimated_resident_bytes()
     }
 
-    /// Size of one packed snapshot shell, including its state and custody handles.
+    /// Estimate one packed snapshot's retained shell and custody backing.
     #[must_use]
-    #[implements("FR-101-AC-22")]
-    pub fn estimated_snapshot_shell_bytes(&self) -> usize {
-        std::mem::size_of::<PackedModelSnapshot>()
+    #[implements("FR-101-AC-22", "FR-277-AC-1")]
+    pub fn estimated_snapshot_retained_bytes(
+        &self,
+        state: &ModelSimState,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<usize>, Stop> {
+        let Some(metadata_bytes) = state.packed_metadata_retained_bytes(bounds, storage)? else {
+            return Ok(None);
+        };
+        Ok(std::mem::size_of::<PackedModelSnapshot>()
+            .checked_add(metadata_bytes)
+            .filter(|bytes| *bytes != usize::MAX))
     }
 
     /// Fixed packed-row buffer size in bytes, including word padding.
