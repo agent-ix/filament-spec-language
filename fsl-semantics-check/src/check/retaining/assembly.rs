@@ -2,7 +2,7 @@
 //! The Assembly stage: the checked graph built from every earlier stage's
 //! output, and the checks that run over the graph as a whole.
 
-use super::super::stage_exec::StageExec;
+use super::super::stage_exec::{stop_refusal, StageExec};
 use super::super::*;
 use super::claim_drafts::{ClaimScope, ReleasedTaskSets};
 use super::environment::{Declarations, Environment, Remaining, Spans};
@@ -157,12 +157,7 @@ pub(in crate::check) fn assemble(
         &tables.model_objects,
         &budget.contract_exec,
     )
-    .map_err(|stop| {
-        vec![super::super::stage_exec::stop_refusal(
-            &Location::root(Origin::Expression),
-            &stop,
-        )]
-    })?;
+    .map_err(|stop| vec![stop_refusal(&Location::root(Origin::Expression), &stop)])?;
     let (source_clock_members, source_clock_results) = source_clock_facts(&environment.models);
     let (checked_task_sets, task_set_facts) = task_sets.publish();
     let mut refinements = Vec::with_capacity(protocols.refinements.len());

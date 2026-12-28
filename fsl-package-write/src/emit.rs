@@ -4674,8 +4674,7 @@ fn checked_term_data(
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
     meter: &mut OutputSteps,
     use_budget: &mut impl use_locations::UseProducerBudget,
-    bounds: &Bounds,
-    storage: &StorageBudget,
+    Admission { bounds, storage }: Admission<'_>,
     _probe: &mut dyn EmitProbe,
 ) -> Result<Option<filament_contract_model::CheckedTermDataV2>, EmitRefusal> {
     let mut term_data = checked_equality_term_data(
@@ -9273,8 +9272,7 @@ fn emit_package_nodes_with(
         &regions,
         &mut meter,
         &mut use_budget,
-        bounds,
-        storage,
+        Admission { bounds, storage },
         probe,
     )?;
     drop(omitted_use_keys);

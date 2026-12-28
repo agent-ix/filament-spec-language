@@ -1621,41 +1621,6 @@ struct Importing {
 }
 
 impl Importing {
-    fn new() -> Self {
-        Self::with_library(BIG)
-    }
-
-    fn with_library(body: &str) -> Self {
-        let units = units_source(body);
-        let unit = format!(
-            "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
-             import \"test/units\" as u;\n\
-             function q using v(x: Int[0, 9]): Boolean pure {{ u::big(x) }}\n"
-        );
-        let dependencies =
-            fsl_replay_spine::spine::DependencyInput::new(vec![fsl_replay_spine::spine::SuppliedLibrary {
-                identity: "test/units".to_owned(),
-                source: SourceIdentity::new(AUTHORITY, UNITS_IDENTITY),
-                path: UNITS_IDENTITY.to_owned(),
-                bytes: units.clone().into_bytes(),
-            }])
-            .unwrap();
-        let compiled = compose(
-            SourceIdentity::new(AUTHORITY, IDENTITY),
-            IDENTITY,
-            unit.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &dependencies,
-            SpineLimits::default(),
-        )
-        .expect("the importing unit compiles");
-        Self {
-            unit,
-            units,
-            compiled,
-        }
-    }
-
     /// The request replaying `q(3)`, whose package reference's
     /// `dependencies` are `entries`, with every source in `provision` in its
     /// byte provision beside the unit's.

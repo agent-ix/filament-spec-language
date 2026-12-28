@@ -8,6 +8,49 @@ use fsl_replay_certificate_check::request::decoder::{decode, to_wire};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
 
+use super::{
+    compose, units_source, Importing, SourceIdentity, SpineLimits, AUTHORITY, BIG, IDENTITY,
+    PROFILE, UNITS_IDENTITY,
+};
+
+impl Importing {
+    pub(super) fn new() -> Self {
+        Self::with_library(BIG)
+    }
+
+    pub(super) fn with_library(body: &str) -> Self {
+        let units = units_source(body);
+        let unit = format!(
+            "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
+             import \"test/units\" as u;\n\
+             function q using v(x: Int[0, 9]): Boolean pure {{ u::big(x) }}\n"
+        );
+        let dependencies = fsl_replay_spine::spine::DependencyInput::new(vec![
+            fsl_replay_spine::spine::SuppliedLibrary {
+                identity: "test/units".to_owned(),
+                source: SourceIdentity::new(AUTHORITY, UNITS_IDENTITY),
+                path: UNITS_IDENTITY.to_owned(),
+                bytes: units.clone().into_bytes(),
+            },
+        ])
+        .unwrap();
+        let compiled = compose(
+            SourceIdentity::new(AUTHORITY, IDENTITY),
+            IDENTITY,
+            unit.as_bytes(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &dependencies,
+            SpineLimits::default(),
+        )
+        .expect("the importing unit compiles");
+        Self {
+            unit,
+            units,
+            compiled,
+        }
+    }
+}
+
 #[trace("FR-640-AC-17", "FSpec-FR-840-AC-6")]
 #[test]
 fn emitted_import_evidence_belongs_to_the_same_source_acquisition() {
