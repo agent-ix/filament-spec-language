@@ -119,6 +119,33 @@ are labelled historical and never used as a same-session threshold. Missing
 corpus access, phase counters, or backend execution evidence is listed as a
 ranked gap before performance tuning.
 
+## Open evidence gaps in this slice
+
+This change defines the record contract; it does not claim that the corpus was
+measured. The remaining work is ranked by what blocks a defensible comparison:
+
+1. **Corpus census and Wayne families:** enumerate stable IDs and denominators
+   for existing examples, conformance cases, customer-shaped requests, long
+   jobs, and each named semantic family. No broad corpus run or wall-share
+   baseline is included here.
+2. **Executed-route receipts:** `with_analyze_execution` exposes admitted and
+   selected routes before execution, but no per-item receipt tying an outcome
+   to its actual provider. The snapshot leaves executed and fallback counts
+   unmeasured.
+3. **Phase timing:** the ordinary command path exposes complete-request wall
+   time, not separate intake, preparation, enumeration, evaluation,
+   identity/order, merge, property, parent, transfer, settlement, serialization,
+   or independent-check intervals. The schema does not invent these values.
+4. **Engine and allocation coverage:** existing explicit-engine probes expose
+   only their documented work counters. Other routes do not yet publish a
+   common candidate/edge/duplicate/width/materialization view, allocation
+   profiles, or stored-state accounting. RSS and logical charges remain
+   separate.
+5. **Paired collection and summaries:** no new runner in this slice writes
+   paired raw observations, medians/IQRs, session noise, or censored-negative
+   summaries. Those must be collected from alternating same-host runs before
+   this plan can claim an NFR-147 comparison.
+
 ## Collection method
 
 Use the same current-main and candidate builds in an alternating paired run on
