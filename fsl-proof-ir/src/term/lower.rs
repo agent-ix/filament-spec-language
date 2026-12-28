@@ -333,7 +333,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 }
                 let law = CatalogLaw::exact(operation).ok_or_else(|| self.missing())?;
                 let signature = law.operation().signature();
-                if signature.rest.is_some() || arguments.len() != signature.operands.len() {
+                if arguments.len() < signature.operands.len()
+                    || (signature.rest.is_none() && arguments.len() != signature.operands.len())
+                {
                     return Err(self.invalid());
                 }
                 self.enqueue(Step::Apply {
