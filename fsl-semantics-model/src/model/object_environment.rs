@@ -1091,6 +1091,16 @@ impl ObjectEnvironment {
         self.population_provenance.values()
     }
 
+    pub(super) fn with_original_population_provenance(mut self, original: &Self) -> Self {
+        self.population_provenance = Arc::clone(&original.population_provenance);
+        self
+    }
+
+    pub(super) fn with_native_snapshot_storage(mut self, storage: StorageLease) -> Self {
+        self.root_leases.push(Arc::new(storage));
+        self
+    }
+
     /// The admitted field's exact targets and unavailable subtrees, addressed
     /// by its explicitly declared holder population, local key and field.
     #[implements("FR-226-AC-9")]

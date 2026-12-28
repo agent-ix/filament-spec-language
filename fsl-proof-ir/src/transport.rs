@@ -158,6 +158,28 @@ pub fn decode(
     Ok(candidate)
 }
 
+/// Check every original population projection against a candidate snapshot.
+/// The original program supplies shape, bounds and declaration custody.
+#[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+pub fn check_population_snapshot(
+    program: &Program<'_>,
+    snapshot: &dyn PopulationSnapshot,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), TransportError> {
+    require_scope(program, bounds, storage)?;
+    for (id, shape) in program.indexed_shapes() {
+        bounds.poll()?;
+        let Shape::Population { key, .. } = shape else {
+            continue;
+        };
+        let handle = Value::Population((*key).clone());
+        AdmittedValue { program, shape: id, value: &handle }
+            .drive_with_snapshot(Some(snapshot), bounds, storage, true, |_| Ok(()))?;
+    }
+    Ok(())
+}
+
 fn require_scope(
     program: &Program<'_>,
     bounds: &Bounds,

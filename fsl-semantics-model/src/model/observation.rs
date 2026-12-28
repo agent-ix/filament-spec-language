@@ -3778,6 +3778,11 @@ pub use failure::observation_admission;
 mod field_wire;
 mod frame;
 mod initial;
+mod native_candidate;
+pub use native_candidate::{
+    admit_native_snapshot, NativeSnapshotCandidate, NativeSnapshotField, NativeSnapshotObject,
+    NativeSnapshotPopulation,
+};
 mod preparation;
 pub use preparation::ObservationPreparationError;
 mod relationships;

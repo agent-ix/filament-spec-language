@@ -140,9 +140,14 @@ pub mod verification_plan;
 pub use bare::{
     BareCallRequirement, BarePackage, BareSupply, IdentityFileRefusal, IdentityJoinFailure,
     IdentityMember, IdentityWitnessRefusal, ModelDocuments, ObservedDeclarations,
-    ObservedProofMember, PreparedProtocolModel, ProofObservation, ProofPopulationScope,
+    ObservedProofMember, PreparedProtocolModel, ProofObservation, ProofPopulationField, ProofPopulationScope,
     ProofPopulationSnapshot, ProofSnapshotCandidate, ReadIdentityRows, SnapshotProvision,
     IDENTITIES_FORMAT,
+};
+#[cfg(feature = "std")]
+pub use fsl_semantics::model::observation::{
+    EnvironmentRelationship, EnvironmentRelationshipEnd, EnvironmentRelationshipInstance,
+    NativeSnapshotCandidate, NativeSnapshotField, NativeSnapshotObject, NativeSnapshotPopulation,
 };
 #[cfg(feature = "std")]
 pub use bare_slot::{

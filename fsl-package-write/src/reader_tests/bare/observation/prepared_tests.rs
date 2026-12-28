@@ -641,6 +641,54 @@ fn observed_member_material_borrows_the_original_admission() {
         assert!(std::ptr::eq(scope.execution().0, &bounds));
         assert!(std::ptr::eq(scope.execution().1, &storage));
         assert_eq!(scope.relationship_rows(), None);
+        use fsl_package_read::{
+            NativeSnapshotCandidate, NativeSnapshotField, NativeSnapshotObject,
+            NativeSnapshotPopulation,
+        };
+        let binding = borrowed.population(&key).unwrap();
+        let reference = &first.environment().population_members(&key).unwrap()[0];
+        let population_members = [reference];
+        let populations = [NativeSnapshotPopulation {
+            population: binding.population_id(),
+            complete: true,
+            members: &population_members,
+        }];
+        let declaration = prepared_model
+            .model()
+            .declaration_key_with_work(reference.object_type(), &mut |_| bounds.poll())
+            .unwrap()
+            .unwrap();
+        let fields = prepared_model
+            .model()
+            .fields_shared(declaration, &bounds, &storage)
+            .unwrap()
+            .unwrap();
+        let changed = filament_exact::FieldValue::Present(Value::Integer(Integer::from(2)));
+        let absent = filament_exact::FieldValue::Absent;
+        let attributes = fields
+            .iter()
+            .map(|field| NativeSnapshotField {
+                declaration: &field.key,
+                value: if field.name == "versionNumber" { &changed } else { &absent },
+            })
+            .collect::<Vec<_>>();
+        let objects = [NativeSnapshotObject { reference, attributes: &attributes }];
+        let candidate = NativeSnapshotCandidate { objects: &objects, populations: &populations, relationships: &[] };
+        let reified = bare.admit_native_proof_snapshot(scope, program, candidate).unwrap();
+        let reified = reified.authority().expect("the changed native field re-admits");
+        assert!(!scope.observation().same(reified));
+        assert!(matches!(
+            reified.environment().objects().object(reference).unwrap().iter()
+                .find(|(name, _)| *name == "versionNumber"),
+            Some((_, filament_exact::FieldValue::Present(Value::Integer(value))))
+                if *value == Integer::from(2)
+        ));
+        let wrong_fields = [NativeSnapshotObject { attributes: &attributes[1..], ..objects[0] }];
+        let invalid = NativeSnapshotCandidate { objects: &wrong_fields, ..candidate };
+        assert!(matches!(
+            bare.admit_native_proof_snapshot(scope, program, invalid),
+            Ok(ObservationAdmission::Refused(_))
+        ));
         assert!(matches!(
             program.shape(program.reads().next().unwrap().shape()),
             Some(Shape::Ref(_))

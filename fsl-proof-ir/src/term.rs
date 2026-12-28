@@ -966,6 +966,15 @@ impl<'a> Program<'a> {
     pub fn shapes(&self) -> &[Shape<'a>] {
         &self.shapes
     }
+    /// Every original shape together with its sealed arena ID, in order.
+    pub fn indexed_shapes(&self) -> impl ExactSizeIterator<Item = (ShapeId, &Shape<'a>)> + '_ {
+        self.shapes.iter().enumerate().map(|(index, shape)| {
+            (
+                ShapeId { arena: self.id.arena, index: index as u32 },
+                shape,
+            )
+        })
+    }
     /// The original Exact type of a projected shape, when it has one.
     ///
     /// Internal children of native Text, Bytes and JSON do not have separate

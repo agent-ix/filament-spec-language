@@ -1195,6 +1195,87 @@ pub(super) fn build_extents(
     )
 }
 
+/// Pass typed candidate relationship rows through the original document
+/// instance checks and the same admitted extent store.
+pub(super) fn admit_native_candidate_extents(
+    types: &TypeEnvironment,
+    facts: &ModelFacts,
+    entries: &[super::EnvironmentRelationship<'_>],
+    listed: &Listed,
+    completeness: &BTreeMap<PopulationKey, bool>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<RelationshipExtents, AdmissionFailure> {
+    use super::native_candidate::{capacity, reserve};
+
+    let mut raw = Vec::new();
+    let mut staging = reserve(&mut raw, entries.len(), storage)?;
+    let mut amount = entries.len() as u128;
+    for entry in entries {
+        bounds.poll()?;
+        amount += entry.instances.len() as u128;
+        bounds.check(
+            filament_exact::LimitKind::ValueOccurrences,
+            u64::try_from(amount).map_err(|_| capacity())?,
+        )?;
+        let mut instances = Vec::new();
+        let slots = reserve(&mut instances, entry.instances.len(), storage)?;
+        staging.merge(slots).map_err(|_| capacity())?;
+        let mut copy = |text: &str| -> Result<String, Stop> {
+            let bytes = u64::try_from(text.len()).map_err(|_| capacity())?;
+            staging.resize(staging.bytes().checked_add(bytes).ok_or_else(capacity)?)?;
+            let mut copy = String::new();
+            copy.try_reserve_exact(text.len()).map_err(|_| {
+                Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: text.len(),
+                })
+            })?;
+            copy.push_str(text);
+            Ok(copy)
+        };
+        for instance in entry.instances {
+            bounds.poll()?;
+            let mut end = |value: super::EnvironmentRelationshipEnd<'_>| {
+                Ok::<_, Stop>(SelectedObject {
+                    population: PopulationKey::decode(copy(value.population)?),
+                    key: copy(value.key)?,
+                })
+            };
+            instances.push(Ok(RawInstance {
+                source: end(instance.ends[0])?,
+                target: end(instance.ends[1])?,
+                positions: RelationshipPositions {
+                    source: instance.positions[0],
+                    target: instance.positions[1],
+                },
+            }));
+        }
+        raw.push(RawEntry(Ok(RawRelationship {
+            relationship: copy(entry.relationship)?,
+            complete: entry.complete,
+            instances,
+        })));
+    }
+    let checked = check_entries(types, facts, &raw, listed, bounds, storage)?;
+    let completeness: BTreeMap<_, _> = completeness
+        .iter()
+        .map(|(key, complete)| (key.as_str().to_owned(), *complete))
+        .collect();
+    check_unlisted_ends(&checked, &completeness)?;
+    check_dangling_ends(&checked)?;
+
+    let complete = facts
+        .populations
+        .iter()
+        .filter(|population| completeness.get(&population.key.node) == Some(&true))
+        .map(|population| population.key.clone())
+        .collect();
+    let extents = admit_supplied_extents(
+        types, facts, supplied_extents(&checked)?, complete, bounds, storage,
+    )?;
+    extents.with_document_rows(checked, bounds, storage)
+}
+
 /// `extents` as the supplied extents the store admits, every instance end
 /// resolved.
 pub(super) fn supplied_extents(

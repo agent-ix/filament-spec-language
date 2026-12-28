@@ -24,9 +24,9 @@ use fsl_semantics::model::domain_package::{
 };
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
-    admit_current_snapshot, admit_prepared_snapshot, write_environment_candidate,
+    admit_current_snapshot, admit_native_snapshot, admit_prepared_snapshot, write_environment_candidate,
     AdmissionFailure, DocumentRef, EnvironmentPopulation, EnvironmentRelationship, Observation,
-    ObservationLimits,
+    NativeSnapshotCandidate, ObservationLimits,
 };
 use fsl_semantics::model::StopRecord;
 use ix_trace_rs::implements;
@@ -39,8 +39,8 @@ use fsl_proof_ir::shape::{
     RelationshipDirection, RelationshipEnd, RelationshipLink, RelationshipMultiplicity,
 };
 use fsl_proof_ir::term::{
-    prepare_member, Bounds as ProofBounds, Diagnostic, DiagnosticCode, Invocation, MemberOrigin,
-    MemberSource, Occurrence, PreparedMember, Program, ProofRefusal, ReadSite,
+    prepare_member, Bounds as ProofBounds, Diagnostic, DiagnosticCode, FieldId, Invocation,
+    MemberOrigin, MemberSource, Occurrence, PreparedMember, Program, ProofRefusal, ReadSite, ShapeId,
 };
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::PopulationProvenance;
@@ -79,6 +79,20 @@ pub struct ProofPopulationScope<'a> {
     storage: &'a StorageBudget,
 }
 
+/// A field owned by the exact prepared object type's original slot table.
+#[derive(Clone, Debug)]
+pub struct ProofPopulationField {
+    fields: std::sync::Arc<Vec<fsl_semantics::model::state::StateField>>,
+    position: usize,
+}
+
+impl ProofPopulationField {
+    /// The actual field declaration key, including its original type owner.
+    pub fn declaration(&self) -> &filament_checked::key::DeclarationKey {
+        &self.fields[self.position].key
+    }
+}
+
 impl<'a> ProofPopulationScope<'a> {
     /// The original admitted proof observation.
     pub fn observation(self) -> ProofObservation<'a> {
@@ -102,6 +116,15 @@ impl<'a> ProofPopulationScope<'a> {
     /// Whether a program uses the original member, exact execution owners
     /// and exact snapshot field owner for every population it projects.
     pub fn owns_program(self, program: &Program<'_>) -> bool {
+        self.owns_member(program)
+            && program.shapes().iter().all(|shape| match shape {
+                fsl_proof_ir::shape::Shape::Population { observation, .. } => observation
+                    .is_some_and(|population| self.observation.owns_population(population)),
+                _ => true,
+            })
+    }
+
+    fn owns_member(self, program: &Program<'_>) -> bool {
         let original = program.original();
         std::ptr::eq(self.member.package(), original.package())
             && std::ptr::eq(self.member.original(), original.original())
@@ -110,11 +133,61 @@ impl<'a> ProofPopulationScope<'a> {
                 .requirement()
                 .is_some_and(|requirement| std::ptr::eq(requirement, self.requirement))
             && program.uses_execution_scope(self.bounds, self.storage)
-            && program.shapes().iter().all(|shape| match shape {
-                fsl_proof_ir::shape::Shape::Population { observation, .. } => observation
-                    .is_some_and(|population| self.observation.owns_population(population)),
-                _ => true,
-            })
+    }
+
+    /// Join a sealed population field to the original effective model's
+    /// declaration key at the exact same slot.
+    ///
+    /// # Errors
+    /// The original model's field owner failure or caller stop.
+    #[implements("FSpec-FR-840-AC-5")]
+    pub fn field_declaration(
+        self,
+        program: &Program<'_>,
+        population: ShapeId,
+        concrete: &EffectiveId,
+        field: FieldId,
+    ) -> Result<Option<ProofPopulationField>, AdmissionFailure> {
+        self.bounds.poll()?;
+        if !self.owns_member(program) {
+            return Ok(None);
+        }
+        let Some(fsl_proof_ir::shape::Shape::Population { observation: Some(original), objects, .. }) =
+            program.shape(population)
+        else {
+            return Ok(None);
+        };
+        if !self.observation.owns_population(*original) {
+            return Ok(None);
+        }
+        let Some(FieldInput::ObjectAttribute { name, position, .. }) = program.field_identity(field)
+        else {
+            return Ok(None);
+        };
+        let position = position as usize;
+        let mut selected = false;
+        for object in objects {
+            self.bounds.poll()?;
+            if object.concrete() == concrete {
+                selected = object.fields().get(position).is_some_and(|slot| slot.name() == field);
+                break;
+            }
+        }
+        if !selected {
+            return Ok(None);
+        }
+        let model = self.observation.prepared.model();
+        let Some(owner) = model.declaration_key_with_work(concrete, &mut |_| self.bounds.poll())?
+        else {
+            return Ok(None);
+        };
+        let Some(fields) = model.fields_shared(owner, self.bounds, self.storage)? else {
+            return Ok(None);
+        };
+        if fields.get(position).is_some_and(|original| original.name == name) {
+            return Ok(Some(ProofPopulationField { fields, position }));
+        }
+        Ok(None)
     }
 }
 
@@ -1005,6 +1078,83 @@ impl<'package> BarePackage<'package> {
                 ))
             }
             Err(failure) => not_admitted(failure),
+        }
+    }
+
+    /// Re-admit an exact native proof candidate within the original checked
+    /// program and execution scope. Values enter the same object and listed
+    /// relationship authorities as document observations.
+    ///
+    /// # Errors
+    /// The original caller's stop. A snapshot with incomplete custody or an
+    /// invalid row remains a typed admission outcome.
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+    pub fn admit_native_proof_snapshot(
+        &self,
+        scope: ProofPopulationScope<'_>,
+        program: &Program<'_>,
+        candidate: NativeSnapshotCandidate<'_>,
+    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, StopRecord> {
+        use fsl_proof_ir::transport::{check_population_snapshot, TransportError};
+
+        let original = scope.observation();
+        let (bounds, storage) = scope.execution();
+        if !std::ptr::eq(self.package(), original.package)
+            || !original.observation.is_for_bare_package(self)
+            || !scope.owns_program(program)
+        {
+            return Ok(ObservationAdmission::Refused(refused(
+                CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
+                BTreeMap::new(),
+            )));
+        }
+        if let Some(maximum) = scope.relationship_rows() {
+            let mut count = 0_u128;
+            for relationship in candidate.relationships {
+                if let Err(stop) = bounds.poll() {
+                    return observation_stop(stop);
+                }
+                count += relationship.instances.len() as u128;
+                if count > u128::from(maximum) {
+                    return Ok(ObservationAdmission::Refused(refused(
+                        CatalogCode::new("stage_limit_exceeded", "values-per-document-exceeded"),
+                        BTreeMap::from([("bound", maximum.to_string())]),
+                    )));
+                }
+            }
+        }
+        let observation = match admit_native_snapshot(
+            original.prepared.model(),
+            original.observation.observation(),
+            candidate,
+            bounds,
+            storage,
+        ) {
+            Ok(observation) => observation,
+            Err(failure) => return not_admitted(failure),
+        };
+        let authority = AdmittedProtocolObservation::admitted_by_bare(
+            self.owner(),
+            original.observation.model_selection().clone(),
+            original.observation.identity().clone(),
+            observation,
+            fsl_semantics::model::observation::AdmissionUsage::default(),
+        )
+        .owned_by_preparation(&original.prepared.instance);
+        let rows = ProofPopulationSnapshot { original, candidate: &authority };
+        match check_population_snapshot(program, &rows, bounds, storage) {
+            Ok(()) => Ok(ObservationAdmission::Admitted(authority)),
+            Err(TransportError::Stopped(stop)) => observation_stop(stop),
+            Err(TransportError::MissingObservation(_)) => {
+                Ok(ObservationAdmission::Incomplete(refused(
+                    CatalogCode::new("unavailable_observation", "incomplete-scope"),
+                    BTreeMap::from([("what", "candidate-population".to_owned())]),
+                )))
+            }
+            Err(error) => Ok(ObservationAdmission::Refused(refused(
+                CatalogCode::new("invalid_runtime_input", "invalid-value"),
+                BTreeMap::from([("what", format!("{error:?}"))]),
+            ))),
         }
     }
 
