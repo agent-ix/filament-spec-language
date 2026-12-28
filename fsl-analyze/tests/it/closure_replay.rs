@@ -333,7 +333,8 @@ fn exact_transition_replay_rejects_argument_outside_random_support() {
         &[("c", 0)],
     );
     let system = system(&fixture);
-    let mut exec = TestRoot::new().exec();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let initial = system
         .try_initial(&mut exec)
         .expect("the initial state is admitted")[0]
@@ -386,7 +387,8 @@ fn exact_transition_replay_rejects_nested_option_with_missing_reference() {
         &[("c", 0)],
     );
     let system = system(&fixture);
-    let mut exec = TestRoot::new().exec();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let initial = system
         .try_initial(&mut exec)
         .expect("the initial state is admitted")[0]
@@ -488,7 +490,8 @@ fn exact_transition_replay_admits_reference_to_present_subtype() {
     )];
     fixture.keys = vec!["c"];
     let system = system(&fixture);
-    let mut exec = TestRoot::new().exec();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let initial = system
         .try_initial(&mut exec)
         .expect("the subtype initial state is admitted")[0]

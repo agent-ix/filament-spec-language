@@ -380,12 +380,13 @@ impl fsl_eval::model_subject::ModelLetters for HitLetters {
         state: &fsl_eval::simulation::model::ModelSimState,
         _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
-        let value = state.state().populations[&crate::counter::key("counters")][&instance.key]
+        let value = state.state().populations[&crate::counter::key("counters")]
+            [instance.key.as_str()]
             .fields[&crate::counter::key("Counter/hit")]
             .as_ref();
         match value {
-            filament_exact::Value::Boolean(true) => Ok(fsl_eval::temporal::AtomReading::True),
-            filament_exact::Value::Boolean(false) => Ok(fsl_eval::temporal::AtomReading::False),
+            filament_exact::Value::Boolean(false) => Ok(fsl_eval::temporal::AtomReading::True),
+            filament_exact::Value::Boolean(true) => Ok(fsl_eval::temporal::AtomReading::False),
             other => panic!("hit is not Boolean: {other:?}"),
         }
     }
@@ -833,7 +834,7 @@ fn linked_temporal_wide_parameter_refutation_settles_and_replays_exactly() {
             check_mode: CheckMode::Linked,
         },
     };
-    let model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun h2 () Bool true)\n (define-fun s0.c.hit () Bool false)\n (define-fun s1.c.hit () Bool true)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
+    let model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool true)\n (define-fun h2 () Bool true)\n (define-fun h3 () Bool true)\n (define-fun s0.c.hit () Bool false)\n (define-fun s1.c.hit () Bool true)\n (define-fun s2.c.hit () Bool true)\n (define-fun s3.c.hit () Bool true)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
     let letters = HitLetters;
     let result = linked_temporal_result_in_world(
         world,
