@@ -15,7 +15,6 @@ struct Candidate {
 #[derive(Clone, Debug)]
 enum Rule {
     Enabled {
-        state: u32,
         occurrence: u32,
         origin: u32,
     },
@@ -31,7 +30,6 @@ enum Rule {
     CandidateLimit {
         bound: u64,
         needed: u64,
-        locus: &'static str,
     },
 }
 
@@ -46,7 +44,6 @@ enum Outcome {
     Stopped {
         setting: &'static str,
         cause: &'static str,
-        locus: &'static str,
         bound: u64,
         needed: u64,
         occurrence: u64,
@@ -81,7 +78,6 @@ fn fixture() -> Vec<Candidate> {
             ordinal: 0,
             charge: 2,
             rule: Rule::Enabled {
-                state: 11,
                 occurrence: 40,
                 origin: 100,
             },
@@ -100,7 +96,6 @@ fn fixture() -> Vec<Candidate> {
             ordinal: 2,
             charge: 3,
             rule: Rule::Enabled {
-                state: 12,
                 occurrence: 42,
                 origin: 102,
             },
@@ -110,7 +105,6 @@ fn fixture() -> Vec<Candidate> {
             ordinal: 0,
             charge: 2,
             rule: Rule::Enabled {
-                state: 20,
                 occurrence: 50,
                 origin: 200,
             },
@@ -139,7 +133,6 @@ fn fixture() -> Vec<Candidate> {
             ordinal: 3,
             charge: 1,
             rule: Rule::Enabled {
-                state: 21,
                 occurrence: 53,
                 origin: 203,
             },
@@ -151,7 +144,6 @@ fn fixture() -> Vec<Candidate> {
             rule: Rule::CandidateLimit {
                 bound: 19,
                 needed: 20,
-                locus: "/parent/1/candidate/4",
             },
         },
         Candidate {
@@ -159,7 +151,6 @@ fn fixture() -> Vec<Candidate> {
             ordinal: 0,
             charge: 7,
             rule: Rule::Enabled {
-                state: 30,
                 occurrence: 60,
                 origin: 300,
             },
@@ -170,12 +161,8 @@ fn fixture() -> Vec<Candidate> {
 fn evaluate(candidate: &Candidate) -> Event {
     let occurrence = (u64::from(candidate.parent) << 32) | u64::from(candidate.ordinal);
     let outcome = match &candidate.rule {
-        Rule::Enabled {
-            state,
-            occurrence,
-            origin,
-        } => Outcome::Post {
-            slot: u64::from(*state),
+        Rule::Enabled { occurrence, origin } => Outcome::Post {
+            slot: u64::from(candidate.parent) * 3 + u64::from(candidate.ordinal),
             descriptor: "transition-v1",
             effects: vec!["state-write"],
             origins: vec![u64::from(*origin), u64::from(*occurrence)],
@@ -195,14 +182,9 @@ fn evaluate(candidate: &Candidate) -> Event {
             state: u64::from(*state),
             occurrence: u64::from(*occurrence),
         },
-        Rule::CandidateLimit {
-            bound,
-            needed,
-            locus,
-        } => Outcome::Stopped {
+        Rule::CandidateLimit { bound, needed } => Outcome::Stopped {
             setting: "expansion.max_candidates",
             cause: "search-limit",
-            locus,
             bound: *bound,
             needed: *needed,
             occurrence,
@@ -227,7 +209,7 @@ fn reference_events() -> Vec<Event> {
             occurrence: 0,
             charge: 2,
             outcome: Outcome::Post {
-                slot: 11,
+                slot: 0,
                 descriptor: "transition-v1",
                 effects: vec!["state-write"],
                 origins: vec![100, 40],
@@ -251,7 +233,7 @@ fn reference_events() -> Vec<Event> {
             occurrence: 2,
             charge: 3,
             outcome: Outcome::Post {
-                slot: 12,
+                slot: 2,
                 descriptor: "transition-v1",
                 effects: vec!["state-write"],
                 origins: vec![102, 42],
@@ -263,7 +245,7 @@ fn reference_events() -> Vec<Event> {
             occurrence: 1 << 32,
             charge: 2,
             outcome: Outcome::Post {
-                slot: 20,
+                slot: 3,
                 descriptor: "transition-v1",
                 effects: vec!["state-write"],
                 origins: vec![200, 50],
@@ -298,7 +280,7 @@ fn reference_events() -> Vec<Event> {
             occurrence: (1 << 32) | 3,
             charge: 1,
             outcome: Outcome::Post {
-                slot: 21,
+                slot: 6,
                 descriptor: "transition-v1",
                 effects: vec!["state-write"],
                 origins: vec![203, 53],
@@ -312,7 +294,6 @@ fn reference_events() -> Vec<Event> {
             outcome: Outcome::Stopped {
                 setting: "expansion.max_candidates",
                 cause: "search-limit",
-                locus: "/parent/1/candidate/4",
                 bound: 19,
                 needed: 20,
                 occurrence: (1 << 32) | 4,
@@ -369,7 +350,6 @@ fn reference_wire() -> Vec<u8> {
             Outcome::Stopped {
                 setting,
                 cause,
-                locus,
                 bound,
                 needed,
                 occurrence,
@@ -379,8 +359,6 @@ fn reference_wire() -> Vec<u8> {
                     bytes.extend_from_slice(&(text.len() as u32).to_le_bytes());
                     bytes.extend_from_slice(text);
                 }
-                bytes.extend_from_slice(&(locus.len() as u32).to_le_bytes());
-                bytes.extend_from_slice(locus.as_bytes());
                 bytes.extend_from_slice(&bound.to_le_bytes());
                 bytes.push(0); // Needed::Exact
                 bytes.extend_from_slice(&needed.to_le_bytes());
@@ -478,7 +456,6 @@ fn wire(events: &[Event]) -> Vec<u8> {
             Outcome::Stopped {
                 setting,
                 cause,
-                locus,
                 bound,
                 needed,
                 occurrence,
@@ -486,7 +463,6 @@ fn wire(events: &[Event]) -> Vec<u8> {
             } => {
                 put_text(&mut bytes, setting);
                 put_text(&mut bytes, cause);
-                put_text(&mut bytes, locus);
                 put_u64(&mut bytes, *bound);
                 bytes.push(0);
                 put_u64(&mut bytes, *needed);
@@ -528,31 +504,31 @@ fn wire(events: &[Event]) -> Vec<u8> {
     bytes
 }
 
+fn expand_range(inputs: &[Candidate], start: usize, end: usize) -> Vec<Event> {
+    let mut events = Vec::new();
+    for input in &inputs[start..end] {
+        let event = evaluate(input);
+        let stopped = matches!(&event.outcome, Outcome::Stopped { .. });
+        events.push(event);
+        if stopped {
+            break;
+        }
+    }
+    events
+}
+
 #[trace("FR-1070-AC-10", "FR-1070-AC-12", "TC-3315", "TC-3316", "TC-3318")]
 #[test]
 fn every_candidate_split_matches_the_independent_reference_rows() {
     let inputs = fixture();
     let expected = reference_wire();
-    eprintln!(
-        "REFERENCE_HEX={}",
-        expected
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    );
     for split in 0..=inputs.len() {
-        let mut events = inputs[..split].iter().map(evaluate).collect::<Vec<_>>();
+        let mut events = expand_range(&inputs, 0, split);
         if !events
             .iter()
             .any(|event| matches!(&event.outcome, Outcome::Stopped { .. }))
         {
-            events.extend(inputs[split..].iter().map(evaluate));
-        }
-        if let Some(stop) = events
-            .iter()
-            .position(|event| matches!(&event.outcome, Outcome::Stopped { .. }))
-        {
-            events.truncate(stop + 1);
+            events.extend(expand_range(&inputs, split, inputs.len()));
         }
         assert_eq!(
             wire(&events),
@@ -560,12 +536,7 @@ fn every_candidate_split_matches_the_independent_reference_rows() {
             "split at candidate boundary {split}"
         );
     }
-    let mut events = inputs.iter().map(evaluate).collect::<Vec<_>>();
-    let stop = events
-        .iter()
-        .position(|event| matches!(&event.outcome, Outcome::Stopped { .. }))
-        .expect("fixture has a stop");
-    events.truncate(stop + 1);
+    let mut events = expand_range(&inputs, 0, inputs.len());
     assert_eq!(wire(&events), expected);
     assert!(!events.iter().any(|event| event.parent == 2));
     events[0].charge += 1;
@@ -746,6 +717,7 @@ fn span_wire(span: &WordSpan, words: &[u64]) -> Vec<u8> {
 enum AdvanceError {
     Cancelled,
     CounterOverflow,
+    Terminal,
 }
 
 #[derive(Default)]
@@ -753,6 +725,8 @@ struct Resident {
     next: usize,
     committed_parent_end: u64,
     charged: u64,
+    terminal: bool,
+    staged_finding_parents: Vec<u32>,
 }
 
 impl Resident {
@@ -764,6 +738,9 @@ impl Resident {
     ) -> Result<(Vec<Event>, Receipt), AdvanceError> {
         if cancelled {
             return Err(AdvanceError::Cancelled);
+        }
+        if self.terminal {
+            return Err(AdvanceError::Terminal);
         }
         let start = self.next;
         if budget == 0 || start >= inputs.len() {
@@ -811,6 +788,11 @@ impl Resident {
             .iter()
             .position(|e| matches!(&e.outcome, Outcome::Finding { .. }))
             .map(|i| i as u64);
+        for event in &events {
+            if matches!(&event.outcome, Outcome::Finding { .. }) {
+                self.staged_finding_parents.push(event.parent);
+            }
+        }
         let last_processed = next - 1;
         let stop_parent = first_stop.map(|i| events[i as usize].parent);
         let mut parent_end = self.committed_parent_end;
@@ -831,11 +813,29 @@ impl Resident {
             }
             parent_end += 1;
         }
+        if let Some(stopped_parent) = stop_parent {
+            self.staged_finding_parents
+                .retain(|parent| *parent != stopped_parent);
+        }
+        let committed_finding = self
+            .staged_finding_parents
+            .iter()
+            .any(|parent| u64::from(*parent) < parent_end);
+        self.staged_finding_parents
+            .retain(|parent| u64::from(*parent) >= parent_end);
+        let output_high_water = events
+            .iter()
+            .filter_map(|event| match &event.outcome {
+                Outcome::Post { slot, .. } => Some(slot + 1),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
         let receipt = Receipt {
             version: 1,
             disposition: if first_stop.is_some() {
                 1
-            } else if first_finding.is_some() {
+            } else if committed_finding {
                 2
             } else {
                 0
@@ -856,15 +856,13 @@ impl Resident {
             first_stop,
             first_finding,
             word_high_water: events.len() as u64,
-            output_high_water: events
-                .iter()
-                .filter(|e| matches!(&e.outcome, Outcome::Post { .. }))
-                .count() as u64,
+            output_high_water,
             transfer_complete: true,
         };
         self.next = next;
         self.charged = charged;
         self.committed_parent_end = parent_end;
+        self.terminal = first_stop.is_some();
         Ok((events, receipt))
     }
 }
@@ -961,7 +959,7 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
         length: 8,
         initialized: 8,
     };
-    let encoded_span = span_wire(&span, &[1, 2, 3, 4, 5, 6, 7, 8]);
+    let encoded_span = span_wire(&span, &[11, 0, 12, 20, 0, 0, 21, 0]);
     assert_eq!(&encoded_span[..4], &[1, 0, 64, 8]);
     assert_eq!(encoded_span.len(), 4 + 16 + 8 * 8);
     let valid = Receipt {
@@ -970,14 +968,14 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
         parent_start: 0,
         parent_end: 1,
         candidate_start: 3,
-        candidate_end: 4,
-        event_count: 1,
-        post_count: 0,
+        candidate_end: 8,
+        event_count: 5,
+        post_count: 2,
         finding_count: 1,
-        first_stop: Some(0),
-        first_finding: Some(0),
-        word_high_water: 1,
-        output_high_water: 0,
+        first_stop: Some(4),
+        first_finding: Some(1),
+        word_high_water: 5,
+        output_high_water: 7,
         transfer_complete: true,
     };
     assert_eq!(
@@ -998,13 +996,13 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
     bad.event_count = 2;
     assert_eq!(validate(&bad, &span), Err("event-count"));
     bad = valid.clone();
-    bad.post_count = 2;
+    bad.post_count = 6;
     assert_eq!(validate(&bad, &span), Err("outcome-count"));
     bad = valid.clone();
-    bad.first_stop = Some(1);
+    bad.first_stop = Some(5);
     assert_eq!(validate(&bad, &span), Err("stop-index"));
     bad = valid.clone();
-    bad.first_finding = Some(1);
+    bad.first_finding = Some(5);
     assert_eq!(validate(&bad, &span), Err("finding-index"));
     bad = valid.clone();
     bad.word_high_water = 9;
@@ -1021,6 +1019,28 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
     malformed_span = span.clone();
     malformed_span.alignment_bytes = 4;
     assert_eq!(validate(&valid, &malformed_span), Err("word-alignment"));
+    let mut split_finding = Resident::default();
+    let (_, before_parent_commit) = split_finding
+        .advance(&fixture(), 5, false)
+        .expect("candidate range ends inside the next parent");
+    assert_eq!(before_parent_commit.parent_end, 1);
+    assert_eq!(before_parent_commit.disposition, 0);
+    assert_eq!(before_parent_commit.first_finding, Some(4));
+    let mut no_stop = fixture();
+    no_stop[7].rule = Rule::Enabled {
+        occurrence: 54,
+        origin: 204,
+    };
+    let mut split_commit = Resident::default();
+    let (_, first_segment) = split_commit
+        .advance(&no_stop, 5, false)
+        .expect("first segment stages its parent finding");
+    assert_eq!(first_segment.disposition, 0);
+    let (_, completing_segment) = split_commit
+        .advance(&no_stop, 4, false)
+        .expect("second segment completes the parent");
+    assert_eq!(completing_segment.disposition, 2);
+    assert_eq!(completing_segment.parent_end, 3);
     let mut resident = Resident::default();
     let (partial, r0) = resident
         .advance(&fixture(), 2, false)
@@ -1059,6 +1079,10 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
     assert_eq!(validate(&r2, &span), Ok(()));
     assert_eq!(receipt_wire(&r2).len(), 3 + 11 * 8 + 1);
     assert!(!tail.iter().any(|event| event.parent == 2));
+    assert_eq!(
+        resident.advance(&fixture(), 1, false),
+        Err(AdvanceError::Terminal)
+    );
 
     let mut cancelled = Resident::default();
     assert_eq!(

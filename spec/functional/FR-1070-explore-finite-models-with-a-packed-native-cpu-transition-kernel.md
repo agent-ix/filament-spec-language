@@ -179,8 +179,9 @@ diagnostic code, cause, source-occurrence index, and a `u16` count followed by
 field-name/value string pairs sorted by field-name bytes. Stopped payloads
 contain setting name, cause, bound (`u64`), a needed discriminant (`Exact =
 0`, `AtLeast = 1`, `Unrepresentable = 2`, `Unavailable = 3`), a `u64` amount
-for discriminants 0 and 1, stage/locus occurrence index, and a `u16` loss
-count followed by sorted loss-name/amount pairs. Finding payloads contain
+for discriminants 0 and 1, and a `u16` loss count followed by sorted
+loss-name/amount pairs. The common checked source-occurrence index is the
+stop's locus. Finding payloads contain
 finding-kind string, output-state index (`u64`), and source-occurrence index
 (`u64`). Post-state payloads contain output-slot index (`u64`),
 transition-descriptor string, a `u32` effect count and effect strings in
@@ -219,11 +220,19 @@ only 0 or 1). All multibyte integers are little-endian; native struct padding
 is not part of the wire format. Version 1 is the only accepted version in
 this contract. Dispositions are `Completed = 0`, `Stopped = 1`, `Found = 2`,
 `Cancelled = 3`, and `Failed = 4`; unknown discriminants are malformed.
+`Found` means at least one finding belongs to a parent in the receipt's
+committed parent range. A finding from an incomplete parent's staged
+expansion is reported by its event index but does not set `Found`. `Stopped`
+may carry both the index of a staged finding and the stop index; the incomplete
+parent's staged finding is not settled. After a stop, the resident run is
+terminal and every later advance returns a typed terminal error without
+evaluating another candidate.
 
 Each `WordSpanV1` descriptor contains version (`u16`), element width in bits
 (`u8`, exactly 64 for version 1), alignment in bytes (`u8`, at least 8),
 logical length (`u64`), and initialized length (`u64`); its payload is exactly
 `logical length` little-endian `u64` words, aligned to the declared boundary.
+Initialized length SHALL not exceed logical length.
 Version 1 has no native pointer or implicit padding in its wire encoding. A
 `CandidatePosV1` index is an unsigned zero-based `u64` into its corresponding
 half-open range; a post-state index is an unsigned zero-based `u64` into the
