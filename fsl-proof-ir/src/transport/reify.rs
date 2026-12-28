@@ -2,8 +2,9 @@
 //! Reconstruct an Exact value from the active checked children of one node.
 
 use filament_exact::{
-    form_grouped, from_admitted_map, from_admitted_slots, Bounds, FieldValue, OptionValue,
-    StorageBudget, StorageLease, UnionValue, Value, ValueType,
+    form_grouped, from_admitted_map, from_admitted_slots, Bounds, ConstructionCause,
+    ConstructionRefusal, FieldValue, OptionValue, SemanticStop, Stop, StorageBudget, StorageLease,
+    UnionValue, Value, ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -244,12 +245,19 @@ impl<'program, 'source> Reifier<'program, 'source> {
                     self.bounds.poll()?;
                     values.push((self.child(*key, k)?, self.child(*val, v)?));
                 }
-                Ok(from_admitted_map(
+                from_admitted_map(
                     domain.checked_copy(self.bounds, self.storage)?,
                     values,
                     self.bounds,
                     self.storage,
-                )?)
+                )
+                .map_err(|stop| match stop {
+                    Stop::Semantic(SemanticStop::Construction(ConstructionRefusal {
+                        cause: ConstructionCause::DuplicateMember,
+                        ..
+                    })) => TransportError::DuplicateMember(id),
+                    stop => stop.into(),
+                })
             }
             _ => Err(mismatch()),
         }

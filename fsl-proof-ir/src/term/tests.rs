@@ -1225,6 +1225,52 @@ fn transported_set_rejects_duplicate_and_unsorted_supplied_members() {
 
 #[test]
 #[trace("FSpec-FR-840-AC-2")]
+fn transported_map_preserves_entry_order_and_refuses_exact_duplicate_keys() {
+    use crate::transport::{reify_node, ActiveNode, ReifiedValue, TransportError};
+    use filament_exact::{Integer, MapType};
+
+    let package = crate::test_support::checked_package();
+    let owner = selected(&package);
+    let bounds = exact_fixture::bounds();
+    let storage = exact_fixture::storage();
+    let domain = ValueType::map(
+        MapType::new(ValueType::Integer, ValueType::Boolean, None).unwrap(),
+        &bounds,
+        &storage,
+    ).unwrap();
+    let boolean = ValueType::Boolean;
+    let member = Member::inputs(owner, &boolean);
+    let mut draft = Draft::open(&member);
+    let root = draft.builder.project_shape(
+        ReadSite::project(owner, Phase::Entry, 0, &owner.original().body, &domain),
+        &NoDeclarations, &bounds, &storage,
+    ).unwrap();
+    let prepared = draft.finish();
+    let program = prepared.program();
+    let Some(Shape::Map { key, val, .. }) = program.shape(root) else {
+        panic!("the original map shape")
+    };
+    let entry = |number: i64, value| (
+        ReifiedValue::leaf(program, *key, Value::Integer(Integer::from(number)), &bounds, &storage).unwrap(),
+        ReifiedValue::leaf(program, *val, Value::Boolean(value), &bounds, &storage).unwrap(),
+    );
+    let distinct = [entry(7, true), entry(2, false)];
+    let duplicate = [entry(7, true), entry(7, false)];
+    let reify = |entries| reify_node(program, root, ActiveNode::Entries(entries), &bounds, &storage);
+    let value = reify(&distinct).unwrap();
+    assert!(matches!(value.exact(), Value::Map(map)
+        if matches!(map.entries(), [(Value::Integer(first), Value::Boolean(true)),
+                                    (Value::Integer(second), Value::Boolean(false))]
+            if *first == Integer::from(7_i64) && *second == Integer::from(2_i64))
+    ));
+    assert!(matches!(
+        reify(&duplicate),
+        Err(TransportError::DuplicateMember(shape)) if shape == root
+    ));
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-2")]
 fn deep_active_transport_uses_funded_frames_on_a_small_native_stack() {
     use crate::transport::{admit, Occurrence as Event};
     use filament_exact::OptionValue;

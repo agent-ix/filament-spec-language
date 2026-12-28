@@ -39,7 +39,7 @@ pub enum TransportError {
     Cardinality(ShapeId),
     /// An undeclared tag or an illegal field presence was supplied.
     Discriminant(ShapeId),
-    /// A unique collection contains a repeated member.
+    /// A unique collection contains a repeated member or a map repeats a key.
     DuplicateMember(ShapeId),
     /// A collection's supplied members are outside its canonical order.
     TraversalOrder(ShapeId),
