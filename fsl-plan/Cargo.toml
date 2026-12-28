@@ -28,6 +28,7 @@ thiserror = "2.0.20"
 
 [dev-dependencies]
 filament-exact = { workspace = true, features = ["test-support"] }
+rayon = "1.12.0"
 
 [lints.rust]
 unsafe_code = "forbid"

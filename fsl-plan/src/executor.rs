@@ -2859,13 +2859,19 @@ mod backend_conformance {
             mid_second_row < second_row_polls,
             "stop falls inside conformance"
         );
-        let (stopped, polls) = run(&rows, Some(mid_second_row));
-        assert!(matches!(
-            stopped,
-            Err(Stop::Cancelled {
-                cause: CancelCause::Requested
-            })
-        ));
-        assert_eq!(polls, mid_second_row);
+        for lanes in [2, 4] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(lanes)
+                .build()
+                .unwrap();
+            let (stopped, polls) = pool.install(|| run(&rows, Some(mid_second_row)));
+            assert!(matches!(
+                stopped,
+                Err(Stop::Cancelled {
+                    cause: CancelCause::Requested
+                })
+            ));
+            assert_eq!(polls, mid_second_row);
+        }
     }
 }
