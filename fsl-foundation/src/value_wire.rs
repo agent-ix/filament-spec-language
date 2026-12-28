@@ -1721,6 +1721,36 @@ fn reserve_decode_capacity<T>(
     Ok(())
 }
 
+fn reserve_decode_exact<T>(
+    values: &mut Vec<T>,
+    length: usize,
+    scratch: &mut StorageLease,
+) -> Result<(), ValueWireError> {
+    if values.capacity() >= length {
+        return Ok(());
+    }
+    let old_bytes = core::alloc::Layout::array::<T>(values.capacity())
+        .map_err(|_| ValueWireError::Value("deciding-element capacity"))?
+        .size();
+    let new_bytes = core::alloc::Layout::array::<T>(length)
+        .map_err(|_| ValueWireError::Value("deciding-element capacity"))?
+        .size();
+    let total = scratch
+        .bytes()
+        .checked_sub(filament_exact::length_amount(old_bytes))
+        .and_then(|bytes| bytes.checked_add(filament_exact::length_amount(new_bytes)))
+        .ok_or(ValueWireError::Value("deciding-element capacity"))?;
+    scratch.resize(total)?;
+    values
+        .try_reserve_exact(length.saturating_sub(values.len()))
+        .map_err(|_| {
+            ValueWireError::Stopped(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: new_bytes,
+            }))
+        })?;
+    Ok(())
+}
+
 fn push_decode<T>(
     values: &mut Vec<T>,
     value: T,
@@ -1998,7 +2028,7 @@ pub fn decode_element(
                 }
                 let mut fields = Vec::new();
                 let mut fields_scratch = w.storage.reserve(0)?;
-                reserve_decode_capacity(&mut fields, slots.len(), &mut fields_scratch)?;
+                reserve_decode_exact(&mut fields, slots.len(), &mut fields_scratch)?;
                 if values.len() < present {
                     return Err(underflow());
                 }
@@ -2013,6 +2043,16 @@ pub fn decode_element(
                     fields.push(field);
                 }
                 fields.reverse();
+                let peak_bytes = core::alloc::Layout::array::<FieldValue>(fields.capacity())
+                    .map_err(|_| ValueWireError::Value("deciding-element slots"))?
+                    .size()
+                    .checked_add(
+                        core::alloc::Layout::array::<FieldValue>(fields.len())
+                            .map_err(|_| ValueWireError::Value("deciding-element slots"))?
+                            .size(),
+                    )
+                    .ok_or(ValueWireError::Value("deciding-element slots"))?;
+                fields_scratch.resize(filament_exact::length_amount(peak_bytes))?;
                 let slots = fields.into_boxed_slice();
                 push_decode(&mut values, keys.shaped(declaration, slots)?, &mut scratch)?;
             }
