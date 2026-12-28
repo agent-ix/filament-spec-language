@@ -2252,6 +2252,15 @@ impl<'a> AnalyzeExecution<'a> {
         if self.prove_recovery_binding(binding.run) != binding {
             return Err(super::RecoveryRefusal::Association);
         }
+        let own_package_bytes = match &self.inputs.package {
+            execution::Package::Source(_) => self
+                .selection()
+                .source_emission()
+                .ok_or(super::RecoveryRefusal::UnavailableProjection("the admitted source emission"))?
+                .package()
+                .bytes(),
+            execution::Package::Admitted(_, bytes, _, _) => *bytes,
+        };
         let canonical = {
             // Full effective meaning embeds existing package and model bytes.
             // Fund canonical writer scratch independently of the receipt.
@@ -2264,13 +2273,6 @@ impl<'a> AnalyzeExecution<'a> {
                 .builder()
                 .reserve(workspace)
                 .map_err(super::RecoveryRefusal::Stopped)?;
-            if matches!(&self.inputs.package, execution::Package::Source(_))
-                && self.selection().source_emission().is_none()
-            {
-                return Err(super::RecoveryRefusal::UnavailableProjection(
-                    "the admitted source emission",
-                ));
-            }
             let bytes = self
                 .canonical_request(limits.meaning_bytes)
                 .map_err(|error| match error {
@@ -2288,6 +2290,7 @@ impl<'a> AnalyzeExecution<'a> {
             canonical,
             self.inputs.selections.len(),
             self.selection(),
+            own_package_bytes,
             &self.open.engines,
             &self.open.limits,
             limits,

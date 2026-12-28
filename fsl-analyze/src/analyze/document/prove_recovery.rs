@@ -59,6 +59,8 @@ pub enum RecoveryRefusal {
     Inventory,
     #[error("the proof recovery receipt does not belong to the supervised request")]
     Association,
+    #[error("terminal request echo differs from the admitted item at index {index}")]
+    TerminalRequestEcho { index: usize },
     #[error("the proof recovery projection requires its live worker owner")]
     Unavailable,
     #[error("the proof recovery projection requires {0} from its live worker owner")]
@@ -172,6 +174,7 @@ impl SettledLedger {
         canonical_request_sha256: [u8; 32],
         explicit_members: usize,
         selection: &AnalyzeSelection<'_>,
+        own_package_bytes: &[u8],
         engines: &Engines,
         limits: &AnalyzeLimits,
         ceiling: RecoveryLimits,
@@ -212,13 +215,58 @@ impl SettledLedger {
         registry.sort_unstable_by(|left, right| left.backend.as_str().cmp(right.backend.as_str()));
         let mut requests = selection.requests().iter().peekable();
         let mut providers = selection.indexed_providers().peekable();
+        let mut own_graph = None;
         let mut projected = Vec::new();
         for (member, open) in members.iter().zip(open) {
             exec.bounds().poll().map_err(RecoveryRefusal::Stopped)?;
             let index = member.request_index.get();
             let request_echo_sha256 = requests
                 .next_if(|request| request["request_index"].as_u64() == u64::try_from(index).ok())
-                .map(|request| canonical_digest(request, bytes))
+                .map(|request| {
+                    if !held_identity::needs_hold(request) {
+                        return canonical_digest(request, bytes);
+                    }
+                    if member.component_package.is_some() || request["kind"] == "composition" {
+                        return Err(RecoveryRefusal::UnavailableProjection(
+                            "the component graph for a request echo",
+                        ));
+                    }
+                    if own_graph.is_none() {
+                        use fsl_package_base::wire_id::BoundedWireGraphError;
+                        own_graph = Some(
+                            super::super::DocumentGraphs::of_bytes(
+                                own_package_bytes,
+                                super::super::reference_output::identity_limits(limits),
+                                exec.bounds(),
+                                exec.builder(),
+                            )
+                            .map_err(|error| match error {
+                                BoundedWireGraphError::Stop(stop) => RecoveryRefusal::Stopped(stop),
+                                BoundedWireGraphError::Graph(_) => {
+                                    RecoveryRefusal::UnavailableProjection(
+                                        "the admitted document graph",
+                                    )
+                                }
+                            })?,
+                        );
+                    }
+                    let graph = own_graph.as_ref().ok_or(RecoveryRefusal::Inventory)?;
+                    let held = held_identity::hold(
+                        request,
+                        graph,
+                        None,
+                        member.owning_model.as_ref().map(|model| model.as_str()),
+                        exec.bounds(),
+                        exec.builder(),
+                    )
+                    .map_err(|error| match error {
+                        held_identity::HeldIdentityError::Stopped(stop) => {
+                            RecoveryRefusal::Stopped(stop)
+                        }
+                        _ => RecoveryRefusal::UnavailableProjection("the held request echo"),
+                    })?;
+                    canonical_digest(&held, bytes)
+                })
                 .transpose()?;
             let backend = providers
                 .next_if(|(request, _)| *request == member.request_index)
@@ -694,9 +742,14 @@ fn check_terminal_item(
         .map(|value| canonical_digest(value, bytes))
         .transpose()?
         != member.request_echo_sha256
-        || item
-            .get("package")
-            .is_some_and(|package| !package.is_string())
+    {
+        return Err(RecoveryRefusal::TerminalRequestEcho {
+            index: member.index,
+        });
+    }
+    if item
+        .get("package")
+        .is_some_and(|package| !package.is_string())
         || item.get("package").and_then(Value::as_str) != member.component_package.as_deref()
         || request.is_some_and(|request| request["kind"].as_str() != member.kind.as_deref())
     {
@@ -708,13 +761,14 @@ fn check_terminal_item(
         }
     }
     let members = item.as_object().ok_or(RecoveryRefusal::Malformed)?;
-    if held_identity::needs_hold(item)
-        || has_held_operand(item)
-        || members.iter().any(|(name, value)| {
-            !matches!(name.as_str(), "request" | "identity")
-                && terminal_member_needs_context(name, value)
-        })
-    {
+    // A held operand in the exact hash-checked request echo was derived by the
+    // admitted graph owner. Other payloads have no such authority.
+    if members.iter().any(|(name, value)| {
+        name != "request"
+            && (held_identity::needs_hold(value)
+                || has_held_operand(value)
+                || (name != "identity" && terminal_member_needs_context(name, value)))
+    }) {
         return Err(RecoveryRefusal::Unavailable);
     }
     let record = &item["record"];

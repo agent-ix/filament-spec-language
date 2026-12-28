@@ -266,7 +266,7 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
             commitment = Some(receipt.commitment());
             // Each control consumes its own acknowledged verifier. Only this
             // native worker produces the proof and its pre-engine disposition.
-            for _ in 0..17 {
+            for _ in 0..18 {
                 let checked = request
                     .admit(receipt.bytes(), receipt.commitment(), limits, &exec)
                     .unwrap();
@@ -296,6 +296,18 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
             )
         });
     assert_eq!(accepted.outcome().to_bytes().unwrap(), original);
+
+    let mut changed_operand = result.outcome.as_json();
+    let held = changed_operand["items"][0]["request"]["claim"]["node"]["path"]
+        .as_array_mut()
+        .and_then(|segments| segments.iter_mut().find(|segment| segment["node"].is_u64()))
+        .expect("the canonical Source and Package echoes contain a held operand");
+    let index = held["node"].as_u64().unwrap();
+    held["node"] = (index + 1).into();
+    assert!(matches!(
+        acknowledged().finish_worker(&encode(&changed_operand).unwrap(), commitment, || None, &exec),
+        Err(command::RecoveryRefusal::TerminalRequestEcho { index: 0 })
+    ));
 
     let mut installed_tool = result.outcome.as_json();
     installed_tool["items"][0]["accounting"]["tool"] =
