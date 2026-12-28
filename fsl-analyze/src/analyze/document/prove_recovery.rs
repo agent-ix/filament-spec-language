@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Private recovery data for an acknowledged native proof worker.
 
+use filament_canonical::Encode as _;
 use filament_exact::{Stop, StorageLease};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
@@ -10,6 +11,7 @@ use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_replay::{Operation, OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeStage};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use super::{
     accounting_document_error, attach_run_inventory, has_activation_scope, held_identity,
@@ -26,11 +28,24 @@ pub struct RecoveryBinding {
     pub request_sha256: [u8; 32],
 }
 
+/// Commitment issued by the original FSL admission owner. The supervisor
+/// obtains this independently of the receipt bytes over its private endpoint.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecoveryCommitment {
+    binding: RecoveryBinding,
+    canonical_request_sha256: [u8; 32],
+    receipt_sha256: [u8; 32],
+    explicit_members: usize,
+    resolved_members: usize,
+}
+
 /// Caller-authorized receipt and publication ceilings.
 #[derive(Clone, Copy)]
 pub struct RecoveryLimits {
     pub bytes: u64,
     pub projected_nodes: u64,
+    pub workspace_bytes: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -61,6 +76,7 @@ struct WireReceipt {
     projected_nodes: u64,
     replay_bytes: u64,
     registry: Vec<Value>,
+    explicit_members: usize,
     member_count: usize,
     members: Vec<Member>,
 }
@@ -82,12 +98,17 @@ struct Member {
 /// FSL-authored receipt bytes and the caller's retained memory reservation.
 pub struct EncodedRecovery {
     bytes: Vec<u8>,
+    commitment: RecoveryCommitment,
     _storage: StorageLease,
 }
 
 impl EncodedRecovery {
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+
+    pub fn commitment(&self) -> RecoveryCommitment {
+        self.commitment
     }
 }
 
@@ -96,13 +117,18 @@ pub struct AdmittedRecovery {
     wire: WireReceipt,
     registry: Vec<RegistryEntry>,
     limits: RecoveryLimits,
+    commitment: RecoveryCommitment,
     _storage: StorageLease,
 }
+
+/// The validated private receipt after the supervisor has emitted its ACK.
+pub struct AcknowledgedRecovery(AdmittedRecovery);
 
 /// Recovery outcome and the host reservation held through publication.
 pub struct RecoveredProof {
     outcome: OutcomeDocumentRead,
     _storage: StorageLease,
+    _receipt_storage: StorageLease,
 }
 
 impl RecoveredProof {
@@ -118,6 +144,7 @@ impl SettledLedger {
         &self,
         binding: RecoveryBinding,
         canonical_request_sha256: [u8; 32],
+        explicit_members: usize,
         required: impl Fn(RequestIndex) -> Option<bool>,
         engines: &Engines,
         limits: &AnalyzeLimits,
@@ -131,7 +158,8 @@ impl SettledLedger {
         let open = self.open.borrow();
         let open = open.as_deref().ok_or(RecoveryRefusal::Inventory)?;
         let records = self.records.borrow();
-        if members.is_empty()
+        if explicit_members == 0
+            || explicit_members > members.len()
             || members.len() != open.len()
             || records
                 .keys()
@@ -140,24 +168,46 @@ impl SettledLedger {
             return Err(RecoveryRefusal::Inventory);
         }
         let bytes = limits.replay.input_bytes.min(ceiling.bytes);
-        let storage = exec
-            .builder()
-            .reserve(bytes)
-            .map_err(RecoveryRefusal::Stopped)?;
+        let storage = reserve_workspace(bytes, ceiling, exec)?;
         let projected_nodes = limits
             .subject
             .emit
             .projected_nodes
             .min(ceiling.projected_nodes);
         let mut output = OutputAdmission::new(OutputAdmissionLimits { projected_nodes });
+        let mut remaining = bytes;
+        for (descriptor, tool) in engines.tools() {
+            spend_wire(&mut remaining, 48)?;
+            for label in [descriptor.id().as_str(), tool.name(), tool.version()] {
+                spend_wire(&mut remaining, label.len())?;
+            }
+        }
         let mut registry: Vec<_> = registry_entries(engines).collect();
         registry.sort_unstable_by(|left, right| left.backend.as_str().cmp(right.backend.as_str()));
         let mut projected = Vec::new();
         for (member, open) in members.iter().zip(open) {
             exec.bounds().poll().map_err(RecoveryRefusal::Stopped)?;
+            let mut room = remaining;
+            for text in [
+                member.claim_name.as_deref(),
+                member.owning_model.as_ref().map(|model| model.as_str()),
+                member.component_package.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                spend_wire(&mut room, text.len())?;
+            }
+            if let Some(occurrence) = &member.occurrence {
+                spend_wire(&mut room, occurrence.origin().role().as_str().len())?;
+                check_occurrence_size(occurrence.node().view(), &mut room, 0)?;
+            }
             let pre_engine = if let Some(settled) = records.get(&member.request_index) {
                 if member.occurrence.is_some() || !settled.record.settled_by_disposition() {
                     return Err(RecoveryRefusal::Unavailable);
+                }
+                if let Some(name) = &settled.claim_name {
+                    spend_wire(&mut room, name.len())?;
                 }
                 Some(project_record(
                     &settled.record,
@@ -178,7 +228,7 @@ impl SettledLedger {
                 .map(fsl_replay::claim_locus_wire)
                 .transpose()
                 .map_err(|_| RecoveryRefusal::Unavailable)?;
-            projected.push(Member {
+            let row = Member {
                 index: member.request_index.get(),
                 claim_name: member.claim_name.clone(),
                 occurrence,
@@ -193,7 +243,12 @@ impl SettledLedger {
                 scoped: member.kind.map_or(open.scoped, has_activation_scope),
                 required: required(member.request_index).unwrap_or(true),
                 pre_engine,
-            });
+            };
+            let tree = serde_json::to_value(&row).map_err(|_| RecoveryRefusal::Malformed)?;
+            let encoded = canonical_json::encode_value_with_limit(&tree, remaining)
+                .map_err(|_| RecoveryRefusal::Limit)?;
+            spend_wire(&mut remaining, encoded.len())?;
+            projected.push(row);
         }
         let wire = WireReceipt {
             binding,
@@ -201,6 +256,7 @@ impl SettledLedger {
             projected_nodes,
             replay_bytes: bytes,
             registry: registry.iter().map(RegistryEntry::wire).collect(),
+            explicit_members,
             member_count: members.len(),
             members: projected,
         };
@@ -208,6 +264,13 @@ impl SettledLedger {
         let bytes = canonical_json::encode_value_with_limit(&value, bytes)
             .map_err(|_| RecoveryRefusal::Limit)?;
         Ok(EncodedRecovery {
+            commitment: RecoveryCommitment {
+                binding,
+                canonical_request_sha256,
+                receipt_sha256: Sha256::digest(&bytes).into(),
+                explicit_members,
+                resolved_members: members.len(),
+            },
             bytes,
             _storage: storage,
         })
@@ -215,19 +278,38 @@ impl SettledLedger {
 }
 
 impl AdmittedRecovery {
-    /// Decode only bytes received from the authenticated private worker.
+    /// Check the separately obtained producer commitment against the retained
+    /// raw request and these exact bytes before materializing the receipt.
     /// Canonical public terminal rows are validated by FSL's existing reader.
     pub fn from_worker(
         bytes: &[u8],
-        expected: RecoveryBinding,
+        binding: RecoveryBinding,
+        explicit_members: usize,
+        expected: RecoveryCommitment,
         ceiling: RecoveryLimits,
         exec: &EvalContext<'_>,
     ) -> Result<Self, RecoveryRefusal> {
-        let (wire, storage) = read_receipt(bytes, ceiling, exec)?;
-        if wire.binding != expected {
+        let size = byte_count(bytes)?;
+        if size > ceiling.bytes {
+            return Err(RecoveryRefusal::Limit);
+        }
+        let digest: [u8; 32] = Sha256::digest(bytes).into();
+        if expected.binding != binding || expected.receipt_sha256 != digest {
             return Err(RecoveryRefusal::Association);
         }
-        if wire.member_count != wire.members.len() {
+        let (wire, storage) = read_receipt(bytes, ceiling, exec)?;
+        if wire.binding != binding
+            || wire.canonical_request_sha256 != expected.canonical_request_sha256
+        {
+            return Err(RecoveryRefusal::Association);
+        }
+        if explicit_members == 0
+            || explicit_members != expected.explicit_members
+            || wire.explicit_members != explicit_members
+            || wire.member_count != expected.resolved_members
+            || wire.member_count != wire.members.len()
+            || explicit_members > wire.member_count
+        {
             return Err(RecoveryRefusal::Inventory);
         }
         let registry: Vec<_> = wire
@@ -287,6 +369,7 @@ impl AdmittedRecovery {
             wire,
             registry,
             limits: ceiling,
+            commitment: expected,
             _storage: storage,
         })
     }
@@ -296,6 +379,17 @@ impl AdmittedRecovery {
         self.wire.canonical_request_sha256
     }
 
+    /// Emit the ACK for this exact commitment before granting settlement.
+    pub fn acknowledge<E>(
+        self,
+        emit_ack: impl FnOnce(RecoveryCommitment) -> Result<(), E>,
+    ) -> Result<AcknowledgedRecovery, E> {
+        emit_ack(self.commitment)?;
+        Ok(AcknowledgedRecovery(self))
+    }
+}
+
+impl AcknowledgedRecovery {
     /// Settle only open items after an acknowledged worker stops. The caller
     /// supplies the supervisor's original first stop after confirmed teardown.
     pub fn settle(
@@ -314,15 +408,13 @@ impl AdmittedRecovery {
         }
         let projection = super::super::SettledProjection::of(exec);
         let exec = projection.exec();
-        let bytes = self.limits.bytes.min(self.wire.replay_bytes);
-        let storage = exec
-            .builder()
-            .reserve(bytes)
-            .map_err(RecoveryRefusal::Stopped)?;
+        let admitted = self.0;
+        let bytes = admitted.limits.bytes.min(admitted.wire.replay_bytes);
+        let storage = reserve_workspace(bytes, admitted.limits, &exec)?;
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: self.wire.projected_nodes,
+            projected_nodes: admitted.wire.projected_nodes,
         });
-        let stage = if self
+        let stage = if admitted
             .wire
             .members
             .iter()
@@ -332,7 +424,7 @@ impl AdmittedRecovery {
         } else {
             OutcomeStage::S4
         };
-        let items = self
+        let items = admitted
             .wire
             .members
             .into_iter()
@@ -353,13 +445,14 @@ impl AdmittedRecovery {
                 Ok((member.required, item))
             })
             .collect::<Result<_, RecoveryRefusal>>()?;
-        let document = projected_document(items, &self.registry, stage)?;
+        let document = projected_document(items, &admitted.registry, stage)?;
         canonical_json::encode_value_with_limit(&document, bytes)
             .map_err(|_| RecoveryRefusal::Limit)?;
         let outcome = fsl_replay::outcome::read_outcome_document_owned(document)?;
         Ok(RecoveredProof {
             outcome,
             _storage: storage,
+            _receipt_storage: admitted._storage,
         })
     }
 }
@@ -372,6 +465,25 @@ fn graph_free(item: &Value) -> bool {
         item["record"]["result"].as_str(),
         Some("proved" | "refuted" | "tested" | "measured")
     ) && !held_identity::needs_hold(item)
+        && !has_held_operand(item)
+}
+
+fn has_held_operand(value: &Value) -> bool {
+    match value {
+        Value::Object(object) => {
+            object
+                .get("path")
+                .and_then(Value::as_array)
+                .is_some_and(|path| {
+                    path.iter().any(|segment| {
+                        segment.get("index").is_some() || segment.get("operand").is_some()
+                    })
+                })
+                || object.values().any(has_held_operand)
+        }
+        Value::Array(items) => items.iter().any(has_held_operand),
+        _ => false,
+    }
 }
 
 fn project_record(
@@ -423,14 +535,23 @@ fn read_receipt(
     ceiling: RecoveryLimits,
     exec: &EvalContext<'_>,
 ) -> Result<(WireReceipt, StorageLease), RecoveryRefusal> {
-    if u64::try_from(bytes.len()).map_or(true, |size| size > ceiling.bytes) {
+    let size = byte_count(bytes)?;
+    if size > ceiling.bytes {
         return Err(RecoveryRefusal::Limit);
     }
-    let storage = exec
-        .builder()
-        .reserve(ceiling.bytes)
-        .map_err(RecoveryRefusal::Stopped)?;
-    filament_canonical::read(bytes, ceiling.bytes).map_err(|_| RecoveryRefusal::Malformed)?;
+    let storage = reserve_workspace(size, ceiling, exec)?;
+    let value = filament_canonical::read(bytes, size).map_err(|_| RecoveryRefusal::Malformed)?;
+    let mut canonical = Vec::new();
+    let mut writer =
+        filament_canonical::Writer::new(&mut canonical, filament_canonical::Limits::new(size));
+    value
+        .encode_into(&mut writer)
+        .map_err(|_| RecoveryRefusal::Malformed)?;
+    writer.finish().map_err(|_| RecoveryRefusal::Malformed)?;
+    if canonical != bytes {
+        return Err(RecoveryRefusal::Malformed);
+    }
+    drop((value, canonical));
     let wire: WireReceipt =
         serde_json::from_slice(bytes).map_err(|_| RecoveryRefusal::Malformed)?;
     if wire.members.is_empty()
@@ -441,6 +562,75 @@ fn read_receipt(
         return Err(RecoveryRefusal::Limit);
     }
     Ok((wire, storage))
+}
+
+fn byte_count(bytes: &[u8]) -> Result<u64, RecoveryRefusal> {
+    u64::try_from(bytes.len()).map_err(|_| RecoveryRefusal::Limit)
+}
+
+fn spend_wire(remaining: &mut u64, bytes: usize) -> Result<(), RecoveryRefusal> {
+    let bytes = u64::try_from(bytes).map_err(|_| RecoveryRefusal::Limit)?;
+    *remaining = remaining.checked_sub(bytes).ok_or(RecoveryRefusal::Limit)?;
+    Ok(())
+}
+
+fn check_occurrence_size(
+    node: filament_exact::NodeKeyView<'_>,
+    remaining: &mut u64,
+    depth: u8,
+) -> Result<(), RecoveryRefusal> {
+    // Leave headroom for the enclosing typed receipt and serde reader.
+    if depth == 48 {
+        return Err(RecoveryRefusal::Limit);
+    }
+    spend_wire(remaining, 32)?;
+    spend_wire(remaining, node.package().len())?;
+    for segment in node.path() {
+        match segment {
+            filament_exact::PathSegmentView::Text(text) => {
+                spend_wire(remaining, 2)?;
+                spend_wire(remaining, text.len())?;
+            }
+            filament_exact::PathSegmentView::Node(node) => {
+                check_occurrence_size(node, remaining, depth + 1)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[doc(hidden)]
+pub fn reserve_workspace(
+    bytes: u64,
+    limits: RecoveryLimits,
+    exec: &EvalContext<'_>,
+) -> Result<StorageLease, RecoveryRefusal> {
+    // Each wire token may occupy a map slot or typed row. Allow for the
+    // parser tree, normalized tree, typed copies and writer scratch together.
+    let amount = bytes
+        .checked_mul(512)
+        .and_then(|bytes| bytes.checked_add(4096))
+        .filter(|amount| *amount <= limits.workspace_bytes)
+        .ok_or(RecoveryRefusal::Limit)?;
+    exec.builder()
+        .reserve(amount)
+        .map_err(RecoveryRefusal::Stopped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{graph_free, held_identity, json};
+
+    #[test]
+    fn recovery_refuses_pre_engine_rows_with_already_held_operands() {
+        for segment in [json!({"index": 3}), json!({"operand": 3})] {
+            let item = json!({"record": {"location": {
+                "package": "test/model", "path": ["check", segment], "ordinal": 0
+            }}});
+            assert!(!held_identity::needs_hold(&item));
+            assert!(!graph_free(&item));
+        }
+    }
 }
 
 fn read_projected(

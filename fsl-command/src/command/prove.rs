@@ -6,8 +6,8 @@ use std::path::Path;
 
 use filament_exact::Cancel;
 pub use fsl_analyze::analyze::document::prove_recovery::{
-    AdmittedRecovery, EncodedRecovery, RecoveredProof, RecoveryBinding, RecoveryLimits,
-    RecoveryRefusal,
+    AcknowledgedRecovery, AdmittedRecovery, EncodedRecovery, RecoveredProof, RecoveryBinding,
+    RecoveryCommitment, RecoveryLimits, RecoveryRefusal,
 };
 pub use fsl_analyze::analyze::document::ProveMember;
 use fsl_analyze::analyze::document::{AnalyzeSelection, Negotiate, SettledRun};
@@ -17,6 +17,64 @@ use fsl_replay::OutcomeDocumentRead;
 use ix_trace_rs::implements;
 
 use super::{CommandLimits, RunError, RunLimits};
+
+/// The supervisor's request bytes, interpreted by the native prove decoder
+/// without opening any paths named by the request.
+#[doc(hidden)]
+pub struct RecoveryRequest {
+    binding: RecoveryBinding,
+    explicit_members: usize,
+}
+
+impl RecoveryRequest {
+    /// Bind the retained raw bytes and original explicit member count.
+    pub fn from_retained(
+        request: &[u8],
+        run: [u8; 32],
+        limits: RecoveryLimits,
+        exec: &fsl_analyze::analyze::document::EvalContext<'_>,
+    ) -> Result<Self, RecoveryRefusal> {
+        use fsl_analyze::analyze::document::prove_recovery::reserve_workspace;
+        use sha2::{Digest, Sha256};
+
+        let bytes = u64::try_from(request.len()).map_err(|_| RecoveryRefusal::Limit)?;
+        let _storage = reserve_workspace(bytes, limits, exec)?;
+        let explicit_members = super::analyze::prove_explicit_member_count(request)
+            .map_err(|_| RecoveryRefusal::Malformed)?;
+        if explicit_members == 0 {
+            return Err(RecoveryRefusal::Inventory);
+        }
+        Ok(Self {
+            binding: RecoveryBinding {
+                run,
+                request_sha256: Sha256::digest(request).into(),
+            },
+            explicit_members,
+        })
+    }
+
+    pub fn binding(&self) -> RecoveryBinding {
+        self.binding
+    }
+
+    /// Validate against the original producer's independently supplied commitment.
+    pub fn admit(
+        &self,
+        receipt: &[u8],
+        expected: RecoveryCommitment,
+        limits: RecoveryLimits,
+        exec: &fsl_analyze::analyze::document::EvalContext<'_>,
+    ) -> Result<AdmittedRecovery, RecoveryRefusal> {
+        AdmittedRecovery::from_worker(
+            receipt,
+            self.binding,
+            self.explicit_members,
+            expected,
+            limits,
+            exec,
+        )
+    }
+}
 
 /// A settled `prove` request with its schema-validated FR-286 document.
 #[derive(Debug)]

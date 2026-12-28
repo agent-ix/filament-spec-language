@@ -80,8 +80,8 @@ pub use prove::{
 };
 #[doc(hidden)]
 pub use prove::{
-    AdmittedRecovery, EncodedRecovery, RecoveredProof, RecoveryBinding, RecoveryLimits,
-    RecoveryRefusal,
+    AcknowledgedRecovery, AdmittedRecovery, EncodedRecovery, RecoveredProof, RecoveryBinding,
+    RecoveryCommitment, RecoveryLimits, RecoveryRefusal, RecoveryRequest,
 };
 pub use replay::{replay_with_limits, replay_with_limits_and_cancel};
 pub use request_shape::{request_example, RequestExampleError};

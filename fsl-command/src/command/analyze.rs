@@ -1195,6 +1195,12 @@ fn decode(bytes: &[u8], family: super::request_shape::Family) -> Result<wire::An
     Ok(request)
 }
 
+pub(super) fn prove_explicit_member_count(bytes: &[u8]) -> Result<usize> {
+    Ok(decode(bytes, super::request_shape::Family::Prove)?
+        .items
+        .map_or(0, |items| items.len()))
+}
+
 /// What settles the items an interruption left open (FR-620): the items the
 /// request names, and the registry and limits their document states. A
 /// request that omits `items` has none until its default items are derived.
@@ -2245,13 +2251,25 @@ impl<'a> AnalyzeExecution<'a> {
             return Err(super::RecoveryRefusal::Association);
         }
         let canonical = {
-            let _storage = exec.builder().reserve(limits.bytes).map_err(super::RecoveryRefusal::Stopped)?;
-            let bytes = self.canonical_request(limits.bytes).map_err(|_| super::RecoveryRefusal::Unavailable)?;
+            let _storage = fsl_analyze::analyze::document::prove_recovery::reserve_workspace(
+                limits.bytes,
+                limits,
+                exec,
+            )?;
+            let bytes = self
+                .canonical_request(limits.bytes)
+                .map_err(|_| super::RecoveryRefusal::Unavailable)?;
             Sha256::digest(bytes).into()
         };
         ledger.project_prove_recovery(
-            binding, canonical, |index| self.selection().required(index),
-            &self.open.engines, &self.open.limits, limits, exec,
+            binding,
+            canonical,
+            self.inputs.selections.len(),
+            |index| self.selection().required(index),
+            &self.open.engines,
+            &self.open.limits,
+            limits,
+            exec,
         )
     }
 

@@ -236,13 +236,13 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
     );
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let limits = command::RecoveryLimits {
-        bytes: 8 * 1024 * 1024,
+        bytes: 64 * 1024,
         projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+        workspace_bytes: 64 * 1024 * 1024,
     };
-    let binding = command::RecoveryBinding {
-        run: [7; 32],
-        request_sha256: Sha256::digest(std::fs::read(path).unwrap()).into(),
-    };
+    let request_bytes = std::fs::read(path).unwrap();
+    let request = command::RecoveryRequest::from_retained(&request_bytes, [7; 32], limits, &exec)
+        .expect("the retained native request identifies its explicit members");
     let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut recovery = None;
     let normal = command::prove_with_admission_observer(
@@ -258,26 +258,67 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
         },
         &mut |admission| {
             let receipt = admission
-                .project_recovery(binding, limits, &exec)
+                .project_recovery(request.binding(), limits, &exec)
                 .expect("native recovery receipt");
-            let wrong = command::RecoveryBinding {
-                run: [8; 32],
-                ..binding
-            };
+            let commitment = receipt.commitment();
+            let wrong =
+                command::RecoveryRequest::from_retained(&request_bytes, [8; 32], limits, &exec)
+                    .expect("a separate supervisor can bind the same raw request");
             assert!(matches!(
-                command::AdmittedRecovery::from_worker(receipt.bytes(), wrong, limits, &exec),
+                wrong.admit(receipt.bytes(), commitment, limits, &exec),
                 Err(command::RecoveryRefusal::Association)
             ));
             let mut damaged: Value = serde_json::from_slice(receipt.bytes()).unwrap();
-            damaged["members"][1]["index"] = 0.into();
+            damaged["members"].as_array_mut().unwrap().pop().unwrap();
+            damaged["member_count"] = 1.into();
+            damaged["explicit_members"] = 1.into();
             let damaged = fsl_foundation::canonical_json::encode(&damaged).unwrap();
             assert!(matches!(
-                command::AdmittedRecovery::from_worker(&damaged, binding, limits, &exec),
-                Err(command::RecoveryRefusal::Inventory)
+                request.admit(&damaged, commitment, limits, &exec),
+                Err(command::RecoveryRefusal::Association)
             ));
+            let mut noncanonical = receipt.bytes().to_vec();
+            noncanonical.push(b'\n');
+            let mut matching_digest = serde_json::to_value(commitment).unwrap();
+            let digest: [u8; 32] = Sha256::digest(&noncanonical).into();
+            matching_digest["receipt_sha256"] = serde_json::to_value(digest).unwrap();
+            let matching_digest = serde_json::from_value(matching_digest).unwrap();
+            assert!(matches!(
+                request.admit(&noncanonical, matching_digest, limits, &exec),
+                Err(command::RecoveryRefusal::Malformed)
+            ));
+            let mut wrong_request = serde_json::to_value(commitment).unwrap();
+            wrong_request["canonical_request_sha256"] = serde_json::to_value([0_u8; 32]).unwrap();
+            let wrong_request = serde_json::from_value(wrong_request).unwrap();
+            assert!(matches!(
+                request.admit(receipt.bytes(), wrong_request, limits, &exec),
+                Err(command::RecoveryRefusal::Association)
+            ));
+            let constrained = command::RecoveryLimits {
+                workspace_bytes: 1,
+                ..limits
+            };
+            assert!(matches!(
+                request.admit(receipt.bytes(), commitment, constrained, &exec),
+                Err(command::RecoveryRefusal::Limit)
+            ));
+            let rejected = request
+                .admit(receipt.bytes(), commitment, limits, &exec)
+                .expect("the matching receipt can be checked before ACK")
+                .acknowledge(|expected| {
+                    assert_eq!(expected, commitment);
+                    Err("failed ACK")
+                });
+            assert!(matches!(rejected, Err("failed ACK")));
             recovery = Some(
-                command::AdmittedRecovery::from_worker(receipt.bytes(), binding, limits, &exec)
-                    .expect("FSL admits the matching private receipt"),
+                request
+                    .admit(receipt.bytes(), commitment, limits, &exec)
+                    .expect("FSL admits the matching private receipt")
+                    .acknowledge(|expected| {
+                        assert_eq!(expected, commitment);
+                        Ok::<(), ()>(())
+                    })
+                    .expect("successful ACK retains the exact admitted bytes"),
             );
             cancel.cancel(filament_exact::CancelCause::Requested);
             true
