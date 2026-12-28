@@ -6091,6 +6091,19 @@ fn read_outcome_document_owned_in_context(
                 )));
             }
         } else if wire["operation"] == "execute" {
+            if result.as_object().is_some_and(|members| {
+                members.keys().any(|name| {
+                    !matches!(
+                        name.as_str(),
+                        "kind" | "reason" | "detail" | "operation" | "location"
+                    )
+                })
+            }) {
+                return Err(OutcomeReadError::Schema(LocatedReason::new(
+                    "/result",
+                    "malformed-number carries only its reason, scalar index, and reached conversion",
+                )));
+            }
             if result["operation"]
                 .as_str()
                 .and_then(filament_checked::node::admitted_text_conversion_operation)

@@ -2655,14 +2655,14 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 }
             }
             if let Err(halt) = stepped {
-                let reached = located;
                 if self.frames.len() > 1 {
                     if let Some(trail) = self.trail.as_mut() {
                         trail.stop_in_call();
                     }
                 }
-                let (located, reporting_world) = match self.imported.first().copied() {
-                    Some(call) => (
+                let (located, reporting_world) = match (&halt, self.imported.first().copied()) {
+                    (Halt::MalformedNumber { .. }, _) => (located, self.world),
+                    (_, Some(call)) => (
                         call,
                         if self.diagnostic_points.is_some() {
                             self.diagnostic_imported_world.ok_or_else(|| {
@@ -2675,13 +2675,13 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                             self.world
                         },
                     ),
-                    None => self
+                    (_, None) => self
                         .diagnostic_report_override
                         .take()
                         .unwrap_or((located, self.world)),
                 };
-                // Imported halts name the original outer call in its caller's
-                // graph. A reader uses its exact original projection/index.
+                // Malformed-number names the reached conversion. Other imported
+                // halts use the outer call and its original caller graph.
                 let reported_location = match &halt {
                     Halt::Located(at) if self.imported.is_empty() => at.location.as_ref(),
                     _ => located.location(),
@@ -2739,12 +2739,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     Halt::Stop(stop) => self.stopped_owned(stop, reported_location),
                     Halt::Located(at) => self.stopped_owned(at.stop, reported_location),
                     Halt::MalformedNumber { stop, operation } => {
-                        let location = if PRESERVE || self.diagnostic_points.is_some() {
-                            reported_location
-                        } else {
-                            reached.location().cloned()
-                        };
-                        self.stopped_conversion(stop, operation, location)
+                        self.stopped_conversion(stop, operation, reported_location)
                     }
                 }?;
                 return Ok(self.preserved::<PRESERVE>(

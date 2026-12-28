@@ -248,6 +248,19 @@ mod tests {
                 OutcomeReadError::Schema(located) if located.at == "/result/operation"
             ));
         }
+        for (member, supplied) in [
+            ("value", json!({"type": "integer", "value": "7"})),
+            ("operand_text", json!("not a number")),
+        ] {
+            let mut mutated = wire.clone();
+            mutated["result"][member] = supplied;
+            let failure = read_outcome_document(&encode_value(&mutated).unwrap())
+                .expect_err("malformed-number contains no value or operand text");
+            assert!(matches!(
+                failure,
+                OutcomeReadError::Schema(located) if located.at == "/result"
+            ));
+        }
         let mut other = wire.clone();
         let result = other["result"].as_object_mut().unwrap();
         result.insert("reason".to_owned(), json!("division-by-zero"));
