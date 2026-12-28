@@ -595,6 +595,7 @@ mod tests {
     fn an_undefined_evaluation_settles_as_undefined() {
         let undefined = settle(ClauseDisposition::Evaluate(CallOutcome::Undefined {
             detail: None,
+            operation: None,
             reason: "division-by-zero",
             location: None,
         }));
@@ -626,6 +627,7 @@ mod tests {
         let outcome = settle(ClauseDisposition::Evaluate(CallOutcome::Undefined {
             reason: "malformed-number",
             detail: Some(detail),
+            operation: Some("filament.op.string.to_integer"),
             location: None,
         }));
         assert!(matches!(outcome, ClauseEvaluation::Undefined {

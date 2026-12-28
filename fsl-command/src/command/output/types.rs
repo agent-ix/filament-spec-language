@@ -260,6 +260,8 @@ pub(super) enum SpineOutcome {
         #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        operation: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         location: Option<SpineLocation>,
     },
     /// A stop at a limit `setting` raises, with its configured bound.

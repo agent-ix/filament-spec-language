@@ -4965,6 +4965,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
             reason,
             detail,
             location,
+            ..
         }) => Some(
             location
                 .as_ref()
@@ -5326,6 +5327,9 @@ pub enum ExecuteResult {
         /// Required malformed-number diagnostic detail.
         #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<MalformedNumberDetail>,
+        /// The original reached conversion's catalog identity.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        operation: Option<&'static str>,
         /// The original reached expression for an indexed malformed number.
         #[serde(skip_serializing_if = "Option::is_none")]
         location: Option<ExpressionLocationWire>,
@@ -6079,6 +6083,16 @@ fn read_outcome_document_owned_in_context(
     {
         check_undefined_detail(result, "reason", "/result")?;
         if wire["operation"] == "execute" && result["reason"] == "malformed-number" {
+            if result["operation"]
+                .as_str()
+                .and_then(filament_checked::node::admitted_text_conversion_operation)
+                .is_none()
+            {
+                return Err(OutcomeReadError::Schema(LocatedReason::new(
+                    "/result/operation",
+                    "malformed-number requires a text conversion catalog operation",
+                )));
+            }
             let path = "/result/location";
             let location = result.get("location").ok_or_else(|| {
                 OutcomeReadError::Schema(LocatedReason::new(
@@ -6086,12 +6100,12 @@ fn read_outcome_document_owned_in_context(
                     "malformed-number requires the reached expression location",
                 ))
             })?;
-            serde_json::from_value::<ExpressionLocationWire>(location.clone()).map_err(|source| {
-                OutcomeReadError::Member {
+            serde_json::from_value::<ExpressionLocationWire>(location.clone()).map_err(
+                |source| OutcomeReadError::Member {
                     path: path.to_owned(),
                     source,
-                }
-            })?;
+                },
+            )?;
         }
     }
     for (position, item) in items.iter().enumerate() {
@@ -7247,6 +7261,7 @@ impl OutcomeDocument {
             CallOutcome::Undefined {
                 reason,
                 detail,
+                operation,
                 location,
             } => {
                 if !undefined_detail_matches(reason, detail.is_some()) {
@@ -7259,9 +7274,19 @@ impl OutcomeDocument {
                 } else {
                     None
                 };
+                let operation = if *reason == "malformed-number" {
+                    Some(
+                        operation
+                            .and_then(filament_checked::node::admitted_text_conversion_operation)
+                            .ok_or(CauseCodecError::Value("malformed-number catalog operation"))?,
+                    )
+                } else {
+                    None
+                };
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::Undefined {
                     reason,
                     detail: *detail,
+                    operation,
                     location,
                 }));
             }
@@ -9007,6 +9032,7 @@ mod tests {
             &mut CallOutcome::Undefined {
                 reason: "sum-out-of-domain",
                 detail: None,
+                operation: None,
                 location: None,
             },
             None,
@@ -9232,6 +9258,7 @@ mod tests {
         let document = clause_document(ClauseDisposition::Evaluate(CallOutcome::Undefined {
             reason: "division-by-zero",
             detail: None,
+            operation: None,
             location: Some(location),
         }));
         assert_eq!(
@@ -10917,6 +10944,7 @@ mod tests {
             &mut CallOutcome::Undefined {
                 reason: "sum-out-of-domain",
                 detail: None,
+                operation: None,
                 location: None,
             },
             None,
@@ -11654,6 +11682,7 @@ mod tests {
         let mut undefined = Ok(CallOutcome::Undefined {
             reason: "division-by-zero",
             detail: None,
+            operation: None,
             location: None,
         });
         let document = OutcomeDocument::from_run(&mut undefined, None)

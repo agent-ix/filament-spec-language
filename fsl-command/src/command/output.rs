@@ -2029,6 +2029,7 @@ mod tests {
             CallOutcome::Undefined {
                 reason,
                 detail,
+                operation: detail.map(|_| "filament.op.string.to_integer"),
                 location: Some(ExpressionLocation::root(ExpressionOwner::Body {
                     function: "seven".to_owned(),
                     index: 0,
@@ -2043,6 +2044,7 @@ mod tests {
         let mut outcome = serde_json::json!({"kind": "undefined", "reason": reason});
         if reason == "malformed-number" {
             outcome["detail"] = serde_json::json!({"scalar_index": "3"});
+            outcome["operation"] = serde_json::json!("filament.op.string.to_integer");
             outcome["location"] = serde_json::json!({
                 "origin": {"kind": "body", "function": "seven", "index": 0},
                 "path": []

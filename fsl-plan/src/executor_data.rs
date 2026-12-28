@@ -247,6 +247,8 @@ pub struct ConvertDecimalData<'p> {
 pub struct ConvertTextData<'p> {
     /// The checked target type.
     pub target: &'p ValueType,
+    /// The original checked catalog identity.
+    pub operation: &'static str,
 }
 
 /// Data for scalar conversion.

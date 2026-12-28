@@ -388,6 +388,8 @@ enum Halt {
     /// An evaluator stop located at a node other than the current task's
     /// (a `sum` seed is located at its summand, not at the `sum` node).
     Located(Box<LocatedStop>),
+    /// A malformed spelling at the reached original checked conversion.
+    MalformedNumber { stop: Stop, operation: &'static str },
     /// FR-390: the selected caller supplied a known source as unavailable,
     /// and evaluation reached that local read.
     Unavailable {
@@ -2653,6 +2655,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 }
             }
             if let Err(halt) = stepped {
+                let reached = located;
                 if self.frames.len() > 1 {
                     if let Some(trail) = self.trail.as_mut() {
                         trail.stop_in_call();
@@ -2688,7 +2691,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         Halt::Fault(_) => true,
                         Halt::Stop(stop) => is_checked_invariant(stop),
                         Halt::Located(at) => is_checked_invariant(&at.stop),
-                        Halt::Diagnostic(_) | Halt::Unavailable { .. } | Halt::Family(_) => false,
+                        Halt::Diagnostic(_)
+                        | Halt::Unavailable { .. }
+                        | Halt::Family(_)
+                        | Halt::MalformedNumber { .. } => false,
                     };
                 let (reported_location, locus) = if ordinary_fault {
                     (None, None)
@@ -2732,6 +2738,14 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     Halt::Family(result) => Ok(self.family_stopped(result, reported_location)),
                     Halt::Stop(stop) => self.stopped_owned(stop, reported_location),
                     Halt::Located(at) => self.stopped_owned(at.stop, reported_location),
+                    Halt::MalformedNumber { stop, operation } => {
+                        let location = if PRESERVE || self.diagnostic_points.is_some() {
+                            reported_location
+                        } else {
+                            reached.location().cloned()
+                        };
+                        self.stopped_conversion(stop, operation, location)
+                    }
                 }?;
                 return Ok(self.preserved::<PRESERVE>(
                     evaluation,
@@ -2793,6 +2807,15 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             }
             Err(Halt::Located(at)) => {
                 let evaluation = self.stopped_at_node(at.stop, root, at.location.as_ref())?;
+                return Ok(self.preserved::<PRESERVE>(
+                    evaluation,
+                    ReferenceOrigins::default(),
+                    root,
+                ));
+            }
+            Err(Halt::MalformedNumber { stop, operation }) => {
+                let evaluation =
+                    self.stopped_conversion(stop, operation, root.location().cloned())?;
                 return Ok(self.preserved::<PRESERVE>(
                     evaluation,
                     ReferenceOrigins::default(),
@@ -3040,6 +3063,20 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             stop: Some(stop_record),
             peak_live_occurrences: self.live_peak(),
         })
+    }
+
+    #[implements("FSpec-FR-478-AC-13")]
+    fn stopped_conversion(
+        &self,
+        stop: Stop,
+        operation: &'static str,
+        location: Option<Location>,
+    ) -> Result<Evaluation, InternalFault> {
+        let mut evaluation = self.stopped_owned(stop, location)?;
+        if let Some(record) = evaluation.stop.as_mut() {
+            record.operation = Some(operation);
+        }
+        Ok(evaluation)
     }
 
     /// The evaluation of a family-owned result located at `location`.
@@ -4430,7 +4467,19 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     self.ctx.bounds(),
                     self.ctx.builder(),
                 )
-                .map_err(Halt::from)?;
+                .map_err(|stop| {
+                    if matches!(
+                        stop,
+                        Stop::Semantic(SemanticStop::Undefined(Undefined::MalformedNumber { .. }))
+                    ) {
+                        match node.conversion_operation() {
+                            Some(operation) => Halt::MalformedNumber { stop, operation },
+                            None => invariant("text-conversion-catalog-operation-unresolved"),
+                        }
+                    } else {
+                        Halt::from(stop)
+                    }
+                })?;
                 if let Some(loss) = loss {
                     self.record(node, || loss)?;
                 }

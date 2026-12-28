@@ -198,6 +198,7 @@ fn classify_clause_outcome(
                 reason,
                 location,
                 detail,
+                ..
             } => location.map_or_else(
                 || {
                     Err(DerivationRefusal::Fault(InternalFault::new(
@@ -343,6 +344,7 @@ mod tests {
             ClauseDisposition::Evaluate(CallOutcome::Undefined {
                 reason: "division-by-zero",
                 detail: None,
+                operation: None,
                 location: Some(location.clone()),
             }),
             None,
@@ -381,9 +383,12 @@ mod tests {
         let error = classify_clause_outcome(
             ClauseDisposition::Evaluate(CallOutcome::Undefined {
                 reason: "malformed-number",
-                detail: Some(fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail {
-                    scalar_index: fsl_foundation::scalar_wire::U64String(3),
-                }),
+                operation: Some("filament.op.string.to_integer"),
+                detail: Some(
+                    fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail {
+                        scalar_index: fsl_foundation::scalar_wire::U64String(3),
+                    },
+                ),
                 location: Some(inner),
             }),
             None,

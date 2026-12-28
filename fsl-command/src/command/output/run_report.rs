@@ -109,10 +109,12 @@ pub(super) fn spine_run_document(
         CallOutcome::Undefined {
             reason,
             detail,
+            operation,
             location,
         } => types::SpineOutcome::Undefined {
             reason,
             detail,
+            operation: operation.filter(|_| detail.is_some()),
             location: location
                 .as_ref()
                 .filter(|_| detail.is_some())
@@ -200,7 +202,7 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    fn assert_indexed_execute_location_required(document: &fsl_replay::OutcomeDocument) {
+    fn assert_indexed_execute_origin_required(document: &fsl_replay::OutcomeDocument) {
         use fsl_foundation::canonical_json::encode_value;
         use fsl_replay::{read_outcome_document, OutcomeReadError};
         use serde_json::{json, Value};
@@ -226,6 +228,25 @@ mod tests {
                 _ => panic!("expected the existing outcome reader's location error: {failure}"),
             };
             assert_eq!(at, "/result/location");
+        }
+        for supplied in [
+            None,
+            Some(json!(false)),
+            Some(json!("filament.op.integer.eq")),
+        ] {
+            let mut mutated = wire.clone();
+            let result = mutated["result"].as_object_mut().unwrap();
+            if let Some(supplied) = supplied {
+                result.insert("operation".to_owned(), supplied);
+            } else {
+                result.remove("operation");
+            }
+            let failure = read_outcome_document(&encode_value(&mutated).unwrap())
+                .expect_err("malformed-number needs its checked catalog operation");
+            assert!(matches!(
+                failure,
+                OutcomeReadError::Schema(located) if located.at == "/result/operation"
+            ));
         }
     }
 
@@ -258,6 +279,7 @@ mod tests {
             "convert_value",
             CallOutcome::Undefined {
                 reason: "malformed-number",
+                operation: Some("filament.op.string.to_integer"),
                 detail: MalformedNumberDetail::from_kernel(
                     &filament_exact::Undefined::MalformedNumber { scalar_index: 3 },
                 ),
@@ -273,6 +295,7 @@ mod tests {
             run.value.as_value()["outcome"],
             json!({
                 "kind": "undefined", "reason": "malformed-number",
+                "operation": "filament.op.string.to_integer",
                 "detail": {"scalar_index": "3"},
                 "location": {
                     "origin": {"kind": "body", "function": "convert_value", "index": 1},
@@ -286,6 +309,7 @@ mod tests {
             json!({
                 "kind": "undefined",
                 "reason": "malformed-number",
+                "operation": "filament.op.string.to_integer",
                 "detail": {"scalar_index": "3"},
                 "location": {
                     "declaration": {"kind": "body", "function": "convert_value", "index": 1},
@@ -293,7 +317,7 @@ mod tests {
                 }
             })
         );
-        assert_indexed_execute_location_required(&execute);
+        assert_indexed_execute_origin_required(&execute);
         let analyze = OutcomeDocument::settled(
             Operation::Analyze,
             Some(OutcomeStage::S6c),

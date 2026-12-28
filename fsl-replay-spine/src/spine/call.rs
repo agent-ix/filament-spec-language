@@ -240,6 +240,8 @@ pub enum CallOutcome {
         reason: &'static str,
         /// The native diagnostic detail required for a malformed number.
         detail: Option<fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail>,
+        /// The catalog operation retained by the reached checked conversion.
+        operation: Option<&'static str>,
         /// The expression location retained by the evaluator, when present.
         location: Option<Location>,
     },
@@ -3149,8 +3151,7 @@ pub fn convert_outcome_resolving(
             InternalFault::new("call", "boolean-or-integer-function-completes-that-kind"),
         ))),
         FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
-            let canonical = at.and_then(|at| at.canonical);
-            convert_stop(stop, canonical, record, location, sources, exec)
+            convert_stop(stop, at, record, location, sources, exec)
         }
         FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) => {
             let fallback = cause.catalog_code();
@@ -3165,6 +3166,7 @@ pub fn convert_outcome_resolving(
             Ok(CallOutcome::Undefined {
                 reason: cause.undefined_record().reason.as_str(),
                 detail: None,
+                operation: None,
                 location,
             })
         }
@@ -3188,7 +3190,7 @@ pub fn convert_outcome_resolving(
 /// arose, and the route's record says which setting and position it has.
 fn convert_stop(
     stop: Stop,
-    canonical: Option<fsl_foundation::stop_record::StopRecord>,
+    at: Option<Box<filament_eval::StopRecord>>,
     record: Option<RefusalRecord>,
     location: Option<Location>,
     sources: &[Source],
@@ -3210,12 +3212,13 @@ fn convert_stop(
                 &reason,
             ),
             reason: kernel_undefined_reason(reason),
+            operation: at.and_then(|at| at.operation),
             location,
         }),
         stop @ Stop::Semantic(_) => Err(Box::new(RunRefusal::KernelStop(stop))),
         other => match exec.stop_record(other) {
             Ok(mut incomplete) => {
-                if let Some(canonical) = canonical {
+                if let Some(canonical) = at.and_then(|at| at.canonical) {
                     incomplete.location = canonical.location;
                     incomplete.call_stack = canonical.call_stack;
                     incomplete.steps = canonical.steps;
