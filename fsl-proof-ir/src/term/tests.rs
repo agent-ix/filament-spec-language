@@ -361,7 +361,7 @@ fn prepared_member_uses_its_owners_reads_and_invocation() {
         Phase::Result,
         0,
         &occurrence.original().body,
-        ReadDomain::Exact(&domain),
+        &domain,
     ));
     assert!(matches!(
         Draft::open(&two_reads).try_finish(),
@@ -750,7 +750,7 @@ fn an_ancestor_slot_roundtrips_the_concrete_record_and_its_fields() {
     let boolean_shape = draft.boolean;
     draft.builder.define_projected_shape(
         root,
-        &domain,
+        ReadDomain::Exact(&domain),
         Shape::Sum {
             declaration: SumDeclaration::RecordFamily(owner),
             arms: Box::new([base_arm, child_arm]),
