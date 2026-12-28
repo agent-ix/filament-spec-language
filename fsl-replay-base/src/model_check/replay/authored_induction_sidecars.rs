@@ -61,12 +61,31 @@ pub enum AuthoredInductionSidecarRefusal {
 }
 
 impl AuthoredInductionSidecars {
-    /// Bind the original admitted byte slices without decoding or normalizing them.
+    /// Build the transport from producer-computed SHA-256 digests.
+    ///
+    /// This constructor only spells the supplied digests in the closed wire
+    /// form. Producers compute their own digests; checkers independently bind
+    /// the original admitted bytes when validating the transport.
+    #[implements("FR-621-AC-51")]
+    pub fn from_sha256(identities: [u8; 32], equality: [u8; 32]) -> Self {
+        Self {
+            identities: AuthoredInductionIdentities {
+                name: IdentitiesName::Identities,
+                sha256: SidecarSha256::from_digest(identities),
+            },
+            equality: AuthoredInductionEquality {
+                name: EqualityName::Equality,
+                sha256: SidecarSha256::from_digest(equality),
+            },
+        }
+    }
+
+    /// Bind the original admitted byte slices for independent checking.
     ///
     /// # Errors
     /// Refuses a missing original file or a stop on the caller's bounds.
     #[implements("FR-621-AC-51")]
-    pub fn from_handoff(
+    fn from_handoff(
         supply: HandoffSupply<'_>,
         bounds: &Bounds,
     ) -> Result<Self, AuthoredInductionSidecarRefusal> {
@@ -119,6 +138,16 @@ impl AuthoredInductionSidecars {
 struct SidecarSha256([u8; 64]);
 
 impl SidecarSha256 {
+    fn from_digest(digest: [u8; 32]) -> Self {
+        let spelling = format!("{:x}", digest);
+        Self(
+            spelling
+                .as_bytes()
+                .try_into()
+                .expect("SHA-256 has 64 hexadecimal digits"),
+        )
+    }
+
     fn of(bytes: &[u8], bounds: &Bounds) -> Result<Self, Stop> {
         let mut digest = Sha256::new();
         for chunk in bytes.chunks(64 * 1024) {

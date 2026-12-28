@@ -918,6 +918,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::for_exact", "C-4"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::for_interval", "C-4"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::interval_scalar_setting", "C-4"),
+    ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::interval_scalar_setting_with_scale", "C-4"),
     ("fsl_replay_certificate_check::probability_certificate::key_admission::ProbabilityKeyAdmission::new", "C-4"),
     ("fsl_replay_base::exact_probabilistic::ProbabilityWitnessError::from", "C-4"),
     ("fsl_replay_base::certificate::zone_certificate::vocabulary::ZoneCertificate::from_wire", "C-1"),
@@ -937,11 +938,6 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     // The hybrid context constructors start with zero counts and supplied bounds.
     ("fsl_replay_certificate_check::hybrid_replay::check::HybridCheck::certificate", "C-4"),
     ("fsl_replay_certificate_check::hybrid_replay::check::HybridCheck::replay", "C-4"),
-    ("fsl_replay_certificate_check::hybrid_replay::check::MAX_BOXES", "C-4"),
-    ("fsl_replay_certificate_check::hybrid_replay::check::MAX_COEFFICIENT_BITS", "C-4"),
-    ("fsl_replay_certificate_check::hybrid_replay::check::MAX_CONSTRAINTS", "C-4"),
-    ("fsl_replay_certificate_check::hybrid_replay::check::MAX_REPLAY_STEPS", "C-4"),
-    ("fsl_replay_certificate_check::hybrid_replay::check::MAX_WITNESSES", "C-4"),
     ("fsl_replay_certificate_check::hybrid_replay::check::wire_ratio", "C-1"),
     ("fsl_replay_base::model_check::identity::node_occurrence", "C-3"),
     ("fsl_replay_base::refinement::read::vocabulary::RefinementRead::name", "C-3"),
@@ -967,6 +963,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::refinement::history::vocabulary::HistoryValues::key", "C-1"),
     ("fsl_replay_base::refinement::vocabulary::AbstractInitial::from", "C-2"),
     ("fsl_replay_base::model_check::state_graph::GraphEvidenceEnvelope::with_zone_certificate", "C-2"),
+    ("fsl_replay_base::model_check::replay::vocabulary::authored_induction_sidecars::AuthoredInductionSidecars::from_sha256", "C-2"),
     ("fsl_replay_certificate_check::certificate::zone_certificate::retention::ZoneCertificateScope::retain_zone_certificate", "C-1"),
 ];
 /// B-17 types: route contexts, their storage setting names and borrowed
@@ -1000,4 +997,13 @@ pub(super) const B18: &[&str] = &[
     "fsl_proof_ir::term::producer::CheckedOperation::operation",
     "fsl_proof_ir::term::producer::checked_function_parts",
     "fsl_proof_ir::term::producer::checked_operation",
+];
+/// B-19 records only the hybrid replay setting-name constants.
+pub(super) const B19_TYPE_ITEMS: &[&str] = &[];
+pub(super) const B19: &[&str] = &[
+    "fsl_replay_certificate_check::hybrid_replay::check::MAX_BOXES",
+    "fsl_replay_certificate_check::hybrid_replay::check::MAX_COEFFICIENT_BITS",
+    "fsl_replay_certificate_check::hybrid_replay::check::MAX_CONSTRAINTS",
+    "fsl_replay_certificate_check::hybrid_replay::check::MAX_REPLAY_STEPS",
+    "fsl_replay_certificate_check::hybrid_replay::check::MAX_WITNESSES",
 ];

@@ -777,6 +777,15 @@ const BASE: &[BaseRow] = &[
         recorded: lists::B18,
         type_items: lists::B18_TYPE_ITEMS,
     },
+    BaseRow {
+        id: "B-19",
+        modules: &["fsl_replay_certificate_check::hybrid_replay::check"],
+        prefix: "",
+        extent: Extent::Recorded,
+        except: &[],
+        recorded: lists::B19,
+        type_items: lists::B19_TYPE_ITEMS,
+    },
 ];
 
 const fn row(

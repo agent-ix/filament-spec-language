@@ -314,6 +314,7 @@ tests (AC-8).
 | B-16 | Temporal profile vocabulary (B-12 exact item) | `fsl_replay_engine::source_finite_subject` | the items the check's data records |
 | B-17 | Route context and stop vocabulary | `fsl_eval::context`, `fsl_eval::value::stop`, `fsl_eval_kernel::probabilistic`, `fsl_replay_spine::route`, `fsl_replay_base::reference_budget` | the items the check's data records |
 | B-18 | Checked proof intermediate representation reads | `fsl_proof_ir::term` | the items the check's data records |
+| B-19 | Hybrid replay setting names | `fsl_replay_certificate_check::hybrid_replay::check` | the exact setting-name constants the check's data records |
 
 The S-6 entries for `DecisiveSearch`, `TemporalTrace`, `CaptureReading`,
 `LetterStop`, `TemporalLetters`, `TemporalPosition`, `TimedTrace`,
@@ -688,6 +689,18 @@ The package reader shares only checked operation and function projections.
 - `fsl_proof_ir::term::producer::checked_function_parts`
 - `fsl_proof_ir::term::producer::checked_operation`
 
+#### Hybrid replay setting names (B-19)
+
+B-19 records only these setting-name constants used in hybrid replay
+limit diagnostics. They are data labels, not functions that construct limits
+or refusal codes:
+
+- `fsl_replay_certificate_check::hybrid_replay::check::MAX_BOXES`
+- `fsl_replay_certificate_check::hybrid_replay::check::MAX_COEFFICIENT_BITS`
+- `fsl_replay_certificate_check::hybrid_replay::check::MAX_CONSTRAINTS`
+- `fsl_replay_certificate_check::hybrid_replay::check::MAX_REPLAY_STEPS`
+- `fsl_replay_certificate_check::hybrid_replay::check::MAX_WITNESSES`
+
 #### Temporal profile vocabulary (B-16)
 
 - `fsl_replay_engine::source_finite_subject::profile_reads` supplies the constant profile reading without admitting the producer's other items.
@@ -741,6 +754,10 @@ writes a member's four fields to canonical bytes; the checker orders and
 deduplicates its rebuilt set by those bytes. It derives no member.
 `fsl_replay_base::contract_check::vocabulary::DocumentLocus::new` is C-2 document assembly from
 the supplied node and origin role/ordinal; it resolves no claim or occurrence.
+`fsl_replay_base::model_check::replay::vocabulary::authored_induction_sidecars::AuthoredInductionSidecars::from_sha256`
+is C-2 assembly from the two digests already computed by its caller; it only
+spells those digests in the closed sidecar wire representation. The checker
+binds the original handoff bytes independently.
 `fsl_replay_certificate_check::certificate::zone::Zone::from_stored_bounds` is C-2 supplied-member
 assembly: it checks that `dim * dim` bounds were supplied and stores them in the
 zone's `2c` and `2c + 1` cell encoding, and it runs no closure and derives no
@@ -774,6 +791,11 @@ its typed cancellation refusal, or the existing fault if the observed poll
 has no cause. Its unit success carries no subject or claim fact. Callers
 only propagate the refusal; it is not a check entry and has no route role.
 This entry does not admit `probability_certificate::poll_cancel`.
+The exact C-4 function
+`fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::interval_scalar_setting_with_scale`
+projects the existing interval setting, its configured value and the scalar
+expansion scale used to conservatively map a document's needed count. It
+constructs no new caller budget and derives no claim or certificate member.
 The exact C-4 function
 `fsl_replay_certificate_check::certificate::task_product::replay::TaskProductTraceReplayRefusal::code`
 maps an existing native refusal to its catalog code. It derives no certificate
@@ -1251,16 +1273,23 @@ route; a route it does not yet cover is tracked by QSL-3500.
 | R-64 | FR-650 plan certificate checker: potential certificates for optimal plans and closure certificates for infeasible plans over checked syntheses | `fsl_replay_certificate_check::certificate::plan` reads the checked package and validates the producer's data-only plan-certificate transport |
 | R-65 | FR-1064 authored mathematical integer induction SMT proof | not yet (authored induction) |
 
-The R-65 entry
+The R-65 entries
 `fsl_replay_certificate_check::certificate::smt::check_authored_induction_smt_proof`
-SHALL take the strictly admitted v2 package with its checked dependency
-closure, the original requested property occurrence, the carried certificate
-and the caller's existing check limits and execution owner. The source route
-passes its own admitted emission. The checker SHALL identify the declaration
-and read all four authored function roles from that package. Its own query
-reconstruction SHALL derive the two expected FR-1064 proof queries before
-comparison. The producer's encoding, invocation and recorded scope do not
-provide the checker with expected queries, role links or derived expressions.
+and
+`fsl_replay_certificate_check::certificate::smt::check_exact_authored_induction_smt_proof`
+SHALL take the original requested property occurrence, the carried certificate,
+and the caller's existing check limits and execution owner. The v2 entry takes
+the strictly admitted v2 package and its checked dependency closure. The exact
+entry takes the strictly admitted original package bytes, their checked
+dependency closure, and the original `identities.json` and `equality.json`
+sidecars after their identities have been authenticated against the certificate
+scope. The source route passes its own admitted emission; the exact route
+requires canonical package bytes. Each checker SHALL identify the declaration
+and read all four authored function roles from its admitted package. Its own
+query reconstruction SHALL derive the two expected FR-1064 proof queries
+before comparison. The producer's encoding, invocation, recorded scope, or
+sidecar digests do not provide the checker with expected queries, role links,
+or derived expressions.
 
 The R-13 check entries
 `fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_claim_bound`
