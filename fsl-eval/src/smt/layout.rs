@@ -46,18 +46,57 @@ use ix_trace_rs::implements;
 
 /// One state copy: the prefix of the names of its constants, `s<i>`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct StateCopy(String);
+pub(crate) struct StateCopy {
+    state: String,
+    parameters: String,
+}
 
 impl StateCopy {
+    /// The printed prefix used by this copy's constants.
+    pub(crate) fn name(&self) -> &str {
+        &self.state
+    }
+
+    /// The prefix used by this copy's operation-parameter constants.
+    pub(crate) fn parameter_name(&self) -> &str {
+        &self.parameters
+    }
+
     /// The copy at `position` of a single subject.
     pub(crate) fn at(position: u64) -> Self {
-        Self(format!("s{position}"))
+        let name = format!("s{position}");
+        Self {
+            state: name.clone(),
+            parameters: name,
+        }
     }
 
     /// The copy of trace variable `variable` at joint position `position` of
     /// a hyper query, `s<i>.<t>`.
     pub(crate) fn hyper(position: u64, variable: &str) -> Self {
-        Self(format!("s{position}.{variable}"))
+        let name = format!("s{position}.{variable}");
+        Self {
+            state: name.clone(),
+            parameters: name,
+        }
+    }
+
+    /// The state at `position` and an independent tuple used only to witness
+    /// operation partiality at that state.
+    pub(crate) fn failure(position: u64) -> Self {
+        Self {
+            state: format!("s{position}"),
+            parameters: format!("f{position}"),
+        }
+    }
+
+    /// The hyper state at `position` and an independent tuple for a partial
+    /// operation failure at that state.
+    pub(crate) fn hyper_failure(position: u64, variable: &str) -> Self {
+        Self {
+            state: format!("s{position}.{variable}"),
+            parameters: format!("f{position}.{variable}"),
+        }
     }
 }
 
@@ -352,6 +391,16 @@ fn sort_of_inner(
     })
 }
 
+/// The supported SMT sort and declared range of an operation parameter or
+/// result type.
+pub(crate) fn translated_sort(
+    value_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<FieldSort, &'static str>, Stop> {
+    sort_of(value_type, false, None, bounds, storage).map(|result| result.map_err(|error| error.0))
+}
+
 pub(super) fn exact_sort_of(
     value_type: &ValueType,
     types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -360,7 +409,6 @@ pub(super) fn exact_sort_of(
 ) -> Result<Option<FieldSort>, Stop> {
     Ok(sort_of(value_type, true, Some(types), bounds, storage)?.ok())
 }
-
 /// One field of one object.
 #[derive(Clone, Debug)]
 pub(crate) struct FieldLayout {
@@ -1344,7 +1392,7 @@ fn collect_leaves(sort: &FieldSort, terms: &FieldTerms, out: &mut Vec<InductionV
 fn push_leaf(term: &Term, sort: InductionValueSort, out: &mut Vec<InductionValueLeaf>) {
     if let Term::Const(symbol) = term {
         out.push(InductionValueLeaf {
-            symbol: symbol.to_string(),
+            symbol: (&***symbol).to_owned(),
             sort,
         });
     }
@@ -2774,7 +2822,7 @@ impl StateLayout {
         field: &FieldLayout,
         path: &str,
     ) -> String {
-        let plain = format!("{}.{}.{}{path}", copy.0, object.key, field.name);
+        let plain = format!("{}.{}.{}{path}", copy.name(), object.key, field.name);
         // The layout validated that the name prints, quoted or not.
         symbol(&plain).unwrap_or(plain)
     }
@@ -2993,13 +3041,6 @@ impl StateLayout {
     ) -> Result<(), Stop> {
         for object in &self.objects {
             for field in &object.fields {
-                if field.optional {
-                    if let Term::Const(name) =
-                        &Self::constant(copy, object, field, ".present", bounds, storage)?
-                    {
-                        script.declare(name, Sort::Bool)?;
-                    }
-                }
                 Self::declare_sort(
                     copy,
                     object,
@@ -3010,6 +3051,13 @@ impl StateLayout {
                     bounds,
                     storage,
                 )?;
+                if field.optional {
+                    if let Term::Const(name) =
+                        &Self::constant(copy, object, field, ".present", bounds, storage)?
+                    {
+                        script.declare(name, Sort::Bool)?;
+                    }
+                }
             }
         }
         Ok(())
@@ -3181,7 +3229,17 @@ impl StateLayout {
                     .terms(copy, object_index, field_index, bounds, storage)?
                     .expect("indices came from this layout's object and field iterators");
                 let constraints = Self::sort_constraints(&field.sort, &terms, bounds, storage)?;
-                if field.optional {
+                let structured = matches!(
+                    &field.sort,
+                    FieldSort::Product(_)
+                        | FieldSort::Union(_)
+                        | FieldSort::Collection { .. }
+                        | FieldSort::Map { .. }
+                        | FieldSort::Text { .. }
+                        | FieldSort::Option(_)
+                        | FieldSort::Slot(_)
+                );
+                if field.optional && structured {
                     if let Some(present) = terms.present {
                         ranges.extend(
                             constraints
@@ -3668,6 +3726,60 @@ impl StateLayout {
             }
         }
         Ok(frames)
+    }
+}
+
+#[cfg(test)]
+mod optional_structured_range_tests {
+    use super::{FieldLayout, FieldSort, ObjectLayout, StateCopy, StateLayout};
+    use crate::smt::script::Term;
+    use ix_trace_rs::trace;
+
+    /// An absent optional exact-size map does not have to satisfy the
+    /// payload's length or distinct-key constraints.
+    #[trace("FSpec-FR-837-AC-1")]
+    #[test]
+    fn absent_optional_exact_map_is_not_constrained_by_payload_ranges() {
+        let (bounds, storage) = crate::test_support::context();
+        let layout = StateLayout {
+            objects: vec![ObjectLayout {
+                key: "c".to_owned(),
+                fields: vec![FieldLayout {
+                    name: "lookup".to_owned(),
+                    optional: true,
+                    sort: FieldSort::Map {
+                        minimum: 3,
+                        maximum: 3,
+                        key: Box::new(FieldSort::Bool),
+                        value: Box::new(FieldSort::Bool),
+                    },
+                }],
+            }],
+        };
+        let ranges = layout
+            .ranges(&StateCopy::at(0), &bounds, &storage)
+            .expect("map range terms are admitted");
+        assert!(!ranges.is_empty());
+        let printed = ranges
+            .iter()
+            .map(|range| range.text(&bounds, &storage).expect("range prints"))
+            .collect::<Vec<_>>();
+        assert!(printed
+            .iter()
+            .all(|range| { range.as_str().starts_with("(=> s0.c.lookup.present ") }));
+        let absent = Term::not(
+            Term::constant("s0.c.lookup.present", &bounds, &storage)
+                .expect("presence constant admitted"),
+            &bounds,
+            &storage,
+        )
+        .expect("absence condition admitted");
+        let formula = Term::all(std::iter::once(absent).chain(ranges), &bounds, &storage)
+            .expect("absent payload constraints are admitted")
+            .text(&bounds, &storage)
+            .expect("absent payload formula prints");
+        assert!(formula.as_str().contains("(not s0.c.lookup.present)"));
+        assert!(formula.as_str().contains("(=> s0.c.lookup.present"));
     }
 }
 

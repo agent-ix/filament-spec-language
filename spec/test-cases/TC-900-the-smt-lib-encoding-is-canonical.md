@@ -10,14 +10,18 @@ relationships:
 
 ## Description
 
-Verify that `encode_smt_query` prints the unrolling and induction queries
-in canonical order and bytes, and refuses a construct it cannot encode.
+Verify that the temporal, hyper and refinement encoders preserve canonical
+query behavior, accept translated symbolic operation parameters with correct
+terminality, and refuse constructs with no encoding. The Codegen consumer
+also verifies the planted large-parameter fault through a real LIA solver.
 
-Scope: FR-315-AC-1 to FR-315-AC-6, FR-315-AC-15 to FR-315-AC-32, FR-315-AC-53 to FR-315-AC-57, FR-315-AC-62 and FR-315-AC-64 to FR-315-AC-66.
+Scope: FR-315-AC-1 to FR-315-AC-6, FR-315-AC-15 to FR-315-AC-32, FR-315-AC-53 to FR-315-AC-57, FR-315-AC-62 to FR-315-AC-66, FR-315-AC-69 to FR-315-AC-73.
 
 Steps 8, 10, 18 and 20 read scripts with a `QF_LIA` solver, steps 18 and
 20 with replay as well; step 29 reads normalized terms, and every other step
-reads the printed script or the stated refusal.
+reads the printed script or the stated refusal. Steps 34 and 35 read
+quantified parameter queries with an LIA solver through the Codegen SMT
+consumer.
 
 ## Test Procedure
 
@@ -122,6 +126,35 @@ reads the printed script or the stated refusal.
     state read. Repeat complete bounded tuple encoding at the exact candidate
     cap, one below it, and above it. Check candidate order, Decimal value
     deduplication and byte equality under sufficient limits.
+33. Encode temporal, hyper and refinement requests over a fixture with
+    `widen(n: Int[0,70000])`, plus an operation with an unbounded `Integer`
+    parameter and one with an unsupported parameter type. Confirm supported
+    large and unbounded parameters are typed symbols with the correct range,
+    count as one symbolic dimension for `applications`, and unsupported types
+    still refuse `parameter-domain`. Confirm a narrow finite parameter
+    retains its enumerated argument vectors.
+34. Through the Codegen SMT consumer and a real LIA solver, plant a transition
+    fault requiring `widen`'s `n` to equal 70000. Confirm SAT and decode a
+    transition witness with `n = 70000`, beyond the old enumeration cutoff.
+    FR-314's checker must rebuild the same query byte-for-byte. Check
+    terminality at a state where some parameter tuple enables an
+    operation and at one where none does. For the unbounded parameter, confirm
+    the terminality tuple is universally quantified independently of the
+    existential tuple that witnesses a transition. Confirm a refinement row
+    uses the same symbolic concrete arguments in its transition and mapping
+    rule.
+35. Over a hyper clause whose `μ_U` reads `widen`'s `Int[0,70000]` parameter,
+    solve cases where the linear conjunct is true and false for the symbolic
+    value. The true case keeps the tuple, the false case drops it, and a read
+    of the absent parameter on a different operation retains the tuple as an
+    undefined-match failure. A non-linear `μ_U` expression over that parameter
+    refuses `out-of-fragment` at the conjunct, with no `parameter-domain`
+    refusal for the translated parameter type.
+36. For a package-form `μ_U` predicate over a finite parameter tuple, confirm
+    the existing evaluator path is retained. With a symbolic parameter tuple,
+    confirm the unprojectable package condition refuses `out-of-fragment` at
+    the package match predicate, not `parameter-domain` for the translated
+    parameter.
 
 Tag the tests `#[trace("TC-900", "FR-315-AC-n")]`.
 
@@ -242,3 +275,21 @@ and no other application is enabled, so the script is unsatisfiable.
   product of two nonconstant terms.
 - Step 30: `requires-bound`; `subject-admission` carrying
   `conflicting-identity`; `no-instance`; no script.
+- Step 33: the temporal, hyper and refinement scripts declare supported large
+  or unbounded parameters as typed symbols with their type ranges, while a
+  narrow finite parameter stays enumerated and an unsupported type refuses
+  `parameter-domain`.
+- Step 34: a real LIA solver reached through the Codegen SMT consumer returns
+  SAT for the planted transition fault requiring `n = 70000` and decodes that
+  value in the transition witness; FR-314 rebuilds byte-equal query text. A
+  state with an enabled large parameter is
+  not terminal, a state with no enabled parameter is terminal, and an
+  unbounded parameter's terminality check is independent of the transition's
+  existential tuple. Refinement mapping rules consume the same symbolic
+  concrete arguments as their operation transition.
+- Step 35: the hyper query keeps true and undefined `μ_U` tuples and drops a
+  false one; the non-linear expression refuses `out-of-fragment` at the
+  conjunct.
+- Step 36: package-form `μ_U` keeps the existing finite evaluator path; a
+  symbolic tuple requiring lowering an unprojectable package `NodeKey` refuses
+  `out-of-fragment` at that match predicate.

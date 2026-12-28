@@ -1147,15 +1147,12 @@ mod tp4 {
         terms
     }
 
-    /// FR-315-AC-63: the vault's `widen(n: Int[0, 70000])` has more argument
-    /// values than FR-120 enumerates. `encode_smt_query` refuses
-    /// `parameter-domain` for it under the default limits and under a raised
-    /// `max_applications`, and the checker's independent encoder refuses the
-    /// same, so a certificate of the queries without the operation is rejected
-    /// `QueryMismatch` instead of verified.
-    #[ix_trace_rs::trace("TC-900", "FR-315-AC-63")]
+    /// FR-315-AC-63/69: `widen(n: Int[0, 70000])` is represented symbolically
+    /// and the independent checker rebuilds a different query than one which
+    /// drops that operation.
+    #[ix_trace_rs::trace("TC-900", "FR-315-AC-63", "FR-315-AC-69")]
     #[test]
-    fn an_operation_over_a_too_large_domain_is_refused_by_the_producer_and_the_checker() {
+    fn a_large_range_parameter_is_symbolic_in_the_producer_and_checker() {
         let temporal = "temporal Invariant using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(v.l = v.l) }";
         let world = World::build(
             &["v"],
@@ -1211,22 +1208,22 @@ mod tp4 {
             ..fsl_replay::SmtEncodingLimits::default()
         };
         for limits in [fsl_replay::SmtEncodingLimits::default(), raised] {
-            let refused = encode_smt_query(
+            let encoded = encode_smt_query(
                 &world.subject(),
                 SmtItem::Clause(clause),
                 kind,
                 &limits,
                 &mut super::ctx(),
-            );
+            )
+            .expect("a translated large-range parameter is symbolic");
+            let text = String::from_utf8(encoded).expect("SMT-LIB is UTF-8");
             assert!(
-                matches!(
-                    &refused,
-                    Err(fsl_eval::smt::SmtEncodingRefusal::Refused(
-                        fsl_eval::smt::Refusal::ParameterDomain { operation, parameter }
-                    )) if operation == "widen" && parameter == "n"
-                ),
-                "{:?}",
-                refused.err()
+                text.starts_with("(set-logic LIA)\n")
+                    && text.lines().any(|line| {
+                        line.starts_with("(declare-const ") && line.contains(".p0 Int)")
+                    })
+                    && text.contains("70000"),
+                "{text}"
             );
             let request = fsl_replay::CertificateRequest {
                 smt_encoding: limits,

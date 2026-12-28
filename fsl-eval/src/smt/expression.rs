@@ -62,6 +62,8 @@ pub(crate) enum Sym {
     },
     /// A universe object, by its index in the layout.
     Object(usize),
+    /// A statically known operation identity used by hyper `μ_U` lowering.
+    String(String),
     /// A value with a recursive positional encoding.
     Structured(FieldSort, FieldTerms),
 }
@@ -134,6 +136,7 @@ impl Sym {
                     break Self::Exact(*kind, term.checked_copy(bounds, storage)?)
                 }
                 Self::Object(index) => break Self::Object(*index),
+                Self::String(value) => break Self::String(value.clone()),
                 Self::Structured(sort, terms) => {
                     break Self::Structured(sort.clone(), terms.checked_copy(bounds, storage)?)
                 }
@@ -166,6 +169,7 @@ impl fmt::Debug for Sym {
                 DebugNode::tuple("Exact", [DebugField::Value(kind), DebugField::Value(term)])
             }
             Self::Object(index) => DebugNode::tuple("Object", [DebugField::Value(index)]),
+            Self::String(value) => DebugNode::tuple("String", [DebugField::Value(value)]),
             Self::Structured(sort, terms) => DebugNode::record(
                 "Structured",
                 [
@@ -539,6 +543,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         encoded
     }
 
+    #[implements("FR-315-AC-73")]
     fn literal(&self, node: CheckedNode<'_>, value: &Value) -> Result<Encoded, SmtEncodingRefusal> {
         if self.reads_exact_tuple() {
             let types = self.type_environment().ok_or_else(|| {
@@ -584,6 +589,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
         let sym = match value {
             Value::Boolean(value) => Sym::Bool(Term::literal(*value)),
+            Value::String(value) => Sym::String(value.as_str().to_owned()),
             Value::Integer(value) => Sym::Int(Term::integer(
                 self.copy_integer(value)?,
                 self.bounds,
@@ -1420,6 +1426,7 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
         Ok(Flow::Continue)
     }
 
+    #[implements("FR-315-AC-73")]
     fn exit(
         &mut self,
         open: Open<'n>,
@@ -2011,7 +2018,7 @@ fn sorted(mut encoded: Encoded) -> Result<(Term, Term), SmtEncodingRefusal> {
         Sym::Bool(term) | Sym::Int(term) | Sym::Exact(_, term) => {
             Ok((term.take(), encoded.defined))
         }
-        Sym::Option { .. } | Sym::Object(_) | Sym::Structured(_, _) => Err(
+        Sym::Option { .. } | Sym::Object(_) | Sym::String(_) | Sym::Structured(_, _) => Err(
             SmtEncodingRefusal::fault("an operand's sort is checked when it is read"),
         ),
     }
@@ -2066,6 +2073,10 @@ fn sym_equal(
                 return Term::all(conditions, bounds, storage).map(Some);
             }
             (Sym::Object(left), Sym::Object(right)) => {
+                conditions.push(active.implies(Term::literal(left == right), bounds, storage)?);
+                return Term::all(conditions, bounds, storage).map(Some);
+            }
+            (Sym::String(left), Sym::String(right)) => {
                 conditions.push(active.implies(Term::literal(left == right), bounds, storage)?);
                 return Term::all(conditions, bounds, storage).map(Some);
             }
@@ -2939,6 +2950,7 @@ mod tests {
         enum Derived {
             Bool(Term),
             Int(Term),
+            String(String),
             Exact(super::ExactKind, Term),
             Option {
                 present: Term,
@@ -2956,6 +2968,7 @@ mod tests {
             match sym {
                 Sym::Bool(term) => Derived::Bool(copy(term)),
                 Sym::Int(term) => Derived::Int(copy(term)),
+                Sym::String(value) => Derived::String(value.clone()),
                 Sym::Exact(kind, term) => Derived::Exact(*kind, copy(term)),
                 Sym::Option { present, value } => Derived::Option {
                     present: copy(present),

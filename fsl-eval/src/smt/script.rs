@@ -97,6 +97,8 @@ pub enum Term {
     ToReal(SharedTerm),
     /// A declared constant, by its printed symbol.
     Const(StorageBox<StoredText>),
+    /// A complete, internally generated SMT-LIB term.
+    Raw(StorageBox<StoredText>),
     /// `(not t)`.
     Not(SharedTerm),
     /// `(and t ...)`, with at least two operands.
@@ -234,6 +236,14 @@ impl fmt::Debug for StoredText {
     }
 }
 
+impl Deref for StoredText {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.value
+    }
+}
+
 /// Canonically printed term text held under the storage budget that admitted
 /// its bytes.
 #[derive(Debug)]
@@ -253,6 +263,32 @@ impl ChargedText {
     /// The printed bytes as a string slice.
     pub fn as_str(&self) -> &str {
         &self.value
+    }
+}
+
+/// A growing text buffer whose capacity is reserved before allocation.
+pub(crate) struct ChargedTextBuilder {
+    value: String,
+    payload: StorageLease,
+}
+
+impl ChargedTextBuilder {
+    pub(crate) fn new(storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(Self {
+            value: String::new(),
+            payload: storage.reserve(0)?,
+        })
+    }
+
+    pub(crate) fn push_str(&mut self, text: &str, bounds: &Bounds) -> Result<(), Stop> {
+        bounds.poll()?;
+        grow_text(&mut self.value, &mut self.payload, text.len())?;
+        self.value.push_str(text);
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> ChargedText {
+        ChargedText::from_parts(self.value, self.payload)
     }
 }
 
@@ -305,14 +341,6 @@ impl PartialEq<&str> for ChargedText {
 impl PartialEq<String> for ChargedText {
     fn eq(&self, other: &String) -> bool {
         self.value == other.as_str()
-    }
-}
-
-impl Deref for StoredText {
-    type Target = str;
-
-    fn deref(&self) -> &Self::Target {
-        &self.value
     }
 }
 
@@ -613,7 +641,11 @@ impl Term {
 
     /// A negation with a shared child.
     pub fn not(term: Self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
-        SharedTerm::admitted(term, bounds, storage).map(Self::Not)
+        match term {
+            Self::Cond(value) => return Ok(Self::Cond(!value)),
+            Self::Bool(value) => return Ok(Self::Bool(!value)),
+            term => SharedTerm::admitted(term, bounds, storage).map(Self::Not),
+        }
     }
 
     /// An exact quotient with shared operands.
@@ -668,6 +700,45 @@ impl Term {
             storage,
         )
         .map(Self::Const)
+    }
+
+    pub(crate) fn raw(
+        text: impl AsRef<str>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        bounds.poll()?;
+        let text = text.as_ref();
+        let mut value = String::new();
+        let mut payload = storage.reserve(0)?;
+        grow_text(&mut value, &mut payload, text.len())?;
+        value.push_str(text);
+        StorageBox::admitted(
+            StoredText {
+                value,
+                _payload: payload,
+            },
+            bounds,
+            storage,
+        )
+        .map(Self::Raw)
+    }
+
+    pub(crate) fn raw_charged(
+        text: ChargedText,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        bounds.poll()?;
+        StorageBox::admitted(
+            StoredText {
+                value: text.value,
+                _payload: text._payload,
+            },
+            bounds,
+            storage,
+        )
+        .map(Self::Raw)
     }
 
     /// Whether this term is the Boolean constant `value`.
@@ -989,6 +1060,9 @@ impl Term {
                 Self::Const(symbol) => {
                     write_piece!(symbol.value.as_str());
                 }
+                Self::Raw(text) => {
+                    write_piece!(text);
+                }
                 Self::Scale(factor, inner) => {
                     write_piece!("(* ");
                     if !print_number(&factor.value, "", bounds, storage, &mut emit)? {
@@ -1044,7 +1118,12 @@ impl Term {
             Self::ToReal(_) => "to_real",
             Self::Modulo(..) => "mod",
             Self::If(..) => "ite",
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Real(_) | Self::Const(_) => "",
+            Self::Bool(_)
+            | Self::Cond(_)
+            | Self::Int(_)
+            | Self::Real(_)
+            | Self::Const(_)
+            | Self::Raw(_) => "",
         }
     }
 
@@ -1056,6 +1135,7 @@ impl Term {
             Self::Int(_) => "Int",
             Self::Real(_) => "Real",
             Self::Const(_) => "Const",
+            Self::Raw(_) => "Raw",
             Self::Not(_) => "Not",
             Self::And(_) => "And",
             Self::Or(_) => "Or",
@@ -1080,6 +1160,7 @@ impl Term {
             Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Real(_) | Self::Const(_) => {
                 ([None; 3], &[])
             }
+            Self::Raw(_) => ([None; 3], &[]),
             Self::Not(inner)
             | Self::Negate(inner)
             | Self::ToReal(inner)
@@ -1111,7 +1192,12 @@ impl Term {
     /// in their places.
     pub(crate) fn take_operands(&mut self, out: &mut impl Extend<Self>) {
         match self {
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Real(_) | Self::Const(_) => {}
+            Self::Bool(_)
+            | Self::Cond(_)
+            | Self::Int(_)
+            | Self::Real(_)
+            | Self::Const(_)
+            | Self::Raw(_) => {}
             Self::Not(inner)
             | Self::Negate(inner)
             | Self::ToReal(inner)
@@ -1157,7 +1243,12 @@ impl Term {
         }
 
         match self {
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Real(_) | Self::Const(_) => {}
+            Self::Bool(_)
+            | Self::Cond(_)
+            | Self::Int(_)
+            | Self::Real(_)
+            | Self::Const(_)
+            | Self::Raw(_) => {}
             Self::Not(inner)
             | Self::Negate(inner)
             | Self::ToReal(inner)
@@ -1202,6 +1293,7 @@ impl Term {
                 left.value == right.value
             }
             (Self::Const(left), Self::Const(right)) => left.value == right.value,
+            (Self::Raw(left), Self::Raw(right)) => left.value == right.value,
             (Self::Compare(left, ..), Self::Compare(right, ..)) => left == right,
             (Self::Scale(left, _), Self::Scale(right, _))
             | (Self::Modulo(_, left), Self::Modulo(_, right)) => left.value == right.value,
@@ -1240,6 +1332,7 @@ impl Term {
                 Self::real(value.value.checked_copy(bounds, storage)?, bounds, storage)?
             }
             Self::Const(symbol) => Self::constant(symbol.value.clone(), bounds, storage)?,
+            Self::Raw(text) => Self::raw(text.value.as_str(), bounds, storage)?,
             Self::Not(_) => Self::not(next.next().unwrap_or(Self::Cond(false)), bounds, storage)?,
             Self::Negate(_) => Self::Negate(Self::boxed(next, bounds, storage)?),
             Self::ToReal(_) => Self::ToReal(Self::boxed(next, bounds, storage)?),
@@ -1308,7 +1401,12 @@ impl Term {
     const fn is_leaf(&self) -> bool {
         matches!(
             self,
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Real(_) | Self::Const(_)
+            Self::Bool(_)
+                | Self::Cond(_)
+                | Self::Int(_)
+                | Self::Real(_)
+                | Self::Const(_)
+                | Self::Raw(_)
         )
     }
 }
@@ -1461,6 +1559,7 @@ impl fmt::Debug for Term {
                     DebugNode::tuple(name, [DebugField::Value(&value.value)])
                 }
                 Term::Const(symbol) => DebugNode::tuple(name, [DebugField::Value(&symbol.value)]),
+                Term::Raw(text) => DebugNode::tuple(name, [DebugField::Value(&text.value)]),
                 Term::Not(inner) | Term::Negate(inner) | Term::ToReal(inner) => {
                     DebugNode::tuple(name, [DebugField::Node(&**inner)])
                 }
@@ -1605,6 +1704,10 @@ impl Script {
         Self::with_max_bytes(MAX_SCRIPT_BYTES as u64, storage)
     }
 
+    pub(crate) fn new_lia(storage: &StorageBudget) -> Result<Self, Stop> {
+        Self::with_lia(MAX_SCRIPT_BYTES as u64, storage)
+    }
+
     /// A script with the caller's byte limit and its `(set-logic QF_LIA)`
     /// command, held in `storage`.
     ///
@@ -1612,6 +1715,23 @@ impl Script {
     /// The stop of the reservation.
     pub fn with_max_bytes(max_bytes: u64, storage: &StorageBudget) -> Result<Self, Stop> {
         Self::with_prelude("(set-logic QF_LIA)\n", max_bytes, storage)
+    }
+
+    /// A script using linear integer arithmetic with quantifiers.
+    #[implements("FR-315-AC-69", "FR-315-AC-70")]
+    pub(crate) fn with_lia(max_bytes: u64, storage: &StorageBudget) -> Result<Self, Stop> {
+        Self::with_prelude("(set-logic LIA)\n", max_bytes, storage)
+    }
+
+    /// An exact-model script with quantified parameter failure witnesses.
+    #[implements("FR-315-AC-70")]
+    pub(crate) fn exact_model_quantified(
+        max_bytes: u64,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let mut script = Self::with_prelude("(set-logic ALL)\n", max_bytes, storage)?;
+        script.stream_terms = true;
+        Ok(script)
     }
 
     pub(super) fn exact_tuple(max_bytes: u64, storage: &StorageBudget) -> Result<Self, Stop> {
@@ -1973,6 +2093,7 @@ mod tests {
         Int(Shown<'t>),
         Real(Shown<'t>),
         Const(&'t str),
+        Raw(&'t str),
         Not(Box<Derived<'t>>),
         And(Vec<Derived<'t>>),
         Or(Vec<Derived<'t>>),
@@ -1999,6 +2120,7 @@ mod tests {
             Term::Int(value) => Derived::Int(shown(&value.value)),
             Term::Real(value) => Derived::Real(shown(&value.value)),
             Term::Const(symbol) => Derived::Const(symbol.value.as_str()),
+            Term::Raw(text) => Derived::Raw(text.value.as_str()),
             Term::Not(inner) => Derived::Not(boxed(inner)),
             Term::And(terms) => Derived::And(all(terms)),
             Term::Or(terms) => Derived::Or(all(terms)),
