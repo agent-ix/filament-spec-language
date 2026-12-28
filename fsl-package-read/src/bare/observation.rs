@@ -341,6 +341,46 @@ impl<'a> ProofObservation<'a> {
         Ok(true)
     }
 
+    /// Visit each original population universe usable by an admitted clock
+    /// place. The selected declarations determine order, including unlisted
+    /// populations and shared universes.
+    ///
+    /// # Errors
+    /// The caller's stop or the visitor's first refusal.
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+    pub fn visit_clock_universes(
+        self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        mut visit: impl FnMut(&'a UniverseId) -> Result<(), Stop>,
+    ) -> Result<(), Stop> {
+        use fsl_foundation::eval_storage::{LeasedVec, BUILDER_BYTES_SETTING};
+        use fsl_foundation::exec::StorageOwner;
+
+        let owner = StorageOwner::new(storage.clone(), BUILDER_BYTES_SETTING);
+        let mut seen = LeasedVec::new(&owner)?;
+        let environment = self.observation.environment();
+        for population in environment.retained_population_provenance() {
+            bounds.poll()?;
+            for (_, universe) in population.member_types() {
+                bounds.poll()?;
+                let mut recorded = false;
+                for &previous in seen.as_slice() {
+                    bounds.poll()?;
+                    if previous == universe {
+                        recorded = true;
+                        break;
+                    }
+                }
+                if !recorded {
+                    seen.push(universe)?;
+                    visit(universe)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn scoped_population(
         self,
         site: DomainSite<'_, 'a>,

@@ -371,6 +371,12 @@ fn reified_snapshot_keeps_authored_link_ends_when_populations_share_objects() {
             .unwrap());
         assert_eq!(domains.len(), 2);
         assert!(domains.contains(&POPULATION) && domains.contains(&ALIAS));
+        let mut universes = Vec::new();
+        proof.visit_clock_universes(&bounds, &storage, |universe| {
+            universes.push(universe);
+            Ok(())
+        }).unwrap();
+        assert_eq!(universes, [c1.universe()]);
 
         let rows = [POPULATION, ALIAS].map(|population| EnvironmentPopulation {
             population: PopulationKey::decode(population.to_owned()),
