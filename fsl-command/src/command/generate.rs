@@ -29,11 +29,13 @@ use super::RunLimits;
 use std::time::Duration;
 
 mod proof;
+mod source_handoff;
 mod source_invariant;
 #[cfg(test)]
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod refinement_mapping_fixture;
 pub use proof::{GenerateDispatch, GenerateProofTarget};
+pub use source_handoff::{GenerateSourceHandoff, GenerateSourceHandoffRefusal};
 pub use source_invariant::{NativeInvariantMembers, NativeInvariantOperation};
 
 const FORMAT: &str = fsl_foundation::wire_format::WireFormat::GenerateRequest.as_str();
@@ -3181,9 +3183,8 @@ pub trait GeneratePrepared {
     /// The exact checked package returned by FSL's strict read in preparation.
     fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2;
 
-    /// The original S3 unit used to emit this prepared package, when the
-    /// invocation acquired source.
-    fn source_unit(&self) -> Option<&fsl_replay_spine::spine::CheckedUnit> {
+    /// The original source acquisition and its own strict I2 admission.
+    fn source_handoff(&self) -> Option<&GenerateSourceHandoff> {
         None
     }
 }

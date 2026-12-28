@@ -83,11 +83,8 @@ pub(super) fn select<'a>(
     let Some(context) = native_context(job, bounds)? else {
         return Ok(None);
     };
-    if !std::ptr::eq(original.package(), prepared.checked_package()) {
-        return Err(ProofSelectionRefusal::ForeignPackage);
-    }
     let source = inputs
-        .proof_source(original_document, prepared, bounds)?
+        .proof_source(original_document, prepared, original.package())?
         .ok_or(ProofSelectionRefusal::Target)?;
     lend_members(
         original,

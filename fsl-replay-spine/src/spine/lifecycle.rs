@@ -849,7 +849,7 @@ fn assembly_error_source<'a>(
 pub struct AdmittedModels {
     pub(super) limits: ModelNormalizationLimits,
     models: SelectedModels,
-    packages: fsl_semantics::model::intake::ModelPackageInput,
+    packages: Arc<fsl_semantics::model::intake::ModelPackageInput>,
 }
 
 impl AdmittedModels {
@@ -883,6 +883,7 @@ impl AdmittedModelsExt for AdmittedModels {
 #[derive(Debug)]
 pub struct CheckedUnit {
     package: Arc<pkg::CheckedPackage>,
+    model_packages: Arc<fsl_semantics::model::intake::ModelPackageInput>,
     source: Source,
     sources: Vec<Source>,
     type_report: TypeReport,
@@ -923,6 +924,11 @@ impl CheckedUnit {
     /// The S4 in-process package.
     pub fn package(&self) -> &pkg::CheckedPackage {
         self.package.as_ref()
+    }
+
+    /// Model documents retained by the original I1 admission.
+    pub fn model_packages(&self) -> &fsl_semantics::model::intake::ModelPackageInput {
+        &self.model_packages
     }
 
     /// Per-protocol results through S3, retained even when a sibling refused.
@@ -1362,6 +1368,7 @@ fn protocol_check_sites(
 #[derive(Clone, Debug)]
 pub struct EmittedUnit<C = ()> {
     emission: Arc<pkg::Emission>,
+    checked_owner: std::sync::Weak<pkg::CheckedPackage>,
     sources: Vec<Source>,
     library_source_ranges: Arc<BTreeMap<LibraryName, Range<usize>>>,
     library_source_start: usize,
@@ -1372,6 +1379,11 @@ pub struct EmittedUnit<C = ()> {
 }
 
 impl<C> EmittedUnit<C> {
+    /// Whether this E4 output was produced by the given checked package owner.
+    pub fn is_emission_of(&self, checked: &CheckedUnit) -> bool {
+        std::ptr::eq(self.checked_owner.as_ptr(), Arc::as_ptr(&checked.package))
+    }
+
     /// The v2 wire bytes for the compiled package.
     pub fn package(&self) -> &pkg::EmittedPackage {
         self.emission.package()
@@ -1429,6 +1441,7 @@ impl EmittedUnitExt for EmittedUnit<()> {
     fn with_context<C>(self, context: C) -> EmittedUnit<C> {
         let Self {
             emission,
+            checked_owner,
             sources,
             library_source_ranges,
             library_source_start,
@@ -1439,6 +1452,7 @@ impl EmittedUnitExt for EmittedUnit<()> {
         } = self;
         EmittedUnit {
             emission,
+            checked_owner,
             sources,
             library_source_ranges,
             library_source_start,
@@ -1460,6 +1474,7 @@ impl<C> EmittedUnit<C> {
     pub(crate) fn into_context_parts(self) -> (EmittedUnit<()>, C) {
         let Self {
             emission,
+            checked_owner,
             sources,
             library_source_ranges,
             library_source_start,
@@ -1471,6 +1486,7 @@ impl<C> EmittedUnit<C> {
         (
             EmittedUnit {
                 emission,
+                checked_owner,
                 sources,
                 library_source_ranges,
                 library_source_start,
@@ -1763,7 +1779,7 @@ pub fn select(
         Ok::<_, Box<CompileRefusal>>(AdmittedModels {
             limits,
             models,
-            packages: packages.clone(),
+            packages: Arc::new(packages.clone()),
         })
     })
 }
@@ -1812,7 +1828,7 @@ pub(super) fn select_inventory_clause(
                 .map(|models| AdmittedModels {
                     limits,
                     models,
-                    packages: packages.clone(),
+                    packages: Arc::new(packages.clone()),
                 }),
         )
     })
@@ -1870,7 +1886,7 @@ pub fn select_units(
         Ok::<_, Box<CompileRefusal>>(AdmittedModels {
             limits,
             models,
-            packages: packages.clone(),
+            packages: Arc::new(packages.clone()),
         })
     })
 }
@@ -2249,6 +2265,7 @@ pub fn check_units_controlled<W: SourceWriter>(
                 protocol_check_sites(parsed, package.checker_record(), &type_report);
             checked_units.push(CheckedUnit {
                 package: Arc::clone(&package),
+                model_packages: Arc::clone(&models.packages),
                 type_report,
                 protocol_check_sites,
                 source,
@@ -2461,6 +2478,7 @@ fn check_observed<W: SourceWriter>(
             protocol_check_sites(parsed, package.checker_record(), &type_report);
         let checked = CheckedUnit {
             package,
+            model_packages: Arc::clone(&models.packages),
             source: parsed.source().clone(),
             sources: vec![parsed.source().clone()],
             type_report,
@@ -2689,6 +2707,7 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
                 .collect();
             Ok(EmittedUnit {
                 emission,
+                checked_owner: Arc::downgrade(&checked.package),
                 sources,
                 library_source_ranges: Arc::clone(&checked.library_source_ranges),
                 library_source_start: checked.sources.len(),

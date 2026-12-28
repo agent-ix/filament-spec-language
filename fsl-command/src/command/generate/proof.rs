@@ -57,31 +57,21 @@ impl GenerateAdmittedInputs {
         &self,
         original: Option<&fsl_foundation::Source>,
         prepared: &'a impl GeneratePrepared,
-        bounds: &Bounds,
+        selected: &filament_contract_model::CheckedPackageV2,
     ) -> Result<Option<&'a fsl_replay_spine::spine::CheckedUnit>, ProofSelectionRefusal> {
-        let Some(unit) = prepared.source_unit() else {
+        let Some(handoff) = prepared.source_handoff() else {
             return Ok(None);
         };
         let Self::Source(inputs) = self else {
             return Err(ProofSelectionRefusal::ForeignPackage);
         };
         let original = original.ok_or(ProofSelectionRefusal::ForeignPackage)?;
-        if !unit.source().shares_document(original)
-            || prepared.checked_package().name() != inputs.package_name()
+        let unit = handoff.source_unit();
+        if !unit.source().same_document(original)
+            || !std::ptr::eq(handoff.checked_package().as_ref(), selected)
+            || selected.name() != inputs.package_name()
         {
             return Err(ProofSelectionRefusal::ForeignPackage);
-        }
-        for imported in prepared.checked_package().direct_dependencies() {
-            bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
-            let identity = fsl_semantics::library::LibraryName::new(imported.name())
-                .map_err(|_| ProofSelectionRefusal::ForeignPackage)?;
-            let original = unit
-                .admitted_libraries()
-                .shared_package(&identity)
-                .ok_or(ProofSelectionRefusal::ForeignPackage)?;
-            if !std::ptr::eq(imported, original.as_ref()) {
-                return Err(ProofSelectionRefusal::ForeignPackage);
-            }
         }
         Ok(Some(unit))
     }

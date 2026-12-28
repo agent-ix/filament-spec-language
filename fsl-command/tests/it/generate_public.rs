@@ -43,18 +43,19 @@ fn native_invariant_borrows_the_original_effective_operations() {
     use fsl_command::command::{
         generate_from_path, CommandLimits, GenerateAdmittedInputs, GenerateDispatch,
         GenerateExecution, GenerateExecutor, GeneratePrepared, GenerateProofTarget,
-        GenerateRequestItem, GenerateRunFailure, GenerateSelection, GenerateSettlement, RunLimits,
+        GenerateRequestItem, GenerateRunFailure, GenerateSelection, GenerateSettlement,
+        GenerateSourceHandoff, GenerateSourceHandoffRefusal, RunLimits,
     };
     use serde_json::json;
 
-    use filament_contract_model::{
-        CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
-    };
+    use filament_contract_model::CheckedPackageV2;
     use fsl_package::proof::ProofSelectionRefusal;
     use fsl_replay::spine::{self, CheckedUnit, ParseRequest, UnitCheckOptions};
 
     const INVARIANT: &str = "language \"ix:native\" edition \"1-draft\";
         profile v = \"filament.model.complete/v1\";
+        import \"test/preservation-library\" as lib;
+        function uses_library using v(): Boolean pure { lib::answer() }
         object Order {
           total: Int[0, 9];
           operation measure(n: Integer): Integer;
@@ -68,8 +69,8 @@ fn native_invariant_borrows_the_original_effective_operations() {
         invariant J using v on Sub at current { self.total >= 0 }";
 
     struct NativePrepared {
-        package: Box<CheckedPackageV2>,
-        source: CheckedUnit,
+        package: std::sync::Arc<CheckedPackageV2>,
+        handoff: GenerateSourceHandoff,
     }
 
     impl GeneratePrepared for NativePrepared {
@@ -77,13 +78,18 @@ fn native_invariant_borrows_the_original_effective_operations() {
             &self.package
         }
 
-        fn source_unit(&self) -> Option<&CheckedUnit> {
-            Some(&self.source)
+        fn source_handoff(&self) -> Option<&GenerateSourceHandoff> {
+            Some(&self.handoff)
         }
     }
 
+    enum Substitute {
+        Source(String),
+        Admission(String),
+    }
+
     struct NativeExecutor {
-        replacement: Option<String>,
+        replacement: Option<Substitute>,
         dispatched: bool,
     }
 
@@ -121,24 +127,25 @@ fn native_invariant_borrows_the_original_effective_operations() {
                     storage,
                 )
             };
-            let checked = spine::check(&parsed, check_options()).unwrap().into_value();
-            let emitted = spine::package(&checked, source.spine_limits().package, cancel)
-                .unwrap()
-                .into_value();
-            let package = match CheckedPackageV2::read(
-                emitted.package().bytes(),
-                CheckedPackageReadLimits::bounded(),
-                emitted.evidence(),
-            ) {
-                CheckedPackageV2ReadResult::Admitted(package) => package,
-                failure => panic!("native object package admits: {failure:?}"),
+            let emit = |unit: &CheckedUnit| {
+                spine::package(unit, source.spine_limits().package, cancel)
+                    .unwrap()
+                    .into_value()
             };
-            let source = if let Some(text) = self.replacement.as_ref() {
-                let original = parsed.source();
+            let checked = spine::check(&parsed, check_options()).unwrap().into_value();
+            let emitted = emit(&checked);
+            let original = GenerateSourceHandoff::read(checked, emitted, bounds, storage)
+                .expect("the original source handoff admits");
+            let original_package = std::sync::Arc::clone(original.checked_package());
+            let prepared = if let Some(replacement) = self.replacement.as_ref() {
+                let text = match replacement {
+                    Substitute::Source(text) | Substitute::Admission(text) => text,
+                };
+                let document = parsed.source();
                 let substitute = spine::parse(
                     &ParseRequest {
-                        source: original.identity(),
-                        path: original.path(),
+                        source: document.identity(),
+                        path: document.path(),
                         bytes: text.as_bytes(),
                     },
                     source.spine_limits().source,
@@ -146,14 +153,41 @@ fn native_invariant_borrows_the_original_effective_operations() {
                 )
                 .unwrap()
                 .into_value();
-                spine::check(&substitute, check_options())
+                let unit = spine::check(&substitute, check_options())
                     .unwrap()
-                    .into_value()
+                    .into_value();
+                let alternate_emission = emit(&unit);
+                let original_again = spine::check(&parsed, check_options()).unwrap().into_value();
+                assert!(matches!(
+                    GenerateSourceHandoff::read(
+                        original_again,
+                        alternate_emission.clone(),
+                        bounds,
+                        storage,
+                    ),
+                    Err(GenerateSourceHandoffRefusal::ForeignEmission)
+                ));
+                let alternate =
+                    GenerateSourceHandoff::read(unit, alternate_emission, bounds, storage)
+                        .expect("the other source admits under its own owner");
+                match replacement {
+                    Substitute::Source(_) => NativePrepared {
+                        package: original_package,
+                        handoff: alternate,
+                    },
+                    Substitute::Admission(_) => NativePrepared {
+                        package: std::sync::Arc::clone(alternate.checked_package()),
+                        handoff: original,
+                    },
+                }
             } else {
-                checked
+                NativePrepared {
+                    package: original_package,
+                    handoff: original,
+                }
             };
             Ok((
-                NativePrepared { package, source },
+                prepared,
                 vec![GenerateSelection::Selected {
                     backend: "kani".to_owned(),
                 }],
@@ -223,6 +257,8 @@ fn native_invariant_borrows_the_original_effective_operations() {
     let request = json!({
         "program":{"source":{"file":"unit.native","authority":"agent-ix",
             "identity":"test:claims","document":"Claims","formal_revision":1}},
+        "libraries":[{"identity":"test/preservation-library","source":{"file":"library.native",
+            "authority":"agent-ix","identity":"test:library","document":"Library","formal_revision":1}}],
         "kani":{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","unwind":1},
         "items":[{"claim":"J","kind":"operation-contract","backend":"kani","target":"proof-harness"}]
     });
@@ -232,10 +268,26 @@ fn native_invariant_borrows_the_original_effective_operations() {
     )
     .unwrap();
     std::fs::write(directory.path().join("unit.native"), INVARIANT).unwrap();
+    std::fs::write(
+        directory.path().join("library.native"),
+        "language \"ix:native\" edition \"1-draft\";
+         profile v = \"filament.value.complete/v1\";
+         function answer using v(): Boolean pure { true }",
+    )
+    .unwrap();
+    let without_tally = INVARIANT.replace("operation tally(): Integer;", "");
+    let without_library = INVARIANT
+        .replace("import \"test/preservation-library\" as lib;", "")
+        .replace(
+            "function uses_library using v(): Boolean pure { lib::answer() }",
+            "",
+        );
     for replacement in [
         None,
-        Some(INVARIANT.replace("operation tally(): Integer;", "")),
-        Some(INVARIANT.to_owned()),
+        Some(Substitute::Source(without_tally.clone())),
+        Some(Substitute::Source(INVARIANT.to_owned())),
+        Some(Substitute::Admission(without_tally)),
+        Some(Substitute::Admission(without_library)),
     ] {
         let original = replacement.is_none();
         let mut executor = NativeExecutor {
