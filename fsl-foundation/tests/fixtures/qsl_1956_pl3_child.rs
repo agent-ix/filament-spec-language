@@ -2,17 +2,13 @@
 //! Child fixture for the raw parent transport and typed PL-3 gateway.
 
 #[cfg(target_os = "linux")]
-#[path = "../../src/native_pl3_qualification/framing.rs"]
-#[allow(dead_code)]
-mod framing;
+use fsl_foundation::native_pl3::framing;
 #[cfg(target_os = "linux")]
 #[path = "../../src/native_pl3_qualification/gateway_fixture.rs"]
 #[allow(dead_code)]
 mod gateway_fixture;
 #[cfg(target_os = "linux")]
-#[path = "../../src/native_pl3_qualification/native_call.rs"]
-#[allow(dead_code)]
-mod native_call;
+use fsl_foundation::native_pl3::native_call;
 #[cfg(target_os = "linux")]
 #[path = "../../src/native_pl3_qualification/process_fixture.rs"]
 mod process_fixture;
