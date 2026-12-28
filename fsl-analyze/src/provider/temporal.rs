@@ -594,7 +594,7 @@ impl BoundSmtProofRequest<'_> {
             if !matches!(
                 (sort, &value),
                 (None, _) | (Some("Int"), Value::Integer(_)) | (Some("Bool"), Value::Boolean(_))
-            ) || values.insert(name, value).is_some()
+            ) || values.insert(name.to_owned(), value).is_some()
             {
                 return Ok(None);
             }
@@ -681,7 +681,9 @@ fn one_step_model_prefix(
                     (
                         filament_exact::ValueType::Integer | filament_exact::ValueType::Int(_),
                         filament_exact::Value::Integer(value),
-                    ) => filament_exact::Value::Integer(value.clone()),
+                    ) => filament_exact::Value::Integer(
+                        value.checked_copy(exec.bounds(), exec.builder()).ok()?,
+                    ),
                     _ => {
                         complete = false;
                         break;
