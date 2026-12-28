@@ -302,7 +302,7 @@ impl ModelRowArena {
     ) -> Result<ModelRowId, ModelRowError> {
         let row_bytes =
             u64::try_from(bytes.capacity()).map_err(|_| ModelRowError::InsufficientLease)?;
-        let (lease, metadata_lease) = if let Some(mut metadata_lease) = lease {
+        let (lease, mut metadata_lease) = if let Some(mut metadata_lease) = lease {
             let row_lease = metadata_lease
                 .split(row_bytes)
                 .ok_or(ModelRowError::InsufficientLease)?;
@@ -431,7 +431,6 @@ impl ModelRowArena {
                 );
                 return Err(ModelRowError::Allocation);
             }
-            index_capacity_grew |= data.buckets.capacity() > buckets_capacity;
         } else {
             let (failed, bucket_capacity_grew) = data
                 .buckets
