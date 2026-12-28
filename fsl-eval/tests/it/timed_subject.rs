@@ -9056,7 +9056,7 @@ fn identity_texts(references: &[filament_exact::ObjectReference]) -> Vec<String>
 /// both scalar places in order, and `complete_open_fields` ranges the hidden
 /// optional `r` over absent, `x` and `y` (three states). An unbounded slot
 /// refuses with a typed stop instead.
-#[trace("TC-3084", "FR-106-AC-80")]
+#[trace("TC-3084", "TC-900", "FR-106-AC-80", "FR-315-AC-69")]
 #[test]
 fn clock_reference_routes_range_over_the_declared_identities() {
     let world = bounded_clock_world();

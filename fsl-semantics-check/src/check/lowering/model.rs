@@ -58,6 +58,12 @@ use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_semantics_model::model::state::ModelDeclarationTable;
 use ix_trace_rs::implements;
 
+mod clock_map;
+
+#[cfg(test)]
+use clock_map::rendered_map_type;
+pub(crate) use clock_map::{clock_map_shape, write_clock_map_prefix};
+
 /// One clock place of an object type of the package (FR-230 "Places",
 /// FSpec FR-415 "Clock places").
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -98,19 +104,7 @@ pub(crate) struct PackagePlace {
     pub(crate) source: bool,
 }
 
-/// One clock member of a source record, tuple or union payload, as FSpec
-/// FR-367 "Member entries" writes it: the FSpec FR-789 rendering of its type
-/// and its collection layers, outermost first.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SourceClockEntry {
-    /// The rendered type, as the member's `resolved_path` row spells it.
-    pub member_type: String,
-    /// Whether the member is optional.
-    pub optional: bool,
-    /// Each collection layer's kind, minimum and maximum (`unbounded` with
-    /// none).
-    pub collections: Vec<(String, String, String)>,
-}
+pub use crate::model::spelling::SourceClockEntry;
 
 /// The authored members of a source record, tuple or union that holds a
 /// clock directly, in declaration order: `None` for a data member, which has
@@ -293,41 +287,6 @@ fn field_member_type(
 /// The rendered type of a source object field typed `Clock` (FR-569-AC-17).
 pub fn clock_field_member_type(field: &crate::model::domain_package::FieldMemberRecord) -> String {
     field_member_type(field, "ix://filament/native/Clock".to_owned())
-}
-
-/// The declared name of a scalar map key. Unsupported references return
-/// `None` so a clock-place path is omitted instead of borrowing the map type's
-/// identity as its key rendering.
-fn rendered_map_key_name(
-    records: &BTreeMap<DeclarationKey, DomainPackageRecord>,
-    value_type: &ValueTypeRef,
-) -> Option<String> {
-    match value_type {
-        ValueTypeRef::Native(native) => Some(native.as_str().to_owned()),
-        ValueTypeRef::Package(key) => match records.get(key) {
-            Some(
-                DomainPackageRecord::AliasType(_)
-                | DomainPackageRecord::ScalarType(_)
-                | DomainPackageRecord::Enum(_),
-            ) => Some(key.node.clone()),
-            _ => None,
-        },
-        ValueTypeRef::Unit(name) => Some(name.clone()),
-        ValueTypeRef::Clock | ValueTypeRef::Resolved(_) => None,
-    }
-}
-
-/// Test-only: the production walk writes the same text in one pass.
-#[cfg(test)]
-fn rendered_map_type(
-    records: &BTreeMap<DeclarationKey, DomainPackageRecord>,
-    key_type: &ValueTypeRef,
-    value_type: &str,
-) -> Option<String> {
-    Some(format!(
-        "Map<{}, {value_type}>",
-        rendered_map_key_name(records, key_type)?
-    ))
 }
 
 /// Whether `field` holds one value: multiplicity `[1, 1]`, not a collection.
@@ -2334,12 +2293,9 @@ impl AdmittedModel {
         let base = (0..wrappers).fold(base, |inner, _| format!("Sequence<{inner}>"));
         let mut text = String::with_capacity(base.len() + 8 * maps.len());
         for keys in &maps {
-            text.push_str("Map<");
-            let Some(key) = rendered_map_key_name(&self.declarations.records, keys) else {
+            if !write_clock_map_prefix(&mut text, |key| self.declarations.records.get(key), keys) {
                 return Ok(None);
-            };
-            text.push_str(&key);
-            text.push_str(", ");
+            }
         }
         text.push_str(&base);
         text.extend(std::iter::repeat_n('>', maps.len()));
@@ -2619,11 +2575,7 @@ impl AdmittedModel {
             // no place id.
             Some(DomainPackageRecord::MapType(map)) if !visiting.contains(&key) => {
                 visiting.push(key);
-                at.path.push(ClockPlaceStep::Slot(
-                    filament_checked::construct::clock_collection_shape(
-                        false, true, map.lower, map.upper, true,
-                    ),
-                ));
+                at.path.push(ClockPlaceStep::Slot(clock_map_shape(map)));
                 let Some(values) = self.rendered(&map.values, exact)? else {
                     visiting.pop();
                     return Ok(Entered::Done(()));

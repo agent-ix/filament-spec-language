@@ -622,6 +622,18 @@ impl TypedOperand {
         self.form != OperandForm::Typed
     }
 
+    /// The types that the equality decision owns after a separate conversion has run.
+    pub(super) fn equality_type_facts(&self) -> (&ValueType, Option<&ValueType>) {
+        if self.form == OperandForm::Converted {
+            (&self.node.value_type, None)
+        } else {
+            (
+                self.source_type(),
+                self.converts().then_some(&self.node.value_type),
+            )
+        }
+    }
+
     /// Check and store this operand at the builtin `Integer` node
     /// (FR-495-AC-24).
     pub(super) fn compare_as_integer(&mut self) {

@@ -37,13 +37,13 @@
 use filament_checked::model::refinement::{
     CheckedRefinement, CheckedRow, CheckedStepClass, CheckedStepTarget,
 };
-use std::ops::Not;
 use std::rc::Rc;
 
 use filament_checked::model::observation::Observation;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use fsl_package_base::CheckedPackage;
+use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
 use crate::model_subject::ModelSubject;
@@ -52,7 +52,8 @@ use crate::smt::expression::{Encoded, Reader, Sym, Views};
 use crate::smt::layout::{value_term, FieldTerms, StateCopy, StateLayout, StateRef};
 use crate::smt::refusal::ExpressionLocus;
 use crate::smt::relation::{
-    applications, check_domains, read_bound, result_values, symbol_of, writes, Application,
+    applications, check_domains, declare_parameters, has_symbolic_parameters, parameter_ranges,
+    read_bound, result_values, symbol_of, writes, Application,
 };
 use crate::smt::script::{Script, Term};
 use crate::smt::{Measure, Refusal, SmtEncodingRefusal};
@@ -157,6 +158,7 @@ fn refinement_of<'p>(
 /// `out-of-fragment` for a mapping row, receiver or argument outside
 /// `QF_LIA`, the subject refusals of FR-315's table, or a fault when the
 /// request names no refinement of its package; no script is written.
+#[implements("FR-315-AC-69", "FR-315-AC-72")]
 pub fn encode_refinement_query(
     request: &RefinementCertificateRequest<'_>,
     kind: RefinementQueryKind,
@@ -245,13 +247,25 @@ pub fn encode_refinement_query(
         None => vec![&first],
         Some(_) => vec![&first, &second],
     };
-    let mut script = Script::new(storage)?;
-    for copy in &copies {
-        concrete_layout.declare(copy, &mut script)?;
+    let mut script = if row.is_some() && has_symbolic_parameters(&concrete) {
+        Script::new_lia(storage)?
+    } else {
+        Script::new(storage)?
+    };
+    for (index, copy) in copies.iter().enumerate() {
+        concrete_layout.declare(copy, &mut script, bounds, storage)?;
+        if row.is_some() && index == 0 {
+            declare_parameters(&concrete, copy, &mut script, (bounds, storage))?;
+        }
     }
-    for copy in &copies {
+    for (index, copy) in copies.iter().enumerate() {
         for range in concrete_layout.ranges(copy, bounds, storage)? {
             script.assert(&range.normal(bounds, storage)?, bounds, storage)?;
+        }
+        if row.is_some() && index == 0 {
+            for range in parameter_ranges(&concrete, copy, (bounds, storage))? {
+                script.assert(&range.normal(bounds, storage)?, bounds, storage)?;
+            }
         }
     }
     if row.is_none() {
@@ -264,7 +278,7 @@ pub fn encode_refinement_query(
     let negated = match (row, operation) {
         (Some((position, row)), Some(operation)) => {
             let spelling = step_spelling(refinement, position)?;
-            check_domains(&concrete)?;
+            check_domains(&concrete, (bounds, storage))?;
             let built = applications(&concrete, u64::MAX, (bounds, storage))?;
             let before = Views::of(StateRef::Copy(first.clone()));
             let across = Views {
@@ -282,10 +296,10 @@ pub fn encode_refinement_query(
                     (bounds, storage),
                 )?;
                 let (defined, rule) = sides.rule(row, spelling, application, (&first, &second))?;
-                conjuncts.push(refuted(defined, rule));
-                disjuncts.push(Term::all(conjuncts));
+                conjuncts.push(refuted(defined, rule, bounds, storage)?);
+                disjuncts.push(Term::all(conjuncts, bounds, storage)?);
             }
-            Term::any(disjuncts)
+            Term::any(disjuncts, bounds, storage)?
         }
         _ => sides.initial_negation(&first)?,
     };
@@ -382,19 +396,32 @@ impl Mapped {
 
 /// `D` as FR-315 prints it: the conjunction of `parts`, and the literal
 /// `true` when the query reads nothing that can be undefined.
-fn definedness(parts: impl IntoIterator<Item = Term>) -> Term {
-    match Term::all(parts) {
+fn definedness(
+    parts: impl IntoIterator<Item = Term>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Term, Stop> {
+    Ok(match Term::all(parts, bounds, storage)? {
         none if none.is_truth(true) => Term::literal(true),
         defined => defined,
-    }
+    })
 }
 
 /// `(or (not D) (not R))`.
-fn refuted(defined: Term, rule: Term) -> Term {
-    Term::Or(vec![
-        Term::Not(Box::new(defined)),
-        Term::Not(Box::new(rule)),
-    ])
+fn refuted(
+    defined: Term,
+    rule: Term,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Term, Stop> {
+    Term::or(
+        [
+            Term::not(defined, bounds, storage)?,
+            Term::not(rule, bounds, storage)?,
+        ],
+        bounds,
+        storage,
+    )
 }
 
 /// Field equality of two mapped fields (FR-315 "Field equality").
@@ -405,14 +432,22 @@ fn agree(
 ) -> Result<Term, Stop> {
     let copy = |term: &Term| term.checked_copy(bounds, storage);
     Ok(match (&later.present, &earlier.present) {
-        (Some(is_present), Some(was_present)) => Term::all([
-            copy(is_present)?.equal(copy(was_present)?),
-            Term::any([
-                copy(is_present)?.not(),
-                copy(&later.value)?.equal(copy(&earlier.value)?),
-            ]),
-        ]),
-        _ => copy(&later.value)?.equal(copy(&earlier.value)?),
+        (Some(is_present), Some(was_present)) => Term::all(
+            [
+                copy(is_present)?.equal(copy(was_present)?, bounds, storage)?,
+                Term::any(
+                    [
+                        Term::not(copy(is_present)?, bounds, storage)?,
+                        copy(&later.value)?.equal(copy(&earlier.value)?, bounds, storage)?,
+                    ],
+                    bounds,
+                    storage,
+                )?,
+            ],
+            bounds,
+            storage,
+        )?,
+        _ => copy(&later.value)?.equal(copy(&earlier.value)?, bounds, storage)?,
     })
 }
 
@@ -434,23 +469,43 @@ fn copy_bindings(
 }
 
 /// The terms a mapping row's value gives a field of `optional` presence.
-fn field_terms(mut sym: Sym, optional: bool) -> Option<FieldTerms> {
-    match &mut sym {
+fn field_terms(
+    sym: &Sym,
+    optional: bool,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<FieldTerms>, Stop> {
+    Ok(match sym {
         Sym::Option { present, value } => {
-            let (Sym::Bool(value) | Sym::Int(value)) = &mut **value else {
-                return None;
+            if !optional {
+                return Ok(None);
+            }
+            let value = match value.as_ref() {
+                Sym::Bool(value) | Sym::Int(value) => value.checked_copy(bounds, storage)?,
+                _ => return Ok(None),
             };
-            optional.then(|| FieldTerms {
-                value: value.take(),
-                present: Some(present.take()),
+            Some(FieldTerms {
+                value,
+                present: Some(present.checked_copy(bounds, storage)?),
+                representation: None,
+                parts: Vec::new(),
             })
         }
         Sym::Bool(value) | Sym::Int(value) => Some(FieldTerms {
-            value: value.take(),
+            value: value.checked_copy(bounds, storage)?,
             present: optional.then(|| Term::literal(true)),
+            representation: None,
+            parts: Vec::new(),
         }),
-        Sym::Object(_) | Sym::Exact(_, _) => None,
-    }
+        Sym::Object(_) | Sym::String(_) => None,
+        Sym::Structured(_, terms) if !optional => Some(terms.checked_copy(bounds, storage)?),
+        Sym::Structured(_, terms) => {
+            let mut terms = terms.checked_copy(bounds, storage)?;
+            terms.present = optional.then(|| Term::literal(true));
+            Some(terms)
+        }
+        Sym::Exact(_, _) => None,
+    })
 }
 
 impl<'q> Sides<'q, '_> {
@@ -527,7 +582,7 @@ impl<'q> Sides<'q, '_> {
                     vec![Some(Sym::Object(preimage))],
                 )?;
                 let optional = layout.fields()[field].is_optional();
-                let terms = field_terms(encoded.sym, optional)
+                let terms = field_terms(&encoded.sym, optional, self.bounds, self.storage)?
                     .ok_or_else(|| out_of_fragment(&site, "a mapping row of another sort"))?;
                 defined.push(encoded.defined);
                 fields.push(((index, field), terms));
@@ -584,7 +639,7 @@ impl<'q> Sides<'q, '_> {
                     self.route(),
                 )
                 .boolean(clause.body().root())?;
-                hypotheses.push(Term::all([defined, value]));
+                hypotheses.push(Term::all([defined, value], self.bounds, self.storage)?);
             }
         }
         Ok(hypotheses)
@@ -604,9 +659,11 @@ impl<'q> Sides<'q, '_> {
                         SmtEncodingRefusal::fault("the mapped state holds every abstract field")
                     })?;
                     match (value, &terms.present) {
-                        (None, Some(present)) => {
-                            conjuncts.push(present.checked_copy(self.bounds, self.storage)?.not())
-                        }
+                        (None, Some(present)) => conjuncts.push(Term::not(
+                            present.checked_copy(self.bounds, self.storage)?,
+                            self.bounds,
+                            self.storage,
+                        )?),
                         (None, None) => conjuncts.push(Term::literal(false)),
                         (Some(value), _) => {
                             let term =
@@ -615,14 +672,19 @@ impl<'q> Sides<'q, '_> {
                                 })?;
                             let copy = terms.checked_copy(self.bounds, self.storage)?;
                             conjuncts.extend(copy.present);
-                            conjuncts.push(copy.value.equal(term));
+                            conjuncts.push(copy.value.equal(term, self.bounds, self.storage)?);
                         }
                     }
                 }
             }
-            states.push(Term::all(conjuncts));
+            states.push(Term::all(conjuncts, self.bounds, self.storage)?);
         }
-        Ok(refuted(definedness(mapped.defined), Term::any(states)))
+        Ok(refuted(
+            definedness(mapped.defined, self.bounds, self.storage)?,
+            Term::any(states, self.bounds, self.storage)?,
+            self.bounds,
+            self.storage,
+        )?)
     }
 
     /// `D_a` and `R_a` of the row for `application` over (`map(from)`,
@@ -650,7 +712,10 @@ impl<'q> Sides<'q, '_> {
                     })?;
                     conjuncts.push(agree(later, earlier, self.route())?);
                 }
-                Ok((definedness(mapped), Term::all(conjuncts)))
+                Ok((
+                    definedness(mapped, bounds, storage)?,
+                    Term::all(conjuncts, bounds, storage)?,
+                ))
             }
             CheckedStepTarget::Abstract {
                 operation,
@@ -660,9 +725,7 @@ impl<'q> Sides<'q, '_> {
             } => {
                 let (concrete, _) = self.concrete;
                 let mut bindings = vec![Some(Sym::Object(application.receiver()))];
-                for value in application.arguments() {
-                    bindings.push(symbol_of(concrete, value, self.route())?);
-                }
+                bindings.extend(application.argument_symbols(concrete, from, self.route())?);
                 let site = format!("step {spelling}");
                 let target = self.read_row(
                     receiver,
@@ -670,13 +733,13 @@ impl<'q> Sides<'q, '_> {
                     from,
                     copy_bindings(&bindings, self.route())?,
                 )?;
-                let Sym::Object(receiver) = target.sym else {
+                let Sym::Object(receiver) = &target.sym else {
                     return Err(out_of_fragment(&site, "a receiver that is no object"));
                 };
                 let receiver = self
                     .preimages
                     .iter()
-                    .position(|preimage| *preimage == receiver)
+                    .position(|preimage| preimage == receiver)
                     .ok_or_else(|| out_of_fragment(&site, "a receiver with no abstract image"))?;
                 let mut defined = vec![target.defined];
                 let mut supplied = Vec::new();
@@ -692,7 +755,7 @@ impl<'q> Sides<'q, '_> {
                 }
                 defined.extend(mapped);
                 let rule = self.transition(operation, receiver, &supplied, (&before, &after))?;
-                Ok((definedness(defined), rule))
+                Ok((definedness(defined, bounds, storage)?, rule))
             }
             _ => Err(out_of_fragment(spelling, "a protocol step class")),
         }
@@ -736,7 +799,7 @@ impl<'q> Sides<'q, '_> {
                 (receiver, declared, arguments, None),
                 route,
             )?;
-            conjuncts.push(Term::all([defined, value]));
+            conjuncts.push(Term::all([defined, value], route.0, route.1)?);
         }
         let mut alternatives = Vec::new();
         let results = result_values(declared, route)?;
@@ -763,7 +826,7 @@ impl<'q> Sides<'q, '_> {
                     (receiver, declared, arguments, result),
                     route,
                 )?;
-                clauses.push(Term::all([defined, value]));
+                clauses.push(Term::all([defined, value], route.0, route.1)?);
             }
             alternatives.push(clauses);
         }
@@ -774,7 +837,14 @@ impl<'q> Sides<'q, '_> {
             ([None], Some(clauses)) => conjuncts.extend(clauses),
             (_, last) => {
                 alternatives.extend(last);
-                conjuncts.push(Term::any(alternatives.into_iter().map(Term::all)));
+                conjuncts.push(Term::any(
+                    alternatives
+                        .into_iter()
+                        .map(|clauses| Term::all(clauses, route.0, route.1))
+                        .collect::<Result<Vec<_>, _>>()?,
+                    route.0,
+                    route.1,
+                )?);
             }
         }
         for (at, later) in &after.fields {
@@ -785,6 +855,6 @@ impl<'q> Sides<'q, '_> {
                 conjuncts.push(agree(later, earlier, route)?);
             }
         }
-        Ok(Term::all(conjuncts))
+        Ok(Term::all(conjuncts, route.0, route.1)?)
     }
 }

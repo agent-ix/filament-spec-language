@@ -15,9 +15,8 @@
 //! the stages after them.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Not;
 
-use filament_checked::model::hyper::CheckedHyperClause;
+use filament_checked::model::hyper::{CheckedHyperClause, CheckedStepPredicate, StepRead};
 use filament_checked::model::observation::Observation;
 use filament_checked::model::temporal::{
     CheckedFormula, FormulaNode, FormulaNodeId, UnaryTemporal,
@@ -25,6 +24,7 @@ use filament_checked::model::temporal::{
 use filament_exact::{Bounds, Integer, Stop, StorageBudget};
 use filament_semantic_value::location::ExpressionOwner as Origin;
 use filament_semantic_value::model_transition::ModelTransition;
+use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
 use crate::hyper::{CheckedStepMatch, MatchReading, ParameterBinding, StepLabel, StepMatch};
@@ -35,12 +35,146 @@ use crate::smt::expression::{Components, Reader, Sym, Views};
 use crate::smt::layout::{StateCopy, StateLayout, StateRef};
 use crate::smt::monitor::MonitorTable;
 use crate::smt::query::{letter_term, monitor_constant, script_bytes, too_large, Disjuncts};
-use crate::smt::relation::{applications, check_domains, Application, CopyFacts, StepRelation};
-use crate::smt::script::{Script, Sort, Term};
+use crate::smt::relation::{
+    applications, check_domains, declare_parameters, has_symbolic_parameters, parameter_ranges,
+    symbolic_parameter_count, Application, CopyFacts, StepRelation,
+};
+use crate::smt::script::{ChargedTerms, Script, Sort, Term};
 use crate::smt::{Measure, Refusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind};
 
 /// [`SmtEncodingRefusal::fault`], this module's name for the constructor.
 const FAULT: fn(&'static str) -> SmtEncodingRefusal = SmtEncodingRefusal::fault;
+
+/// Lower one checked `μ_U` conjunct for a tuple containing symbolic
+/// operation arguments.
+#[implements("FR-315-AC-73")]
+fn symbolic_match_predicate(
+    predicate: &CheckedStepPredicate,
+    step: u64,
+    digits: &[usize],
+    dense: &[usize],
+    quantifiers: &[filament_checked::model::hyper::CheckedQuantifier],
+    symbolics: &[SymbolicSubject<'_>],
+    layouts: &[StateLayout],
+    apps: &[Vec<Application<'_, '_>>],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+    clause_name: &str,
+) -> Result<(Term, Term), SmtEncodingRefusal> {
+    let mut slots = Vec::new();
+    for read in predicate.slots() {
+        let trace = match read {
+            StepRead::Operation { trace } | StepRead::Receiver { trace, .. } => trace,
+            StepRead::Argument(argument) => argument.trace(),
+            StepRead::Stutter => {
+                slots.push(Some(Sym::String("stutter".to_owned())));
+                continue;
+            }
+        };
+        let variable = quantifiers
+            .iter()
+            .position(|quantifier| quantifier.variable() == trace)
+            .ok_or_else(|| FAULT("a match read names a trace variable"))?;
+        let at = *dense
+            .get(variable)
+            .ok_or_else(|| FAULT("a trace variable has a subject"))?;
+        let digit = *digits
+            .get(variable)
+            .ok_or_else(|| FAULT("a trace variable has a selected step"))?;
+        let symbolic = symbolics
+            .get(at)
+            .ok_or_else(|| FAULT("a trace variable has a subject"))?;
+        let application = apps
+            .get(at)
+            .and_then(|applications| applications.get(digit));
+        let copy = StateCopy::hyper(step, trace);
+        match read {
+            StepRead::Operation { .. } => slots.push(Some(Sym::String(application.map_or_else(
+                || "stutter".to_owned(),
+                |application| application.operation().text.clone(),
+            )))),
+            StepRead::Receiver {
+                object: expected, ..
+            } => {
+                let receiver = if let Some(application) = application {
+                    let object = symbolic
+                        .objects
+                        .get(application.receiver())
+                        .ok_or_else(|| FAULT("an application receiver is in its subject"))?;
+                    if symbolic
+                        .types
+                        .conforms(&object.type_id, expected, bounds, storage)?
+                    {
+                        Some(application.receiver())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                slots.push(Some(Sym::Option {
+                    present: Term::literal(receiver.is_some()),
+                    value: Box::new(Sym::Object(receiver.unwrap_or(0))),
+                }));
+            }
+            StepRead::Argument(argument) => {
+                let value = if let Some(application) = application
+                    .filter(|application| application.operation().matches_key(argument.operation()))
+                {
+                    application
+                        .argument_symbols(symbolic, &copy, (bounds, storage))?
+                        .get(argument.index())
+                        .and_then(|value| value.as_ref())
+                        .map(|value| value.checked_copy(bounds, storage))
+                        .transpose()?
+                } else {
+                    None
+                };
+                let fallback = match argument.parameter_type() {
+                    filament_exact::ValueType::Boolean => Sym::Bool(Term::literal(false)),
+                    _ => Sym::Int(Term::int(0, bounds, storage)?),
+                };
+                slots.push(Some(Sym::Option {
+                    present: Term::literal(value.is_some()),
+                    value: Box::new(value.unwrap_or(fallback)),
+                }));
+            }
+            StepRead::Stutter => unreachable!(),
+        }
+    }
+    let (body, count) = predicate.condition();
+    if count != slots.len() {
+        return Err(FAULT("a checked match conjunct binds each slot"));
+    }
+    let at = *dense
+        .first()
+        .ok_or_else(|| FAULT("a match clause has a trace variable"))?;
+    let subject = symbolics
+        .get(at)
+        .ok_or_else(|| FAULT("the first trace variable has a subject"))?;
+    let layout = layouts
+        .get(at)
+        .ok_or_else(|| FAULT("the first trace variable has a layout"))?;
+    let copy = StateCopy::hyper(
+        step,
+        quantifiers
+            .first()
+            .ok_or_else(|| FAULT("a match clause has a trace variable"))?
+            .variable(),
+    );
+    let views = Views::of(StateRef::Copy(copy));
+    Reader::new(
+        layout,
+        subject,
+        clause_name,
+        Observation::Current,
+        Vec::new(),
+        &views,
+        slots,
+        (bounds, storage),
+    )
+    .boolean(body.root())
+}
 
 /// What the script of one hyper query is encoded from: the request of
 /// `encode_hyper_query` after its identity checks, and the query kind.
@@ -74,7 +208,74 @@ enum Property {
 /// whether `μ_U` is undefined on it.
 struct Joint {
     digits: Vec<usize>,
-    undefined: bool,
+    keep: Term,
+    undefined: Term,
+    symbolic: bool,
+}
+
+/// Preserve the checked evaluator's ordered three-valued conjunction.
+#[implements("FR-315-AC-73")]
+fn symbolic_match_result(
+    readings: impl IntoIterator<Item = (Term, Term)>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(Term, Term), SmtEncodingRefusal> {
+    let mut prefix = Term::truth(true);
+    let mut false_decisive = Vec::new();
+    let mut undefined_decisive = Vec::new();
+    for (value, defined) in readings {
+        let not_value = Term::not(value.checked_copy(bounds, storage)?, bounds, storage)?;
+        false_decisive.push(Term::all(
+            [prefix.clone(), defined.clone(), not_value],
+            bounds,
+            storage,
+        )?);
+        let not_defined = Term::not(defined.clone(), bounds, storage)?;
+        undefined_decisive.push(Term::all([prefix.clone(), not_defined], bounds, storage)?);
+        prefix = Term::all([prefix, defined, value], bounds, storage)
+            .map_err(SmtEncodingRefusal::from)?;
+    }
+    Ok((
+        Term::not(Term::any(false_decisive, bounds, storage)?, bounds, storage)?,
+        Term::any(undefined_decisive, bounds, storage)?,
+    ))
+}
+
+#[cfg(test)]
+mod symbolic_match_tests {
+    use super::symbolic_match_result;
+    use crate::smt::script::Term;
+    use ix_trace_rs::trace;
+
+    #[trace("TC-900", "FR-315-AC-73")]
+    #[test]
+    fn symbolic_match_uses_ordered_three_valued_short_circuit() {
+        let (bounds, storage) = crate::test_support::context();
+        let reading = |value, defined| (Term::truth(value), Term::truth(defined));
+        for (readings, expected_keep, expected_undefined) in [
+            (
+                vec![reading(false, false), reading(false, true)],
+                true,
+                true,
+            ),
+            (
+                vec![reading(false, true), reading(false, false)],
+                false,
+                false,
+            ),
+            (
+                vec![reading(true, true), reading(false, true)],
+                false,
+                false,
+            ),
+            (vec![reading(true, true), reading(true, true)], true, false),
+        ] {
+            let (keep, undefined) =
+                symbolic_match_result(readings, &bounds, &storage).expect("terms copy");
+            assert_eq!(keep, Term::truth(expected_keep));
+            assert_eq!(undefined, Term::truth(expected_undefined));
+        }
+    }
 }
 
 /// Encode the query `request.kind` of the HP-2 product `request` names as an
@@ -84,6 +285,7 @@ struct Joint {
 ///
 /// [`SmtEncodingRefusal`], with the code of FR-315's table, naming the
 /// construct and its locus; no script is written.
+#[implements("FR-315-AC-69", "FR-315-AC-73")]
 pub fn encode_hyper_script(
     request: HyperScriptRequest<'_, '_, '_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
@@ -160,6 +362,12 @@ pub fn encode_hyper_script(
             .ok_or_else(|| FAULT("a system for each alias"))?;
         symbolics.push(system.symbolic(ctx)?);
     }
+    let bounds = ctx.bounds();
+    let storage = &ctx.builder().clone();
+    let route = (bounds, storage);
+    for symbolic in &symbolics {
+        check_domains(symbolic, route)?;
+    }
 
     let property = shape(clause.formula());
 
@@ -174,7 +382,14 @@ pub fn encode_hyper_script(
                 .ok_or_else(|| FAULT("a subject reading for each trace variable"))?,
         );
     }
-    let constants = depth.saturating_add(1).saturating_mul(per_position);
+    let symbolic_parameters = dense
+        .iter()
+        .map(|at| symbolics.get(*at).map_or(0, symbolic_parameter_count))
+        .fold(0u64, u64::saturating_add);
+    let constants = depth
+        .saturating_add(1)
+        .saturating_mul(per_position)
+        .saturating_add(depth.saturating_mul(symbolic_parameters));
     if constants > limits.max_constants {
         return Err(too_large(
             Measure::Constants,
@@ -184,15 +399,9 @@ pub fn encode_hyper_script(
     }
 
     // `field-sort`, `parameter-domain` and `field-domain`, per copy.
-    let bounds = ctx.bounds();
-    let storage = &ctx.builder().clone();
-    let route = (bounds, storage);
     let mut layouts = Vec::new();
     for symbolic in &symbolics {
         layouts.push(StateLayout::of(symbolic, bounds, storage)?);
-    }
-    for symbolic in &symbolics {
-        check_domains(symbolic)?;
     }
     // The component applications are built whole: `applications` counts the
     // joint disjuncts `mu_universal` keeps, so no component count refuses
@@ -214,7 +423,7 @@ pub fn encode_hyper_script(
         let read = CopyFacts::read(
             (symbolic, layout),
             apps,
-            &StateCopy::hyper(0, quantifier.variable()),
+            &StateCopy::hyper_failure(0, quantifier.variable()),
             false,
             limits.max_candidates,
             route,
@@ -232,13 +441,17 @@ pub fn encode_hyper_script(
 
     // `match-conjunct`: every tuple of component disjuncts, `μ_U` evaluated
     // on each.
-    let mut transitions: Vec<Vec<ModelTransition>> = Vec::new();
+    let mut transitions: Vec<Vec<Option<ModelTransition>>> = Vec::new();
     let mut names: Vec<Vec<String>> = Vec::new();
     for (at, symbolic) in symbolics.iter().enumerate() {
         let mut shown = Vec::new();
         let mut identities = Vec::new();
         for application in &apps_of[at] {
-            identities.push(application.transition(symbolic)?);
+            identities.push(if application.has_symbolic_arguments() {
+                None
+            } else {
+                Some(application.transition(symbolic, route)?)
+            });
             shown.push(application.label(symbolic, bounds, storage)?);
         }
         shown.push("stutter".to_owned());
@@ -255,6 +468,8 @@ pub fn encode_hyper_script(
         );
     }
     let universal = clause.mu_universal();
+    let package_universal = clause.package_steps().mu_universal();
+    let has_universal = !universal.is_empty() || !package_universal.is_empty();
     let mut bindings = Vec::new();
     if parameter_aliases.len() != clause.parameters().len() {
         return Err(FAULT("source and evaluator parameter orders agree"));
@@ -288,7 +503,7 @@ pub fn encode_hyper_script(
             instance: bound,
         });
     }
-    if universal.is_empty() {
+    if !has_universal {
         let product = sizes
             .iter()
             .fold(1u64, |total, size| total.saturating_mul(*size as u64));
@@ -328,44 +543,86 @@ pub fn encode_hyper_script(
             }
             .into()
         };
-        let reading = if universal.is_empty() {
-            Ok(MatchReading::Holds)
+        let symbolic_tuple = digits.iter().enumerate().any(|(variable, digit)| {
+            let at = dense[variable];
+            apps_of
+                .get(at)
+                .and_then(|applications| applications.get(*digit))
+                .is_some_and(Application::has_symbolic_arguments)
+        });
+        let (keep, undefined) = if !has_universal {
+            (Term::truth(true), Term::truth(false))
+        } else if symbolic_tuple {
+            if universal.is_empty() && !package_universal.is_empty() {
+                return Err(Refusal::OutOfFragment {
+                    form: "a package hyper match with a symbolic parameter",
+                    locus: crate::smt::refusal::ExpressionLocus {
+                        clause: name.to_owned(),
+                        node: 0,
+                        component: Some("match".to_owned()),
+                    },
+                }
+                .into());
+            }
+            let mut readings = Vec::new();
+            for predicate in universal {
+                readings.push(symbolic_match_predicate(
+                    predicate,
+                    0,
+                    &digits,
+                    &dense,
+                    quantifiers,
+                    &symbolics,
+                    &layouts,
+                    &apps_of,
+                    bounds,
+                    storage,
+                    name,
+                )?);
+            }
+            symbolic_match_result(readings, bounds, storage)?
         } else {
             let labels: Vec<StepLabel<'_>> = digits
                 .iter()
                 .enumerate()
                 .map(|(variable, digit)| {
                     let at = dense[variable];
-                    match transitions[at].get(*digit) {
+                    match transitions[at].get(*digit).and_then(Option::as_ref) {
                         Some(transition) => StepLabel::Operation(transition),
                         None => StepLabel::Stutter,
                     }
                 })
                 .collect();
-            matcher.universal(&bindings, &labels, ctx)
-        };
-        match reading {
-            Ok(MatchReading::Holds) => kept.push(Joint {
-                digits: digits.clone(),
-                undefined: false,
-            }),
-            Ok(MatchReading::Fails) => {}
-            Ok(MatchReading::Undefined { conjunct, .. }) => {
-                if conjunct >= universal.len() {
-                    return Err(FAULT("an undefined conjunct is a conjunct of mu_universal"));
+            let reading = matcher.universal(&bindings, &labels, ctx);
+            match reading {
+                Ok(MatchReading::Holds) => (Term::truth(true), Term::truth(false)),
+                Ok(MatchReading::Fails) => (Term::truth(false), Term::truth(false)),
+                Ok(MatchReading::Undefined { conjunct, .. }) => {
+                    if conjunct >= universal.len() {
+                        return Err(FAULT("an undefined conjunct is a conjunct of mu_universal"));
+                    }
+                    (Term::truth(true), Term::truth(true))
                 }
-                kept.push(Joint {
-                    digits: digits.clone(),
-                    undefined: true,
-                });
+                Ok(MatchReading::Refused {
+                    outcome: crate::simulation::model::ClauseOutcome::Allocation { requested, .. },
+                    ..
+                }) => return Err(SmtEncodingRefusal::Allocation { requested }),
+                Ok(MatchReading::Refused { conjunct, .. }) => {
+                    return Err(refused(conjunct, &digits))
+                }
+                Ok(MatchReading::Fault(internal)) => {
+                    return Err(SmtEncodingRefusal::Fault(internal))
+                }
+                Err(stopped) => return Err(refused(stopped.conjunct, &digits)),
             }
-            Ok(MatchReading::Refused {
-                outcome: crate::simulation::model::ClauseOutcome::Allocation { requested, .. },
-                ..
-            }) => return Err(SmtEncodingRefusal::Allocation { requested }),
-            Ok(MatchReading::Refused { conjunct, .. }) => return Err(refused(conjunct, &digits)),
-            Ok(MatchReading::Fault(internal)) => return Err(SmtEncodingRefusal::Fault(internal)),
-            Err(stopped) => return Err(refused(stopped.conjunct, &digits)),
+        };
+        if !keep.is_truth(false) {
+            kept.push(Joint {
+                digits: digits.clone(),
+                keep,
+                undefined,
+                symbolic: symbolic_tuple,
+            });
         }
         // The first variable varies slowest.
         let mut position = variables;
@@ -575,6 +832,32 @@ impl<'q> Product<'q, '_> {
             .ok_or_else(|| FAULT("a subject reading for each trace variable"))
     }
 
+    /// Re-lower a source-checked symbolic match against this joint step's
+    /// parameter symbols rather than reusing the step-zero terms.
+    fn symbolic_match_terms(
+        &self,
+        digits: &[usize],
+        step: u64,
+    ) -> Result<(Term, Term), SmtEncodingRefusal> {
+        let mut readings = Vec::new();
+        for predicate in self.clause.mu_universal() {
+            readings.push(symbolic_match_predicate(
+                predicate,
+                step,
+                digits,
+                &self.dense,
+                self.clause.quantifiers(),
+                self.symbolics,
+                self.layouts,
+                self.apps,
+                self.bounds,
+                self.storage,
+                self.clause.name(),
+            )?);
+        }
+        symbolic_match_result(readings, self.bounds, self.storage)
+    }
+
     fn layout(&self, variable: usize) -> Result<&StateLayout, SmtEncodingRefusal> {
         self.layouts
             .get(self.at(variable)?)
@@ -691,6 +974,7 @@ impl<'q> Product<'q, '_> {
             .map(|(_, key)| key.as_str())
     }
 
+    #[implements("FR-315-AC-69", "FR-315-AC-73")]
     fn script(&self) -> Result<Script, SmtEncodingRefusal> {
         let depth = self.kind.depth();
         let variables = self.variables.len();
@@ -722,6 +1006,7 @@ impl<'q> Product<'q, '_> {
         // The joint steps.
         let (bounds, storage) = self.route();
         let mut joint: Vec<Vec<Term>> = Vec::new();
+        let mut joint_undefined: Vec<Vec<Term>> = Vec::new();
         for step in 0..depth {
             let mut components = Vec::new();
             for variable in 0..variables {
@@ -736,6 +1021,7 @@ impl<'q> Product<'q, '_> {
                 components.push(Term::copies(relation.disjuncts(), bounds, storage)?);
             }
             let mut tuples = Vec::new();
+            let mut undefined = Vec::new();
             for tuple in &self.kept {
                 let mut parts = Vec::new();
                 for (variable, digit) in tuple.digits.iter().enumerate() {
@@ -745,9 +1031,26 @@ impl<'q> Product<'q, '_> {
                         .ok_or_else(|| FAULT("a kept tuple names a component disjunct"))?;
                     parts.push(disjunct.checked_copy(bounds, storage)?);
                 }
-                tuples.push(Term::all(parts));
+                let (keep, is_undefined) = if tuple.symbolic {
+                    self.symbolic_match_terms(&tuple.digits, step)?
+                } else {
+                    (
+                        tuple
+                            .keep
+                            .checked_copy(bounds, storage)
+                            .map_err(SmtEncodingRefusal::from)?,
+                        tuple
+                            .undefined
+                            .checked_copy(bounds, storage)
+                            .map_err(SmtEncodingRefusal::from)?,
+                    )
+                };
+                parts.push(keep.checked_copy(bounds, storage)?);
+                undefined.push(is_undefined);
+                tuples.push(Term::all(parts, bounds, storage)?);
             }
             joint.push(tuples);
+            joint_undefined.push(undefined);
         }
         let mut first_facts = Vec::new();
         for facts in &self.first_facts {
@@ -760,7 +1063,12 @@ impl<'q> Product<'q, '_> {
                 at_position.push(CopyFacts::read(
                     (self.symbolic(variable)?, self.layout(variable)?),
                     self.applications(variable)?,
-                    &self.copy(position, variable),
+                    &StateCopy::hyper_failure(
+                        position,
+                        self.variables
+                            .get(variable)
+                            .ok_or_else(|| FAULT("a name for each trace variable"))?,
+                    ),
                     false,
                     self.limits.max_candidates,
                     self.route(),
@@ -769,29 +1077,47 @@ impl<'q> Product<'q, '_> {
             facts.push(at_position);
         }
 
-        let mut script = Script::with_max_bytes(self.limits.max_script_bytes, storage)?;
+        let symbolic = (0..variables)
+            .any(|variable| self.symbolic(variable).is_ok_and(has_symbolic_parameters));
+        let mut script = if symbolic {
+            Script::with_lia(self.limits.max_script_bytes, storage)?
+        } else {
+            Script::with_max_bytes(self.limits.max_script_bytes, storage)?
+        };
         for position in 0..=depth {
             for variable in 0..variables {
-                self.layout(variable)?
-                    .declare(&self.copy(position, variable), &mut script)?;
+                self.layout(variable)?.declare(
+                    &self.copy(position, variable),
+                    &mut script,
+                    bounds,
+                    storage,
+                )?;
             }
             if self.monitor().is_some() {
                 script.declare(&format!("m{position}"), Sort::Int)?;
+            }
+            for variable in 0..variables {
+                let copy = self.copy(position, variable);
+                if position < depth {
+                    declare_parameters(self.symbolic(variable)?, &copy, &mut script, self.route())?;
+                }
             }
             self.check_size(&script)?;
         }
         for position in 0..=depth {
             for variable in 0..variables {
-                for range in self.layout(variable)?.ranges(
-                    &self.copy(position, variable),
-                    bounds,
-                    storage,
-                )? {
+                let copy = self.copy(position, variable);
+                for range in self.layout(variable)?.ranges(&copy, bounds, storage)? {
                     script.assert(&range, bounds, storage)?;
+                }
+                if position < depth {
+                    for range in parameter_ranges(self.symbolic(variable)?, &copy, self.route())? {
+                        script.assert(&range, bounds, storage)?;
+                    }
                 }
             }
             if let Some(table) = self.monitor() {
-                let range = monitor_constant(position).within(
+                let range = monitor_constant(position, bounds, storage)?.within(
                     &Integer::zero(),
                     &Integer::from(table.states().saturating_sub(1)),
                     bounds,
@@ -816,7 +1142,7 @@ impl<'q> Product<'q, '_> {
             self.check_pairs(depth)?;
         }
         for step in &joint {
-            let any = Term::any(Term::copies(step, bounds, storage)?);
+            let any = Term::any(Term::copies(step, bounds, storage)?, bounds, storage)?;
             script.assert(&any, bounds, storage)?;
             self.check_size(&script)?;
         }
@@ -824,12 +1150,12 @@ impl<'q> Product<'q, '_> {
             self.assert_monitor(table, &mut script)?;
         }
         if matches!(self.kind, SmtQueryKind::InductionStep { .. }) {
-            self.assert_distinct(&mut script, &joint)?;
+            self.assert_distinct(&mut script, &joint, &joint_undefined)?;
             for position in 0..depth {
                 let mut parts = Disjuncts::new(self.limits.max_script_bytes, self.route())?;
-                for disjunct in self.disjuncts_at(position, &facts, &joint)? {
+                for disjunct in self.disjuncts_at(position, &facts, &joint, &joint_undefined)? {
                     if !disjunct.is_truth(false) {
-                        parts.push(&disjunct.not())?;
+                        parts.push(&Term::not(disjunct, bounds, storage)?)?;
                     }
                 }
                 script.assert_joined("and", &parts.parts, "true")?;
@@ -843,7 +1169,7 @@ impl<'q> Product<'q, '_> {
         };
         let mut parts = Disjuncts::new(self.limits.max_script_bytes, self.route())?;
         for position in positions {
-            for disjunct in self.disjuncts_at(position, &facts, &joint)? {
+            for disjunct in self.disjuncts_at(position, &facts, &joint, &joint_undefined)? {
                 parts.push(&disjunct)?;
             }
         }
@@ -896,21 +1222,37 @@ impl<'q> Product<'q, '_> {
             }
             for step in table.moves() {
                 let reads = letter_term(step.letter, &letter, self.route())?;
-                let reached = monitor_constant(position).equal(Term::int(
-                    i64::try_from(step.to).map_err(|_| FAULT("a monitor state index"))?,
-                ));
+                let reached = monitor_constant(position, self.bounds, self.storage)?.equal(
+                    Term::int(
+                        i64::try_from(step.to).map_err(|_| FAULT("a monitor state index"))?,
+                        self.bounds,
+                        self.storage,
+                    )?,
+                    self.bounds,
+                    self.storage,
+                )?;
                 let condition = if position == 0 {
                     if !self.kind.starts_initial() || step.from != table.initial() {
                         continue;
                     }
                     reads
                 } else {
-                    let before = monitor_constant(position - 1).equal(Term::int(
-                        i64::try_from(step.from).map_err(|_| FAULT("a monitor state index"))?,
-                    ));
-                    Term::all([before, reads])
+                    let before = monitor_constant(position - 1, self.bounds, self.storage)?.equal(
+                        Term::int(
+                            i64::try_from(step.from).map_err(|_| FAULT("a monitor state index"))?,
+                            self.bounds,
+                            self.storage,
+                        )?,
+                        self.bounds,
+                        self.storage,
+                    )?;
+                    Term::all([before, reads], self.bounds, self.storage)?
                 };
-                script.assert(&condition.implies(reached), self.bounds, self.storage)?;
+                script.assert(
+                    &condition.implies(reached, self.bounds, self.storage)?,
+                    self.bounds,
+                    self.storage,
+                )?;
             }
             self.check_size(script)?;
         }
@@ -930,6 +1272,7 @@ impl<'q> Product<'q, '_> {
         &self,
         script: &mut Script,
         joint: &[Vec<Term>],
+        joint_undefined: &[Vec<Term>],
     ) -> Result<(), SmtEncodingRefusal> {
         let depth = self.kind.depth();
         self.check_pairs(depth)?;
@@ -937,19 +1280,34 @@ impl<'q> Product<'q, '_> {
             for right in left + 1..=depth {
                 let mut agreements = Vec::new();
                 for variable in 0..self.variables.len() {
-                    agreements.extend(
-                        self.layout(variable)?
-                            .agreements(&self.copy(right, variable), &self.copy(left, variable)),
-                    );
+                    agreements.extend(self.layout(variable)?.agreements(
+                        &self.copy(right, variable),
+                        &self.copy(left, variable),
+                        self.bounds,
+                        self.storage,
+                    )?);
                 }
                 if self.monitor().is_some() {
-                    agreements.push(monitor_constant(right).equal(monitor_constant(left)));
+                    agreements.push(monitor_constant(right, self.bounds, self.storage)?.equal(
+                        monitor_constant(left, self.bounds, self.storage)?,
+                        self.bounds,
+                        self.storage,
+                    )?);
                 }
-                let mut distinct = vec![Term::all(agreements).not()];
+                let mut distinct = ChargedTerms::new(self.storage)?;
+                distinct.push(Term::not(
+                    Term::all(agreements, self.bounds, self.storage)?,
+                    self.bounds,
+                    self.storage,
+                )?)?;
                 if right == depth {
-                    distinct.extend(self.undefined_steps_into(depth, joint)?);
+                    distinct.extend(self.undefined_steps_into(depth, joint, joint_undefined)?)?;
                 }
-                script.assert(&Term::any(distinct), self.bounds, self.storage)?;
+                script.assert(
+                    &Term::any(distinct, self.bounds, self.storage)?,
+                    self.bounds,
+                    self.storage,
+                )?;
                 self.check_size(script)?;
             }
         }
@@ -965,31 +1323,49 @@ impl<'q> Product<'q, '_> {
         position: u64,
         facts: &[Vec<CopyFacts>],
         joint: &[Vec<Term>],
-    ) -> Result<Vec<Term>, SmtEncodingRefusal> {
-        let mut disjuncts = Vec::new();
-        let mut definedness = Vec::new();
+        joint_undefined: &[Vec<Term>],
+    ) -> Result<ChargedTerms, SmtEncodingRefusal> {
+        let mut disjuncts = ChargedTerms::new(self.storage)?;
+        let mut definedness = ChargedTerms::new(self.storage)?;
         match &self.property {
             Property::Predicate(operand, atoms) => {
                 let mut values = BTreeMap::new();
                 for atom in atoms {
                     let (value, defined) = self.atom(*atom, position)?;
                     values.insert(atom.index(), value);
-                    definedness.push(defined.not());
+                    definedness.push(Term::not(defined, self.bounds, self.storage)?)?;
                 }
-                disjuncts.push(self.predicate(*operand, &values)?.not());
+                disjuncts.push(Term::not(
+                    self.predicate(*operand, &values)?,
+                    self.bounds,
+                    self.storage,
+                )?)?;
             }
             Property::Monitor(table) => {
                 if let Some(rejecting) = table.rejecting() {
-                    disjuncts.push(monitor_constant(position).equal(Term::int(
-                        i64::try_from(rejecting).map_err(|_| FAULT("a monitor state index"))?,
-                    )));
+                    disjuncts.push(
+                        monitor_constant(position, self.bounds, self.storage)?.equal(
+                            Term::int(
+                                i64::try_from(rejecting)
+                                    .map_err(|_| FAULT("a monitor state index"))?,
+                                self.bounds,
+                                self.storage,
+                            )?,
+                            self.bounds,
+                            self.storage,
+                        )?,
+                    )?;
                 }
                 for atom in table.atoms() {
-                    definedness.push(self.atom(*atom, position)?.1.not());
+                    definedness.push(Term::not(
+                        self.atom(*atom, position)?.1,
+                        self.bounds,
+                        self.storage,
+                    )?)?;
                 }
             }
         }
-        disjuncts.extend(definedness);
+        disjuncts.extend(definedness)?;
         for copy in facts
             .get(usize::try_from(position).unwrap_or(usize::MAX))
             .into_iter()
@@ -1001,9 +1377,9 @@ impl<'q> Product<'q, '_> {
                     .chain(copy.postcondition_failures()),
                 self.bounds,
                 self.storage,
-            )?);
+            )?)?;
         }
-        disjuncts.extend(self.undefined_steps_into(position, joint)?);
+        disjuncts.extend(self.undefined_steps_into(position, joint, joint_undefined)?)?;
         Ok(disjuncts)
     }
 
@@ -1013,15 +1389,26 @@ impl<'q> Product<'q, '_> {
         &self,
         position: u64,
         joint: &[Vec<Term>],
-    ) -> Result<Vec<Term>, SmtEncodingRefusal> {
-        let mut failures = Vec::new();
+        joint_undefined: &[Vec<Term>],
+    ) -> Result<ChargedTerms, SmtEncodingRefusal> {
+        let mut failures = ChargedTerms::new(self.storage)?;
         if let Some(step) = position.checked_sub(1) {
             let terms = joint
                 .get(usize::try_from(step).unwrap_or(usize::MAX))
                 .ok_or_else(|| FAULT("a joint step before each position"))?;
-            for (term, tuple) in terms.iter().zip(&self.kept) {
-                if tuple.undefined {
-                    failures.push(term.checked_copy(self.bounds, self.storage)?);
+            let undefined = joint_undefined
+                .get(usize::try_from(step).unwrap_or(usize::MAX))
+                .ok_or_else(|| FAULT("undefined matches for each joint step"))?;
+            for (term, is_undefined) in terms.iter().zip(undefined) {
+                if !is_undefined.is_truth(false) {
+                    failures.push(Term::all(
+                        [
+                            term.checked_copy(self.bounds, self.storage)?,
+                            is_undefined.checked_copy(self.bounds, self.storage)?,
+                        ],
+                        self.bounds,
+                        self.storage,
+                    )?)?;
                 }
             }
         }
@@ -1053,16 +1440,28 @@ impl<'q> Product<'q, '_> {
                     .get(&index)
                     .map(|term| term.checked_copy(self.bounds, self.storage))
                     .transpose()?,
-                FormulaNode::Not(only) => value(*only)?.map(Not::not),
-                FormulaNode::And(left, right) => value(*left)?
-                    .zip(value(*right)?)
-                    .map(|(l, r)| Term::all([l, r])),
-                FormulaNode::Or(left, right) => value(*left)?
-                    .zip(value(*right)?)
-                    .map(|(l, r)| Term::any([l, r])),
-                FormulaNode::Implies(left, right) => {
-                    value(*left)?.zip(value(*right)?).map(|(l, r)| l.implies(r))
-                }
+                FormulaNode::Not(only) => match value(*only)? {
+                    Some(value) => Some(Term::not(value, self.bounds, self.storage)?),
+                    None => None,
+                },
+                FormulaNode::And(left, right) => match (value(*left)?, value(*right)?) {
+                    (Some(left), Some(right)) => {
+                        Some(Term::all([left, right], self.bounds, self.storage)?)
+                    }
+                    _ => None,
+                },
+                FormulaNode::Or(left, right) => match (value(*left)?, value(*right)?) {
+                    (Some(left), Some(right)) => {
+                        Some(Term::any([left, right], self.bounds, self.storage)?)
+                    }
+                    _ => None,
+                },
+                FormulaNode::Implies(left, right) => match (value(*left)?, value(*right)?) {
+                    (Some(left), Some(right)) => {
+                        Some(left.implies(right, self.bounds, self.storage)?)
+                    }
+                    _ => None,
+                },
                 _ => None,
             };
             values[index] = term;

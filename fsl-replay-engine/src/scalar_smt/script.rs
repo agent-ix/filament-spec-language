@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-315 "Canonical printing": the `QF_LIA` terms the encoding builds and
-//! the one printer that writes them.
+//! FR-315 "Canonical printing": the scalar `QF_LIA`/`QF_NIA` and structural
+//! `NIA`/`NIRA` terms the encoding builds and the one printer that writes them.
 //!
 //! A [`Term`] is built through the constructors below. The Boolean constants
 //! stand for "no condition": a total expression's definedness is `true` and
@@ -65,6 +65,8 @@ pub(super) enum Sort {
     Bool,
     /// `Int`.
     Int,
+    /// `Real`, for exact Rational and Decimal members of recursive values.
+    Real,
 }
 
 impl Sort {
@@ -72,6 +74,7 @@ impl Sort {
         match self {
             Self::Bool => "Bool",
             Self::Int => "Int",
+            Self::Real => "Real",
         }
     }
 }
@@ -100,7 +103,7 @@ impl Comparison {
     }
 }
 
-/// A linear term of `QF_LIA`.
+/// An arithmetic and Boolean term in the scalar or quantified induction query.
 ///
 /// A term nests as deep as the expression it encodes, so its `Drop`,
 /// `Clone`, `PartialEq` and `Debug` and its printing walk it on a heap stack
@@ -118,6 +121,9 @@ pub(super) enum Term {
     Int(IntLiteral),
     /// A declared constant, by its printed symbol.
     Const(String),
+    /// Canonical SMT expression text emitted by the shared recursive FR-837
+    /// layout contract. The bridge admits only balanced parenthesized syntax.
+    SharedExpr(String),
     /// `(not t)`.
     Not(Box<Term>),
     /// `(and t ...)`, with at least two operands.
@@ -138,6 +144,11 @@ pub(super) enum Term {
     Negate(Box<Term>),
     /// `(* n t)` for a literal `n`.
     Scale(IntLiteral, Box<Term>),
+    /// A product of two integer terms, used only by bounded exact arithmetic.
+    Product(Box<Term>, Box<Term>),
+    /// SMT integer quotient. Exact callers pair it with a reconstruction
+    /// equality so a truncated quotient cannot stand for native division.
+    IntegerQuotient(Box<Term>, Box<Term>),
     /// `(mod t n)` for a literal `n` other than zero.
     Modulo(Box<Term>, IntLiteral),
     /// `(ite c t e)`.
@@ -158,6 +169,54 @@ impl Term {
     /// The declared constant `symbol`.
     pub(super) fn constant(symbol: impl Into<String>) -> Self {
         Self::Const(symbol.into())
+    }
+
+    /// Insert one expression printed by the shared checked FR-837 layout.
+    /// Only single-line SMT expression syntax is admitted; symbols are
+    /// restricted to the generated identifier alphabet.
+    pub(super) fn shared_expr(expression: String) -> Result<Self, ()> {
+        if expression.is_empty()
+            || !expression.starts_with('(')
+            || expression.contains(['\n', '\r', ';', '"', '\\'])
+            || expression.bytes().any(|byte| {
+                !(byte.is_ascii_alphanumeric()
+                    || matches!(
+                        byte,
+                        b'(' | b')'
+                            | b' '
+                            | b'_'
+                            | b'.'
+                            | b'-'
+                            | b'+'
+                            | b'*'
+                            | b'/'
+                            | b'='
+                            | b'<'
+                            | b'>'
+                            | b'!'
+                    ))
+            })
+        {
+            return Err(());
+        }
+        let mut depth = 0_u64;
+        let byte_len = expression.len();
+        for (index, byte) in expression.bytes().enumerate() {
+            match byte {
+                b'(' => depth = depth.checked_add(1).ok_or(())?,
+                b')' => {
+                    depth = depth.checked_sub(1).ok_or(())?;
+                    if depth == 0 && index + 1 != byte_len {
+                        return Err(());
+                    }
+                }
+                _ => {}
+            }
+        }
+        if depth != 0 || !expression.ends_with(')') {
+            return Err(());
+        }
+        Ok(Self::SharedExpr(expression))
     }
 
     /// The conjunction of `terms`: `false` when one is `false`, `true` when
@@ -251,6 +310,18 @@ impl Term {
         None
     }
 
+    /// The exact integer product `self * other`.
+    #[must_use]
+    pub(super) fn product(self, other: Self) -> Self {
+        Self::Product(Box::new(self), Box::new(other))
+    }
+
+    /// The SMT integer quotient `self div other`.
+    #[must_use]
+    pub(super) fn integer_quotient(self, other: Self) -> Self {
+        Self::IntegerQuotient(Box::new(self), Box::new(other))
+    }
+
     /// `if self then then else otherwise`, folding a constant condition.
     #[must_use]
     pub(super) fn select(self, then: Self, otherwise: Self) -> Self {
@@ -290,6 +361,7 @@ impl Term {
                 }
                 Self::Int(value) => print_integer(value, out),
                 Self::Const(symbol) => out.push_str(symbol),
+                Self::SharedExpr(expression) => out.push_str(expression),
                 Self::Scale(factor, inner) => {
                     out.push_str("(* ");
                     print_integer(factor, out);
@@ -304,6 +376,16 @@ impl Term {
                         Piece::Text(" "),
                         Piece::Term(inner),
                     ]);
+                }
+                Self::Product(..) | Self::IntegerQuotient(..) => {
+                    out.push('(');
+                    out.push_str(term.head());
+                    pending.push(Piece::Text(")"));
+                    let first = pending.len();
+                    for operand in term.operands() {
+                        pending.extend([Piece::Text(" "), Piece::Term(operand)]);
+                    }
+                    pending[first..].reverse();
                 }
                 application => {
                     // `(head t ...)`: each operand follows one space.
@@ -332,9 +414,13 @@ impl Term {
             Self::Add(_) => "+",
             Self::Subtract(..) | Self::Negate(_) => "-",
             Self::Scale(..) => "*",
+            Self::Product(..) => "*",
+            Self::IntegerQuotient(..) => "div",
             Self::Modulo(..) => "mod",
             Self::If(..) => "ite",
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) => "",
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) | Self::SharedExpr(_) => {
+                ""
+            }
         }
     }
 
@@ -345,6 +431,7 @@ impl Term {
             Self::Cond(_) => "Cond",
             Self::Int(_) => "Int",
             Self::Const(_) => "Const",
+            Self::SharedExpr(_) => "SharedExpr",
             Self::Not(_) => "Not",
             Self::And(_) => "And",
             Self::Or(_) => "Or",
@@ -355,6 +442,8 @@ impl Term {
             Self::Subtract(..) => "Subtract",
             Self::Negate(_) => "Negate",
             Self::Scale(..) => "Scale",
+            Self::Product(..) => "Product",
+            Self::IntegerQuotient(..) => "IntegerQuotient",
             Self::Modulo(..) => "Modulo",
             Self::If(..) => "If",
         }
@@ -363,7 +452,9 @@ impl Term {
     /// The term's direct sub-terms, in order.
     pub(crate) fn operands(&self) -> impl Iterator<Item = &Self> {
         let (boxed, listed): ([Option<&Self>; 3], &[Self]) = match self {
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) => ([None; 3], &[]),
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) | Self::SharedExpr(_) => {
+                ([None; 3], &[])
+            }
             Self::Not(inner)
             | Self::Negate(inner)
             | Self::Scale(_, inner)
@@ -372,6 +463,9 @@ impl Term {
             | Self::Equal(left, right)
             | Self::Compare(_, left, right)
             | Self::Subtract(left, right) => {
+                ([Some(left.as_ref()), Some(right.as_ref()), None], &[])
+            }
+            Self::Product(left, right) | Self::IntegerQuotient(left, right) => {
                 ([Some(left.as_ref()), Some(right.as_ref()), None], &[])
             }
             Self::If(condition, then, otherwise) => (
@@ -396,7 +490,8 @@ impl Term {
     /// in their places.
     pub(crate) fn take_operands(&mut self, out: &mut impl Extend<Self>) {
         match self {
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) => {}
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) | Self::SharedExpr(_) => {
+            }
             Self::Not(inner)
             | Self::Negate(inner)
             | Self::Scale(_, inner)
@@ -407,6 +502,9 @@ impl Term {
             | Self::Equal(left, right)
             | Self::Compare(_, left, right)
             | Self::Subtract(left, right) => out.extend([left.take(), right.take()]),
+            Self::Product(left, right) | Self::IntegerQuotient(left, right) => {
+                out.extend([left.take(), right.take()]);
+            }
             Self::If(condition, then, otherwise) => {
                 out.extend([condition.take(), then.take(), otherwise.take()]);
             }
@@ -423,6 +521,7 @@ impl Term {
             }
             (Self::Int(left), Self::Int(right)) => left == right,
             (Self::Const(left), Self::Const(right)) => left == right,
+            (Self::SharedExpr(left), Self::SharedExpr(right)) => left == right,
             (Self::Compare(left, ..), Self::Compare(right, ..)) => left == right,
             (Self::Scale(left, _), Self::Scale(right, _))
             | (Self::Modulo(_, left), Self::Modulo(_, right)) => left == right,
@@ -433,6 +532,8 @@ impl Term {
             | (Self::Implies(..), Self::Implies(..))
             | (Self::Equal(..), Self::Equal(..))
             | (Self::Subtract(..), Self::Subtract(..))
+            | (Self::Product(..), Self::Product(..))
+            | (Self::IntegerQuotient(..), Self::IntegerQuotient(..))
             | (Self::Negate(_), Self::Negate(_))
             | (Self::If(..), Self::If(..)) => true,
             _ => false,
@@ -448,9 +549,14 @@ impl Term {
             Self::Cond(value) => Self::Cond(*value),
             Self::Int(value) => Self::Int(value.clone()),
             Self::Const(symbol) => Self::Const(symbol.clone()),
+            Self::SharedExpr(expression) => Self::SharedExpr(expression.clone()),
             Self::Not(_) => Self::Not(Self::boxed(next)),
             Self::Negate(_) => Self::Negate(Self::boxed(next)),
             Self::Scale(factor, _) => Self::Scale(factor.clone(), Self::boxed(next)),
+            Self::Product(..) => Self::Product(Self::boxed(next), Self::boxed(next)),
+            Self::IntegerQuotient(..) => {
+                Self::IntegerQuotient(Self::boxed(next), Self::boxed(next))
+            }
             Self::Modulo(_, divisor) => Self::Modulo(Self::boxed(next), divisor.clone()),
             Self::Implies(..) => Self::Implies(Self::boxed(next), Self::boxed(next)),
             Self::Equal(..) => Self::Equal(Self::boxed(next), Self::boxed(next)),
@@ -473,7 +579,7 @@ impl Term {
     const fn is_leaf(&self) -> bool {
         matches!(
             self,
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_)
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) | Self::SharedExpr(_)
         )
     }
 }
@@ -552,6 +658,9 @@ impl fmt::Debug for Term {
                 }
                 Term::Int(value) => DebugNode::tuple(name, [DebugField::Value(value)]),
                 Term::Const(symbol) => DebugNode::tuple(name, [DebugField::Value(symbol)]),
+                Term::SharedExpr(expression) => {
+                    DebugNode::tuple(name, [DebugField::Value(expression)])
+                }
                 Term::Not(inner) | Term::Negate(inner) => {
                     DebugNode::tuple(name, [DebugField::Node(&**inner)])
                 }
@@ -576,6 +685,12 @@ impl fmt::Debug for Term {
                     name,
                     [DebugField::Value(factor), DebugField::Node(&**inner)],
                 ),
+                Term::Product(left, right) | Term::IntegerQuotient(left, right) => {
+                    DebugNode::tuple(
+                        name,
+                        [DebugField::Node(&**left), DebugField::Node(&**right)],
+                    )
+                }
                 Term::Modulo(inner, divisor) => DebugNode::tuple(
                     name,
                     [DebugField::Node(&**inner), DebugField::Value(divisor)],
@@ -617,11 +732,28 @@ fn print_integer(value: &IntLiteral, out: &mut String) {
     }
 }
 
+#[cfg(test)]
+mod shared_expression_tests {
+    use super::Term;
+    use ix_trace_rs::trace;
+
+    #[trace("FSpec-FR-837-AC-1")]
+    #[test]
+    fn shared_expression_bridge_preserves_symbol_boundaries_and_rejects_injection() {
+        let expression =
+            Term::shared_expr("(= p0.f0 p0.f01)".to_owned()).expect("canonical shared expression");
+        assert_eq!(expression.text(), "(= p0.f0 p0.f01)");
+        assert!(Term::shared_expr("(= p0.f0 p0.f0); (exit)".to_owned()).is_err());
+        assert!(Term::shared_expr("(= p0.f0\n p0.f0)".to_owned()).is_err());
+        assert!(Term::shared_expr("(= p0.f0 \\\"x\\\")".to_owned()).is_err());
+    }
+}
+
 /// The most bytes of a canonical script (FR-315 "Size limits").
 pub(super) const MAX_SCRIPT_BYTES: usize = 1 << 28;
 
-/// A `QF_LIA` script: the declarations and the assertions of one query, kept
-/// in their printed form so that its size is known as it grows.
+/// One SMT-LIB script: the declarations and assertion of one query, kept in
+/// printed form so that its size is known as it grows.
 #[derive(Clone, Debug)]
 pub(super) struct Script {
     text: String,
@@ -644,7 +776,21 @@ impl Script {
 
     /// A script with the caller's byte limit and its `(set-logic QF_LIA)` command.
     pub(super) fn with_max_bytes(max_bytes: u64) -> Self {
-        let text = String::from("(set-logic QF_LIA)\n");
+        Self::with_logic_and_max_bytes("QF_LIA", max_bytes)
+    }
+
+    /// A script using the quantifier-free nonlinear integer arithmetic logic.
+    pub(super) fn with_nonlinear_integer_arithmetic(max_bytes: u64) -> Self {
+        Self::with_logic_and_max_bytes("QF_NIA", max_bytes)
+    }
+
+    /// A quantified structural query with integer and optionally real leaves.
+    pub(super) fn with_quantified_arithmetic(real: bool, max_bytes: u64) -> Self {
+        Self::with_logic_and_max_bytes(if real { "NIRA" } else { "NIA" }, max_bytes)
+    }
+
+    fn with_logic_and_max_bytes(logic: &str, max_bytes: u64) -> Self {
+        let text = format!("(set-logic {logic})\n");
         Self {
             exceeded: u64::try_from(text.len()).unwrap_or(u64::MAX) > max_bytes,
             text,
@@ -697,7 +843,7 @@ impl Script {
         self.text.len().saturating_add("(check-sat)\n".len())
     }
 
-    /// The canonical printing: `(set-logic QF_LIA)`, the declarations in the
+    /// The canonical printing: the selected logic, the declarations in the
     /// order given, one `assert` per assertion, then `(check-sat)`.
     pub(super) fn render(mut self) -> Vec<u8> {
         self.text.push_str("(check-sat)\n");

@@ -1,6 +1,6 @@
 [package]
 name = "fsl-analyze"
-version = "0.4.2"
+version = "0.4.3"
 publish = false
 edition = "2021"
 rust-version = "1.98"
@@ -95,7 +95,7 @@ fsl-replay-base = { workspace = true, features = ["test-support"] }
 # Unit tests exercise the shared producer kernel's scripted test seam.
 fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"] }
 fsl-forms = { path = "../fsl-forms" }
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "7a19c3cb5911c4724c40b6d6b19c1c26752c8cd2" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "bcb4cde772b62cc09268a3bfc83d16688112bd90" }
 # Isolate scratch-lifecycle observations from concurrent test processes.
 tempfile = "3.27.0"
 fsl-definitional-reference = { path = "../fsl-definitional-reference", features = ["test-support"] }

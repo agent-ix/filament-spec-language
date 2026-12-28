@@ -179,7 +179,7 @@ mod bytes_operations;
 mod carried_quantity_paths;
 mod check_mode;
 mod checked_views;
-mod child_composite;
+pub(crate) mod child_composite;
 mod class_c;
 mod clock_places;
 mod collection_if;

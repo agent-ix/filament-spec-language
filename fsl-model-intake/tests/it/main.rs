@@ -46,6 +46,7 @@ mod model_operations;
 
 mod abstraction_rust_syntax;
 mod bounded;
+mod collection_field_types;
 mod intake_boundary;
 mod model_unit_clock_reference;
 mod model_unit_identity;

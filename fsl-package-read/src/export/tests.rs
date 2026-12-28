@@ -144,6 +144,7 @@ fn object(owner: &str, rust_type: &str, fields: &[(&str, &str)]) -> AuthoredBind
     AuthoredBinding::Object {
         key: declaration(owner),
         value: ObjectBinding {
+            adapters: Default::default(),
             rust_type: RustPath::new(rust_type),
             identity: None,
             fields: fields
@@ -170,6 +171,7 @@ fn frame(owner: &str, operation: &str, parameters: &[(&str, &str)]) -> AuthoredB
             operation: name(operation),
         },
         value: FrameBinding {
+            adapters: Default::default(),
             function: RustPath::new("update"),
             receiver: RustReceiver::SelfValue,
             parameters: parameters
@@ -824,6 +826,7 @@ fn a_key_naming_a_declaration_of_another_kind_refuses_malformed_declaration() {
     let field = AuthoredBinding::Object {
         key: declaration("ConfigVersion/version"),
         value: ObjectBinding {
+            adapters: Default::default(),
             rust_type: RustPath::new("Version"),
             identity: None,
             fields: BTreeMap::new(),

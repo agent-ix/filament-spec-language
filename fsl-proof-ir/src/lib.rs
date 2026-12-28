@@ -12,6 +12,7 @@ pub mod product;
 pub mod rule;
 pub mod shape;
 pub mod term;
+pub mod transport;
 pub mod visit;
 
 #[cfg(test)]

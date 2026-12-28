@@ -13,8 +13,8 @@ use filament_exact::{
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 
 use super::{
-    collection_tag, fault, model_views, AdmissionFailure, ModelNormalizationLimits,
-    ModelSelections, NativeKind, RawNativeKind, RawNode, SnapshotValue,
+    fault, model_views, AdmissionFailure, ModelNormalizationLimits, ModelSelections, NativeKind,
+    RawNativeKind, SnapshotValue,
 };
 
 use crate::model::intake::ModelPackageInput;
@@ -336,164 +336,21 @@ impl<'t> ValueEncoder<'t> {
 }
 
 impl SnapshotValue {
-    /// This value as its wire JSON. A `variant` writes exactly its `type` and
-    /// `case`. Nodes are held children first, so one pass over the arena builds
-    /// every value from the values it holds, in constant native stack.
+    /// This value as its canonical snapshot wire JSON.
     ///
     /// # Errors
-    ///
-    /// A `Fault` when an element of a set or a bag has no RFC 8785 form, so
-    /// no canonical order.
+    /// A value with no canonical snapshot form faults.
     pub fn to_json(&self) -> Result<serde_json::Value, AdmissionFailure> {
-        use serde_json::{json, Map, Value as Json};
-        let mut built: Vec<Option<Json>> = Vec::with_capacity(self.nodes.len());
-        for node in &self.nodes {
-            let value = match node {
-                RawNode::NonObject | RawNode::ObjectMembers(_) => {
-                    return Err(fault("value-envelope-is-admitted"))
-                }
-                RawNode::Boolean(held) => json!({"boolean": held}),
-                RawNode::Integer(spelling) => json!({"integer": spelling}),
-                RawNode::Native(native) => {
-                    // A `kind` that was not text, and a member that was not
-                    // text, are held only to be refused by admission; they
-                    // are written as `null`.
-                    native_json(native)
-                }
-                RawNode::Absent => json!({"absent": {}}),
-                RawNode::Present(inner) => json!({"present": take(&mut built, *inner)}),
-                RawNode::Reference(reference) => json!({"reference": {
-                    "population": reference.population, "key": reference.key,
-                }}),
-                RawNode::Collection { kind, items } => {
-                    let mut items: Vec<Json> =
-                        items.iter().map(|item| take(&mut built, *item)).collect();
-                    // A set and a bag carry no element order: the wire orders
-                    // them by encoded bytes, so one value has one document.
-                    if matches!(kind, CollectionKind::Set | CollectionKind::Bag) {
-                        let mut keyed = Vec::with_capacity(items.len());
-                        for item in items {
-                            keyed.push((canonical_bytes(&item)?, item));
-                        }
-                        keyed.sort_by(|left, right| left.0.cmp(&right.0));
-                        items = keyed.into_iter().map(|(_, item)| item).collect();
-                    }
-                    let mut object = Map::new();
-                    object.insert(collection_tag(*kind).to_owned(), Json::Array(items));
-                    Json::Object(object)
-                }
-                RawNode::Tuple {
-                    type_identity,
-                    components,
-                    ..
-                } => {
-                    let mut payload = Map::new();
-                    if let Some(type_identity) = type_identity {
-                        payload.insert("type".to_owned(), json!(type_identity));
-                    }
-                    if let Some(components) = components {
-                        payload.insert(
-                            "components".to_owned(),
-                            json!(components
-                                .iter()
-                                .map(|index| take(&mut built, *index))
-                                .collect::<Vec<_>>()),
-                        );
-                    }
-                    json!({"tuple": payload})
-                }
-                RawNode::Record {
-                    type_identity,
-                    fields,
-                    ..
-                } => {
-                    let mut members = Map::new();
-                    for (name, index) in fields {
-                        members.insert(name.clone(), take(&mut built, *index));
-                    }
-                    json!({"record": {"type": type_identity, "fields": members}})
-                }
-                RawNode::Variant {
-                    type_identity,
-                    case,
-                    components,
-                    ..
-                } => {
-                    let mut payload = Map::new();
-                    if let Some(type_identity) = type_identity {
-                        payload.insert("type".to_owned(), json!(type_identity));
-                    }
-                    if let Some(case) = case {
-                        payload.insert("case".to_owned(), json!(case));
-                    }
-                    if let Some(components) = components {
-                        payload.insert(
-                            "components".to_owned(),
-                            json!(components
-                                .iter()
-                                .map(|index| take(&mut built, *index))
-                                .collect::<Vec<_>>()),
-                        );
-                    }
-                    json!({"variant": payload})
-                }
-            };
-            built.push(Some(value));
-        }
-        Ok(take(&mut built, self.root))
+        let field = super::field_wire::FieldWire {
+            value: self,
+            funding: None,
+        };
+        let bytes = filament_canonical::to_vec(&field, filament_canonical::Limits::new(u64::MAX))
+            .map_err(|_| fault("snapshot-value-has-a-canonical-form"))?;
+        fsl_foundation::unique_json::read(&bytes)
+            .map(fsl_foundation::unique_json::Deep::into_inner)
+            .map_err(|_| fault("snapshot-value-reads-back"))
     }
-}
-
-/// The RFC 8785 bytes of `value`, the order a set's and a bag's elements are
-/// written in.
-fn canonical_bytes(value: &serde_json::Value) -> Result<Vec<u8>, AdmissionFailure> {
-    let text = value.to_string().into_bytes();
-    let read = filament_canonical::read(&text, u64::MAX)
-        .map_err(|_| fault("collection-element-reads-back"))?;
-    filament_canonical::to_vec(&read, filament_canonical::Limits::new(u64::MAX))
-        .map_err(|_| fault("collection-element-has-a-canonical-form"))
-}
-
-/// The built value at `index`, left empty: every node is a child of at most
-/// one parent.
-fn take(built: &mut [Option<serde_json::Value>], index: usize) -> serde_json::Value {
-    built
-        .get_mut(index)
-        .and_then(Option::take)
-        .unwrap_or(serde_json::Value::Null)
-}
-
-/// A native payload object as its wire JSON, a member that is itself a
-/// payload object (a Quantity's `magnitude`) written as that object. A
-/// `kind` that was not text, and a member that was not text, are held only
-/// to be refused by admission; they are written as `null`.
-fn native_json(native: &super::NativeObject) -> serde_json::Value {
-    use serde_json::{json, Map, Value as Json};
-    let mut object = Map::new();
-    object.insert(
-        "kind".to_owned(),
-        match native.kind {
-            RawNativeKind::Known(NativeKind::String) => json!("string"),
-            RawNativeKind::Known(NativeKind::Uuid) => json!("uuid"),
-            RawNativeKind::Known(NativeKind::Timestamp) => json!("timestamp"),
-            RawNativeKind::Known(NativeKind::Bytes) => json!("bytes"),
-            RawNativeKind::Known(NativeKind::JsonObject) => json!("json_object"),
-            RawNativeKind::Known(NativeKind::Text) => json!("text"),
-            RawNativeKind::Known(NativeKind::Quantity) => json!("quantity"),
-            RawNativeKind::Known(NativeKind::Rational) => json!("rational"),
-            RawNativeKind::Known(NativeKind::Decimal) => json!("decimal"),
-            RawNativeKind::Known(NativeKind::Float32) => json!("float32"),
-            RawNativeKind::Known(NativeKind::Float64) => json!("float64"),
-            RawNativeKind::Unknown | RawNativeKind::NotText => Json::Null,
-        },
-    );
-    for (name, text) in &native.members {
-        object.insert(name.clone(), json!(text));
-    }
-    for (name, nested) in &native.objects {
-        object.insert(name.clone(), native_json(nested));
-    }
-    Json::Object(object)
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]

@@ -11,6 +11,8 @@ use filament_exact::NodeKey;
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::InternalFault;
+#[cfg(feature = "std")]
+use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::key::PopulationKey;
@@ -128,6 +130,9 @@ impl<'package> AdmittedEvaluationView<'package> {
                         reader: self.reader.clone(),
                         model_selection: model.clone(),
                         identity: selected.clone(),
+                        snapshot_limits: Some(limits),
+                        #[cfg(feature = "std")]
+                        population_values: SnapshotPopulationValues(environment.object_owner()),
                         observation: Observation {
                             identity: selected.clone(),
                             populations,
@@ -489,8 +494,28 @@ pub struct AdmittedProtocolObservation<'view> {
     reader: Option<ReaderBacking<'view>>,
     model_selection: DomainPackageRef,
     identity: DocumentRef,
+    snapshot_limits: Option<ObservationLimits>,
+    #[cfg(feature = "std")]
+    population_values: SnapshotPopulationValues,
     observation: Observation,
     usage: AdmissionUsage,
+}
+
+/// The original immutable object store. Proofs borrow field slots from this
+/// store without sharing the observation's thread-local evaluation supplier.
+#[cfg(feature = "std")]
+#[derive(Clone)]
+pub(crate) struct SnapshotPopulationValues(Arc<ObjectClosure>);
+
+#[cfg(feature = "std")]
+impl fsl_proof_ir::shape::PopulationValues for SnapshotPopulationValues {
+    fn field(
+        &self,
+        object: &filament_exact::ObjectReference,
+        position: usize,
+    ) -> Option<(&str, &filament_exact::FieldValue)> {
+        self.0.object(object)?.iter().nth(position)
+    }
 }
 
 impl<'view> AdmittedProtocolObservation<'view> {
@@ -534,6 +559,8 @@ impl<'view> AdmittedProtocolObservation<'view> {
             reader: None,
             model_selection,
             identity,
+            snapshot_limits: None,
+            population_values: SnapshotPopulationValues(observation.environment.object_owner()),
             observation,
             usage,
         }
@@ -542,6 +569,12 @@ impl<'view> AdmittedProtocolObservation<'view> {
     #[cfg(feature = "std")]
     pub(crate) fn owned_by_preparation(mut self, original: &Arc<()>) -> Self {
         self.prepared_model = Some(Arc::clone(original));
+        self
+    }
+
+    #[cfg(feature = "std")]
+    pub(crate) fn with_snapshot_limits(mut self, limits: ObservationLimits) -> Self {
+        self.snapshot_limits = Some(limits);
         self
     }
 
@@ -562,6 +595,11 @@ impl<'view> AdmittedProtocolObservation<'view> {
         self.usage
     }
 
+    /// The original document ceilings, when this authority had a document.
+    pub fn snapshot_limits(&self) -> Option<ObservationLimits> {
+        self.snapshot_limits
+    }
+
     /// The admitted snapshot identity.
     pub fn identity(&self) -> &DocumentRef {
         &self.identity
@@ -575,6 +613,11 @@ impl<'view> AdmittedProtocolObservation<'view> {
     /// The admitted object environment.
     pub fn environment(&self) -> &fsl_semantics::model::object_environment::ObjectEnvironment {
         &self.observation.environment
+    }
+
+    #[cfg(feature = "std")]
+    pub(crate) fn population_values(&self) -> &SnapshotPopulationValues {
+        &self.population_values
     }
 
     /// The admitted completeness manifest keyed by population declaration

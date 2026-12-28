@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Rebuild the exact finite candidate's canonical proof queries from the wire.
+//! Rebuild the exact finite induction's canonical proof queries from the wire.
 
 use super::exact_domain::{Domain, Grid};
 use super::read::ExactSelection;
@@ -75,31 +75,19 @@ pub(crate) fn encode(
         remaining: super::MAX_EXPRESSION_WORK,
         held: route.storage().reserve(0)?,
     };
-    let selected = stage(
-        ExactSelection::of(package, occurrence, &mut meter),
-        "authenticated retained role projection",
-    )?;
+    let selected = ExactSelection::of(package, occurrence, &mut meter)?;
     let domain = Domain::parameter(&selected.domain)?;
     let [property, base, step, rank] = &selected.roles;
     let mut grid = Grid::new(domain);
-    stage(
-        grid.include_domain(domain, &mut meter),
-        "finite parameter grid",
-    )?;
+    grid.include_domain(domain, &mut meter)?;
     for role in &selected.roles {
-        stage(read_grid(&mut grid, role, &mut meter), "finite role grid")?;
+        read_grid(&mut grid, role, &mut meter)?;
     }
 
     let x = Term::constant("p0");
     let y = Term::constant("p1");
-    let edge = stage(
-        project(&grid, step, &[&x, &y], Kind::Boolean, &mut meter),
-        "checked step role",
-    )?;
-    let difference = stage(
-        super::predecessor_offset(&edge.value, &x, &y, route),
-        "step affine predecessor",
-    )?;
+    let edge = project(&grid, step, &[&x, &y], Kind::Boolean, &mut meter)?;
+    let difference = super::predecessor_offset(&edge.value, &x, &y, route)?;
     let previous = meter.copy(&x)?.minus(Term::Int(difference));
 
     let original_base = project(&grid, base, &[&x], Kind::Boolean, &mut meter)?;
@@ -196,13 +184,6 @@ fn rank_expression(
         }
     }
     Ok(rank)
-}
-
-fn stage<T>(result: Result<T>, stage: &'static str) -> Result<T> {
-    if matches!(&result, Err(Failure::Unencodable | Failure::Selection)) {
-        eprintln!("exact authored-induction checker refused {stage}");
-    }
-    result
 }
 
 fn print(predicates: [Term; 2], mut meter: Meter<'_>) -> Result<AuthoredQueries> {

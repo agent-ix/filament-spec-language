@@ -392,6 +392,10 @@ pub(super) fn abstraction_text(refusal: &AbstractionRefusal) -> String {
             "the binding of {} has a value view with the wrong FSL type; {correction}",
             abstraction_key_text(key)
         ),
+        AbstractionRefusal::InvalidAdapter { key, component, .. } => format!(
+            "{} has an invalid {component} selection",
+            abstraction_key_text(key),
+        ),
         AbstractionRefusal::ConflictingField {
             key,
             field,

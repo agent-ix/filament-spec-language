@@ -14,6 +14,7 @@ use filament_checked::model::observation::Observation;
 use filament_checked::node::NodeId;
 use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, OrderedKind,
+    RecordSlot,
 };
 use filament_checked::CheckedNode;
 use filament_exact::{
@@ -28,13 +29,15 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
-use std::ops::Not;
 
 use crate::simulation::model::SymbolicSubject;
 use crate::smt::exact_domain::ExactDomain;
 use crate::smt::exact_model::ExactModelFootprint;
 use crate::smt::exact_tuple::ExactBindings;
-use crate::smt::layout::{FieldSort, StateLayout, StateRef};
+use crate::smt::layout::{
+    dummy_terms, exact_sort_of, field_terms_definitely_distinct, field_terms_equal, value_terms,
+    FieldSort, FieldTerms, StateLayout, StateRef,
+};
 use crate::smt::refusal::ExpressionLocus;
 use crate::smt::script::{Comparison, Term};
 use crate::smt::{Refusal, SmtEncodingRefusal};
@@ -59,6 +62,10 @@ pub(crate) enum Sym {
     },
     /// A universe object, by its index in the layout.
     Object(usize),
+    /// A statically known operation identity used by hyper `μ_U` lowering.
+    String(String),
+    /// A value with a recursive positional encoding.
+    Structured(FieldSort, FieldTerms),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +80,24 @@ impl Sym {
     /// Move this value out, leaving the object `0` in its place.
     pub(crate) fn take(&mut self) -> Self {
         std::mem::replace(self, Self::Object(0))
+    }
+
+    /// Remove a structured value while leaving a leaf placeholder for Drop.
+    fn take_structured(&mut self) -> Option<(FieldSort, FieldTerms)> {
+        let Self::Structured(sort, terms) = self else {
+            return None;
+        };
+        let sort = std::mem::replace(sort, FieldSort::Bool);
+        let terms = std::mem::replace(
+            terms,
+            FieldTerms {
+                value: Term::truth(false),
+                present: None,
+                representation: None,
+                parts: Vec::new(),
+            },
+        );
+        Some((sort, terms))
     }
 }
 
@@ -111,6 +136,10 @@ impl Sym {
                     break Self::Exact(*kind, term.checked_copy(bounds, storage)?)
                 }
                 Self::Object(index) => break Self::Object(*index),
+                Self::String(value) => break Self::String(value.clone()),
+                Self::Structured(sort, terms) => {
+                    break Self::Structured(sort.clone(), terms.checked_copy(bounds, storage)?)
+                }
             }
         };
         for present in presents.into_iter().rev() {
@@ -140,6 +169,14 @@ impl fmt::Debug for Sym {
                 DebugNode::tuple("Exact", [DebugField::Value(kind), DebugField::Value(term)])
             }
             Self::Object(index) => DebugNode::tuple("Object", [DebugField::Value(index)]),
+            Self::String(value) => DebugNode::tuple("String", [DebugField::Value(value)]),
+            Self::Structured(sort, terms) => DebugNode::record(
+                "Structured",
+                [
+                    ("sort", DebugField::Value(sort)),
+                    ("terms", DebugField::Value(terms)),
+                ],
+            ),
         })
     }
 }
@@ -233,6 +270,7 @@ pub(super) struct Reader<'r, 'a> {
     state: Option<ModelReads<'r, 'a>>,
     exact: Option<&'r mut ExactBindings>,
     model_footprint: Option<&'r mut ExactModelFootprint>,
+    exact_types: Option<&'r filament_semantic_value::declaration::TypeEnvironment>,
     clause: &'r str,
     default: Observation,
     reads: Vec<(&'r Location, Observation)>,
@@ -274,6 +312,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             }),
             exact: None,
             model_footprint: None,
+            exact_types: None,
             clause,
             default,
             reads,
@@ -287,6 +326,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         clause: &'r str,
         slots: Vec<Option<Sym>>,
         exact: &'r mut ExactBindings,
+        types: &'r filament_semantic_value::declaration::TypeEnvironment,
         (bounds, storage): (&'r Bounds, &'r StorageBudget),
     ) -> Self {
         Self {
@@ -294,6 +334,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             state: None,
             exact: Some(exact),
             model_footprint: None,
+            exact_types: Some(types),
             clause,
             default: Observation::Current,
             reads: Vec::new(),
@@ -315,6 +356,19 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     fn reads_exact_tuple(&self) -> bool {
         self.exact.is_some() && self.state.is_none()
+    }
+
+    fn type_environment(&self) -> Option<&filament_semantic_value::declaration::TypeEnvironment> {
+        self.exact_types.or_else(|| {
+            self.state
+                .as_ref()
+                .map(|state| state.subject.types)
+                .or_else(|| {
+                    self.components.as_ref().and_then(|components| {
+                        components.layouts.first().map(|(_, subject)| subject.types)
+                    })
+                })
+        })
     }
 
     /// A copy of `term` under the reader's bounds and storage.
@@ -419,7 +473,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let (value, in_domain) = exact.bind_result(domain, &term, self.bounds, self.storage)?;
         Ok(Encoded {
             sym: Sym::Exact(domain.kind(), value),
-            defined: Term::all([defined, in_domain]),
+            defined: Term::all([defined, in_domain], self.bounds, self.storage)?,
         })
     }
 
@@ -432,20 +486,33 @@ impl<'r, 'a> Reader<'r, 'a> {
     ) -> Result<Encoded, SmtEncodingRefusal> {
         let mut nonzero = Term::truth(true);
         let value = match operator {
-            ArithmeticOperator::Add => left.plus(right),
-            ArithmeticOperator::Subtract => left.minus(right),
-            ArithmeticOperator::Multiply => Term::Product(Box::new(left), Box::new(right)),
+            ArithmeticOperator::Add => left.plus(right, self.bounds, self.storage)?,
+            ArithmeticOperator::Subtract => left.minus(right, self.bounds, self.storage)?,
+            ArithmeticOperator::Multiply => Term::product(left, right, self.bounds, self.storage)?,
             ArithmeticOperator::Divide => {
-                let zero = || Term::Real(Integer::zero());
-                nonzero = !self.copy(&right)?.equal(zero());
-                self.copy(&nonzero)?
-                    .select(Term::Quotient(Box::new(left), Box::new(right)), zero())
+                let zero = || Term::real(Integer::zero(), self.bounds, self.storage);
+                nonzero = Term::not(
+                    self.copy(&right)?
+                        .equal(zero()?, self.bounds, self.storage)?,
+                    self.bounds,
+                    self.storage,
+                )?;
+                self.copy(&nonzero)?.select(
+                    Term::quotient(left, right, self.bounds, self.storage)?,
+                    zero()?,
+                    self.bounds,
+                    self.storage,
+                )?
             }
         };
         self.exact_result(
             domain,
             value,
-            Term::all([left_defined, right_defined, nonzero]),
+            Term::all(
+                [left_defined, right_defined, nonzero],
+                self.bounds,
+                self.storage,
+            )?,
         )
     }
 
@@ -476,23 +543,63 @@ impl<'r, 'a> Reader<'r, 'a> {
         encoded
     }
 
+    #[implements("FR-315-AC-73")]
     fn literal(&self, node: CheckedNode<'_>, value: &Value) -> Result<Encoded, SmtEncodingRefusal> {
         if self.reads_exact_tuple() {
-            return ExactBindings::tuple_value(value, self.bounds, self.storage)?
-                .map(Encoded::total)
-                .ok_or_else(|| {
-                    self.refuse(node, "literal outside the exact numeric tuple fragment")
-                });
+            let types = self.type_environment().ok_or_else(|| {
+                self.refuse(node, "exact tuple without the checked type environment")
+            })?;
+            return ExactBindings::tuple_value(
+                value,
+                node.value_type(),
+                types,
+                self.bounds,
+                self.storage,
+            )?
+            .map(Encoded::total)
+            .ok_or_else(|| self.refuse(node, "literal outside the exact numeric tuple fragment"));
         }
         if self.exact.is_some() {
             if let Some(value) = ExactBindings::exact_value(value, self.bounds, self.storage)? {
                 return Ok(Encoded::total(value));
             }
+            if matches!(
+                node.value_type(),
+                ValueType::Text(_)
+                    | ValueType::Option(_)
+                    | ValueType::Composite(_)
+                    | ValueType::Collection(_)
+                    | ValueType::Map(_)
+            ) {
+                if let Some(types) = self.type_environment() {
+                    if let Some(sort) =
+                        exact_sort_of(node.value_type(), types, self.bounds, self.storage)?
+                    {
+                        let terms = value_terms(&sort, value, self.bounds, self.storage)?
+                            .ok_or_else(|| {
+                                self.refuse(
+                                    node,
+                                    "literal is admitted by its exact recursive shape",
+                                )
+                            })?;
+                        return Ok(Encoded::total(self.value_sym(node, &sort, terms)?));
+                    }
+                }
+            }
         }
         let sym = match value {
             Value::Boolean(value) => Sym::Bool(Term::literal(*value)),
-            Value::Integer(value) => Sym::Int(Term::Int(self.copy_integer(value)?)),
-            Value::Enum(member) => Sym::Int(Term::Int(Integer::from(u64::from(member.rank())))),
+            Value::String(value) => Sym::String(value.as_str().to_owned()),
+            Value::Integer(value) => Sym::Int(Term::integer(
+                self.copy_integer(value)?,
+                self.bounds,
+                self.storage,
+            )?),
+            Value::Enum(member) => Sym::Int(Term::integer(
+                Integer::from(u64::from(member.rank())),
+                self.bounds,
+                self.storage,
+            )?),
             Value::Reference(reference) => {
                 // A literal belongs to no model read, so under components it
                 // names an object only if every component's layout puts that
@@ -553,9 +660,9 @@ impl<'r, 'a> Reader<'r, 'a> {
         node: CheckedNode<'_>,
         name: &str,
         optional: bool,
-        holder: Encoded,
+        mut holder: Encoded,
     ) -> Result<Encoded, SmtEncodingRefusal> {
-        let Sym::Object(object) = holder.sym else {
+        let Sym::Object(object) = holder.sym.take() else {
             return Err(self.refuse(node, "attribute of a computed reference"));
         };
         let observation = self.observation_of(node.location());
@@ -594,15 +701,9 @@ impl<'r, 'a> Reader<'r, 'a> {
         let terms = state
             .terms(layout_of, (object, index), self.bounds, self.storage)?
             .ok_or_else(|| self.refuse(node, "field outside the layout"))?;
-        let value = match layout.fields()[index].sort() {
-            FieldSort::Bool => Sym::Bool(terms.value),
-            FieldSort::Int(_) => Sym::Int(terms.value),
-            FieldSort::Exact(kind) if self.exact.is_some() => Sym::Exact(*kind, terms.value),
-            FieldSort::Exact(_) => {
-                return Err(self.refuse(node, "exact field in a legacy SMT expression"))
-            }
-        };
-        let sym = match (optional, terms.present) {
+        let field_presence = terms.present.clone();
+        let value = self.value_sym(node, layout.fields()[index].sort(), terms)?;
+        let sym = match (optional, field_presence) {
             (false, _) => value,
             (true, Some(present)) => Sym::Option {
                 present,
@@ -612,6 +713,410 @@ impl<'r, 'a> Reader<'r, 'a> {
         };
         Ok(Encoded {
             sym,
+            defined: holder.defined,
+        })
+    }
+
+    fn value_sym(
+        &self,
+        node: CheckedNode<'_>,
+        sort: &FieldSort,
+        terms: FieldTerms,
+    ) -> Result<Sym, SmtEncodingRefusal> {
+        Ok(match sort {
+            FieldSort::Bool => Sym::Bool(terms.value),
+            FieldSort::Int(_) => Sym::Int(terms.value),
+            FieldSort::Exact(kind) if self.exact.is_some() => Sym::Exact(*kind, terms.value),
+            FieldSort::Exact(_) => {
+                return Err(self.refuse(node, "exact field in a legacy SMT expression"))
+            }
+            FieldSort::Option(inner) => {
+                let payload = terms.parts.into_iter().next().ok_or_else(|| {
+                    SmtEncodingRefusal::fault("nested optional field terms carry one payload")
+                })?;
+                Sym::Option {
+                    present: terms.value,
+                    value: Box::new(self.value_sym(node, inner, payload)?),
+                }
+            }
+            FieldSort::Slot(inner) => {
+                let present = terms.present.ok_or_else(|| {
+                    SmtEncodingRefusal::fault("an optional record slot carries its presence bit")
+                })?;
+                let payload = terms.parts.into_iter().next().ok_or_else(|| {
+                    SmtEncodingRefusal::fault("an optional record slot carries one payload")
+                })?;
+                Sym::Option {
+                    present,
+                    value: Box::new(self.value_sym(node, inner, payload)?),
+                }
+            }
+            sort => Sym::Structured(sort.clone(), terms),
+        })
+    }
+
+    fn product(
+        &self,
+        node: CheckedNode<'_>,
+        operands: &mut [Encoded],
+    ) -> Result<Encoded, SmtEncodingRefusal> {
+        let types = self.type_environment().ok_or_else(|| {
+            self.refuse(
+                node,
+                "product construction without the checked type environment",
+            )
+        })?;
+        let sort = exact_sort_of(node.value_type(), types, self.bounds, self.storage)?.ok_or_else(
+            || {
+                self.refuse(
+                    node,
+                    "product construction outside the exact shape fragment",
+                )
+            },
+        )?;
+        let mut next = operands.iter_mut();
+        let mut parts = Vec::new();
+        let mut value_term = Term::truth(true);
+        match node.kind() {
+            NodeKind::Tuple { arguments, .. } => {
+                let FieldSort::Product(fields) = &sort else {
+                    return Err(self.refuse(node, "tuple construction has a product type"));
+                };
+                if fields.len() != arguments.len() {
+                    return Err(self.refuse(node, "tuple construction matches its declared arity"));
+                }
+                for (_, child_sort) in fields {
+                    let encoded = next.next().ok_or_else(|| {
+                        SmtEncodingRefusal::fault("tuple operands follow declaration order")
+                    })?;
+                    parts.push(self.terms_from_sym(node, child_sort, encoded.sym.take())?);
+                }
+            }
+            NodeKind::UnionValue {
+                member, arguments, ..
+            } => {
+                let FieldSort::Union(arms) = &sort else {
+                    return Err(self.refuse(node, "union construction has a union type"));
+                };
+                let Some((_, selected)) = arms.get(*member) else {
+                    return Err(self.refuse(node, "union construction selects a declared member"));
+                };
+                if selected.len() != arguments.len() {
+                    return Err(self.refuse(node, "union construction matches its declared arity"));
+                }
+                let mut selected_terms = Vec::new();
+                for child_sort in selected {
+                    let encoded = next.next().ok_or_else(|| {
+                        SmtEncodingRefusal::fault("union operands follow member position order")
+                    })?;
+                    selected_terms.push(self.terms_from_sym(
+                        node,
+                        child_sort,
+                        encoded.sym.take(),
+                    )?);
+                }
+                for (arm, (_, positions)) in arms.iter().enumerate() {
+                    if arm == *member {
+                        parts.append(&mut selected_terms);
+                    } else {
+                        parts.extend(
+                            positions
+                                .iter()
+                                .map(|sort| dummy_terms(sort, self.bounds, self.storage))
+                                .collect::<Result<Vec<_>, _>>()?,
+                        );
+                    }
+                }
+                value_term = Term::integer(Integer::from(*member), self.bounds, self.storage)?;
+            }
+            NodeKind::Record { slots, .. } => {
+                let FieldSort::Product(fields) = &sort else {
+                    return Err(self.refuse(node, "record construction has a product type"));
+                };
+                if fields.len() != slots.len() {
+                    return Err(self.refuse(node, "record construction matches its declared arity"));
+                }
+                for ((_, child_sort), slot) in fields.iter().zip(slots) {
+                    match (child_sort, slot) {
+                        (FieldSort::Slot(inner), RecordSlot::Present(_)) => {
+                            let encoded = next.next().ok_or_else(|| {
+                                SmtEncodingRefusal::fault("record operands follow present slots")
+                            })?;
+                            let payload = self.terms_from_sym(node, inner, encoded.sym.take())?;
+                            parts.push(FieldTerms {
+                                value: Term::truth(true),
+                                present: Some(Term::truth(true)),
+                                representation: None,
+                                parts: vec![payload],
+                            });
+                        }
+                        (FieldSort::Slot(_), RecordSlot::Absent | RecordSlot::Null) => {
+                            parts.push(dummy_terms(child_sort, self.bounds, self.storage)?);
+                        }
+                        (_, RecordSlot::Present(_)) => {
+                            let encoded = next.next().ok_or_else(|| {
+                                SmtEncodingRefusal::fault("record operands follow present slots")
+                            })?;
+                            parts.push(self.terms_from_sym(
+                                node,
+                                child_sort,
+                                encoded.sym.take(),
+                            )?);
+                        }
+                        _ => return Err(self.refuse(node, "required record slots are present")),
+                    }
+                }
+            }
+            NodeKind::Collection {
+                collection_type,
+                elements,
+            } => {
+                let FieldSort::Collection {
+                    kind: expected_kind,
+                    minimum,
+                    maximum,
+                    element,
+                } = &sort
+                else {
+                    return Err(self.refuse(node, "collection construction has a collection type"));
+                };
+                if collection_type.kind() != *expected_kind {
+                    return Err(
+                        self.refuse(node, "collection constructor matches its declared kind")
+                    );
+                }
+                if elements.len() < *minimum as usize
+                    || (!expected_kind.is_unique() && elements.len() > *maximum as usize)
+                {
+                    return Err(self.refuse(
+                        node,
+                        "collection literal length is within its declared bounds",
+                    ));
+                }
+                let mut active_members = Vec::new();
+                for _ in elements {
+                    let encoded = next.next().ok_or_else(|| {
+                        SmtEncodingRefusal::fault("collection operands follow source order")
+                    })?;
+                    let mut terms = self.terms_from_sym(node, element, encoded.sym.take())?;
+                    if expected_kind.is_unique() {
+                        let distinct = parts
+                            .iter()
+                            .filter(|earlier| earlier.present.is_some())
+                            .map(|earlier| {
+                                Term::not(
+                                    field_terms_equal(
+                                        element,
+                                        earlier,
+                                        &terms,
+                                        self.bounds,
+                                        self.storage,
+                                    )?,
+                                    self.bounds,
+                                    self.storage,
+                                )
+                            })
+                            .collect::<Result<Vec<_>, Stop>>()?;
+                        let active = Term::all(distinct, self.bounds, self.storage)?;
+                        terms.present = Some(active.clone());
+                        active_members.push(active);
+                    }
+                    parts.push(terms);
+                }
+                if expected_kind.is_unique() {
+                    while parts.len() < *maximum as usize {
+                        let mut terms = dummy_terms(element, self.bounds, self.storage)?;
+                        terms.present = Some(Term::truth(false));
+                        parts.push(terms);
+                    }
+                    value_term = if active_members.is_empty() {
+                        Term::integer(Integer::zero(), self.bounds, self.storage)?
+                    } else {
+                        Term::add(
+                            active_members
+                                .into_iter()
+                                .map(|active| {
+                                    active.select(
+                                        Term::integer(Integer::one(), self.bounds, self.storage)?,
+                                        Term::integer(Integer::zero(), self.bounds, self.storage)?,
+                                        self.bounds,
+                                        self.storage,
+                                    )
+                                })
+                                .collect::<Result<Vec<_>, Stop>>()?,
+                            self.bounds,
+                            self.storage,
+                        )?
+                    };
+                } else {
+                    value_term =
+                        Term::integer(Integer::from(elements.len()), self.bounds, self.storage)?;
+                    while parts.len() < *maximum as usize {
+                        parts.push(dummy_terms(element, self.bounds, self.storage)?);
+                    }
+                }
+            }
+            NodeKind::Map { entries, .. } => {
+                let FieldSort::Map {
+                    minimum,
+                    maximum,
+                    key,
+                    value,
+                } = &sort
+                else {
+                    return Err(self.refuse(node, "map construction has a map type"));
+                };
+                if entries.len() < *minimum as usize || entries.len() > *maximum as usize {
+                    return Err(
+                        self.refuse(node, "map literal length is within its declared bounds")
+                    );
+                }
+                for _ in entries {
+                    let key_operand = next
+                        .next()
+                        .ok_or_else(|| SmtEncodingRefusal::fault("map key precedes its value"))?;
+                    let key_terms = self.terms_from_sym(node, key, key_operand.sym.take())?;
+                    if (0..parts.len() / 2).any(|prior| {
+                        !field_terms_definitely_distinct(key, &parts[prior * 2], &key_terms)
+                    }) {
+                        return Err(self.refuse(
+                            node,
+                            "map keys are not statically distinct under native key equality",
+                        ));
+                    }
+                    parts.push(key_terms);
+                    let value_operand = next
+                        .next()
+                        .ok_or_else(|| SmtEncodingRefusal::fault("map key precedes its value"))?;
+                    parts.push(self.terms_from_sym(node, value, value_operand.sym.take())?);
+                }
+                while parts.len() < (*maximum as usize).saturating_mul(2) {
+                    parts.extend([
+                        dummy_terms(key, self.bounds, self.storage)?,
+                        dummy_terms(value, self.bounds, self.storage)?,
+                    ]);
+                }
+                value_term =
+                    Term::integer(Integer::from(entries.len()), self.bounds, self.storage)?;
+            }
+            _ => {
+                return Err(SmtEncodingRefusal::fault(
+                    "product helper receives a product node",
+                ))
+            }
+        }
+        let defined = Term::all(
+            operands.iter().map(|operand| operand.defined.clone()),
+            self.bounds,
+            self.storage,
+        )?;
+        Ok(Encoded {
+            sym: Sym::Structured(
+                sort,
+                FieldTerms {
+                    value: value_term,
+                    present: None,
+                    representation: None,
+                    parts,
+                },
+            ),
+            defined,
+        })
+    }
+
+    fn terms_from_sym(
+        &self,
+        node: CheckedNode<'_>,
+        sort: &FieldSort,
+        mut sym: Sym,
+    ) -> Result<FieldTerms, SmtEncodingRefusal> {
+        let recovered = match (sort, &mut sym) {
+            (FieldSort::Bool, Sym::Bool(value)) | (FieldSort::Int(_), Sym::Int(value)) => {
+                FieldTerms {
+                    value: std::mem::replace(value, Term::truth(false)),
+                    present: None,
+                    representation: None,
+                    parts: Vec::new(),
+                }
+            }
+            (FieldSort::Exact(ExactKind::Rational), Sym::Exact(ExactKind::Rational, value)) => {
+                FieldTerms {
+                    value: std::mem::replace(value, Term::truth(false)),
+                    present: None,
+                    representation: None,
+                    parts: Vec::new(),
+                }
+            }
+            (FieldSort::Exact(ExactKind::Decimal), Sym::Exact(ExactKind::Decimal, value)) => {
+                FieldTerms {
+                    value: std::mem::replace(value, Term::truth(false)),
+                    present: None,
+                    representation: None,
+                    parts: Vec::new(),
+                }
+            }
+            (FieldSort::Option(inner), Sym::Option { present, value }) => FieldTerms {
+                value: std::mem::replace(present, Term::truth(false)),
+                present: None,
+                representation: None,
+                parts: vec![self.terms_from_sym(node, inner, value.take())?],
+            },
+            (FieldSort::Slot(inner), Sym::Option { present, value }) => FieldTerms {
+                value: Term::truth(true),
+                present: Some(std::mem::replace(present, Term::truth(false))),
+                representation: None,
+                parts: vec![self.terms_from_sym(node, inner, value.take())?],
+            },
+            (expected, Sym::Structured(found, terms)) if expected == found => {
+                let _ = std::mem::replace(found, FieldSort::Bool);
+                std::mem::replace(
+                    terms,
+                    FieldTerms {
+                        value: Term::truth(false),
+                        present: None,
+                        representation: None,
+                        parts: Vec::new(),
+                    },
+                )
+            }
+            _ => return Err(self.refuse(node, "product operand matches its declared shape")),
+        };
+        Ok(recovered)
+    }
+
+    fn project(
+        &self,
+        node: CheckedNode<'_>,
+        mut holder: Encoded,
+        position: usize,
+        expected_name: Option<&str>,
+    ) -> Result<Encoded, SmtEncodingRefusal> {
+        let Some((sort, mut terms)) = holder.sym.take_structured() else {
+            return Err(self.refuse(node, "projection of a non-product value"));
+        };
+        let FieldSort::Product(fields) = sort else {
+            return Err(self.refuse(node, "projection of a non-product value"));
+        };
+        let index = match expected_name {
+            Some(name) => fields
+                .iter()
+                .position(|(field, _)| field == name)
+                .ok_or_else(|| self.refuse(node, "record field outside its declared product"))?,
+            None => position,
+        };
+        let (_, sort) = fields
+            .get(index)
+            .ok_or_else(|| self.refuse(node, "product position outside its declared shape"))?;
+        let value = terms
+            .parts
+            .get_mut(index)
+            .ok_or_else(|| SmtEncodingRefusal::fault("a product term has one part per field"))?;
+        let terms = std::mem::replace(
+            value,
+            crate::smt::layout::dummy_terms(sort, self.bounds, self.storage)?,
+        );
+        Ok(Encoded {
+            sym: self.value_sym(node, sort, terms)?,
             defined: holder.defined,
         })
     }
@@ -632,6 +1137,8 @@ struct Open<'n> {
     /// The operands entry named, in reading order, with the sort each must
     /// denote.
     operands: [Option<(NodeId, Wanted)>; 3],
+    /// The children of a product constructor, in declaration order.
+    many: Option<Vec<(NodeId, Wanted)>>,
     /// How many operands have been read.
     read: usize,
 }
@@ -661,6 +1168,51 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
         let reader = &mut *self.reader;
         if let Some(footprint) = &mut reader.model_footprint {
             footprint.record_predicate(node.value_type(), node.id().index());
+        }
+        let many = match node.kind() {
+            NodeKind::Tuple { arguments, .. } => Some(
+                arguments
+                    .iter()
+                    .map(|id| (*id, Wanted::Any))
+                    .collect::<Vec<_>>(),
+            ),
+            NodeKind::UnionValue { arguments, .. } => Some(
+                arguments
+                    .iter()
+                    .map(|id| (*id, Wanted::Any))
+                    .collect::<Vec<_>>(),
+            ),
+            NodeKind::Record { slots, .. } => Some(
+                slots
+                    .iter()
+                    .filter_map(|slot| match slot {
+                        RecordSlot::Present(id) => Some((*id, Wanted::Any)),
+                        RecordSlot::Absent | RecordSlot::Null => None,
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            NodeKind::Collection { elements, .. } => Some(
+                elements
+                    .iter()
+                    .map(|id| (*id, Wanted::Any))
+                    .collect::<Vec<_>>(),
+            ),
+            NodeKind::Map { entries, .. } => Some(
+                entries
+                    .iter()
+                    .flat_map(|(key, value)| [(*key, Wanted::Any), (*value, Wanted::Any)])
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        };
+        if let Some(many) = many {
+            kids.extend(many.iter().map(|(id, _)| node.at(*id)));
+            return Ok(Entered::Open(Open {
+                node,
+                operands: [None; 3],
+                many: Some(many),
+                read: 0,
+            }));
         }
         let operands: [Option<(NodeId, Wanted)>; 3] = match node.kind() {
             NodeKind::Literal(CheckedLiteral(value)) => {
@@ -801,8 +1353,17 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
             {
                 [Some((*operand, Wanted::Any)), None, None]
             }
+            NodeKind::Present(operand) | NodeKind::Value(operand) if reader.exact.is_some() => {
+                [Some((*operand, Wanted::Any)), None, None]
+            }
+            NodeKind::OptionSome(operand) if reader.exact.is_some() => {
+                [Some((*operand, Wanted::Any)), None, None]
+            }
             NodeKind::Attribute { reference, .. } if !reader.reads_exact_tuple() => {
                 [Some((*reference, Wanted::Any)), None, None]
+            }
+            NodeKind::Field { operand, .. } | NodeKind::TupleProject { operand, .. } => {
+                [Some((*operand, Wanted::Any)), None, None]
             }
             NodeKind::Attribute { .. } => {
                 return Err(reader.refuse(node, "model-state read in an exact numeric tuple"))
@@ -813,6 +1374,7 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
         Ok(Entered::Open(Open {
             node,
             operands,
+            many: None,
             read: 0,
         }))
     }
@@ -824,11 +1386,16 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
     ) -> Result<Flow, SmtEncodingRefusal> {
         let at = open.read;
         open.read += 1;
-        let Some(Some((id, wanted))) = open.operands.get(at).copied() else {
-            return Err(SmtEncodingRefusal::fault(
-                "an operand read was named on entry",
-            ));
-        };
+        let (id, wanted) =
+            if let Some(many) = &open.many {
+                many.get(at).copied().ok_or_else(|| {
+                    SmtEncodingRefusal::fault("a product operand was named on entry")
+                })?
+            } else {
+                open.operands.get(at).copied().flatten().ok_or_else(|| {
+                    SmtEncodingRefusal::fault("an operand read was named on entry")
+                })?
+            };
         match (wanted, &operand.sym) {
             (Wanted::Any, _) | (Wanted::Int, Sym::Int(_)) | (Wanted::Bool, Sym::Bool(_)) => {}
             (Wanted::Exact(expected), Sym::Exact(actual, _)) if expected == *actual => {}
@@ -859,6 +1426,7 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
         Ok(Flow::Continue)
     }
 
+    #[implements("FR-315-AC-73")]
     fn exit(
         &mut self,
         open: Open<'n>,
@@ -866,6 +1434,9 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
     ) -> Result<Encoded, SmtEncodingRefusal> {
         let node = open.node;
         let reader = &mut *self.reader;
+        if open.many.is_some() {
+            return reader.product(node, operands);
+        }
         let mut operands = operands
             .iter_mut()
             .map(|operand| std::mem::replace(operand, Encoded::total(Sym::Object(0))));
@@ -884,29 +1455,95 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 reader.slots[slot] = previous;
                 Ok(Encoded {
                     sym: inner.sym,
-                    defined: Term::all([bound.defined, inner.defined]),
+                    defined: Term::all(
+                        [bound.defined, inner.defined],
+                        reader.bounds,
+                        reader.storage,
+                    )?,
                 })
             }
             NodeKind::If { .. } => {
                 let (test, test_defined) = sorted(next()?)?;
                 let mut taken = next()?;
                 let mut other = next()?;
-                let defined = Term::all([
-                    test_defined,
-                    reader.copy(&test)?.select(taken.defined, other.defined),
-                ]);
+                let defined = Term::all(
+                    [
+                        test_defined,
+                        reader.copy(&test)?.select(
+                            taken.defined,
+                            other.defined,
+                            reader.bounds,
+                            reader.storage,
+                        )?,
+                    ],
+                    reader.bounds,
+                    reader.storage,
+                )?;
                 let sym = match (&mut taken.sym, &mut other.sym) {
-                    (Sym::Bool(left), Sym::Bool(right)) => {
-                        Sym::Bool(test.select(left.take(), right.take()))
-                    }
-                    (Sym::Int(left), Sym::Int(right)) => {
-                        Sym::Int(test.select(left.take(), right.take()))
-                    }
+                    (Sym::Bool(left), Sym::Bool(right)) => Sym::Bool(test.select(
+                        left.take(),
+                        right.take(),
+                        reader.bounds,
+                        reader.storage,
+                    )?),
+                    (Sym::Int(left), Sym::Int(right)) => Sym::Int(test.select(
+                        left.take(),
+                        right.take(),
+                        reader.bounds,
+                        reader.storage,
+                    )?),
                     (Sym::Exact(left_kind, left), Sym::Exact(right_kind, right))
                         if left_kind == right_kind =>
                     {
-                        Sym::Exact(*left_kind, test.select(left.take(), right.take()))
+                        Sym::Exact(
+                            *left_kind,
+                            test.select(left.take(), right.take(), reader.bounds, reader.storage)?,
+                        )
                     }
+                    (Sym::Structured(left_sort, left), Sym::Structured(right_sort, right))
+                        if left_sort == right_sort =>
+                    {
+                        Sym::Structured(
+                            left_sort.clone(),
+                            field_terms_select(
+                                &test,
+                                left_sort,
+                                left,
+                                right,
+                                reader.bounds,
+                                reader.storage,
+                            )?,
+                        )
+                    }
+                    (
+                        Sym::Option {
+                            present: left_present,
+                            value: left_value,
+                        },
+                        Sym::Option {
+                            present: right_present,
+                            value: right_value,
+                        },
+                    ) => Sym::Option {
+                        present: test.clone().select(
+                            left_present.take(),
+                            right_present.take(),
+                            reader.bounds,
+                            reader.storage,
+                        )?,
+                        value: Box::new(
+                            sym_select(
+                                &test,
+                                left_value,
+                                right_value,
+                                reader.bounds,
+                                reader.storage,
+                            )?
+                            .ok_or_else(|| {
+                                reader.refuse(node, "conditional of mixed option payloads")
+                            })?,
+                        ),
+                    },
                     _ => return Err(reader.refuse(node, "conditional of options or objects")),
                 };
                 Ok(Encoded { sym, defined })
@@ -936,45 +1573,49 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 };
                 Ok(Encoded {
                     sym: Sym::Int(term),
-                    defined: Term::all([defined, range]),
+                    defined: Term::all([defined, range], reader.bounds, reader.storage)?,
                 })
             }
             NodeKind::Arithmetic(operator, _, _) => {
                 let (left, left_defined) = sorted(next()?)?;
                 let (right, right_defined) = sorted(next()?)?;
                 let term = match operator {
-                    Arithmetic::Add => left.plus(right),
-                    Arithmetic::Subtract => left.minus(right),
+                    Arithmetic::Add => left.plus(right, reader.bounds, reader.storage)?,
+                    Arithmetic::Subtract => left.minus(right, reader.bounds, reader.storage)?,
                     Arithmetic::Multiply if reader.reads_exact_tuple() => {
-                        Term::Product(Box::new(left), Box::new(right))
+                        Term::product(left, right, reader.bounds, reader.storage)?
                     }
                     Arithmetic::Multiply => left
-                        .times(right)
+                        .times(right, reader.bounds, reader.storage)?
                         .ok_or_else(|| reader.refuse(node, "nonlinear multiplication"))?,
                 };
                 Ok(Encoded {
                     sym: Sym::Int(term),
-                    defined: Term::all([left_defined, right_defined]),
+                    defined: Term::all(
+                        [left_defined, right_defined],
+                        reader.bounds,
+                        reader.storage,
+                    )?,
                 })
             }
             NodeKind::Negate(_) => {
                 let (term, defined) = sorted(next()?)?;
                 Ok(Encoded {
-                    sym: Sym::Int(term.negated()),
+                    sym: Sym::Int(term.negated(reader.bounds, reader.storage)?),
                     defined,
                 })
             }
             NodeKind::Divide { domain, .. } => {
-                let promote = |(term, defined)| {
+                let promote = |(term, defined)| -> Result<_, SmtEncodingRefusal> {
                     let term = if reader.reads_exact_tuple() {
                         term
                     } else {
-                        Term::ToReal(Box::new(term))
+                        Term::to_real(term, reader.bounds, reader.storage)?
                     };
-                    (term, defined)
+                    Ok((term, defined))
                 };
-                let left = promote(sorted(next()?)?);
-                let right = promote(sorted(next()?)?);
+                let left = promote(sorted(next()?)?)?;
+                let right = promote(sorted(next()?)?)?;
                 reader.exact_binary(
                     ArithmeticOperator::Divide,
                     ExactDomain::Rational(domain),
@@ -1000,11 +1641,19 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
             ),
             NodeKind::RationalNegate(_, domain) => {
                 let (value, defined) = sorted(next()?)?;
-                reader.exact_result(ExactDomain::Rational(domain), value.negated(), defined)
+                reader.exact_result(
+                    ExactDomain::Rational(domain),
+                    value.negated(reader.bounds, reader.storage)?,
+                    defined,
+                )
             }
             NodeKind::DecimalNegate(_, target) => {
                 let (value, defined) = sorted(next()?)?;
-                reader.exact_result(ExactDomain::Decimal(target), value.negated(), defined)
+                reader.exact_result(
+                    ExactDomain::Decimal(target),
+                    value.negated(reader.bounds, reader.storage)?,
+                    defined,
+                )
             }
             NodeKind::IntegerDivision { .. } => {
                 let (dividend, dividend_defined) = sorted(next()?)?;
@@ -1015,13 +1664,17 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 let divisor = reader.copy_integer(divisor)?;
                 let nonzero = !divisor.is_zero();
                 let term = if nonzero {
-                    dividend.modulo(divisor)
+                    dividend.modulo(divisor, reader.bounds, reader.storage)?
                 } else {
-                    Term::int(0)
+                    Term::int(0, reader.bounds, reader.storage)?
                 };
                 Ok(Encoded {
                     sym: Sym::Int(term),
-                    defined: Term::all([dividend_defined, divisor_defined, Term::truth(nonzero)]),
+                    defined: Term::all(
+                        [dividend_defined, divisor_defined, Term::truth(nonzero)],
+                        reader.bounds,
+                        reader.storage,
+                    )?,
                 })
             }
             NodeKind::Order(operator, ..) => {
@@ -1034,32 +1687,35 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                     OrderingOperator::GreaterOrEqual => Comparison::GreaterOrEqual,
                 };
                 Ok(Encoded {
-                    sym: Sym::Bool(left.compare(comparison, right)),
-                    defined: Term::all([left_defined, right_defined]),
+                    sym: Sym::Bool(left.compare(
+                        comparison,
+                        right,
+                        reader.bounds,
+                        reader.storage,
+                    )?),
+                    defined: Term::all(
+                        [left_defined, right_defined],
+                        reader.bounds,
+                        reader.storage,
+                    )?,
                 })
             }
             NodeKind::Equality(operator, ..) => {
-                let mut left = next()?;
-                let mut right = next()?;
-                let same = match (&mut left.sym, &mut right.sym) {
-                    (Sym::Bool(left), Sym::Bool(right)) | (Sym::Int(left), Sym::Int(right)) => {
-                        left.take().equal(right.take())
-                    }
-                    (Sym::Exact(left_kind, left), Sym::Exact(right_kind, right))
-                        if left_kind == right_kind =>
-                    {
-                        left.take().equal(right.take())
-                    }
-                    (Sym::Object(left), Sym::Object(right)) => Term::literal(left == right),
-                    _ => return Err(reader.refuse(node, "equality of options or mixed sorts")),
-                };
+                let left = next()?;
+                let right = next()?;
+                let same = sym_equal(&left.sym, &right.sym, reader.bounds, reader.storage)?
+                    .ok_or_else(|| reader.refuse(node, "equality of mixed sorts"))?;
                 let value = match operator {
                     EqualityOperator::Equal => same,
-                    EqualityOperator::NotEqual => same.not(),
+                    EqualityOperator::NotEqual => Term::not(same, reader.bounds, reader.storage)?,
                 };
                 Ok(Encoded {
                     sym: Sym::Bool(value),
-                    defined: Term::all([left.defined, right.defined]),
+                    defined: Term::all(
+                        [left.defined, right.defined],
+                        reader.bounds,
+                        reader.storage,
+                    )?,
                 })
             }
             NodeKind::Connective(connective, ..) => {
@@ -1068,19 +1724,42 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 // The right operand is skipped, so it need only be defined
                 // where the left operand does not decide the connective.
                 let (value, reached) = match connective {
-                    Connective::And => (Term::all([reader.copy(&left)?, right]), left),
-                    Connective::Or => (Term::any([reader.copy(&left)?, right]), left.not()),
-                    Connective::Implies => (Term::any([reader.copy(&left)?.not(), right]), left),
+                    Connective::And => (
+                        Term::all([reader.copy(&left)?, right], reader.bounds, reader.storage)?,
+                        left,
+                    ),
+                    Connective::Or => (
+                        Term::any([reader.copy(&left)?, right], reader.bounds, reader.storage)?,
+                        Term::not(left, reader.bounds, reader.storage)?,
+                    ),
+                    Connective::Implies => (
+                        Term::any(
+                            [
+                                Term::not(reader.copy(&left)?, reader.bounds, reader.storage)?,
+                                right,
+                            ],
+                            reader.bounds,
+                            reader.storage,
+                        )?,
+                        left,
+                    ),
                 };
                 Ok(Encoded {
                     sym: Sym::Bool(value),
-                    defined: Term::all([left_defined, reached.implies(right_defined)]),
+                    defined: Term::all(
+                        [
+                            left_defined,
+                            reached.implies(right_defined, reader.bounds, reader.storage)?,
+                        ],
+                        reader.bounds,
+                        reader.storage,
+                    )?,
                 })
             }
             NodeKind::Not(_) => {
                 let (term, defined) = sorted(next()?)?;
                 Ok(Encoded {
-                    sym: Sym::Bool(term.not()),
+                    sym: Sym::Bool(Term::not(term, reader.bounds, reader.storage)?),
                     defined,
                 })
             }
@@ -1091,6 +1770,10 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                         sym: Sym::Bool(present.take()),
                         defined: encoded.defined,
                     }),
+                    Sym::Structured(FieldSort::Option(_), terms) => Ok(Encoded {
+                        sym: Sym::Bool(terms.value.take()),
+                        defined: encoded.defined,
+                    }),
                     _ => Err(reader.refuse(node, "presence of a non-option")),
                 }
             }
@@ -1099,20 +1782,233 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 match &mut encoded.sym {
                     Sym::Option { present, value } => Ok(Encoded {
                         sym: value.take(),
-                        defined: Term::all([encoded.defined, present.take()]),
+                        defined: Term::all(
+                            [encoded.defined, present.take()],
+                            reader.bounds,
+                            reader.storage,
+                        )?,
                     }),
+                    Sym::Structured(FieldSort::Option(inner), terms) => {
+                        let Some(payload) = terms.parts.get_mut(0) else {
+                            return Err(SmtEncodingRefusal::fault(
+                                "an option term has one payload",
+                            ));
+                        };
+                        let payload = std::mem::replace(
+                            payload,
+                            dummy_terms(inner, reader.bounds, reader.storage)?,
+                        );
+                        Ok(Encoded {
+                            sym: reader.value_sym(node, inner, payload)?,
+                            defined: Term::all(
+                                [encoded.defined, terms.value.take()],
+                                reader.bounds,
+                                reader.storage,
+                            )?,
+                        })
+                    }
+                    Sym::Structured(FieldSort::Slot(inner), terms) => {
+                        let present = terms.present.as_mut().ok_or_else(|| {
+                            SmtEncodingRefusal::fault("an optional slot term has a presence bit")
+                        })?;
+                        let payload = terms.parts.get_mut(0).ok_or_else(|| {
+                            SmtEncodingRefusal::fault("an optional slot term has one payload")
+                        })?;
+                        let payload = std::mem::replace(
+                            payload,
+                            dummy_terms(inner, reader.bounds, reader.storage)?,
+                        );
+                        Ok(Encoded {
+                            sym: reader.value_sym(node, inner, payload)?,
+                            defined: Term::all(
+                                [encoded.defined, present.take()],
+                                reader.bounds,
+                                reader.storage,
+                            )?,
+                        })
+                    }
                     _ => Err(reader.refuse(node, "value of a non-option")),
                 }
+            }
+            NodeKind::OptionSome(_) => {
+                let mut encoded = next()?;
+                let types = reader.type_environment().ok_or_else(|| {
+                    reader.refuse(
+                        node,
+                        "option construction without the checked type environment",
+                    )
+                })?;
+                let Some(FieldSort::Option(inner)) =
+                    exact_sort_of(node.value_type(), types, reader.bounds, reader.storage)?
+                else {
+                    return Err(reader.refuse(node, "option construction has an option type"));
+                };
+                let terms = reader.terms_from_sym(node, &inner, encoded.sym.take())?;
+                let payload = reader.value_sym(node, &inner, terms)?;
+                Ok(Encoded {
+                    sym: Sym::Option {
+                        present: Term::truth(true),
+                        value: Box::new(payload),
+                    },
+                    defined: encoded.defined,
+                })
             }
             NodeKind::Pre(_) => next(),
             NodeKind::Attribute {
                 field, optional, ..
             } => reader.attribute(node, &field.name, *optional, next()?),
+            NodeKind::Field { field, .. } => reader.project(node, next()?, 0, Some(field.name())),
+            NodeKind::TupleProject { position, .. } => {
+                reader.project(node, next()?, *position, None)
+            }
             _ => Err(SmtEncodingRefusal::fault(
                 "only a construct entry opened is exited",
             )),
         }
     }
+}
+
+fn sym_select(
+    condition: &Term,
+    left: &mut Sym,
+    right: &mut Sym,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Sym>, Stop> {
+    Ok(Some(match (left, right) {
+        (Sym::Bool(left), Sym::Bool(right)) => Sym::Bool(condition.clone().select(
+            left.take(),
+            right.take(),
+            bounds,
+            storage,
+        )?),
+        (Sym::Int(left), Sym::Int(right)) => Sym::Int(condition.clone().select(
+            left.take(),
+            right.take(),
+            bounds,
+            storage,
+        )?),
+        (Sym::Exact(left_kind, left), Sym::Exact(right_kind, right)) if left_kind == right_kind => {
+            Sym::Exact(
+                *left_kind,
+                condition
+                    .clone()
+                    .select(left.take(), right.take(), bounds, storage)?,
+            )
+        }
+        (Sym::Structured(left_sort, left), Sym::Structured(right_sort, right))
+            if left_sort == right_sort =>
+        {
+            Sym::Structured(
+                left_sort.clone(),
+                field_terms_select(condition, left_sort, left, right, bounds, storage)?,
+            )
+        }
+        (
+            Sym::Option {
+                present: left_present,
+                value: left_value,
+            },
+            Sym::Option {
+                present: right_present,
+                value: right_value,
+            },
+        ) => {
+            let Some(value) = sym_select(condition, left_value, right_value, bounds, storage)?
+            else {
+                return Ok(None);
+            };
+            Sym::Option {
+                present: condition.clone().select(
+                    left_present.take(),
+                    right_present.take(),
+                    bounds,
+                    storage,
+                )?,
+                value: Box::new(value),
+            }
+        }
+        _ => return Ok(None),
+    }))
+}
+
+fn field_terms_select(
+    condition: &Term,
+    sort: &FieldSort,
+    when_true: &FieldTerms,
+    when_false: &FieldTerms,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<FieldTerms, Stop> {
+    let select = |left: &Term, right: &Term| {
+        condition
+            .clone()
+            .select(left.clone(), right.clone(), bounds, storage)
+    };
+    Ok(FieldTerms {
+        value: select(&when_true.value, &when_false.value)?,
+        present: when_true
+            .present
+            .as_ref()
+            .zip(when_false.present.as_ref())
+            .map(|(left, right)| select(left, right))
+            .transpose()?,
+        representation: when_true
+            .representation
+            .as_ref()
+            .zip(when_false.representation.as_ref())
+            .map(|(left, right)| select(left, right))
+            .transpose()?,
+        parts: when_true
+            .parts
+            .iter()
+            .zip(&when_false.parts)
+            .enumerate()
+            .map(|(index, (left, right))| {
+                let child_sort = match sort {
+                    FieldSort::Product(fields) => &fields[index].1,
+                    FieldSort::Union(arms) => {
+                        let mut offset = 0;
+                        let mut found = None;
+                        for (_, fields) in arms {
+                            if index < offset + fields.len() {
+                                found = fields.get(index - offset);
+                                break;
+                            }
+                            offset += fields.len();
+                        }
+                        found.expect("union payload indices come from the same sort")
+                    }
+                    FieldSort::Collection { element, .. } => element,
+                    FieldSort::Map { key, value, .. } => {
+                        if index % 2 == 0 {
+                            key
+                        } else {
+                            value
+                        }
+                    }
+                    FieldSort::Text { .. } => {
+                        return Ok(FieldTerms {
+                            value: select(&left.value, &right.value)?,
+                            present: None,
+                            representation: None,
+                            parts: Vec::new(),
+                        });
+                    }
+                    FieldSort::Option(inner) | FieldSort::Slot(inner) => inner,
+                    FieldSort::Bool | FieldSort::Int(_) | FieldSort::Exact(_) => {
+                        return Ok(FieldTerms {
+                            value: select(&left.value, &right.value)?,
+                            present: None,
+                            representation: None,
+                            parts: Vec::new(),
+                        });
+                    }
+                };
+                field_terms_select(condition, child_sort, left, right, bounds, storage)
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    })
 }
 
 /// The term of an operand whose sort was checked when it was read, and its
@@ -1122,9 +2018,80 @@ fn sorted(mut encoded: Encoded) -> Result<(Term, Term), SmtEncodingRefusal> {
         Sym::Bool(term) | Sym::Int(term) | Sym::Exact(_, term) => {
             Ok((term.take(), encoded.defined))
         }
-        Sym::Option { .. } | Sym::Object(_) => Err(SmtEncodingRefusal::fault(
-            "an operand's sort is checked when it is read",
-        )),
+        Sym::Option { .. } | Sym::Object(_) | Sym::String(_) | Sym::Structured(_, _) => Err(
+            SmtEncodingRefusal::fault("an operand's sort is checked when it is read"),
+        ),
+    }
+}
+
+fn sym_equal(
+    left: &Sym,
+    right: &Sym,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Term>, Stop> {
+    let (mut left, mut right) = (left, right);
+    let mut conditions = Vec::new();
+    let mut active = Term::truth(true);
+    loop {
+        match (left, right) {
+            (
+                Sym::Option {
+                    present: a,
+                    value: av,
+                },
+                Sym::Option {
+                    present: b,
+                    value: bv,
+                },
+            ) => {
+                conditions.push(active.clone().implies(
+                    a.clone().equal(b.clone(), bounds, storage)?,
+                    bounds,
+                    storage,
+                )?);
+                active = Term::all([active, a.clone()], bounds, storage)?;
+                left = av;
+                right = bv;
+            }
+            (Sym::Bool(left), Sym::Bool(right)) | (Sym::Int(left), Sym::Int(right)) => {
+                conditions.push(active.implies(
+                    left.clone().equal(right.clone(), bounds, storage)?,
+                    bounds,
+                    storage,
+                )?);
+                return Term::all(conditions, bounds, storage).map(Some);
+            }
+            (Sym::Exact(left_kind, left), Sym::Exact(right_kind, right))
+                if left_kind == right_kind =>
+            {
+                conditions.push(active.implies(
+                    left.clone().equal(right.clone(), bounds, storage)?,
+                    bounds,
+                    storage,
+                )?);
+                return Term::all(conditions, bounds, storage).map(Some);
+            }
+            (Sym::Object(left), Sym::Object(right)) => {
+                conditions.push(active.implies(Term::literal(left == right), bounds, storage)?);
+                return Term::all(conditions, bounds, storage).map(Some);
+            }
+            (Sym::String(left), Sym::String(right)) => {
+                conditions.push(active.implies(Term::literal(left == right), bounds, storage)?);
+                return Term::all(conditions, bounds, storage).map(Some);
+            }
+            (Sym::Structured(left_sort, left), Sym::Structured(right_sort, right))
+                if left_sort == right_sort =>
+            {
+                conditions.push(active.implies(
+                    field_terms_equal(left_sort, left, right, bounds, storage)?,
+                    bounds,
+                    storage,
+                )?);
+                return Term::all(conditions, bounds, storage).map(Some);
+            }
+            _ => return Ok(None),
+        }
     }
 }
 
@@ -1148,7 +2115,6 @@ fn form_name(kind: &NodeKind<filament_checked::node::NodeId>) -> &'static str {
         }
         NodeKind::Call { .. } | NodeKind::ImportedCall { .. } | NodeKind::Dispatch { .. } => "call",
         NodeKind::Collection { .. }
-        | NodeKind::Map { .. }
         | NodeKind::ConvertCollection { .. }
         | NodeKind::Query { .. }
         | NodeKind::Flatten(..)
@@ -1171,7 +2137,7 @@ fn form_name(kind: &NodeKind<filament_checked::node::NodeId>) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Encoded, Reader, Sym, Views};
+    use super::{sym_equal, Encoded, Reader, Sym, Views};
     use crate::simulation::model::SymbolicSubject;
     use crate::smt::layout::{StateCopy, StateLayout, StateRef};
     use crate::smt::script::{Comparison, Term};
@@ -1189,7 +2155,6 @@ mod tests {
     use fsl_package_base::CheckedPackage;
     use fsl_semantics::check::PackageDeclarations;
     use ix_trace_rs::trace;
-    use std::ops::Not;
 
     const DEPTH: usize = 100_000;
     const SMALL_STACK: usize = 512 * 1024;
@@ -1220,7 +2185,11 @@ mod tests {
                 let inner = inner?;
                 Ok(Encoded {
                     sym: inner.sym,
-                    defined: Term::all([bound.defined, inner.defined]),
+                    defined: Term::all(
+                        [bound.defined, inner.defined],
+                        reader.bounds,
+                        reader.storage,
+                    )?,
                 })
             }
             NodeKind::If {
@@ -1231,17 +2200,32 @@ mod tests {
                 let (test, test_defined) = boolean(reader, node, *condition)?;
                 let mut taken = recursive(reader, node.at(*then))?;
                 let mut other = recursive(reader, node.at(*otherwise))?;
-                let defined = Term::all([
-                    test_defined,
-                    reader.copy(&test)?.select(taken.defined, other.defined),
-                ]);
+                let defined = Term::all(
+                    [
+                        test_defined,
+                        reader.copy(&test)?.select(
+                            taken.defined,
+                            other.defined,
+                            reader.bounds,
+                            reader.storage,
+                        )?,
+                    ],
+                    reader.bounds,
+                    reader.storage,
+                )?;
                 let sym = match (&mut taken.sym, &mut other.sym) {
-                    (Sym::Bool(left), Sym::Bool(right)) => {
-                        Sym::Bool(test.select(left.take(), right.take()))
-                    }
-                    (Sym::Int(left), Sym::Int(right)) => {
-                        Sym::Int(test.select(left.take(), right.take()))
-                    }
+                    (Sym::Bool(left), Sym::Bool(right)) => Sym::Bool(test.select(
+                        left.take(),
+                        right.take(),
+                        reader.bounds,
+                        reader.storage,
+                    )?),
+                    (Sym::Int(left), Sym::Int(right)) => Sym::Int(test.select(
+                        left.take(),
+                        right.take(),
+                        reader.bounds,
+                        reader.storage,
+                    )?),
                     _ => return Err(reader.refuse(node, "conditional of options or objects")),
                 };
                 Ok(Encoded { sym, defined })
@@ -1271,28 +2255,32 @@ mod tests {
                 };
                 Ok(Encoded {
                     sym: Sym::Int(term),
-                    defined: Term::all([defined, range]),
+                    defined: Term::all([defined, range], reader.bounds, reader.storage)?,
                 })
             }
             NodeKind::Arithmetic(operator, left, right) => {
                 let (left, left_defined) = integer(reader, node, *left)?;
                 let (right, right_defined) = integer(reader, node, *right)?;
                 let term = match operator {
-                    Arithmetic::Add => left.plus(right),
-                    Arithmetic::Subtract => left.minus(right),
+                    Arithmetic::Add => left.plus(right, reader.bounds, reader.storage)?,
+                    Arithmetic::Subtract => left.minus(right, reader.bounds, reader.storage)?,
                     Arithmetic::Multiply => left
-                        .times(right)
+                        .times(right, reader.bounds, reader.storage)?
                         .ok_or_else(|| reader.refuse(node, "nonlinear multiplication"))?,
                 };
                 Ok(Encoded {
                     sym: Sym::Int(term),
-                    defined: Term::all([left_defined, right_defined]),
+                    defined: Term::all(
+                        [left_defined, right_defined],
+                        reader.bounds,
+                        reader.storage,
+                    )?,
                 })
             }
             NodeKind::Negate(operand) => {
                 let (term, defined) = integer(reader, node, *operand)?;
                 Ok(Encoded {
-                    sym: Sym::Int(term.negated()),
+                    sym: Sym::Int(term.negated(reader.bounds, reader.storage)?),
                     defined,
                 })
             }
@@ -1310,13 +2298,17 @@ mod tests {
                 let divisor = reader.copy_integer(divisor)?;
                 let nonzero = !divisor.is_zero();
                 let term = if nonzero {
-                    dividend.modulo(divisor)
+                    dividend.modulo(divisor, reader.bounds, reader.storage)?
                 } else {
-                    Term::int(0)
+                    Term::int(0, reader.bounds, reader.storage)?
                 };
                 Ok(Encoded {
                     sym: Sym::Int(term),
-                    defined: Term::all([dividend_defined, divisor_defined, Term::truth(nonzero)]),
+                    defined: Term::all(
+                        [dividend_defined, divisor_defined, Term::truth(nonzero)],
+                        reader.bounds,
+                        reader.storage,
+                    )?,
                 })
             }
             NodeKind::Order(operator, kind, left, right) => {
@@ -1332,27 +2324,35 @@ mod tests {
                     OrderingOperator::GreaterOrEqual => Comparison::GreaterOrEqual,
                 };
                 Ok(Encoded {
-                    sym: Sym::Bool(left.compare(comparison, right)),
-                    defined: Term::all([left_defined, right_defined]),
+                    sym: Sym::Bool(left.compare(
+                        comparison,
+                        right,
+                        reader.bounds,
+                        reader.storage,
+                    )?),
+                    defined: Term::all(
+                        [left_defined, right_defined],
+                        reader.bounds,
+                        reader.storage,
+                    )?,
                 })
             }
             NodeKind::Equality(operator, _, left, right) => {
-                let mut left = recursive(reader, node.at(*left))?;
-                let mut right = recursive(reader, node.at(*right))?;
-                let same = match (&mut left.sym, &mut right.sym) {
-                    (Sym::Bool(left), Sym::Bool(right)) | (Sym::Int(left), Sym::Int(right)) => {
-                        left.take().equal(right.take())
-                    }
-                    (Sym::Object(left), Sym::Object(right)) => Term::literal(left == right),
-                    _ => return Err(reader.refuse(node, "equality of options or mixed sorts")),
-                };
+                let left = recursive(reader, node.at(*left))?;
+                let right = recursive(reader, node.at(*right))?;
+                let same = sym_equal(&left.sym, &right.sym, reader.bounds, reader.storage)?
+                    .ok_or_else(|| reader.refuse(node, "equality of mixed sorts"))?;
                 let value = match operator {
                     EqualityOperator::Equal => same,
-                    EqualityOperator::NotEqual => same.not(),
+                    EqualityOperator::NotEqual => Term::not(same, reader.bounds, reader.storage)?,
                 };
                 Ok(Encoded {
                     sym: Sym::Bool(value),
-                    defined: Term::all([left.defined, right.defined]),
+                    defined: Term::all(
+                        [left.defined, right.defined],
+                        reader.bounds,
+                        reader.storage,
+                    )?,
                 })
             }
             NodeKind::IeeeNumericEquality(_, _) => Err(reader.refuse(
@@ -1367,19 +2367,42 @@ mod tests {
                 let (left, left_defined) = boolean(reader, node, *left)?;
                 let (right, right_defined) = boolean(reader, node, *right)?;
                 let (value, reached) = match connective {
-                    Connective::And => (Term::all([reader.copy(&left)?, right]), left),
-                    Connective::Or => (Term::any([reader.copy(&left)?, right]), left.not()),
-                    Connective::Implies => (Term::any([reader.copy(&left)?.not(), right]), left),
+                    Connective::And => (
+                        Term::all([reader.copy(&left)?, right], reader.bounds, reader.storage)?,
+                        left,
+                    ),
+                    Connective::Or => (
+                        Term::any([reader.copy(&left)?, right], reader.bounds, reader.storage)?,
+                        Term::not(left, reader.bounds, reader.storage)?,
+                    ),
+                    Connective::Implies => (
+                        Term::any(
+                            [
+                                Term::not(reader.copy(&left)?, reader.bounds, reader.storage)?,
+                                right,
+                            ],
+                            reader.bounds,
+                            reader.storage,
+                        )?,
+                        left,
+                    ),
                 };
                 Ok(Encoded {
                     sym: Sym::Bool(value),
-                    defined: Term::all([left_defined, reached.implies(right_defined)]),
+                    defined: Term::all(
+                        [
+                            left_defined,
+                            reached.implies(right_defined, reader.bounds, reader.storage)?,
+                        ],
+                        reader.bounds,
+                        reader.storage,
+                    )?,
                 })
             }
             NodeKind::Not(operand) => {
                 let (term, defined) = boolean(reader, node, *operand)?;
                 Ok(Encoded {
-                    sym: Sym::Bool(term.not()),
+                    sym: Sym::Bool(Term::not(term, reader.bounds, reader.storage)?),
                     defined,
                 })
             }
@@ -1398,7 +2421,11 @@ mod tests {
                 match &mut encoded.sym {
                     Sym::Option { present, value } => Ok(Encoded {
                         sym: value.take(),
-                        defined: Term::all([encoded.defined, present.take()]),
+                        defined: Term::all(
+                            [encoded.defined, present.take()],
+                            reader.bounds,
+                            reader.storage,
+                        )?,
                     }),
                     _ => Err(reader.refuse(node, "value of a non-option")),
                 }
@@ -1502,14 +2529,16 @@ mod tests {
 
     /// The parameters' symbols, in slot order.
     fn slots() -> Vec<Option<Sym>> {
+        let (bounds, storage) = crate::test_support::context();
+        let constant = |name| Term::constant(name, &bounds, &storage).expect("symbol fits");
         vec![
-            Some(Sym::Bool(Term::constant("a"))),
-            Some(Sym::Bool(Term::constant("b"))),
-            Some(Sym::Int(Term::constant("n"))),
-            Some(Sym::Int(Term::constant("m"))),
+            Some(Sym::Bool(constant("a"))),
+            Some(Sym::Bool(constant("b"))),
+            Some(Sym::Int(constant("n"))),
+            Some(Sym::Int(constant("m"))),
             Some(Sym::Option {
-                present: Term::constant("o.present"),
-                value: Box::new(Sym::Int(Term::constant("o.value"))),
+                present: constant("o.present"),
+                value: Box::new(Sym::Int(constant("o.value"))),
             }),
         ]
     }
@@ -1743,7 +2772,15 @@ mod tests {
             let mut held = slots();
             match round % 3 {
                 1 => held[3] = None,
-                2 => held.extend((0..4).map(|at| Some(Sym::Int(Term::constant(format!("h{at}")))))),
+                2 => {
+                    let (bounds, storage) = crate::test_support::context();
+                    held.extend((0..4).map(|at| {
+                        Some(Sym::Int(
+                            Term::constant(format!("h{at}"), &bounds, &storage)
+                                .expect("symbol fits"),
+                        ))
+                    }));
+                }
                 _ => {}
             }
             let root = checked.term().body().root();
@@ -1871,10 +2908,12 @@ mod tests {
 
     /// An option chain `levels` deep over the integer `x`, built in a loop.
     fn options(levels: usize) -> Sym {
-        let mut sym = Sym::Int(Term::constant("x"));
+        let (bounds, storage) = crate::test_support::context();
+        let mut sym = Sym::Int(Term::constant("x", &bounds, &storage).expect("symbol fits"));
         for level in 0..levels {
             sym = Sym::Option {
-                present: Term::constant(format!("p{level}")),
+                present: Term::constant(format!("p{level}"), &bounds, &storage)
+                    .expect("symbol fits"),
                 value: Box::new(sym),
             };
         }
@@ -1911,9 +2950,17 @@ mod tests {
         enum Derived {
             Bool(Term),
             Int(Term),
+            String(String),
             Exact(super::ExactKind, Term),
-            Option { present: Term, value: Box<Derived> },
+            Option {
+                present: Term,
+                value: Box<Derived>,
+            },
             Object(usize),
+            Structured {
+                sort: super::FieldSort,
+                terms: super::FieldTerms,
+            },
         }
         fn derived(sym: &Sym) -> Derived {
             let (bounds, storage) = crate::test_support::context();
@@ -1921,20 +2968,40 @@ mod tests {
             match sym {
                 Sym::Bool(term) => Derived::Bool(copy(term)),
                 Sym::Int(term) => Derived::Int(copy(term)),
+                Sym::String(value) => Derived::String(value.clone()),
                 Sym::Exact(kind, term) => Derived::Exact(*kind, copy(term)),
                 Sym::Option { present, value } => Derived::Option {
                     present: copy(present),
                     value: Box::new(derived(value)),
                 },
                 Sym::Object(index) => Derived::Object(*index),
+                Sym::Structured(sort, terms) => Derived::Structured {
+                    sort: sort.clone(),
+                    terms: terms.checked_copy(&bounds, &storage).expect("copies"),
+                },
             }
         }
         for sym in [
             options(0),
             options(3),
             Sym::Object(255),
-            Sym::Bool(Term::int(300)),
-            Sym::Exact(super::ExactKind::Decimal, Term::Real(Integer::one())),
+            Sym::Bool({
+                let (bounds, storage) = crate::test_support::context();
+                Term::int(300, &bounds, &storage).expect("integer fits")
+            }),
+            Sym::Exact(super::ExactKind::Decimal, {
+                let (bounds, storage) = crate::test_support::context();
+                Term::real(Integer::one(), &bounds, &storage).expect("real fits")
+            }),
+            Sym::Structured(
+                super::FieldSort::Product(Vec::new()),
+                super::FieldTerms {
+                    value: Term::truth(true),
+                    present: None,
+                    representation: None,
+                    parts: Vec::new(),
+                },
+            ),
         ] {
             let mirror = derived(&sym);
             assert_eq!(format!("{sym:?}"), format!("{mirror:?}"));

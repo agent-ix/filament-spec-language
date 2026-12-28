@@ -686,6 +686,7 @@ pub fn analyze(
             cancel,
             certification: request.certification,
             source_read: None,
+            source_catalog: None,
             checkpoint: &|_| None,
         },
     );
@@ -762,7 +763,7 @@ pub(crate) fn analyze_bound<'a>(
         requested,
         components,
         execution,
-        |_, _, execute| execute(),
+        |_, _, _, execute| execute(),
     )?
 }
 
@@ -781,6 +782,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     execution: AnalyzeExecution<'_>,
     visit: impl FnOnce(
         Option<&fsl_package::AdmittedPackageRead<'_>>,
+        &dyn crate::provider::SourceAuthoredInductionHandoff,
         fsl_eval::simulation::model::ModelCheckInput<'a>,
         Box<
             dyn FnOnce() -> Result<
@@ -796,6 +798,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         cancel,
         certification,
         source_read,
+        source_catalog,
         checkpoint,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
@@ -885,9 +888,22 @@ pub(crate) fn with_analyze_bound<'a, R>(
     admission.map_err(binding_stage)?;
     check_provision(package, provision)
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Provision(failure)))?;
-    let shared = read
-        .as_ref()
-        .map(|read| crate::provider::Shared::of(read, binding.packages, &selections));
+    // The live thunk initializes the pair before provider execution. The
+    // joined view borrows the supply, which precedes it in scope so it drops last.
+    let original_sidecars = std::sync::OnceLock::new();
+    let original_bare = std::sync::OnceLock::<fsl_package::BarePackage<'_>>::new();
+    let authored_induction_handoff = RetainedSourceHandoff {
+        sidecars: &original_sidecars,
+        bare: &original_bare,
+    };
+    let shared = read.as_ref().map(|read| {
+        crate::provider::Shared::of(
+            read,
+            binding.packages,
+            &selections,
+            &authored_induction_handoff,
+        )
+    });
     let read_graph = |bytes: &[u8]| {
         use fsl_package_base::wire_id::BoundedWireGraphError;
         match super::DocumentGraphs::of_bytes(
@@ -1018,6 +1034,31 @@ pub(crate) fn with_analyze_bound<'a, R>(
     let execute = Box::new(|| {
         let route_root = limits.route_root(cancel);
         let mut exec = route_root.exec();
+        if let Some((read, catalog)) = read.as_ref().zip(source_catalog).filter(|_| {
+            cancel.cause().is_none()
+                && items
+                    .iter()
+                    .filter_map(|item| item.provider_route(engines))
+                    .any(|(engine, _, work)| work.needs_source_authored_induction_handoff(engine))
+        }) {
+            let storage = limits.read.native_join_owner();
+            let supply = fsl_package::source_supply(read, exec.bounds(), &storage)
+                .map_err(authored_supply_failure)?;
+            let equality = supply
+                .equality_bytes(read, exec.bounds(), &storage)
+                .map_err(authored_supply_failure)?;
+            let sidecars = original_sidecars.get_or_init(|| SourceHandoffSidecars {
+                supply,
+                equality,
+                catalog,
+            });
+            let bare = sidecars
+                .supply
+                .bare(read, exec.bounds(), &storage)
+                .map_err(authored_join_failure)?
+                .with_canonical_bytes(read.canonical_bytes());
+            original_bare.get_or_init(|| bare);
+        }
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
@@ -1112,7 +1153,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
             output_admission: std::cell::RefCell::new(output_admission),
         }))
     });
-    Ok(visit(read.as_ref(), source_input, execute))
+    Ok(visit(
+        read.as_ref(),
+        &authored_induction_handoff,
+        source_input,
+        execute,
+    ))
 }
 
 #[implements("FR-620-AC-21", "FR-620-AC-19", "FR-620-AC-22")]
@@ -1158,6 +1204,81 @@ pub(crate) struct AnalyzeExecution<'a> {
         Result<fsl_package::AdmittedPackageRead<'a>, crate::provider::NotAdmitted>,
         Option<fsl_package_base::EmissionGraph>,
     )>,
+    /// The original source request's definition catalog, when supplied.
+    pub(crate) source_catalog: Option<&'a fsl_semantics::library::bundle::DefinitionCatalog>,
+}
+
+struct SourceHandoffSidecars<'a> {
+    supply: fsl_package::SourceSupply,
+    equality: Vec<u8>,
+    catalog: &'a fsl_semantics::library::bundle::DefinitionCatalog,
+}
+
+struct RetainedSourceHandoff<'a, 's> {
+    sidecars: &'a std::sync::OnceLock<SourceHandoffSidecars<'s>>,
+    bare: &'a std::sync::OnceLock<fsl_package::BarePackage<'s>>,
+}
+
+impl crate::provider::SourceAuthoredInductionHandoff for RetainedSourceHandoff<'_, '_> {
+    fn handoff(&self) -> Option<crate::provider::AuthoredInductionHandoff<'_>> {
+        let bare = self.bare.get()?;
+        let sidecars = self.sidecars.get()?;
+        Some((
+            bare,
+            fsl_replay::HandoffSupply {
+                dependencies: sidecars.supply.dependencies(),
+                identities: sidecars.supply.identity_bytes(),
+                equality: Some(&sidecars.equality),
+                definition_catalog: sidecars.catalog,
+            },
+        ))
+    }
+}
+
+fn authored_supply_failure(
+    failure: fsl_package::SourceSupplyRefusal,
+) -> fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal> {
+    match failure {
+        fsl_package::SourceSupplyRefusal::Native(failure) => {
+            authored_join_failure(fsl_package_base::DependencyJoinRefusal::Native(failure))
+        }
+        fsl_package::SourceSupplyRefusal::Incomplete(_) => authored_package_failure(None, None),
+    }
+}
+
+fn authored_join_failure(
+    failure: fsl_package_base::DependencyJoinRefusal,
+) -> fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal> {
+    match failure {
+        fsl_package_base::DependencyJoinRefusal::Native(failure) => match failure.into_stop() {
+            Ok(stop) => fsl_foundation::diagnostic::StageFailure::Stopped(stop),
+            Err(failure) => authored_package_failure(failure.limit().cloned(), None),
+        },
+        fsl_package_base::DependencyJoinRefusal::Name { package } => {
+            authored_package_failure(None, Some(package))
+        }
+    }
+}
+
+fn authored_package_failure(
+    limit: Option<fsl_foundation::diagnostic::LimitExceeded>,
+    identity: Option<String>,
+) -> fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal> {
+    use fsl_foundation::diagnostic::{Code, StageFailure};
+    StageFailure::Refused(super::AnalyzeRefusal::Package(
+        fsl_package::PackageAdmissionRefusal {
+            code: if limit.is_some() {
+                Code::StageLimitExceeded
+            } else {
+                Code::InvalidPackage
+            },
+            limit: limit.map(Box::new),
+            identity,
+            cause: None,
+            pointer: None,
+            reader_failure: None,
+        },
+    ))
 }
 
 /// The request's failure for a subject admission that did not complete: a stop

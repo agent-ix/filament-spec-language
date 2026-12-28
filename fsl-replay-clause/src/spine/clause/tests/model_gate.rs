@@ -617,6 +617,7 @@ fn an_abstraction_declaration_needs_the_model_profile() {
         AuthoredBinding::Object {
             key: object.clone(),
             value: ObjectBinding {
+                adapters: Default::default(),
                 rust_type: RustPath::new("store::Version"),
                 identity: None,
                 fields: BTreeMap::from([(ident("versionNumber"), RustField::new("number"))]),
@@ -634,6 +635,7 @@ fn an_abstraction_declaration_needs_the_model_profile() {
                 operation: ident("attemptUpdate"),
             },
             value: FrameBinding {
+                adapters: Default::default(),
                 function: RustPath::new("store::update"),
                 receiver: RustReceiver::SelfValue,
                 parameters: BTreeMap::new(),

@@ -450,6 +450,7 @@ const CLASSES: Classes = Classes {
         "written_operation.rs",
     ],
     trusted_crates: &[
+        "fsl-proof-ir",
         "fsl-foundation",
         "fsl-cst",
         "fsl-source",
@@ -748,6 +749,15 @@ const BASE: &[BaseRow] = &[
         except: &[],
         recorded: lists::B17,
         type_items: lists::B17_TYPE_ITEMS,
+    },
+    BaseRow {
+        id: "B-18",
+        modules: &["fsl_proof_ir::term"],
+        prefix: "",
+        extent: Extent::Recorded,
+        except: &[],
+        recorded: lists::B18,
+        type_items: lists::B18_TYPE_ITEMS,
     },
 ];
 

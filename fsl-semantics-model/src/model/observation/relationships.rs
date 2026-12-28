@@ -10,10 +10,14 @@
 
 use super::{admission_record, AdmissionRecordExt};
 use ix_trace_rs::implements;
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem::size_of;
 use std::sync::Arc;
 
-use filament_exact::{Bounds, EffectiveId, ObjectReference, PopulationId, StorageBudget, UniverseId};
+use filament_exact::{
+    Bounds, EffectiveId, ObjectReference, PopulationId, Stop, StorageBudget, UniverseId,
+};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::relationship_extent::{
     EndSide, NavigationRelationship, PopulationEntry, PopulationEnumerator, RelationshipEnd,
@@ -722,8 +726,102 @@ pub(super) struct CheckedExtent {
     instances: Vec<CheckedInstance>,
 }
 
+/// The checked relationship entries in their original document order.
+#[derive(Debug)]
+pub(super) struct SnapshotRelationshipRows {
+    entries: Vec<CheckedExtent>,
+    _storage: filament_exact::StorageLease,
+}
+
+impl SnapshotRelationshipRows {
+    pub(super) fn retain(
+        entries: Vec<CheckedExtent>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let mut bytes = entries.capacity() as u128 * size_of::<CheckedExtent>() as u128;
+        for entry in &entries {
+            bounds.poll()?;
+            bytes += entry.relationship.node.capacity() as u128;
+            bytes += entry.relationship.package.capacity() as u128;
+            bytes += entry.instances.capacity() as u128 * size_of::<CheckedInstance>() as u128;
+            for instance in &entry.instances {
+                bounds.poll()?;
+                for end in [&instance.source, &instance.target] {
+                    bytes += end.population.capacity() as u128;
+                    bytes += end.key.capacity() as u128;
+                }
+            }
+        }
+        let bytes = u64::try_from(bytes).map_err(|_| {
+            Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Unrepresentable,
+            })
+        })?;
+        let lease = storage.reserve(bytes)?;
+        Ok(Self {
+            entries,
+            _storage: lease,
+        })
+    }
+
+    pub(super) fn extent(
+        &self,
+        declaration: &DeclarationKey,
+        bounds: &Bounds,
+    ) -> Result<Option<DocumentRelationshipExtent<'_>>, Stop> {
+        for entry in &self.entries {
+            bounds.poll()?;
+            if &entry.relationship == declaration {
+                return Ok(Some(DocumentRelationshipExtent(entry)));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// One original checked relationship extent, with its document-specific end
+/// names. A full object reference can occur in multiple populations.
+#[derive(Clone, Copy, Debug)]
+pub struct DocumentRelationshipExtent<'a>(&'a CheckedExtent);
+
+/// One checked document link with both native references and the actual
+/// population-qualified names that the document used.
+#[derive(Clone, Copy, Debug)]
+pub struct DocumentRelationshipLink<'a> {
+    /// Whole source and target references in document side order.
+    pub ends: [&'a ObjectReference; 2],
+    /// Authored population and object key at each end.
+    pub authored: [super::EnvironmentRelationshipEnd<'a>; 2],
+    /// Original source and target positions.
+    pub positions: RelationshipPositions,
+}
+
+impl<'a> DocumentRelationshipExtent<'a> {
+    /// Whether the document listed a complete extent.
+    pub fn complete(self) -> bool {
+        self.0.complete
+    }
+
+    /// Every validated link in document order.
+    pub fn links(self) -> impl Iterator<Item = DocumentRelationshipLink<'a>> {
+        self.0.instances.iter().filter_map(|instance| {
+            let source = &instance.source;
+            let target = &instance.target;
+            Some(DocumentRelationshipLink {
+                ends: [source.reference.as_ref()?, target.reference.as_ref()?],
+                authored: [source, target].map(|end| super::EnvironmentRelationshipEnd {
+                    population: &end.population,
+                    key: &end.key,
+                }),
+                positions: instance.positions,
+            })
+        })
+    }
+}
+
 /// The objects a snapshot lists, by population and key.
-pub(super) type Listed = BTreeMap<String, BTreeMap<String, ObjectReference>>;
+pub(super) type Listed<K = String> = BTreeMap<K, BTreeMap<K, ObjectReference>>;
 
 fn record(cause: &'static str, relationship: &str, instance: usize) -> AdmissionRecord {
     admission_record(Code::InvalidRuntimeInput, cause)
@@ -742,11 +840,11 @@ fn escape_pointer_segment(segment: &str) -> String {
 ///
 /// The first failing condition in walk order.
 #[ix_trace_rs::string_edge]
-pub(super) fn check_entries(
+pub(super) fn check_entries<K: Borrow<str> + Ord>(
     types: &TypeEnvironment,
     facts: &ModelFacts,
     entries: &[RawEntry],
-    listed: &Listed,
+    listed: &Listed<K>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Vec<CheckedExtent>, AdmissionFailure> {
@@ -934,13 +1032,13 @@ pub(super) fn check_entries(
     Ok(admitted)
 }
 
-fn checked_end(end: &RawEnd, listed: &Listed) -> CheckedEnd {
+fn checked_end<K: Borrow<str> + Ord>(end: &RawEnd, listed: &Listed<K>) -> CheckedEnd {
     CheckedEnd {
         population: end.population.as_str().to_owned(),
         key: end.key.clone(),
         reference: listed
             .get(end.population.as_str())
-            .and_then(|objects| objects.get(&end.key))
+            .and_then(|objects| objects.get(end.key.as_str()))
             .cloned(),
     }
 }
@@ -1012,14 +1110,14 @@ fn end_record(
 /// # Errors
 ///
 /// `Incomplete` naming the first such end's population.
-pub(super) fn check_unlisted_ends(
+pub(super) fn check_unlisted_ends<K: Borrow<str> + Ord>(
     extents: &[CheckedExtent],
-    completeness: &BTreeMap<String, bool>,
+    completeness: &BTreeMap<K, bool>,
 ) -> Result<(), AdmissionFailure> {
     for extent in extents {
         for (index, instance) in extent.instances.iter().enumerate() {
             for (side, end) in ends_of(instance) {
-                if end.reference.is_none() && completeness.get(&end.population) != Some(&true) {
+                if end.reference.is_none() && completeness.get(end.population.as_str()) != Some(&true) {
                     return Err(incomplete(end_record(
                         admission_record(Code::IncompletePopulation, "incomplete-scope"),
                         extent,
@@ -1096,6 +1194,83 @@ pub(super) fn build_extents(
         bounds,
         storage,
     )
+}
+
+/// Pass typed candidate relationship rows through the original document
+/// instance checks and the same admitted extent store.
+pub(super) fn admit_native_candidate_extents(
+    types: &TypeEnvironment,
+    facts: &ModelFacts,
+    entries: &[super::EnvironmentRelationship<'_>],
+    listed: &Listed<&str>,
+    completeness: &BTreeMap<PopulationKey, bool>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<RelationshipExtents, AdmissionFailure> {
+    use super::native_candidate::{capacity, reserve};
+
+    let mut raw = Vec::new();
+    let mut staging = reserve(&mut raw, entries.len(), storage)?;
+    let mut amount = entries.len() as u128;
+    for entry in entries {
+        bounds.poll()?;
+        amount += entry.instances.len() as u128;
+        bounds.check(
+            filament_exact::LimitKind::ValueOccurrences,
+            u64::try_from(amount).map_err(|_| capacity())?,
+        )?;
+        let mut instances = Vec::new();
+        let slots = reserve(&mut instances, entry.instances.len(), storage)?;
+        staging.merge(slots).map_err(|_| capacity())?;
+        let mut copy = |text: &str| -> Result<String, Stop> {
+            let bytes = u64::try_from(text.len()).map_err(|_| capacity())?;
+            staging.resize(staging.bytes().checked_add(bytes).ok_or_else(capacity)?)?;
+            let mut copy = String::new();
+            copy.try_reserve_exact(text.len()).map_err(|_| {
+                Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: text.len(),
+                })
+            })?;
+            copy.push_str(text);
+            Ok(copy)
+        };
+        for instance in entry.instances {
+            bounds.poll()?;
+            let mut end = |value: super::EnvironmentRelationshipEnd<'_>| {
+                Ok::<_, Stop>(SelectedObject {
+                    population: PopulationKey::decode(copy(value.population)?),
+                    key: copy(value.key)?,
+                })
+            };
+            instances.push(Ok(RawInstance {
+                source: end(instance.ends[0])?,
+                target: end(instance.ends[1])?,
+                positions: RelationshipPositions {
+                    source: instance.positions[0],
+                    target: instance.positions[1],
+                },
+            }));
+        }
+        raw.push(RawEntry(Ok(RawRelationship {
+            relationship: copy(entry.relationship)?,
+            complete: entry.complete,
+            instances,
+        })));
+    }
+    let checked = check_entries(types, facts, &raw, listed, bounds, storage)?;
+    check_unlisted_ends(&checked, completeness)?;
+    check_dangling_ends(&checked)?;
+
+    let complete = facts
+        .populations
+        .iter()
+        .filter(|population| completeness.get(population.key.node.as_str()) == Some(&true))
+        .map(|population| population.key.clone())
+        .collect();
+    let extents = admit_supplied_extents(
+        types, facts, supplied_extents(&checked)?, complete, bounds, storage,
+    )?;
+    extents.with_document_rows(checked, bounds, storage)
 }
 
 /// `extents` as the supplied extents the store admits, every instance end

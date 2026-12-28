@@ -60,6 +60,9 @@ pub enum CompleteCause {
     /// `invalid_model_binding`: a model-unit declaration is malformed under
     /// FR-154.
     MalformedDeclaration,
+    /// `invalid_model_binding`: a model-unit meaning cannot be preserved in
+    /// the admitted domain-package member shape.
+    UnpreservedModelMeaning,
     /// `invalid_model_binding`: a model-unit reference names the wrong kind.
     WrongExport,
     /// `missing_declaration`: a model-unit reference names no declaration.
@@ -129,6 +132,7 @@ impl CompleteCause {
             Self::MissingSelection => "missing-selection",
             Self::AmbiguousName => "ambiguous-name",
             Self::MalformedDeclaration => "malformed-declaration",
+            Self::UnpreservedModelMeaning => "unpreserved-model-meaning",
             Self::WrongExport => "wrong-export",
             Self::MissingDeclaration => "missing-name",
             Self::ConflictingAuthority => "conflicting-authority",
@@ -187,9 +191,9 @@ impl CompleteCause {
             Self::UnknownFeature | Self::UnsupportedFeature => {
                 code == CompleteCode::UnknownRequiredFeature
             }
-            Self::WrongModelSelection | Self::ConflictingBinding => {
-                code == CompleteCode::InvalidModelBinding
-            }
+            Self::WrongModelSelection
+            | Self::ConflictingBinding
+            | Self::UnpreservedModelMeaning => code == CompleteCode::InvalidModelBinding,
             Self::MalformedDeclaration | Self::WrongExport => {
                 code == CompleteCode::InvalidModelBinding
             }

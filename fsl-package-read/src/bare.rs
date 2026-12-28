@@ -36,6 +36,8 @@ use carried::{SourceRecordJson, SourceTupleJson, SourceUnionJson};
 use filament_exact::Presence;
 use model_alias::ModelAliasRow;
 use source_enum::SourceEnumJson;
+mod source_object_operation;
+use source_object_operation::SourceObjectOperationJson;
 
 /// The format of `identities.json` (FR-531 "The identity file").
 pub const IDENTITIES_FORMAT: &str =
@@ -1486,27 +1488,6 @@ struct SourcePopulationJson {
     symmetric: bool,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct SourceObjectOperationJson {
-    identity: String,
-    query: bool,
-    clock_parameters: Vec<String>,
-    parameters: Vec<SourceObjectParameterJson>,
-}
-
-/// One member entry of an operation's parameters: a data entry has a
-/// `type_node`, a clock entry a `member_type` and its collection layers.
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct SourceObjectParameterJson {
-    name: String,
-    optional: bool,
-    type_node: Option<CheckedNodeId>,
-    member_type: Option<String>,
-    collections: Vec<ClockCollectionLayerJson>,
-}
-
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ClockCollectionLayerJson {
@@ -1529,46 +1510,6 @@ impl ClockCollectionLayerJson {
             kind: self.kind.into(),
             minimum: self.minimum.into(),
             maximum: self.maximum.into(),
-        }
-    }
-}
-
-impl SourceObjectParameterJson {
-    fn of(member: &filament_contract_model::SelectedSourceObjectMember) -> Self {
-        Self {
-            name: member.name.to_string(),
-            optional: member.optional,
-            type_node: member.type_node.clone(),
-            member_type: member.member_type.as_deref().map(str::to_owned),
-            collections: member
-                .collections
-                .iter()
-                .map(|layer| ClockCollectionLayerJson {
-                    kind: layer.kind.to_string(),
-                    minimum: layer.minimum.to_string(),
-                    maximum: layer.maximum.to_string(),
-                })
-                .collect(),
-        }
-    }
-
-    fn member(self) -> filament_contract_model::SelectedSourceObjectMember {
-        filament_contract_model::SelectedSourceObjectMember {
-            name: self.name.into(),
-            optional: self.optional,
-            type_node: self.type_node,
-            member_type: self.member_type.map(Into::into),
-            collections: self
-                .collections
-                .into_iter()
-                .map(
-                    |layer| filament_contract_model::SelectedClockCollectionLayer {
-                        kind: layer.kind.into(),
-                        minimum: layer.minimum.into(),
-                        maximum: layer.maximum.into(),
-                    },
-                )
-                .collect(),
         }
     }
 }
@@ -1653,24 +1594,7 @@ impl SourceObjectJson {
                 row.operations
                     .iter()
                     .zip(operations)
-                    .map(|(held, operation)| {
-                        let (identity, query) =
-                            fsl_package_base::internal::source_object_operation_facts(operation);
-                        SourceObjectOperationJson {
-                            identity: identity.to_string(),
-                            query,
-                            clock_parameters: held
-                                .clock_parameters
-                                .iter()
-                                .map(ToString::to_string)
-                                .collect(),
-                            parameters: held
-                                .parameters
-                                .iter()
-                                .map(SourceObjectParameterJson::of)
-                                .collect(),
-                        }
-                    })
+                    .map(|(held, operation)| SourceObjectOperationJson::of(held, operation))
                     .collect()
             } else {
                 return Err(malformed());
@@ -1740,26 +1664,7 @@ impl SourceObjectJson {
                 value_type,
             ));
         }
-        let row_operations = self
-            .operations
-            .iter()
-            .map(
-                |operation| filament_contract_model::SelectedSourceObjectOperation {
-                    identity: operation.identity.as_str().into(),
-                    query: operation.query,
-                    clock_parameters: operation
-                        .clock_parameters
-                        .iter()
-                        .map(|name| name.as_str().into())
-                        .collect(),
-                    parameters: operation
-                        .parameters
-                        .iter()
-                        .map(|parameter| parameter.clone().member())
-                        .collect(),
-                },
-            )
-            .collect();
+        let row_operations = self.operations.iter().map(SourceObjectOperationJson::member).collect();
         Ok((
             SelectedSourceObjectRow {
                 structural_node: self.structural_node,
@@ -3094,7 +2999,8 @@ pub(crate) use observation::observation_stop;
 mod refinement;
 pub use observation::{
     ModelDocuments, ObservedDeclarations, ObservedProofMember, PreparedProtocolModel,
-    ProofObservation, SnapshotProvision,
+    ProofObservation, ProofPopulationField, ProofPopulationScope, ProofPopulationSnapshot,
+    ProofSnapshotCandidate, SnapshotProvision,
 };
 mod state_model;
 pub use state_model::{

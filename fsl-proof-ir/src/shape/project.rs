@@ -2,20 +2,24 @@
 //! Admit the children of each Exact type in the existing program arena.
 
 use filament_contract_model::{
-    CheckedOccurrenceRole, ExactTypeProjectionBoundedError, SelectedExactIdentities,
-    SelectedExactIdentity,
+    CheckedNodeOwner, CheckedOccurrenceRole, ExactTypeProjectionBoundedError,
+    SelectedExactIdentities, SelectedExactIdentity, SelectedRecordView, SelectedSourceUnionRow,
 };
 use filament_exact::{
-    Bounds, CardinalityBound, Needed, NodeKey, PhysicalStop, PopulationId, Stop, StorageBudget,
-    StorageLease, ValueType,
+    Bounds, CardinalityBound, EffectiveId, Needed, NodeKey, PhysicalStop, PopulationId, Stop,
+    StorageBudget, StorageLease, UnionMember, ValueType,
 };
 use ix_trace_rs::implements;
 
 use super::{
-    Field, FieldInput, Order, Presence, ProductDeclaration, ReferenceDomain, ScalarLaw, Shape,
-    ShapeInput, Size, SumDeclaration, UnicodeProfile,
+    Field, FieldInput, Order, PopulationObject, PopulationObservation, PopulationRelationship,
+    Presence, ProductDeclaration, ReferenceDomain, RelationshipDeclaration, RelationshipLink,
+    ScalarLaw, Shape, ShapeInput, Size, SumDeclaration, UnicodeProfile,
 };
-use crate::term::{Diagnostic, DiagnosticCode, ProgramBuilder, ProofRefusal, ReadSite, ShapeId};
+use crate::term::{
+    Diagnostic, DiagnosticCode, Occurrence, ProgramBuilder, ProofRefusal, ReadBinding, ReadSite,
+    ShapeId,
+};
 
 /// One original declared field, including its Exact positional type.
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +53,7 @@ pub enum Nominal<'a> {
 pub enum DomainStep<'a> {
     /// A declared field or tuple position.
     Field(FieldInput<'a>),
-    /// A declared union alternative.
+    /// A checked union or concrete record alternative.
     Alternative(u32),
     /// The present value of an option.
     Present,
@@ -61,6 +65,8 @@ pub enum DomainStep<'a> {
     Value,
     /// A population member.
     PopulationObject,
+    /// The fields of one admitted concrete object in the population.
+    ConcreteObject(&'a EffectiveId),
 }
 
 #[derive(Clone, Copy)]
@@ -104,6 +110,19 @@ pub trait Declarations<'a> {
     fn exact_identities(&self) -> &SelectedExactIdentities;
     /// The original declaration of a named type, if it is available.
     fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>>;
+    /// Visit proper record descendants from the original declaration
+    /// owner's conformance table, in that table's original order.
+    /// Return true after visiting the complete table, including an empty
+    /// table. Return false if this projection has no original model owner.
+    fn record_descendants(
+        &self,
+        _: &NodeKey,
+        _: &Bounds,
+        _: &StorageBudget,
+        _: &mut dyn FnMut(NodeKey) -> Result<'a, ()>,
+    ) -> Result<'a, bool> {
+        Ok(false)
+    }
     /// The original population of this positional reference type.
     fn reference(&self, site: DomainSite<'_, 'a>) -> Result<'a, Option<ReferenceDomain<'a>>>;
     /// The object type and identity owned by this positional population.
@@ -111,6 +130,55 @@ pub trait Declarations<'a> {
         &self,
         site: DomainSite<'_, 'a>,
     ) -> Result<'a, Option<(&'a ValueType, &'a PopulationId)>>;
+
+    /// Borrow the original member reference domain for a named population
+    /// read from the checked clause's bounds.
+    fn named_population(
+        &self,
+        _: DomainSite<'_, 'a>,
+    ) -> Result<'a, Option<ReferenceDomain<'a>>> {
+        Ok(None)
+    }
+
+    /// The original observed live keys for this exact population identity.
+    fn population_observation(&self, _: &PopulationId) -> Option<PopulationObservation<'a>> {
+        None
+    }
+
+    /// Visit the effective fields of every allowed concrete population type.
+    ///
+    /// The declaration owner keeps the original slots and types borrowed for
+    /// the checked shape arena. The live census does not select the types.
+    fn population_objects(
+        &self,
+        _: Occurrence<'a>,
+        _: &PopulationId,
+        _: &EffectiveId,
+        _: &mut dyn FnMut(
+            &'a EffectiveId,
+            &mut dyn Iterator<Item = Result<'a, DeclaredField<'a>>>,
+        ) -> Result<'a, ()>,
+    ) -> Result<'a, ()> {
+        Ok(())
+    }
+
+    /// Visit original relationship declarations and their listed link observations.
+    ///
+    /// Each listed extent lends its links in retained order. None completeness
+    /// denotes an unlisted extent with no link rows.
+    fn population_relationships(
+        &self,
+        _: Occurrence<'a>,
+        _: &PopulationId,
+        _: &EffectiveId,
+        _: &mut dyn FnMut(
+            RelationshipDeclaration<'a>,
+            Option<bool>,
+            &mut dyn Iterator<Item = RelationshipLink<'a>>,
+        ) -> Result<'a, ()>,
+    ) -> Result<'a, ()> {
+        Ok(())
+    }
 }
 
 type Result<'a, T> = std::result::Result<T, ProofRefusal<'a>>;
@@ -143,8 +211,8 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         while let Some((id, ty, position)) = work.pending.pop() {
             work.bounds.poll()?;
             work.position = position;
-            let shape = work.shape(ty)?;
-            work.builder.define_shape(id, shape)?;
+            let shape = work.shape(id, ty)?;
+            work.builder.define_projected_shape(id, ty, shape)?;
         }
         if let Some(owner) = &mut work.builder.shape_storage {
             owner
@@ -164,23 +232,30 @@ struct Projection<'work, 'a, J, S, A, D> {
     storage: &'work StorageBudget,
     read: ReadSite<'a>,
     pending: Vec<(ShapeId, &'a ValueType, Option<usize>)>,
-    nominal: Vec<(&'a NodeKey, ShapeId, Option<usize>)>,
+    nominal: Vec<(&'a NodeKey, ShapeId, Option<usize>, bool)>,
     positions: Vec<DomainPosition<'a>>,
     position: Option<usize>,
     scratch: StorageLease,
     retained: StorageLease,
 }
 
+enum NominalOrigin<'id> {
+    ClosedProduct,
+    ModelRecord,
+    Union(&'id SelectedSourceUnionRow),
+}
+
 impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
     fn enqueue(&mut self, ty: &'a ValueType, position: Option<usize>) -> Result<'a, ShapeId> {
+        let exact = self.exact_map_slot(position);
         let nominal = match ShapeInput::from_exact(ty) {
             ShapeInput::Composite(key) => Some(key),
             _ => None,
         };
         if let Some(key) = nominal {
-            for (seen, id, enclosing) in &self.nominal {
+            for (seen, id, enclosing, same_slot) in &self.nominal {
                 self.bounds.poll()?;
-                if *seen == key && self.encloses(*enclosing, position)? {
+                if *seen == key && *same_slot == exact && self.encloses(*enclosing, position)? {
                     return Ok(*id);
                 }
             }
@@ -195,12 +270,24 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         if let Some(key) = nominal {
             push(
                 &mut self.nominal,
-                (key, id, position),
+                (key, id, position, exact),
                 &mut self.scratch,
                 self.storage,
             )?;
         }
         Ok(id)
+    }
+
+    fn exact_map_slot(&self, position: Option<usize>) -> bool {
+        // Exact's map admission checks the direct key and value against their
+        // exact descriptors. FR-359's conformance rule for the fields inside
+        // an admitted record still applies to those nested slots.
+        position.is_some_and(|position| {
+            matches!(
+                self.positions[position].step,
+                DomainStep::Key | DomainStep::Value
+            )
+        })
     }
 
     fn encloses(&self, ancestor: Option<usize>, mut position: Option<usize>) -> Result<'a, bool> {
@@ -248,10 +335,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         retain::<FieldInput<'_>>(&mut self.retained, fields.len())?;
         let mut projected = Vec::new();
         for field in fields {
-            self.bounds.poll()?;
-            let position = self.position(DomainStep::Field(field.identity), parent)?;
-            let shape = self.enqueue(field.ty, Some(position))?;
-            let projected_field = self.builder.field(field.identity, shape, field.presence)?;
+            let projected_field = self.field(*field, parent)?;
             push(
                 &mut projected,
                 projected_field,
@@ -262,7 +346,14 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
         Ok(projected.into_boxed_slice())
     }
 
-    fn shape(&mut self, ty: &'a ValueType) -> Result<'a, Shape<'a>> {
+    fn field(&mut self, field: DeclaredField<'a>, parent: Option<usize>) -> Result<'a, Field> {
+        self.bounds.poll()?;
+        let position = self.position(DomainStep::Field(field.identity), parent)?;
+        let shape = self.enqueue(field.ty, Some(position))?;
+        Ok(self.builder.field(field.identity, shape, field.presence)?)
+    }
+
+    fn shape(&mut self, id: ShapeId, ty: &'a ValueType) -> Result<'a, Shape<'a>> {
         let missing = || Diagnostic::new(DiagnosticCode::MissingMember);
         Ok(match ShapeInput::from_exact(ty) {
             ShapeInput::Bool => Shape::Bool,
@@ -284,29 +375,53 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     ]),
                 }
             }
-            ShapeInput::Composite(key) => match self.nominal(key)? {
-                Nominal::Product(declaration, fields) => Shape::Product {
-                    declaration,
-                    fields: self.fields(fields, self.position)?,
-                },
-                Nominal::Sum(declaration, members) => {
-                    retain::<super::Arm>(&mut self.retained, members.len())?;
-                    let mut arms = Vec::new();
-                    for (position, arm) in members.iter().enumerate() {
-                        let ordinal = u32::try_from(position)
-                            .map_err(|_| Diagnostic::new(DiagnosticCode::Capacity))?;
-                        let position =
-                            self.position(DomainStep::Alternative(ordinal), self.position)?;
-                        let fields = self.fields(arm.fields, Some(position))?;
-                        let arm = self.builder.arm(ordinal, fields)?;
-                        push(&mut arms, arm, &mut self.scratch, self.storage)?;
+            ShapeInput::Composite(key) => {
+                match self.nominal(self.declarations.exact_identities(), key)? {
+                    (
+                        Nominal::Product(ProductDeclaration::Record(declaration), fields),
+                        NominalOrigin::ModelRecord,
+                    ) => self.record_family(key, declaration, fields)?,
+                    (Nominal::Product(declaration, fields), NominalOrigin::ClosedProduct) => {
+                        Shape::Product {
+                            declaration,
+                            fields: self.fields(fields, self.position)?,
+                        }
                     }
-                    Shape::Sum {
-                        declaration,
-                        arms: arms.into_boxed_slice(),
+                    (Nominal::Sum(declaration, members), NominalOrigin::Union(original)) => {
+                        retain::<super::Arm>(&mut self.retained, members.len())?;
+                        let mut arms = Vec::new();
+                        for (position, arm) in members.iter().enumerate() {
+                            let ordinal = u32::try_from(position)
+                                .map_err(|_| Diagnostic::new(DiagnosticCode::Capacity))?;
+                            let position =
+                                self.position(DomainStep::Alternative(ordinal), self.position)?;
+                            let fields = self.fields(arm.fields, Some(position))?;
+                            let mut arm = self.builder.arm(ordinal, fields)?;
+                            let original = &original.members[ordinal as usize];
+                            arm.member =
+                                Some(copy_member(&original.member, self.bounds, self.storage)?);
+                            let mut clock_places = Vec::new();
+                            retain::<u64>(&mut self.retained, original.clock_payload.len())?;
+                            for clock in &original.clock_payload {
+                                self.bounds.poll()?;
+                                push(
+                                    &mut clock_places,
+                                    clock.ordinal,
+                                    &mut self.scratch,
+                                    self.storage,
+                                )?;
+                            }
+                            arm.clock_places = clock_places.into_boxed_slice();
+                            push(&mut arms, arm, &mut self.scratch, self.storage)?;
+                        }
+                        Shape::Sum {
+                            declaration,
+                            arms: arms.into_boxed_slice(),
+                        }
                     }
+                    _ => return Err(missing().into()),
                 }
-            },
+            }
             ShapeInput::Collection(domain) => Shape::Seq {
                 elem: self.child(domain.element(), DomainStep::Element)?,
                 size: size(domain.bound()),
@@ -327,7 +442,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 self.sequence(ScalarLaw::Unicode(UnicodeProfile::Raw), Size::Mathematical)?
             }
             ShapeInput::Bytes => self.sequence(ScalarLaw::Octet, Size::Mathematical)?,
-            ShapeInput::Json => self.json()?,
+            ShapeInput::Json => self.json(id)?,
             ShapeInput::Ref(target) => {
                 let domain = self
                     .declarations
@@ -337,22 +452,135 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 Shape::Ref(domain)
             }
             ShapeInput::Population(cap) => {
-                let (object, key) = self
-                    .declarations
-                    .population(self.site(ty))?
-                    .ok_or_else(missing)?;
-                Shape::Population {
-                    object: self.child(object, DomainStep::PopulationObject)?,
-                    cap: size(cap.map(|max| {
-                        CardinalityBound::new(0, max).expect("valid population capacity")
-                    })),
-                    key,
+                if self.position.is_none()
+                    && self.read.binding().and_then(ReadBinding::population).is_some()
+                {
+                    let domain = self
+                        .declarations
+                        .named_population(self.site(ty))?
+                        .ok_or_else(missing)?;
+                    self.population_shape(domain.population(), domain.target(), cap, |work| {
+                        work.finish(Shape::Ref(domain))
+                    })?
+                } else {
+                    let (object, key) = self
+                        .declarations
+                        .population(self.site(ty))?
+                        .ok_or_else(missing)?;
+                    let ValueType::Reference(target) = object else {
+                        return Err(missing().into());
+                    };
+                    self.population_shape(key, target, cap, |work| {
+                        work.child(object, DomainStep::PopulationObject)
+                    })?
                 }
             }
         })
     }
 
-    fn nominal(&self, key: &NodeKey) -> Result<'a, Nominal<'a>> {
+    fn population_shape(
+        &mut self,
+        key: &'a PopulationId,
+        target: &EffectiveId,
+        capacity: Option<u64>,
+        object: impl FnOnce(&mut Self) -> Result<'a, ShapeId>,
+    ) -> Result<'a, Shape<'a>> {
+        let objects = self.population_objects(key, target)?;
+        let relationships = self.population_relationships(key, target)?;
+        Ok(Shape::Population {
+            object: object(self)?,
+            cap: size(capacity.map(|max| {
+                CardinalityBound::new(0, max).expect("valid population capacity")
+            })),
+            key,
+            observation: self.declarations.population_observation(key),
+            objects,
+            relationships,
+        })
+    }
+
+    fn population_relationships(
+        &mut self,
+        key: &PopulationId,
+        target: &EffectiveId,
+    ) -> Result<'a, Box<[PopulationRelationship<'a>]>> {
+        let declarations = self.declarations;
+        let mut relationships = Vec::new();
+        declarations.population_relationships(
+            self.read.occurrence(),
+            key,
+            target,
+            &mut |declaration, complete, links| {
+                let mut projected = Vec::new();
+                for link in links {
+                    self.bounds.poll()?;
+                    retain::<RelationshipLink<'_>>(&mut self.retained, 1)?;
+                    push(&mut projected, link, &mut self.scratch, self.storage)?;
+                }
+                if complete.is_none() && !projected.is_empty() {
+                    return Err(Diagnostic::new(DiagnosticCode::InvalidProgram).into());
+                }
+                retain::<PopulationRelationship<'_>>(&mut self.retained, 1)?;
+                push(
+                    &mut relationships,
+                    PopulationRelationship {
+                        declaration,
+                        complete,
+                        links: projected.into_boxed_slice(),
+                    },
+                    &mut self.scratch,
+                    self.storage,
+                )?;
+                Ok(())
+            },
+        )?;
+        Ok(relationships.into_boxed_slice())
+    }
+
+    fn population_objects(
+        &mut self,
+        key: &PopulationId,
+        target: &EffectiveId,
+    ) -> Result<'a, Box<[PopulationObject<'a>]>> {
+        let declarations = self.declarations;
+        let mut objects = Vec::new();
+        let population = self.position(DomainStep::PopulationObject, self.position)?;
+        declarations.population_objects(
+            self.read.occurrence(),
+            key,
+            target,
+            &mut |concrete, fields| {
+                self.bounds.poll()?;
+                let position =
+                    self.position(DomainStep::ConcreteObject(concrete), Some(population))?;
+                let mut projected = Vec::new();
+                for field in fields {
+                    retain::<Field>(&mut self.retained, 1)?;
+                    retain::<FieldInput<'_>>(&mut self.retained, 1)?;
+                    let field = self.field(field?, Some(position))?;
+                    push(&mut projected, field, &mut self.scratch, self.storage)?;
+                }
+                retain::<PopulationObject<'_>>(&mut self.retained, 1)?;
+                push(
+                    &mut objects,
+                    PopulationObject {
+                        concrete,
+                        fields: projected.into_boxed_slice(),
+                    },
+                    &mut self.scratch,
+                    self.storage,
+                )?;
+                Ok(())
+            },
+        )?;
+        Ok(objects.into_boxed_slice())
+    }
+
+    fn nominal<'id>(
+        &self,
+        identities: &'id SelectedExactIdentities,
+        key: &NodeKey,
+    ) -> Result<'a, (Nominal<'a>, NominalOrigin<'id>)> {
         let missing = || Diagnostic::new(DiagnosticCode::MissingMember);
         let invalid = || Diagnostic::new(DiagnosticCode::InvalidProgram);
         let nominal = self.declarations.nominal(key).ok_or_else(missing)?;
@@ -362,15 +590,12 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 _,
             )
             | Nominal::Sum(SumDeclaration::Union(declaration), _) => declaration,
-            Nominal::Sum(SumDeclaration::Option | SumDeclaration::Json, _) => {
-                return Err(invalid().into())
-            }
+            Nominal::Sum(
+                SumDeclaration::Option | SumDeclaration::Json | SumDeclaration::RecordFamily(_),
+                _,
+            ) => return Err(invalid().into()),
         };
-        if declaration.site().role != CheckedOccurrenceRole::Declaration {
-            return Err(invalid().into());
-        }
         self.builder.require_origin(declaration)?;
-        let identities = self.declarations.exact_identities();
         for row in identities.source_record_rows() {
             self.bounds.poll()?;
             if &row.record_key == key {
@@ -378,7 +603,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 else {
                     return Err(invalid().into());
                 };
-                if declaration.package().structural_key(declaration.node())
+                if declaration.site().role != CheckedOccurrenceRole::Declaration
+                    || declaration.package().structural_key(declaration.node())
                     != Some(&row.structural_node)
                     || fields.len() != row.members.len()
                 {
@@ -407,7 +633,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                         return Err(invalid().into());
                     }
                 }
-                return Ok(nominal);
+                // The checked source grammar gives record declarations only
+                // fields. Inherited by-value records come from selected models.
+                return Ok((nominal, NominalOrigin::ClosedProduct));
             }
         }
         for row in identities.source_tuple_rows() {
@@ -417,7 +645,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 else {
                     return Err(invalid().into());
                 };
-                if declaration.package().structural_key(declaration.node())
+                if declaration.site().role != CheckedOccurrenceRole::Declaration
+                    || declaration.package().structural_key(declaration.node())
                     != Some(&row.structural_node)
                     || fields.len() != row.positions.len()
                 {
@@ -439,7 +668,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                         return Err(invalid().into());
                     }
                 }
-                return Ok(nominal);
+                return Ok((nominal, NominalOrigin::ClosedProduct));
             }
         }
         for row in identities.source_union_rows() {
@@ -448,7 +677,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 let Nominal::Sum(SumDeclaration::Union(declaration), arms) = nominal else {
                     return Err(invalid().into());
                 };
-                if declaration.package().structural_key(declaration.node())
+                if declaration.site().role != CheckedOccurrenceRole::Declaration
+                    || declaration.package().structural_key(declaration.node())
                     != Some(&row.structural_node)
                     || arms.len() != row.members.len()
                 {
@@ -456,9 +686,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                 }
                 for (arm, original) in arms.iter().zip(&row.members) {
                     self.bounds.poll()?;
-                    if !original.clock_payload.is_empty()
-                        || arm.fields.len() != original.payload.len()
-                    {
+                    if arm.fields.len() != original.payload.len() {
                         return Err(missing().into());
                     }
                     for (position, (field, ty)) in
@@ -474,7 +702,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                         }
                     }
                 }
-                return Ok(nominal);
+                return Ok((nominal, NominalOrigin::Union(row)));
             }
         }
         for row in identities.declaration_rows() {
@@ -486,8 +714,13 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             let Nominal::Product(ProductDeclaration::Record(declaration), fields) = nominal else {
                 return Err(invalid().into());
             };
-            if declaration.package().structural_key(declaration.node())
-                != Some(&row.structural_node)
+            if declaration.site().role != CheckedOccurrenceRole::Generated
+                || !matches!(
+                    &declaration.original().owner,
+                    Some(CheckedNodeOwner::Model { identity, node })
+                        if identity == &row.selected_document && node == &row.original_identity
+                )
+                || declaration.package().structural_key(declaration.node()) != Some(&row.structural_node)
             {
                 return Err(invalid().into());
             }
@@ -506,26 +739,144 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     }
                 })?;
             let original = projected.record_view().ok_or_else(missing)?;
-            if original.fields().len() != fields.len() {
-                return Err(invalid().into());
-            }
-            for (position, (field, original)) in fields.iter().zip(original.fields()).enumerate() {
-                self.bounds.poll()?;
-                let presence = match original.presence() {
-                    filament_exact::Presence::Required => Presence::Required,
-                    filament_exact::Presence::Optional => Presence::OptionalNullable,
-                };
-                if field.ty != original.value_type()
-                    || field.presence != presence
-                    || !matches!(field.identity, FieldInput::Named { declaration: owner, name, position: ordinal }
-                        if owner.same(declaration) && name == original.name() && ordinal as usize == position)
-                {
-                    return Err(invalid().into());
-                }
-            }
-            return Ok(nominal);
+            self.model_record_fields(declaration, fields, original)?;
+            return Ok((nominal, NominalOrigin::ModelRecord));
         }
         Err(missing().into())
+    }
+
+    fn model_record_fields(
+        &self,
+        declaration: Occurrence<'a>,
+        fields: &[DeclaredField<'a>],
+        original: &SelectedRecordView,
+    ) -> Result<'a, ()> {
+        let invalid = || Diagnostic::at(DiagnosticCode::InvalidProgram, declaration);
+        if original.fields().len() != fields.len() {
+            return Err(invalid().into());
+        }
+        let mut previous = None;
+        for (position, field) in fields.iter().enumerate() {
+            self.bounds.poll()?;
+            let FieldInput::Named { declaration: owner, name, position: ordinal } = field.identity
+            else {
+                return Err(invalid().into());
+            };
+            if !owner.same(declaration) || ordinal as usize != position {
+                return Err(invalid().into());
+            }
+            let mut found = None;
+            for declared in original.fields() {
+                self.bounds.poll()?;
+                if declared.name() == name {
+                    found = Some(declared);
+                    break;
+                }
+            }
+            let declared = found.ok_or_else(invalid)?;
+            // Native Exact record slots use each effective field's original
+            // declaration key, including inherited fields and redefinitions.
+            if previous.is_some_and(|previous| previous >= declared.ir_identity()) {
+                return Err(invalid().into());
+            }
+            previous = Some(declared.ir_identity());
+            let presence = match declared.presence() {
+                filament_exact::Presence::Required => Presence::Required,
+                filament_exact::Presence::Optional => Presence::OptionalNullable,
+            };
+            if field.ty != declared.value_type() || field.presence != presence {
+                return Err(invalid().into());
+            }
+        }
+        Ok(())
+    }
+
+    fn record_family(
+        &mut self,
+        original: &NodeKey,
+        declaration: Occurrence<'a>,
+        fields: &'a [DeclaredField<'a>],
+    ) -> Result<'a, Shape<'a>> {
+        if self.exact_map_slot(self.position) {
+            return Ok(Shape::Product {
+                declaration: ProductDeclaration::Record(declaration),
+                fields: self.fields(fields, self.position)?,
+            });
+        }
+        let mut descendants = Vec::new();
+        let complete = self.declarations.record_descendants(
+            original,
+            self.bounds,
+            self.storage,
+            &mut |descendant| {
+                self.bounds.poll()?;
+                if &descendant == original {
+                    return Err(Diagnostic::at(DiagnosticCode::DuplicateMember, declaration).into());
+                }
+                for previous in &descendants {
+                    self.bounds.poll()?;
+                    if previous == &descendant {
+                        return Err(
+                            Diagnostic::at(DiagnosticCode::DuplicateMember, declaration).into()
+                        );
+                    }
+                }
+                push(
+                    &mut descendants,
+                    descendant,
+                    &mut self.scratch,
+                    self.storage,
+                )?;
+                Ok(())
+            },
+        )?;
+        if !complete {
+            return Err(Diagnostic::at(DiagnosticCode::MissingMember, declaration).into());
+        }
+        if descendants.is_empty() {
+            return Ok(Shape::Product {
+                declaration: ProductDeclaration::Record(declaration),
+                fields: self.fields(fields, self.position)?,
+            });
+        }
+
+        let members = descendants
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| Diagnostic::new(DiagnosticCode::Capacity))?;
+        retain::<super::Arm>(&mut self.retained, members)?;
+        let mut arms = Vec::new();
+        let initial = self.record_arm(0, original.clone(), fields)?;
+        push(&mut arms, initial, &mut self.scratch, self.storage)?;
+        for (index, key) in descendants.into_iter().enumerate() {
+            self.bounds.poll()?;
+            let position = u32::try_from(index + 1)
+                .map_err(|_| Diagnostic::at(DiagnosticCode::Capacity, declaration))?;
+            let (Nominal::Product(ProductDeclaration::Record(_), fields), _) =
+                self.nominal(self.declarations.exact_identities(), &key)?
+            else {
+                return Err(Diagnostic::at(DiagnosticCode::InvalidProgram, declaration).into());
+            };
+            let arm = self.record_arm(position, key, fields)?;
+            push(&mut arms, arm, &mut self.scratch, self.storage)?;
+        }
+        Ok(Shape::Sum {
+            declaration: SumDeclaration::RecordFamily(declaration),
+            arms: arms.into_boxed_slice(),
+        })
+    }
+
+    fn record_arm(
+        &mut self,
+        tag: u32,
+        key: NodeKey,
+        fields: &'a [DeclaredField<'a>],
+    ) -> Result<'a, super::Arm> {
+        let position = self.position(DomainStep::Alternative(tag), self.position)?;
+        let fields = self.fields(fields, Some(position))?;
+        let mut arm = self.builder.arm(tag, fields)?;
+        arm.record = Some(key);
+        Ok(arm)
     }
 
     fn sequence(&mut self, scalar: ScalarLaw<'a>, size: Size) -> Result<'a, Shape<'a>> {
@@ -545,14 +896,14 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
 
     fn reserve_shape(&mut self) -> Result<'a, ShapeId> {
         retain::<Shape<'_>>(&mut self.retained, 1)?;
+        retain::<Option<&ValueType>>(&mut self.retained, 1)?;
         Ok(self.builder.reserve_shape()?)
     }
 
-    fn json(&mut self) -> Result<'a, Shape<'a>> {
+    fn json(&mut self, value: ShapeId) -> Result<'a, Shape<'a>> {
         retain::<super::Arm>(&mut self.retained, 6)?;
         retain::<Field>(&mut self.retained, 5)?;
         retain::<FieldInput<'_>>(&mut self.retained, 5)?;
-        let value = self.reserve_shape()?;
         let text = self.sequence(ScalarLaw::Unicode(UnicodeProfile::Raw), Size::Mathematical)?;
         let key = self.finish(text)?;
         let object = self.finish(Shape::Map {
@@ -574,17 +925,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
                     .field(FieldInput::BuiltinPayload(0), shape, Presence::Required)?;
             arms.push(self.builder.arm(position, Box::new([field]))?);
         }
-        self.builder.define_shape(
-            value,
-            Shape::Sum {
-                declaration: SumDeclaration::Json,
-                arms: arms.into_boxed_slice(),
-            },
-        )?;
-        Ok(Shape::Map {
-            key,
-            val: value,
-            size: Size::Mathematical,
+        Ok(Shape::Sum {
+            declaration: SumDeclaration::Json,
+            arms: arms.into_boxed_slice(),
         })
     }
 }
@@ -601,6 +944,27 @@ fn retain<T>(lease: &mut StorageLease, count: usize) -> std::result::Result<(), 
         })
     })?;
     lease.resize(bytes)
+}
+
+pub(crate) fn copy_member(
+    member: &UnionMember,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> std::result::Result<UnionMember, Stop> {
+    let name = member.identifier();
+    let _scratch = storage.reserve(name.len() as u64)?;
+    let mut copy = String::new();
+    copy.try_reserve_exact(name.len()).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: name.len(),
+        })
+    })?;
+    // Poll while copying instead of relying on one potentially large memcpy.
+    for character in name.chars() {
+        bounds.poll()?;
+        copy.push(character);
+    }
+    UnionMember::construct(member.declaration().clone(), copy, bounds, storage)
 }
 
 fn push<T>(

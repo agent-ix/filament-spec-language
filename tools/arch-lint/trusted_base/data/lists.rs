@@ -954,3 +954,11 @@ pub(super) const B17: &[&str] = &[
     "fsl_eval::value::stop::refused",
     "fsl_eval::value::stop::undefined",
 ];
+/// B-18 is limited to the checked package and function projections.
+pub(super) const B18_TYPE_ITEMS: &[&str] = &["fsl_proof_ir::term::producer::CheckedOperation"];
+pub(super) const B18: &[&str] = &[
+    "fsl_proof_ir::term::producer::CheckedOperation::context",
+    "fsl_proof_ir::term::producer::CheckedOperation::operation",
+    "fsl_proof_ir::term::producer::checked_function_parts",
+    "fsl_proof_ir::term::producer::checked_operation",
+];

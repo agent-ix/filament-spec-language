@@ -916,6 +916,7 @@ fn update_binding() -> AuthoredBinding {
             .expect("an identifier"),
         },
         value: FrameBinding {
+            adapters: Default::default(),
             function: RustPath::new("store::update"),
             receiver: RustReceiver::SelfValue,
             parameters: BTreeMap::new(),

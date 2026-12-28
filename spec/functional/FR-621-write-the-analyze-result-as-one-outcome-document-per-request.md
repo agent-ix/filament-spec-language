@@ -545,6 +545,44 @@ Missing, extra, duplicate, swapped, rejected and other-item evidence SHALL
 refuse. A recorded acceptance or tool label does not authorize the proof.
 The same rule applies to fresh `prove` and persisted `analyze` readback.
 
+### Authored exact numeric induction
+
+An admitted FR-1064 Rational or exact Decimal induction SHALL use the same
+authored-induction certificate and result route as integer induction. Its
+`certificate.document.format` SHALL be `authored-induction-smt/2`. The
+encoding, proof parts, original scope members, structural node IDs, outer
+certificate identity and certified basis retain the spellings above. A
+mathematical integer induction SHALL continue to use
+`authored-induction-smt/1` with its existing closed scope and byte encoding.
+The reader SHALL dispatch by format and check it against the original
+selected induction domain. An unknown format or a format for another domain
+SHALL refuse before proof credit.
+
+The closed scope for `authored-induction-smt/2` SHALL also require
+`identities` and `equality`. Each is a closed object with exactly `name`
+and `sha256`, using the same lowercase SHA-256 representation as `input`.
+The names SHALL be `identities.json` and `equality.json`, respectively.
+Each digest SHALL cover the exact original file bytes retained through the
+selected item's `HandoffSupply`. The source route SHALL use the sidecars
+from the original checked emission admitted for that request. The package
+route SHALL use the sidecars from the original admitted handoff. The
+certificate carries the two identities. Its verification SHALL use the
+original supplied bytes and compare both identities before reconstructing
+either query. Missing, unjoinable, mismatched or swapped sidecars SHALL
+refuse, including a byte change that preserves the parsed rows.
+
+Live settlement and cold readback SHALL independently reconstruct both
+canonical exact queries from the original checked occurrence and the
+admitted sidecars. They SHALL compare both carried queries byte for byte
+and accept certification only after both proofs verify under the existing
+FR-314 rules. `Unverifiable` SHALL retain its typed refusal with no proof
+credit. The caller's original intake, hashing and reconstruction
+allowances SHALL apply to both sidecars and the checked selection. The
+existing certificate byte and edge limits SHALL apply cumulatively over
+Base and Step. A stop SHALL keep its original typed bound or cancellation
+cause. Cold readback SHALL use the existing persisted route without
+provider execution, fresh sidecar emission or new solver evidence.
+
 ### Retained recording rows after contextual acquisition refusal
 
 When the original admitted computation has retained an independently admitted
@@ -714,6 +752,7 @@ The Counter fixture is FR-620's.
 | FR-621-AC-48 | An accepted authored induction certificate round-trips from checked source and compiled package with basis `inductive` depth zero. Cold readback opens each original input in a fresh checker context with no provider execution or fresh producer result. A valid proof of another obligation's query, carried with the selected occurrence's scope, gives `QueryMismatch` in live settlement and cold readback. Removing either part or substituting the scope, another query, a malformed proof, extra fields, or an unchecked rule does not authorize a certified result. | Test |
 | FR-621-AC-49 | A supported first-party linked SMT proof round-trips with its exact `cross_check` and primary proof basis and certification. Cover an uncertified proof with Z3 agreement and a certified authored induction from checked source and compiled package with a Z3 `inconclusive` comparison. An extra or missing member, another tool, an unknown verdict, an uncertified proved result with a disagreeing verdict, a comparison on a non-proved result, or a foreign provider refuses. A changed request or rejected primary certificate continues to refuse with the comparison present. | Test |
 | FR-621-AC-50 | Native result accounting exposes the exact alternate tool name and version when the selected linked SMT item starts a Z3 query. A checked proof, a disagreement, caller cancellation, caller deadline and backend expiry retain it when the alternate query started. A pre-launch refusal omits it. An otherwise supported stored result reads back with the same typed observation through the freshly admitted linked route with both executables unavailable, with the original basis, certification and primary evidence checks intact. Omitted older values remain absent. A null, positional array, extra or missing member, empty version, another tool, wrong request, process provider, or disposition attribution refuses. An invalid required primary certificate still refuses with the member present. | Test |
+| FR-621-AC-51 | Rational and exact Decimal authored induction select `authored-induction-smt/2` and bind the distinct SHA-256 identities of both original handoff sidecars. Matching scope and query bytes reach the existing checker in live settlement and offline readback. Unknown versions, integer evidence carried as `/2`, exact evidence carried as `/1`, and extra, duplicate or missing scope members refuse. Omitting either supplied sidecar, swapping the pair, or replacing either file with different bytes refuses before proof credit, including when replacement bytes decode to equivalent rows. A mismatched carried query refuses, and a paired proof with an unchecked command retains `Unverifiable`. Only two independently verified parts can authorize certification. One-below cumulative proof byte or edge limits and original sidecar-admission exhaustion retain their typed stop. The integer `/1` round-trip retains its byte encoding. | Test |
 
 ## Dependencies
 
