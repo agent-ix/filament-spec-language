@@ -2613,6 +2613,149 @@ object O { w: W; d: Clock; q: Sequence<Clock>[0, 3]; p: P; u: U; operation arm(x
 time O dense unit ms;
 ";
 
+#[trace("FSpec-FR-840-AC-5", "FR-531-AC-34")]
+#[test]
+fn shared_union_transport_keeps_clock_declarations_separate_from_active_data() {
+    use filament_contract_model::{CheckedOccurrenceRole, SelectedExactIdentities};
+    use filament_exact::{PopulationId, ValueType};
+    use fsl_proof_ir::rule::RuleKind;
+    use fsl_proof_ir::shape::{
+        Declarations, DeclaredArm, DeclaredField, DomainSite, FieldInput, Nominal, Presence,
+        ReferenceDomain, Shape, SumDeclaration,
+    };
+    use fsl_proof_ir::term::{
+        checked_function_parts, original_reads, prepare_member, Bounds, Invocation,
+        MemberOrigin, MemberSource, Occurrence, ProofRefusal, ReadSite,
+    };
+    use fsl_proof_ir::transport::{reify_node, ActiveField, ActiveNode, ReifiedValue};
+
+    struct Source<'a> {
+        function: Occurrence<'a>,
+        identities: &'a SelectedExactIdentities,
+        union: Occurrence<'a>,
+        key: &'a filament_exact::NodeKey,
+        arms: &'a [DeclaredArm<'a>],
+        reads: [ReadSite<'a>; 2],
+        bounds: Bounds,
+    }
+
+    impl<'a> Declarations<'a> for Source<'a> {
+        fn exact_identities(&self) -> &SelectedExactIdentities {
+            self.identities
+        }
+
+        fn nominal(&self, key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
+            (key == self.key).then_some(Nominal::Sum(SumDeclaration::Union(self.union), self.arms))
+        }
+
+        fn reference(
+            &self,
+            _: DomainSite<'_, 'a>,
+        ) -> Result<Option<ReferenceDomain<'a>>, ProofRefusal<'a>> {
+            Ok(None)
+        }
+
+        fn population(
+            &self,
+            _: DomainSite<'_, 'a>,
+        ) -> Result<Option<(&'a ValueType, &'a PopulationId)>, ProofRefusal<'a>> {
+            Ok(None)
+        }
+    }
+
+    impl<'a> MemberSource<'a, (), ()> for Source<'a> {
+        type Declarations = Self;
+
+        fn declarations(&self) -> &Self { self }
+        fn selection(&self) -> Option<MemberOrigin<'a>> {
+            Some(MemberOrigin::Function(self.function))
+        }
+        fn original(&self) -> Occurrence<'a> { self.function }
+        fn kind(&self) -> RuleKind { RuleKind::Function }
+        fn bounds(&self) -> &Bounds { &self.bounds }
+        fn reads(&self) -> &[ReadSite<'a>] { &self.reads }
+        fn invocation(&self) -> &Invocation<'a, (), ()> { &Invocation::InputsOnly }
+    }
+
+    let source = format!(
+        "{}function observe using P (u: U): Boolean pure {{ true }}\n",
+        CLOCK_ENTRIES.replace("armed(Clock)", "armed(Clock, Integer)"),
+    );
+    let (_, package, bytes) = admitted_identity_file(&source);
+    let (bounds, storage) = crate::emit::tests::execution();
+    let rows = crate::ReadIdentityRows::read(&bytes, &package, &bounds, &storage).unwrap();
+    let identities = rows.selected(&package, &bounds, &storage).unwrap();
+    let [union] = identities.source_union_rows() else {
+        panic!("the source has one checked clock union");
+    };
+    let declaration = |id| {
+        let node = package.resolved_graph().nodes.iter().find(|node| {
+            &node.node_id == id || package.structural_key(&node.node_id) == Some(id)
+        }).unwrap();
+        let site = node.occurrences.iter()
+            .find(|site| site.role == CheckedOccurrenceRole::Declaration).unwrap();
+        Occurrence::from_checked(&package, &node.node_id, site).unwrap()
+    };
+    let union_declaration = declaration(&union.structural_node);
+    let function_node = package.resolved_graph().nodes.iter().find(|node| {
+        checked_function_parts(&node.body).is_some()
+    }).unwrap();
+    let function = declaration(&function_node.node_id);
+    let fields: Vec<Vec<_>> = union.members.iter()
+        .map(|member| member.payload.iter().enumerate().map(|(position, ty)| DeclaredField {
+            identity: FieldInput::Position {
+                declaration: union_declaration,
+                position: u32::try_from(position).unwrap(),
+            },
+            ty,
+            presence: Presence::Required,
+        }).collect())
+        .collect();
+    let arms: Vec<_> = fields.iter().map(|fields| DeclaredArm { fields }).collect();
+    let census = original_reads(
+        MemberOrigin::Function(function), RuleKind::Function, function,
+        &Invocation::<(), ()>::InputsOnly, &bounds, &storage,
+    ).unwrap();
+    let input = census.bindings().next().unwrap();
+    let domain = package.project_exact_type_bounded(input.target(), &identities, &bounds, &storage).unwrap();
+    let condition = census.condition();
+    let source = Source {
+        function,
+        identities: &identities,
+        union: union_declaration,
+        key: &union.type_handle,
+        arms: &arms,
+        reads: [
+            input.project(domain.value_type()).unwrap(),
+            ReadSite::project(condition.original(), condition.phase(), 0, condition.path(), &ValueType::Boolean),
+        ],
+        bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
+    };
+    let prepared = prepare_member(&source, &bounds, &storage).unwrap();
+    let program = prepared.program();
+    let input = program.reads().next().unwrap().shape();
+    let Some(Shape::Sum { arms, .. }) = program.shape(input) else {
+        panic!("the input keeps its original union");
+    };
+    assert_eq!(arms[0].clock_places(), [0]);
+    let [data] = arms[0].payload() else { panic!("one actual data field"); };
+    let exact = ReifiedValue::leaf(
+        program, data.shape(), filament_exact::Value::Integer(filament_exact::Integer::from(7_i64)),
+        &bounds, &storage,
+    ).unwrap();
+    let value = reify_node(
+        program, input, ActiveNode::Arm(arms[0].tag(), &[ActiveField::Present(data.name(), &exact)]),
+        &bounds, &storage,
+    ).unwrap();
+    assert!(matches!(value.exact(),
+        filament_exact::Value::Union(armed)
+            if matches!(armed.payload(), [filament_exact::Value::Integer(value)]
+                if *value == filament_exact::Integer::from(7_i64))
+    ));
+    assert!(arms[1].clock_places().is_empty());
+    assert!(arms[1].payload().is_empty());
+}
+
 #[trace("FR-531-AC-34", "TC-1331")]
 #[test]
 fn the_identity_file_carries_data_and_clock_member_entries() {
