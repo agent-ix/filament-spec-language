@@ -160,6 +160,12 @@ impl GenerateExecutor for Recorder {
                 claim.occurrence().origin().role().as_str()
             );
             if dispatch.item().claim == "Small" {
+                dispatch
+                    .with_proof_reader(|reader| {
+                        assert!(std::ptr::eq(reader.package(), prepared.checked_package()));
+                        assert!(reader.identities().is_some());
+                    })
+                    .expect("the package hands its original witnesses to the proof reader");
                 assert!(matches!(
                     job.source(),
                     fsl_package::proof::ProofSource::Function(_)

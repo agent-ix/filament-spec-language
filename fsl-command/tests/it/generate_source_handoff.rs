@@ -214,6 +214,12 @@ impl GenerateExecutor for Executor {
         dispatch: &GenerateDispatch<'_>,
     ) -> GenerateExecution {
         self.dispatched = true;
+        dispatch
+            .with_proof_reader(|reader| {
+                assert!(std::ptr::eq(reader.package(), prepared.checked_package()));
+                assert!(reader.identities().is_some());
+            })
+            .expect("the original emission lends its checked proof reader");
         if matches!(self.input, TestInput::OriginalModel) {
             let Some(GenerateProofTarget::Checked(fsl_package::proof::ProofTarget::Invariant {
                 subject,

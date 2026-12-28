@@ -8,7 +8,9 @@ use filament_exact::{Bounds, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::proof::{Occurrence, ProofJob, ProofSelectionRefusal, ProofTarget};
-use fsl_package::{BareSupply, ReadEqualityRows, ReadIdentityRows};
+use fsl_package::{
+    BarePackage, BareSupply, IdentityFileRefusal, ReadEqualityRows, ReadIdentityRows,
+};
 use std::sync::Arc;
 
 use super::{
@@ -166,6 +168,7 @@ pub(super) fn prepare_dispatch<'a>(
         claim,
         proof,
         proof_target,
+        proof_source: source,
         bounds: rows.bounds,
         storage: rows.storage,
         limits,
@@ -189,6 +192,7 @@ pub struct GenerateDispatch<'a> {
     pub(super) claim: &'a GenerateClaimContext,
     pub(super) proof: Option<ProofJob<'a>>,
     pub(super) proof_target: Option<GenerateProofTarget<'a>>,
+    proof_source: Option<GenerateProofAcquisition<'a>>,
     pub(super) bounds: &'a Bounds,
     pub(super) storage: &'a StorageBudget,
     pub(super) limits: Option<&'a crate::command::limits::CommandLimits>,
@@ -225,6 +229,42 @@ impl<'a> GenerateDispatch<'a> {
         self.proof_target.as_ref()
     }
 
+    /// Lend the selected proof's original reader and its authenticated witnesses.
+    /// The source route uses the retained E4 emission. The package route uses
+    /// the witness rows originally admitted with the request.
+    #[implements("FSpec-FR-840-AC-6", "FSpec-FR-834-AC-6")]
+    pub fn with_proof_reader<T>(
+        &self,
+        read: impl for<'reader> FnOnce(BarePackage<'reader>) -> T,
+    ) -> Result<T, ProofSelectionRefusal> {
+        let proof = self.proof.as_ref().ok_or(ProofSelectionRefusal::Target)?;
+        let package = proof.original().package();
+        let source = self.proof_source.ok_or(ProofSelectionRefusal::Target)?;
+        let (bounds, storage) = self.owner();
+        bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+        match source {
+            GenerateProofAcquisition::Source(handoff) => {
+                let emission = handoff.emitted().emission();
+                let identities = fsl_package::identity_rows(emission, package, bounds, storage)
+                    .map_err(|failure| match failure {
+                        IdentityFileRefusal::Stopped(stop) => ProofSelectionRefusal::Stopped(stop),
+                        IdentityFileRefusal::Rows(failure) => proof_rows_refusal(failure),
+                        _ => ProofSelectionRefusal::ForeignPackage,
+                    })?;
+                let equality = fsl_package::equality_witness(emission, package, bounds, storage)
+                    .map_err(proof_rows_refusal)?;
+                let supply = BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                };
+                join_proof_reader(package, supply, bounds, storage).map(read)
+            }
+            GenerateProofAcquisition::Package(supply) => {
+                join_proof_reader(package, supply, bounds, storage).map(read)
+            }
+        }
+    }
+
     /// The live owners of the original selected request.
     pub const fn owner(&self) -> (&'a Bounds, &'a StorageBudget) {
         (self.bounds, self.storage)
@@ -234,6 +274,33 @@ impl<'a> GenerateDispatch<'a> {
     pub const fn limits(&self) -> Option<&'a crate::command::limits::CommandLimits> {
         self.limits
     }
+}
+
+fn proof_rows_refusal(failure: fsl_package_base::NativeRowError) -> ProofSelectionRefusal {
+    failure.into_stop().map_or(
+        ProofSelectionRefusal::Target,
+        ProofSelectionRefusal::Stopped,
+    )
+}
+
+fn join_proof_reader<'a>(
+    package: &'a filament_contract_model::CheckedPackageV2,
+    supply: BareSupply<'a>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BarePackage<'a>, ProofSelectionRefusal> {
+    let reader = BarePackage::new(package)
+        .with_supply(supply, bounds, storage)
+        .map_err(|failure| {
+            failure.into_stop().map_or(
+                ProofSelectionRefusal::Target,
+                ProofSelectionRefusal::Stopped,
+            )
+        })?;
+    if reader.identities().is_none() {
+        return Err(ProofSelectionRefusal::ForeignPackage);
+    }
+    Ok(reader)
 }
 
 impl<'a> GeneratePackageRequirementRows<'a> {
