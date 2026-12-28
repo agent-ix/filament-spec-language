@@ -19,22 +19,28 @@ use crate::route::TestRoot;
 use crate::state_space_catalogue::{Case, Family};
 
 const CLAIM: &str =
-    "temporal NativeOracle using t over (c: M::Cell) on origin { always holds(false) }\n";
+    "temporal NativeOracle using t over (c: M::Cell) on origin { always holds(c.f0 = 0) }\n";
 
 #[derive(Debug)]
-struct AlwaysTrueLetters;
+struct CounterZeroLetters<'a> {
+    world: &'a crate::graph_world::World,
+}
 
-impl ModelLetters for AlwaysTrueLetters {
+impl ModelLetters for CounterZeroLetters<'_> {
     crate::letters::unguarded!();
 
     fn atom(
         &self,
         _atom: FormulaNodeId,
-        _instance: &ModelInstance,
-        _state: &ModelSimState,
+        instance: &ModelInstance,
+        state: &ModelSimState,
         _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        Ok(AtomReading::True)
+        Ok(if self.world.value(state, &instance.key, "f0") == 0 {
+            AtomReading::True
+        } else {
+            AtomReading::False
+        })
     }
 
     fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::letters::Reads {
@@ -71,6 +77,7 @@ fn outcome(
 ) -> (fsl_replay::ModelCheckOutcome, Arc<AtomicUsize>) {
     let world = checked_case(case);
     let mut subject = world.subject(&["x"]);
+    let letters = CounterZeroLetters { world: &world };
     let calls = Arc::new(AtomicUsize::new(0));
     if native {
         subject.simulation.input = subject
@@ -90,7 +97,7 @@ fn outcome(
             temporal_clock_selections: &[],
             item: ModelCheckItem::Clause {
                 clause: world.package.checked().temporal_clauses()[0].clause(),
-                letters: &AlwaysTrueLetters,
+                letters: &letters,
             },
             max_depth: None,
             limits: ModelCheckLimits {
@@ -120,7 +127,12 @@ fn assert_parity(case: &Case, workers: usize, max_states: usize) {
     );
     eprintln!("case-start {} workers={workers} route=native", case.name);
     let (native, native_calls) = outcome(case, workers, true, max_states);
-    assert_eq!(native_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        native_calls.load(Ordering::Relaxed),
+        1,
+        "the production check path must invoke the native compiler for {} at {workers} workers",
+        case.name,
+    );
     assert_eq!(
         format!("{native:?}"),
         format!("{reference:?}"),
@@ -144,6 +156,15 @@ fn assert_family(family: Family) {
             assert_parity(&case, workers, usize::MAX);
         }
     }
+}
+
+#[test]
+fn native_smallest_counter_grid_matches_reference_at_one_worker() {
+    let case = Case::catalogue()
+        .into_iter()
+        .find(|case| case.name == "counter grid n=1,m=5")
+        .expect("the smallest counter-grid case exists");
+    assert_parity(&case, 1, usize::MAX);
 }
 
 #[test]
