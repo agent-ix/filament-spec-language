@@ -71,6 +71,8 @@ impl CompleteCause {
     pub const WrongModelSelection: Self = Self(fsl_cst::CompleteCause::WrongModelSelection);
     /// A model declaration is malformed.
     pub const MalformedDeclaration: Self = Self(fsl_cst::CompleteCause::MalformedDeclaration);
+    /// A model-unit meaning cannot be preserved in the admitted package.
+    pub const UnpreservedModelMeaning: Self = Self(fsl_cst::CompleteCause::UnpreservedModelMeaning);
     /// A model reference has the wrong exported kind.
     pub const WrongExport: Self = Self(fsl_cst::CompleteCause::WrongExport);
     /// A model declaration is missing.
