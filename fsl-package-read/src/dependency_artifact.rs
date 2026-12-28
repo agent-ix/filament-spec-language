@@ -51,13 +51,30 @@ impl AdmittedDependencyPackage {
         identity: &LibraryName,
     ) -> Option<(Self, &'read Emission)> {
         let (package, emission) = read.dependency_read(identity)?;
-        Some((
+        Some(Self::from_read_emission(package, emission))
+    }
+
+    /// Borrow the original emission of a library admitted during import checking.
+    #[implements("FR-1051-AC-43", "FSpec-FR-840-AC-6")]
+    pub fn from_import_read<'read>(
+        imports: &'read crate::AdmittedPackages,
+        identity: &LibraryName,
+    ) -> Option<(Self, &'read Emission)> {
+        let (package, emission) = imports.import_read(identity)?;
+        Some(Self::from_read_emission(package, emission))
+    }
+
+    fn from_read_emission(
+        package: Arc<CheckedPackageV2>,
+        emission: &Emission,
+    ) -> (Self, &Emission) {
+        (
             Self {
                 package,
                 bytes: emission.package().bytes().into(),
             },
             emission,
-        ))
+        )
     }
 }
 

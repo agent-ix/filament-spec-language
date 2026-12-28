@@ -7,11 +7,11 @@ use crate::{
     AdmittedPackageRead, BarePackage, BareSupply, DependencyArtifact, DependencyJoinRefusal,
     IdentityFileRefusal, NativeJoinFailure, NativeRowError, ReadEqualityRows, ReadIdentityRows,
 };
-use filament_contract_model::{
-    CheckedPackageV2, NativeJoinLocus, NativeJoinLocusSource,
-};
+use filament_contract_model::{CheckedPackageV2, NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Bounds, StorageBudget};
 use fsl_package_read::equality_file::EqualityFileRefusal;
+use fsl_package_read::{dependency_artifact::AdmittedDependencyPackage, AdmittedPackages};
+use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -131,54 +131,91 @@ fn equality_bytes_refusal(
 /// admission is missing.
 #[implements("FR-1051-AC-43")]
 pub fn source_supply(
-        read: &AdmittedPackageRead<'_>,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<SourceSupply, SourceSupplyRefusal> {
-        let root = read.source();
-        let mut dependencies = Vec::new();
-        for selected in root.dependency_selections().keys() {
-            let Some((dependency, emission)) =
-                fsl_package_read::dependency_artifact::AdmittedDependencyPackage::from_source_read(
-                    read, selected,
-                )
-            else {
-                return Err(SourceSupplyRefusal::Incomplete(
-                    "a selected library's emission and admission",
-                ));
-            };
-            let package = dependency.package();
-            let (identities, equality) = rows(emission, package, bounds, storage)?;
-            let serialize = "a library witness serializes";
-            let identity_bytes: Arc<[u8]> = identities
-                .to_bytes(package, bounds, storage)
-                .map_err(|refusal| identity_bytes_refusal(refusal, serialize))?
-                .into();
-            let equality_bytes: Arc<[u8]> = equality
-                .to_bytes(package, bounds, storage)
-                .map_err(|refusal| equality_bytes_refusal(refusal, serialize))?
-                .into();
-            dependencies.push(DependencyArtifact::from_admission(
-                dependency,
-                (identity_bytes, identities),
-                (equality_bytes, equality),
+    read: &AdmittedPackageRead<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<SourceSupply, SourceSupplyRefusal> {
+    supply_from_read(
+        read.source(),
+        read.admitted(),
+        read.emission(),
+        bounds,
+        storage,
+        |selected| AdmittedDependencyPackage::from_source_read(read, selected),
+    )
+}
+
+fn supply_from_read<'read>(
+    root: &fsl_package_base::CheckedPackage,
+    package: &CheckedPackageV2,
+    emission: &fsl_package_base::Emission,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+    dependency: impl Fn(
+        &LibraryName,
+    ) -> Option<(AdmittedDependencyPackage, &'read fsl_package_base::Emission)>,
+) -> Result<SourceSupply, SourceSupplyRefusal> {
+    let mut dependencies = Vec::new();
+    for selected in root.dependency_selections().keys() {
+        let Some((dependency, emission)) = dependency(selected) else {
+            return Err(SourceSupplyRefusal::Incomplete(
+                "a selected library's emission and admission",
             ));
-        }
-        let (identities, equality) = rows(read.emission(), read.admitted(), bounds, storage)?;
-        let identity_bytes = identities
-            .to_bytes(read.admitted(), bounds, storage)
-            .map_err(|refusal| {
-                identity_bytes_refusal(refusal, "the root witness serializes")
-            })?;
-        Ok(SourceSupply {
-            dependencies,
-            identities,
-            equality,
-            identity_bytes,
-        })
+        };
+        let package = dependency.package();
+        let (identities, equality) = rows(emission, package, bounds, storage)?;
+        let serialize = "a library witness serializes";
+        let identity_bytes: Arc<[u8]> = identities
+            .to_bytes(package, bounds, storage)
+            .map_err(|refusal| identity_bytes_refusal(refusal, serialize))?
+            .into();
+        let equality_bytes: Arc<[u8]> = equality
+            .to_bytes(package, bounds, storage)
+            .map_err(|refusal| equality_bytes_refusal(refusal, serialize))?
+            .into();
+        dependencies.push(DependencyArtifact::from_admission(
+            dependency,
+            (identity_bytes, identities),
+            (equality_bytes, equality),
+        ));
+    }
+    let (identities, equality) = rows(emission, package, bounds, storage)?;
+    let identity_bytes = identities
+        .to_bytes(package, bounds, storage)
+        .map_err(|refusal| identity_bytes_refusal(refusal, "the root witness serializes"))?;
+    Ok(SourceSupply {
+        dependencies,
+        identities,
+        equality,
+        identity_bytes,
+    })
 }
 
 impl SourceSupply {
+    /// Lend the same source supply using the original checked package's import reads.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn with_import_reads<T>(
+        root: &fsl_package_base::CheckedPackage,
+        package: &CheckedPackageV2,
+        emission: &fsl_package_base::Emission,
+        imports: &AdmittedPackages,
+        (bounds, storage): (&Bounds, &StorageBudget),
+        read: impl for<'reader> FnOnce(BarePackage<'reader>) -> T,
+    ) -> Result<T, SourceSupplyRefusal> {
+        let supply = supply_from_read(root, package, emission, bounds, storage, |selected| {
+            AdmittedDependencyPackage::from_import_read(imports, selected)
+        })?;
+        let reader = supply
+            .join(package, bounds, storage)
+            .map_err(|failure| match failure {
+                DependencyJoinRefusal::Native(failure) => SourceSupplyRefusal::Native(failure),
+                DependencyJoinRefusal::Name { .. } => {
+                    SourceSupplyRefusal::Incomplete("unique import names")
+                }
+            })?;
+        Ok(read(reader))
+    }
+
     /// The retained library artifacts, each with its own witnesses.
     pub fn dependencies(&self) -> &[DependencyArtifact] {
         &self.dependencies
@@ -223,7 +260,16 @@ impl SourceSupply {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<BarePackage<'p>, DependencyJoinRefusal> {
-        BarePackage::new(read.admitted())
+        self.join(read.admitted(), bounds, storage)
+    }
+
+    fn join<'p>(
+        &'p self,
+        package: &'p CheckedPackageV2,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<BarePackage<'p>, DependencyJoinRefusal> {
+        BarePackage::new(package)
             .with_dependency_artifacts(&self.dependencies, bounds, storage)?
             .with_supply(
                 BareSupply {

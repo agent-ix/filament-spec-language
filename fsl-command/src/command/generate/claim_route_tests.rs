@@ -172,6 +172,20 @@ impl GenerateExecutor for Recorder {
                 ));
             }
             if dispatch.item().claim == "Wrapped" {
+                dispatch
+                    .with_proof_reader(|reader| {
+                        let [dependency] = reader.dependency_views() else {
+                            panic!("the original strict package retains one library");
+                        };
+                        let imported = prepared
+                            .checked_package()
+                            .direct_dependencies()
+                            .next()
+                            .unwrap();
+                        assert!(std::ptr::eq(dependency.package(), imported));
+                        assert!(dependency.identities().is_some());
+                    })
+                    .expect("package proof readers retain the selected dependency and witnesses");
                 let (bounds, storage) = dispatch.owner();
                 let targets = job
                     .protocol_targets(bounds, storage)

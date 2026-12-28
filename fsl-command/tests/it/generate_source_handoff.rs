@@ -218,6 +218,15 @@ impl GenerateExecutor for Executor {
             .with_proof_reader(|reader| {
                 assert!(std::ptr::eq(reader.package(), prepared.checked_package()));
                 assert!(reader.identities().is_some());
+                let imports = prepared.checked_package().direct_dependencies();
+                let dependencies = reader.dependency_views();
+                assert_eq!(dependencies.len(), imports.len());
+                for imported in imports {
+                    assert!(dependencies.iter().any(|dependency| {
+                        std::ptr::eq(dependency.package(), imported)
+                            && dependency.identities().is_some()
+                    }));
+                }
             })
             .expect("the original emission lends its checked proof reader");
         if matches!(self.input, TestInput::OriginalModel) {
