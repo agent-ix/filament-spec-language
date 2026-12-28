@@ -702,7 +702,7 @@ fn exact_model_preserves_decimal_payloads_through_a_native_step() {
         ("s0.c.rate", ExactModelValue::Real(real())),
         ("s1.c.rate", ExactModelValue::Real(real())),
         ("s0.c.rate.repr", integer(1_i64)),
-        ("s1.c.rate.repr", integer(2_i64)),
+        ("s1.c.rate.repr", integer(1_i64)),
     ]);
     let prefix = query
         .recover(|name| model.get(name), &mut crate::ctx())
@@ -731,7 +731,7 @@ fn exact_model_preserves_decimal_payloads_through_a_native_step() {
         Err(ExactModelFailure::Atom { position: 1, cause: AtomStop::Refused(outcome) })
             if matches!(*outcome, ClauseOutcome::KernelRefused(filament_exact::Refusal::InexactDecimal { .. }))
     ));
-    model.insert("s1.c.rate.repr", integer(1_i64));
+    model.insert("s1.c.rate.repr", integer(2_i64));
     assert!(matches!(
         query.recover(|name| model.get(name), &mut crate::ctx()),
         Err(ExactModelFailure::Model { position: 1 })
