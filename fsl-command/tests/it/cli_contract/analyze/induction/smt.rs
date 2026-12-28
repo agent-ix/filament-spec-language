@@ -256,7 +256,7 @@ fn exact_induction_engine(provider: Box<dyn ExternalProvider>) -> Engine {
             (Capability::ValueValidity, Mode::Unbounded),
             (Capability::ValueValidity, Mode::Bounded),
         ],
-        None,
+        Some([fsl_foundation::bound::DomainKind::Integer].into()),
         None,
     )
     .unwrap()
