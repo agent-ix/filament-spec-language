@@ -215,7 +215,7 @@ function probe using v(a: D): D pure { a + 1.0 }
             panic!("the checked Decimal literal is retained as Decimal");
         };
         assert!(constants.next().is_none());
-        assert_eq!(value.representation().coefficient(), &Integer::from(10));
+        assert_eq!(value.representation().coefficient(), &Integer::from(10_i64));
         assert_eq!(value.representation().scale(), 1);
         let values = [decimal(2, 0, &bounds, &storage)];
         let (result, events) = evaluate(goal, &values, &bounds, &storage);
@@ -223,7 +223,7 @@ function probe using v(a: D): D pure { a + 1.0 }
         let Eval::Val(GoalValue::Defined(Value::Decimal(result)), ()) = result else {
             panic!("the literal expression returns a Decimal: {result:?}");
         };
-        assert_eq!(result.representation().coefficient(), &Integer::from(3));
+        assert_eq!(result.representation().coefficient(), &Integer::from(3_i64));
         assert_eq!(result.representation().scale(), 0);
     });
 }
