@@ -2,8 +2,8 @@
 //! Admit the children of each Exact type in the existing program arena.
 
 use filament_contract_model::{
-    CheckedOccurrenceRole, ExactTypeProjectionBoundedError, SelectedExactIdentities,
-    SelectedExactIdentity,
+    CheckedNodeId, CheckedOccurrenceRole, CheckedPackageV2, ExactTypeProjectionBoundedError,
+    SelectedExactIdentities, SelectedExactIdentity,
 };
 use filament_exact::{
     Bounds, CardinalityBound, Needed, NodeKey, PhysicalStop, PopulationId, Stop, StorageBudget,
@@ -103,6 +103,17 @@ impl<'path, 'a> DomainSite<'path, 'a> {
 pub trait Declarations<'a> {
     /// The existing FSL identity rows used to project checked term domains.
     fn exact_identities(&self) -> &SelectedExactIdentities;
+    /// A retained Exact type for the checked intermediate node in this package.
+    ///
+    /// The producer validates the loan through the original checked type
+    /// projection before using it to shape a site.
+    fn inferred_type(
+        &self,
+        _package: &'a CheckedPackageV2,
+        _subject: &CheckedNodeId,
+    ) -> Option<&'a ValueType> {
+        None
+    }
     /// The original declaration of a named type, if it is available.
     fn nominal(&self, key: &NodeKey) -> Option<Nominal<'a>>;
     /// The original population of this positional reference type.

@@ -992,3 +992,5 @@ function narrow using v(input: Float64): Float32 pure {
 mod lazy;
 #[path = "proof_consumer/linked_result.rs"]
 mod linked_result;
+#[path = "proof_consumer/chained_conversion.rs"]
+mod chained_conversion;

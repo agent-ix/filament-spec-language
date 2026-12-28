@@ -457,9 +457,21 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             }
             return Ok(target);
         }
-        let domain = match projected.value_type() {
-            domain if domain == self.original.domain() => self.original.domain(),
-            domain => canonical_scalar_domain(domain).ok_or_else(|| self.missing())?,
+        let projected = projected.value_type();
+        let original = self.original.occurrence();
+        let domain = if projected == self.original.domain() {
+            self.original.domain()
+        } else if let Some(domain) = canonical_scalar_domain(projected) {
+            domain
+        } else {
+            let domain = self
+                .declarations
+                .inferred_type(original.package(), type_id)
+                .ok_or_else(|| self.missing())?;
+            if domain != projected {
+                return Err(self.invalid());
+            }
+            domain
         };
         let read = ReadSite::project(
             self.original.occurrence(),
