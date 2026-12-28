@@ -85,7 +85,7 @@ impl Drop for ModelRowId {
         };
         let hash = row.hash;
         row.bytes = None;
-        row.lease_groups.clear();
+        row.lease_groups = Vec::new();
         row.references = 0;
         if let Some(bucket) = data.buckets.get_mut(&hash) {
             bucket.retain(|candidate| *candidate != self.index);
@@ -310,6 +310,13 @@ impl ModelRowArena {
             let slot = data.rows[index as usize]
                 .as_mut()
                 .expect("matching row stays present under arena lock");
+            if lease.as_ref().is_some_and(|lease| {
+                slot.bytes.as_ref().is_none_or(|stored| {
+                    u64::try_from(stored.capacity()).unwrap_or(u64::MAX) > lease.bytes()
+                })
+            }) {
+                return Err(ModelRowError::InsufficientLease);
+            }
             let references = slot
                 .references
                 .checked_add(1)
@@ -713,6 +720,34 @@ mod tests {
 
         drop(second);
         assert_eq!(second_budget.live(), 0);
+    }
+
+    #[trace("FR-418-AC-15", "FR-101-AC-21")]
+    #[test]
+    fn duplicate_row_requires_a_lease_for_the_existing_backing_capacity() {
+        let first_budget = StorageBudget::new(StorageClass::Workspace, 8_192);
+        let second_budget = StorageBudget::new(StorageClass::Workspace, 8_192);
+        let arena = ModelRowArena::new();
+        let mut larger = Vec::with_capacity(4_096);
+        larger.extend_from_slice(b"row");
+        let first = arena
+            .intern_owned_leased(
+                larger,
+                first_budget.reserve(4_096).expect("large backing lease"),
+            )
+            .expect("large row");
+        let duplicate = arena.intern_owned_leased(
+            b"row".to_vec(),
+            second_budget.reserve(3).expect("small duplicate lease"),
+        );
+
+        assert!(matches!(duplicate, Err(ModelRowError::InsufficientLease)));
+        assert_eq!(second_budget.live(), 0);
+        assert_eq!(first_budget.live(), 4_096);
+        assert_eq!(
+            arena.with_row(&first, |bytes| bytes.to_vec()),
+            Ok(b"row".to_vec())
+        );
     }
 
     #[trace("FR-101-AC-21")]
