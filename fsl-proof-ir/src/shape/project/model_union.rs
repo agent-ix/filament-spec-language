@@ -78,7 +78,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Projection<'_, 'a, J, S, A, D> {
             {
                 self.bounds.poll()?;
                 if field.presence != Presence::Required
-                    || field.ty != ty
+                    || !field.ty.try_eq_bounded(ty, self.bounds, self.storage)?
                     || !matches!(field.identity, FieldInput::Position { declaration: owner, position: ordinal }
                         if owner.same(declaration) && ordinal as usize == position)
                 {

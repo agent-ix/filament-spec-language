@@ -1925,6 +1925,14 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         &self,
         input: InstructionInput<'a>,
     ) -> Result<Instruction<'a>, Diagnostic<'a>> {
+        self.instruction_with_constructor(input, None)
+    }
+
+    fn instruction_with_constructor(
+        &self,
+        input: InstructionInput<'a>,
+        constructor_tag: Option<crate::shape::Tag>,
+    ) -> Result<Instruction<'a>, Diagnostic<'a>> {
         self.require_origin(input.origin)?;
         self.require(input.site.arena, input.site.index, self.sites.len())?;
         for slot in &input.inputs {
@@ -1936,14 +1944,16 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         if matches!(
             &input.operation,
             Op::Construct(_) | Op::Select(_) | Op::Call(_) | Op::Observe(_)
-        ) && input
-            .inputs
-            .iter()
-            .copied()
-            .chain(input.outputs.iter().map(|(slot, _)| *slot))
-            .any(|slot| slot.site().is_none())
-        {
-            return Err(self.diagnostic(DiagnosticCode::MissingMember));
+        ) {
+            let missing_output_site = input.outputs.iter().any(|(slot, _)| slot.site().is_none());
+            // Checked union payloads may be owned by region parameters. The
+            // lowerer validates their exact types and the block checks dominance.
+            let requires_input_sites = constructor_tag.is_none();
+            if missing_output_site
+                || (requires_input_sites && input.inputs.iter().any(|slot| slot.site().is_none()))
+            {
+                return Err(self.diagnostic(DiagnosticCode::MissingMember));
+            }
         }
         for (block, arguments) in &input.children {
             self.require(block.arena, block.index, self.blocks.len())?;
@@ -1962,7 +1972,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             checked_operands: None,
             checked_application: None,
             synthesized_control: None,
-            constructor_tag: None,
+            constructor_tag,
         })
     }
 

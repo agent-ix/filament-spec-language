@@ -283,7 +283,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     filament_contract_model::ValueForm::UnionValue,
                 ))
             {
-                let node = package.node(target).ok_or_else(|| self.missing())?;
+                let node = super::producer::original_node(package, target, self.bounds)?
+                    .ok_or_else(|| self.missing())?;
                 return self.begin_union(path, node, placement);
             }
             term = package.term(target).ok_or_else(|| self.missing())?;
@@ -611,14 +612,21 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         memory::reserve(&mut self.builder.slots, 1, self.retained, self.storage)?;
         let slot = self.builder.slot_at(shape, site)?;
         let outputs = memory::boxed(std::iter::once((slot, shape)), self.retained, self.storage)?;
-        let mut instruction = self.builder.instruction(InstructionInput {
-            operation,
-            inputs,
-            outputs,
-            children,
-            site,
-            origin: self.original.occurrence(),
-        })?;
+        let constructor_tag = match &source {
+            Some(InstructionSource::Union(tag, _)) => Some(*tag),
+            _ => None,
+        };
+        let mut instruction = self.builder.instruction_with_constructor(
+            InstructionInput {
+                operation,
+                inputs,
+                outputs,
+                children,
+                site,
+                origin: self.original.occurrence(),
+            },
+            constructor_tag,
+        )?;
         match source {
             Some(InstructionSource::Application(CheckedTerm::Application {
                 operation,
@@ -631,8 +639,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             Some(InstructionSource::DecisiveValue(operation)) => {
                 instruction.synthesized_control = Some(operation);
             }
-            Some(InstructionSource::Union(tag, payload)) => {
-                instruction.constructor_tag = Some(tag);
+            Some(InstructionSource::Union(_, payload)) => {
                 instruction.checked_operands = Some(payload);
             }
             Some(InstructionSource::Application(_)) => return Err(self.invalid()),

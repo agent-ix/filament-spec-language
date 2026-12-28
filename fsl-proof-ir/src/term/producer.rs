@@ -799,6 +799,28 @@ impl<'a> CheckedOperation<'a> {
     }
 }
 
+pub(super) fn original_node<'a>(
+    package: &'a CheckedPackageV2,
+    node: &CheckedNodeId,
+    bounds: &ExecutionBounds,
+) -> Result<Option<&'a CheckedSemanticNodeV2>, Stop> {
+    bounds.poll()?;
+    let Some(key) = package.structural_key(node) else {
+        return Ok(None);
+    };
+    for (candidate, node) in package
+        .structural_keys()
+        .iter()
+        .zip(&package.resolved_graph().nodes)
+    {
+        bounds.poll()?;
+        if std::ptr::eq(candidate.as_ref(), key) {
+            return Ok(Some(node));
+        }
+    }
+    Ok(None)
+}
+
 /// Read the operation identity from its admitted typed anchor.
 #[implements("FR-940-AC-85")]
 pub fn checked_operation<'a>(
@@ -807,16 +829,7 @@ pub fn checked_operation<'a>(
     bounds: &ExecutionBounds,
     storage: &StorageBudget,
 ) -> Result<Option<CheckedOperation<'a>>, Stop> {
-    bounds.poll()?;
-    let Some(key) = package.structural_key(node) else {
-        return Ok(None);
-    };
-    let Some(anchor) = package
-        .structural_keys()
-        .iter()
-        .zip(&package.resolved_graph().nodes)
-        .find_map(|(candidate, node)| std::ptr::eq(candidate.as_ref(), key).then_some(node))
-    else {
+    let Some(anchor) = original_node(package, node, bounds)? else {
         return Ok(None);
     };
     let CheckedTerm::OperationAnchorBody(body) = &anchor.body else {
