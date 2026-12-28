@@ -55,6 +55,12 @@ fsl-package-base = { path = "fsl-package-base", default-features = false }
 fsl-package-read = { path = "fsl-package-read", default-features = false }
 fsl-package-write = { path = "fsl-package-write", default-features = false }
 
+[patch."https://github.com/agent-ix/filament-exact"]
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "3591332f5a2b053d5194cb1f9d03aab26348a895" }
+
+[patch."https://github.com/agent-ix/filament-exact"]
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "3591332f5a2b053d5194cb1f9d03aab26348a895" }
+
 [package]
 name = "filament-spec-language"
 version = "0.4.3"
