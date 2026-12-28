@@ -5,6 +5,8 @@ use super::*;
 use filament_contract_model::{CapabilityKind, CheckedSourceOperationReadErrorCode};
 use fsl_package::proof::ProofSelectionRefusal;
 #[cfg(feature = "test-support")]
+use fsl_replay::spine::compile_request_count;
+#[cfg(feature = "test-support")]
 use fsl_replay_spine::spine::lifecycle::UNIT_FINISHES;
 
 fn invariant_handoff() -> tempfile::TempDir {
@@ -62,6 +64,8 @@ fn prepared_bare_invariant_refuses_missing_same_operation_result() {
         "fixture compilation exercises the counter"
     );
     let handoff = directory.path().join("handoff");
+    #[cfg(feature = "test-support")]
+    let (compile_requests, unit_finishes) = exercise_compile_request(directory.path());
     let identities_path = handoff.join("identities.json");
     let mut identities: Value =
         serde_json::from_slice(&std::fs::read(&identities_path).unwrap()).unwrap();
@@ -181,7 +185,48 @@ fn prepared_bare_invariant_refuses_missing_same_operation_result() {
     #[cfg(feature = "test-support")]
     assert_eq!(
         UNIT_FINISHES.with(std::cell::Cell::get),
-        after_fixture,
-        "package admission and proof selection must not enter the compiler"
+        unit_finishes,
+        "package admission and proof selection must not execute the compiler"
     );
+    #[cfg(feature = "test-support")]
+    assert_eq!(
+        compile_request_count(),
+        compile_requests,
+        "package admission and proof selection must not request a recompile"
+    );
+}
+
+#[cfg(feature = "test-support")]
+fn exercise_compile_request(directory: &Path) -> (u64, usize) {
+    use fsl_replay::{CompileRequest, CompileUnit, StageLimits};
+    use fsl_replay_base::bounds::ReplayLimits;
+    use fsl_replay_spine::spine::DependencyInput;
+    use fsl_semantics::model::intake::ModelPackageInput;
+
+    let bytes = std::fs::read(directory.join("unit.native")).unwrap();
+    let packages = ModelPackageInput::new();
+    let dependencies = DependencyInput::default();
+    let context = FixtureContext::new();
+    let request = CompileRequest::new(
+        CompileUnit {
+            source: fsl_foundation::SourceIdentity::new("agent-ix", "test:claims"),
+            package_name: "test:claims".to_owned(),
+            path: "unit.native",
+            bytes: &bytes,
+        },
+        &packages,
+        &dependencies,
+        StageLimits::default(),
+        ReplayLimits::default(),
+    );
+    let before = compile_request_count();
+    fsl_replay::compile_admitted(request, &context.exec())
+        .expect("the original source admits through the authenticated compiler route");
+    let requests = compile_request_count();
+    assert_eq!(
+        requests,
+        before + 1,
+        "the compile-admission request is counted"
+    );
+    (requests, UNIT_FINISHES.with(std::cell::Cell::get))
 }

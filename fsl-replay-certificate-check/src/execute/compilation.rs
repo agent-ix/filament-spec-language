@@ -10,6 +10,17 @@ use fsl_replay_spine::spine::DependencyInputExt as _;
 use fsl_replay_spine::spine::SourceWriter;
 use fsl_semantics::library::LibraryName;
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    static COMPILE_REQUESTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Read the number of compile requests submitted on this test thread, including early refusals.
+#[cfg(feature = "test-support")]
+pub fn compile_request_count() -> u64 {
+    COMPILE_REQUESTS.with(std::cell::Cell::get)
+}
+
 /// Compile the supplied unit through the spine's parse, select, check and
 /// emit stages that the replay facade recompiles through,
 /// and return the emitted package.
@@ -35,6 +46,8 @@ pub fn recompile_request<W: SourceWriter>(
     request: CompileRequest<'_>,
     exec: &Exec<'_>,
 ) -> Result<(Recompiled, StageLimits), ReplayRefusal> {
+    #[cfg(feature = "test-support")]
+    COMPILE_REQUESTS.with(|requests| requests.set(requests.get().saturating_add(1)));
     with_inputs(request, *exec.bounds().limits(), |inputs| {
         compile_unit(
             inputs,
