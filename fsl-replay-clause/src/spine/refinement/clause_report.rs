@@ -12,7 +12,7 @@ use ix_trace_rs::implements;
 
 use super::{
     classify_outcome, classify_refusal, ClassifiableClauseRun, Classification, RefinementClass,
-    RefusalCause, RunClassification,
+    RefusalCause, RunClassification, RunRefusal,
 };
 use crate::spine::clause::ClauseDisposition;
 use crate::spine::clause::ClauseRunReport;
