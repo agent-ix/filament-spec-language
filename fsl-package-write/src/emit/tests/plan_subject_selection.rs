@@ -39,10 +39,18 @@ type Results = Sequence<Result>;
 tuple Step(State, Results);
 function noActs using v(): Sequence<Activation> pure { sequence[] }
 function noResults using v(): Results pure { sequence[] }
-function e0 using v(): State pure { State { now: 0, history_start: 0 - 1, activations: noActs(), event_position: 0 } }
-function e1 using v(s: State, delta: Integer, i: Inputs): Step pure { Step(s, noResults()) }
-function e2 using v(s: State, boundary: Integer, p: Scope): Step pure { Step(s, noResults()) }
-function e3 using v(s: State, gap: Integer): Step pure { Step(s, noResults()) }
+function e0 using v(): State pure {
+    let initial = State { now: 0, history_start: 0 - 1, activations: noActs(), event_position: 0 } in initial
+}
+function e1 using v(s: State, delta: Integer, i: Inputs): Step pure {
+    let next = Step(s, noResults()) in next
+}
+function e2 using v(s: State, boundary: Integer, p: Scope): Step pure {
+    let next = Step(s, noResults()) in next
+}
+function e3 using v(s: State, gap: Integer): Step pure {
+    let next = Step(s, noResults()) in next
+}
 "#;
 
 /// A unit with two temporal clauses, emitted, and the plan root written
