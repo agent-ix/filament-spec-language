@@ -1192,7 +1192,6 @@ pub trait QualifiedEvidence {
 }
 
 impl QualifiedEvidence for () {}
-}
 
 /// The physical plan borrowed by its matching syntax emitter.
 ///
