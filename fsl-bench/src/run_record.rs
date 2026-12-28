@@ -204,7 +204,9 @@ impl WorkCounters {
                 value: snapshot.product_states,
             },
             duplicates: unavailable("the explicit probe does not expose a duplicate count"),
-            width_histogram: unavailable("the explicit probe does not expose expansion widths"),
+            width_histogram: Metric::NotMeasured {
+                reason: "the explicit probe does not expose expansion widths".to_owned(),
+            },
             materializations: unavailable("the explicit probe does not expose materializations"),
             logical_charges: Metric::Observed {
                 value: snapshot.stored_state_bytes,
