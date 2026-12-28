@@ -62,6 +62,7 @@ impl GeneratePrepared for Prepared {
 
 enum TestInput {
     Original,
+    OriginalModel,
     Record,
     ForeignSource(Arc<GenerateSourceHandoff>),
     ForeignAdmission(Arc<CheckedPackageV2>),
@@ -186,7 +187,7 @@ impl GenerateExecutor for Executor {
                 package = alternate_import(source, parsed.as_ref().unwrap(), &handoff, cancel);
                 handoff
             }
-            TestInput::Record | TestInput::Original => handoff,
+            TestInput::Record | TestInput::Original | TestInput::OriginalModel => handoff,
         };
         let selection = if matches!(self.input, TestInput::Record) {
             GenerateSelection::Settled(unsupported())
@@ -211,6 +212,23 @@ impl GenerateExecutor for Executor {
         dispatch: &GenerateDispatch<'_>,
     ) -> GenerateExecution {
         self.dispatched = true;
+        if matches!(self.input, TestInput::OriginalModel) {
+            let Some(GenerateProofTarget::Checked(fsl_package::proof::ProofTarget::Invariant {
+                subject,
+                ..
+            })) = dispatch.proof_target()
+            else {
+                panic!("expected the model-owned invariant")
+            };
+            assert!(std::ptr::eq(
+                subject.occurrence().package(),
+                prepared.checked_package()
+            ));
+            return GenerateExecution {
+                settlement: unsupported(),
+                artifacts: Vec::new(),
+            };
+        }
         let Some(GenerateProofTarget::NativeInvariant(members)) = dispatch.proof_target() else {
             panic!("expected native preservation")
         };
@@ -345,4 +363,53 @@ fn native_invariant_borrows_the_original_effective_operations() {
             "{result:?}"
         );
     }
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-6")]
+fn a_model_owned_proof_refuses_the_same_named_foreign_source_admission() {
+    const MODEL: &str = "language \"ix:native\" edition \"1-draft\";
+        domain \"test/generate-model\";
+        object Counter { n: Integer; }
+        population counters: Counter;";
+    const MODEL_PROOF: &str = "language \"ix:native\" edition \"1-draft\";
+        profile v = \"filament.model.complete/v1\";
+        model M = \"test/generate-model\";
+        invariant J using v on M::Counter at current { self.n >= 0 }";
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = fixture(directory.path());
+    std::fs::write(directory.path().join("model.native"), MODEL).unwrap();
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    document["request"]["models"] = json!([{
+        "format":"native-model-unit/1",
+        "source":{"file":"model.native","authority":"agent-ix",
+            "identity":"test:model","document":"Model","formal_revision":1},
+    }]);
+    std::fs::write(&path, document.to_string()).unwrap();
+
+    let foreign = record(&path, &MODEL_PROOF.replace(">= 0", ">= 1"));
+    std::fs::write(path.with_file_name("unit.native"), MODEL_PROOF).unwrap();
+    let (control, result) = run(&path, TestInput::OriginalModel);
+    assert!(control.dispatched, "{result:?}");
+    result.unwrap();
+    assert_eq!(
+        control.acquired.unwrap().checked_package().name(),
+        foreign.checked_package().name()
+    );
+    let (executor, result) = run(
+        &path,
+        TestInput::ForeignAdmission(Arc::clone(foreign.checked_package())),
+    );
+    assert!(!executor.dispatched);
+    assert!(
+        matches!(
+            result,
+            Err(GenerateRunFailure::ProofSelection(
+                ProofSelectionRefusal::ForeignPackage
+            ))
+        ),
+        "{result:?}"
+    );
 }

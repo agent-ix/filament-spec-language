@@ -30,7 +30,7 @@ const FUNCTIONS: &str = "language \"ix:native\" edition \"1-draft\";\n\
 const KANI: &str =
     r#"{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","unwind":1}"#;
 
-struct Prepared(filament_contract_model::CheckedPackageV2);
+struct Prepared(std::sync::Arc<filament_contract_model::CheckedPackageV2>);
 
 impl GeneratePrepared for Prepared {
     fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2 {
@@ -119,7 +119,7 @@ impl GenerateExecutor for Recorder {
             });
         }
         Ok((
-            Prepared(package.package().clone()),
+            Prepared(std::sync::Arc::clone(package.shared_package())),
             selections,
             vec![GenerateRegistryEntry {
                 backend: fsl_foundation::BackendId::new("kani"),

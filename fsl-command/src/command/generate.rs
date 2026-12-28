@@ -384,6 +384,10 @@ impl GeneratePackageInputs {
     pub fn package(&self) -> &filament_contract_model::CheckedPackageV2 {
         &self.package
     }
+    /// The shared original strict admission used by the existing Generate callback.
+    pub fn shared_package(&self) -> &std::sync::Arc<filament_contract_model::CheckedPackageV2> {
+        &self.package
+    }
     /// Resolve a request claim name against the package's admitted typed name
     /// rows, using the same package view as other FSL package readers.
     pub fn claim_occurrence(&self, name: &str) -> Option<fsl_package::ClaimOccurrence> {
@@ -3415,7 +3419,11 @@ fn generate_admitted<E: GenerateExecutor>(
     if selections.len() != request.items.len() {
         return Err(GenerateRunFailure::SelectionPlan);
     }
-    let rows = GeneratePackageRequirementRows::new(prepared.checked_package(), bounds, storage);
+    let checked = prepared.checked_package();
+    let proof_source = inputs.proof_source(
+        source_document.as_ref(), &prepared, checked, &request.items, &selections,
+    )?;
+    let rows = GeneratePackageRequirementRows::new(checked, bounds, storage);
     let mut claim_contexts = Vec::with_capacity(request.items.len());
     let mut unsupported_claims: Vec<Option<UnsupportedClaim>> =
         Vec::with_capacity(request.items.len());
@@ -3496,9 +3504,7 @@ fn generate_admitted<E: GenerateExecutor>(
                     };
                     let proof_target = proof
                         .as_ref()
-                        .map(|job| inputs.prepare_proof_target(
-                            source_document.as_ref(), &prepared, job, bounds, storage,
-                        ))
+                        .map(|job| proof::prepare_proof_target(proof_source, job, bounds, storage))
                         .transpose()?;
                     let dispatch = GenerateDispatch {
                         request: fsl_foundation::RequestIndex::new(index),
@@ -4210,7 +4216,7 @@ mod tests {
         }
     }
 
-    struct FakePrepared(filament_contract_model::CheckedPackageV2);
+    struct FakePrepared(std::sync::Arc<filament_contract_model::CheckedPackageV2>);
 
     impl GeneratePrepared for FakePrepared {
         fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2 {
@@ -4529,7 +4535,7 @@ mod tests {
                 panic!("the fixture exercises the strictly admitted package route")
             };
             Ok((
-                FakePrepared(package.package().clone()),
+                FakePrepared(std::sync::Arc::clone(package.shared_package())),
                 items
                     .iter()
                     .map(|_| GenerateSelection::Selected {
@@ -5132,7 +5138,7 @@ mod tests {
     struct BothInputRoutes {
         inner: FakeExecutor<'static>,
         retained: Option<(
-            filament_contract_model::CheckedPackageV2,
+            std::sync::Arc<filament_contract_model::CheckedPackageV2>,
             Vec<GenerateSelection>,
             Vec<GenerateRegistryEntry>,
         )>,

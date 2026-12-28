@@ -10,7 +10,8 @@ use fsl_package::proof::{Occurrence, ProofJob, ProofSelectionRefusal, ProofTarge
 
 use super::{
     capability_from_row, source_invariant, GenerateAdmittedInputs, GenerateClaimContext,
-    GeneratePackageRequirementRows, GeneratePrepared, GenerateRequestItem, NativeInvariantMembers,
+    GeneratePackageRequirementRows, GeneratePrepared, GenerateRequestItem, GenerateSelection,
+    GenerateTarget, NativeInvariantMembers,
 };
 
 /// The single proof target prepared for the selected Generate request item.
@@ -34,35 +35,30 @@ impl GenerateAdmittedInputs {
         }
     }
 
-    pub(super) fn prepare_proof_target<'a>(
-        &self,
-        document: Option<&fsl_foundation::Source>,
-        prepared: &'a impl GeneratePrepared,
-        job: &ProofJob<'a>,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<GenerateProofTarget<'a>, ProofSelectionRefusal> {
-        match source_invariant::select(self, document, prepared, job, bounds, storage)? {
-            Some(members) => Ok(GenerateProofTarget::NativeInvariant(members)),
-            None => job
-                .target(bounds, storage)
-                .map(GenerateProofTarget::Checked),
-        }
-    }
-
-    /// Ensure the optional source loan belongs to the original native request.
+    /// Authenticate the checked package before resolving the selected proof items.
     #[implements("FSpec-FR-840-AC-6")]
     pub(super) fn proof_source<'a>(
         &self,
         original: Option<&fsl_foundation::Source>,
         prepared: &'a impl GeneratePrepared,
         selected: &filament_contract_model::CheckedPackageV2,
+        items: &[GenerateRequestItem],
+        selections: &[GenerateSelection],
     ) -> Result<Option<&'a fsl_replay_spine::spine::CheckedUnit>, ProofSelectionRefusal> {
-        let Some(handoff) = prepared.source_handoff() else {
+        if !items.iter().zip(selections).any(|(item, selection)| {
+            item.target == GenerateTarget::ProofHarness
+                && matches!(selection, GenerateSelection::Selected { .. })
+        }) {
             return Ok(None);
-        };
-        let Self::Source(inputs) = self else {
-            return Err(ProofSelectionRefusal::ForeignPackage);
+        }
+        let handoff = prepared.source_handoff();
+        let (Self::Source(inputs), Some(handoff)) = (self, handoff) else {
+            return match (self, handoff) {
+                (Self::Package(inputs), None) if std::ptr::eq(inputs.package(), selected) => {
+                    Ok(None)
+                }
+                _ => Err(ProofSelectionRefusal::ForeignPackage),
+            };
         };
         let original = original.ok_or(ProofSelectionRefusal::ForeignPackage)?;
         let unit = handoff.source_unit();
@@ -73,6 +69,20 @@ impl GenerateAdmittedInputs {
             return Err(ProofSelectionRefusal::ForeignPackage);
         }
         Ok(Some(unit))
+    }
+}
+
+pub(super) fn prepare_proof_target<'a>(
+    source: Option<&'a fsl_replay_spine::spine::CheckedUnit>,
+    job: &ProofJob<'a>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<GenerateProofTarget<'a>, ProofSelectionRefusal> {
+    match source_invariant::select(source, job, bounds, storage)? {
+        Some(members) => Ok(GenerateProofTarget::NativeInvariant(members)),
+        None => job
+            .target(bounds, storage)
+            .map(GenerateProofTarget::Checked),
     }
 }
 

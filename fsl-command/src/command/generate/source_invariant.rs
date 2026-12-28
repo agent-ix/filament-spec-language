@@ -9,14 +9,11 @@ use filament_contract_model::{
 use filament_exact::{Bounds, StorageBudget};
 use fsl_foundation::eval_storage::LeasedVec;
 use fsl_foundation::exec::StorageOwner;
-use fsl_foundation::Source;
 use fsl_package::proof::{
     checked_operation, CheckedOperation, Occurrence, ProofJob, ProofSelectionRefusal, ProofSource,
 };
 use fsl_package_base::wire_id::{try_structural_id_bounded, BoundedStructuralIdError};
 use ix_trace_rs::implements;
-
-use super::{GenerateAdmittedInputs, GeneratePrepared};
 
 /// The original source invariant and its checked effective operations.
 pub struct NativeInvariantMembers<'a> {
@@ -69,9 +66,7 @@ impl<'a> NativeInvariantOperation<'a> {
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 pub(super) fn select<'a>(
-    inputs: &GenerateAdmittedInputs,
-    original_document: Option<&Source>,
-    prepared: &'a impl GeneratePrepared,
+    source: Option<&'a fsl_replay_spine::spine::CheckedUnit>,
     job: &ProofJob<'a>,
     bounds: &Bounds,
     storage: &StorageBudget,
@@ -80,9 +75,7 @@ pub(super) fn select<'a>(
     let Some(context) = native_context(job, bounds)? else {
         return Ok(None);
     };
-    let source = inputs
-        .proof_source(original_document, prepared, original.package())?
-        .ok_or(ProofSelectionRefusal::Target)?;
+    let source = source.ok_or(ProofSelectionRefusal::Target)?;
     lend_members(original, context, source.package(), bounds, storage).map(Some)
 }
 
