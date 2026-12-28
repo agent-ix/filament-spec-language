@@ -378,6 +378,7 @@ fn exact_transition_replay_rejects_nested_option_with_missing_reference() {
             .expect("Counter document");
     let parameter = &mut document["types"][1]["operations"][1]["params"][0];
     parameter["typeRef"] = serde_json::json!(format!("ix://{}/Counter", counter::PACKAGE));
+    parameter["presence"] = serde_json::json!("optional");
     parameter["nullable"] = serde_json::json!(true);
     let fixture = crate::liveness_support::fixture(
         serde_json::to_vec(&document).expect("optional reference document"),
