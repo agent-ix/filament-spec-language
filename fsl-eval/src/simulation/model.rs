@@ -6702,7 +6702,7 @@ impl TransitionSystem for ModelSystem<'_> {
             }
         };
         Ok(Some(crate::simulation::PackedPayload::new(
-            CanonicalModelSnapshot::new(key, state.provenance().clone()),
+            CanonicalModelSnapshot::new(key, state.provenance().clone(), state.packed_metadata()),
         )))
     }
 
@@ -6723,7 +6723,7 @@ impl TransitionSystem for ModelSystem<'_> {
         let snapshot = payload.downcast_ref::<CanonicalModelSnapshot>()?;
         Some(
             self.restore_state_key_for_reconstruction(snapshot.key(), identity_limits(), ctx)
-                .map(|state| state.with_provenance(snapshot.provenance().clone()))
+                .map(|state| snapshot.restore(state))
                 .map_err(restore_stop),
         )
     }

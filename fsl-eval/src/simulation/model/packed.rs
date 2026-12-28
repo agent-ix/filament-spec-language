@@ -90,11 +90,20 @@ impl Eq for PackedModelSnapshot {}
 pub(crate) struct CanonicalModelSnapshot {
     key: Vec<u8>,
     provenance: ModelStateProvenance,
+    metadata: PackedStateMetadata,
 }
 
 impl CanonicalModelSnapshot {
-    pub(crate) fn new(key: Vec<u8>, provenance: ModelStateProvenance) -> Self {
-        Self { key, provenance }
+    pub(crate) fn new(
+        key: Vec<u8>,
+        provenance: ModelStateProvenance,
+        metadata: PackedStateMetadata,
+    ) -> Self {
+        Self {
+            key,
+            provenance,
+            metadata,
+        }
     }
 
     pub(crate) fn key(&self) -> &[u8] {
@@ -103,6 +112,14 @@ impl CanonicalModelSnapshot {
 
     pub(crate) fn provenance(&self) -> &ModelStateProvenance {
         &self.provenance
+    }
+
+    pub(crate) fn restore(&self, state: ModelState) -> ModelSimState {
+        ModelSimState::from_packed_parts_with_metadata(
+            state,
+            self.provenance.clone(),
+            self.metadata.clone(),
+        )
     }
 }
 
@@ -1552,6 +1569,45 @@ mod tests {
         };
         assert!(original_indices.shares_storage_with(restored_indices));
         assert!(Arc::ptr_eq(original_writes, restored_writes));
+        assert!(original.shares_key_memo(&restored));
+    }
+
+    #[trace("FR-101-AC-21")]
+    #[test]
+    fn canonical_fallback_restore_preserves_origin_and_key_memo_custody() {
+        let anchor = fsl_semantics::model::observation::SelectedAnchor {
+            kind: fsl_semantics::model::observation::AnchorKind::Initialization,
+            name: "canonical-snapshot".to_owned(),
+        };
+        let mut original = ModelSimState::anchored_admitted(
+            state_with_value(Value::Boolean(false)),
+            anchor,
+            fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+        );
+        original
+            .write_field(
+                &declaration("population"),
+                "member",
+                &declaration("field"),
+                Some(admitted(Value::Boolean(true))),
+            )
+            .expect("native write records origin shadowing");
+        let (indices, Some(writes)) = original.origin_custody().expect("origin indices") else {
+            panic!("write mask");
+        };
+        let snapshot = CanonicalModelSnapshot::new(
+            vec![1, 2, 3],
+            original.provenance().clone(),
+            original.packed_metadata(),
+        );
+        let restored = snapshot.restore(original.state().clone());
+        let (restored_indices, Some(restored_writes)) =
+            restored.origin_custody().expect("restored origin indices")
+        else {
+            panic!("restored write mask");
+        };
+        assert!(indices.shares_storage_with(restored_indices));
+        assert!(Arc::ptr_eq(writes, restored_writes));
         assert!(original.shares_key_memo(&restored));
     }
 
