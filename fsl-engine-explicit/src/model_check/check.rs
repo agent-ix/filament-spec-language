@@ -4762,7 +4762,8 @@ where
         // A proved safety clause carries one automaton key for every model
         // state. Construct it on first use, then share its backing octets
         // across the closure rows for this translation.
-        let mut carried_keys = vec![None; instances.len()];
+        let mut carried_keys =
+            vec![None::<fsl_eval::automaton::AutomatonStateKey>; instances.len()];
         for node in nodes {
             let canonical_states = canonical.next();
             // Exact spill reads a canonical model key from disk. Share that

@@ -2,6 +2,8 @@
 //! Original protocol-row grouping and visit pairing under either caller.
 
 use ix_trace_rs::implements;
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 use super::super::{
     fault, first_refusal, walk_using, BuildError, Location, MissingLocation, Origin,
@@ -23,7 +25,10 @@ pub(in crate::reader_protocol_projection) struct OriginRows<'a> {
     rows: Vec<(&'a str, NodeMap<ApplicationRows<'a>>)>,
 }
 
-struct Admission<'a>(Option<&'a dyn ReaderProvision>);
+struct Admission<'a>(
+    Option<&'a dyn ReaderProvision>,
+    RefCell<HashMap<(Location, usize), Location>>,
+);
 impl Admission<'_> {
     #[implements("FR-226-AC-13")]
     fn work(&self, units: usize) -> Result<(), BuildError> {
@@ -166,7 +171,17 @@ impl Admission<'_> {
                 }
             }
             .ok_or_else(|| fault("reader-location-ordinal-fits"))?;
-            location = LocationAdmission {
+            if let Some(child) = self.1.borrow().get(&(location.clone(), at)).cloned() {
+                // Keep the native work charge of LocationAdmission::child;
+                // only its allocations are avoided by reusing this prefix.
+                self.work(1)?;
+                if let Origin::TypeDeclaration { name } = &location.origin {
+                    self.work(name.len())?;
+                }
+                location = child;
+                continue;
+            }
+            let child = LocationAdmission {
                 caller: None,
                 held: None,
                 provision: self.0,
@@ -182,6 +197,23 @@ impl Admission<'_> {
                 }
                 (None, _) => BuildError::Fault(fault("reader-location-ordinal-fits")),
             })?;
+            let mut prefixes = self.1.borrow_mut();
+            if let Some(caller) = self.0 {
+                let entry_bytes = core::mem::size_of::<((Location, usize), Location)>();
+                caller
+                    .storage(entry_bytes)
+                    .map_err(|_| BuildError::Preparation)?;
+                caller
+                    .allocation(prefixes.try_reserve(1))
+                    .map_err(|_| BuildError::Preparation)?;
+            } else {
+                prefixes
+                    .try_reserve(1)
+                    .map_err(|_| BuildError::Fault(fault("reader-location-prefix-allocation")))?;
+            }
+            prefixes.insert((location.clone(), at), child.clone());
+            drop(prefixes);
+            location = child;
         }
         Ok(location)
     }
@@ -255,7 +287,7 @@ impl<'a> OriginRows<'a> {
         admitted: &'a CheckedPackageV2,
         caller: Option<&dyn ReaderProvision>,
     ) -> Result<Self, BuildError> {
-        let admission = Admission(caller);
+        let admission = Admission(caller, RefCell::new(HashMap::new()));
         let mut rows: Vec<(&str, NodeMap<ApplicationRows<'a>>)> = Vec::new();
         let all = admitted
             .checked_term_data()
@@ -385,7 +417,7 @@ impl<'a> OriginRows<'a> {
         index: &WireIndex<'_>,
         caller: Option<&dyn ReaderProvision>,
     ) -> Result<Option<UnsupportedView>, BuildError> {
-        let admission = Admission(caller);
+        let admission = Admission(caller, RefCell::new(HashMap::new()));
         let empty = NodeMap::new(caller.map(MapFunding::Diagnostic));
         let applications = self.applications(origin, &admission)?.unwrap_or(&empty);
         let order = walk_using(&projection.nodes, projection.root, caller)?;
