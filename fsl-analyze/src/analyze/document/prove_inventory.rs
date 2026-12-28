@@ -53,11 +53,11 @@ impl SettledLedger {
         .ok()
     }
 
-    pub(super) fn retain_prove_inventory<'a>(
+    pub(super) fn retain_prove_inventory<'owner>(
         &self,
-        items: &'a [ResolvedItem],
+        items: &[ResolvedItem],
         exec: &EvalContext<'_>,
-        owning_model: impl Fn(&'a OccurrenceKey) -> Option<&'a str>,
+        owning_model: impl for<'key> Fn(&'key OccurrenceKey) -> Option<&'owner str>,
     ) -> Result<(), AnalyzeDocumentError> {
         if !self.observe_prove {
             return Ok(());
@@ -158,10 +158,10 @@ struct MemberClaim<'a> {
     component: Option<&'a str>,
 }
 
-fn member_claim<'a>(
-    item: &'a ResolvedItem,
-    owning_model: &impl Fn(&'a OccurrenceKey) -> Option<&'a str>,
-) -> Option<MemberClaim<'a>> {
+fn member_claim<'item, 'owner: 'item>(
+    item: &'item ResolvedItem,
+    owning_model: &impl for<'key> Fn(&'key OccurrenceKey) -> Option<&'owner str>,
+) -> Option<MemberClaim<'item>> {
     let (claim, owner) = match item {
         ResolvedItem::Claim(claim) | ResolvedItem::SettledClaim { claim, .. } => {
             (claim.as_ref(), None)
