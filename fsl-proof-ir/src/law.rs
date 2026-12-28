@@ -20,7 +20,7 @@ mod ieee;
 mod quantity;
 mod rational;
 use decimal::DecimalApplication;
-use ieee::IeeeConversion;
+use ieee::{IeeeApplication, IeeeConversion};
 use quantity::{QuantityApplication, QuantitySource};
 use rational::RationalApplication;
 
@@ -418,7 +418,8 @@ impl<'a> CatalogLaw<'a> {
                 .or_else(|| {
                     RationalApplication::from_operation(operation).map(ExactApplication::Rational)
                 })
-                .or_else(|| DecimalApplication::from_checked(self).map(ExactApplication::Decimal)),
+                .or_else(|| DecimalApplication::from_checked(self).map(ExactApplication::Decimal))
+                .or_else(|| IeeeApplication::from_checked(self).map(ExactApplication::IeeeOperation)),
         }
     }
 }
@@ -445,6 +446,7 @@ pub(crate) enum ExactApplication<'a> {
     CollectionDropFirst(CollectionKind),
     CollectionRemoveOne,
     Ieee(IeeeConversion),
+    IeeeOperation(IeeeApplication),
 }
 
 #[derive(Clone, Copy)]
@@ -590,6 +592,7 @@ impl ExactApplication<'_> {
                         .next()
                         .is_some_and(|source| conversion.admits(source, result))
             }
+            Self::IeeeOperation(application) => application.admits(operands, result),
         })
     }
 
@@ -643,6 +646,9 @@ impl ExactApplication<'_> {
                 .map(|result| {
                     result.map(|(value, observation)| ScalarEvaluation::Value(value, observation))
                 });
+        }
+        if let Self::IeeeOperation(application) = self {
+            return application.evaluate(operands, target, bounds, storage);
         }
         self.evaluate_value(operands, target, bounds, storage)
             .map(|result| result.map(|value| ScalarEvaluation::Value(value, None)))

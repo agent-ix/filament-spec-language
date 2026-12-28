@@ -1192,6 +1192,8 @@ mod conversion_domains;
 mod decimal;
 #[path = "proof_consumer/flat_map.rs"]
 mod flat_map;
+#[path = "proof_consumer/ieee.rs"]
+mod ieee;
 #[path = "proof_consumer/lazy.rs"]
 mod lazy;
 #[path = "proof_consumer/linked_result.rs"]
