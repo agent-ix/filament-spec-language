@@ -80,7 +80,13 @@ fn production(c: &mut Criterion) {
             .expect("native state has measurable retained storage");
         let descriptor_bytes = layout.estimated_descriptor_bytes();
         let row_bytes = layout.packed_row_bytes();
-        let packed_samples = measured_production_rows(&layout, &state, &bounds, 1_000);
+        let measurement_system = new_system(&world, &bounds);
+        let mut measurement_ctx = route::root(&bounds);
+        let measurement_layout = measurement_system
+            .packed_layout(&mut measurement_ctx)
+            .expect("measurement layout derivation succeeds")
+            .expect("measurement layout is supported");
+        let packed_samples = measured_production_rows(&measurement_layout, &state, &bounds, 1_000);
         let retained = [1_usize, 100, 1_000].map(|states| {
             let (arena_bytes, handle_bytes) = packed_samples[states - 1];
             (
@@ -91,25 +97,20 @@ fn production(c: &mut Criterion) {
                     .saturating_add(handle_bytes),
             )
         });
-        let crossover = retained
-            .iter()
-            .find(|(_, native, packed)| packed < native)
-            .map(|(states, _, _)| *states)
-            .or_else(|| {
-                let (low_states, _, low_packed) = retained[1];
-                let (high_states, _, high_packed) = retained[2];
-                let packed_per_state = high_packed.saturating_sub(low_packed)
-                    / high_states.saturating_sub(low_states).max(1);
-                (native_state_bytes > packed_per_state).then(|| {
-                    high_states.saturating_add(
-                        high_packed
-                            .saturating_sub(native_state_bytes.saturating_mul(high_states))
-                            .div_ceil(native_state_bytes - packed_per_state),
-                    )
-                })
-            });
+        let crossover =
+            packed_samples
+                .iter()
+                .enumerate()
+                .find_map(|(index, (arena_bytes, handle_bytes))| {
+                    let states = index + 1;
+                    let native = native_state_bytes.saturating_mul(states);
+                    let packed = descriptor_bytes
+                        .saturating_add(*arena_bytes)
+                        .saturating_add(*handle_bytes);
+                    (packed < native).then_some(states)
+                });
         eprintln!(
-            "packed row estimate {label}: one_native_state={native_state_bytes}B, descriptor_capacity={descriptor_bytes}B, packed_row={row_bytes}B, pack_scratch_bound={row_bytes}B, measured_native_payload_times_count_vs_production_packed_arena_and_handles_for_1_100_1000_states={retained:?}, descriptor_amortization_crossover_states={crossover:?}"
+            "packed row estimate {label}: one_native_state={native_state_bytes}B, descriptor_capacity={descriptor_bytes}B, packed_row={row_bytes}B, pack_scratch_bound={row_bytes}B, restore_peak_upper_bound={native_state_bytes}B, measured_native_payload_times_count_vs_fresh_production_packed_arena_and_snapshot_shells_for_1_100_1000_states={retained:?}, first_measured_descriptor_amortization_crossover_states={crossover:?}"
         );
         group.throughput(Throughput::Elements(
             u64::try_from(total_fields).unwrap_or(u64::MAX),
@@ -200,7 +201,7 @@ fn measured_production_rows(
         states.push(packed);
         estimates.push((
             layout.estimated_row_storage_bytes(),
-            states.capacity() * std::mem::size_of::<PackedModelState>(),
+            states.capacity() * layout.estimated_snapshot_shell_bytes(),
         ));
     }
     estimates
