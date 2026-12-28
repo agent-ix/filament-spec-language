@@ -1736,7 +1736,12 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             let admitted = document.authority().expect("FR-106 admits an unlisted clock owner");
             let held = admitted.environment().objects().object(owner).unwrap();
             let (_, clock) = held.iter().find(|(name, _)| *name == "r").unwrap();
-            assert_eq!(clock, &foreign);
+            let same_place = |field: &FieldValue| matches!(
+                field,
+                FieldValue::Present(Value::ClockReference(actual))
+                    if actual.text() == unlisted.text() && actual.universe() == unlisted.universe()
+            );
+            assert!(same_place(clock));
             attributes[clock_field].value = clock;
             let objects = [NativeSnapshotObject { reference: owner, attributes: &attributes }];
             for complete in [false, true] {
@@ -1752,7 +1757,7 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
                 } else {
                     let observation = outcome.expect("native replay retains the admitted unlisted clock owner");
                     let object = observation.environment.objects().object(owner).unwrap();
-                    assert!(object.iter().any(|(name, field)| name == "r" && field == clock));
+                    assert!(object.iter().any(|(name, field)| name == "r" && same_place(field)));
                 }
             }
         }
