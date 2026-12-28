@@ -5,6 +5,74 @@ use super::*;
 
 #[test]
 #[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_sequence_literal_preserves_the_original_operand_order() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function threeItems using v(item: Boolean): Sequence<Boolean>[3, 3] pure {
+    sequence[item, false, item]
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+        let program = goal.program();
+        let constructor = program
+            .site_instructions()
+            .find(|instruction| {
+                matches!(
+                    instruction.operation(),
+                    Op::Apply(id) if matches!(
+                        program.law(*id),
+                        Some(fsl_proof_ir::law::Law::Catalog(law))
+                            if law.operation() == fsl_proof_ir::law::OperationId::CollectionSequence
+                    )
+                )
+            })
+            .expect("the original sequence application");
+        let [first, _, third] = constructor.inputs() else {
+            panic!("the original sequence has three ordered operands");
+        };
+        assert_eq!(first, third);
+        let ValueType::Collection(target) = constructor.site().unwrap().read().domain() else {
+            panic!("the sequence retains its checked result type");
+        };
+        let native =
+            fsl_eval::context::EvalContext::route_root_with_owner(&bounds, storage.clone());
+        let Eval::Val(GoalValue::Defined(result), ()) = goal
+            .evaluate(|_, _| Eval::Val(Value::Boolean(true), ()))
+            .unwrap()
+        else {
+            panic!("the original sequence must complete");
+        };
+        let expected = fsl_eval::value::collections::literal(
+            target,
+            vec![
+                Value::Boolean(true),
+                Value::Boolean(false),
+                Value::Boolean(true),
+            ],
+            &native,
+        )
+        .unwrap();
+        for value in [result, expected] {
+            let Value::Collection(value) = value else {
+                panic!("expected a Sequence");
+            };
+            assert!(matches!(
+                value.elements(),
+                [
+                    Value::Boolean(true),
+                    Value::Boolean(false),
+                    Value::Boolean(true)
+                ]
+            ));
+        }
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
 fn generated_collection_size_matches_native_members_in_each_collection_kind() {
     let (bounds, storage) = execution();
     let native = fsl_eval::context::EvalContext::route_root_with_owner(&bounds, storage.clone());

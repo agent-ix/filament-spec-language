@@ -5543,16 +5543,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 elements,
             } => {
                 let occurrences = self.pop_many(elements.len())?;
-                admit_occurrences(
-                    self.ctx.bounds(),
-                    u64::try_from(occurrences.len()).unwrap_or(u64::MAX),
-                )?;
-                let value = into_stop(form(
-                    collection_type,
-                    occurrences,
-                    self.ctx.bounds(),
-                    self.ctx.builder(),
-                ))?;
+                let value = collections::literal(collection_type, occurrences, self.ctx)?;
                 self.note_built(node, &value);
                 value
             }

@@ -243,6 +243,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                         value_at(&slots, *slot, bounds, invalid()).map(|(_, value)| value)
                     };
                     let value = match instruction.inputs() {
+                        [] => evaluator.evaluate(&[], domain, bounds, storage),
                         [one] => evaluator.evaluate(&[borrow(one)?], domain, bounds, storage),
                         [left, right] => evaluator.evaluate(
                             &[borrow(left)?, borrow(right)?],
@@ -250,7 +251,15 @@ impl<'program, 'source> Goal<'program, 'source> {
                             bounds,
                             storage,
                         ),
-                        _ => return Err(invalid().into()),
+                        inputs => {
+                            let mut held = storage.reserve(0)?;
+                            let mut operands = Vec::new();
+                            memory::reserve(&mut operands, inputs.len(), &mut held, storage)?;
+                            for input in inputs {
+                                operands.push(borrow(input)?);
+                            }
+                            evaluator.evaluate(&operands, domain, bounds, storage)
+                        }
                     };
                     let cause = |reason| match law.operation().recipe() {
                         Recipe::Ieee | Recipe::Collection => Cause::Semantic(*law_id, reason),

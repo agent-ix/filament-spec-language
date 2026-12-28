@@ -71,6 +71,27 @@ impl From<Stop> for ValueCollectionHalt {
     }
 }
 
+/// Form a collection literal from its evaluated, caller-typed occurrences.
+///
+/// # Errors
+/// The original occurrence bound or Exact construction stop.
+pub fn literal(
+    collection_type: &CollectionType,
+    occurrences: Vec<Value>,
+    ctx: &impl Scope,
+) -> Result<Value, Stop> {
+    admit_occurrences(
+        ctx.bounds(),
+        u64::try_from(occurrences.len()).unwrap_or(u64::MAX),
+    )?;
+    into_stop(form(
+        collection_type,
+        occurrences,
+        ctx.bounds(),
+        ctx.builder(),
+    ))
+}
+
 /// `size(collection)`.
 ///
 /// # Errors

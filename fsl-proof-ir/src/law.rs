@@ -3,10 +3,10 @@
 
 use filament_contract_model::{CheckedApplicationOperation, LawRole};
 use filament_exact::{
-    divide, evaluate_integer_arithmetic, modulo, order_numbers, Bounds, DivisionMember,
-    DivisionProfile, IeeeExactLoss, IeeeFlags, IntegerArithmetic, IntegerDomain, OrderedOperands,
-    OrderingOperator, Outcome, Refusal, SemanticStop, Stop, StorageBox, StorageBudget, Value,
-    ValueType,
+    divide, evaluate_integer_arithmetic, modulo, order_numbers, Bounds, CollectionKind,
+    DivisionMember, DivisionProfile, IeeeExactLoss, IeeeFlags, IntegerArithmetic, IntegerDomain,
+    OrderedOperands, OrderingOperator, Outcome, Refusal, SemanticStop, Stop, StorageBox,
+    StorageBudget, Value, ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -209,6 +209,7 @@ pub(crate) enum ExactApplication {
     IntegerModulus,
     BooleanNot,
     RationalNarrow,
+    CollectionLiteral(CollectionKind),
     CollectionSize,
     CollectionContains,
     CollectionConvert,
@@ -255,6 +256,20 @@ impl ExactApplication {
                 matches!(result, ValueType::Rational(_))
                     && operands.len() == 1
                     && matches!(operands.next(), Some(ValueType::Rational(_)))
+            }
+            Self::CollectionLiteral(kind) => {
+                let ValueType::Collection(target) = result else {
+                    return Ok(false);
+                };
+                if target.kind() != kind {
+                    return Ok(false);
+                }
+                for element in operands {
+                    if !element.try_eq_bounded(target.element(), bounds, storage)? {
+                        return Ok(false);
+                    }
+                }
+                true
             }
             Self::CollectionSize => {
                 is_integer(result)
@@ -357,6 +372,31 @@ impl ExactApplication {
                 };
             }
             (Self::BooleanNot, [Value::Boolean(value)]) => return Ok(Some(Value::Boolean(!value))),
+            (Self::CollectionLiteral(kind), elements) => {
+                let ValueType::Collection(target) = target else {
+                    return Ok(None);
+                };
+                if target.kind() != kind {
+                    return Ok(None);
+                }
+                let mut held = storage.reserve(0)?;
+                let mut occurrences = Vec::new();
+                crate::term::storage::reserve(
+                    &mut occurrences,
+                    elements.len(),
+                    &mut held,
+                    storage,
+                )?;
+                for element in elements {
+                    occurrences.push(element.checked_copy(bounds, storage)?);
+                }
+                return fsl_eval_kernel::collections::literal(
+                    target,
+                    occurrences,
+                    &(bounds, storage),
+                )
+                .map(Some);
+            }
             (Self::CollectionSize, [Value::Collection(collection)]) => {
                 return fsl_eval_kernel::collections::size(collection, &(bounds, storage))
                     .map(Some);
@@ -454,6 +494,22 @@ const STRICT_EXACT: &[(OperationId, ExactApplication)] = &[
     (
         OperationId::RationalNarrow,
         ExactApplication::RationalNarrow,
+    ),
+    (
+        OperationId::CollectionSequence,
+        ExactApplication::CollectionLiteral(CollectionKind::Sequence),
+    ),
+    (
+        OperationId::CollectionSet,
+        ExactApplication::CollectionLiteral(CollectionKind::Set),
+    ),
+    (
+        OperationId::CollectionBag,
+        ExactApplication::CollectionLiteral(CollectionKind::Bag),
+    ),
+    (
+        OperationId::CollectionOrderedSet,
+        ExactApplication::CollectionLiteral(CollectionKind::OrderedSet),
     ),
     (
         OperationId::CollectionSize,
