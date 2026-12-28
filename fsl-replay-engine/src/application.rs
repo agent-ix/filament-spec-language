@@ -35,6 +35,7 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::PackageClosure;
 use fsl_package_base::{CheckedPackage, EmittedPackage};
+use fsl_replay_base::limits::spine_limits::StageLimits;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
@@ -172,6 +173,7 @@ pub struct CheckedClosureCompilation {
     package: EmittedUnit,
     context: AdmittedContext,
     handle: CheckedClosureHandle,
+    stage_limits: StageLimits,
 }
 
 impl CheckedClosureCompilation {
@@ -183,6 +185,12 @@ impl CheckedClosureCompilation {
     /// The same admitted tables that `compile_admitted` returns.
     pub fn context(&self) -> &AdmittedContext {
         &self.context
+    }
+
+    /// The exact typed setting selection consumed by this source acquisition.
+    #[implements("FSpec-FR-840-AC-6", "FR-255-AC-49")]
+    pub fn stage_limits(&self) -> &StageLimits {
+        &self.stage_limits
     }
 
     /// The exact v2 bytes the imported owner `owner` was admitted from, as
@@ -841,6 +849,7 @@ pub(crate) fn retain_compiled_closure(
     checked: &CheckedUnit,
     emitted: EmittedUnit,
     package_name: LibraryName,
+    stage_limits: StageLimits,
     exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
     let context = context_of(
@@ -853,6 +862,7 @@ pub(crate) fn retain_compiled_closure(
     Ok(CheckedClosureCompilation {
         package: emitted,
         context,
+        stage_limits,
         handle: CheckedClosureHandle {
             package: Arc::clone(checked.retained_package()),
             package_name,

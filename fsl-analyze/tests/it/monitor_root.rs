@@ -458,9 +458,13 @@ fn the_authored_unit_is_taken_to_a_plan_root_the_strict_reader_admits() {
 
 /// The root binds the plan the producer derived: the same plan the unit's
 /// clause and the target derive again, its obligations alongside.
-#[trace("TC-1081", "FR-251-AC-9")]
+#[trace("TC-1081", "FR-251-AC-9", "FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 #[test]
 fn the_returned_plan_is_the_one_the_root_carries() {
+    use filament_exact::Origin;
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_replay::TimingObligation;
+
     let unit = authored(ROOT_SHAPES[0]);
     let root = root_of(&unit, "C", &target()).unwrap();
     let again = root_of(&unit, "C", &target()).unwrap();
@@ -470,7 +474,43 @@ fn the_returned_plan_is_the_one_the_root_carries() {
         .same(&again.plan().id(), fixture_bounds(), fixture_storage())
         .expect("the original plans compare"));
     assert_eq!(root.plan().root_premises().counter, "counter");
-    assert_eq!(root.obligations().len(), 2);
+    let original = root.plan().subject().occurrence();
+    let [agreement, arithmetic] = root.timing_members(original).unwrap();
+    let TimingObligation::MonitorAgreement { plan, events } = agreement else {
+        panic!("agreement precedes the arithmetic member")
+    };
+    assert_eq!(
+        events,
+        TimingObligationSettings::default().agreement_horizon
+    );
+    assert!(plan
+        .same(&root.plan().id(), fixture_bounds(), fixture_storage())
+        .unwrap());
+    let TimingObligation::TickArithmetic {
+        plan,
+        width_bits,
+        buffers,
+        ..
+    } = arithmetic
+    else {
+        panic!("the original plan lends its arithmetic member")
+    };
+    assert_eq!(width_bits, 12);
+    assert!(std::ptr::eq(buffers, root.plan().buffers()));
+    assert!(plan
+        .same(&root.plan().id(), fixture_bounds(), fixture_storage())
+        .unwrap());
+    let sibling = OccurrenceKey::new(
+        original.node().clone(),
+        Origin::construct(
+            original.origin().role().clone(),
+            original.origin().ordinal() + 1,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap(),
+    );
+    assert!(root.timing_members(&sibling).is_none());
 }
 
 /// Emitting the same unit twice gives byte-identical packages, and the
@@ -1716,6 +1756,9 @@ fn reach_model_type(reached: ReachedModelType) {
         &evidence,
         &fsl_package::MonitorPlanWire {
             clause: &clause,
+            clause_occurrence: checked.package().checked().temporal_clauses()[0]
+                .claim()
+                .ordinal(),
             formula: root.plan().program().formula(),
             counter: &premises.counter,
             counter_width_bits: premises.counter_width_bits,

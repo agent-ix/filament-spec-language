@@ -714,6 +714,7 @@ fn try_root_bytes_with(
     let clause_key = package.checked().temporal_clauses()[0].identity();
     let wire = MonitorPlanWire {
         clause: &clause_key,
+        clause_occurrence: package.checked().temporal_clauses()[0].claim().ordinal(),
         formula: plan.program().formula(),
         counter: &premises.counter,
         counter_width_bits: root.counter_width_bits,

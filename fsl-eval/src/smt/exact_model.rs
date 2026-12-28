@@ -22,7 +22,7 @@ use crate::simulation::{
 use crate::temporal::{AtomReading, UndefinedCause};
 
 use super::expression::ExactKind;
-use super::layout::{decimal_selector, FieldSort, StateCopy, StateLayout};
+use super::layout::{FieldSort, StateCopy, StateLayout};
 
 /// An exact numerical family used by a checked model query.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -432,14 +432,10 @@ impl ExactModelQuery<'_> {
         for object in self.layout.objects() {
             for field in object.fields() {
                 ctx.bounds().poll()?;
-                let value =
-                    |suffix| lookup(&StateLayout::constant_name(&copy, object, field, suffix));
-                let sort_agrees = matches!(
-                    (field.sort(), value("")),
-                    (FieldSort::Bool, Some(ExactModelValue::Bool(_)))
-                        | (FieldSort::Int(_), Some(ExactModelValue::Int(_)))
-                        | (FieldSort::Exact(_), Some(ExactModelValue::Real(_)))
-                );
+                let value = |suffix: &str| -> Option<&'m ExactModelValue> {
+                    lookup(&StateLayout::constant_name(&copy, object, field, suffix))
+                };
+                let sort_agrees = model_sort_complete(field.sort(), "", &value);
                 if !sort_agrees
                     || (field.is_optional()
                         && !matches!(value(".present"), Some(ExactModelValue::Bool(_))))
@@ -464,13 +460,7 @@ impl ExactModelQuery<'_> {
             return Ok(false);
         }
         let copy = StateCopy::at(position);
-        for (object_index, (object, symbol)) in self
-            .layout
-            .objects()
-            .iter()
-            .zip(&self.symbolic.objects)
-            .enumerate()
-        {
+        for (object, symbol) in self.layout.objects().iter().zip(&self.symbolic.objects) {
             let Some(held) = state
                 .state()
                 .populations
@@ -482,44 +472,20 @@ impl ExactModelQuery<'_> {
             if held.type_identity != symbol.type_key {
                 return Ok(false);
             }
-            for (index, (field, symbol)) in object.fields().iter().zip(&symbol.fields).enumerate() {
+            for (field, symbol) in object.fields().iter().zip(&symbol.fields) {
                 ctx.bounds().poll()?;
                 let expected = held.fields.get(&symbol.key).map(|value| &**value);
-                let value =
-                    |suffix| lookup(&StateLayout::constant_name(&copy, object, field, suffix));
+                let value = |suffix: &str| -> Option<&'m ExactModelValue> {
+                    lookup(&StateLayout::constant_name(&copy, object, field, suffix))
+                };
                 if field.is_optional()
                     && !matches!(value(".present"), Some(ExactModelValue::Bool(found)) if *found == expected.is_some())
                 {
                     return Ok(false);
                 }
-                let same = match (expected, value("")) {
-                    (None, _) => field.is_optional(),
-                    (Some(Value::Boolean(expected)), Some(ExactModelValue::Bool(found))) => {
-                        expected == found
-                    }
-                    (Some(Value::Integer(expected)), Some(ExactModelValue::Int(found))) => {
-                        expected == found
-                    }
-                    (Some(Value::Enum(expected)), Some(ExactModelValue::Int(found))) => {
-                        found == &Integer::from(u64::from(expected.rank()))
-                    }
-                    (Some(Value::Rational(expected)), Some(ExactModelValue::Real(found))) => {
-                        expected == found
-                    }
-                    (Some(Value::Decimal(expected)), Some(ExactModelValue::Real(found))) => {
-                        let selector = decimal_selector(
-                            &self.symbolic,
-                            (object_index, index),
-                            expected,
-                            ctx.bounds(),
-                        )?;
-                        matches!((selector, value(".repr")), (Some(row), Some(ExactModelValue::Int(found))) if *found == Integer::from(row))
-                            && expected
-                                .normalized()
-                                .to_rational(ctx.bounds(), ctx.builder())?
-                                == *found
-                    }
-                    _ => false,
+                let same = match expected {
+                    None => field.is_optional(),
+                    Some(expected) => model_matches_value(field.sort(), expected, "", &value, ctx)?,
                 };
                 if !same {
                     return Ok(false);
@@ -563,6 +529,298 @@ impl ExactModelQuery<'_> {
         }
         let (_, step, state) = matching.ok_or(ExactModelFailure::Model { position })?;
         Ok((state, step))
+    }
+}
+
+#[implements("FSpec-FR-837-AC-1")]
+fn model_sort_complete<'m>(
+    sort: &FieldSort,
+    path: &str,
+    lookup: &impl Fn(&str) -> Option<&'m ExactModelValue>,
+) -> bool {
+    let at = |suffix: &str| lookup(&format!("{path}{suffix}"));
+    match sort {
+        FieldSort::Bool => matches!(at(""), Some(ExactModelValue::Bool(_))),
+        FieldSort::Int(_) => matches!(at(""), Some(ExactModelValue::Int(_))),
+        FieldSort::Exact(ExactKind::Rational) => {
+            matches!(at(""), Some(ExactModelValue::Real(_)))
+        }
+        FieldSort::Exact(ExactKind::Decimal) => {
+            matches!(at(""), Some(ExactModelValue::Real(_)))
+                && matches!(at(".repr"), Some(ExactModelValue::Int(_)))
+        }
+        FieldSort::Product(fields) => fields.iter().enumerate().all(|(index, (_, sort))| {
+            model_sort_complete(sort, &format!("{path}.f{index}"), lookup)
+        }),
+        FieldSort::Union(arms) => {
+            matches!(at(".tag"), Some(ExactModelValue::Int(_)))
+                && arms.iter().enumerate().all(|(arm, (_, fields))| {
+                    fields.iter().enumerate().all(|(position, sort)| {
+                        model_sort_complete(sort, &format!("{path}.u{arm}.p{position}"), lookup)
+                    })
+                })
+        }
+        FieldSort::Collection {
+            maximum, element, ..
+        } => {
+            matches!(at(".len"), Some(ExactModelValue::Int(_)))
+                && (0..*maximum)
+                    .all(|index| model_sort_complete(element, &format!("{path}.e{index}"), lookup))
+        }
+        FieldSort::Map {
+            maximum,
+            key,
+            value,
+            ..
+        } => {
+            matches!(at(".len"), Some(ExactModelValue::Int(_)))
+                && (0..*maximum).all(|index| {
+                    model_sort_complete(key, &format!("{path}.e{index}.key"), lookup)
+                        && model_sort_complete(value, &format!("{path}.e{index}.value"), lookup)
+                })
+        }
+        FieldSort::Text {
+            maximum, profile, ..
+        } => {
+            matches!(at(".len"), Some(ExactModelValue::Int(_)))
+                && (*profile != filament_exact::TextProfile::BinaryUtf8
+                    || matches!(at(".bytes"), Some(ExactModelValue::Int(_))))
+                && (0..*maximum)
+                    .all(|index| matches!(at(&format!(".s{index}")), Some(ExactModelValue::Int(_))))
+        }
+        FieldSort::Option(inner) => {
+            matches!(at(".some"), Some(ExactModelValue::Bool(_)))
+                && model_sort_complete(inner, &format!("{path}.payload"), lookup)
+        }
+        FieldSort::Slot(inner) => {
+            matches!(at(".present"), Some(ExactModelValue::Bool(_)))
+                && model_sort_complete(inner, &format!("{path}.value"), lookup)
+        }
+    }
+}
+
+#[implements("FSpec-FR-837-AC-1")]
+fn model_matches_value<'m>(
+    sort: &FieldSort,
+    expected: &Value,
+    path: &str,
+    lookup: &impl Fn(&str) -> Option<&'m ExactModelValue>,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, Stop> {
+    let int_at = |suffix: &str| match lookup(&format!("{path}{suffix}")) {
+        Some(ExactModelValue::Int(value)) => Some(value),
+        _ => None,
+    };
+    let bool_at = |suffix: &str| match lookup(&format!("{path}{suffix}")) {
+        Some(ExactModelValue::Bool(value)) => Some(*value),
+        _ => None,
+    };
+    Ok(match (sort, expected) {
+        (FieldSort::Bool, Value::Boolean(expected)) => bool_at("") == Some(*expected),
+        (FieldSort::Int(_), Value::Integer(expected)) => int_at("") == Some(expected),
+        (FieldSort::Int(_), Value::Enum(expected)) => {
+            int_at("") == Some(&Integer::from(u64::from(expected.rank())))
+        }
+        (FieldSort::Exact(ExactKind::Rational), Value::Rational(expected)) => {
+            matches!(lookup(path), Some(ExactModelValue::Real(found)) if found == expected)
+        }
+        (FieldSort::Exact(ExactKind::Decimal), Value::Decimal(expected)) => {
+            matches!(lookup(path), Some(ExactModelValue::Real(found))
+                if expected.normalized().to_rational(ctx.bounds(), ctx.builder())? == *found)
+                && int_at(".repr")
+                    == Some(&Integer::from(u64::from(expected.representation().scale())))
+        }
+        (FieldSort::Product(fields), Value::Composite(value))
+            if fields.len() == value.slots().len() =>
+        {
+            let mut same = true;
+            for (index, ((_, child_sort), slot)) in fields.iter().zip(value.slots()).enumerate() {
+                let child_path = format!("{path}.f{index}");
+                let child_same = match (child_sort, slot) {
+                    (FieldSort::Slot(inner), filament_exact::FieldValue::Present(value)) => {
+                        bool_at_for(lookup, &format!("{child_path}.present")) == Some(true)
+                            && model_matches_value(
+                                inner,
+                                value,
+                                &format!("{child_path}.value"),
+                                lookup,
+                                ctx,
+                            )?
+                    }
+                    (FieldSort::Slot(_), filament_exact::FieldValue::Absent)
+                    | (FieldSort::Slot(_), filament_exact::FieldValue::Null) => {
+                        bool_at_for(lookup, &format!("{child_path}.present")) == Some(false)
+                    }
+                    (_, filament_exact::FieldValue::Present(value)) => {
+                        model_matches_value(child_sort, value, &child_path, lookup, ctx)?
+                    }
+                    _ => false,
+                };
+                same &= child_same;
+            }
+            same
+        }
+        (FieldSort::Union(arms), Value::Union(value)) => {
+            let Some(arm) = arms
+                .iter()
+                .position(|(identifier, _)| identifier == value.member().identifier())
+            else {
+                return Ok(false);
+            };
+            let Some(found) = int_at(".tag") else {
+                return Ok(false);
+            };
+            if found != &Integer::from(arm) || arms[arm].1.len() != value.payload().len() {
+                false
+            } else {
+                let mut same = true;
+                for (position, (sort, item)) in arms[arm].1.iter().zip(value.payload()).enumerate()
+                {
+                    same &= model_matches_value(
+                        sort,
+                        item,
+                        &format!("{path}.u{arm}.p{position}"),
+                        lookup,
+                        ctx,
+                    )?;
+                }
+                same
+            }
+        }
+        (
+            FieldSort::Collection {
+                kind,
+                maximum,
+                element,
+                ..
+            },
+            Value::Collection(value),
+        ) if value.collection_type().kind() == *kind
+            && value.elements().len() as u64 <= *maximum =>
+        {
+            let Some(length) = int_at(".len") else {
+                return Ok(false);
+            };
+            if length != &Integer::from(value.elements().len() as u64) {
+                false
+            } else if kind.is_ordered() {
+                let mut same = true;
+                for (index, item) in value.elements().iter().enumerate() {
+                    same &= model_matches_value(
+                        element,
+                        item,
+                        &format!("{path}.e{index}"),
+                        lookup,
+                        ctx,
+                    )?;
+                }
+                same
+            } else {
+                let mut used = vec![false; value.elements().len()];
+                let mut same = true;
+                for item in value.elements() {
+                    let mut matched = false;
+                    for (index, already_used) in used.iter_mut().enumerate() {
+                        if !*already_used
+                            && model_matches_value(
+                                element,
+                                item,
+                                &format!("{path}.e{index}"),
+                                lookup,
+                                ctx,
+                            )?
+                        {
+                            *already_used = true;
+                            matched = true;
+                            break;
+                        }
+                    }
+                    same &= matched;
+                }
+                same
+            }
+        }
+        (
+            FieldSort::Map {
+                maximum,
+                key,
+                value: value_sort,
+                ..
+            },
+            Value::Map(value),
+        ) if value.entries().len() as u64 <= *maximum => {
+            let Some(length) = int_at(".len") else {
+                return Ok(false);
+            };
+            if length != &Integer::from(value.entries().len() as u64) {
+                false
+            } else {
+                let mut used = vec![false; value.entries().len()];
+                let mut same = true;
+                for (expected_key, expected_value) in value.entries() {
+                    let mut matched = false;
+                    for (index, already_used) in used.iter_mut().enumerate() {
+                        if *already_used {
+                            continue;
+                        }
+                        let entry = format!("{path}.e{index}");
+                        if model_matches_value(
+                            key,
+                            expected_key,
+                            &format!("{entry}.key"),
+                            lookup,
+                            ctx,
+                        )? && model_matches_value(
+                            value_sort,
+                            expected_value,
+                            &format!("{entry}.value"),
+                            lookup,
+                            ctx,
+                        )? {
+                            *already_used = true;
+                            matched = true;
+                            break;
+                        }
+                    }
+                    same &= matched;
+                }
+                same
+            }
+        }
+        (
+            FieldSort::Text {
+                maximum, profile, ..
+            },
+            Value::Text(value),
+        ) => {
+            let retained = value.retained();
+            let chars = retained.chars().collect::<Vec<_>>();
+            int_at(".len") == Some(&Integer::from(chars.len() as u64))
+                && chars.len() <= *maximum as usize
+                && (*profile != filament_exact::TextProfile::BinaryUtf8
+                    || int_at(".bytes") == Some(&Integer::from(retained.len() as u64)))
+                && chars.iter().enumerate().all(|(index, scalar)| {
+                    int_at(&format!(".s{index}")) == Some(&Integer::from(u64::from(*scalar as u32)))
+                })
+        }
+        (FieldSort::Option(inner), Value::Option(value)) => match value.payload() {
+            Some(payload) => {
+                bool_at(".some") == Some(true)
+                    && model_matches_value(inner, payload, &format!("{path}.payload"), lookup, ctx)?
+            }
+            None => bool_at(".some") == Some(false),
+        },
+        _ => false,
+    })
+}
+
+fn bool_at_for<'m>(
+    lookup: &impl Fn(&str) -> Option<&'m ExactModelValue>,
+    name: &str,
+) -> Option<bool> {
+    match lookup(name) {
+        Some(ExactModelValue::Bool(value)) => Some(*value),
+        _ => None,
     }
 }
 

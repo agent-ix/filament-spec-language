@@ -459,9 +459,9 @@ pub trait AnalysisView: sealed::Sealed {
         })
     }
 
-    /// The function's body node, semantic type and occurrences. When a package
-    /// declares induction and several declarations share a Boolean expression,
-    /// retain the clause roles anchored at this declaration in the source map.
+    /// The function's body node, semantic type and occurrences. When several
+    /// declarations share a Boolean expression, retain the clause roles the
+    /// producer records at this function's own declaration location.
     ///
     /// # Errors
     ///
@@ -520,27 +520,19 @@ pub trait AnalysisView: sealed::Sealed {
             };
             Some(semantic_type)
         };
-        let mut declaration_count = 0;
+        let (mut declaration_count, mut claim_count) = (0, 0);
         for occurrence in &body_node.occurrences {
             bounds.poll()?;
-            if occurrence.role == Declaration {
-                declaration_count += 1;
-                if declaration_count > 1 {
-                    break;
-                }
+            match occurrence.role {
+                Declaration => declaration_count += 1,
+                Claim => claim_count += 1,
+                _ => {}
+            }
+            if declaration_count > 1 || claim_count > 1 {
+                break;
             }
         }
-        let mut has_induction = false;
-        if declaration_count > 1 {
-            for candidate in graph {
-                bounds.poll()?;
-                if candidate.semantic_form.as_ref() == "induction" {
-                    has_induction = true;
-                    break;
-                }
-            }
-        }
-        let owned = if declaration_count > 1 && has_induction {
+        let owned = if declaration_count > 1 || claim_count > 1 {
             let mut declaration = None;
             for row in package.source_map() {
                 bounds.poll()?;
@@ -555,6 +547,8 @@ pub trait AnalysisView: sealed::Sealed {
             let Some(declaration) = declaration else {
                 return Ok(None);
             };
+            // The checker records the two generated clause roles on the
+            // referenced body at the function's declaration occurrence.
             let mut roles = BTreeSet::new();
             for row in package.source_map() {
                 bounds.poll()?;

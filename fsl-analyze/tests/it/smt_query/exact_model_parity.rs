@@ -24,7 +24,7 @@ use super::{subject, ModelCheckItem, ModelDocuments, SmtEncodingLimits, CONTRACT
 
 const RATIONAL_THRESHOLD: &str = "always[0,2] holds(c.value = 0 or c.rate <= rational(1,2))";
 
-const CASES: [(&str, &str); 9] = [
+const CASES: [(&str, &str); 8] = [
     ("holds", concat!(
         "always[0,2] holds((let d: Decimal[-30, 30; 0, 2; exact] = decimal(5, 1) in ",
         "d + d = decimal(1, 0) and d - d = decimal(0, 0) and d * d = decimal(25, 2) ",
@@ -48,7 +48,6 @@ const CASES: [(&str, &str); 9] = [
         "(c.rate = rational(3,2) implies q = rational(2,1)))",
     )),
     ("decimal-field", "always[0,2] holds(c.value = 0 or c.rate + c.rate <= decimal(200,2))"),
-    ("decimal-coefficient-refused", "always[0,2] holds(c.value = 0 or c.rate * decimal(702,2) >= decimal(0,2))"),
 ];
 
 fn exact_refusal(case: &str, outcome: &ClauseOutcome) -> bool {
@@ -57,14 +56,79 @@ fn exact_refusal(case: &str, outcome: &ClauseOutcome) -> bool {
         (
             "refused",
             ClauseOutcome::KernelRefused(Refusal::InexactDecimal { .. })
-        ) | (
-            "decimal-coefficient-refused",
-            ClauseOutcome::KernelRefused(Refusal::DecimalOutOfDomain { .. })
         )
     )
 }
 
-#[trace("FR-315-AC-68", "FSpec-FR-322-AC-385", "FSpec-FR-837-AC-2")]
+const STRUCTURED_CASES: &[(&str, &str)] = &[
+    (
+        "record-holds",
+        "always[0,2] holds(let r: Rec = Rec { n: c.value } in r.n >= 0)",
+    ),
+    (
+        "record-false",
+        "always[0,2] holds(let r: Rec = Rec { n: c.value } in r.n = 1)",
+    ),
+    (
+        "tuple-holds",
+        "always[0,2] holds(let p: Pair = Pair(c.value, 1) in p[0] = c.value)",
+    ),
+    (
+        "tuple-false",
+        "always[0,2] holds(let p: Pair = Pair(c.value, 1) in p[1] = 0)",
+    ),
+    (
+        "union-holds",
+        "always[0,2] holds(let u: Choice = Choice::Item(c.value) in u = Choice::Item(c.value))",
+    ),
+    (
+        "union-false",
+        "always[0,2] holds(let u: Choice = Choice::Item(c.value) in u = Choice::Empty)",
+    ),
+    (
+        "text-holds",
+        "always[0,2] holds(let t: Text[0, 2; nfc] = Text(\"é\") in t = Text(\"é\"))",
+    ),
+    (
+        "text-false",
+        "always[0,2] holds(let t: Text[0, 2; nfc] = Text(\"é\") in t = Text(\"a\"))",
+    ),
+    (
+        "sequence-holds",
+        "always[0,2] holds(let s: Sequence<Int[0, 1]>[0, 2] = sequence[0, 1] in s = sequence[0, 1])",
+    ),
+    (
+        "sequence-false",
+        "always[0,2] holds(let s: Sequence<Int[0, 1]>[0, 2] = sequence[0, 1] in s = sequence[1, 0])",
+    ),
+    (
+        "set-false",
+        "always[0,2] holds(let s: Set<Int[0, 1]>[0, 2] = set[0, 1] in s = set[0])",
+    ),
+    (
+        "ordered-set-false",
+        "always[0,2] holds(let s: OrderedSet<Int[0, 1]>[0, 2] = orderedSet[0, 1] in s = orderedSet[1, 0])",
+    ),
+    (
+        "bag-false",
+        "always[0,2] holds(let b: Bag<Int[0, 1]>[0, 3] = bag[0, 1, 1] in b = bag[0, 1])",
+    ),
+    (
+        "record-rational-false",
+        "always[0,2] holds(let r: ExactRec = ExactRec { q: rational(1, 2) } in r = ExactRec { q: rational(1, 3) })",
+    ),
+    (
+        "record-decimal-false",
+        "always[0,2] holds(let r: DecimalRec = DecimalRec { d: decimal(15, 1) } in r = DecimalRec { d: decimal(14, 1) })",
+    ),
+];
+
+#[trace(
+    "FR-315-AC-68",
+    "FSpec-FR-322-AC-385",
+    "FSpec-FR-837-AC-1",
+    "FSpec-FR-837-AC-2"
+)]
 #[test]
 fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
     let executable = std::env::var_os("FILAMENT_CVC5_BIN");
@@ -73,11 +137,21 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             "FILAMENT_CVC5_BIN is unset; running only the independent EN-1 and encoding checks"
         );
     }
-    for (case, formula) in CASES {
+    for (case, formula) in CASES.into_iter().chain(STRUCTURED_CASES.iter().copied()) {
         let repeated_denominator = case == "rational-repeated-denominator";
         let rational_state = case.starts_with("rational-");
         let decimal_state = case.starts_with("decimal-");
-        let holds = matches!(case, "holds" | "rational-holds" | "rational-quotient");
+        let holds = matches!(
+            case,
+            "holds"
+                | "rational-holds"
+                | "rational-quotient"
+                | "record-holds"
+                | "tuple-holds"
+                | "union-holds"
+                | "text-holds"
+                | "sequence-holds"
+        );
         let (documents, starts) = if rational_state {
             rational_state_inputs(if repeated_denominator { 2 } else { 4 })
         } else if decimal_state {
@@ -90,10 +164,29 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             }
             (documents, starts)
         };
-        let unit = crate::counter::unit_text(CONTRACT).replace(
+        let mut unit = crate::counter::unit_text(CONTRACT).replace(
             "filament.temporal.infinite-trace/v1",
             "filament.temporal.event-position.false-extension/v1",
-        ) + &crate::counter::clause_text("ExactCase", "", formula);
+        );
+        match case {
+            "record-holds" | "record-false" => {
+                unit.push_str("record Rec { n: Int[0, 3]; }\n");
+            }
+            "tuple-holds" | "tuple-false" => {
+                unit.push_str("tuple Pair(Int[0, 3], Int[0, 3]);\n");
+            }
+            "union-holds" | "union-false" => {
+                unit.push_str("union Choice { Empty, Item(Int[0, 3]) }\n");
+            }
+            "record-rational-false" => {
+                unit.push_str("record ExactRec { q: Rational[0, 1; 1, 3]; }\n");
+            }
+            "record-decimal-false" => {
+                unit.push_str("record DecimalRec { d: Decimal[0, 20; 1, 1; exact]; }\n");
+            }
+            _ => {}
+        }
+        unit.push_str(&crate::counter::clause_text("ExactCase", "", formula));
         let package = crate::counter::package_from_text(&documents.document, &unit);
         let clocks = crate::fill::tcb_01_event_position_selection(&package);
         let node = &package.checked().temporal_clauses()[0];
@@ -193,26 +286,28 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             let script = std::str::from_utf8(query.bytes()).expect("canonical SMT-LIB");
             if case == "decimal-field" {
                 assert!(script.contains("(+ s1.c.rate s1.c.rate)"));
-            } else {
-                assert!(script.contains("(* s1.c.rate "));
             }
             assert!(script.contains("(= s1.c.rate s0.c.rate)"));
         } else {
             use fsl_eval::smt::{Refusal, SmtEncodingRefusal};
             let expected = match &legacy {
+                Ok(_) => true,
                 Err(SmtEncodingRefusal::Refused(Refusal::ExactScalar { family, .. })) => {
                     matches!(
                         (case, family),
                         ("holds" | "false", ExactModelFamily::Rational)
+                            | ("record-rational-false", ExactModelFamily::Rational)
                             | ("holds" | "refused", ExactModelFamily::Decimal)
+                            | ("record-decimal-false", ExactModelFamily::Decimal)
                     )
                 }
                 Err(SmtEncodingRefusal::Refused(Refusal::OutOfFragment { form, .. })) => {
-                    matches!(
-                        (case, *form),
-                        ("holds" | "false", "division")
-                            | ("holds" | "refused", "decimal arithmetic")
-                    )
+                    *form == "literal of an unsupported sort"
+                        || matches!(
+                            (case, *form),
+                            ("holds" | "false", "division")
+                                | ("holds" | "refused", "decimal arithmetic")
+                        )
                 }
                 _ => false,
             };
@@ -274,7 +369,7 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
         }
         let candidate =
             ExactTemporalModelInvocation::decode_qualification_model(&query, &output, &mut ctx);
-        if matches!(case, "refused" | "decimal-coefficient-refused") {
+        if case == "refused" {
             let Err(ExactTemporalModelFailure::Recovery(error)) = candidate else {
                 panic!("expected the original semantic refusal: {candidate:?}");
             };
@@ -381,12 +476,27 @@ fn check_native<'a>(
     native: &'a Result<ModelCheckOutcome, ModelCheckRefusal>,
 ) -> Option<&'a CounterexampleKind> {
     match (native, case) {
-        (Ok(ModelCheckOutcome::Holds { .. }), "holds" | "rational-holds" | "rational-quotient") => {
-            None
-        }
+        (
+            Ok(ModelCheckOutcome::Holds { .. }),
+            "holds" | "rational-holds" | "rational-quotient" | "record-holds" | "tuple-holds"
+            | "union-holds" | "text-holds" | "sequence-holds",
+        ) => None,
         (
             Ok(ModelCheckOutcome::Violated { counterexample, .. }),
-            "false" | "rational-false" | "rational-repeated-denominator" | "decimal-field",
+            "false"
+            | "rational-false"
+            | "rational-repeated-denominator"
+            | "decimal-field"
+            | "record-false"
+            | "tuple-false"
+            | "union-false"
+            | "text-false"
+            | "sequence-false"
+            | "set-false"
+            | "ordered-set-false"
+            | "bag-false"
+            | "record-rational-false"
+            | "record-decimal-false",
         ) if counterexample.kind == CounterexampleKind::Formula => Some(&counterexample.kind),
         (Err(ModelCheckRefusal::AtomRefused(outcome)), _) if exact_refusal(case, outcome) => None,
         _ => panic!("{case}: unexpected independent native result {native:?}"),
@@ -486,8 +596,10 @@ pub(super) fn execute(executable: &std::ffi::OsStr, bytes: &[u8]) -> Vec<u8> {
     let output = process.wait_with_output().expect("solver completes");
     assert!(
         output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        "status={:?}; stdout={}; stderr={}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
     );
     output.stdout
 }

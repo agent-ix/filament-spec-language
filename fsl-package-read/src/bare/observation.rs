@@ -5,9 +5,13 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_contract_model::{
+    CheckedPackageV2, RequirementItemRow, RequirementRecord, SelectedExactIdentities,
+    SelectedExactIdentity,
+};
 use filament_exact::{
-    Bounds, CardinalityBound, CollectionKind, CollectionType, Integer, IntegerInterval, Stop,
-    StorageBudget, ValueType,
+    Bounds, CardinalityBound, CollectionKind, CollectionType, EffectiveId, Integer,
+    IntegerInterval, Stop, StorageBudget, ValueType,
 };
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
@@ -26,6 +30,314 @@ use ix_trace_rs::implements;
 
 use super::BarePackage;
 use crate::AdmittedProtocolObservation;
+use fsl_proof_ir::shape::{Declarations, DomainSite, Nominal, ReferenceDomain};
+use fsl_proof_ir::term::{
+    prepare_member, Bounds as ProofBounds, Diagnostic, DiagnosticCode, Invocation, MemberOrigin,
+    MemberSource, Occurrence, PreparedMember, ProofRefusal, ReadSite,
+};
+use fsl_semantics::model::key::PopulationKey;
+use fsl_semantics::model::object_environment::PopulationProvenance;
+
+/// A loan from the original snapshot admission for a prepared proof member.
+#[derive(Clone, Copy, Debug)]
+pub struct ProofObservation<'a> {
+    package: &'a CheckedPackageV2,
+    observation: &'a AdmittedProtocolObservation<'static>,
+    prepared: &'a PreparedProtocolModel,
+}
+
+impl<'a> ProofObservation<'a> {
+    /// The exact prepared observation. A second admission of the same bytes
+    /// is not the same loan.
+    pub const fn original(self) -> &'a AdmittedProtocolObservation<'static> {
+        self.observation
+    }
+
+    /// Whether another observation is this exact admitted instance.
+    pub fn same(self, other: &AdmittedProtocolObservation<'static>) -> bool {
+        std::ptr::eq(self.observation, other)
+    }
+
+    /// Borrow the selected proof member together with this exact observation.
+    pub fn member<Job, Snapshot, Abi>(
+        self,
+        original: &'a Job,
+        bounds: &'a Bounds,
+        storage: &'a StorageBudget,
+    ) -> Result<ObservedProofMember<'a, Job, Job::Declarations>, ProofRefusal<'a>>
+    where
+        Job: MemberSource<'a, Snapshot, Abi>,
+    {
+        if !std::ptr::eq(original.original().package(), self.package) {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original.original()).into());
+        }
+        if original
+            .execution_scope()
+            .is_some_and(|(original_bounds, original_storage)| {
+                !std::ptr::eq(bounds, original_bounds) || !std::ptr::eq(storage, original_storage)
+            })
+        {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original.original()).into());
+        }
+        let missing = || Diagnostic::at(DiagnosticCode::MissingMember, original.original());
+        let source = original.selection().ok_or_else(missing)?;
+        let requirement = match source {
+            MemberOrigin::Requirement(requirement) => requirement,
+            MemberOrigin::Invariant(member) => member.requirement(),
+            MemberOrigin::Function(_) => return Err(missing().into()),
+        };
+        Ok(ObservedProofMember {
+            original,
+            source,
+            domains: ObservedDeclarations {
+                original: self,
+                requirement,
+                declarations: original.declarations(),
+                bounds,
+                storage,
+            },
+        })
+    }
+
+    /// Borrow the original binding of a checked population projection.
+    pub fn population(self, key: &PopulationKey) -> Option<&'a PopulationProvenance> {
+        let environment = self.observation.environment();
+        environment.population_provenance(environment.population_node(key)?)
+    }
+
+    /// Borrow a typed reference domain independently of current liveness.
+    #[implements("FSpec-FR-840-AC-5")]
+    pub fn reference(
+        self,
+        key: &PopulationKey,
+        target: &'a EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<ReferenceDomain<'a>>, Stop> {
+        let Some(binding) = self.population(key) else {
+            return Ok(None);
+        };
+        for (member, _) in binding.member_types() {
+            bounds.poll()?;
+            if target == member
+                || self
+                    .prepared
+                    .model()
+                    .types
+                    .conforms(target, member, bounds, storage)?
+            {
+                return Ok(Some(ReferenceDomain::project(
+                    target,
+                    binding.population_id(),
+                )));
+            }
+        }
+        Ok(None)
+    }
+
+    fn scoped_population(
+        self,
+        site: DomainSite<'_, 'a>,
+        requirement: &'a RequirementItemRow,
+        identities: &SelectedExactIdentities,
+        target: Option<&EffectiveId>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<&'a PopulationProvenance>, ProofRefusal<'a>> {
+        let read = site.read().occurrence();
+        let invalid = || Diagnostic::at(DiagnosticCode::ForeignOwner, read);
+        if !std::ptr::eq(read.package(), self.package) {
+            return Err(invalid().into());
+        }
+        let Some(RequirementRecord::OperationContract(scope)) = &requirement.record else {
+            return Ok(None);
+        };
+        let model = self.prepared.model();
+        let mut selected = None;
+        for binding in self
+            .observation
+            .environment()
+            .retained_population_provenance()
+        {
+            bounds.poll()?;
+            let Some(domain) = model.population_domain_for_declaration(binding.declaration())
+            else {
+                continue;
+            };
+            if let Some(target) = target {
+                let mut covered = false;
+                for (member, _) in binding.member_types() {
+                    bounds.poll()?;
+                    if target == member || model.types.conforms(target, member, bounds, storage)? {
+                        covered = true;
+                        break;
+                    }
+                }
+                if !covered {
+                    continue;
+                }
+            }
+            let member_type = domain.object();
+            let mut scoped = false;
+            for original in &scope.populations {
+                bounds.poll()?;
+                if usize::try_from(original.ordinal).ok() != Some(domain.ordinal()) {
+                    continue;
+                }
+                let Some(member) = self.package.structural_key(&original.member_type) else {
+                    continue;
+                };
+                for witness in identities.declaration_rows() {
+                    bounds.poll()?;
+                    if &witness.structural_node == member
+                        && matches!(&witness.exact_identity,
+                        SelectedExactIdentity::Object(identity) if identity == &member_type)
+                    {
+                        scoped = true;
+                        break;
+                    }
+                }
+                if scoped {
+                    break;
+                }
+            }
+            if scoped && selected.replace(binding).is_some() {
+                return Err(Diagnostic::at(DiagnosticCode::DuplicateMember, read).into());
+            }
+        }
+        Ok(selected)
+    }
+}
+
+/// An original checked proof member borrowing the same admitted observation
+/// through preparation, material construction and confirmation.
+pub struct ObservedProofMember<'a, Job, D> {
+    original: &'a Job,
+    source: MemberOrigin<'a>,
+    domains: ObservedDeclarations<'a, D>,
+}
+
+impl<'a, Job, D> ObservedProofMember<'a, Job, D> {
+    /// The exact selected job.
+    pub const fn job(&self) -> &'a Job {
+        self.original
+    }
+
+    /// The original observation rather than a second snapshot selection.
+    pub const fn observation(&self) -> ProofObservation<'a> {
+        self.domains.original
+    }
+}
+
+impl<'a, Job, Snapshot, Abi> MemberSource<'a, Snapshot, Abi>
+    for ObservedProofMember<'a, Job, Job::Declarations>
+where
+    Job: MemberSource<'a, Snapshot, Abi>,
+{
+    type Declarations = ObservedDeclarations<'a, Job::Declarations>;
+
+    fn declarations(&self) -> &Self::Declarations {
+        &self.domains
+    }
+    fn selection(&self) -> Option<MemberOrigin<'a>> {
+        Some(self.source)
+    }
+    fn execution_scope(&self) -> Option<(&'a Bounds, &'a StorageBudget)> {
+        Some((self.domains.bounds, self.domains.storage))
+    }
+    fn original(&self) -> Occurrence<'a> {
+        self.original.original()
+    }
+    fn kind(&self) -> fsl_proof_ir::rule::RuleKind {
+        self.original.kind()
+    }
+    fn bounds(&self) -> &ProofBounds {
+        self.original.bounds()
+    }
+    fn reads(&self) -> &[ReadSite<'a>] {
+        self.original.reads()
+    }
+    fn invocation(&self) -> &Invocation<'a, Snapshot, Abi> {
+        self.original.invocation()
+    }
+
+    fn has_observation(&self) -> bool {
+        true
+    }
+}
+
+/// Domain projection from the original observation of a selected proof member.
+pub struct ObservedDeclarations<'a, D> {
+    original: ProofObservation<'a>,
+    requirement: &'a RequirementItemRow,
+    declarations: &'a D,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+}
+
+impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
+    fn exact_identities(&self) -> &SelectedExactIdentities {
+        self.declarations.exact_identities()
+    }
+
+    fn nominal(&self, key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
+        self.declarations.nominal(key)
+    }
+
+    fn reference(
+        &self,
+        site: DomainSite<'_, 'a>,
+    ) -> Result<Option<ReferenceDomain<'a>>, ProofRefusal<'a>> {
+        let ValueType::Reference(target) = site.domain() else {
+            return Ok(None);
+        };
+        self.original
+            .scoped_population(
+                site,
+                self.requirement,
+                self.exact_identities(),
+                Some(target),
+                self.bounds,
+                self.storage,
+            )
+            .map(|binding| {
+                binding.map(|binding| ReferenceDomain::project(target, binding.population_id()))
+            })
+    }
+
+    fn population(
+        &self,
+        site: DomainSite<'_, 'a>,
+    ) -> Result<Option<(&'a ValueType, &'a filament_exact::PopulationId)>, ProofRefusal<'a>> {
+        let Some((object, id)) = self.declarations.population(site)? else {
+            return Ok(None);
+        };
+        let ValueType::Reference(target) = object else {
+            return Ok(None);
+        };
+        self.original
+            .scoped_population(
+                site,
+                self.requirement,
+                self.exact_identities(),
+                Some(target),
+                self.bounds,
+                self.storage,
+            )
+            .map(|binding| {
+                binding
+                    .filter(|binding| binding.population_id() == id)
+                    .filter(|binding| {
+                        self.original
+                            .prepared
+                            .model()
+                            .population_domain_for_declaration(binding.declaration())
+                            .is_some_and(|domain| domain.object() == *target)
+                    })
+                    .map(|binding| (object, binding.population_id()))
+            })
+    }
+}
 
 /// The caller's domain package documents and the limits their models are
 /// normalized under.
@@ -55,6 +367,7 @@ pub struct SnapshotProvision<'a> {
 #[derive(Debug)]
 pub struct PreparedProtocolModel {
     owner: std::sync::Arc<()>,
+    instance: std::sync::Arc<()>,
     model: fsl_semantics::model::state::StateModel,
     clock_declarations: ClockDeclarationTable,
 }
@@ -105,7 +418,46 @@ fn not_admitted<T>(failure: AdmissionFailure) -> Result<ObservationAdmission<T>,
     }
 }
 
-impl BarePackage<'_> {
+impl<'package> BarePackage<'package> {
+    /// Retain the original deposited observation from this exact package
+    /// instance for proof lowering and confirmation.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn proof_observation<'a>(
+        &self,
+        prepared: &'a PreparedProtocolModel,
+        observation: &'a AdmittedProtocolObservation<'static>,
+    ) -> Option<ProofObservation<'a>>
+    where
+        'package: 'a,
+    {
+        (observation.is_for_bare_package(self)
+            && observation.is_for_preparation(&prepared.instance))
+        .then_some(ProofObservation {
+            package: self.package(),
+            observation,
+            prepared,
+        })
+    }
+
+    /// Prepare this original member using its same admitted model observation.
+    /// The leaf producer checks the original requirement, read census and types.
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+    pub fn prepare_observed_member<'a, Job, Snapshot, Abi>(
+        &self,
+        original: &'a ObservedProofMember<'a, Job, Job::Declarations>,
+    ) -> Result<
+        PreparedMember<'a, ObservedProofMember<'a, Job, Job::Declarations>, Snapshot, Abi>,
+        ProofRefusal<'a>,
+    >
+    where
+        Job: MemberSource<'a, Snapshot, Abi>,
+    {
+        if !original.observation().original().is_for_bare_package(self) {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original.original()).into());
+        }
+        prepare_member(original, original.domains.bounds, original.domains.storage)
+    }
+
     /// Retain the selected model's `Call` declaration so snapshot admission
     /// and later Bare calls use the same narrow model type projection.
     ///
@@ -351,6 +703,7 @@ impl BarePackage<'_> {
         let model = super::state_model::with_population_domains(build(selected, &table)?);
         Ok(PreparedProtocolModel {
             owner: self.owner(),
+            instance: std::sync::Arc::new(()),
             model,
             clock_declarations: table,
         })
@@ -396,7 +749,8 @@ impl BarePackage<'_> {
                     identity,
                     observation,
                     fsl_semantics::model::observation::AdmissionUsage::default(),
-                ),
+                )
+                .owned_by_preparation(&prepared.instance),
             )),
             Err(failure) => not_admitted(failure),
         }

@@ -88,7 +88,12 @@ fn a_declaration_builds_its_three_binding_forms() {
     let fields: Vec<(&str, &str)> = object
         .fields
         .iter()
-        .map(|field| (field.field.name.as_str(), field.rust_field.text.as_str()))
+        .map(|field| {
+            let fsl_forms::FieldSelectorForm::Field(rust) = &field.selector else {
+                panic!("expected a direct field selector");
+            };
+            (field.field.name.as_str(), rust.text.as_str())
+        })
         .collect();
     assert_eq!(fields, [("version", "version"), ("note", "0")]);
     assert!(object.fields[0].view.is_some());
@@ -276,5 +281,8 @@ fn a_rust_spelling_is_kept_as_the_bytes_between_its_quotes() {
         panic!("one object binding: {:?}", form.bindings);
     };
     assert_eq!(object.rust_type.text, r"aA");
-    assert_eq!(object.fields[0].rust_field.text, "r#type");
+    let fsl_forms::FieldSelectorForm::Field(rust) = &object.fields[0].selector else {
+        panic!("expected a direct field selector");
+    };
+    assert_eq!(rust.text, "r#type");
 }

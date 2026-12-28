@@ -139,8 +139,9 @@ pub mod verification_plan;
 #[cfg(feature = "std")]
 pub use bare::{
     BareCallRequirement, BarePackage, BareSupply, IdentityFileRefusal, IdentityJoinFailure,
-    IdentityMember, IdentityWitnessRefusal, ModelDocuments, PreparedProtocolModel,
-    ReadIdentityRows, SnapshotProvision, IDENTITIES_FORMAT,
+    IdentityMember, IdentityWitnessRefusal, ModelDocuments, ObservedDeclarations,
+    ObservedProofMember, PreparedProtocolModel, ProofObservation, ReadIdentityRows,
+    SnapshotProvision, IDENTITIES_FORMAT,
 };
 #[cfg(feature = "std")]
 pub use bare_slot::{
@@ -195,6 +196,10 @@ pub mod source_enum_catalog;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod source_read;
+
+/// Borrowed proof selections over one admitted package.
+#[cfg(feature = "std")]
+pub mod proof;
 
 #[cfg(feature = "std")]
 #[doc(hidden)]

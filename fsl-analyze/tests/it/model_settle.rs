@@ -41,6 +41,8 @@ use ix_trace_rs::trace;
 use crate::counter::{subject, CONTRACT};
 use crate::route::TestRoot;
 
+#[path = "model_settle/checked_helper.rs"]
+mod checked_helper;
 #[path = "model_settle/replay_contracts.rs"]
 mod replay_contracts;
 

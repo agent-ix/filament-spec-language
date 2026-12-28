@@ -41,6 +41,8 @@ pub struct MonitorPlanWire<'a> {
     /// node key). The root's `clause` member is bound by this identity, not
     /// by position, so a package with several clauses binds the right one.
     pub clause: &'a filament_exact::NodeKey,
+    /// The checked claim ordinal of the selected clause on that node.
+    pub clause_occurrence: u64,
     /// The clause's formula arena.
     pub formula: &'a filament_checked::model::temporal::CheckedFormula,
     /// The counter's name.
@@ -540,7 +542,11 @@ fn emit_monitor_plan(
         scalar(ScalarTypeForm::Text).ok_or_else(|| invariant("the text type is in the graph"))?;
     let clause_region = source_map
         .iter()
-        .find(|entry| entry.node_id == nodes[clause_at].node_id)
+        .find(|entry| {
+            entry.node_id == nodes[clause_at].node_id
+                && entry.role == CheckedOccurrenceRole::Claim
+                && entry.ordinal == plan.clause_occurrence
+        })
         .map(|entry| entry.regions.clone())
         .ok_or_else(|| invariant("the clause is located"))?;
     let rational = match scalar(ScalarTypeForm::Rational) {
@@ -909,6 +915,20 @@ impl Rekey<'_> {
     }
 }
 
+fn rekey_source_object(row: &mut filament_contract_model::SelectedSourceObjectRow, rekey: &Rekey<'_>) {
+    rekey.id(&mut row.structural_node);
+    for node in &mut row.supertypes {
+        rekey.id(node);
+    }
+    for member in row.members.iter_mut().chain(row.operations.iter_mut().flat_map(
+        |operation| operation.parameters.iter_mut().chain(operation.result.iter_mut().flatten()),
+    )) {
+        if let Some(node) = member.type_node.as_mut() {
+            rekey.id(node);
+        }
+    }
+}
+
 /// The retained rows of `retained` with every node id they hold re-keyed
 /// through `changes` (the writer's renames). No row is written anew.
 pub(super) fn carry_rows(
@@ -1063,19 +1083,7 @@ pub(super) fn carry_rows(
     let mut source_objects =
         fsl_package_base::Emission::selected_source_object_rows(retained).to_vec();
     for row in &mut source_objects {
-        rekey.id(&mut row.structural_node);
-        for node in &mut row.supertypes {
-            rekey.id(node);
-        }
-        for member in row.members.iter_mut().chain(
-            row.operations
-                .iter_mut()
-                .flat_map(|operation| operation.parameters.iter_mut()),
-        ) {
-            if let Some(node) = member.type_node.as_mut() {
-                rekey.id(node);
-            }
-        }
+        rekey_source_object(row, &rekey);
     }
     let mut source_operations =
         fsl_package_base::Emission::selected_source_operation_rows(retained).to_vec();

@@ -101,6 +101,8 @@ pub use fsl_package_read::occurrence_source::{UseSourceCoordinate, UseSourceRefu
 #[cfg(feature = "std")]
 pub use fsl_package_read::probabilistic_read::ProbabilisticReadFault;
 #[cfg(feature = "std")]
+pub use fsl_package_read::proof;
+#[cfg(feature = "std")]
 pub use fsl_package_read::protocol_view;
 #[cfg(feature = "std")]
 pub use fsl_package_read::refinement_view::{
@@ -129,8 +131,9 @@ pub use fsl_package_base::{EmitLimits, EmittedPackage, V2ReadLimits};
 pub use fsl_package_read::bare::{
     state_model_with_population_domains, state_model_with_population_domains_and_type_owner,
     BareCallRequirement, BarePackage, BareSupply, IdentityFileRefusal, IdentityJoinFailure,
-    IdentityMember, IdentityWitnessRefusal, ModelDocuments, PreparedProtocolModel,
-    ReadIdentityRows, SnapshotProvision, IDENTITIES_FORMAT,
+    IdentityMember, IdentityWitnessRefusal, ModelDocuments, ObservedDeclarations,
+    ObservedProofMember, PreparedProtocolModel, ProofObservation, ReadIdentityRows,
+    SnapshotProvision, IDENTITIES_FORMAT,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::bare_slot::{

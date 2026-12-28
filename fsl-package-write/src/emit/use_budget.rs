@@ -369,7 +369,8 @@ pub(super) fn source_use_refusal(error: SourceUseRefusal<EmitRefusal>) -> EmitRe
         SourceUseRefusal::MissingRoot => {
             fsl_package_base::EmitRefusal::UseLocationInvariant { locus: None }
         }
-        SourceUseRefusal::Inconsistent(locus) => {
+        SourceUseRefusal::Inconsistent(locus)
+        | SourceUseRefusal::UnlocatedOccurrence { locus, .. } => {
             fsl_package_base::EmitRefusal::UseLocationInvariant { locus: Some(locus) }
         }
         SourceUseRefusal::Allocation { requested, locus } => {

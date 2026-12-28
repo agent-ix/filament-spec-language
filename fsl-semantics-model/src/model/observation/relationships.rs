@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use filament_exact::{Bounds, EffectiveId, ObjectReference, StorageBudget, UniverseId};
+use filament_exact::{Bounds, EffectiveId, ObjectReference, PopulationId, StorageBudget, UniverseId};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::relationship_extent::{
     EndSide, NavigationRelationship, PopulationEntry, PopulationEnumerator, RelationshipEnd,
@@ -626,9 +626,10 @@ impl ModelFacts {
             .map(|population| {
                 let node =
                     crate::model::key::population_node_key(&population.key, bounds, storage)?;
+                let population_id = PopulationId::construct(node, bounds, storage)?;
                 Ok(crate::model::object_environment::PopulationProvenance::new(
                     population.key.clone(),
-                    node,
+                    population_id,
                     population.member_types.clone(),
                 ))
             })

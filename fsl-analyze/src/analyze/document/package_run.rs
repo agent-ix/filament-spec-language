@@ -1284,12 +1284,15 @@ fn with_package_settlement<R>(
     };
     // As the source route's owning model: a clause's `over` object type's
     // package, else the package's one model selection.
-    let owner = |claim: &OccurrenceKey| {
-        owners
-            .get(claim)
-            .cloned()
-            .unwrap_or_else(|| sole_model(package))
+    let mut selected_models = package.package().selected_model_packages();
+    let first_model = selected_models.next();
+    let sole_model = if selected_models.next().is_none() {
+        first_model
+    } else {
+        None
     };
+    let owner = package_model_owner(&owners, sole_model);
+    ledger.retain_prove_inventory(&resolved, &exec, &owner)?;
     let Negotiation {
         components: _,
         gates,
@@ -1361,7 +1364,7 @@ fn with_package_settlement<R>(
                 .map(Some)
                 .map_err(|_| AnalyzeDocumentError::Fault)
             },
-            owner: &owner,
+            owner: &|claim| owner(claim).map(str::to_owned),
             family: &family,
             engines: limits.engines,
             operation,
@@ -1658,7 +1661,7 @@ fn with_package_settlement<R>(
             &targets,
             &item_routes,
             &simulated,
-            engines,
+            super::registry_entries(engines),
             operation,
             &limits,
             input.as_ref().map(|input| {
@@ -1749,6 +1752,15 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
         [selection] => Some(selection.identity.clone()),
         _ => None,
     }
+}
+
+/// Resolve ownership from the retained model map, independently of how
+/// long the caller borrows the item used as a lookup key.
+fn package_model_owner<'a>(
+    owners: &'a BTreeMap<OccurrenceKey, Option<String>>,
+    sole_model: Option<&'a str>,
+) -> impl Fn(&OccurrenceKey) -> Option<&'a str> + 'a {
+    move |claim| owners.get(claim).map_or(sole_model, Option::as_deref)
 }
 
 /// FR-850 "Building the analysis input": each item resolved by name against

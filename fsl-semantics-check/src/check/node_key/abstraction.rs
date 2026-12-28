@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 use filament_exact::NodeKey;
 
+use super::super::{FrameBindingAdapters, ObjectBindingAdapters};
 use super::{NodeKeyRefusal, NodeRef};
 
 /// An abstraction relation node's body, `{term: "abstraction_relation",
@@ -29,10 +30,11 @@ pub struct ObjectEntry {
     ty: NodeRef,
     rust_type: Vec<String>,
     identity: Option<String>,
+    adapters: ObjectBindingAdapters,
     fields: Vec<FieldEntry>,
 }
 
-filament_semantic_value::debug_with_struct!(ObjectEntry, "ObjectEntry" { ty: with, rust_type: plain, identity: plain, fields: plain });
+filament_semantic_value::debug_with_struct!(ObjectEntry, "ObjectEntry" { ty: with, rust_type: plain, identity: plain, adapters: plain, fields: plain });
 
 /// One relationship extent binding and its direct endpoint/position fields.
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -51,7 +53,7 @@ filament_semantic_value::debug_with_struct!(RelationshipEntry, "RelationshipEntr
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct FieldEntry {
     name: String,
-    rust_field: String,
+    rust_field: Option<String>,
     view: ValueViewEntry,
 }
 
@@ -143,9 +145,10 @@ pub struct FrameEntry {
     receiver: String,
     parameters: Vec<ParameterEntry>,
     result_view: Option<ValueViewEntry>,
+    adapters: FrameBindingAdapters,
 }
 
-filament_semantic_value::debug_with_struct!(FrameEntry, "FrameEntry" { context: with, operation: plain, function: plain, receiver: plain, parameters: plain, result_view: plain });
+filament_semantic_value::debug_with_struct!(FrameEntry, "FrameEntry" { context: with, operation: plain, function: plain, receiver: plain, parameters: plain, result_view: plain, adapters: plain });
 
 /// One parameter binding: `{name, rust_parameter}`.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -175,7 +178,19 @@ impl ObjectEntry {
     pub fn fields(&self) -> impl Iterator<Item = (&str, &str)> {
         self.fields
             .iter()
-            .map(|field| (field.name.as_str(), field.rust_field.as_str()))
+            .filter_map(|field| Some((field.name.as_str(), field.rust_field.as_deref()?)))
+    }
+
+    /// Selections for constructing the object and observing its fields.
+    pub fn adapters(&self) -> &ObjectBindingAdapters {
+        &self.adapters
+    }
+
+    /// All model field names, including getter-backed fields.
+    pub fn field_names(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        self.fields
+            .iter()
+            .map(|field| (field.name.as_str(), field.rust_field.as_deref()))
     }
 
     /// The checked value type of one field.
@@ -200,13 +215,15 @@ impl ObjectEntry {
         ty: NodeKey,
         rust_type: Vec<String>,
         identity: Option<String>,
-        mut fields: Vec<(String, String, ValueViewEntry)>,
+        adapters: ObjectBindingAdapters,
+        mut fields: Vec<(String, Option<String>, ValueViewEntry)>,
     ) -> Self {
         fields.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         Self {
             ty: NodeRef::Admitted(ty),
             rust_type,
             identity,
+            adapters,
             fields: fields
                 .into_iter()
                 .map(|(name, rust_field, view)| FieldEntry {
@@ -339,6 +356,11 @@ impl FrameEntry {
         self.result_view.as_ref()
     }
 
+    /// The checked operation binding suffixes.
+    pub fn adapters(&self) -> &FrameBindingAdapters {
+        &self.adapters
+    }
+
     /// The binding of `operation` of the object type `context`, with each
     /// `(parameter, rust_parameter)` pair; the pairs are sorted by parameter
     /// name as UTF-8 bytes.
@@ -349,6 +371,7 @@ impl FrameEntry {
         receiver: String,
         mut parameters: Vec<(String, String, ValueViewEntry)>,
         result_view: Option<ValueViewEntry>,
+        adapters: FrameBindingAdapters,
     ) -> Self {
         parameters.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         Self {
@@ -365,6 +388,7 @@ impl FrameEntry {
                 })
                 .collect(),
             result_view,
+            adapters,
         }
     }
 }

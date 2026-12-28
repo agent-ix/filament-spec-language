@@ -17,21 +17,42 @@ relationships:
 ## Description
 
 For a temporal clause that FR-527 classifies as supported under a versioned
-TL correspondence, FSL SHALL lower the clause's checked formula to a
-`tl-syntax` Formula-v2 value under that correspondence, and SHALL evaluate
-the lowered formula with `tl-mltl` beside its native evaluation on the same
-finite trace, treating any disagreement as a fault. The correspondence is
-then a lowering, not only a classification.
+TL correspondence, FSL SHALL lower the clause's checked formula to the
+correspondence's `tl-syntax` formula edition. Ordinary supported discrete FSL
+evaluation uses TL production across its execution domain, whether or not the
+caller requests a lowering record. FR-527's classification is the narrower
+public correspondence admission: an `Unsupported` disposition withholds that
+correspondence formula and record; it does not assert that TL cannot execute
+the clause through ordinary evaluation. Ordinary producer requests SHALL NOT
+run native `TemporalTrace` as a second evaluator. FSL SHALL run the native
+reading for differential comparison only when a `tl_lowering.cross_evaluate`
+request or a qualification procedure explicitly requests that comparison. The
+differential path uses the same authenticated semantic inputs and SHALL report
+any verdict mismatch as a fault. Separately, `TemporalTrace` SHALL remain
+required for independent proof checking and replay; those checker/replay uses
+do not make it a second evaluator in ordinary production.
+Neither a TL classification nor a TL verdict certifies the native result or
+replaces the independent checker/replay path. The `tl_lowering` request in
+FR-931 is an optional formula/classification record and differential interface;
+it does not enable the TL production route.
+The FSL/TL producer and qualification route for `mltl.infinite-trace/v1` is
+distinct from Contract IR FR-350's projection bridge. FR-350's lasso
+projection remains pending the versioned TL lasso-request input and strict
+reader prerequisite; formula production or direct FSL/TL qualification does
+not imply that the bridge can currently issue a lasso projection record.
 
 ## Inputs
 
-A checked temporal clause, its FR-527 classification with its authenticated
-selection, and, for cross-evaluation, a finite trace of the clause's subject.
+A checked temporal clause. Public correspondence admission additionally
+requires its FR-527 classification with authenticated selection. Differential
+cross-evaluation takes a finite trace for finite correspondences or an exact
+lasso trace for `mltl.infinite-trace/v1`.
 
 ## Outputs
 
-The lowered `tl-syntax` formula with the correspondence identity (for
-example `mltl.closed-trace/v1`) and its atom table mapping each TL atom to
+The typed, owner-admitted `tl-syntax` formula passed to the TL evaluator, its
+correspondence identity (for example `mltl.closed-trace/v1`) and its atom
+table mapping each TL atom to
 the atom text of the clause's `holds` leaf (FR-931 "Atom text", printed from
 the leaf's checked expression, never sliced from source); or the classification's own
 unsupported disposition, unchanged.
@@ -45,10 +66,53 @@ unsupported disposition, unchanged.
   the native value of `e` there; operators and intervals SHALL map one to one
   under the correspondence's table, with no rewrite, profile substitution or
   bound change.
-- Cross-evaluation SHALL evaluate the lowered formula with `tl-mltl` over the
-  atom valuation the native evaluator computes, and compare its verdict with
-  the native verdict at every activation position; a disagreement SHALL be a
-  `correspondence-loss` fault naming the clause, position and both verdicts.
+- A finite future-only correspondence SHALL emit the `tl-syntax.formula/v1`
+  wire edition with `mltl.closed-trace/v1` or `mltl.online-prefix/v1`, as
+  selected by surrounding closure.
+- A finite bounded-past-only correspondence SHALL emit the
+  `tl-syntax.formula/v2` wire edition with
+  `mltl.origin-complete-history/v1`.
+- The closed-past-only infinite-trace correspondence SHALL emit
+  `tl-syntax.formula-unbounded/v1` and use `mltl.infinite-trace/v1`.
+- Public infinite-trace correspondence admission SHALL require at least one
+  temporal operator, only closed-interval FR-092 past operators, and no
+  reachable future operator. Its differential input SHALL preserve the exact
+  lasso prefix and loop.
+- Formula-v1, Formula-v2 and formula-unbounded/v1 identify wire editions; each
+  `mltl.*` identifier names its semantic profile. The correspondence profile
+  does not change the wire edition or authorize a second FSL lowering route.
+- When cross-evaluation is requested, it SHALL evaluate the lowered formula
+  with `tl-mltl` over the checked clause's atom valuation and compare its
+  verdict with the independent native `TemporalTrace` verdict at every
+  activation position. The native and TL evaluators SHALL retain independent
+  evaluation and automaton/monitor construction. The native checker SHALL
+  reconstruct its atom-to-predicate mapping from authenticated source and
+  observations and SHALL NOT consume the TL producer's atom table. The
+  comparison may share only authenticated checked semantic inputs. A
+  disagreement SHALL be a `correspondence-loss` fault naming the clause,
+  position and both verdicts. The TL result SHALL NOT be used as evidence that
+  the native checker agrees with itself.
+- The FSL-to-TL execution adapter SHALL prepare once from the authenticated
+  package, clause occurrence, subject, profile, surrounding closure, clock and
+  explicit slot-equivalence mapping. It SHALL feed each requested position
+  through a typed read boundary equivalent to
+  `read(instance, position, atom) -> Result<Cell, HostStop>`. `Cell` SHALL be
+  `Known(true)` or `Known(false)`, or a keyed `Missing` or `Conflicting` value
+  where the admitted correspondence defines those cells; the key retains the
+  authenticated instance, position and atom. The adapter SHALL not infer slot
+  identity from equal labels or reuse an unauthenticated atom map.
+- The FSL host SHALL supply independent time and storage budget suppliers at
+  prepare time.
+- The TL adapter SHALL charge the supplied budgets.
+- The TL adapter SHALL NOT invent budget defaults.
+- The adapter SHALL expose batch, incremental and property evaluation through
+  the same prepared boundary.
+- The adapter SHALL account each budget before committing the corresponding
+  state or output.
+- A `HostStop` SHALL retain the original payload and priority and name one
+  category: `undefined`, `insufficient`, `unavailable`, `refusal`,
+  `family-incomplete` or `interruption`.
+- A stopped operation SHALL leave no partial commit.
 - The Contract IR bridge SHALL consume this lowering instead of deriving its
   own.
 
@@ -64,4 +128,5 @@ unsupported disposition, unchanged.
 
 - FR-527 and FR-045 (classification); FSpec FR-095 (TL correspondence).
 - FR-931 (the `tl_lowering` request member, correspondence selection and
-  placement in `fsl-command`); FR-932 (the `tl-mltl` differential).
+  `fsl-analyze` adapter exposed by `fsl-command`); FR-932 (the independent
+  `tl-mltl` differential).

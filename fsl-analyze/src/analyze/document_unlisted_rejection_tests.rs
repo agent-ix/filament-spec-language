@@ -47,7 +47,7 @@ mod unlisted_rejection_route_tests {
             &BTreeMap::new(),
             &BTreeMap::new(),
             &[],
-            &Engines::default(),
+            std::iter::empty(),
             operation,
             &limits,
             None,

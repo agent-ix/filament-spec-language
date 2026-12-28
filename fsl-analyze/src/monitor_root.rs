@@ -18,6 +18,7 @@
 //! is not part of this request.
 
 use filament_exact::{Bounds, Cancel, Stop, StorageBudget};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{emit_monitor_plan_over, CheckedPackage, Emission, EmitRefusal, MonitorPlanWire};
 use fsl_replay::spine::{
@@ -29,6 +30,7 @@ use fsl_replay::{
 };
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
+use ix_trace_rs::implements;
 
 use crate::monitor_entries::{names, render, spec_from_plan, WIRE_FIELD_NAMES};
 use crate::monitor_plan::produce;
@@ -94,6 +96,14 @@ impl PlanRoot {
     /// The timing obligations derived with this root's plan.
     pub fn obligations(&self) -> [TimingObligation<'_>; 2] {
         fsl_replay::plan_obligations(&self.plan, &self.settings)
+    }
+
+    /// Lend only this plan's extracted timing obligations to its original
+    /// checked clause occurrence. The agreement horizon and arithmetic
+    /// premises stay attached to this root's derivation.
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+    pub fn timing_members(&self, occurrence: &OccurrenceKey) -> Option<[TimingObligation<'_>; 2]> {
+        (self.plan.subject().occurrence() == occurrence).then(|| self.obligations())
     }
 
     /// The original final emission, including its retained witness rows.
@@ -301,6 +311,7 @@ pub fn emit_plan_root(
     let key = node.identity();
     let wire = MonitorPlanWire {
         clause: key,
+        clause_occurrence: node.claim().ordinal(),
         formula: plan.program().formula(),
         counter: &premises.counter,
         counter_width_bits: premises.counter_width_bits,

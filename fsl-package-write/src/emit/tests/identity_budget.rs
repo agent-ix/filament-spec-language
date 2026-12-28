@@ -344,6 +344,7 @@ function fromRush using v(e: M::RushOrderPlaced): Integer pure {{ occurredAt(e) 
     .expect("a rational");
     let plan = MonitorPlanWire {
         clause: key,
+        clause_occurrence: 0,
         formula,
         counter: "counter",
         counter_width_bits: 12,

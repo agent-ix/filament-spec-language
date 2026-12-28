@@ -562,6 +562,7 @@ fn records_of(
                     &field.name.name,
                     &field.type_form,
                     scalars,
+                    TypePosition::Input,
                 ) {
                     Ok((value_type, multiplicity)) => {
                         records.push(DomainPackageRecord::FieldMember(field_record(
@@ -639,6 +640,7 @@ fn operation_record(
             &site,
             &parameter.value_type,
             scalars,
+            TypePosition::Input,
         ) {
             Ok((value_type, multiplicity)) => parameters.push(OperationParameterRecord {
                 key: member_key(
@@ -657,7 +659,15 @@ fn operation_record(
         None => None,
         Some(form) => {
             let site = format!("{}-result", operation.name.name);
-            match value_type(model, context, &object.name.name, &site, form, scalars) {
+            match value_type(
+                model,
+                context,
+                &object.name.name,
+                &site,
+                form,
+                scalars,
+                TypePosition::Result,
+            ) {
                 Ok((value_type, multiplicity)) => Some(OperationResult {
                     value_type,
                     multiplicity,
@@ -768,6 +778,12 @@ impl TypeNames for NoNames<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum TypePosition {
+    Input,
+    Result,
+}
+
 /// The package value type of `form` and the multiplicity it gives its member
 /// (a collection type's bounds), adding the scalar record a bounded type
 /// needs under an artifact name no source name can spell.
@@ -778,6 +794,7 @@ fn value_type(
     site: &str,
     form: &TypeForm,
     scalars: &mut Vec<DomainPackageRecord>,
+    position: TypePosition,
 ) -> Result<(ValueTypeRef, Multiplicity), AssemblyError> {
     // The collection levels are followed down in a loop (FR-356 Behavior 5:
     // no native recursion per level). A level's shape is checked on the way
@@ -793,7 +810,7 @@ fn value_type(
         levels.push(current);
         current = element;
     }
-    let element = scalar_type(model, context, owner, site, current, scalars)?;
+    let element = scalar_type(model, context, owner, site, current, scalars, position)?;
     let mut multiplicity = one();
     for level in levels.into_iter().rev() {
         multiplicity = collection_multiplicity(level)?;
@@ -839,6 +856,7 @@ fn scalar_type(
     site: &str,
     form: &TypeForm,
     scalars: &mut Vec<DomainPackageRecord>,
+    position: TypePosition,
 ) -> Result<ValueTypeRef, AssemblyError> {
     let identity = context.identity;
     let unsupported = || fault(SourceObjectFault::UnsupportedType, form.span);
@@ -891,6 +909,16 @@ fn scalar_type(
                 | DomainPackageRecord::TupleValueType(_)
                 | DomainPackageRecord::Enum(_)),
             ) => Ok(ValueTypeRef::Package(record.key().clone())),
+            Some(
+                DomainPackageRecord::MapType(_)
+                | DomainPackageRecord::OptionType(_)
+                | DomainPackageRecord::SequenceType(_),
+            ) if matches!(position, TypePosition::Result) => {
+                // Model intake cannot type a clock-bearing value in this
+                // temporary package. Assembly resolves the authored result
+                // against the exact selected package before checking it.
+                Ok(ValueTypeRef::Native(NativeValueType::Integer))
+            }
             Some(_) => Err(unsupported()),
             None => Err(missing(&name.name, form.span)),
         },
@@ -1351,7 +1379,8 @@ mod stack_safe_source_model_value_type_tests {
                 },
             ));
         }
-        scalar_type(model, context, owner, site, form, scalars).map(|ty| (ty, one()))
+        scalar_type(model, context, owner, site, form, scalars, TypePosition::Input)
+            .map(|ty| (ty, one()))
     }
 
     fn collection(kind: CollectionKind, bounds: &[&str], element: TypeForm) -> TypeForm {
@@ -1419,7 +1448,7 @@ mod stack_safe_source_model_value_type_tests {
                 let (mut new_scalars, mut old_scalars) = (Vec::new(), Vec::new());
                 let new = format!(
                     "{:?}",
-                    value_type(model, context, "O", "f", form, &mut new_scalars)
+                    value_type(model, context, "O", "f", form, &mut new_scalars, TypePosition::Input)
                 );
                 let old = format!(
                     "{:?}",
@@ -1451,7 +1480,7 @@ mod stack_safe_source_model_value_type_tests {
                 collection(CollectionKind::Sequence, &[], inner)
             });
             let (element, multiplicity) = with_model(|model, context| {
-                value_type(model, context, "O", "f", &form, &mut Vec::new())
+                value_type(model, context, "O", "f", &form, &mut Vec::new(), TypePosition::Input)
                     .expect("a deep collection form resolves")
             });
             assert_eq!(element, ValueTypeRef::Native(NativeValueType::Boolean));

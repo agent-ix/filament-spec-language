@@ -148,6 +148,275 @@ fn admit_state(prepared: &PreparedProtocolModel, clock: Option<&str>) -> ModelSt
         .0
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn proof_observation_retains_exact_admission_and_population_binding() {
+    let (bounds, storage) = crate::emit::tests::execution();
+    let packages = fsl_model_intake::package_input([DOCUMENT], &bounds, &storage).unwrap();
+    with_bare("prepared-proof", HEADER, &packages, |bare| {
+        let world = bare.world(&bounds, &storage).unwrap();
+        let selections = [selection()];
+        let prepared = bare.prepare_protocol_model(
+            &world, ModelSelections::new(&selections, &[]), &packages,
+            ModelNormalizationLimits::default(), &bounds, &storage,
+        ).unwrap();
+        let state = admit_state(&prepared, None);
+        let admit = || bare.admit_prepared_protocol_state(
+            &prepared, &selection(), &state, identity(), &bounds, &storage,
+        ).unwrap();
+        let first = admit();
+        let second = admit();
+        let original = first.authority().expect("the original prepared observation");
+        let substitute = second.authority().expect("an independently admitted identical snapshot");
+        let borrowed = bare.proof_observation(&prepared, original).unwrap();
+        assert!(borrowed.same(original));
+        assert!(!borrowed.same(substitute));
+        assert!(BarePackage::new(bare.package()).proof_observation(&prepared, original).is_none());
+        let foreign_preparation = bare.prepare_protocol_model(
+            &world, ModelSelections::new(&selections, &[]), &packages,
+            ModelNormalizationLimits::default(), &bounds, &storage,
+        ).unwrap();
+        assert!(bare.proof_observation(&foreign_preparation, original).is_none());
+        let key = PopulationKey::decode(POPULATION.to_owned());
+        let environment = original.environment();
+        let node = environment.population_node(&key).unwrap();
+        let binding = environment.population_provenance(node).expect("original population");
+        assert!(std::ptr::eq(borrowed.population(&key).unwrap(), binding));
+        let object = &original.environment().population_members(&key).unwrap()[0];
+        let domain = borrowed.reference(&key, object.object_type(), &bounds, &storage).unwrap().expect("typed original reference domain");
+        assert!(std::ptr::eq(domain.population(), binding.population_id()));
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn observed_member_material_borrows_the_original_admission() {
+    use filament_contract_model::{
+        CheckedNodeKind, CheckedOccurrenceRole, CheckedTerm, SelectedExactIdentities, StateForm,
+    };
+    use filament_exact::{PopulationId, ValueType};
+    use fsl_package_read::ObservedProofMember;
+    use fsl_proof_ir::inventory::ProofTool;
+    use fsl_proof_ir::rule::RuleKind;
+    use fsl_proof_ir::shape::{Declarations, DomainSite, Nominal, ReferenceDomain, Shape};
+    use fsl_proof_ir::term::{
+        invariant_members, BoundId, Bounds, CheckedOperation, Encoding, Invocation, MemberOrigin,
+        MemberSource, Occurrence, Phase, PhysicalPlan, ProgramId, ProofRefusal, ReadSite, Receipt,
+        Representation,
+    };
+
+    struct Original<'a> {
+        claim: Occurrence<'a>,
+        selected: MemberOrigin<'a>,
+        types: Types<'a>,
+        bounds: Bounds,
+        reads: [ReadSite<'a>; 2],
+    }
+
+    impl<'a> MemberSource<'a, (), ()> for Original<'a> {
+        type Declarations = Types<'a>;
+
+        fn declarations(&self) -> &Self::Declarations {
+            &self.types
+        }
+        fn selection(&self) -> Option<MemberOrigin<'a>> {
+            Some(self.selected)
+        }
+        fn original(&self) -> Occurrence<'a> {
+            self.claim
+        }
+        fn kind(&self) -> RuleKind {
+            RuleKind::Initial
+        }
+        fn bounds(&self) -> &Bounds {
+            &self.bounds
+        }
+        fn reads(&self) -> &[ReadSite<'a>] {
+            &self.reads
+        }
+        fn invocation(&self) -> &Invocation<'a, (), ()> {
+            &Invocation::InputsOnly
+        }
+    }
+
+    struct Types<'a>(&'a SelectedExactIdentities);
+
+    impl<'a> Declarations<'a> for Types<'_> {
+        fn exact_identities(&self) -> &SelectedExactIdentities {
+            self.0
+        }
+        fn nominal(&self, _: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
+            None
+        }
+        fn reference(
+            &self,
+            _: DomainSite<'_, 'a>,
+        ) -> Result<Option<ReferenceDomain<'a>>, ProofRefusal<'a>> {
+            Ok(None)
+        }
+        fn population(
+            &self,
+            _: DomainSite<'_, 'a>,
+        ) -> Result<Option<(&'a ValueType, &'a PopulationId)>, ProofRefusal<'a>> {
+            Ok(None)
+        }
+    }
+
+    struct Plan<'a>(ProgramId, std::marker::PhantomData<Original<'a>>);
+
+    impl<'a> PhysicalPlan for Plan<'a> {
+        type Source = ObservedProofMember<'a, Original<'a>, Types<'a>>;
+        type Agreement = ();
+        type Invocation = ();
+        fn program(&self) -> ProgramId {
+            self.0
+        }
+        fn backend(&self) -> ProofTool {
+            ProofTool::Lean
+        }
+        fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)> {
+            None
+        }
+        fn encodings(&self) -> &[Encoding<'_, Self::Agreement>] {
+            &[]
+        }
+        fn layout(&self) -> &[Representation] {
+            &[]
+        }
+        fn unwind(&self) -> &[BoundId] {
+            &[]
+        }
+        fn lemmas(&self) -> &[Receipt] {
+            &[]
+        }
+    }
+
+    let (bounds, storage) = crate::emit::tests::execution();
+    let packages = fsl_model_intake::package_input([DOCUMENT], &bounds, &storage).unwrap();
+    let text = format!("{HEADER} invariant Safe using v on Config::ConfigVersion at current {{ self.versionNumber >= 0 }}");
+    with_bare("prepared-proof-member", &text, &packages, |bare| {
+        let world = bare.world(&bounds, &storage).unwrap();
+        let selections = [selection()];
+        let prepared_model = bare
+            .prepare_protocol_model(
+                &world,
+                ModelSelections::new(&selections, &[]),
+                &packages,
+                ModelNormalizationLimits::default(),
+                &bounds,
+                &storage,
+            )
+            .unwrap();
+        let state = admit_state(&prepared_model, None);
+        let admit = || {
+            bare.admit_prepared_protocol_state(
+                &prepared_model,
+                &selection(),
+                &state,
+                identity(),
+             &bounds, &storage)
+            .unwrap()
+        };
+        let first = admit();
+        let second = admit();
+        let first = first.authority().expect("selected original observation");
+        let second = second
+            .authority()
+            .expect("independent identical observation");
+        let borrowed = bare.proof_observation(&prepared_model, first).unwrap();
+        let package = bare.package();
+        let requirement = package
+            .requirement_items()
+            .iter()
+            .find(|row| {
+                row.occurrence.role == CheckedOccurrenceRole::Claim
+                    && package.node_kind(&row.claim)
+                        == Some(CheckedNodeKind::State(StateForm::StateClause))
+            })
+            .unwrap();
+        let claim =
+            Occurrence::from_checked(package, &requirement.claim, &requirement.occurrence).unwrap();
+        let CheckedTerm::Application { arguments, .. } = &claim.original().body else {
+            panic!("original state clause")
+        };
+        let [CheckedTerm::Aggregate { members, .. }, _, condition] = arguments.as_slice() else {
+            panic!("original state clause signature")
+        };
+        let [CheckedTerm::Reference { target: input }] = members.as_slice() else {
+            panic!("original receiver")
+        };
+        let input_node = package
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| &node.node_id == input)
+            .unwrap();
+        let receiver =
+            Occurrence::from_checked(package, input, &input_node.occurrences[0]).unwrap();
+        let identities = bare.identities().unwrap();
+        let domain = package
+            .project_exact_type_bounded(input, identities, &bounds, &storage)
+            .unwrap();
+        let boolean = ValueType::Boolean;
+        let census = invariant_members(claim, requirement, None, &bounds, &storage).unwrap();
+        let original = Original {
+            claim,
+            selected: MemberOrigin::Invariant(census.iter().next().unwrap()),
+            types: Types(identities),
+            bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
+            reads: [
+                ReadSite::project(
+                    receiver,
+                    Phase::Entry,
+                    0,
+                    &input_node.body,
+                    domain.value_type(),
+                ),
+                ReadSite::project(claim, Phase::Current, 0, condition, &boolean),
+            ],
+        };
+        let selected = borrowed.member(&original, &bounds, &storage).unwrap();
+        use fsl_proof_ir::term::prepare_member;
+        assert!(prepare_member(&original, &bounds, &storage).is_err());
+        let direct = prepare_member(&selected, &bounds, &storage).unwrap();
+        let direct_program = direct.program();
+        let Some(Shape::Ref(domain)) =
+            direct_program.shape(direct_program.reads().next().unwrap().shape())
+        else {
+            panic!("the direct producer uses the authenticated observation");
+        };
+        let key = PopulationKey::decode(POPULATION.to_owned());
+        assert!(std::ptr::eq(
+            domain.population(),
+            borrowed.population(&key).unwrap().population_id()
+        ));
+        let (different_bounds, different_storage) = crate::emit::tests::execution();
+        assert!(prepare_member(&selected, &different_bounds, &storage).is_err());
+        assert!(prepare_member(&selected, &bounds, &different_storage).is_err());
+        let prepared = bare.prepare_observed_member(&selected).unwrap();
+        let program = prepared.program();
+        assert!(matches!(
+            program.shape(program.reads().next().unwrap().shape()),
+            Some(Shape::Ref(_))
+        ));
+        let material = prepared
+            .material(Plan(program.id(), std::marker::PhantomData))
+            .unwrap();
+        assert!(std::ptr::eq(material.source().job(), &original));
+        assert!(material.source().observation().same(first));
+        assert!(!material.source().observation().same(second));
+        let independent = bare
+            .proof_observation(&prepared_model, second)
+            .unwrap()
+            .member(&original, &bounds, &storage)
+            .unwrap();
+        let other = bare.prepare_observed_member(&independent).unwrap();
+        assert!(other
+            .material(Plan(program.id(), std::marker::PhantomData))
+            .is_err());
+    });
+}
+
 fn assert_wrong_selection<T: std::fmt::Debug>(admission: ObservationAdmission<T>) {
     let ObservationAdmission::Refused(record) = admission else {
         panic!("foreign authority refuses: {admission:?}");
@@ -512,7 +781,9 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
                 ModelSelections::new(&selected, &[]).with_clock_declaration_table(&empty),
                 &packages,
                 ModelNormalizationLimits::default(),
-             &bounds, &storage)
+                &bounds,
+                &storage,
+            )
             .expect("factory borrows the actual restored world and authentic package clock table");
         let place = declared_place(prepared.clock_declarations());
         let state = admit_state(&prepared, Some(&place));

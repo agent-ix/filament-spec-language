@@ -1,0 +1,71 @@
+{
+  "format": "ir-1783-temporal-oracle-v1",
+  "k_sweep": [1, 2, 4, 8],
+  "fr327_ac1": {
+    "profile": "filament.temporal.event-position.false-extension/v1",
+    "levels": [0, 1, 2],
+    "cases": [
+      {
+        "body": "eventually[0,2] holds(c.level = 2)",
+        "atom": "c.level = 2",
+        "expected": "holds",
+        "first_bad_prefix": null
+      },
+      {
+        "body": "eventually[0,1] holds(c.level = 2)",
+        "atom": "c.level = 2",
+        "expected": "violated",
+        "at": 0,
+        "first_bad_prefix": 1
+      },
+      {
+        "body": "always[0,3] holds(c.level <= 2)",
+        "atom": "c.level <= 2",
+        "expected": "violated",
+        "at": 0,
+        "first_bad_prefix": null,
+        "closure_mutation": "true_extension"
+      },
+      {
+        "body": "always[0,3] not holds(c.level > 2)",
+        "atom": "c.level > 2",
+        "negated": true,
+        "expected": "holds",
+        "first_bad_prefix": null
+      }
+    ]
+  },
+  "finite_prefix": {
+    "body": "eventually[0,1] holds(c.level = 2)",
+    "levels": [0, 1, 2],
+    "violation_at": 0,
+    "first_bad_prefix": 1
+  },
+  "terminal_closure": {
+    "body": "always[0,3] holds(c.level <= 2)",
+    "levels": [0, 1, 2],
+    "violation_at": 0
+  },
+  "infinite_lasso": {
+    "body": "eventually always holds(c.level = 0)",
+    "levels": [0, 1, 2],
+    "prefix": 0,
+    "loop_len": 3,
+    "violation_at": 0
+  },
+  "mutation_control": {
+    "body": "always holds(a0)",
+    "levels": [0],
+    "prefix": 0,
+    "loop_len": 1,
+    "expected": "violated",
+    "mutant": "all_accepting"
+  },
+  "tied_timestamp_lasso": {
+    "body": "eventually[0 ms, 1 ms] holds(c.level = 2)",
+    "stamps_quarters_ms": [0, 4, 4, 8],
+    "loop_start": 1,
+    "period_quarters_ms": 8,
+    "levels": [[0, 1, 2, 0], [0, 1, 0, 0]]
+  }
+}

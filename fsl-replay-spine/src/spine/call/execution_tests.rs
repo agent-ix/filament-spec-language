@@ -674,8 +674,8 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
     }
 }
 
-/// FR-279-AC-4: a supplied `aot` stand-in whose `prepare` reaches
-/// `prepare.code_bytes` yields `CallFailure::Limit` with the leaf's record,
+/// FR-279-AC-4: a supplied `aot` stand-in whose `prepare` reaches a
+/// step or code byte limit yields `CallFailure::Limit` with the leaf's record,
 /// category incomplete (exit 22); a `Fault` keeps its `InternalFault`.
 #[trace("TC-760", "FR-279-AC-4")]
 #[test]
@@ -687,43 +687,44 @@ fn a_prepare_limit_and_a_prepare_fault_reach_the_call_failure() {
     let unit = checked();
     let mut aot = Stub::new();
     aot.kind = ExecutionBackendChoice::Aot;
-    aot.refuse = Some(PrepareFailure::Limit(LimitExceeded::new(
-        Setting::PrepareCodeBytes,
-        1,
-        2,
-    )));
-    let backends = SuppliedBackends {
-        aot: Some(&aot),
-        jit: None,
-    };
-    let failure = fsl_eval::execution::execute(
-        unit.package(),
-        &request("seven", vec![], ExecutionBackendChoice::Aot),
-        &backends,
-        &limits(),
-        &mut ctx,
-        &mut supplied(SuppliedLimits::default(), cancel.clone()),
-        &cancel,
-    )
-    .expect_err("prepare reached its limit");
-    let expected = PrepareLimitReached {
-        setting: PrepareSetting::CodeBytes,
-        bound: 1,
-        actual: 2,
-    };
-    assert_eq!(failure.category(), Category::Incomplete);
-    assert_eq!(failure.category().exit_code(), 22);
-    match &failure {
-        CallFailure::Limit(reached) => {
-            assert_eq!(*reached, expected);
-            assert_eq!(reached.setting.name(), "prepare.code_bytes");
-            assert_eq!(reached.code(), "stage_limit_exceeded");
+    for (setting, leaf_setting) in [
+        (Setting::PrepareCodeBytes, PrepareSetting::CodeBytes),
+        (Setting::PrepareCompileSteps, PrepareSetting::CompileWorkUnits),
+    ] {
+        aot.refuse = Some(PrepareFailure::Limit(LimitExceeded::new(setting, 1, 2)));
+        let backends = SuppliedBackends {
+            aot: Some(&aot),
+            jit: None,
+        };
+        let failure = fsl_eval::execution::execute(
+            unit.package(),
+            &request("seven", vec![], ExecutionBackendChoice::Aot),
+            &backends,
+            &limits(),
+            &mut ctx,
+            &mut supplied(SuppliedLimits::default(), cancel.clone()),
+            &cancel,
+        )
+        .expect_err("prepare reached its limit");
+        let expected = PrepareLimitReached {
+            setting: leaf_setting,
+            bound: 1,
+            actual: 2,
+        };
+        assert_eq!(failure.category(), Category::Incomplete);
+        assert_eq!(failure.category().exit_code(), 22);
+        match &failure {
+            CallFailure::Limit(reached) => {
+                assert_eq!(*reached, expected);
+                assert_eq!(reached.setting.name(), setting.name());
+                assert_eq!(reached.code(), "stage_limit_exceeded");
+            }
+            other => panic!("expected Limit, got {other:?}"),
         }
-        other => panic!("expected Limit, got {other:?}"),
+        let refusal = convert_call_failure(failure, &exec);
+        assert_eq!(refusal.code(), Code::StageLimitExceeded);
+        assert_eq!(refusal.category(), Category::Incomplete);
     }
-    let refusal = convert_call_failure(failure, &exec);
-    assert_eq!(refusal.code(), Code::StageLimitExceeded);
-    assert_eq!(refusal.category(), Category::Incomplete);
 
     let fault = InternalFault::new("aot", "prepare-broke");
     aot.refuse = Some(PrepareFailure::Fault(fault.clone()));

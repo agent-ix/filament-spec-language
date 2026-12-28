@@ -1234,6 +1234,16 @@ impl StateModel {
             .collect();
     }
 
+    /// Borrow a population domain already retained by the original model.
+    pub fn population_domain_for_declaration(
+        &self,
+        declaration: &DeclarationKey,
+    ) -> Option<&PopulationDomain> {
+        self.population_domains.iter()
+            .find(|entry| &entry.declaration == declaration)
+            .map(|entry| &entry.domain)
+    }
+
     /// The selected population covering `object` by conformance.
     ///
     /// # Errors

@@ -86,10 +86,12 @@ impl<'a> Draft<'a> {
     }
 }
 
-struct TestPlan(ProgramId);
+struct TestPlan<'a>(ProgramId, std::marker::PhantomData<Member<'a>>);
 
-impl PhysicalPlan for TestPlan {
+impl<'a> PhysicalPlan for TestPlan<'a> {
+    type Source = Member<'a>;
     type Agreement = ();
+    type Invocation = ();
 
     fn program(&self) -> ProgramId {
         self.0
@@ -97,6 +99,10 @@ impl PhysicalPlan for TestPlan {
 
     fn backend(&self) -> ProofTool {
         ProofTool::Lean
+    }
+
+    fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)> {
+        None
     }
 
     fn encodings(&self) -> &[Encoding<'_, Self::Agreement>] {
@@ -116,10 +122,10 @@ impl PhysicalPlan for TestPlan {
     }
 }
 
-struct TestEmitter;
+struct TestEmitter<'a>(std::marker::PhantomData<Member<'a>>);
 
-impl Emit for TestEmitter {
-    type Plan = TestPlan;
+impl<'owner> Emit for TestEmitter<'owner> {
+    type Plan = TestPlan<'owner>;
     type Out = ProgramId;
 
     fn emit<'a>(
@@ -140,11 +146,15 @@ fn material_always_carries_the_program_from_the_concrete_plan() {
     let prepared = Draft::open(&member).finish();
     let other = Draft::open(&member).finish();
     let program = prepared.program();
-    let material = program.material(TestPlan(program.id())).unwrap();
+    let mut emitter = TestEmitter(std::marker::PhantomData);
+    let material = prepared
+        .material(TestPlan(program.id(), std::marker::PhantomData))
+        .unwrap();
     assert!(std::ptr::eq(material.program(), program));
-    assert_eq!(TestEmitter.emit(&material).unwrap(), program.id());
+    assert!(std::ptr::eq(material.source(), &member));
+    assert_eq!(emitter.emit(&material).unwrap(), program.id());
     assert!(matches!(
-        program.material(TestPlan(other.program().id())),
+        prepared.material(TestPlan(other.program().id(), std::marker::PhantomData)),
         Err(refusal) if refusal.code() == DiagnosticCode::ForeignOwner
     ));
 }
@@ -178,7 +188,41 @@ impl<'a> Member<'a> {
     }
 }
 
+struct NoDeclarations;
+
+impl<'a> crate::shape::Declarations<'a> for NoDeclarations {
+    fn exact_identities(&self) -> &filament_contract_model::SelectedExactIdentities {
+        static IDENTITIES: std::sync::OnceLock<filament_contract_model::SelectedExactIdentities> =
+            std::sync::OnceLock::new();
+        IDENTITIES.get_or_init(Default::default)
+    }
+
+    fn nominal(&self, _: &filament_exact::NodeKey) -> Option<crate::shape::Nominal<'a>> {
+        None
+    }
+
+    fn reference(
+        &self,
+        _: crate::shape::DomainSite<'_, 'a>,
+    ) -> Result<Option<crate::shape::ReferenceDomain<'a>>, ProofRefusal<'a>> {
+        Ok(None)
+    }
+
+    fn population(
+        &self,
+        _: crate::shape::DomainSite<'_, 'a>,
+    ) -> Result<Option<(&'a ValueType, &'a filament_exact::PopulationId)>, ProofRefusal<'a>> {
+        Ok(None)
+    }
+}
+
 impl<'a> MemberSource<'a, String, ()> for Member<'a> {
+    type Declarations = NoDeclarations;
+
+    fn declarations(&self) -> &Self::Declarations {
+        &NoDeclarations
+    }
+
     fn original(&self) -> Occurrence<'a> {
         self.original
     }
@@ -266,6 +310,10 @@ fn lowering_retains_the_first_call_when_the_source_switches_its_projection() {
         receiver: "Test".into(),
         parameters: Vec::new(),
         result_view: None,
+        outcomes: None,
+        type_arguments: None,
+        effects: None,
+        executor: None,
     };
     let abi = ();
     let call = |snapshot, closure| {

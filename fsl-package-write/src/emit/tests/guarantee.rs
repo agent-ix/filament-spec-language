@@ -674,6 +674,7 @@ fn bindings_of(declared: &str) -> Vec<AuthoredBinding> {
     let mut bindings = vec![AuthoredBinding::Object {
         key: key("Counter"),
         value: ObjectBinding {
+            adapters: Default::default(),
             rust_type: RustPath::new("counter::Counter"),
             identity: None,
             fields: BTreeMap::from([(
@@ -699,6 +700,7 @@ fn bindings_of(declared: &str) -> Vec<AuthoredBinding> {
                     .expect("an identifier"),
             },
             value: FrameBinding {
+                adapters: Default::default(),
                 function: RustPath::new("counter::Counter::inc_cas"),
                 receiver: RustReceiver::SelfValue,
                 parameters: BTreeMap::new(),

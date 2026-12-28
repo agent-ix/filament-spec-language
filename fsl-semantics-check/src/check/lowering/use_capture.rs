@@ -105,6 +105,16 @@ pub enum SourceUseRefusal<E> {
     /// A retained capture cannot resolve its original occurrence.
     #[error("original source-use facts are inconsistent at {0:?}")]
     Inconsistent(SourceUseLocus),
+    /// The original selected occurrence survives, but has no captured location.
+    #[error("the selected expression occurrence {ordinal} has no source location at {locus:?}")]
+    UnlocatedOccurrence {
+        /// Original application identity.
+        node: NodeKey,
+        /// Original checked expression ordinal.
+        ordinal: u64,
+        /// Original source-use record position.
+        locus: SourceUseLocus,
+    },
     /// A physical allocation failed after logical resource admission.
     #[error("source-use allocation of {requested} bytes failed at {locus:?}")]
     Allocation {
@@ -134,7 +144,9 @@ impl<E> SourceUseRefusal<E> {
         match self {
             Self::Budget(_) => SourceUseRefusalCode::Budget,
             Self::MissingRoot => SourceUseRefusalCode::MissingRoot,
-            Self::Inconsistent(_) => SourceUseRefusalCode::Inconsistent,
+            Self::Inconsistent(_) | Self::UnlocatedOccurrence { .. } => {
+                SourceUseRefusalCode::Inconsistent
+            }
             Self::Allocation { .. } => SourceUseRefusalCode::Allocation,
             Self::EntryAllocation { .. } => SourceUseRefusalCode::Allocation,
             Self::SizeOverflow(_) => SourceUseRefusalCode::SizeOverflow,
@@ -257,6 +269,7 @@ pub(crate) struct Captures {
     pub(super) records: Vec<Record>,
     pub(super) edges: Vec<Edge>,
     pub(super) owners: Vec<Owner>,
+    pub(super) function_bodies: std::collections::BTreeMap<usize, usize>,
     /// Each interval-bearing operator's location to its interval site and
     /// source arena ordinal.
     pub(crate) operator_intervals: std::collections::BTreeMap<Location, (Location, u64)>,
@@ -301,6 +314,28 @@ pub(super) struct CapturedMember {
 }
 
 impl Captures {
+    #[implements("FR-531-AC-85")]
+    pub(crate) fn body_locations<'g, B: SourceUseBudget>(
+        &'g self,
+        occurrences: &'g DeclarationOccurrences<Location>,
+        function: usize,
+        budget: &mut B,
+    ) -> Result<SourceUseLocations<'g>, SourceUseRefusal<B::Error>> {
+        visit(budget, 1, SourceUseLocus::Root(function))?;
+        let mut pending = Vec::new();
+        if let Some(&edge) = self.function_bodies.get(&function) {
+            push(&mut pending, edge, SourceUseLocus::Edge(edge), budget)?;
+        }
+        Ok(SourceUseLocations {
+            captures: self,
+            occurrences,
+            pending,
+            interval: None,
+            visit: 0,
+            fused: false,
+        })
+    }
+
     pub(in crate::check) fn record<E>(
         &self,
         at: usize,
@@ -613,9 +648,11 @@ impl<'g> SourceUseLocations<'g> {
                 let location = self
                     .occurrences
                     .resolve(application.clone(), occurrence)
-                    .ok_or(SourceUseRefusal::Inconsistent(SourceUseLocus::Record(
-                        record,
-                    )))?;
+                    .ok_or_else(|| SourceUseRefusal::UnlocatedOccurrence {
+                        node: application.clone(),
+                        ordinal: occurrence.ordinal(),
+                        locus: SourceUseLocus::Record(record),
+                    })?;
                 let visit = self.visit;
                 self.visit = visit
                     .checked_add(1)
@@ -778,6 +815,7 @@ mod tests {
                 records,
                 edges,
                 owners,
+                function_bodies: Default::default(),
                 operator_intervals: Default::default(),
             },
             occurrences,
@@ -809,6 +847,39 @@ mod tests {
             ));
         }
         assert_eq!(visits, [(0, 1, vec![1]), (1, 0, vec![9]), (2, 1, vec![1])]);
+    }
+
+    #[test]
+    #[trace("FR-531-AC-85")]
+    fn a_missing_second_location_retains_its_nonzero_occurrence_for_both_owners() {
+        let (mut captures, mut occurrences) = fixture();
+        captures.edges[4].children = vec![0, 2, 0];
+        captures.function_bodies.insert(0, 4);
+        let application = key("shared");
+        occurrences.retract_last(&application, OccurrenceRole::Expression);
+        let mut budget = Budget::finite(1_000);
+        let mut body = captures
+            .body_locations(&occurrences, 0, &mut budget)
+            .unwrap();
+        let root = captures
+            .roots(&occurrences)
+            .next_root(&mut budget)
+            .unwrap()
+            .unwrap();
+        let mut consuming = root.locations(&mut budget).unwrap();
+        for walk in [&mut body, &mut consuming] {
+            let first = walk.next_location(&mut budget).unwrap().unwrap();
+            assert_eq!(first.occurrence.ordinal(), 0);
+            assert!(matches!(
+                walk.next_location(&mut budget),
+                Err(SourceUseRefusal::UnlocatedOccurrence {
+                    node,
+                    ordinal: 1,
+                    locus: SourceUseLocus::Record(2),
+                }) if node == application
+            ));
+            assert!(walk.next_location(&mut budget).unwrap().is_none());
+        }
     }
 
     #[test]

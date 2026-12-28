@@ -60,6 +60,10 @@ use super::{
 pub use crate::model_check::smt::{SolverStatus, TemporalSmtOutcomeEvidence};
 
 mod admitted;
+mod prove_inventory;
+pub use prove_inventory::ProveMember;
+#[doc(hidden)]
+pub mod prove_recovery;
 pub(crate) mod induction;
 mod resolve_item;
 use self::resolve_item::{
@@ -5320,7 +5324,10 @@ impl OpenItem {
                     ResolvedItem::Settled {
                         claim_name, scoped, ..
                     } => (claim_name.clone(), *scoped),
-                    ResolvedItem::Simulation(_) | ResolvedItem::Composition(_) => (None, false),
+                    ResolvedItem::Composition(composition) => {
+                        (Some(composition.claim.claim_name.clone()), false)
+                    }
+                    ResolvedItem::Simulation(_) => (None, false),
                 };
                 Some(Self {
                     request_index: RequestIndex::new(position),
@@ -5352,6 +5359,8 @@ pub struct SettledLedger {
     open: RefCell<Option<Vec<OpenItem>>>,
     /// The records settled without running.
     records: RefCell<BTreeMap<RequestIndex, SettledItem>>,
+    observe_prove: bool,
+    prove_inventory: RefCell<Option<prove_inventory::ProveInventory>>,
 }
 
 impl SettledLedger {
@@ -5368,6 +5377,7 @@ impl SettledLedger {
     pub fn clear(&self) {
         self.open.take();
         self.records.take();
+        self.prove_inventory.take();
     }
 
     fn set_open(&self, items: &[ResolvedItem]) {
@@ -5475,10 +5485,62 @@ pub fn settle_open_items(
     operation: fsl_replay::Operation,
     ledger: &SettledLedger,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
+    settle_open_items_after_interruption(
+        items,
+        super::interrupted_record(cause),
+        engines,
+        limits,
+        operation,
+        ledger,
+    )
+}
+
+/// Settle an interrupted native run from its live ledger and original stop.
+/// A stop whose locations need a checked graph cannot use this open-item writer.
+#[doc(hidden)]
+#[implements("FR-276-AC-1", "FR-276-AC-4")]
+pub fn settle_open_items_after_interruption(
+    items: Vec<OpenItem>,
+    stop: fsl_foundation::stop_record::StopRecord,
+    engines: &Engines,
+    limits: &AnalyzeLimits,
+    operation: fsl_replay::Operation,
+    ledger: &SettledLedger,
+) -> Result<SettledRun, AnalyzeDocumentError> {
+    if fsl_foundation::stop_record::interruption(&stop).is_none() {
+        return Err(AnalyzeDocumentError::Fault);
+    }
     // The interruption is in the records. Writing them is bounded by the
     // run's value limits, not by the handle that already tripped.
     let bounds = filament_exact::Bounds::new(limits.value, filament_exact::Cancel::new());
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    settle_open_items_with_stop(
+        items,
+        stop,
+        registry_entries(engines),
+        limits,
+        operation,
+        ledger,
+        &exec,
+    )
+}
+
+/// Settle open rows from a live ledger under the supplied writer owner.
+/// Admission facts alone cannot restore a ledger lost with another process.
+fn settle_open_items_with_stop(
+    items: Vec<OpenItem>,
+    stop: fsl_foundation::stop_record::StopRecord,
+    registry: impl Iterator<Item = RegistryEntry>,
+    limits: &AnalyzeLimits,
+    operation: fsl_replay::Operation,
+    ledger: &SettledLedger,
+    exec: &EvalContext<'_>,
+) -> Result<SettledRun, AnalyzeDocumentError> {
+    // This writer has no graph for a stop's source location or stack.
+    // Keep the original record whole or refuse the projection.
+    if stop.location.is_some() || !stop.call_stack.is_empty() {
+        return Err(AnalyzeDocumentError::Fault);
+    }
     let open = ledger.open.take();
     // The ledger's own items number the records as they were settled. The
     // selections may not, so a record then has to name the same claim.
@@ -5495,10 +5557,7 @@ pub fn settle_open_items(
                 Some(kept) => (item.scoped || kept.scoped, kept.record),
                 None => (
                     item.scoped,
-                    TerminalRecord::open_item_stopped(
-                        item.request_index,
-                        super::interrupted_record(cause),
-                    ),
+                    TerminalRecord::open_item_stopped(item.request_index, stop.clone()),
                 ),
             };
             (
@@ -5535,12 +5594,12 @@ pub fn settle_open_items(
         &BTreeMap::new(),
         &BTreeMap::new(),
         &[],
-        engines,
+        registry,
         operation,
         limits,
         None,
         None,
-        Some(&exec),
+        Some(exec),
     )
 }
 
@@ -5860,6 +5919,13 @@ pub struct RegistryEntry {
     pub tool: super::BackendTool,
 }
 
+fn registry_entries(engines: &Engines) -> impl Iterator<Item = RegistryEntry> + '_ {
+    engines.tools().map(|(descriptor, tool)| RegistryEntry {
+        backend: descriptor.id().clone(),
+        tool: tool.clone(),
+    })
+}
+
 impl RegistryEntry {
     /// Read the closed native registry entry and its nonempty tool labels.
     ///
@@ -5922,6 +5988,12 @@ pub struct SettledRun {
 }
 
 impl SettledRun {
+    /// The effective replay input ceiling for this native outcome.
+    #[doc(hidden)]
+    pub fn replay_input_bytes(&self) -> u64 {
+        self.replay.input_bytes
+    }
+
     /// Strict-read this run's outcome bytes under its original replay limits.
     ///
     /// # Errors
@@ -6199,6 +6271,9 @@ fn with_settlement<'a, R>(
     } = run;
     ledger.clear();
     ledger.set_open(&items);
+    ledger.retain_prove_inventory(&items, owner, |claim| {
+        package.checker_record().owning_model(claim.node())
+    })?;
     let items = Held::new(ledger, items);
     owner.poll().map_err(stopped_record)?;
     limits
@@ -6842,7 +6917,7 @@ fn with_settlement<'a, R>(
                     &targets,
                     &routes,
                     &simulated,
-                    engines,
+                    registry_entries(engines),
                     operation,
                     &limits,
                     Some((fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
@@ -7629,7 +7704,7 @@ fn write_run(
     targets: &BTreeMap<RequestIndex, BackendId>,
     routes: &BTreeMap<RequestIndex, super::ItemRoute>,
     simulated: &[(Value, Category)],
-    engines: &Engines,
+    registry: impl Iterator<Item = RegistryEntry>,
     operation: fsl_replay::Operation,
     limits: &AnalyzeLimits,
     composition_subject: Option<(
@@ -8008,24 +8083,13 @@ fn write_run(
                 serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::Fault)?;
         }
     }
-    document["items"] = Value::Array(items.clone());
-    document["aggregate"] = json!({
-        "status": if gaps.is_empty() { "complete" } else { "incomplete" },
-        "gaps": gaps,
-    });
     // FR-635 "Outputs": `{backend, tool}` of every registered backend,
     // sorted by backend.
-    let mut registry: Vec<RegistryEntry> = engines
-        .tools()
-        .map(|(descriptor, tool)| RegistryEntry {
-            backend: descriptor.id().clone(),
-            tool: tool.clone(),
-        })
-        .collect();
+    let mut registry: Vec<_> = registry.collect();
     registry.sort_unstable_by(|left, right| {
         (left.backend.as_str(), &left.tool).cmp(&(right.backend.as_str(), &right.tool))
     });
-    document["registry"] = Value::Array(registry.iter().map(RegistryEntry::wire).collect());
+    attach_run_inventory(&mut document, items.clone(), gaps, &registry);
     let exit_code = Category::most_severe(
         records
             .iter()
@@ -8064,6 +8128,20 @@ fn write_run(
         diagnostic_items,
     };
     Ok(run)
+}
+
+fn attach_run_inventory(
+    document: &mut Value,
+    items: Vec<Value>,
+    gaps: Vec<Value>,
+    registry: &[RegistryEntry],
+) {
+    document["items"] = Value::Array(items);
+    document["aggregate"] = json!({
+        "status": if gaps.is_empty() { "complete" } else { "incomplete" },
+        "gaps": gaps,
+    });
+    document["registry"] = Value::Array(registry.iter().map(RegistryEntry::wire).collect());
 }
 
 /// FR-833's prove result item exposes a result-settled terminal label at the

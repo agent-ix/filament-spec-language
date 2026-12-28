@@ -68,9 +68,22 @@ pub struct ObjectBindingForm {
     pub rust_type: RustSpelling,
     /// The direct Rust field that carries stable object identity, when authored.
     pub identity: Option<RustSpelling>,
+    /// The selected constructor, with arguments in source order.
+    pub constructor: Option<ConstructorForm>,
     /// The field bindings in source order; empty when no braces are written.
     pub fields: Vec<FieldBindingForm>,
     /// The span of the whole binding, `;` included.
+    pub span: Span,
+}
+
+/// An authored `construct` suffix.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConstructorForm {
+    /// The Rust constructor.
+    pub path: RustSpelling,
+    /// The model fields in the authored call order.
+    pub arguments: Vec<DeclaredName>,
+    /// The complete suffix span.
     pub span: Span,
 }
 
@@ -79,12 +92,23 @@ pub struct ObjectBindingForm {
 pub struct FieldBindingForm {
     /// The field's name as written.
     pub field: DeclaredName,
-    /// The Rust field.
-    pub rust_field: RustSpelling,
+    /// The Rust selector.
+    pub selector: FieldSelectorForm,
+    /// Forward and inverse conversion functions, when authored.
+    pub conversion: Option<[RustSpelling; 2]>,
     /// The FSL meaning and member map, when required or explicitly stated.
     pub view: Option<ValueViewForm>,
     /// The span of the whole field binding, `;` included.
     pub span: Span,
+}
+
+/// The Rust observation selected for an object field.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FieldSelectorForm {
+    /// Direct Rust field.
+    Field(RustSpelling),
+    /// Rust getter path.
+    Getter(RustSpelling),
 }
 
 /// `population M::P to "path";`.
@@ -148,8 +172,25 @@ pub struct FrameBindingForm {
     pub parameters: Vec<ParameterBindingForm>,
     /// The implementation function's result meaning, when present.
     pub result_view: Option<ValueViewForm>,
+    /// The authored union outcome arms.
+    pub outcomes: Option<Vec<OutcomeForm>>,
+    /// Rust type arguments in source order.
+    pub type_arguments: Option<Vec<RustSpelling>>,
+    /// Model writes, with their source locations.
+    pub effects: Option<Vec<DeclaredName>>,
+    /// The controlled executor, when authored.
+    pub executor: Option<RustSpelling>,
     /// The span of the whole binding, `;` included.
     pub span: Span,
+}
+
+/// One case in an operation's result adapter.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OutcomeForm {
+    /// The Rust constructor path.
+    pub path: RustSpelling,
+    /// The model result union tag.
+    pub tag: DeclaredName,
 }
 
 /// `parameter to "x"` inside a frame binding.
@@ -251,6 +292,17 @@ fn object_binding(cst: &LosslessCst, node: &CstNode) -> Result<ObjectBindingForm
             .get(1)
             .map(|token| rust_spelling(token, node))
             .transpose()?,
+        constructor: nodes_of(&binding_items, Production::BindingConstructor)
+            .first()
+            .map(|node| {
+                let items = items(cst, node);
+                Ok(ConstructorForm {
+                    path: single_rust_spelling(&items, node)?,
+                    arguments: binding_names(&items, node)?,
+                    span: node.span(),
+                })
+            })
+            .transpose()?,
         fields,
         span: node.span(),
     })
@@ -316,12 +368,28 @@ fn relationship_selector(
 /// `f to "x";`.
 fn field_binding(cst: &LosslessCst, node: &CstNode) -> Result<FieldBindingForm, FormsRefusal> {
     let binding_items = items(cst, node);
-    let [rust] = tokens_of(&binding_items, TokenKind::Text)[..] else {
-        return Err(unexpected(node));
+    let selector = if let Some(getter) = nodes_of(&binding_items, Production::BindingGetter).first()
+    {
+        FieldSelectorForm::Getter(single_rust_spelling(&items(cst, getter), getter)?)
+    } else {
+        FieldSelectorForm::Field(single_rust_spelling(&binding_items, node)?)
     };
     Ok(FieldBindingForm {
         field: named(leading_token(&binding_items, node)?, node)?,
-        rust_field: rust_spelling(rust, node)?,
+        selector,
+        conversion: nodes_of(&binding_items, Production::BindingConversion)
+            .first()
+            .map(|conversion| {
+                let conversion_items = items(cst, conversion);
+                let [forward, inverse] = tokens_of(&conversion_items, TokenKind::Text)[..] else {
+                    return Err(unexpected(conversion));
+                };
+                Ok([
+                    rust_spelling(forward, conversion)?,
+                    rust_spelling(inverse, conversion)?,
+                ])
+            })
+            .transpose()?,
         view: value_view(cst, &binding_items)?,
         span: node.span(),
     })
@@ -371,8 +439,71 @@ fn frame_binding(cst: &LosslessCst, node: &CstNode) -> Result<FrameBindingForm, 
                 value_view_node(cst, view)
             })
             .transpose()?,
+        outcomes: nodes_of(&binding_items, Production::BindingOutcomes)
+            .first()
+            .map(|outcomes| {
+                nodes_of(&items(cst, outcomes), Production::BindingOutcome)
+                    .into_iter()
+                    .map(|outcome| {
+                        let items = items(cst, outcome);
+                        let [Item::Token(path), _, Item::Token(tag), _] = items.as_slice() else {
+                            return Err(unexpected(outcome));
+                        };
+                        Ok(OutcomeForm {
+                            path: rust_spelling(path, outcome)?,
+                            tag: named(tag, outcome)?,
+                        })
+                    })
+                    .collect::<Result<_, _>>()
+            })
+            .transpose()?,
+        type_arguments: nodes_of(&binding_items, Production::BindingTypeArguments)
+            .first()
+            .map(|node| {
+                tokens_of(&items(cst, node), TokenKind::Text)
+                    .into_iter()
+                    .map(|token| rust_spelling(token, node))
+                    .collect::<Result<_, _>>()
+            })
+            .transpose()?,
+        effects: nodes_of(&binding_items, Production::BindingEffects)
+            .first()
+            .map(|node| binding_names(&items(cst, node), node))
+            .transpose()?,
+        executor: nodes_of(&binding_items, Production::BindingExecutor)
+            .first()
+            .map(|node| single_rust_spelling(&items(cst, node), node))
+            .transpose()?,
         span: node.span(),
     })
+}
+
+fn single_rust_spelling(
+    binding_items: &[Item<'_>],
+    node: &CstNode,
+) -> Result<RustSpelling, FormsRefusal> {
+    let [token] = tokens_of(binding_items, TokenKind::Text)[..] else {
+        return Err(unexpected(node));
+    };
+    rust_spelling(token, node)
+}
+
+fn binding_names(
+    binding_items: &[Item<'_>],
+    node: &CstNode,
+) -> Result<Vec<DeclaredName>, FormsRefusal> {
+    binding_items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Token(token) => Some(*token),
+            Item::Node(_) => None,
+        })
+        .skip_while(|token| token.spelling() != b"(")
+        .skip(1)
+        .take_while(|token| token.spelling() != b")")
+        .filter(|token| token.spelling() != b",")
+        .map(|token| named(token, node))
+        .collect()
 }
 
 /// `a to "x"`.

@@ -2041,6 +2041,8 @@ struct ProtocolDependency {
     importer: fsl_semantics::check::PackageDeclarations,
 }
 
+mod protocol_visit;
+
 fn import_protocol_dependency(
     dependency_unit: &str,
     dependency_documents: &[Vec<u8>],
