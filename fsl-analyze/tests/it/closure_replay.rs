@@ -407,14 +407,29 @@ fn exact_transition_replay_rejects_nested_option_with_missing_reference() {
         .next()
         .and_then(|(transition, _)| transition.receiver().map(str::to_owned))
         .expect("the state has a native receiver");
-    let mut reference: serde_json::Value =
+    let reference: serde_json::Value =
         serde_json::from_str(&receiver).expect("canonical receiver reference");
-    reference["identity"] = serde_json::json!("missing");
-    let argument = serde_json::json!({"type": "option", "value": reference});
+    let live_argument = serde_json::json!({"type": "option", "value": reference});
+    let live = ModelTransition::new(
+        operation.clone(),
+        Some(receiver.clone()),
+        vec![serde_json::to_string(&live_argument).expect("live option argument")],
+        filament_canonical::Limits::new(u64::MAX),
+    )
+    .expect("the live typed argument is canonical");
+    let live_cases = system
+        .operation_cases_for_transition(&initial, &live, &|_| true, &mut exec)
+        .expect("exact application checks the live transition")
+        .expect("the operation and live reference are admitted");
+    assert!(live_cases.enabled > 0, "{live_cases:?}");
+    let mut missing_argument: serde_json::Value =
+        serde_json::from_str(&serde_json::to_string(&live_argument).expect("live JSON"))
+            .expect("live option value");
+    missing_argument["value"]["identity"] = serde_json::json!("missing");
     let forged = ModelTransition::new(
         operation,
         Some(receiver),
-        vec![serde_json::to_string(&argument).expect("forged option argument")],
+        vec![serde_json::to_string(&missing_argument).expect("forged option argument")],
         filament_canonical::Limits::new(u64::MAX),
     )
     .expect("the typed argument is a canonical transition");
@@ -422,7 +437,9 @@ fn exact_transition_replay_rejects_nested_option_with_missing_reference() {
         .operation_cases_for_transition(&initial, &forged, &|_| true, &mut exec)
         .expect("exact application checks the supplied transition");
     assert!(
-        cases.is_none_or(|cases| cases.steps.is_empty() && cases.enabled == 0),
+        cases
+            .as_ref()
+            .is_none_or(|cases| cases.steps.is_empty() && cases.enabled == 0),
         "the missing nested reference is rejected: {cases:?}"
     );
 }
