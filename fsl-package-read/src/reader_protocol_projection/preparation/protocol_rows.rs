@@ -19,8 +19,257 @@ use filament_contract_model::{
 };
 
 type ApplicationRows<'a> = Vec<(usize, &'a CheckedProtocolSemanticLocation)>;
+
 pub(in crate::reader_protocol_projection) struct OriginRows<'a> {
-    rows: Vec<(&'a str, NodeMap<ApplicationRows<'a>>)>,
+    rows: Vec<OriginGroup<'a>>,
+}
+
+struct OriginGroup<'a> {
+    name: &'a str,
+    applications: NodeMap<ApplicationRows<'a>>,
+    locations: LocationPathCache<'a>,
+}
+
+/// Shared links for one exact type-declaration origin. The previous path is
+/// kept as a stack; links that leave that stack enter a bounded index so a
+/// later nonadjacent repeat can reuse the same validated parent chain.
+struct LocationPathCache<'a> {
+    name: &'a str,
+    ordinals: Vec<usize>,
+    locations: Vec<Location>,
+    links: ParentOrdinalIndex,
+}
+
+struct CachedLocation {
+    parent: Option<usize>,
+    ordinal: usize,
+    location: Location,
+}
+
+struct ParentOrdinalIndex {
+    slots: Vec<Option<CachedLocation>>,
+    len: usize,
+}
+
+const PATH_INDEX_MAX_ENTRIES: usize = 4_096;
+const PATH_INDEX_INITIAL_BUCKETS: usize = 8;
+const PATH_INDEX_MAX_BUCKETS: usize = PATH_INDEX_MAX_ENTRIES * 2;
+
+impl<'a> LocationPathCache<'a> {
+    fn new(name: &'a str) -> Self {
+        Self {
+            name,
+            ordinals: Vec::new(),
+            locations: Vec::new(),
+            links: ParentOrdinalIndex {
+                slots: Vec::new(),
+                len: 0,
+            },
+        }
+    }
+
+    fn remember_suffix(
+        &mut self,
+        from: usize,
+        admission: &Admission<'_>,
+    ) -> Result<(), BuildError> {
+        for depth in from..self.ordinals.len() {
+            admission.work(1)?;
+            self.links.remember(
+                self.locations[depth].chain_address(),
+                self.ordinals[depth],
+                &self.locations[depth + 1],
+                admission,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl ParentOrdinalIndex {
+    fn hash(parent: Option<usize>, ordinal: usize) -> u64 {
+        let mut value = parent.map_or(0x9e37_79b9_7f4a_7c15_u64, |address| address as u64);
+        value ^= (ordinal as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        value ^= value >> 30;
+        value = value.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        value ^= value >> 27;
+        value = value.wrapping_mul(0x94d0_49bb_1331_11eb);
+        value ^ (value >> 31)
+    }
+
+    fn probe(
+        &self,
+        parent: Option<usize>,
+        ordinal: usize,
+        admission: &Admission<'_>,
+    ) -> Result<(usize, bool), BuildError> {
+        if self.slots.is_empty() {
+            return Ok((0, false));
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = Self::hash(parent, ordinal) as usize & mask;
+        loop {
+            admission.work(1)?;
+            match &self.slots[slot] {
+                None => return Ok((slot, false)),
+                Some(entry) if entry.parent == parent && entry.ordinal == ordinal => {
+                    return Ok((slot, true));
+                }
+                Some(_) => slot = (slot + 1) & mask,
+            }
+        }
+    }
+
+    fn get(
+        &self,
+        parent: Option<usize>,
+        ordinal: usize,
+        admission: &Admission<'_>,
+    ) -> Result<Option<&Location>, BuildError> {
+        let (slot, found) = self.probe(parent, ordinal, admission)?;
+        if !found {
+            return Ok(None);
+        }
+        match self.slots.get(slot).and_then(Option::as_ref) {
+            Some(entry) => Ok(Some(&entry.location)),
+            None => Err(fault("reader-path-index-hit-has-entry").into()),
+        }
+    }
+
+    fn grow(&mut self, admission: &Admission<'_>) -> Result<(), BuildError> {
+        let old = self.slots.len();
+        let next = if old == 0 {
+            PATH_INDEX_INITIAL_BUCKETS
+        } else {
+            old.saturating_mul(2).min(PATH_INDEX_MAX_BUCKETS)
+        };
+        let mut slots = Vec::new();
+        let bytes = next
+            .checked_sub(old)
+            .and_then(|added| added.checked_mul(std::mem::size_of::<Option<CachedLocation>>()))
+            .unwrap_or(usize::MAX);
+        if let Some(caller) = admission.0 {
+            caller.work(next).map_err(BuildError::from)?;
+            caller.storage(bytes).map_err(BuildError::from)?;
+            caller
+                .allocation(slots.try_reserve_exact(next))
+                .map_err(BuildError::from)?;
+        } else {
+            slots
+                .try_reserve_exact(next)
+                .map_err(|_| BuildError::Fault(fault("reader-path-index-reserves")))?;
+        }
+        slots.resize_with(next, || None);
+        let previous = std::mem::replace(&mut self.slots, slots);
+        for entry in previous.into_iter().flatten() {
+            let (slot, found) = self.probe(entry.parent, entry.ordinal, admission)?;
+            debug_assert!(!found, "rehash retains unique parent/ordinal keys");
+            self.slots[slot] = Some(entry);
+        }
+        Ok(())
+    }
+
+    fn remember(
+        &mut self,
+        parent: Option<usize>,
+        ordinal: usize,
+        location: &Location,
+        admission: &Admission<'_>,
+    ) -> Result<(), BuildError> {
+        if self.len >= PATH_INDEX_MAX_ENTRIES {
+            return Ok(());
+        }
+        if !self.slots.is_empty() && self.probe(parent, ordinal, admission)?.1 {
+            return Ok(());
+        }
+        if self.slots.is_empty() || self.len + 1 > self.slots.len() / 2 {
+            self.grow(admission)?;
+        }
+        let location = admission.copy_location(location)?;
+        let (slot, found) = self.probe(parent, ordinal, admission)?;
+        debug_assert!(!found, "the key was absent before insertion");
+        self.slots[slot] = Some(CachedLocation {
+            parent,
+            ordinal,
+            location,
+        });
+        self.len += 1;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn protocol_location(name: &str, path: &[usize]) -> CheckedProtocolLocation {
+        CheckedProtocolLocation {
+            origin: CheckedProtocolLocationOrigin::TypeDeclaration { name: name.into() },
+            path: path
+                .iter()
+                .map(|ordinal| {
+                    filament_contract_model::CheckedKeyOrdinal::Safe(
+                        u64::try_from(*ordinal).expect("test ordinals fit the wire integer"),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn nonadjacent_protocol_paths_reuse_their_exact_parent_chain() {
+        let admission = Admission(None);
+        let mut cache = LocationPathCache::new("Claim");
+        let first = admission
+            .location(&protocol_location("Claim", &[1, 2, 3]), &mut cache)
+            .expect("first path admits");
+        let sibling = admission
+            .location(&protocol_location("Claim", &[1, 2, 4]), &mut cache)
+            .expect("sibling path admits");
+        let repeated = admission
+            .location(&protocol_location("Claim", &[1, 2, 3]), &mut cache)
+            .expect("repeated path admits");
+
+        assert_eq!(first.path(), [1, 2, 3]);
+        assert_eq!(sibling.path(), [1, 2, 4]);
+        assert!(first.shares_chain_with(&repeated));
+        assert!(!first.shares_chain_with(&sibling));
+        assert_eq!(cache.links.len, 2);
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn path_cache_roots_remain_separate_for_each_exact_origin() {
+        let admission = Admission(None);
+        let row = protocol_location("Claim", &[1, 2]);
+        let mut left_cache = LocationPathCache::new("Claim");
+        let mut right_cache = LocationPathCache::new("Claim");
+
+        let left = admission
+            .location(&row, &mut left_cache)
+            .expect("left origin admits");
+        let right = admission
+            .location(&row, &mut right_cache)
+            .expect("right origin admits");
+
+        assert_eq!(left.path(), right.path());
+        assert!(!left.shares_chain_with(&right));
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn path_cache_rejects_a_row_from_another_origin() {
+        let admission = Admission(None);
+        let mut cache = LocationPathCache::new("Claim");
+
+        assert!(admission
+            .location(&protocol_location("Other", &[1]), &mut cache)
+            .is_err());
+        assert!(cache.locations.is_empty());
+        assert!(cache.links.slots.is_empty());
+    }
 }
 
 struct Admission<'a>(Option<&'a dyn ReaderProvision>);
@@ -94,7 +343,12 @@ impl Admission<'_> {
             }
             BuildError::Preparation
         })?;
-        table.insert(0, self.copy_id(id)?, next, self.0.map(MapFunding::Diagnostic))?;
+        table.insert(
+            0,
+            self.copy_id(id)?,
+            next,
+            self.0.map(MapFunding::Diagnostic),
+        )?;
         Ok(previous)
     }
     #[implements("FR-226-AC-13")]
@@ -139,21 +393,66 @@ impl Admission<'_> {
         Ok(output.text)
     }
     #[implements("FR-226-AC-13")]
-    fn location(&self, original: &CheckedProtocolLocation) -> Result<Location, BuildError> {
-        let owner = match &original.origin {
-            CheckedProtocolLocationOrigin::TypeDeclaration { name } => Origin::TypeDeclaration {
-                name: self.text(name)?,
-            },
-            CheckedProtocolLocationOrigin::ProtocolAttempt { protocol, attempt } => {
-                Origin::ProtocolAttempt {
-                    protocol: usize::try_from(*protocol)
-                        .map_err(|_| fault("reader-location-ordinal-fits"))?,
-                    attempt: usize::try_from(*attempt)
-                        .map_err(|_| fault("reader-location-ordinal-fits"))?,
-                }
+    fn copy_location(&self, location: &Location) -> Result<Location, BuildError> {
+        LocationAdmission {
+            caller: None,
+            held: None,
+            provision: self.0,
+            native: None,
+            failure: None,
+        }
+        .copy(location)
+        .map_err(|original| match (self.0, original) {
+            (Some(_), super::LocationError::Retained) => BuildError::Preparation,
+            (Some(caller), super::LocationError::Wire(original)) => {
+                caller.fail(original.into());
+                BuildError::Preparation
             }
+            (None, _) => BuildError::Fault(fault("reader-location-copy-is-admitted")),
+        })
+    }
+
+    fn child_location(&self, parent: &Location, ordinal: usize) -> Result<Location, BuildError> {
+        LocationAdmission {
+            caller: None,
+            held: None,
+            provision: self.0,
+            native: None,
+            failure: None,
+        }
+        .child(parent, ordinal)
+        .map_err(|original| match (self.0, original) {
+            (Some(_), super::LocationError::Retained) => BuildError::Preparation,
+            (Some(caller), super::LocationError::Wire(original)) => {
+                caller.fail(original.into());
+                BuildError::Preparation
+            }
+            (None, _) => BuildError::Fault(fault("reader-location-ordinal-fits")),
+        })
+    }
+
+    fn location(
+        &self,
+        original: &CheckedProtocolLocation,
+        cache: &mut LocationPathCache<'_>,
+    ) -> Result<Location, BuildError> {
+        let CheckedProtocolLocationOrigin::TypeDeclaration { name } = &original.origin else {
+            return Err(fault("protocol-location-cache-holds-type-origin").into());
         };
-        let mut location = Location::root(owner);
+        self.work(name.len())?;
+        if name.as_ref() != cache.name {
+            return Err(fault("protocol-location-cache-matches-exact-origin").into());
+        }
+        if cache.locations.is_empty() {
+            let owner = Origin::TypeDeclaration {
+                name: self.text(name)?,
+            };
+            self.push(&mut cache.locations, Location::root(owner))?;
+        }
+
+        let previous_len = cache.ordinals.len();
+        let mut diverged = false;
+        let mut depth = 0;
         for ordinal in &original.path {
             self.work(1)?;
             let at = match ordinal {
@@ -166,24 +465,45 @@ impl Admission<'_> {
                 }
             }
             .ok_or_else(|| fault("reader-location-ordinal-fits"))?;
-            location = LocationAdmission {
-                caller: None,
-                held: None,
-                provision: self.0,
-                native: None,
-                failure: None,
+
+            if !diverged && depth < previous_len && cache.ordinals[depth] == at {
+                self.work(1)?;
+                depth += 1;
+                continue;
             }
-            .child(&location, at)
-            .map_err(|original| match (self.0, original) {
-                (Some(_), super::LocationError::Retained) => BuildError::Preparation,
-                (Some(caller), super::LocationError::Wire(original)) => {
-                    caller.fail(original.into());
-                    BuildError::Preparation
+            if !diverged {
+                cache.remember_suffix(depth, self)?;
+                cache.ordinals.truncate(depth);
+                cache.locations.truncate(depth + 1);
+                diverged = true;
+            }
+            let parent = cache
+                .locations
+                .last()
+                .expect("a type origin keeps a root location");
+            let location = match cache.links.get(parent.chain_address(), at, self)? {
+                Some(location) => {
+                    self.work(1)?;
+                    self.copy_location(location)?
                 }
-                (None, _) => BuildError::Fault(fault("reader-location-ordinal-fits")),
-            })?;
+                None => self.child_location(parent, at)?,
+            };
+            self.push(&mut cache.ordinals, at)?;
+            self.push(&mut cache.locations, location)?;
+            depth += 1;
         }
-        Ok(location)
+
+        if !diverged && depth < previous_len {
+            cache.remember_suffix(depth, self)?;
+            cache.ordinals.truncate(depth);
+            cache.locations.truncate(depth + 1);
+        }
+        self.copy_location(
+            cache
+                .locations
+                .get(depth)
+                .expect("each checked ordinal has one path-stack location"),
+        )
     }
     #[implements("FR-226-AC-13")]
     #[expect(
@@ -256,7 +576,7 @@ impl<'a> OriginRows<'a> {
         caller: Option<&dyn ReaderProvision>,
     ) -> Result<Self, BuildError> {
         let admission = Admission(caller);
-        let mut rows: Vec<(&str, NodeMap<ApplicationRows<'a>>)> = Vec::new();
+        let mut rows: Vec<OriginGroup<'a>> = Vec::new();
         let all = admitted
             .checked_term_data()
             .map_or(&[][..], |data| data.protocol_locations.as_slice());
@@ -266,20 +586,23 @@ impl<'a> OriginRows<'a> {
             else {
                 continue;
             };
-            let mut at = 0;
-            while at < rows.len() {
+            let mut low = 0;
+            let mut high = rows.len();
+            while low < high {
                 admission.work(name.len())?;
-                admission.work(rows[at].0.len())?;
-                match rows[at].0.cmp(name) {
-                    core::cmp::Ordering::Less => at += 1,
-                    _ => break,
+                let middle = low + (high - low) / 2;
+                admission.work(rows[middle].name.len())?;
+                match rows[middle].name.cmp(name.as_ref()) {
+                    core::cmp::Ordering::Less => low = middle + 1,
+                    _ => high = middle,
                 }
             }
+            let at = low;
             let same = match rows.get(at) {
-                Some((held, _)) => {
-                    admission.work(held.len())?;
+                Some(held) => {
+                    admission.work(held.name.len())?;
                     admission.work(name.len())?;
-                    *held == name.as_ref()
+                    held.name == name.as_ref()
                 }
                 None => false,
             };
@@ -287,15 +610,16 @@ impl<'a> OriginRows<'a> {
                 admission.work(rows.len() - at)?;
                 admission.push(
                     &mut rows,
-                    (
-                        name.as_ref(),
-                        NodeMap::new(caller.map(MapFunding::Diagnostic)),
-                    ),
+                    OriginGroup {
+                        name: name.as_ref(),
+                        applications: NodeMap::new(caller.map(MapFunding::Diagnostic)),
+                        locations: LocationPathCache::new(name.as_ref()),
+                    },
                 )?;
                 let last = rows.len() - 1;
                 rows[at..=last].rotate_right(1);
             }
-            let applications = &mut rows[at].1;
+            let applications = &mut rows[at].applications;
             if applications
                 .get(0, &row.application, caller.map(MapFunding::Diagnostic))?
                 .is_none()
@@ -312,16 +636,20 @@ impl<'a> OriginRows<'a> {
                 .expect("the same actual application was inserted above");
             // Stable insertion by the original two scalar keys; no private
             // native-ID sorting or unadmitted sort workspace is invoked.
-            let mut at = group.len();
-            for (position, (_, held)) in group.iter().enumerate() {
+            let key = (row.occurrence.ordinal, row.term_ordinal);
+            let mut low = 0;
+            let mut high = group.len();
+            while low < high {
                 admission.work(1)?;
-                if (row.occurrence.ordinal, row.term_ordinal)
-                    < (held.occurrence.ordinal, held.term_ordinal)
-                {
-                    at = position;
-                    break;
+                let middle = low + (high - low) / 2;
+                let (_, held) = group[middle];
+                if key < (held.occurrence.ordinal, held.term_ordinal) {
+                    high = middle;
+                } else {
+                    low = middle + 1;
                 }
             }
+            let at = low;
             admission.work(group.len() - at)?;
             admission.push(group, (position, row))?;
             let last = group.len() - 1;
@@ -333,25 +661,29 @@ impl<'a> OriginRows<'a> {
     pub(in crate::reader_protocol_projection) fn groups(
         &self,
     ) -> impl Iterator<Item = (&'a str, &NodeMap<ApplicationRows<'a>>)> {
-        self.rows.iter().map(|(name, rows)| (*name, rows))
+        self.rows
+            .iter()
+            .map(|group| (group.name, &group.applications))
     }
     #[implements("FR-226-AC-13")]
     pub(in crate::reader_protocol_projection) fn into_groups(
         self,
     ) -> impl Iterator<Item = (&'a str, NodeMap<ApplicationRows<'a>>)> {
-        self.rows.into_iter()
+        self.rows
+            .into_iter()
+            .map(|group| (group.name, group.applications))
     }
     #[implements("FR-226-AC-13")]
-    fn applications(
-        &self,
+    fn group_mut(
+        &mut self,
         name: &str,
         admission: &Admission<'_>,
-    ) -> Result<Option<&NodeMap<ApplicationRows<'a>>>, BuildError> {
-        for (held, rows) in &self.rows {
-            admission.work(held.len())?;
+    ) -> Result<Option<&mut OriginGroup<'a>>, BuildError> {
+        for group in &mut self.rows {
+            admission.work(group.name.len())?;
             admission.work(name.len())?;
-            if *held == name {
-                return Ok(Some(rows));
+            if group.name == name {
+                return Ok(Some(group));
             }
         }
         Ok(None)
@@ -360,7 +692,7 @@ impl<'a> OriginRows<'a> {
     #[implements("FR-226-AC-16")]
     #[implements("FR-226-AC-13")]
     pub(in crate::reader_protocol_projection) fn pair(
-        &self,
+        &mut self,
         projection: &mut ReaderProtocolProjection,
         origin: &str,
         package: &str,
@@ -378,7 +710,7 @@ impl<'a> OriginRows<'a> {
     #[implements("FR-226-AC-16")]
     #[implements("FR-226-AC-13")]
     pub(in crate::reader_protocol_projection) fn pair_using(
-        &self,
+        &mut self,
         projection: &mut ReaderProtocolProjection,
         origin: &str,
         package: &str,
@@ -387,7 +719,14 @@ impl<'a> OriginRows<'a> {
     ) -> Result<Option<UnsupportedView>, BuildError> {
         let admission = Admission(caller);
         let empty = NodeMap::new(caller.map(MapFunding::Diagnostic));
-        let applications = self.applications(origin, &admission)?.unwrap_or(&empty);
+        let mut locations = None;
+        let applications = match self.group_mut(origin, &admission)? {
+            Some(group) => {
+                locations = Some(&mut group.locations);
+                &group.applications
+            }
+            None => &empty,
+        };
         let order = walk_using(&projection.nodes, projection.root, caller)?;
         let mut visits = NodeMap::new(caller.map(MapFunding::Diagnostic));
         for &position in &order {
@@ -428,7 +767,12 @@ impl<'a> OriginRows<'a> {
                     refusal = admission.first(refusal, missing)?;
                     continue;
                 };
-                let location = admission.location(&row.location)?;
+                let location = admission.location(
+                    &row.location,
+                    locations
+                        .as_deref_mut()
+                        .expect("a matched protocol row has its exact-origin cache"),
+                )?;
                 admission.increment(&mut seen, &application)?;
                 let own = projection.nodes[position]
                     .term

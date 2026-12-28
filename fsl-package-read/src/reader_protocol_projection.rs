@@ -1478,7 +1478,7 @@ fn project_index(
     package: &str,
     requests: Vec<SlotRequest>,
 ) -> Result<ReaderProtocolSlots, PackageRefusal> {
-    let rows = OriginRows::new(admitted);
+    let mut rows = OriginRows::new(admitted);
     let mut slots = BTreeMap::new();
     let mut refusal: Option<UnsupportedView> = None;
     for request in requests {
@@ -3262,7 +3262,7 @@ impl<'wire> BareWalker<'wire> {
             level_offset: 0,
         };
         let mut projection = self.slot(&request)?;
-        let rows = OriginRows::new(self.index.admitted);
+        let mut rows = OriginRows::new(self.index.admitted);
         match rows.pair(&mut projection, &request.origin, package, &self.index) {
             Ok(None) => Ok(projection),
             Ok(Some(view)) => Err(WalkFailure::Unsupported(view)),
