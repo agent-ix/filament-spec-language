@@ -6,16 +6,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use filament_contract_model::{
     CheckedAbstractionFrame, CheckedNodeId, CheckedOccurrence, CheckedPackageV2,
-    CheckedSemanticNodeV2, CheckedTerm,
+    CheckedSemanticNodeV2, CheckedTerm, RequirementItemRow,
 };
-use filament_exact::{StopRecord, Value, ValueType};
+use filament_exact::{
+    Bounds as ExecutionBounds, Stop, StopRecord, StorageBudget, StorageLease, Value, ValueType,
+};
 use ix_trace_rs::implements;
 
+use crate::goal::{Goal, GoalRecord};
 use crate::inventory::ProofTool;
 use crate::law::Law;
-use crate::product::{Lane, Product, ProductDraft};
+use crate::product::{Lane, Product, ProductDraft, ProductSubject};
 use crate::rule::RuleKind;
-use crate::shape::{Field, FieldInput, Shape, Size};
+use crate::shape::{Field, FieldInput, ScalarLaw, Shape, Size};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Arena(u64);
@@ -133,15 +136,22 @@ impl<'a> Occurrence<'a> {
         self.node
     }
 
-    fn same(self, other: Self) -> bool {
+    pub(crate) fn same(self, other: Self) -> bool {
         std::ptr::eq(self.package, other.package)
             && std::ptr::eq(self.node, other.node)
             && std::ptr::eq(self.site, other.site)
     }
 }
 
+mod invariant_members;
+mod producer;
+pub use invariant_members::{invariant_members, InvariantProofMember, InvariantProofMembers};
+pub(crate) use producer::{admit_requirement, checked_rule};
 #[cfg(test)]
 mod tests;
+pub use producer::{
+    checked_function_parts, checked_operation, prepare_member, CheckedOperation, MemberOrigin,
+};
 
 /// A declaration represented by its original checked declaration occurrence.
 pub type Declaration<'a> = Occurrence<'a>;
@@ -376,6 +386,7 @@ impl<'a> ReadSite<'a> {
 pub struct Site<'a> {
     read: ReadSite<'a>,
     shape: ShapeId,
+    abi: TypeId,
 }
 
 impl<'a> Site<'a> {
@@ -467,8 +478,20 @@ pub enum Invocation<'a, Snapshot, Abi> {
 /// member and its resolved invocation. A production consumer specifies that
 /// adapter's concrete type as its source.
 pub trait MemberSource<'a, Snapshot, Abi> {
+    /// The concrete checked domain adapter retained by this source.
+    type Declarations: crate::shape::Declarations<'a>;
     /// The original selected member occurrence.
     fn original(&self) -> Occurrence<'a>;
+    /// The checked selection retained by this source.
+    fn selection(&self) -> Option<MemberOrigin<'a>> {
+        None
+    }
+    /// The same declaration and observation projections used by this source.
+    fn declarations(&self) -> &Self::Declarations;
+    /// The original execution owners, when preparation already retained them.
+    fn execution_scope(&self) -> Option<(&'a ExecutionBounds, &'a StorageBudget)> {
+        None
+    }
     /// The original selected semantic rule.
     fn kind(&self) -> RuleKind;
     /// The complete scoped semantic widths, sizes and trace bounds.
@@ -477,6 +500,10 @@ pub trait MemberSource<'a, Snapshot, Abi> {
     fn reads(&self) -> &[ReadSite<'a>];
     /// The original input-only or resolved code invocation for this member.
     fn invocation(&self) -> &Invocation<'a, Snapshot, Abi>;
+    /// Whether this concrete original source carries its admitted observation.
+    fn has_observation(&self) -> bool {
+        false
+    }
 }
 
 /// The effect comparison sites in their original order.
@@ -533,7 +560,8 @@ impl<'a, Job, Snapshot, Abi> PreparedMember<'a, Job, Snapshot, Abi> {
     pub const fn job(&self) -> &'a Job {
         self.job
     }
-    /// The one owed invocation or input-only reading.
+    /// The source adapter's original invocation projection. The concrete
+    /// backend planner admits its own retained resolver loan before execution.
     pub const fn invocation(&self) -> &Invocation<'a, Snapshot, Abi> {
         self.invocation
     }
@@ -545,9 +573,28 @@ impl<'a, Job, Snapshot, Abi> PreparedMember<'a, Job, Snapshot, Abi> {
     pub const fn program(&self) -> &Program<'a> {
         &self.program
     }
+
+    /// The exact checked operation joined to this member's resolved call.
+    pub const fn operation(&self) -> Option<CheckedOperation<'a>> {
+        self.program.operation()
+    }
     /// The original effect comparisons.
     pub const fn effects(&self) -> &EffectSet {
         &self.program.effects
+    }
+
+    /// Join the concrete plan to this exact program and its original source.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn material<Plan: PhysicalPlan<Source = Job>>(
+        &self,
+        plan: Plan,
+    ) -> Result<Material<'_, 'a, Plan>, Diagnostic<'a>> {
+        self.program.admit_material(&plan)?;
+        Ok(Material {
+            program: &self.program,
+            source: self.job,
+            plan,
+        })
     }
 }
 
@@ -617,7 +664,8 @@ impl<'a> Diagnostic<'a> {
             inner: None,
         }
     }
-    const fn at(code: DiagnosticCode, original: Occurrence<'a>) -> Self {
+    /// Report the checked occurrence that owns this refusal.
+    pub const fn at(code: DiagnosticCode, original: Occurrence<'a>) -> Self {
         Self {
             code,
             original: Some(original),
@@ -635,6 +683,27 @@ impl<'a> Diagnostic<'a> {
     /// The failing inner site, when available.
     pub const fn inner(self) -> Option<Occurrence<'a>> {
         self.inner
+    }
+}
+
+/// Checked proof preparation or value reification could not complete.
+#[derive(Debug)]
+pub enum ProofRefusal<'a> {
+    /// The original checked input disagreed at the given locus.
+    Admission(Diagnostic<'a>),
+    /// The original owner stopped the operation.
+    Stopped(Stop),
+}
+
+impl<'a> From<Diagnostic<'a>> for ProofRefusal<'a> {
+    fn from(value: Diagnostic<'a>) -> Self {
+        Self::Admission(value)
+    }
+}
+
+impl From<Stop> for ProofRefusal<'_> {
+    fn from(value: Stop) -> Self {
+        Self::Stopped(value)
     }
 }
 
@@ -777,6 +846,9 @@ pub struct InstructionInput<'a> {
 pub struct Program<'a> {
     id: ProgramId,
     original: Occurrence<'a>,
+    requirement: Option<&'a RequirementItemRow>,
+    invariant_member: Option<InvariantProofMember<'a>>,
+    operation: Option<CheckedOperation<'a>>,
     shapes: Box<[Shape<'a>]>,
     sites: Box<[Site<'a>]>,
     reads: Box<[SiteId]>,
@@ -787,12 +859,15 @@ pub struct Program<'a> {
     kind: RuleKind,
     calls: Box<[Occurrence<'a>]>,
     dependencies: Box<[Receipt]>,
-    products: Box<[Product]>,
+    goals: Box<[GoalRecord<'a>]>,
+    products: Box<[Product<'a>]>,
     constants: Box<[&'a Value]>,
     bounds: &'a Bounds,
     slots: Box<[ShapeId]>,
-    abi_types: u32,
     effects: EffectSet,
+    pub(crate) evaluation: Option<(&'a ExecutionBounds, &'a StorageBudget)>,
+    original_observation: bool,
+    _shape_storage: Option<StorageLease>,
 }
 
 impl<'a> Program<'a> {
@@ -804,6 +879,22 @@ impl<'a> Program<'a> {
     pub const fn original(&self) -> Occurrence<'a> {
         self.original
     }
+
+    /// The original requirement row, when the program was prepared from one.
+    pub const fn requirement(&self) -> Option<&'a RequirementItemRow> {
+        self.requirement
+    }
+
+    /// A generated invariant member, retaining its exact ordered census loan.
+    pub const fn invariant_member(&self) -> Option<InvariantProofMember<'a>> {
+        self.invariant_member
+    }
+
+    /// The semantic operation owed by this program. Rust execution custody
+    /// is the concrete backend plan's own resolver loan.
+    pub const fn operation(&self) -> Option<CheckedOperation<'a>> {
+        self.operation
+    }
     /// The source rule that owns these obligations.
     pub const fn kind(&self) -> RuleKind {
         self.kind
@@ -812,13 +903,53 @@ impl<'a> Program<'a> {
     pub const fn entry(&self) -> BlockId {
         self.entry
     }
-    /// The original semantic bounds.
+    /// The member's requested scope. The checked cardinalities used by
+    /// physical planning are available through [Self::bound].
     pub const fn bounds(&self) -> &Bounds {
         self.bounds
+    }
+
+    /// Borrow an original checked size in the program's bound arena.
+    pub fn bound(&self, position: u32) -> Option<(BoundId, Size)> {
+        let size = *self.bounds.sizes.get(position as usize)?;
+        let declared = self
+            .shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                Shape::Seq { size: declared, .. }
+                | Shape::Map { size: declared, .. }
+                | Shape::Population { cap: declared, .. } => Some(*declared),
+                _ => None,
+            })
+            .nth(position as usize)?;
+        (declared == size).then_some((
+            BoundId {
+                arena: self.id.arena,
+                index: position,
+            },
+            size,
+        ))
     }
     /// Every interned shape in arena order.
     pub fn shapes(&self) -> &[Shape<'a>] {
         &self.shapes
+    }
+
+    /// Whether physical planning needs the concrete original observation.
+    pub fn requires_observation(&self) -> bool {
+        self.shapes
+            .iter()
+            .any(|shape| matches!(shape, Shape::Ref(_) | Shape::Population { .. }))
+    }
+
+    pub(crate) fn declared_widths(&self) -> impl Iterator<Item = u32> + '_ {
+        self.shapes.iter().filter_map(|shape| match shape {
+            Shape::Scalar(ScalarLaw::Ieee(float)) => Some(match float.width() {
+                filament_exact::IeeeWidth::Binary32 => 32,
+                filament_exact::IeeeWidth::Binary64 => 64,
+            }),
+            _ => None,
+        })
     }
     /// Every typed site in arena order.
     pub fn sites(&self) -> &[Site<'a>] {
@@ -849,8 +980,22 @@ impl<'a> Program<'a> {
     pub fn dependencies(&self) -> &[Receipt] {
         &self.dependencies
     }
+    /// Every mandatory assertion in its original obligation order.
+    pub fn goals(&self) -> impl ExactSizeIterator<Item = Goal<'_, 'a>> {
+        self.goals.iter().map(|record| Goal::new(self, record))
+    }
+    /// Borrow one assertion only from this original semantic program.
+    pub fn goal(&self, id: GoalId) -> Option<Goal<'_, 'a>> {
+        owns(self.id.arena, id.arena, id.index, self.goals.len())
+            .then(|| Goal::new(self, &self.goals[id.index as usize]))
+    }
+    /// The original shape of a program slot.
+    pub fn slot_shape(&self, slot: Slot) -> Option<ShapeId> {
+        owns(self.id.arena, slot.arena, slot.index, self.slots.len())
+            .then(|| self.slots[slot.index as usize])
+    }
     /// The analyzed products in arena order.
-    pub fn products(&self) -> &[Product] {
+    pub fn products(&self) -> &[Product<'a>] {
         &self.products
     }
     /// Every exact constant in arena order.
@@ -873,23 +1018,15 @@ impl<'a> Program<'a> {
     pub fn representation(
         &self,
         site: SiteId,
-        abi: TypeId,
         slots: Box<[Slot]>,
-        validity: BlockId,
+        validity: RepresentationValidity,
     ) -> Result<Representation, Diagnostic<'a>> {
         let read = self
             .site(site)
             .ok_or_else(|| Diagnostic::at(DiagnosticCode::ForeignOwner, self.original))?;
-        if !owns(self.id.arena, abi.arena, abi.index, self.abi_types as usize)
-            || !owns(
-                self.id.arena,
-                validity.arena,
-                validity.index,
-                self.blocks.len(),
-            )
-            || slots
-                .iter()
-                .any(|slot| !owns(self.id.arena, slot.arena, slot.index, self.slots.len()))
+        if slots
+            .iter()
+            .any(|slot| !owns(self.id.arena, slot.arena, slot.index, self.slots.len()))
         {
             return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
         }
@@ -899,19 +1036,25 @@ impl<'a> Program<'a> {
                 self.original,
             ));
         }
-        let validity_block = &self.blocks[validity.index as usize];
-        let returned = validity_block.exit().inputs();
-        if !matches!(validity_block.exit().operation(), Op::Return)
-            || !matches!(returned, [slot] if {
-                let shape = self.slots[slot.index as usize];
-                matches!(self.shape(shape), Some(Shape::Bool))
-            })
-            || !validity_block
-                .params()
-                .iter()
-                .map(|(_, shape)| *shape)
-                .eq(slots.iter().map(|slot| self.slots[slot.index as usize]))
-        {
+        let matches_domain = match validity {
+            RepresentationValidity::ExactDomain => matches!(slots.as_ref(), [slot]
+                if self.slot_shape(*slot) == Some(read.shape())),
+            RepresentationValidity::Block(id) => {
+                if !owns(self.id.arena, id.arena, id.index, self.blocks.len()) {
+                    return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
+                }
+                let block = &self.blocks[id.index as usize];
+                matches!(block.exit().operation(), Op::Return)
+                    && matches!(block.exit().inputs(), [slot] if self.slot_shape(*slot)
+                        .is_some_and(|shape| matches!(self.shape(shape), Some(Shape::Bool))))
+                    && block
+                        .params()
+                        .iter()
+                        .map(|(_, shape)| *shape)
+                        .eq(slots.iter().map(|slot| self.slots[slot.index as usize]))
+            }
+        };
+        if !matches_domain {
             return Err(Diagnostic::at(
                 DiagnosticCode::InvalidProgram,
                 self.original,
@@ -920,22 +1063,29 @@ impl<'a> Program<'a> {
         Ok(Representation {
             site,
             shape: read.shape(),
-            abi,
+            abi: read.abi,
             slots,
             validity,
         })
     }
 
-    /// Admit a backend plan only for this program's exact arena and law census.
-    #[implements("FSpec-FR-840-AC-6")]
-    pub fn material<Plan: PhysicalPlan>(
-        &self,
-        plan: Plan,
-    ) -> Result<Material<'_, 'a, Plan>, Diagnostic<'a>> {
+    fn admit_material(&self, plan: &impl PhysicalPlan) -> Result<(), Diagnostic<'a>> {
         if self.id() != plan.program() {
             return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
         }
         if plan.encodings().len() != self.laws.len() {
+            return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
+        }
+        if plan.lemmas() != &*self.dependencies {
+            return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
+        }
+        let expects_call = plan.backend() != ProofTool::Lean && self.operation.is_some();
+        match (expects_call, self.operation, plan.invocation()) {
+            (true, Some(original), Some((operation, _))) if original.same(operation) => {}
+            (false, _, None) => {}
+            _ => return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original)),
+        }
+        if self.requires_observation() && !self.original_observation {
             return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
         }
         if plan
@@ -943,12 +1093,8 @@ impl<'a> Program<'a> {
             .iter()
             .any(|layout| self.site(layout.site()).is_none())
             || plan.unwind().iter().any(|bound| {
-                !owns(
-                    self.id.arena,
-                    bound.arena,
-                    bound.index,
-                    self.bounds.sizes.len(),
-                )
+                self.bound(bound.index)
+                    .is_none_or(|(original, _)| original != *bound)
             })
         {
             return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
@@ -966,10 +1112,7 @@ impl<'a> Program<'a> {
                 self.original,
             ));
         }
-        Ok(Material {
-            program: self,
-            plan,
-        })
+        Ok(())
     }
 }
 
@@ -984,7 +1127,16 @@ pub struct Representation {
     pub(crate) shape: ShapeId,
     pub(crate) abi: TypeId,
     pub(crate) slots: Box<[Slot]>,
-    pub(crate) validity: BlockId,
+    pub(crate) validity: RepresentationValidity,
+}
+
+/// The validity check retained by a plan for its original semantic site.
+#[derive(Clone, Copy, Debug)]
+pub enum RepresentationValidity {
+    /// Use the saturated Exact site's original domain and single value slot.
+    ExactDomain,
+    /// An explicitly typed independent predicate over encoded slots.
+    Block(BlockId),
 }
 
 impl Representation {
@@ -1005,7 +1157,7 @@ impl Representation {
         &self.slots
     }
     /// The independent representation-validity block.
-    pub const fn validity(&self) -> BlockId {
+    pub const fn validity(&self) -> RepresentationValidity {
         self.validity
     }
 }
@@ -1026,12 +1178,19 @@ pub enum Encoding<'a, Agreement> {
 /// qualification uses its own admitted plan and Agreement types as that
 /// authority. An implementation for another type cannot enter that emitter.
 pub trait PhysicalPlan {
+    /// The concrete original member adapter this plan consumes.
+    type Source;
     /// The backend's concrete agreement row type.
     type Agreement;
+    /// The concrete planner's immutable admitted invocation loan.
+    type Invocation;
     /// Which original program the backend admitted.
     fn program(&self) -> ProgramId;
     /// The selected tool.
     fn backend(&self) -> ProofTool;
+    /// The checked semantic operation and concrete resolver-owned execution
+    /// loan. Lean's model plan has no Rust invocation loan.
+    fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)>;
     /// The plan's encoding selections, in law order.
     fn encodings(&self) -> &[Encoding<'_, Self::Agreement>];
     /// Physical representations of original semantic sites.
@@ -1045,18 +1204,19 @@ pub trait PhysicalPlan {
 /// Physical material admitted for one immutable semantic program.
 ///
 /// ```compile_fail,E0616
-/// use fsl_proof_ir::term::Material;
-/// fn replace_plan<P>(mut material: Material<'_, '_, P>, plan: P) {
+/// use fsl_proof_ir::term::{Material, PhysicalPlan};
+/// fn replace_plan<P: PhysicalPlan>(mut material: Material<'_, '_, P>, plan: P) {
 ///     material.plan = plan;
 /// }
 /// ```
 #[derive(Debug)]
-pub struct Material<'program, 'source, Plan> {
+pub struct Material<'program, 'source, Plan: PhysicalPlan> {
     program: &'program Program<'source>,
+    source: &'program Plan::Source,
     plan: Plan,
 }
 
-impl<'program, 'source, Plan> Material<'program, 'source, Plan> {
+impl<'program, 'source, Plan: PhysicalPlan> Material<'program, 'source, Plan> {
     /// The exact original immutable program.
     pub const fn program(&self) -> &'program Program<'source> {
         self.program
@@ -1064,6 +1224,11 @@ impl<'program, 'source, Plan> Material<'program, 'source, Plan> {
     /// The concrete planner's admitted physical material.
     pub const fn plan(&self) -> &Plan {
         &self.plan
+    }
+    /// The exact source of the prepared member, including its observation
+    /// when the concrete adapter admitted one.
+    pub const fn source(&self) -> &'program Plan::Source {
+        self.source
     }
 }
 
@@ -1116,6 +1281,9 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     member: &'a Job,
     invocation: &'a Invocation<'a, Snapshot, Abi>,
     original: Occurrence<'a>,
+    requirement: Option<&'a RequirementItemRow>,
+    invariant_member: Option<InvariantProofMember<'a>>,
+    operation: Option<CheckedOperation<'a>>,
     bounds: &'a Bounds,
     kind: RuleKind,
     shapes: Vec<Option<Shape<'a>>>,
@@ -1126,13 +1294,16 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     blocks: Vec<Option<Block<'a>>>,
     calls: Vec<Occurrence<'a>>,
     dependencies: Vec<Receipt>,
-    products: Vec<Product>,
+    products: Vec<Product<'a>>,
     constants: Vec<&'a Value>,
     slots: Vec<ShapeId>,
     fields: Vec<FieldInput<'a>>,
     goals: u32,
     abi_types: u32,
     effects: Vec<SiteId>,
+    evaluation: Option<(&'a ExecutionBounds, &'a StorageBudget)>,
+    original_observation: bool,
+    pub(crate) shape_storage: Option<StorageLease>,
 }
 
 impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
@@ -1146,6 +1317,9 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             member,
             invocation: member.invocation(),
             original: member.original(),
+            requirement: None,
+            invariant_member: None,
+            operation: None,
             kind: member.kind(),
             bounds: member.bounds(),
             shapes: Vec::new(),
@@ -1163,6 +1337,9 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             goals: 0,
             abi_types: 0,
             effects: Vec::new(),
+            evaluation: None,
+            original_observation: member.has_observation(),
+            shape_storage: None,
         })
     }
 
@@ -1258,7 +1435,8 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         self.require(shape.arena, shape.index, self.shapes.len())?;
         let arena = self.arena;
         let index = self.next(self.sites.len())?;
-        self.sites.push(Site { read, shape });
+        let abi = self.abi_type()?;
+        self.sites.push(Site { read, shape, abi });
         Ok(SiteId { arena, index })
     }
 
@@ -1390,7 +1568,14 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     }
 
     /// Admit just the typed product driven by the original check.
-    pub fn product(&mut self, input: ProductDraft) -> Result<ProductId, Diagnostic<'a>> {
+    pub fn product(
+        &mut self,
+        subject: ProductSubject<'a>,
+        input: ProductDraft,
+    ) -> Result<ProductId, Diagnostic<'a>> {
+        if !self.original.same(subject.original()) || self.kind != subject.rule() {
+            return Err(self.diagnostic(DiagnosticCode::ForeignOwner));
+        }
         for block in [input.initial, input.monitor, input.closure]
             .iter()
             .chain(input.choices.iter())
@@ -1423,6 +1608,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         )?;
         let index = self.next(self.products.len())?;
         self.products.push(Product {
+            subject,
             lanes: input.lanes,
             initial: input.initial,
             choices: input.choices,
@@ -1566,7 +1752,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             return Err(missing);
         }
         let mut reached = HashSet::new();
-        let mut goals = HashSet::new();
+        let mut goals = vec![None; self.goals as usize];
         let mut reads = HashSet::new();
         let mut pending = vec![entry];
         while let Some(id) = pending.pop() {
@@ -1576,7 +1762,17 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             let block = &blocks[id.index as usize];
             for instruction in block.body.iter().chain(std::iter::once(&block.exit)) {
                 if let Op::Assert(goal) = instruction.operation {
-                    if !goals.insert(goal) {
+                    let [condition] = instruction.inputs.as_ref() else {
+                        return Err(invalid);
+                    };
+                    let record = GoalRecord {
+                        id: goal,
+                        block: id,
+                        condition: *condition,
+                        site: instruction.site,
+                        origin: instruction.origin,
+                    };
+                    if goals[goal.index as usize].replace(record).is_some() {
                         return Err(duplicate);
                     }
                 }
@@ -1586,9 +1782,10 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                 pending.extend(instruction.children.iter().map(|(child, _)| *child));
             }
         }
-        if goals.len() != self.goals as usize {
-            return Err(missing);
-        }
+        let goals = goals
+            .into_iter()
+            .collect::<Option<Box<[_]>>>()
+            .ok_or(missing)?;
         if reads.len() != self.reads.len() || !self.reads.iter().all(|site| reads.contains(site)) {
             return Err(missing);
         }
@@ -1647,6 +1844,9 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                 index: 0,
             },
             original: self.original,
+            requirement: self.requirement,
+            invariant_member: self.invariant_member,
+            operation: self.operation,
             shapes,
             sites: self.sites.into(),
             reads: self.reads.into(),
@@ -1657,14 +1857,17 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             kind: self.kind,
             calls: self.calls.into(),
             dependencies: self.dependencies.into(),
+            goals,
             products: self.products.into(),
             constants: self.constants.into(),
             bounds: self.bounds,
             slots: self.slots.into(),
-            abi_types: self.abi_types,
             effects: EffectSet {
                 sites: self.effects.into(),
             },
+            evaluation: self.evaluation,
+            original_observation: self.original_observation,
+            _shape_storage: self.shape_storage,
         };
         Ok(PreparedMember {
             job: self.member,
@@ -1702,7 +1905,9 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             Op::Apply(id) => self.require(id.arena, id.index, self.laws.len()),
             Op::Call(id) => self.require(id.arena, id.index, self.calls.len()),
             Op::Iterate(id) => self.require(id.arena, id.index, self.bounds.sizes.len()),
-            Op::Assert(id) if boolean && effect_only => {
+            Op::Assert(id)
+                if effect_only && (boolean || self.kind.completion_goal() && operand.is_some()) =>
+            {
                 self.require(id.arena, id.index, self.goals as usize)
             }
             Op::RunProduct(id) => self.require(id.arena, id.index, self.products.len()),
@@ -1747,7 +1952,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         }
     }
 
-    fn require_origin(&self, occurrence: Occurrence<'a>) -> Result<(), Diagnostic<'a>> {
+    pub(crate) fn require_origin(&self, occurrence: Occurrence<'a>) -> Result<(), Diagnostic<'a>> {
         let root = self.original.package();
         if std::ptr::eq(root, occurrence.package()) {
             return Ok(());

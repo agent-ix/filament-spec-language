@@ -19,17 +19,39 @@ fn renamed(id: &CheckedNodeId) -> CheckedNodeId {
     }
 }
 
-const CLAUSES: &str = "temporal C using tt over (c: Config::ConfigVersion) clock \"model-time\" on origin { always holds(c.versionNumber = 2) }\n\
-    temporal D using tt over (c: Config::ConfigVersion) clock \"model-time\" on origin { eventually holds(c.versionNumber = 3) }\n\
-    record State { now: Integer; }\n\
-    record Inputs { x: Integer; }\n\
-    record Scope { y: Integer; }\n\
-    record Result { lab: String; }\n\
-    function results using v(): Sequence<Result> pure { sequence[Result { lab: \"a\" }] }\n\
-    function e0 using v(s: State): State pure { s }\n\
-    function e1 using v(s: State, i: Inputs): State pure { s }\n\
-    function e2 using v(s: State, p: Scope): State pure { s }\n\
-    function e3 using v(s: State, g: Integer): State pure { s }\n";
+const CLAUSES: &str = r#"
+temporal C using tt over (c: Config::ConfigVersion) clock "model-time" on origin { always holds(c.versionNumber = 2) }
+temporal D using tt over (c: Config::ConfigVersion) clock "model-time" on origin { eventually holds(c.versionNumber = 3) }
+"#;
+
+// The monitor generator's entry interface for a plan without buffers.
+const ENTRIES: &str = r#"
+record Activation { subformula: Integer; origin_tick: Integer; status: Boolean; }
+record State { now: Integer; history_start: Integer; activations: Sequence<Activation>; event_position: Integer; }
+record Inputs { a0: Boolean; }
+record Scope { subject: Integer; }
+record Instance { subject: String; subformula: Integer; origin_tick: Integer; }
+record ReadingGapExceeded { gap: Integer; max_reading_gap: Integer; }
+record LimitReached { limit: String; amount: Integer; setting: String; }
+union Outcome { Failed(ReadingGapExceeded), False, Incomplete(LimitReached), Indeterminate, Pending, True }
+record Result { instance: Instance; outcome: Outcome; }
+type Results = Sequence<Result>;
+tuple Step(State, Results);
+function noActs using v(): Sequence<Activation> pure { sequence[] }
+function noResults using v(): Results pure { sequence[] }
+function e0 using v(): State pure {
+    let initial = State { now: 0, history_start: 0 - 1, activations: noActs(), event_position: 0 } in initial
+}
+function e1 using v(s: State, delta: Integer, i: Inputs): Step pure {
+    let next = Step(s, noResults()) in next
+}
+function e2 using v(s: State, boundary: Integer, p: Scope): Step pure {
+    let next = Step(s, noResults()) in next
+}
+function e3 using v(s: State, gap: Integer): Step pure {
+    let next = Step(s, noResults()) in next
+}
+"#;
 
 /// A unit with two temporal clauses, emitted, and the plan root written
 /// over it for the clause at `selected`; each clause's `(node, claim
@@ -41,11 +63,15 @@ struct Rooted {
 }
 
 fn rooted(selected: usize) -> Rooted {
+    rooted_clauses(selected, CLAUSES)
+}
+
+fn rooted_clauses(selected: usize, clauses: &str) -> Rooted {
     use super::admission_corpus::config_version_unit;
 
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
     let packages = crate::emit::tests::model_input([document]).unwrap();
-    let unit = super::clock_places::clocked_unit(CLAUSES).replace(
+    let unit = super::clock_places::clocked_unit(&format!("{clauses}{ENTRIES}")).replace(
         "profile t = \"filament.temporal.complete/v1\";\n",
         "profile t = \"filament.temporal.complete/v1\";\nprofile tt = \"filament.temporal.timed/v1\";\n",
     );
@@ -75,12 +101,15 @@ fn rooted(selected: usize) -> Rooted {
     let key = clauses[selected].identity();
     let formula = clauses[selected].clause().formula();
     let (bounds, storage) = execution();
-    let rate = filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &bounds, &storage)
-        .expect("a rational");
-    let zero = filament_exact::Rational::from_parts(&0_i64.into(), &1_i64.into(), &bounds, &storage)
-        .expect("a rational");
+    let rate =
+        filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &bounds, &storage)
+            .expect("a rational");
+    let zero =
+        filament_exact::Rational::from_parts(&0_i64.into(), &1_i64.into(), &bounds, &storage)
+            .expect("a rational");
     let wire_plan = MonitorPlanWire {
         clause: key,
+        clause_occurrence: clauses[selected].claim().ordinal(),
         formula,
         counter: "counter",
         counter_width_bits: 12,
@@ -95,8 +124,8 @@ fn rooted(selected: usize) -> Rooted {
         scope: "Scope",
         result: "Result",
         entries: ["e0", "e1", "e2", "e3"],
-        renamed_records: &[],
-        renames: &[],
+        renamed_records: &["Instance", "Activation", "LimitReached"],
+        renames: &[("origin_tick", "origin"), ("amount", "value")],
     };
     let rooted = emit_monitor_plan_over(
         &base,
@@ -174,6 +203,94 @@ fn each_subject_selects_its_own_clause_declaration_in_the_written_plan_root() {
         chosen.push(own.clone());
     }
     assert_ne!(chosen[0], chosen[1]);
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn generated_monitor_product_preserves_its_plan_and_original_clause_without_a_row() {
+    use filament_contract_model::{
+        CheckedOccurrenceRole, CheckedPackageReadLimits, CheckedPackageV2,
+        CheckedPackageV2ReadResult,
+    };
+    use fsl_proof_ir::{product::ProductSubject, rule::RuleKind, term::Occurrence};
+
+    let equal_clauses = CLAUSES.replace(
+        "eventually holds(c.versionNumber = 3)",
+        "always holds(c.versionNumber = 2)",
+    );
+    let fixture = rooted_clauses(1, &equal_clauses);
+    assert_eq!(fixture.subjects[0].0, fixture.subjects[1].0);
+    assert_eq!([fixture.subjects[0].1, fixture.subjects[1].1], [0, 1]);
+    let evidence = fixture.rooted.evidence();
+    let read = || match CheckedPackageV2::read(
+        fixture.rooted.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        evidence,
+    ) {
+        CheckedPackageV2ReadResult::Admitted(package) => package,
+        failure => panic!("the actual emitted monitor admits: {failure:?}"),
+    };
+    let original = read();
+    let foreign = read();
+    let plan = original
+        .monitor_plans()
+        .next()
+        .expect("original generated monitor");
+    let root = original
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| &node.node_id == plan.node_id())
+        .unwrap();
+    let generated =
+        Occurrence::from_checked(&original, plan.node_id(), &root.occurrences[0]).unwrap();
+    assert_eq!(generated.site().role, CheckedOccurrenceRole::Generated);
+    assert!(!original
+        .requirement_items()
+        .iter()
+        .any(|row| &row.claim == generated.node()));
+    fn claim<'a>(
+        package: &'a CheckedPackageV2,
+        id: &CheckedNodeId,
+        ordinal: u64,
+    ) -> Occurrence<'a> {
+        let key = package.structural_key(id).unwrap();
+        let node = package
+            .structural_keys()
+            .iter()
+            .zip(&package.resolved_graph().nodes)
+            .find_map(|(candidate, node)| std::ptr::eq(candidate.as_ref(), key).then_some(node))
+            .unwrap();
+        let site = node
+            .occurrences
+            .iter()
+            .find(|site| site.role == CheckedOccurrenceRole::Claim && site.ordinal == ordinal)
+            .unwrap();
+        Occurrence::from_checked(package, &node.node_id, site).unwrap()
+    }
+    let clause = claim(&original, plan.clause(), fixture.subjects[1].1);
+    let wrong = claim(&original, plan.clause(), fixture.subjects[0].1);
+    assert_eq!(clause.node(), wrong.node());
+    let (bounds, storage) = execution();
+    let subject =
+        ProductSubject::from_generated_monitor(generated, clause, &bounds, &storage).unwrap();
+    assert_eq!(subject.rule(), RuleKind::Timing);
+    assert!(subject.requirement().is_none());
+    assert!(std::ptr::eq(subject.original().site(), generated.site()));
+    assert!(std::ptr::eq(subject.term(), &root.body));
+    let (retained, owner) = subject.generated_monitor().unwrap();
+    assert!(std::ptr::eq(retained.node_id(), plan.node_id()));
+    assert!(std::ptr::eq(owner.site(), clause.site()));
+    assert_eq!(retained.counter_width_bits(), 12);
+    assert_eq!(retained.max_reading_gap(), 3600);
+    assert!(ProductSubject::from_generated_monitor(generated, wrong, &bounds, &storage).is_err());
+    assert!(ProductSubject::from_generated_monitor(
+        generated,
+        claim(&foreign, plan.clause(), fixture.subjects[1].1),
+        &bounds,
+        &storage
+    )
+    .is_err());
 }
 
 /// FR-251-AC-43: a subject whose clause node or claim ordinal the emitted

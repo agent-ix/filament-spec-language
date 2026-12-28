@@ -3,16 +3,15 @@
 
 use filament_contract_model::{
     CapabilityKind, CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole,
-    CheckedOperationReadErrorCode, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
-    FunctionForm, ProtocolForm, RequirementItemRow,
+    CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, FunctionForm, ProtocolForm,
+    RequirementItemRow,
 };
 use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
-pub use fsl_proof_ir::term::Occurrence;
-pub use invariant_members::{InvariantProofMember, InvariantProofMembers};
+pub use fsl_proof_ir::term::{InvariantProofMember, InvariantProofMembers, Occurrence};
+use fsl_proof_ir::term::{invariant_members, DiagnosticCode, ProofRefusal};
 
-mod invariant_members;
 mod protocol_targets;
 mod target;
 pub use protocol_targets::{ProtocolCall, ProtocolVisit};
@@ -140,6 +139,31 @@ impl<'a> ProofJob<'a> {
     /// The checked requirement or generated function declaration.
     pub const fn source(&self) -> ProofSource<'a> {
         self.source
+    }
+
+    /// Lend the shared census for the original invariant and its optional constraint.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn invariant_members(
+        &self,
+        constraint: Option<Occurrence<'a>>,
+        (bounds, storage): (&Bounds, &StorageBudget),
+    ) -> Result<InvariantProofMembers<'a>, ProofSelectionRefusal> {
+        let ProofSource::Requirement(row) = self.source else {
+            return Err(ProofSelectionRefusal::WrongRequirement);
+        };
+        invariant_members(self.original, row, constraint, bounds, storage).map_err(|error| {
+            match error {
+                ProofRefusal::Stopped(stop) => ProofSelectionRefusal::Stopped(stop),
+                ProofRefusal::Admission(diagnostic)
+                    if diagnostic.code() == DiagnosticCode::ForeignOwner =>
+                {
+                    ProofSelectionRefusal::ForeignPackage
+                }
+                ProofRefusal::Admission(diagnostic) => {
+                    ProofSelectionRefusal::InvariantOperationCensus(diagnostic.code())
+                }
+            }
+        })
     }
 }
 
@@ -275,26 +299,9 @@ pub enum ProofSelectionRefusal {
     /// This row does not select the supplied original claim and capability.
     #[error("the requirement row does not match the original occurrence and capability")]
     WrongRequirement,
-    /// The checked requirement does not name an operation-contract invariant.
-    #[error("the proof occurrence is not an operation-contract invariant")]
-    WrongInvariantOccurrence,
-    /// The selected occurrence is not an authored state-constraint claim.
-    #[error("the selected occurrence is not a state-constraint claim")]
-    WrongConstraintOccurrence,
-    /// The selected state constraint belongs to another state context.
-    #[error("the selected state constraint has a different context from the invariant")]
-    WrongConstraintContext,
-    /// A state constraint used in invariant preservation cannot name an execution point.
-    #[error("the selected state constraint names an execution point")]
-    ConstraintExecutionPoint,
-    /// The original checked model could not supply the complete operation census.
-    #[error("the invariant operation census for {context:?} was refused: {code:?}")]
-    InvariantOperationCensus {
-        /// The reader's typed reason for refusing the census.
-        code: CheckedOperationReadErrorCode,
-        /// The context the checked reader attempted to inspect.
-        context: CheckedNodeId,
-    },
+    /// The shared checked producer refused the complete invariant member census.
+    #[error("the invariant operation census was refused: {0:?}")]
+    InvariantOperationCensus(DiagnosticCode),
     /// The selected checked subject cannot lend the required target.
     #[error("the selected checked occurrence has no matching proof target")]
     Target,

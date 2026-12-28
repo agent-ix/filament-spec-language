@@ -41,6 +41,8 @@ pub struct MonitorPlanWire<'a> {
     /// node key). The root's `clause` member is bound by this identity, not
     /// by position, so a package with several clauses binds the right one.
     pub clause: &'a filament_exact::NodeKey,
+    /// The checked claim ordinal of the selected clause on that node.
+    pub clause_occurrence: u64,
     /// The clause's formula arena.
     pub formula: &'a filament_checked::model::temporal::CheckedFormula,
     /// The counter's name.
@@ -540,7 +542,11 @@ fn emit_monitor_plan(
         scalar(ScalarTypeForm::Text).ok_or_else(|| invariant("the text type is in the graph"))?;
     let clause_region = source_map
         .iter()
-        .find(|entry| entry.node_id == nodes[clause_at].node_id)
+        .find(|entry| {
+            entry.node_id == nodes[clause_at].node_id
+                && entry.role == CheckedOccurrenceRole::Claim
+                && entry.ordinal == plan.clause_occurrence
+        })
         .map(|entry| entry.regions.clone())
         .ok_or_else(|| invariant("the clause is located"))?;
     let rational = match scalar(ScalarTypeForm::Rational) {

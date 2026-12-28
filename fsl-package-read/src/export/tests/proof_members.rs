@@ -5,6 +5,7 @@ use filament_contract_model::{
     CheckedPackageV2, CheckedPackageV2ReadResult,
 };
 use fsl_proof_ir::rule::RuleKind;
+use fsl_proof_ir::term::DiagnosticCode;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -204,11 +205,15 @@ fn invariant_proof_selection_refuses_substituted_rows_owners_and_constraints() {
     let job = select(original, row).expect("the original still selects after each refusal");
     assert!(matches!(
         job.invariant_members(Some(other), owner),
-        Err(ProofSelectionRefusal::WrongConstraintOccurrence)
+        Err(ProofSelectionRefusal::InvariantOperationCensus(
+            DiagnosticCode::InvalidProgram
+        ))
     ));
     assert!(matches!(
         job.invariant_members(Some(occurrence(&checked, &source, "Foreign")), owner),
-        Err(ProofSelectionRefusal::WrongConstraintContext)
+        Err(ProofSelectionRefusal::InvariantOperationCensus(
+            DiagnosticCode::InvalidProgram
+        ))
     ));
     assert!(matches!(
         job.invariant_members(Some(occurrence(&other_package, &source, "Limited")), owner),

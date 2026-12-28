@@ -8098,29 +8098,7 @@ pub(crate) enum FunctionSelector<'a> {
     Node(&'a NodeKey),
 }
 
-pub(crate) fn function_parts(term: &CheckedTerm) -> Option<(&[CheckedTerm], &CheckedTerm)> {
-    let CheckedTerm::Aggregate { members, .. } = term else {
-        return None;
-    };
-    let mut parameters = None;
-    let mut body = None;
-    for member in members {
-        let CheckedTerm::Binding { name, value, .. } = member else {
-            continue;
-        };
-        match name.kind() {
-            filament_contract_model::CheckedBindingNameKind::Parameters => {
-                let CheckedTerm::Aggregate { members, .. } = value.as_ref() else {
-                    return None;
-                };
-                parameters = Some(members.as_slice());
-            }
-            filament_contract_model::CheckedBindingNameKind::Body => body = Some(value.as_ref()),
-            _ => {}
-        }
-    }
-    Some((parameters?, body?))
-}
+pub(crate) use fsl_proof_ir::term::checked_function_parts as function_parts;
 
 #[implements("FR-940-AC-70", "FSpec-FR-828-AC-3")]
 #[implements("FR-226-AC-13")]

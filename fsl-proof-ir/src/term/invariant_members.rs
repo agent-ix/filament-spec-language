@@ -4,73 +4,59 @@
 use filament_contract_model::{
     ApplicationOperator, CapabilityKind, CheckedApplicationOperation, CheckedModelOperation,
     CheckedModelOperationsBounded, CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole,
-    CheckedOperationReadBoundedError, CheckedTerm, StateClauseKind, StateForm,
+    CheckedOperationReadBoundedError, CheckedTerm, RequirementItemRow, StateClauseKind, StateForm,
 };
 use filament_exact::{Bounds, StorageBudget};
-use fsl_proof_ir::rule::RuleKind;
 use ix_trace_rs::implements;
 
-use super::{Occurrence, ProofJob, ProofSelectionRefusal, ProofSource};
+use super::producer::admit_requirement;
+use crate::rule::RuleKind;
+use crate::term::{Diagnostic, DiagnosticCode, Occurrence, ProofRefusal};
 
-impl<'a> ProofJob<'a> {
-    /// Read the complete member census of this operation-contract invariant
-    /// using the original dispatch's live bounds and storage.
-    ///
-    /// Initialization uses the original invariant alone. Preservation uses the
-    /// checked context's effective operations and the optional selected state
-    /// constraint, which must be an original claim in that same context.
-    #[implements("FSpec-FR-840-AC-6")]
-    pub fn invariant_members(
-        &self,
-        constraint: Option<Occurrence<'a>>,
-        owner: (&Bounds, &StorageBudget),
-    ) -> Result<InvariantProofMembers<'a>, ProofSelectionRefusal> {
-        let (bounds, storage) = owner;
-        bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
-        let original = self.original();
-        let package = original.package();
-        if !matches!(
-            self.source(),
-            ProofSource::Requirement(row) if row.kind == CapabilityKind::OperationContract
-        ) {
-            return Err(ProofSelectionRefusal::WrongInvariantOccurrence);
-        }
-        let (context, _) = state_clause(original, StateClauseKind::Invariant)
-            .ok_or(ProofSelectionRefusal::WrongInvariantOccurrence)?;
-        if let Some(constraint) = constraint {
-            if !core::ptr::eq(package, constraint.package()) {
-                return Err(ProofSelectionRefusal::ForeignPackage);
-            }
-            let (constraint_context, operation) =
-                state_clause(constraint, StateClauseKind::Constraint)
-                    .ok_or(ProofSelectionRefusal::WrongConstraintOccurrence)?;
-            let same_context = package
-                .structural_key(context)
-                .zip(package.structural_key(constraint_context))
-                .is_some_and(|(left, right)| core::ptr::eq(left, right));
-            if !same_context {
-                return Err(ProofSelectionRefusal::WrongConstraintContext);
-            }
-            if operation.execution_point().is_some() {
-                return Err(ProofSelectionRefusal::ConstraintExecutionPoint);
-            }
-        }
-        let operations = package
-            .model_operations_bounded(context, bounds, storage)
-            .map_err(|error| match error {
-                CheckedOperationReadBoundedError::Stopped(stop) => {
-                    ProofSelectionRefusal::Stopped(stop)
-                }
-                CheckedOperationReadBoundedError::Refused { code, context } => {
-                    ProofSelectionRefusal::InvariantOperationCensus { code, context }
-                }
-            })?;
-        Ok(InvariantProofMembers {
-            original,
-            operations,
-            constraint,
-        })
+/// Read the complete ordered census from the original invariant requirement.
+/// The selected constraint, when present, stays attached only to preservation.
+#[implements("FSpec-FR-840-AC-6")]
+pub fn invariant_members<'a>(
+    original: Occurrence<'a>,
+    requirement: &'a RequirementItemRow,
+    constraint: Option<Occurrence<'a>>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<InvariantProofMembers<'a>, ProofRefusal<'a>> {
+    let invalid = || Diagnostic::at(DiagnosticCode::InvalidProgram, original);
+    let missing = || Diagnostic::at(DiagnosticCode::MissingMember, original);
+    let requirement = admit_requirement(requirement, original, bounds)?;
+    if requirement.kind != CapabilityKind::OperationContract {
+        return Err(invalid().into());
     }
+    let package = original.package();
+    let (context, _) = state_clause(original, StateClauseKind::Invariant).ok_or_else(invalid)?;
+    if let Some(constraint) = constraint {
+        if !core::ptr::eq(package, constraint.package()) {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, constraint).into());
+        }
+        let (constraint_context, operation) =
+            state_clause(constraint, StateClauseKind::Constraint).ok_or_else(invalid)?;
+        let same_context = package
+            .structural_key(context)
+            .zip(package.structural_key(constraint_context))
+            .is_some_and(|(left, right)| core::ptr::eq(left, right));
+        if !same_context || operation.execution_point().is_some() {
+            return Err(invalid().into());
+        }
+    }
+    let operations = package
+        .model_operations_bounded(context, bounds, storage)
+        .map_err(|error| match error {
+            CheckedOperationReadBoundedError::Stopped(stop) => ProofRefusal::Stopped(stop),
+            CheckedOperationReadBoundedError::Refused { .. } => ProofRefusal::Admission(missing()),
+        })?;
+    Ok(InvariantProofMembers {
+        original,
+        requirement,
+        operations,
+        constraint,
+    })
 }
 
 fn state_clause(
@@ -102,6 +88,7 @@ fn state_clause(
 #[derive(Debug)]
 pub struct InvariantProofMembers<'a> {
     original: Occurrence<'a>,
+    requirement: &'a RequirementItemRow,
     operations: CheckedModelOperationsBounded<'a>,
     constraint: Option<Occurrence<'a>>,
 }
@@ -112,6 +99,7 @@ impl InvariantProofMembers<'_> {
     pub fn iter(&self) -> impl Iterator<Item = InvariantProofMember<'_>> {
         let initial = InvariantProofMember {
             original: self.original,
+            requirement: self.requirement,
             ordinal: 0,
             operation: None,
             constraint: None,
@@ -119,6 +107,7 @@ impl InvariantProofMembers<'_> {
         core::iter::once(initial).chain(self.operations.operations().iter().enumerate().map(
             move |(index, operation)| InvariantProofMember {
                 original: self.original,
+                requirement: self.requirement,
                 ordinal: index + 1,
                 operation: Some(operation),
                 constraint: self.constraint,
@@ -131,6 +120,7 @@ impl InvariantProofMembers<'_> {
 #[derive(Clone, Copy, Debug)]
 pub struct InvariantProofMember<'a> {
     original: Occurrence<'a>,
+    requirement: &'a RequirementItemRow,
     ordinal: usize,
     operation: Option<&'a CheckedModelOperation<'a>>,
     constraint: Option<Occurrence<'a>>,
@@ -140,6 +130,11 @@ impl<'a> InvariantProofMember<'a> {
     /// The original authored invariant, shared by every member.
     pub const fn original(self) -> Occurrence<'a> {
         self.original
+    }
+
+    /// The original parent requirement of every generated member.
+    pub const fn requirement(self) -> &'a RequirementItemRow {
+        self.requirement
     }
 
     /// The position within this invariant's complete member census.

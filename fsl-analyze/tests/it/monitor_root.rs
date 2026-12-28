@@ -1716,6 +1716,9 @@ fn reach_model_type(reached: ReachedModelType) {
         &evidence,
         &fsl_package::MonitorPlanWire {
             clause: &clause,
+            clause_occurrence: checked.package().checked().temporal_clauses()[0]
+                .claim()
+                .ordinal(),
             formula: root.plan().program().formula(),
             counter: &premises.counter,
             counter_width_bits: premises.counter_width_bits,
