@@ -1323,6 +1323,223 @@ fn live_fixture_model(
     }
 }
 
+#[test]
+#[trace("FR-1070-AC-9", "FR-1070-AC-10")]
+fn finite_execution_prepared_ranges_preserve_reference_order_and_stops() {
+    use fsl_eval::execution::{
+        CandidateRange, FiniteCompiler, FinitePlanV1, FinitePrepareError, FiniteRejection,
+        ModelFiniteCompiler, PackedParent, ParentRange, PreparedFinite, Scratch, StepEventV1,
+        StepOutcomeV1,
+    };
+
+    let mut model = live_fixture_model("test/finite-execution-ranges", &["choose"]);
+    model.fields.push(crate::graph_world::Field {
+        name: "choice",
+        range: Some((0, 2)),
+        boolean: false,
+    });
+    model.operations[0].modifies = &["choice"];
+    let disabled: [crate::graph_world::Object<'_>; 1] = [("x", &[("flag", 0), ("choice", 0)])];
+    let enabled: [crate::graph_world::Object<'_>; 1] = [("x", &[("flag", 1), ("choice", 0)])];
+    let world = crate::graph_world::World::with_profiles(
+        model,
+        LIVE_FIXTURE_PROFILE,
+        "pre Enabled using v on M::Cell::choose { self.flag }
+         post Filter using v on M::Cell::choose { not (self.choice = 1) }
+         invariant OnlyZero using v on M::Cell at current { self.choice = 0 }
+         invariant UnderTwo using v on M::Cell at current { self.choice < 2 }
+         temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }",
+        &[&disabled, &enabled],
+    );
+    let root = TestRoot::new();
+    for limit in [3, 4, 5] {
+        let mut subject = world.subject(&["x"]);
+        subject.simulation.limits.expansion.max_candidates = limit;
+        let mut ctx = root.exec();
+        let system = ModelSystem::new(subject.simulation, &mut ctx).unwrap();
+        let initial = system.try_initial(&mut ctx).unwrap();
+        let [off, on] = [false, true].map(|flag| {
+            initial
+                .iter()
+                .find(|state| world.boolean(state, "x", "flag") == flag)
+                .unwrap()
+        });
+        let rows = [off, on].map(|state| {
+            system
+                .pack_state(state, &ctx)
+                .unwrap()
+                .unwrap()
+                .native_bytes()
+                .to_vec()
+        });
+        let plan = FinitePlanV1 {
+            package_digest: [7; 32],
+            subject: "test/finite-execution-ranges".into(),
+            clauses: Vec::new(),
+            semantics_version: 1,
+            layout_version: 1,
+            source_map: "unit".into(),
+            capabilities: vec!["safety".into()],
+        };
+        let compiler = ModelFiniteCompiler::from_admitted(&system, &ctx, plan.clone());
+        let cancel = filament_exact::Cancel::new();
+        let mut stale = plan.clone();
+        stale.source_map.push_str("-stale");
+        assert!(matches!(
+            compiler.prepare(&stale, Default::default(), &cancel),
+            Err(FinitePrepareError::Binding)
+        ));
+        let prepared = compiler
+            .prepare(&plan, Default::default(), &cancel)
+            .unwrap();
+        let parents = [
+            PackedParent {
+                ordinal: 5,
+                state: &rows[0],
+                origins: &[19],
+            },
+            PackedParent {
+                ordinal: 6,
+                state: &rows[1],
+                origins: &[41, 42],
+            },
+        ];
+        let mut unsplit = Vec::new();
+        let receipt = prepared
+            .expand(
+                ParentRange::new(&parents).unwrap(),
+                CandidateRange::new(0, u64::MAX).unwrap(),
+                &mut Scratch::new(&mut ctx),
+                &mut |event| {
+                    unsplit.push(event);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(receipt.parents.len(), 2);
+        assert_eq!(unsplit[0].position.parent, 5);
+        assert_eq!(
+            unsplit[0].outcome,
+            StepOutcomeV1::Rejected(FiniteRejection::PreconditionFalse)
+        );
+        assert_eq!(unsplit[0].charges.values().sum::<u64>(), 1);
+        assert!(system
+            .successors(off, &mut ctx)
+            .unwrap()
+            .successors
+            .is_empty());
+        assert!(unsplit.iter().all(|event| prepared
+            .source_occurrence(event.source_occurrence)
+            .is_some()));
+
+        let mut packed = Vec::new();
+        let mut findings = Vec::new();
+        let mut rejected = 0;
+        for event in &unsplit[1..] {
+            match &event.outcome {
+                StepOutcomeV1::PostState(post) => {
+                    assert_eq!(post.origins, [41, 42]);
+                    packed.push((post.transition.as_bytes().to_vec(), post.state.clone()));
+                }
+                StepOutcomeV1::Finding(finding) => {
+                    findings.push((event.source_occurrence, finding.slot))
+                }
+                StepOutcomeV1::Rejected(FiniteRejection::PostconditionFalse) => rejected += 1,
+                StepOutcomeV1::Stopped(_) => {}
+                other => panic!("unexpected event: {other:?}"),
+            }
+        }
+        assert_eq!(rejected, 1);
+        assert_eq!(
+            unsplit[1..]
+                .iter()
+                .flat_map(|event| event.charges.values())
+                .sum::<u64>(),
+            limit.min(4)
+        );
+        let reference = system.successors(on, &mut ctx);
+        if limit == 3 {
+            assert_eq!(receipt.stop.as_ref(), reference.unwrap_err().stop_record());
+            assert_eq!(packed.len(), 1, "the caller owns the incomplete prefix");
+            assert!(findings.is_empty());
+        } else {
+            assert!(receipt.stop.is_none());
+            let reference = reference.unwrap();
+            let expected = reference
+                .successors
+                .iter()
+                .map(|(transition, state)| {
+                    (
+                        system.transition_key(transition).unwrap(),
+                        system
+                            .pack_state(state, &ctx)
+                            .unwrap()
+                            .unwrap()
+                            .native_bytes()
+                            .to_vec(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(packed, expected);
+            assert_eq!(findings.len(), reference.findings.len());
+            assert_eq!(findings.len(), 2);
+            assert!(findings[0].0 < findings[1].0);
+            assert!(findings.iter().all(|(_, slot)| *slot == 1));
+        }
+
+        let wire = |events: &[StepEventV1]| {
+            events
+                .iter()
+                .flat_map(|event| event.wire_bytes().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let full_wire = wire(&unsplit);
+        for split in 0..=unsplit.len() as u64 - 1 {
+            let mut ctx = root.exec();
+            let mut scratch = Scratch::new(&mut ctx);
+            let mut segmented = Vec::new();
+            let mut sink = |event| {
+                segmented.push(event);
+                Ok(())
+            };
+            prepared
+                .expand(
+                    ParentRange::new(&parents[..1]).unwrap(),
+                    CandidateRange::new(0, u64::MAX).unwrap(),
+                    &mut scratch,
+                    &mut sink,
+                )
+                .unwrap();
+            let prefix = prepared
+                .expand(
+                    ParentRange::new(&parents[1..]).unwrap(),
+                    CandidateRange::new(0, split).unwrap(),
+                    &mut scratch,
+                    &mut sink,
+                )
+                .unwrap();
+            if prefix.stop.is_none() {
+                let suffix = prepared
+                    .expand(
+                        ParentRange::new(&parents[1..]).unwrap(),
+                        CandidateRange::new(split, u64::MAX).unwrap(),
+                        &mut scratch,
+                        &mut sink,
+                    )
+                    .unwrap();
+                assert_eq!(suffix.stop, receipt.stop);
+            } else {
+                assert_eq!(prefix.stop, receipt.stop);
+            }
+            assert_eq!(wire(&segmented), full_wire, "split at position {split}");
+            assert_eq!(
+                segmented, unsplit,
+                "split retains the same packed rows and stop"
+            );
+        }
+    }
+}
+
 fn prepare_live_fixture<'a>(
     world: &'a crate::graph_world::World,
     keys: &[&str],

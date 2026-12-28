@@ -1450,12 +1450,12 @@ fn lower_field(
             let same = builder.ins().icmp_imm_u(
                 IntCC::Equal,
                 selected,
-                u64::try_from(rank).map_err(|_| CompileError::MalformedIr)?,
+                i64::try_from(rank).map_err(|_| CompileError::MalformedIr)?,
             );
             let active_variant = builder.ins().icmp_imm_u(
                 IntCC::Equal,
                 tag,
-                u64::try_from(variant_index).map_err(|_| CompileError::MalformedIr)?,
+                i64::try_from(variant_index).map_err(|_| CompileError::MalformedIr)?,
             );
             let active = builder.ins().band(present, active_variant);
             let active = builder.ins().band(active, same);

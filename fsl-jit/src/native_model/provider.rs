@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! EN-1 adapter for the compiled native candidate and clause entries.
 
-use super::frame_candidates::{for_each_candidate, FrameTrial};
+use super::frame_candidates::{for_each_candidate, FrameInputs, FrameTrial};
 use super::odometer::{cardinality, Odometer};
 use super::{
     compile::{meter_nested, CompiledClauses, CompiledFrames},
@@ -23,11 +23,14 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
+mod finite;
+
 pub(crate) struct NativeKernel {
     ir: NativeModelIr,
     clauses: CompiledClauses,
     frames: CompiledFrames,
     receiver_orders: Vec<Vec<usize>>,
+    finite_sources: finite::SourceOffsets,
 }
 
 impl NativeKernel {
@@ -43,11 +46,13 @@ impl NativeKernel {
             .collect::<Vec<_>>();
         meter_nested(meter, &receiver_orders)?;
         let frames = CompiledFrames::compile(&ir, meter)?;
+        let finite_sources = finite::SourceOffsets::prepare(&ir, meter)?;
         Ok(Self {
             ir,
             clauses,
             frames,
             receiver_orders,
+            finite_sources,
         })
     }
 }
@@ -65,6 +70,25 @@ impl NativeKernelCompiler for super::NativeModelCompiler {
 }
 
 impl NativeSuccessorKernel for NativeKernel {
+    fn next_finite_event(
+        &self,
+        system: &ModelSystem<'_>,
+        parent: fsl_eval::execution::PackedParent<'_>,
+        candidate: u64,
+        scratch: &mut fsl_eval::execution::BackendScratch,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<fsl_eval::execution::StepEventV1>, fsl_eval::execution::FiniteExecutionError>
+    {
+        self.finite_event(system, parent, candidate, scratch, ctx)
+    }
+
+    fn finite_source_occurrence(
+        &self,
+        index: u64,
+    ) -> Option<&fsl_eval::simulation::NativeSourceLocus> {
+        self.finite_sources.get(&self.ir, index)
+    }
+
     fn candidate_phase_verifier(&self) -> Option<&dyn NativeCandidatePhaseVerifier> {
         Some(self)
     }
@@ -182,9 +206,9 @@ impl NativeKernel {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let radices = ranks.iter().map(ParameterRanks::len).collect();
-            for (receiver_index, positions) in
-                ReceiverParameterOrder::new(receiver_indices, radices)
-            {
+            let mut order = ReceiverParameterOrder::new(radices);
+            while let Some(binding) = order.next(receiver_indices)? {
+                let receiver_index = binding.receiver;
                 let layout = self
                     .ir
                     .layout
@@ -192,9 +216,11 @@ impl NativeKernel {
                     .get(receiver_index)
                     .ok_or_else(broken)?;
                 if !object_is_operation_receiver(predecessor, layout, operation)? {
+                    order.skip_receiver();
                     continue;
                 }
-                let arguments = positions
+                let arguments = binding
+                    .digits
                     .into_iter()
                     .zip(&ranks)
                     .map(|(position, ranks)| ranks.encoding(position))
@@ -211,13 +237,15 @@ impl NativeKernel {
                 *ordinal = NativeExpansionOrdinal(meter.used());
                 if enabled {
                     for_each_candidate(
-                        &self.ir,
-                        operation_index,
-                        operation,
-                        &self.clauses,
-                        &self.frames,
-                        predecessor,
-                        receiver,
+                        FrameInputs {
+                            ir: &self.ir,
+                            operation_index,
+                            operation,
+                            clauses: &self.clauses,
+                            frames: &self.frames,
+                            predecessor,
+                            receiver,
+                        },
                         &arguments,
                         &mut meter,
                         ordinal,
@@ -393,7 +421,8 @@ fn frame_values(
         };
         values.push(value);
     }
-    for (domain, optional_field, rank) in trial.field_ranks() {
+    for value in trial.field_ranks(ir) {
+        let (domain, optional_field, rank) = value?;
         values.push(if optional_field {
             optional(rank, |rank| typed_value(ir, domain, rank))?
         } else {
@@ -663,42 +692,62 @@ fn clear_bits(row: &mut [u8], mut start: usize, mut end: usize) -> Result<(), Ex
 /// Receiver-major invocation order: the receiver sequence is already sorted
 /// by canonical reference identity, and each receiver owns a fresh typed
 /// parameter odometer.
-struct ReceiverParameterOrder<'a> {
-    receivers: &'a [usize],
+struct ReceiverParameterOrder {
     parameter_radices: Vec<u128>,
     receiver: usize,
+    argument: u64,
     parameters: Option<Odometer>,
 }
 
-impl<'a> ReceiverParameterOrder<'a> {
-    fn new(receivers: &'a [usize], parameter_radices: Vec<u128>) -> Self {
+struct InvocationPosition {
+    receiver: usize,
+    receiver_order: usize,
+    argument: u64,
+    digits: Vec<u128>,
+}
+
+impl ReceiverParameterOrder {
+    fn new(parameter_radices: Vec<u128>) -> Self {
         Self {
-            receivers,
             parameter_radices,
             receiver: 0,
+            argument: 0,
             parameters: None,
         }
     }
-}
 
-impl Iterator for ReceiverParameterOrder<'_> {
-    type Item = (usize, Vec<u128>);
-
-    fn next(&mut self) -> Option<Self::Item> {
+    fn next(
+        &mut self,
+        receivers: &[usize],
+    ) -> Result<Option<InvocationPosition>, ExpansionFailure> {
         loop {
-            let receiver = *self.receivers.get(self.receiver)?;
+            let Some(&receiver) = receivers.get(self.receiver) else {
+                return Ok(None);
+            };
             if self.parameters.is_none() {
                 self.parameters = Odometer::new(self.parameter_radices.clone());
                 if self.parameters.is_none() {
-                    return None;
+                    return Ok(None);
                 }
             }
             if let Some(digits) = self.parameters.as_mut().and_then(Odometer::next) {
-                return Some((receiver, digits.to_vec()));
+                let argument = self.argument;
+                self.argument = argument.checked_add(1).ok_or_else(broken)?;
+                return Ok(Some(InvocationPosition {
+                    receiver,
+                    receiver_order: self.receiver,
+                    argument,
+                    digits: digits.to_vec(),
+                }));
             }
-            self.receiver += 1;
-            self.parameters = None;
+            self.skip_receiver();
         }
+    }
+
+    fn skip_receiver(&mut self) {
+        self.receiver += 1;
+        self.argument = 0;
+        self.parameters = None;
     }
 }
 
@@ -736,6 +785,19 @@ impl NativeKernel {
         values: &[u128],
         receiver: u64,
     ) -> Result<bool, ExpansionFailure> {
+        Ok(self
+            .rejected_precondition(operation_index, operation, state, values, receiver)?
+            .is_none())
+    }
+
+    fn rejected_precondition(
+        &self,
+        operation_index: usize,
+        operation: &NativeOperation,
+        state: &[u8],
+        values: &[u128],
+        receiver: u64,
+    ) -> Result<Option<usize>, ExpansionFailure> {
         for (clause_index, compiled_index) in self
             .clauses
             .precondition_indices(operation_index)
@@ -753,10 +815,10 @@ impl NativeKernel {
                 .evaluate(*compiled_index, state, state, &locals, receiver)
                 .map_err(compile_failure)?
             {
-                return Ok(false);
+                return Ok(Some(clause_index));
             }
         }
-        Ok(true)
+        Ok(None)
     }
 
     fn postconditions_hold(
@@ -768,6 +830,27 @@ impl NativeKernel {
         values: &[u128],
         receiver: u64,
     ) -> Result<bool, ExpansionFailure> {
+        Ok(self
+            .rejected_postcondition(
+                operation_index,
+                operation,
+                predecessor,
+                post,
+                values,
+                receiver,
+            )?
+            .is_none())
+    }
+
+    fn rejected_postcondition(
+        &self,
+        operation_index: usize,
+        operation: &NativeOperation,
+        predecessor: &[u8],
+        post: &[u8],
+        values: &[u128],
+        receiver: u64,
+    ) -> Result<Option<usize>, ExpansionFailure> {
         for (clause_index, compiled_index) in self
             .clauses
             .postcondition_indices(operation_index)
@@ -785,66 +868,20 @@ impl NativeKernel {
                 .evaluate(*compiled_index, predecessor, post, &locals, receiver)
                 .map_err(compile_failure)?
             {
-                return Ok(false);
+                return Ok(Some(clause_index));
             }
         }
-        Ok(true)
+        Ok(None)
     }
 
     fn invariant_outcomes(
         &self,
         post: &[u8],
     ) -> Result<Vec<NativeInvariantOutcome>, ExpansionFailure> {
+        let mut cursor = finite::InvariantCursor::default();
         let mut outcomes = Vec::new();
-        for (invariant_index, compiled_index) in self.clauses.invariant_indices().iter().enumerate()
-        {
-            let clause = self.ir.invariants.get(invariant_index).ok_or_else(broken)?;
-            let self_parameter = clause
-                .parameters
-                .iter()
-                .find(|parameter| parameter.name.as_deref() == Some("self"));
-            if let Some(parameter) = self_parameter {
-                let fsl_eval::simulation::NativeValueDomain::Reference {
-                    target: effective, ..
-                } = &parameter.domain
-                else {
-                    return Err(broken());
-                };
-                for (object_index, object) in self.ir.layout.objects.iter().enumerate() {
-                    if read_bits(post, object.presence_bit, 1)? == 0 {
-                        continue;
-                    }
-                    let tag =
-                        read_bits(post, object.variant_bit, usize::from(object.variant_width))?
-                            as usize;
-                    let variant = object.variants.get(tag).ok_or_else(broken)?;
-                    if variant.effective.as_ref() != Some(effective) {
-                        continue;
-                    }
-                    let receiver = u64::try_from(object_index).map_err(|_| broken())?;
-                    let locals = bind_clause_locals(clause, None, &[], &self.ir, receiver)?;
-                    let holds = self
-                        .clauses
-                        .evaluate(*compiled_index, post, post, &locals, receiver)
-                        .map_err(compile_failure)?;
-                    outcomes.push(NativeInvariantOutcome {
-                        invariant: u32::try_from(invariant_index).map_err(|_| broken())?,
-                        object: Some(u32::try_from(object_index).map_err(|_| broken())?),
-                        violated: !holds,
-                    });
-                }
-            } else {
-                let locals = bind_clause_locals(clause, None, &[], &self.ir, 0)?;
-                let holds = self
-                    .clauses
-                    .evaluate(*compiled_index, post, post, &locals, 0)
-                    .map_err(compile_failure)?;
-                outcomes.push(NativeInvariantOutcome {
-                    invariant: u32::try_from(invariant_index).map_err(|_| broken())?,
-                    object: None,
-                    violated: !holds,
-                });
-            }
+        while let Some(outcome) = cursor.next(self, post)? {
+            outcomes.push(outcome);
         }
         Ok(outcomes)
     }
@@ -1008,7 +1045,11 @@ mod tests {
         };
         let receivers = receiver_order(&ir, &ir.operations[0]);
         assert_eq!(receivers, [1, 0], "canonical identity sorts key a before z");
-        let actual = ReceiverParameterOrder::new(&receivers, vec![2, 2]).collect::<Vec<_>>();
+        let mut order = ReceiverParameterOrder::new(vec![2, 2]);
+        let mut actual = Vec::new();
+        while let Some(position) = order.next(&receivers).unwrap() {
+            actual.push((position.receiver, position.digits));
+        }
 
         // Independent FR-120 reference loop: canonical receiver rows outermost,
         // then argument values in declaration order with the final argument

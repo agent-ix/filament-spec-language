@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Ordered candidate enumeration over the compiled native frame ABI.
-
 use super::odometer::{cardinality, Odometer};
 use super::relation::{application_ranges, FieldRanges};
 use super::{
@@ -9,8 +8,9 @@ use super::{
 };
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
-    NativeCandidateMeter, NativeCandidateWrite, NativeExpansionOrdinal, NativeFrameAction,
-    NativeFrameObject, NativeModelIr, NativeOperation, NativeReferenceIdentity, NativeValueDomain,
+    ExpansionFailure, NativeCandidateMeter, NativeCandidateWrite, NativeExpansionOrdinal,
+    NativeFrameAction, NativeFrameObject, NativeModelIr, NativeOperation, NativeReferenceIdentity,
+    NativeValueDomain,
 };
 
 #[derive(Clone)]
@@ -21,10 +21,10 @@ struct Dimension {
     stride: u128,
 }
 
-struct FieldDimension<'a> {
+struct FieldDimension {
     position: Dimension,
     write: NativeCandidateWrite,
-    domain: &'a NativeValueDomain,
+    variant: usize,
     optional: bool,
 }
 
@@ -32,7 +32,7 @@ pub(super) struct FrameTrial<'a> {
     pub(super) locals: &'a [u128],
     pub(super) post: Vec<u8>,
     pub(super) charge: u64,
-    fields: &'a [FieldDimension<'a>],
+    fields: &'a [FieldDimension],
 }
 
 impl FrameTrial<'_> {
@@ -43,118 +43,213 @@ impl FrameTrial<'_> {
             .collect()
     }
 
-    pub(super) fn field_ranks(&self) -> impl Iterator<Item = (&NativeValueDomain, bool, u128)> {
-        self.fields.iter().map(|field| {
-            (
-                field.domain,
+    pub(super) fn field_ranks<'a>(
+        &'a self,
+        ir: &'a NativeModelIr,
+    ) -> impl Iterator<Item = Result<(&'a NativeValueDomain, bool, u128), ExpansionFailure>> {
+        self.fields.iter().map(move |field| {
+            let domain = ir
+                .layout
+                .objects
+                .get(field.write.object as usize)
+                .and_then(|object| object.variants.get(field.variant))
+                .and_then(|variant| variant.fields.iter().find(|f| f.index == field.write.field))
+                .map(|field| &field.domain)
+                .ok_or_else(broken)?;
+            Ok((
+                domain,
                 field.optional,
                 self.locals[field.position.slot as usize],
-            )
+            ))
         })
     }
 }
 
-/// Enumerate one operation's membership choices followed by its dynamically
-/// ordered final-state field dimensions. The frame itself is emitted by JIT.
-/// Every caller charges the trial before constructing the prospective state.
+pub(super) struct FrameInputs<'a> {
+    pub(super) ir: &'a NativeModelIr,
+    pub(super) operation_index: usize,
+    pub(super) operation: &'a NativeOperation,
+    pub(super) clauses: &'a CompiledClauses,
+    pub(super) frames: &'a CompiledFrames,
+    pub(super) predecessor: &'a [u8],
+    pub(super) receiver: u64,
+}
+
+/// An unevaluated frame candidate's canonical coordinates.
+#[derive(Clone, Copy)]
+pub(super) struct FramePosition {
+    pub(super) membership: Option<u64>,
+    pub(super) field: Option<u64>,
+}
+
+/// Only the odometers and local row for this invocation survive a range split.
+pub(super) struct FrameCursor {
+    locals: Vec<u128>,
+    ranges: FieldRanges,
+    selection_dimensions: Vec<Dimension>,
+    selections: Option<Odometer>,
+    membership: u64,
+    next_membership: u64,
+    fields: Vec<FieldDimension>,
+    values: Option<Odometer>,
+    next_field: u64,
+}
+
+impl FrameCursor {
+    pub(super) fn new(
+        input: &FrameInputs<'_>,
+        arguments: &[u128],
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self, ExpansionFailure> {
+        let local_count = input
+            .operation
+            .frame
+            .iter()
+            .map(action_last_slot)
+            .max()
+            .unwrap_or(0)
+            .max(u32::try_from(arguments.len().saturating_sub(1)).unwrap_or(0));
+        let local_len = usize::try_from(local_count)
+            .ok()
+            .and_then(|slot| slot.checked_add(1))
+            .ok_or_else(|| ExpansionFailure::allocation(usize::MAX))?;
+        let mut locals = Vec::new();
+        locals
+            .try_reserve_exact(local_len)
+            .map_err(|_| ExpansionFailure::allocation(local_len.saturating_mul(16)))?;
+        locals.resize(local_len, 0);
+        locals
+            .get_mut(..arguments.len())
+            .ok_or_else(broken)?
+            .copy_from_slice(arguments);
+        let ranges = application_ranges(
+            input.clauses,
+            input.clauses.relation(input.operation_index),
+            input.ir,
+            input.operation,
+            input.predecessor,
+            arguments,
+            input.receiver,
+            ctx,
+        )?;
+        let selection_dimensions = selection_dimensions(
+            input.ir,
+            input.operation,
+            input.predecessor,
+            input.receiver,
+            &locals,
+        )?;
+        let selections =
+            Odometer::new(selection_dimensions.iter().map(|item| item.radix).collect());
+        Ok(Self {
+            locals,
+            ranges,
+            selection_dimensions,
+            selections,
+            membership: 0,
+            next_membership: 0,
+            fields: Vec::new(),
+            values: None,
+            next_field: 0,
+        })
+    }
+
+    pub(super) fn advance(
+        &mut self,
+        input: &FrameInputs<'_>,
+    ) -> Result<Option<FramePosition>, ExpansionFailure> {
+        loop {
+            if let Some(digits) = self.values.as_mut().and_then(Odometer::next) {
+                for (field, digit) in self.fields.iter().zip(digits) {
+                    let dimension = &field.position;
+                    self.locals[dimension.slot as usize] =
+                        dimension.first + *digit * dimension.stride;
+                }
+                let field = self.next_field;
+                self.next_field = field.checked_add(1).ok_or_else(broken)?;
+                return Ok(Some(FramePosition {
+                    membership: (!self.selection_dimensions.is_empty()).then_some(self.membership),
+                    field: (!self.fields.is_empty()).then_some(field),
+                }));
+            }
+            let Some(digits) = self.selections.as_mut().and_then(Odometer::next) else {
+                return Ok(None);
+            };
+            self.membership = self.next_membership;
+            self.next_membership = self.next_membership.checked_add(1).ok_or_else(broken)?;
+            for (dimension, digit) in self.selection_dimensions.iter().zip(digits) {
+                self.locals[dimension.slot as usize] = dimension.first + *digit;
+            }
+            let Some(intermediate) = input
+                .frames
+                .apply(
+                    input.operation_index,
+                    input.predecessor,
+                    &self.locals,
+                    input.receiver,
+                )
+                .map_err(compile_failure)?
+            else {
+                continue;
+            };
+            self.fields = field_dimensions(
+                input.ir,
+                input.operation,
+                input.predecessor,
+                &intermediate,
+                input.receiver,
+                &self.locals,
+                &self.ranges,
+            )?;
+            self.values = Odometer::new(
+                self.fields
+                    .iter()
+                    .map(|field| field.position.radix)
+                    .collect(),
+            );
+            self.next_field = 0;
+        }
+    }
+
+    pub(super) fn apply(
+        &self,
+        input: &FrameInputs<'_>,
+        charge: u64,
+    ) -> Result<Option<FrameTrial<'_>>, ExpansionFailure> {
+        let post = input
+            .frames
+            .apply(
+                input.operation_index,
+                input.predecessor,
+                &self.locals,
+                input.receiver,
+            )
+            .map_err(compile_failure)?;
+        Ok(post.map(|post| FrameTrial {
+            locals: &self.locals,
+            post,
+            charge,
+            fields: &self.fields,
+        }))
+    }
+}
+
+/// Walk the same frame cursor as prepared finite execution, to completion.
 pub(super) fn for_each_candidate(
-    ir: &NativeModelIr,
-    operation_index: usize,
-    operation: &NativeOperation,
-    clauses: &CompiledClauses,
-    frames: &CompiledFrames,
-    predecessor: &[u8],
-    receiver: u64,
-    parameter_values: &[u128],
+    input: FrameInputs<'_>,
+    arguments: &[u128],
     meter: &mut NativeCandidateMeter,
     next_charge: &mut NativeExpansionOrdinal,
     ctx: &mut EvalContext<'_>,
-    mut visit: impl FnMut(
-        FrameTrial<'_>,
-        &mut EvalContext<'_>,
-    ) -> Result<(), fsl_eval::simulation::ExpansionFailure>,
-) -> Result<(), fsl_eval::simulation::ExpansionFailure> {
-    let local_count = operation
-        .frame
-        .iter()
-        .map(action_last_slot)
-        .max()
-        .unwrap_or(0)
-        .max(u32::try_from(parameter_values.len().saturating_sub(1)).unwrap_or(0));
-    let local_len = usize::try_from(local_count)
-        .ok()
-        .and_then(|slot| slot.checked_add(1))
-        .ok_or_else(|| fsl_eval::simulation::ExpansionFailure::allocation(usize::MAX))?;
-    let mut locals = Vec::new();
-    locals.try_reserve_exact(local_len).map_err(|_| {
-        fsl_eval::simulation::ExpansionFailure::allocation(local_len.saturating_mul(16))
-    })?;
-    locals.resize(local_len, 0);
-    for (slot, value) in parameter_values.iter().copied().enumerate() {
-        let target = locals.get_mut(slot).ok_or_else(|| broken())?;
-        *target = value;
-    }
-
-    let ranges = application_ranges(
-        clauses,
-        clauses.relation(operation_index),
-        ir,
-        operation,
-        predecessor,
-        parameter_values,
-        receiver,
-        ctx,
-    )?;
-    let selection_dimensions = selection_dimensions(ir, operation, predecessor, receiver, &locals)?;
-    let selection_radices = selection_dimensions.iter().map(|item| item.radix).collect();
-    let Some(mut selections) = Odometer::new(selection_radices) else {
-        return Ok(());
-    };
-    while let Some(digits) = selections.next() {
-        for (dimension, digit) in selection_dimensions.iter().zip(digits) {
-            locals[dimension.slot as usize] = dimension.first + *digit;
+    mut visit: impl FnMut(FrameTrial<'_>, &mut EvalContext<'_>) -> Result<(), ExpansionFailure>,
+) -> Result<(), ExpansionFailure> {
+    let mut frame = FrameCursor::new(&input, arguments, ctx)?;
+    while frame.advance(&input)?.is_some() {
+        meter.charge(ctx)?;
+        if let Some(trial) = frame.apply(&input, meter.used())? {
+            visit(trial, ctx)?;
         }
-        let Some(intermediate) = frames
-            .apply(operation_index, predecessor, &locals, receiver)
-            .map_err(compile_failure)?
-        else {
-            continue;
-        };
-        let fields = field_dimensions(
-            ir,
-            operation,
-            predecessor,
-            &intermediate,
-            receiver,
-            &locals,
-            &ranges,
-        )?;
-        let field_radices = fields.iter().map(|field| field.position.radix).collect();
-        let Some(mut values) = Odometer::new(field_radices) else {
-            continue;
-        };
-        while let Some(digits) = values.next() {
-            for (field, digit) in fields.iter().zip(digits) {
-                let dimension = &field.position;
-                locals[dimension.slot as usize] = dimension.first + *digit * dimension.stride;
-            }
-            meter.charge(ctx)?;
-            if let Some(post) = frames
-                .apply(operation_index, predecessor, &locals, receiver)
-                .map_err(compile_failure)?
-            {
-                visit(
-                    FrameTrial {
-                        locals: &locals,
-                        post,
-                        charge: meter.used(),
-                        fields: &fields,
-                    },
-                    ctx,
-                )?;
-            }
-            *next_charge = NativeExpansionOrdinal(meter.used());
-        }
+        *next_charge = NativeExpansionOrdinal(meter.used());
     }
     Ok(())
 }
@@ -257,15 +352,15 @@ fn selection_dimensions(
     Ok(dimensions)
 }
 
-fn field_dimensions<'a>(
-    ir: &'a NativeModelIr,
+fn field_dimensions(
+    ir: &NativeModelIr,
     operation: &NativeOperation,
     predecessor: &[u8],
     intermediate: &[u8],
     receiver: u64,
     locals: &[u128],
     ranges: &FieldRanges,
-) -> Result<Vec<FieldDimension<'a>>, fsl_eval::simulation::ExpansionFailure> {
+) -> Result<Vec<FieldDimension>, ExpansionFailure> {
     let mut result = Vec::new();
     for (object_index, object) in ir.layout.objects.iter().enumerate() {
         if read_bits(intermediate, object.presence_bit, 1)? == 0 {
@@ -315,12 +410,7 @@ fn field_dimensions<'a>(
                             object: u32::try_from(object_index).map_err(|_| broken())?,
                             field: field.field,
                         },
-                        domain: &variant
-                            .fields
-                            .iter()
-                            .find(|candidate| candidate.index == field.field)
-                            .ok_or_else(broken)?
-                            .domain,
+                        variant: variant_index,
                         optional: field.optional,
                     });
                 }
@@ -360,7 +450,7 @@ fn field_dimensions<'a>(
                         object: u32::try_from(object_index).map_err(|_| broken())?,
                         field: field.index,
                     },
-                    domain: &field.domain,
+                    variant: variant_index,
                     optional: field.optional,
                 });
             }

@@ -1706,6 +1706,26 @@ impl std::ops::Deref for AdmittedModel {
 /// transitions, states and findings; a runtime refusal is never permission to
 /// rerun the reference interpreter.
 pub trait NativeSuccessorKernel: Send + Sync {
+    /// Evaluate at most one event in the permanent finite expansion seam.
+    /// The backend stores any unfinished work in caller-owned scratch.
+    #[doc(hidden)]
+    fn next_finite_event(
+        &self,
+        _system: &ModelSystem<'_>,
+        _parent: crate::execution::PackedParent<'_>,
+        _candidate: u64,
+        _scratch: &mut crate::execution::BackendScratch,
+        _ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<crate::execution::StepEventV1>, crate::execution::FiniteExecutionError> {
+        Err(crate::execution::FiniteExecutionError::Unavailable)
+    }
+
+    /// Resolve the checked occurrence indexed by a finite event.
+    #[doc(hidden)]
+    fn finite_source_occurrence(&self, _index: u64) -> Option<&native_ir::NativeSourceLocus> {
+        None
+    }
+
     /// Produce one complete expansion from the compiled checked model.
     fn successors(
         &self,
