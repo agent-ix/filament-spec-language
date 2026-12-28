@@ -522,7 +522,13 @@ impl Case {
                             .find(|(field, _)| *field == index)
                             .map(|(_, expression)| expression.as_str());
                         match expression {
-                            Some(expression) => format!("self.f{index} = {expression}"),
+                            // Arithmetic widens to Integer; narrow each post
+                            // value to the declared field domain so the native
+                            // exporter can admit this finite fixture.
+                            Some(expression) => format!(
+                                "self.f{index} = convert<Int[0, {}]>({expression})",
+                                self.bounds[index]
+                            ),
                             None => format!("self.f{index} = pre(self.f{index})"),
                         }
                     })
