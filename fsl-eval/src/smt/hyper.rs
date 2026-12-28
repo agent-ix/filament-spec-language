@@ -132,7 +132,7 @@ fn symbolic_match_predicate(
                 };
                 let fallback = match argument.parameter_type() {
                     filament_exact::ValueType::Boolean => Sym::Bool(Term::literal(false)),
-                    _ => Sym::Int(Term::int(0, self.bounds, self.storage)?),
+                    _ => Sym::Int(Term::int(0, bounds, storage)?),
                 };
                 slots.push(Some(Sym::Option {
                     present: Term::literal(value.is_some()),
@@ -1302,7 +1302,7 @@ impl<'q> Product<'q, '_> {
                     self.storage,
                 )?)?;
                 if right == depth {
-                    distinct.extend(self.undefined_steps_into(depth, joint)?)?;
+                    distinct.extend(self.undefined_steps_into(depth, joint, joint_undefined)?)?;
                 }
                 script.assert(
                     &Term::any(distinct, self.bounds, self.storage)?,
@@ -1380,7 +1380,7 @@ impl<'q> Product<'q, '_> {
                 self.storage,
             )?)?;
         }
-        disjuncts.extend(self.undefined_steps_into(position, joint)?)?;
+        disjuncts.extend(self.undefined_steps_into(position, joint, joint_undefined)?)?;
         Ok(disjuncts)
     }
 

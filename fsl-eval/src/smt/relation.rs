@@ -29,7 +29,7 @@ use crate::smt::layout::{
     dummy_terms, translated_sort, value_term, value_terms, FieldSort, FieldTerms, StateCopy,
     StateLayout, StateRef,
 };
-use crate::smt::script::{ChargedTerms, Term};
+use crate::smt::script::{ChargedTerms, Script, Sort, Term};
 use crate::smt::{Measure, Refusal, SmtEncodingRefusal};
 
 /// One application: a receiver, an operation of it and an argument vector.

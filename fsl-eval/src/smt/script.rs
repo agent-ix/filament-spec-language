@@ -318,14 +318,6 @@ impl PartialEq<String> for ChargedText {
     }
 }
 
-impl Deref for StoredText {
-    type Target = str;
-
-    fn deref(&self) -> &Self::Target {
-        &self.value
-    }
-}
-
 struct TermList {
     children: Vec<SharedTerm>,
     _payload: StorageLease,
@@ -689,10 +681,11 @@ impl Term {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, Stop> {
-        let Self::Const(text) = Self::constant(text, bounds, storage)? else {
-            unreachable!("constant constructor returns Const")
-        };
-        Ok(Self::Raw(text))
+        let constant = Self::constant(text, bounds, storage)?;
+        match &constant {
+            Self::Const(text) => Ok(Self::Raw(text.checked_copy(bounds, storage)?)),
+            _ => unreachable!("constant constructor returns Const"),
+        }
     }
 
     /// Whether this term is the Boolean constant `value`.
@@ -1197,7 +1190,12 @@ impl Term {
         }
 
         match self {
-            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Real(_) | Self::Const(_) => {}
+            Self::Bool(_)
+            | Self::Cond(_)
+            | Self::Int(_)
+            | Self::Real(_)
+            | Self::Const(_)
+            | Self::Raw(_) => {}
             Self::Not(inner)
             | Self::Negate(inner)
             | Self::ToReal(inner)
@@ -1281,7 +1279,7 @@ impl Term {
                 Self::real(value.value.checked_copy(bounds, storage)?, bounds, storage)?
             }
             Self::Const(symbol) => Self::constant(symbol.value.clone(), bounds, storage)?,
-            Self::Raw(text) => Self::raw(text.as_str(), bounds, storage)?,
+            Self::Raw(text) => Self::raw(text.value.as_str(), bounds, storage)?,
             Self::Not(_) => Self::not(next.next().unwrap_or(Self::Cond(false)), bounds, storage)?,
             Self::Negate(_) => Self::Negate(Self::boxed(next, bounds, storage)?),
             Self::ToReal(_) => Self::ToReal(Self::boxed(next, bounds, storage)?),
