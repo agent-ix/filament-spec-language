@@ -1167,6 +1167,8 @@ mod chained_conversion;
 mod collections;
 #[path = "proof_consumer/conversion_domains.rs"]
 mod conversion_domains;
+#[path = "proof_consumer/flat_map.rs"]
+mod flat_map;
 #[path = "proof_consumer/lazy.rs"]
 mod lazy;
 #[path = "proof_consumer/linked_result.rs"]
