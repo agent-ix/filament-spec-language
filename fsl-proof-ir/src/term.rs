@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original occurrences, private arena identifiers and the shared program.
 
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use filament_contract_model::{
@@ -79,8 +79,26 @@ ids! {
     TypeId,
     /// An immutable program in its own arena.
     ProgramId,
-    /// An SSA slot owned by a single proof program.
-    Slot,
+}
+
+/// An SSA slot owned by a single proof program.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Slot {
+    arena: Arena,
+    index: u32,
+    site: Option<SiteId>,
+}
+
+impl Slot {
+    /// The ordinal within the owning arena.
+    pub const fn ordinal(self) -> u32 {
+        self.index
+    }
+
+    /// The original checked value site, when this is a source-backed slot.
+    pub const fn site(self) -> Option<SiteId> {
+        self.site
+    }
 }
 
 /// The original occurrence with its package closure, node, role and ordinal.
@@ -144,6 +162,7 @@ impl<'a> Occurrence<'a> {
 }
 
 mod invariant_members;
+mod lower;
 mod producer;
 pub use invariant_members::{invariant_members, InvariantProofMember, InvariantProofMembers};
 pub(crate) use producer::{admit_requirement, checked_rule};
@@ -761,6 +780,7 @@ pub struct Instruction<'a> {
     children: Box<[Child]>,
     site: SiteId,
     origin: Occurrence<'a>,
+    checked_operands: Option<&'a [CheckedTerm]>,
 }
 
 impl<'a> Instruction<'a> {
@@ -787,6 +807,11 @@ impl<'a> Instruction<'a> {
     /// The original occurrence.
     pub const fn origin(&self) -> Occurrence<'a> {
         self.origin
+    }
+
+    /// Original application arguments in the same order as the operand slots.
+    pub const fn checked_operands(&self) -> Option<&'a [CheckedTerm]> {
+        self.checked_operands
     }
 }
 
@@ -861,7 +886,7 @@ pub struct Program<'a> {
     dependencies: Box<[Receipt]>,
     goals: Box<[GoalRecord<'a>]>,
     products: Box<[Product<'a>]>,
-    constants: Box<[&'a Value]>,
+    constants: Box<[Cow<'a, Value>]>,
     bounds: &'a Bounds,
     slots: Box<[ShapeId]>,
     effects: EffectSet,
@@ -968,6 +993,11 @@ impl<'a> Program<'a> {
     pub fn laws(&self) -> &[Law<'a>] {
         &self.laws
     }
+    /// Borrow this program's original application law.
+    pub fn law(&self, id: LawId) -> Option<&Law<'a>> {
+        owns(self.id.arena, id.arena, id.index, self.laws.len())
+            .then(|| &self.laws[id.index as usize])
+    }
     /// Every typed region in arena order.
     pub fn blocks(&self) -> &[Block<'a>] {
         &self.blocks
@@ -999,8 +1029,17 @@ impl<'a> Program<'a> {
         &self.products
     }
     /// Every exact constant in arena order.
-    pub fn constants(&self) -> &[&'a Value] {
-        &self.constants
+    pub fn constants(&self) -> impl ExactSizeIterator<Item = &Value> {
+        self.constants.iter().map(Cow::as_ref)
+    }
+    /// Borrow this program's original checked constant.
+    pub fn constant(&self, id: ValueId) -> Option<&Value> {
+        owns(self.id.arena, id.arena, id.index, self.constants.len())
+            .then(|| self.constants[id.index as usize].as_ref())
+    }
+
+    pub(crate) fn slot_count(&self) -> usize {
+        self.slots.len()
     }
     /// Borrow one shape only within this original program.
     pub fn shape(&self, id: ShapeId) -> Option<&Shape<'a>> {
@@ -1295,7 +1334,7 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     calls: Vec<Occurrence<'a>>,
     dependencies: Vec<Receipt>,
     products: Vec<Product<'a>>,
-    constants: Vec<&'a Value>,
+    constants: Vec<Cow<'a, Value>>,
     slots: Vec<ShapeId>,
     fields: Vec<FieldInput<'a>>,
     goals: u32,
@@ -1303,6 +1342,7 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     effects: Vec<SiteId>,
     evaluation: Option<(&'a ExecutionBounds, &'a StorageBudget)>,
     original_observation: bool,
+    computed_goal: Option<ReadSite<'a>>,
     pub(crate) shape_storage: Option<StorageLease>,
 }
 
@@ -1339,6 +1379,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             effects: Vec::new(),
             evaluation: None,
             original_observation: member.has_observation(),
+            computed_goal: None,
             shape_storage: None,
         })
     }
@@ -1420,12 +1461,31 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
 
     /// Allocate a typed slot inside this program only.
     pub fn slot(&mut self, shape: ShapeId) -> Result<Slot, Diagnostic<'a>> {
+        self.allocate_slot(shape, None)
+    }
+
+    /// Allocate a source-backed slot at its exact checked site.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn slot_at(&mut self, shape: ShapeId, site: SiteId) -> Result<Slot, Diagnostic<'a>> {
+        self.require(site.arena, site.index, self.sites.len())?;
+        if self.sites[site.index as usize].shape() != shape {
+            return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
+        }
+        self.allocate_slot(shape, Some(site))
+    }
+
+    fn allocate_slot(
+        &mut self,
+        shape: ShapeId,
+        site: Option<SiteId>,
+    ) -> Result<Slot, Diagnostic<'a>> {
         self.require(shape.arena, shape.index, self.shapes.len())?;
         let index = self.next(self.slots.len())?;
         self.slots.push(shape);
         Ok(Slot {
             arena: self.arena,
             index,
+            site,
         })
     }
 
@@ -1462,6 +1522,10 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
 
     /// Retain the exact originally selected value.
     pub fn constant(&mut self, value: &'a Value) -> Result<ValueId, Diagnostic<'a>> {
+        self.retain_constant(Cow::Borrowed(value))
+    }
+
+    fn retain_constant(&mut self, value: Cow<'a, Value>) -> Result<ValueId, Diagnostic<'a>> {
         let index = self.next(self.constants.len())?;
         self.constants.push(value);
         Ok(ValueId {
@@ -1647,6 +1711,18 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         for &(slot, shape) in &input.outputs {
             self.check_typed_slot(slot, shape)?;
         }
+        if matches!(
+            &input.operation,
+            Op::Construct(_) | Op::Select(_) | Op::Call(_) | Op::Observe(_)
+        ) && input
+                .inputs
+                .iter()
+                .copied()
+                .chain(input.outputs.iter().map(|(slot, _)| *slot))
+                .any(|slot| slot.site().is_none())
+        {
+            return Err(self.diagnostic(DiagnosticCode::MissingMember));
+        }
         for (block, arguments) in &input.children {
             self.require(block.arena, block.index, self.blocks.len())?;
             for argument in arguments {
@@ -1661,6 +1737,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             children: input.children,
             site: input.site,
             origin: input.origin,
+            checked_operands: None,
         })
     }
 
@@ -1789,13 +1866,16 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         if reads.len() != self.reads.len() || !self.reads.iter().all(|site| reads.contains(site)) {
             return Err(missing);
         }
-        if self.reads.len() != self.expected_reads.len()
-            || !self
-                .reads
-                .iter()
-                .map(|id| self.sites[id.index as usize].read())
-                .zip(self.expected_reads)
-                .all(|(checked, original)| checked.same(*original))
+        let mut expected = self
+            .expected_reads
+            .iter()
+            .copied()
+            .filter(|read| self.computed_goal.is_none_or(|goal| !goal.same(*read)));
+        if !self.reads.iter().all(|id| {
+            expected
+                .next()
+                .is_some_and(|original| self.sites[id.index as usize].read().same(original))
+        }) || expected.next().is_some()
         {
             return Err(invalid);
         }

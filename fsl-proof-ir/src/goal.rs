@@ -10,6 +10,8 @@ use crate::term::{
     ProofRefusal, SiteId, Slot,
 };
 
+mod evaluate;
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GoalRecord<'a> {
     pub(crate) id: GoalId,

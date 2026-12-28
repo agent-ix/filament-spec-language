@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Evaluate the sealed instruction order for the selected assertion.
+
+use filament_exact::{length_amount, PhysicalStop, Stop, Value};
+use ix_trace_rs::implements;
+
+use crate::law::{exact_application, Law};
+use crate::term::{Cause, Diagnostic, DiagnosticCode, Eval, Op, ProofRefusal, Site, SiteId};
+
+use super::{Goal, GoalValue};
+
+impl<'program, 'source> Goal<'program, 'source> {
+    /// Evaluate the selected assertion by executing its sealed Program.
+    ///
+    /// The caller supplies values only at actual original read instructions.
+    /// Completion and truth use the same evaluation and goal projection.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn evaluate(
+        self,
+        mut read: impl FnMut(SiteId, &Site<'source>) -> Eval<Value, ()>,
+    ) -> Result<Eval<GoalValue, ()>, ProofRefusal<'source>> {
+        let program = self.program();
+        let at = |code| Diagnostic::at(code, program.original());
+        let invalid = || at(DiagnosticCode::InvalidProgram);
+        let (bounds, storage) = program
+            .evaluation
+            .ok_or_else(|| at(DiagnosticCode::MissingMember))?;
+        bounds.poll()?;
+        let count = program.slot_count();
+        let bytes = count.saturating_mul(std::mem::size_of::<Option<Value>>());
+        let _slots = storage.reserve(length_amount(bytes))?;
+        let mut slots = Vec::new();
+        slots.try_reserve_exact(count).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: bytes,
+            })
+        })?;
+        slots.resize_with(count, || None);
+        let block = &program.blocks()[program.entry().ordinal() as usize];
+        for instruction in block.body() {
+            bounds.poll()?;
+            let value = match instruction.operation() {
+                Op::Read => {
+                    let site = program.site(instruction.site()).ok_or_else(invalid)?;
+                    match read(instruction.site(), site) {
+                        Eval::Val(value, ()) => value,
+                        Eval::Undefined(site, cause) => {
+                            return self.reify(self.evidence(), Eval::Undefined(site, cause));
+                        }
+                        Eval::Refused(site, cause) => {
+                            return self.reify(self.evidence(), Eval::Refused(site, cause));
+                        }
+                        Eval::Incomplete(site, cause) => {
+                            return self.reify(self.evidence(), Eval::Incomplete(site, cause));
+                        }
+                        Eval::Stop(stop) => return Ok(Eval::Stop(stop)),
+                    }
+                }
+                Op::Const(constant) => program.constant(*constant).ok_or_else(invalid)?.clone(),
+                Op::Apply(law) => {
+                    let Some(Law::Catalog(law)) = program.law(*law) else {
+                        return Err(invalid().into());
+                    };
+                    let Some(evaluator) = exact_application(law.operation()) else {
+                        return Ok(Eval::Incomplete(instruction.site(), Cause::Unsupported));
+                    };
+                    let borrow = |slot: &crate::term::Slot| {
+                        slots[slot.ordinal() as usize].as_ref().ok_or_else(invalid)
+                    };
+                    let value = match instruction.inputs() {
+                        [one] => evaluator.evaluate(&[borrow(one)?], bounds, storage)?,
+                        [left, right] => {
+                            evaluator.evaluate(&[borrow(left)?, borrow(right)?], bounds, storage)?
+                        }
+                        _ => return Err(invalid().into()),
+                    };
+                    value.ok_or_else(invalid)?
+                }
+                Op::Assert(goal) if *goal == self.evidence().goal() => {
+                    let result = slots[self.condition().ordinal() as usize]
+                        .take()
+                        .ok_or_else(invalid)?;
+                    return self.reify(self.evidence(), Eval::Val(result, ()));
+                }
+                Op::Construct(_)
+                | Op::Select(_)
+                | Op::Branch
+                | Op::Switch(_)
+                | Op::Iterate(_)
+                | Op::Call(_)
+                | Op::Observe(_)
+                | Op::Require
+                | Op::Cover
+                | Op::Assert(_)
+                | Op::Return
+                | Op::Undefined(_)
+                | Op::Refused(_)
+                | Op::RunProduct(_) => {
+                    return Ok(Eval::Incomplete(instruction.site(), Cause::Unsupported));
+                }
+            };
+            let [(output, _)] = instruction.outputs() else {
+                return Err(invalid().into());
+            };
+            let site = output
+                .site()
+                .and_then(|site| program.site(site))
+                .ok_or_else(invalid)?;
+            if !site.read().domain().admits(&value, bounds, storage)? {
+                return Err(invalid().into());
+            }
+            slots[output.ordinal() as usize] = Some(value);
+        }
+        Err(at(DiagnosticCode::MissingMember).into())
+    }
+}

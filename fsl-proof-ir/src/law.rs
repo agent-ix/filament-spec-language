@@ -2,6 +2,10 @@
 //! The immutable law of a checked application or structural operation.
 
 use filament_contract_model::CheckedApplicationOperation;
+use filament_exact::{
+    order_numbers, Bounds, OrderedOperands, OrderingOperator, Outcome, Stop, StorageBudget, Value,
+    ValueType,
+};
 use ix_trace_rs::implements;
 
 use crate::term::{Instantiation, Occurrence, Profile, ShapeId};
@@ -91,7 +95,7 @@ pub enum Operator {
 pub struct CatalogLaw<'a> {
     operation: OperationId,
     checked: &'a CheckedApplicationOperation,
-    profile: Profile,
+    profile: Option<Profile>,
 }
 
 impl<'a> CatalogLaw<'a> {
@@ -105,7 +109,19 @@ impl<'a> CatalogLaw<'a> {
         Some(Self {
             operation,
             checked,
-            profile,
+            profile: Some(profile),
+        })
+    }
+
+    /// Bind an admitted operation with an exact, profile-independent evaluator.
+    #[implements("FSpec-FR-840-AC-1")]
+    pub(crate) fn exact(checked: &'a CheckedApplicationOperation) -> Option<Self> {
+        let operation = OperationId::from_identity(checked.read().ok()?.identity)?;
+        exact_application(operation)?;
+        Some(Self {
+            operation,
+            checked,
+            profile: None,
         })
     }
 
@@ -119,10 +135,88 @@ impl<'a> CatalogLaw<'a> {
         self.checked
     }
 
-    /// The checked evaluation profile.
-    pub const fn profile(&self) -> Profile {
+    /// The checked evaluation profile when the operation depends on one.
+    pub const fn profile(&self) -> Option<Profile> {
         self.profile
     }
+}
+
+/// The strict exact operations currently connected to their native evaluator.
+#[derive(Clone, Copy)]
+pub(crate) enum ExactApplication {
+    IntegerOrder(OrderingOperator),
+    BooleanNot,
+}
+
+impl ExactApplication {
+    pub(crate) fn admits_domains<'a>(
+        self,
+        mut operands: impl ExactSizeIterator<Item = &'a ValueType>,
+        result: &ValueType,
+    ) -> bool {
+        if result != &ValueType::Boolean {
+            return false;
+        }
+        match self {
+            Self::IntegerOrder(_) => {
+                operands.len() == 2
+                    && operands
+                        .all(|operand| matches!(operand, ValueType::Integer | ValueType::Int(_)))
+            }
+            Self::BooleanNot => operands.len() == 1 && operands.next() == Some(&ValueType::Boolean),
+        }
+    }
+
+    pub(crate) fn evaluate(
+        self,
+        operands: &[&Value],
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Value>, Stop> {
+        bounds.poll()?;
+        match (self, operands) {
+            (Self::IntegerOrder(operator), [Value::Integer(left), Value::Integer(right)]) => {
+                match order_numbers(
+                    operator,
+                    OrderedOperands::Integers(left, right),
+                    bounds,
+                    storage,
+                ) {
+                    Outcome::Completed(value) => Ok(Some(Value::Boolean(value))),
+                    Outcome::Stopped(stop) => Err(stop),
+                }
+            }
+            (Self::BooleanNot, [Value::Boolean(value)]) => Ok(Some(Value::Boolean(!value))),
+            _ => Ok(None),
+        }
+    }
+}
+
+const STRICT_EXACT: &[(OperationId, ExactApplication)] = &[
+    (
+        OperationId::IntegerLt,
+        ExactApplication::IntegerOrder(OrderingOperator::Less),
+    ),
+    (
+        OperationId::IntegerLe,
+        ExactApplication::IntegerOrder(OrderingOperator::LessOrEqual),
+    ),
+    (
+        OperationId::IntegerGt,
+        ExactApplication::IntegerOrder(OrderingOperator::Greater),
+    ),
+    (
+        OperationId::IntegerGe,
+        ExactApplication::IntegerOrder(OrderingOperator::GreaterOrEqual),
+    ),
+    (OperationId::BooleanNot, ExactApplication::BooleanNot),
+];
+
+pub(crate) fn exact_application(operation: OperationId) -> Option<ExactApplication> {
+    STRICT_EXACT
+        .iter()
+        .find(|(id, _)| *id == operation)
+        .map(|(_, evaluator)| *evaluator)
 }
 
 /// A law referenced by one typed instruction.

@@ -10,6 +10,7 @@ use filament_contract_model::{
 use filament_exact::{Bounds as ExecutionBounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
+use super::lower;
 use super::{
     Diagnostic, DiagnosticCode, Instruction, InstructionInput, Invocation, MemberSource,
     Occurrence, Op, Phase, PreparedMember, ProgramBuilder, SiteId, Slot, ValueType,
@@ -29,9 +30,10 @@ pub enum MemberOrigin<'a> {
     Invariant(InvariantProofMember<'a>),
 }
 
-/// Prepare the shared checked-read program from its original selected member.
+/// Prepare the shared program from its original selected member.
 ///
-/// The admitted condition is read through its original checked access path.
+/// Checked computations are lowered from the admitted condition. Actual
+/// observations retain their original checked access paths.
 /// The producer retains each input's shape and occurrence in the same arena
 /// as the mandatory assertion. An implementation invocation, when owed,
 /// occurs before result reads. A backend's representation is joined later
@@ -116,7 +118,8 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
     )?;
     let mut inputs = original_inputs(occurrence, requirement, builder.kind, builder.operation)?;
     let entry = builder.reserve_block()?;
-    let mut sites = Vec::new();
+    let mut body = Vec::new();
+    let mut arguments = Vec::new();
     let mut goal = None;
     for read in builder.expected_reads {
         bounds.poll()?;
@@ -135,7 +138,12 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
             }
         }
         let type_subject = if condition && !std::ptr::eq(condition_term, original_term) {
-            term_reference(condition_term).ok_or_else(invalid)?
+            match condition_term {
+                CheckedTerm::Reference { target } => target,
+                CheckedTerm::Literal { type_id, .. } => type_id,
+                CheckedTerm::Application { result_type, .. } => result_type,
+                _ => return Err(invalid().into()),
+            }
         } else {
             if !std::ptr::eq(read.path(), &read.occurrence().original().body) {
                 return Err(invalid().into());
@@ -158,52 +166,56 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         }
         let shape = builder.project_shape(*read, declarations, bounds, storage)?;
         let site = builder.site(*read, shape)?;
-        let value = builder.slot(shape)?;
-        builder.record_read(site)?;
         if condition {
             if !builder.kind.completion_goal() && !matches!(read.domain(), ValueType::Boolean)
                 || read.phase() != goal_phase(builder.kind)
             {
                 return Err(invalid().into());
             }
-            if goal.replace((site, value)).is_some() {
+            if goal.replace((site, shape, *read)).is_some() {
                 return Err(Diagnostic::at(DiagnosticCode::DuplicateMember, occurrence).into());
             }
+        } else {
+            let value = record_read(&mut builder, site, shape, *read, &mut body)?;
+            arguments.push(lower::Input {
+                read: *read,
+                slot: value,
+            });
         }
-        sites.push((site, value, shape, *read));
     }
     if inputs.next().is_some() {
         return Err(missing().into());
     }
-    let (goal_site, condition) = goal.ok_or_else(missing)?;
-    let mut body = Vec::new();
-    let mut call = builder
-        .operation
-        .map(|_| builder.call(occurrence))
-        .transpose()?;
-    let mut phase = Phase::Entry;
-    for (site, value, shape, read) in sites {
-        if !phase_in_order(phase, read.phase()) {
-            return Err(invalid().into());
+    let (goal_site, goal_shape, goal_read) = goal.ok_or_else(missing)?;
+    if builder.operation.is_some() {
+        if goal_read.phase() == Phase::Entry {
+            return Err(missing().into());
         }
-        if read.phase() != Phase::Entry {
-            if let Some(invocation) = call.take() {
-                body.push(instruction(&builder, Op::Call(invocation), goal_site, &[])?);
-            }
-        }
-        phase = read.phase();
-        body.push(builder.instruction(InstructionInput {
-            operation: Op::Read,
-            inputs: Box::new([]),
-            outputs: Box::new([(value, shape)]),
-            children: Box::new([]),
-            site,
-            origin: read.occurrence(),
-        })?);
+        let invocation = builder.call(occurrence)?;
+        let slots: Vec<_> = arguments.iter().map(|argument| argument.slot).collect();
+        body.push(instruction(
+            &builder,
+            Op::Call(invocation),
+            goal_site,
+            &slots,
+        )?);
     }
-    if call.is_some() {
-        return Err(missing().into());
-    }
+    let condition = if builder.kind == RuleKind::Postcondition
+        && observes_result(occurrence, builder.operation, condition_term)
+    {
+        record_read(&mut builder, goal_site, goal_shape, goal_read, &mut body)?
+    } else {
+        builder.computed_goal = Some(goal_read);
+        lower::condition(
+            &mut builder,
+            declarations,
+            (bounds, storage),
+            goal_read,
+            (goal_site, goal_shape),
+            &arguments,
+            &mut body,
+        )?
+    };
     let assertion = builder.goal()?;
     body.push(instruction(
         &builder,
@@ -276,12 +288,50 @@ fn instruction<'a, Job, S, A>(
     })
 }
 
-fn phase_in_order(previous: Phase, current: Phase) -> bool {
-    match previous {
-        Phase::Entry => true,
-        Phase::Current => current != Phase::Entry,
-        Phase::Result => current == Phase::Result,
+fn record_read<'a, Job, S, A>(
+    builder: &mut ProgramBuilder<'a, Job, S, A>,
+    site: SiteId,
+    shape: super::ShapeId,
+    read: super::ReadSite<'a>,
+    body: &mut Vec<Instruction<'a>>,
+) -> Result<Slot, Diagnostic<'a>> {
+    let value = builder.slot_at(shape, site)?;
+    builder.record_read(site)?;
+    body.push(builder.instruction(InstructionInput {
+        operation: Op::Read,
+        inputs: Box::new([]),
+        outputs: Box::new([(value, shape)]),
+        children: Box::new([]),
+        site,
+        origin: read.occurrence(),
+    })?);
+    Ok(value)
+}
+
+fn observes_result(
+    original: Occurrence<'_>,
+    operation: Option<CheckedOperation<'_>>,
+    condition: &CheckedTerm,
+) -> bool {
+    if operation
+        .and_then(|call| call.binding()?.result_view.as_ref())
+        .is_none()
+    {
+        return false;
     }
+    let CheckedTerm::Application { arguments, .. } = &original.original().body else {
+        return false;
+    };
+    let Some(CheckedTerm::Aggregate { members, .. }) = arguments.first() else {
+        return false;
+    };
+    // The checked operation-clause binder group is receiver, result,
+    // then authored arguments. Join the referenced result, not its name.
+    members
+        .get(1)
+        .and_then(term_reference)
+        .zip(term_reference(condition))
+        .is_some_and(|(result, condition)| same_node(original, result, condition))
 }
 
 fn same_node(

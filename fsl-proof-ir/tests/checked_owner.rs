@@ -2,14 +2,15 @@
 //! A downstream reader can borrow the original checked proof selection.
 
 use filament_contract_model::{RequirementRecord, SelectedExactIdentities};
-use filament_exact::{PopulationId, Value, ValueType};
+use filament_exact::{Integer, PopulationId, Value, ValueType};
 use fsl_proof_ir::goal::GoalValue;
 use fsl_proof_ir::inventory::ProofTool;
+use fsl_proof_ir::law::{Law, OperationId};
 use fsl_proof_ir::rule::{ClaimRoute, RuleKind};
 use fsl_proof_ir::shape::{Declarations, Nominal, ReferenceDomain, Shape};
 use fsl_proof_ir::term::{
     prepare_member, BoundId, Bounds, CheckedOperation, Encoding, Eval, Invocation, MemberOrigin,
-    MemberSource, Occurrence, Phase, PhysicalPlan, Program, ProgramId, ReadSite, Receipt,
+    MemberSource, Occurrence, Op, Phase, PhysicalPlan, Program, ProgramId, ReadSite, Receipt,
     Representation, Selected,
 };
 use ix_trace_rs::trace;
@@ -220,6 +221,53 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
         program.shape(original_site.shape()),
         Some(Shape::Bool)
     ));
+
+    let entry_block = &program.blocks()[program.entry().ordinal() as usize];
+    let [load, literal, application, assertion] = entry_block.body() else {
+        panic!("the condition is lowered after the single original input read");
+    };
+    assert!(matches!(load.operation(), Op::Read));
+    assert!(matches!(literal.operation(), Op::Const(_)));
+    assert!(matches!(assertion.operation(), Op::Assert(_)));
+    let Op::Apply(law) = application.operation() else {
+        panic!("the original comparison has one catalog application");
+    };
+    assert!(
+        matches!(program.law(*law), Some(Law::Catalog(law)) if law.operation() == OperationId::IntegerGt)
+    );
+    let filament_contract_model::CheckedTerm::Application { arguments, .. } = read.path() else {
+        panic!("the original checked condition is an application");
+    };
+    assert!(std::ptr::eq(
+        application.checked_operands().unwrap(),
+        arguments.as_slice()
+    ));
+    assert_eq!(
+        application.inputs(),
+        &[load.outputs()[0].0, literal.outputs()[0].0]
+    );
+    assert!(application
+        .inputs()
+        .iter()
+        .all(|slot| slot.site().is_some()));
+    assert_eq!(application.outputs()[0].0.site(), Some(goal.site()));
+    assert_eq!(program.reads().len(), 1);
+
+    for (argument, expected) in [(0_i64, false), (1, true)] {
+        let mut reads = 0;
+        let evaluated = goal
+            .evaluate(|_, site| {
+                reads += 1;
+                let observed = site.read().occurrence();
+                assert!(std::ptr::eq(observed.package(), parameter.package()));
+                assert!(std::ptr::eq(observed.original(), parameter.original()));
+                assert!(std::ptr::eq(observed.site(), parameter.site()));
+                Eval::Val(Value::Integer(Integer::from(argument)), ())
+            })
+            .unwrap();
+        assert_eq!(reads, 1);
+        assert!(matches!(evaluated, Eval::Val(GoalValue::Truth(value), ()) if value == expected));
+    }
 
     for tool in ProofTool::ALL {
         let material = prepared.material(Plan { program, tool }).unwrap();
