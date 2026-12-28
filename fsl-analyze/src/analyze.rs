@@ -618,6 +618,11 @@ impl Engine {
         self.descriptor.id()
     }
 
+    /// The exact tool identity registered beside this engine's descriptor.
+    pub(crate) fn tool(&self) -> &BackendTool {
+        &self.tool
+    }
+
     /// The modes the engine's manifest advertises for `kind`, in wire-name
     /// order: the descriptor's own iteration order varies between runs, and
     /// the diagnostic that carries the modes is written into documents that

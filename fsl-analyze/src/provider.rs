@@ -4,6 +4,7 @@
 mod emission;
 mod hyper;
 mod induction;
+mod proof_job;
 mod refinement;
 mod temporal;
 mod value;
@@ -21,6 +22,7 @@ pub use induction::{
     InductionInvocationEvidence, InductionQueries, InductionQueryPart, InductionSelection,
     InductionSelectionRefusal,
 };
+pub use proof_job::{AgreementRow, ProofJob, ProofJobRefusal};
 pub(crate) use refinement::item as refinement_smt_item;
 pub use refinement::{
     RefinementSmtFailure, RefinementSmtInvocationEvidence, RefinementSmtQuery,
@@ -616,11 +618,16 @@ pub struct ProviderRequest<'r> {
     targets: Vec<ProviderTarget<'r>>,
     /// Caller's explicit case ceiling for each value item, by local index.
     value_max_cases: BTreeMap<RequestIndex, std::num::NonZeroU64>,
+    /// The native replay limits retained with each original value target.
+    value_limits: BTreeMap<RequestIndex, filament_exact::ValueLimits>,
     smt_run: Vec<fsl_replay::SmtRunLimits>,
     /// Original native checker ceilings for selected induction items.
     induction_check: BTreeMap<RequestIndex, fsl_replay::CertificateCheckLimits>,
     manifest: Vec<&'r BackendDescriptor>,
     descriptor: &'r BackendDescriptor,
+    /// The exact registered tool identity paired with `descriptor`; it is
+    /// retained in-process and is not an additional FR-331 request member.
+    tool: &'r fsl_replay::outcome::accounting::BackendTool,
     limits: ProviderLimits,
     /// The package's dependency closure, each after the dependencies it
     /// imports (FSpec FR-331 `request.dependencies`).
@@ -3907,6 +3914,7 @@ pub(crate) fn settle_items(
         let mut routed = Vec::new();
         let mut targets = Vec::new();
         let mut value_max_cases = BTreeMap::new();
+        let mut value_limits = BTreeMap::new();
         let mut smt_run = Vec::new();
         let mut induction_check = BTreeMap::new();
         let mut indices = Vec::new();
@@ -3931,6 +3939,9 @@ pub(crate) fn settle_items(
                     }
                     if let Some(limit) = work.value_max_cases {
                         value_max_cases.insert(local.index(), limit);
+                    }
+                    if let ProviderSelection::Value(_, limits) = &work.selection {
+                        value_limits.insert(local.index(), *limits);
                     }
                     routed.push(local);
                     targets.push(target);
@@ -4156,10 +4167,12 @@ pub(crate) fn settle_items(
             items: routed,
             targets,
             value_max_cases,
+            value_limits,
             smt_run,
             induction_check,
             manifest: engines.registrations().collect(),
             descriptor: engine.descriptor(),
+            tool: engine.tool(),
             limits,
             exec: exec.execution(),
             wire,

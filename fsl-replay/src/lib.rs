@@ -1733,11 +1733,11 @@ pub use fsl_foundation::node_wire::NodeWireError;
 pub use fsl_foundation::witness::SeparationStep;
 pub use fsl_replay_engine::execute::{OperatorParityReport, OperatorParityResult};
 pub use scalar::{
-    CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome, FalsifiedParity,
-    GeneratedFault, NativeCause, NativeOutcome, NativeParityObservation, OperandIdentity,
-    OperandRefusal, OperatorClaim, OperatorIdentity, Refinement, ScalarAgreementView, ScalarClaim,
-    ScalarOperand, ScalarOperation, ScalarOperator, ScalarOutcome, ValueClaim, ValueIdentity,
-    VerifiedShadow,
+    CompositeEvidence, CompositeIdentity, CompositeParityClaim, EmittedSourceDigest, EqualityOutcome,
+    FalsifiedParity, GeneratedFault, NativeCause, NativeOutcome, NativeParityObservation,
+    OperandIdentity, OperandRefusal, OperatorClaim, OperatorIdentity, Refinement,
+    ScalarAgreementView, ScalarClaim, ScalarOperand, ScalarOperation, ScalarOperator, ScalarOutcome,
+    ValueClaim, ValueIdentity, VerifiedShadow,
 };
 pub use spine::clause::{DerivationRefusal, FrameReplayResult, StateClauseReplayResult};
 

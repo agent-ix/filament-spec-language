@@ -21,7 +21,7 @@ use fsl_replay_base::witness::{WitnessField, WitnessSlot};
 use crate::scalar::ScalarAgreementView;
 use crate::composite::parity::{identity_tie, parity_preimage};
 use crate::composite::{CompositeParityReport, CompositeParityResult, IncompleteStage, VerifiedShadowReport, VerifiedShadowResult};
-use crate::scalar::{CompositeParityClaim, EqualityOutcome, FalsifiedParity, NativeCause, NativeParityObservation, Refinement, VerifiedShadow};
+use crate::scalar::{CompositeParityClaim, EmittedSourceDigest, EqualityOutcome, FalsifiedParity, NativeCause, NativeParityObservation, Refinement, VerifiedShadow};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{SuppliedLimitKind, SuppliedLimits};
 
@@ -291,6 +291,7 @@ impl Unit {
             obligation_kind: "bounded_shadow".to_owned(),
             harness_bounds,
             limits: fsl_replay_base::limits::default_value_limits(),
+            emitted_source: EmittedSourceDigest::from_sha256([0x53; 32]),
         }
     }
 
@@ -762,6 +763,7 @@ fn tc_907_the_common_steps_refuse_for_both_entries() {
                     .map(FixtureCheckedCopy::fixture_copy)
                     .collect(),
                 limits: claim.limits,
+                emitted_source: claim.emitted_source,
             },
             FalsifiedParity {
                 operands,
@@ -1467,6 +1469,7 @@ fn tc_907_a_tampered_obligation_identity_refuses() {
             })
             .collect(),
         limits: claim.limits,
+        emitted_source: claim.emitted_source,
     };
     let report = replay_composite_parity_with_input(
         wire.fixture_copy(),
@@ -1711,6 +1714,7 @@ fn tc_907_every_outcome_carries_the_full_claim() {
                 })
                 .collect(),
             limits: claim.limits,
+            emitted_source: claim.emitted_source,
         };
         let obligation = wire.obligation_identity.clone();
         let report = replay_composite_parity_with_input(
@@ -1783,6 +1787,7 @@ fn tc_907_every_outcome_carries_the_full_claim() {
                 })
                 .collect(),
             limits: claim.limits,
+            emitted_source: claim.emitted_source,
         };
         let mut wire = unit.wire("f", &claim, vec![]);
         if refuse {

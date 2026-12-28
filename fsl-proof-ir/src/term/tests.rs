@@ -122,6 +122,70 @@ impl<'a> PhysicalPlan for TestPlan<'a> {
     }
 }
 
+struct QualifiedPlan<'a> {
+    program: ProgramId,
+    encodings: [Encoding<'a, TestAgreementRow>; 1],
+    _row: &'a TestAgreementRow,
+}
+
+#[derive(Debug)]
+struct TestAgreementRow(u8);
+
+impl PhysicalPlan for QualifiedPlan<'_> {
+    type Source = Member<'static>;
+    type Agreement = TestAgreementRow;
+    type Invocation = ();
+
+    fn program(&self) -> ProgramId {
+        self.program
+    }
+
+    fn backend(&self) -> ProofTool {
+        ProofTool::Lean
+    }
+
+    fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)> {
+        None
+    }
+
+    fn encodings(&self) -> &[Encoding<'_, Self::Agreement>] {
+        &self.encodings
+    }
+
+    fn layout(&self) -> &[Representation] {
+        &[]
+    }
+
+    fn unwind(&self) -> &[BoundId] {
+        &[]
+    }
+
+    fn lemmas(&self) -> &[Receipt] {
+        &[]
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-6")]
+fn qualified_plan_borrows_its_agreement_only_through_the_existing_slot() {
+    let package = crate::test_support::checked_package();
+    let occurrence = selected(&package);
+    let domain = ValueType::Boolean;
+    let member = Member::inputs(occurrence, &domain);
+    let prepared = Draft::open(&member).finish();
+    let row = TestAgreementRow(7);
+    let plan = QualifiedPlan {
+        program: prepared.program().id(),
+        encodings: [Encoding::Qualified(&row)],
+        _row: &row,
+    };
+    let [Encoding::Qualified(qualified)] = plan.encodings() else {
+        panic!("qualified row is carried by the plan's existing encoding slot")
+    };
+    assert!(std::ptr::eq(*qualified, &row));
+    assert_eq!(qualified.0, 7);
+}
+
 struct TestEmitter<'a>(std::marker::PhantomData<Member<'a>>);
 
 impl<'owner> Emit for TestEmitter<'owner> {
