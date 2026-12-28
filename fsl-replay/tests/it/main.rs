@@ -131,6 +131,7 @@ mod protocol_round_trip;
 mod quantity_namespace_source;
 mod quantity_type_source;
 mod query_proof;
+mod rational_mvp_source;
 #[path = "../../../tests/support/refinement_aux.rs"]
 mod refinement_aux;
 #[path = "../../../tests/support/refinement_cas.rs"]
