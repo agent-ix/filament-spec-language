@@ -1093,7 +1093,7 @@ mod tests {
         let offset = first.offset();
         let keepalive = arena
             .intern_owned_leased(
-                b"keepalive".to_vec(),
+                b"other".to_vec(),
                 keepalive_budget
                     .reserve(row_charge)
                     .expect("keepalive row charge"),
@@ -1146,9 +1146,10 @@ mod tests {
                 second_budget.reserve(CHARGE).expect("second row charge"),
             )
             .expect("second row");
-        let first_row_bytes = u64::try_from(b"first".len()).expect("row size fits");
+        let metadata_charge =
+            u64::try_from(ModelRowArena::one_row_storage_bytes(0)).expect("metadata charge fits");
         drop(first);
-        assert_eq!(first_budget.live(), CHARGE - first_row_bytes);
+        assert_eq!(first_budget.live(), metadata_charge);
         let second_row_bytes = u64::try_from(b"third".len()).expect("row size fits");
         let refused = arena.intern_owned_leased(
             b"third".to_vec(),
@@ -1157,7 +1158,7 @@ mod tests {
                 .expect("row-only reservation is available to the second owner"),
         );
         assert!(matches!(refused, Err(ModelRowError::InsufficientLease)));
-        assert_eq!(first_budget.live(), CHARGE - first_row_bytes);
+        assert_eq!(first_budget.live(), metadata_charge);
         assert_eq!(second_budget.live(), CHARGE);
         let replacement = arena
             .intern_owned_leased(
