@@ -174,7 +174,10 @@ fn source_and_package_closed_window_candidates_end_with_a_native_finish() {
 #[test]
 #[trace("FR-217-AC-12", "FR-895-AC-52")]
 fn pinned_prot_019_package_vectors_are_strictly_admitted() {
-    const CASES: [&str; 2] = ["V1-PROT-019-positive", "V1-PROT-019-adverse"];
+    const CASES: [(&str, i32, &str, Option<&str>); 2] = [
+        ("V1-PROT-019-positive", 0, "satisfied", None),
+        ("V1-PROT-019-adverse", 10, "violated", Some("unexpected")),
+    ];
     const MEMBERS: [&str; 11] = [
         "analyze.json",
         "model.json",
@@ -189,7 +192,7 @@ fn pinned_prot_019_package_vectors_are_strictly_admitted() {
         "handoff/selection.json",
     ];
 
-    for case in CASES {
+    for (case, expected_exit, expected_verdict, expected_cause) in CASES {
         let prefix = format!("proposals/conformance-corpus-v1/fixtures/inputs/{case}/package/");
         let workspace = Workspace::new("pinned-prot-019");
         for member in MEMBERS {
@@ -207,8 +210,11 @@ fn pinned_prot_019_package_vectors_are_strictly_admitted() {
         assert!(package["checked_term_data"]["clause_population_domains"].is_array());
 
         let run = analyze(&workspace.path("package/analyze.json"));
-        assert_eq!(run.exit, 0, "{case}: {}", run.document());
+        assert_eq!(run.exit, expected_exit, "{case}: {}", run.document());
         assert_eq!(run.document()["items"].as_array().map(Vec::len), Some(1));
+        let obligation = &run.document()["items"][0]["obligations"][0];
+        assert_eq!(obligation["verdict"], expected_verdict, "{case}");
+        assert_eq!(obligation["cause"].as_str(), expected_cause, "{case}");
     }
 }
 

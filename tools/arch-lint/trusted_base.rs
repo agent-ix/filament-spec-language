@@ -951,6 +951,15 @@ impl Check<'_> {
             let codec = self.codec.contains(path.as_str());
             let entry = self.entries.contains(path.as_str()) || self.is_subject_entry(path);
             if class == Some(Class::Checker) {
+                let recorded_setting_name = record.named.kind == Some(Kind::Const)
+                    && self
+                        .policy
+                        .base
+                        .iter()
+                        .any(|row| row.id == "B-19" && row.recorded.contains(&path.as_str()));
+                if recorded_setting_name {
+                    continue;
+                }
                 let value = matches!(record.named.kind, Some(Kind::Function | Kind::Const));
                 if !value || codec || entry {
                     continue;

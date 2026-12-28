@@ -139,7 +139,12 @@ struct SidecarSha256([u8; 64]);
 
 impl SidecarSha256 {
     fn from_digest(digest: [u8; 32]) -> Self {
-        let spelling = format!("{:x}", digest);
+        use std::fmt::Write as _;
+
+        let mut spelling = String::with_capacity(64);
+        for byte in digest {
+            write!(&mut spelling, "{byte:02x}").expect("writing to a string cannot fail");
+        }
         Self(
             spelling
                 .as_bytes()

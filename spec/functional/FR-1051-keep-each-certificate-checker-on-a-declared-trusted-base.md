@@ -314,7 +314,7 @@ tests (AC-8).
 | B-16 | Temporal profile vocabulary (B-12 exact item) | `fsl_replay_engine::source_finite_subject` | the items the check's data records |
 | B-17 | Route context and stop vocabulary | `fsl_eval::context`, `fsl_eval::value::stop`, `fsl_eval_kernel::probabilistic`, `fsl_replay_spine::route`, `fsl_replay_base::reference_budget` | the items the check's data records |
 | B-18 | Checked proof intermediate representation reads | `fsl_proof_ir::term` | the items the check's data records |
-| B-19 | Hybrid replay setting names | `fsl_replay_certificate_check::hybrid_replay::check` | the exact setting-name constants the check's data records |
+| B-19 | Hybrid replay setting names | `fsl_replay_certificate_check::hybrid_replay::check` | the items the check's data records: the exact setting-name constants |
 
 The S-6 entries for `DecisiveSearch`, `TemporalTrace`, `CaptureReading`,
 `LetterStop`, `TemporalLetters`, `TemporalPosition`, `TimedTrace`,
@@ -1280,11 +1280,14 @@ and
 SHALL take the original requested property occurrence, the carried certificate,
 and the caller's existing check limits and execution owner. The v2 entry takes
 the strictly admitted v2 package and its checked dependency closure. The exact
-entry takes the strictly admitted original package bytes, their checked
-dependency closure, and the original `identities.json` and `equality.json`
-sidecars after their identities have been authenticated against the certificate
-scope. The source route passes its own admitted emission; the exact route
-requires canonical package bytes. Each checker SHALL identify the declaration
+entry takes the strictly admitted canonical package view with its checked
+dependency closure and witnesses joined from the original `identities.json`
+and `equality.json`. When verifying a persisted certificate, the caller SHALL
+authenticate both sidecars against the certificate scope before invoking the
+exact entry. During fresh publication, the caller SHALL use the original
+admitted sidecars and record their digests in the certificate scope after the
+proof check succeeds. The source route passes its own admitted emission; the
+exact route requires canonical package bytes. Each checker SHALL identify the declaration
 and read all four authored function roles from its admitted package. Its own
 query reconstruction SHALL derive the two expected FR-1064 proof queries
 before comparison. The producer's encoding, invocation, recorded scope, or
