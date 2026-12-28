@@ -116,7 +116,7 @@ fn evaluate_checked_float(
     arguments: [IeeeValue; 2],
 ) -> (ExactValue, Vec<IeeeFlag>) {
     let fixture = FixtureContext::new();
-    let mut exec = fixture.exec();
+    let exec = fixture.exec();
     let acquired = acquire_checked_closure(
         CompileUnit {
             source: SourceIdentity::new("a", "ieee-source"),
@@ -173,12 +173,16 @@ fn evaluate_checked_float(
         .expect("the emitted function identity selects its original checked callable");
     let mut registry = handle.registry();
     let environment = ApplicationEnvironment::new(Default::default());
+    let mut route = fsl_eval::context::EvalContext::route_root_with_owner(
+        fixture.bounds(),
+        fixture.storage().clone(),
+    );
     let evaluation = registry
         .begin_call_default(
             &selection,
             arguments.map(ExactValue::Float).into(),
             &environment,
-            &mut exec,
+            route.exec_mut(),
         )
         .expect("the IEEE bit patterns are admitted")
         .run()
