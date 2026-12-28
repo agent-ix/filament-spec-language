@@ -5,16 +5,42 @@ use ix_trace_rs::implements;
 
 use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
 use filament_exact::{Bounds, StorageBudget};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::proof::{Occurrence, ProofJob, ProofSelectionRefusal, ProofTarget};
 use fsl_package::{BareSupply, ReadEqualityRows, ReadIdentityRows};
 use std::sync::Arc;
 
 use super::{
-    capability_from_row, source_invariant, GenerateAdmittedInputs, GenerateClaimContext,
-    GeneratePackageRequirementRows, GeneratePrepared, GenerateRequestItem, GenerateSelection,
-    GenerateTarget, NativeInvariantMembers,
+    capability_from_row, source_invariant, GenerateAdmittedInputs, GeneratePackageRequirementRows,
+    GeneratePrepared, GenerateRequestItem, GenerateRunFailure, GenerateSelection, GenerateTarget,
+    NativeInvariantMembers,
 };
+
+/// Authenticated source identity for one selected generate item.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GenerateClaimContext {
+    occurrence: OccurrenceKey,
+    function: Option<fsl_package::ValueFunction>,
+}
+
+impl GenerateClaimContext {
+    /// The exact admitted occurrence selected by FR-290.
+    pub fn occurrence(&self) -> &OccurrenceKey {
+        &self.occurrence
+    }
+
+    pub(super) fn from_occurrence(occurrence: OccurrenceKey) -> Self {
+        Self {
+            occurrence,
+            function: None,
+        }
+    }
+
+    pub(super) fn record_function(&mut self, function: fsl_package::ValueFunction) {
+        self.function = Some(function);
+    }
+}
 
 /// The single proof target prepared for the selected Generate request item.
 #[non_exhaustive]
@@ -99,7 +125,7 @@ impl GenerateProofAuthority {
     }
 }
 
-pub(super) fn prepare_proof_target<'a>(
+fn prepare_proof_target<'a>(
     source: Option<GenerateProofAcquisition<'a>>,
     job: &ProofJob<'a>,
     bounds: &Bounds,
@@ -111,6 +137,39 @@ pub(super) fn prepare_proof_target<'a>(
             .target(bounds, storage)
             .map(GenerateProofTarget::Checked),
     }
+}
+
+pub(super) fn prepare_dispatch<'a>(
+    request: RequestIndex,
+    item: &'a GenerateRequestItem,
+    backend: &'a str,
+    claim: &'a GenerateClaimContext,
+    rows: &GeneratePackageRequirementRows<'a>,
+    source: Option<GenerateProofAcquisition<'a>>,
+    limits: Option<&'a crate::command::limits::CommandLimits>,
+) -> Result<GenerateDispatch<'a>, GenerateRunFailure> {
+    let proof = if item.target == GenerateTarget::ProofHarness {
+        let kind = fsl_semantics::check::capability_from_wire(&item.kind)
+            .map_err(|_| GenerateRunFailure::SelectionPlan)?;
+        Some(rows.proof_job(claim, kind)?)
+    } else {
+        None
+    };
+    let proof_target = proof
+        .as_ref()
+        .map(|job| prepare_proof_target(source, job, rows.bounds, rows.storage))
+        .transpose()?;
+    Ok(GenerateDispatch {
+        request,
+        item,
+        backend,
+        claim,
+        proof,
+        proof_target,
+        bounds: rows.bounds,
+        storage: rows.storage,
+        limits,
+    })
 }
 
 /// The original request item and its checked source, lent by the FSL dispatch.

@@ -15,6 +15,9 @@ use serde_json::{json, Value};
 
 use super::*;
 
+#[path = "proof_origins.rs"]
+mod proof_origins;
+
 const PROTOCOL_PROFILE: &str = "filament.protocol.finite-global/v1";
 
 /// One protocol named `name`: a static role over the spine model's `Gadget`, an

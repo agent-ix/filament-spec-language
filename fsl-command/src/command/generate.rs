@@ -28,13 +28,14 @@ use super::analyze::deadline::{
 use super::RunLimits;
 use std::time::Duration;
 
+pub(super) mod api;
 mod proof;
 mod source_handoff;
 mod source_invariant;
 #[cfg(test)]
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod refinement_mapping_fixture;
-pub use proof::{GenerateDispatch, GenerateProofTarget};
+pub use proof::{GenerateClaimContext, GenerateDispatch, GenerateProofTarget};
 pub use source_handoff::{
     GenerateSourceAcquisitionRefusal, GenerateSourceHandoff, GenerateSourceHandoffRefusal,
 };
@@ -1454,7 +1455,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 let mut context = GenerateClaimContext::from_occurrence(occurrence.clone());
                 let unsupported = match &claim {
                     fsl_analyze::analyze::document::ValueClaim::Clause { function, .. } => {
-                        context.function = Some(function.clone());
+                        context.record_function(function.clone());
                         None
                     }
                     fsl_analyze::analyze::document::ValueClaim::NotAForm { function, .. } => {
@@ -2801,27 +2802,6 @@ pub enum GenerateSelection {
     Settled(GenerateSettlement),
 }
 
-/// Authenticated source identity for one selected generate item.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GenerateClaimContext {
-    occurrence: semantic_value::provenance::OccurrenceKey,
-    function: Option<fsl_package::ValueFunction>,
-}
-
-impl GenerateClaimContext {
-    /// The exact admitted occurrence selected by FR-290.
-    pub fn occurrence(&self) -> &semantic_value::provenance::OccurrenceKey {
-        &self.occurrence
-    }
-
-    fn from_occurrence(occurrence: semantic_value::provenance::OccurrenceKey) -> Self {
-        Self {
-            occurrence,
-            function: None,
-        }
-    }
-}
-
 impl GenerateSelection {
     /// Preserve the driver's FR-290 disposition without selecting or
     /// substituting a backend in FSL.
@@ -3494,28 +3474,15 @@ fn generate_admitted<E: GenerateExecutor>(
                         .to_identity_text(bounds, storage)?;
                     let source_occurrence = claim.occurrence().render(bounds, storage)?;
                     poll()?;
-                    let proof = if item.target == GenerateTarget::ProofHarness {
-                        let kind = fsl_semantics::check::capability_from_wire(&item.kind)
-                            .map_err(|_| GenerateRunFailure::SelectionPlan)?;
-                        Some(rows.proof_job(claim, kind)?)
-                    } else {
-                        None
-                    };
-                    let proof_target = proof
-                        .as_ref()
-                        .map(|job| proof::prepare_proof_target(proof_source, job, bounds, storage))
-                        .transpose()?;
-                    let dispatch = GenerateDispatch {
-                        request: fsl_foundation::RequestIndex::new(index),
+                    let dispatch = proof::prepare_dispatch(
+                        fsl_foundation::RequestIndex::new(index),
                         item,
-                        backend: &backend,
+                        &backend,
                         claim,
-                        proof,
-                        proof_target,
-                        bounds,
-                        storage,
-                        limits: caller_limits,
-                    };
+                        &rows,
+                        proof_source,
+                        caller_limits,
+                    )?;
                     let execution = executor.generate_item(&prepared, &dispatch);
                     poll()?;
                     let successful = execution.settlement.result() == GenerateItemResult::Generated;

@@ -9,7 +9,7 @@ use fsl_package_read::{analysis_view::AnalysisView, BarePackage};
 use fsl_proof_ir::rule::RuleKind;
 use ix_trace_rs::trace;
 
-use super::{emit_model_unit, execution, spine_model_without, Read};
+use super::super::{emit_model_unit, execution, spine_model_without, Read};
 
 #[trace("FSpec-FR-840-AC-6", "FR-940-AC-71")]
 #[test]
