@@ -17,6 +17,7 @@ use super::{check_reached_value, Goal, GoalValue};
 
 mod construct;
 mod iteration;
+mod switch;
 
 struct Region<'program, 'source> {
     id: usize,
@@ -91,7 +92,7 @@ fn enter_region<'program, 'source>(
     (selected, arguments): &'program Child,
     destinations: &'program [TypedSlot],
     (slots, entered): (&mut [Option<RuntimeSlot>], &mut [bool]),
-    element: Option<Value>,
+    values: impl ExactSizeIterator<Item = Result<Value, Stop>>,
     bounds: &Bounds,
     invalid: Diagnostic<'source>,
 ) -> Result<Region<'program, 'source>, ProofRefusal<'source>> {
@@ -101,21 +102,20 @@ fn enter_region<'program, 'source>(
     }
     let block = &program.blocks()[selected];
     let parameters = block.params();
-    if parameters.len().checked_sub(arguments.len()) != Some(usize::from(element.is_some())) {
+    if parameters.len().checked_sub(arguments.len()) != Some(values.len()) {
         return Err(invalid.into());
     }
     for (argument, (param, _)) in arguments.iter().zip(parameters) {
         let (source, _) = value_at(slots, *argument, bounds, invalid)?;
         slots[param.ordinal() as usize] = Some(RuntimeSlot::Alias(source));
     }
-    if let Some(value) = element {
-        let (parameter, _) = parameters[arguments.len()];
+    for ((parameter, _), value) in parameters[arguments.len()..].iter().zip(values) {
         if parameter.site().is_some() {
             return Err(invalid.into());
         }
         slots[parameter.ordinal() as usize] = Some(RuntimeSlot::Value {
             owner: selected,
-            value,
+            value: value?,
         });
     }
     Ok(Region::new(selected, block, destinations))
@@ -258,7 +258,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                             body,
                             &[],
                             (&mut slots, &mut entered),
-                            Some(element),
+                            std::iter::once(Ok(element)),
                             bounds,
                             invalid(),
                         )?;
@@ -371,7 +371,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                             child,
                             instruction.outputs(),
                             (&mut slots, &mut entered),
-                            None,
+                            std::iter::empty(),
                             bounds,
                             invalid(),
                         )?;
@@ -483,7 +483,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                         selected,
                         instruction.outputs(),
                         (&mut slots, &mut entered),
-                        None,
+                        std::iter::empty(),
                         bounds,
                         invalid(),
                     )?;
@@ -546,6 +546,37 @@ impl<'program, 'source> Goal<'program, 'source> {
                     }
                     continue;
                 }
+                Op::Switch(tags) => {
+                    let Some((selected, union)) =
+                        switch::select(program, instruction, tags, &slots, bounds, invalid())?
+                    else {
+                        return Ok(Eval::Incomplete(instruction.site(), Cause::Unsupported));
+                    };
+                    let payload = union
+                        .payload()
+                        .iter()
+                        .map(|value| value.checked_copy(bounds, storage));
+                    let next = enter_region(
+                        program,
+                        selected,
+                        instruction.outputs(),
+                        (&mut slots, &mut entered),
+                        payload,
+                        bounds,
+                        invalid(),
+                    )?;
+                    memory::push(
+                        &mut parents,
+                        Parent {
+                            region,
+                            iteration: None,
+                        },
+                        &mut allowance,
+                        storage,
+                    )?;
+                    region = next;
+                    continue;
+                }
                 Op::Construct(shape) if instruction.constructor_tag().is_some() => {
                     construct::union(
                         program,
@@ -558,7 +589,6 @@ impl<'program, 'source> Goal<'program, 'source> {
                 }
                 Op::Construct(_)
                 | Op::Select(_)
-                | Op::Switch(_)
                 | Op::Call(_)
                 | Op::Observe(_)
                 | Op::Require

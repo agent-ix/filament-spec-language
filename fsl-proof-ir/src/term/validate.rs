@@ -217,7 +217,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                     },
                     _ => false,
                 };
-                for (child, arguments) in &instruction.children {
+                for (position, (child, arguments)) in instruction.children.iter().enumerate() {
                     bounds.poll()?;
                     let child = &blocks[child.index as usize];
                     let parameters = child.params();
@@ -278,6 +278,36 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                             return Err(invalid.into());
                         }
                         1
+                    } else if let Op::Switch(tags) = instruction.operation() {
+                        let [source] = instruction.inputs() else {
+                            return Err(invalid.into());
+                        };
+                        let source = self.slots[source.index as usize];
+                        if let Shape::Sum { arms, .. } = &shapes[source.index as usize] {
+                            let tag = tags[position];
+                            let arm = arms.get(tag.position() as usize).ok_or(invalid)?;
+                            let formals = parameters.get(arguments.len()..).ok_or(invalid)?;
+                            if arm.tag() != tag
+                                || !arm.clock_places().is_empty()
+                                || !instruction.checked_application().is_some_and(|checked| {
+                                    checked.read().ok().and_then(|value| {
+                                        OperationId::from_identity(value.identity)
+                                    }) == Some(OperationId::ControlCase)
+                                })
+                                || formals.len() != arm.payload().len()
+                            {
+                                return Err(invalid.into());
+                            }
+                            for ((slot, shape), field) in formals.iter().zip(arm.payload()) {
+                                bounds.poll()?;
+                                if slot.site().is_some() || *shape != field.shape() {
+                                    return Err(invalid.into());
+                                }
+                            }
+                            formals.len()
+                        } else {
+                            0
+                        }
                     } else {
                         0
                     };
@@ -301,7 +331,8 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                             bounds.poll()?;
                             let result_shape = self.slots[result.index as usize];
                             if result_shape != *shape
-                                && !((binding || matches!(instruction.operation, Op::Branch))
+                                && !((binding
+                                    || matches!(instruction.operation, Op::Branch | Op::Switch(_)))
                                     && instruction.checked_application().is_some()
                                     && Self::same_native_join_domain(
                                         &shapes[result_shape.index as usize],

@@ -31,6 +31,7 @@ pub(super) const fn canonical_scalar_domain(domain: &ValueType) -> Option<&'stat
 }
 
 mod branch;
+mod case;
 mod construct;
 mod query;
 mod scoped;
@@ -123,6 +124,26 @@ enum Step<'a> {
         first: usize,
         child: Child,
         binder: Option<&'a CheckedNodeId>,
+    },
+    SelectCase {
+        term: &'a CheckedTerm,
+        target: Target<'a>,
+        first: usize,
+    },
+    BeginCaseArm {
+        shape: ShapeId,
+        tag: crate::shape::Tag,
+        argument: &'a CheckedTerm,
+        block: BlockId,
+        target: Target<'a>,
+    },
+    EndCaseArm(usize),
+    JoinCase {
+        term: &'a CheckedTerm,
+        target: Target<'a>,
+        selector: Slot,
+        tags: Box<[crate::shape::Tag]>,
+        children: Box<[Child]>,
     },
     Choose {
         term: &'a CheckedTerm,
@@ -241,6 +262,30 @@ pub(super) fn condition<'a, J, S, A>(
             } => {
                 compiler.end_query(term, law, target, first, (child, binder))?;
             }
+            Step::SelectCase {
+                term,
+                target,
+                first,
+            } => compiler.select_case(term, target, first)?,
+            Step::BeginCaseArm {
+                shape,
+                tag,
+                argument,
+                block,
+                target,
+            } => {
+                compiler.begin_case_arm((shape, tag), argument, block, target)?;
+            }
+            Step::EndCaseArm(locals) => compiler.locals.truncate(locals),
+            Step::JoinCase {
+                term,
+                target,
+                selector,
+                tags,
+                children,
+            } => {
+                compiler.join_case(term, target, selector, (tags, children))?;
+            }
             Step::Choose {
                 term,
                 demand,
@@ -313,8 +358,10 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     Placement::Arm((_, _, domain)) => Some(domain),
                     Placement::Inferred => None,
                 };
-                if required.is_some_and(|domain| domain != operand.domain) {
-                    return Err(self.invalid());
+                if let Some(domain) = required {
+                    if !domain.try_eq_bounded(operand.domain, self.bounds, self.storage)? {
+                        return Err(self.invalid());
+                    }
                 }
                 return Ok(memory::push(
                     &mut self.operands,
@@ -358,6 +405,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                         | Step::EndBinding { term: active, .. }
                         | Step::BeginQuery { term: active, .. }
                         | Step::EndQuery { term: active, .. }
+                        | Step::SelectCase { term: active, .. }
+                        | Step::JoinCase { term: active, .. }
                         | Step::Choose { term: active, .. }
                         | Step::Join { term: active, .. } if std::ptr::eq(*active, term)
                     ) {
@@ -365,12 +414,11 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     }
                 }
                 let first = self.operands.len();
-                if operation
+                let identity = operation
                     .read()
                     .ok()
-                    .and_then(|operation| OperationId::from_identity(operation.identity))
-                    == Some(OperationId::ReferenceUpcast)
-                {
+                    .and_then(|operation| OperationId::from_identity(operation.identity));
+                if identity == Some(OperationId::ReferenceUpcast) {
                     let law = CatalogLaw::exact(operation).ok_or_else(|| self.missing())?;
                     let [operand] = arguments.as_slice() else {
                         return Err(self.invalid());
@@ -390,6 +438,21 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     return Ok(());
                 }
                 let target = self.result_site(path, result_type, placement)?;
+                if identity == Some(OperationId::ControlCase) {
+                    let [scrutinee, ..] = arguments.as_slice() else {
+                        return Err(self.invalid());
+                    };
+                    self.enqueue(Step::SelectCase {
+                        term,
+                        target,
+                        first,
+                    })?;
+                    self.enqueue(Step::Visit {
+                        term: scrutinee,
+                        placement: Placement::Inferred,
+                    })?;
+                    return Ok(());
+                }
                 if let Some(law) = CatalogLaw::scoped_binding(operation) {
                     return self.begin_binding(term, law, target, first);
                 }
