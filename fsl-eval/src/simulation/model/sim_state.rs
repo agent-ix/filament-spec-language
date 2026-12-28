@@ -94,6 +94,12 @@ impl ModelSimState {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn with_provenance(mut self, provenance: ModelStateProvenance) -> Self {
+        self.provenance = provenance;
+        self
+    }
+
     pub(super) fn packed_metadata(&self) -> PackedStateMetadata {
         PackedStateMetadata {
             origin_indices: self.origin_indices.clone(),
