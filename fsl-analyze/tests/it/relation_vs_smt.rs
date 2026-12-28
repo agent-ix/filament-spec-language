@@ -880,10 +880,10 @@ fn exact_tuple_recursive_shape_matrix_matches_native_positive_and_complementary_
         );
         let canonical = std::str::from_utf8(queries.false_value()).expect("SMT-LIB UTF-8");
         assert!(
-            canonical.contains("(= 3 3)"),
+            canonical.contains("(= 3.0 3.0)"),
             "record equality law: {canonical}"
         );
-        let mutated = canonical.replacen("(= 3 3)", "false", 1);
+        let mutated = canonical.replacen("(= 3.0 3.0)", "false", 1);
         let output = run_cvc5(executable, mutated.as_bytes())
             .expect("cvc5 accepts the intentionally mutated exact query");
         assert_eq!(

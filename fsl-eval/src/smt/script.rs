@@ -557,7 +557,19 @@ impl Term {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, Stop> {
-        Self::stored_terms(terms, bounds, storage).map(Self::Add)
+        let mut terms = terms.into_iter();
+        let Some(first) = terms.next() else {
+            return Self::integer(Integer::zero(), bounds, storage);
+        };
+        let Some(second) = terms.next() else {
+            return Ok(first);
+        };
+        Self::stored_terms(
+            std::iter::once(first).chain(std::iter::once(second)).chain(terms),
+            bounds,
+            storage,
+        )
+        .map(Self::Add)
     }
 
     fn stored_terms(

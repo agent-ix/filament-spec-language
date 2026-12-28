@@ -2498,8 +2498,8 @@ pub(super) fn field_terms_definitely_distinct(
             _ => false,
         },
         FieldSort::Int(_) => match (&left.value, &right.value) {
-            (Term::Int(left), Term::Int(right)) => {
-                Term::Int(left.clone()) != Term::Int(right.clone())
+            (Term::Int(left) | Term::Real(left), Term::Int(right) | Term::Real(right)) => {
+                **left != **right
             }
             _ => false,
         },

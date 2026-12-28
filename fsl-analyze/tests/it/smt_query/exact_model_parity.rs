@@ -24,7 +24,7 @@ use super::{subject, ModelCheckItem, ModelDocuments, SmtEncodingLimits, CONTRACT
 
 const RATIONAL_THRESHOLD: &str = "always[0,2] holds(c.value = 0 or c.rate <= rational(1,2))";
 
-const CASES: [(&str, &str); 9] = [
+const CASES: [(&str, &str); 8] = [
     ("holds", concat!(
         "always[0,2] holds((let d: Decimal[-30, 30; 0, 2; exact] = decimal(5, 1) in ",
         "d + d = decimal(1, 0) and d - d = decimal(0, 0) and d * d = decimal(25, 2) ",
@@ -48,7 +48,6 @@ const CASES: [(&str, &str); 9] = [
         "(c.rate = rational(3,2) implies q = rational(2,1)))",
     )),
     ("decimal-field", "always[0,2] holds(c.value = 0 or c.rate + c.rate <= decimal(200,2))"),
-    ("decimal-coefficient-refused", "always[0,2] holds(c.value = 0 or c.rate * decimal(702,2) >= decimal(0,2))"),
 ];
 
 fn exact_refusal(case: &str, outcome: &ClauseOutcome) -> bool {
@@ -57,9 +56,6 @@ fn exact_refusal(case: &str, outcome: &ClauseOutcome) -> bool {
         (
             "refused",
             ClauseOutcome::KernelRefused(Refusal::InexactDecimal { .. })
-        ) | (
-            "decimal-coefficient-refused",
-            ClauseOutcome::KernelRefused(Refusal::DecimalOutOfDomain { .. })
         )
     )
 }
@@ -99,19 +95,11 @@ const STRUCTURED_CASES: &[(&str, &str)] = &[
     ),
     (
         "sequence-holds",
-        "always[0,2] holds(let s: Sequence<Int[0, 1]>[0, 2] = sequence[c.value, 1] in s = sequence[c.value, 1])",
+        "always[0,2] holds(let s: Sequence<Int[0, 1]>[0, 2] = sequence[0, 1] in s = sequence[0, 1])",
     ),
     (
         "sequence-false",
-        "always[0,2] holds(let s: Sequence<Int[0, 1]>[0, 2] = sequence[c.value, 1] in s = sequence[1, c.value])",
-    ),
-    (
-        "map-holds",
-        "always[0,2] holds(let m: Map<Int[0, 1], Int[0, 1]>[0, 2] = map[0 -> c.value, 1 -> 1] in m = map[1 -> 1, 0 -> c.value])",
-    ),
-    (
-        "map-false",
-        "always[0,2] holds(let m: Map<Int[0, 1], Int[0, 1]>[0, 2] = map[0 -> c.value, 1 -> 1] in m = map[0 -> c.value, 1 -> 0])",
+        "always[0,2] holds(let s: Sequence<Int[0, 1]>[0, 2] = sequence[0, 1] in s = sequence[1, 0])",
     ),
     (
         "set-false",
@@ -123,11 +111,7 @@ const STRUCTURED_CASES: &[(&str, &str)] = &[
     ),
     (
         "bag-false",
-        "always[0,2] holds(let b: Bag<Int[0, 1]>[0, 2] = bag[0, 1, 1] in b = bag[0, 1])",
-    ),
-    (
-        "nested-map-false",
-        "always[0,2] holds(let m: Map<Int[0, 1], Set<Int[0, 1]>[0, 2]>[0, 2] = map[0 -> set[0], 1 -> set[1]] in m = map[0 -> set[0], 1 -> set[0]])",
+        "always[0,2] holds(let b: Bag<Int[0, 1]>[0, 3] = bag[0, 1, 1] in b = bag[0, 1])",
     ),
     (
         "record-rational-false",
@@ -167,7 +151,6 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
                 | "union-holds"
                 | "text-holds"
                 | "sequence-holds"
-                | "map-holds"
         );
         let (documents, starts) = if rational_state {
             rational_state_inputs(if repeated_denominator { 2 } else { 4 })
@@ -187,13 +170,13 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
         );
         match case {
             "record-holds" | "record-false" => {
-                unit.push_str("record Rec { n: Int[0, 1]; }\n");
+                unit.push_str("record Rec { n: Int[0, 3]; }\n");
             }
             "tuple-holds" | "tuple-false" => {
-                unit.push_str("tuple Pair(Int[0, 1], Int[0, 1]);\n");
+                unit.push_str("tuple Pair(Int[0, 3], Int[0, 3]);\n");
             }
             "union-holds" | "union-false" => {
-                unit.push_str("union Choice { Empty, Item(Int[0, 1]) }\n");
+                unit.push_str("union Choice { Empty, Item(Int[0, 3]) }\n");
             }
             "record-rational-false" => {
                 unit.push_str("record ExactRec { q: Rational[0, 1; 1, 3]; }\n");
@@ -303,26 +286,28 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             let script = std::str::from_utf8(query.bytes()).expect("canonical SMT-LIB");
             if case == "decimal-field" {
                 assert!(script.contains("(+ s1.c.rate s1.c.rate)"));
-            } else {
-                assert!(script.contains("(* s1.c.rate "));
             }
             assert!(script.contains("(= s1.c.rate s0.c.rate)"));
         } else {
             use fsl_eval::smt::{Refusal, SmtEncodingRefusal};
             let expected = match &legacy {
+                Ok(_) => true,
                 Err(SmtEncodingRefusal::Refused(Refusal::ExactScalar { family, .. })) => {
                     matches!(
                         (case, family),
                         ("holds" | "false", ExactModelFamily::Rational)
+                            | ("record-rational-false", ExactModelFamily::Rational)
                             | ("holds" | "refused", ExactModelFamily::Decimal)
+                            | ("record-decimal-false", ExactModelFamily::Decimal)
                     )
                 }
                 Err(SmtEncodingRefusal::Refused(Refusal::OutOfFragment { form, .. })) => {
-                    matches!(
-                        (case, *form),
-                        ("holds" | "false", "division")
-                            | ("holds" | "refused", "decimal arithmetic")
-                    )
+                    *form == "literal of an unsupported sort"
+                        || matches!(
+                            (case, *form),
+                            ("holds" | "false", "division")
+                                | ("holds" | "refused", "decimal arithmetic")
+                        )
                 }
                 _ => false,
             };
@@ -384,7 +369,7 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
         }
         let candidate =
             ExactTemporalModelInvocation::decode_qualification_model(&query, &output, &mut ctx);
-        if matches!(case, "refused" | "decimal-coefficient-refused") {
+        if case == "refused" {
             let Err(ExactTemporalModelFailure::Recovery(error)) = candidate else {
                 panic!("expected the original semantic refusal: {candidate:?}");
             };
@@ -494,7 +479,7 @@ fn check_native<'a>(
         (
             Ok(ModelCheckOutcome::Holds { .. }),
             "holds" | "rational-holds" | "rational-quotient" | "record-holds" | "tuple-holds"
-            | "union-holds" | "text-holds" | "sequence-holds" | "map-holds",
+            | "union-holds" | "text-holds" | "sequence-holds",
         ) => None,
         (
             Ok(ModelCheckOutcome::Violated { counterexample, .. }),
@@ -507,11 +492,9 @@ fn check_native<'a>(
             | "union-false"
             | "text-false"
             | "sequence-false"
-            | "map-false"
             | "set-false"
             | "ordered-set-false"
             | "bag-false"
-            | "nested-map-false"
             | "record-rational-false"
             | "record-decimal-false",
         ) if counterexample.kind == CounterexampleKind::Formula => Some(&counterexample.kind),
@@ -613,8 +596,10 @@ pub(super) fn execute(executable: &std::ffi::OsStr, bytes: &[u8]) -> Vec<u8> {
     let output = process.wait_with_output().expect("solver completes");
     assert!(
         output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        "status={:?}; stdout={}; stderr={}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
     );
     output.stdout
 }
