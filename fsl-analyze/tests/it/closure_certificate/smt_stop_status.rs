@@ -280,7 +280,7 @@ fn linked_temporal_result(
     let mut item = ClaimItem::new(
         &package,
         RequestIndex::new(7),
-        claim: claim.clone(),
+        claim.clone(),
         Capability::TemporalSatisfaction,
         ExtentClassification::Bounded,
         exec.bounds(),
@@ -546,7 +546,7 @@ fn linked_temporal_symbolic_parameter_model_decodes_transition_and_post_state() 
     let backend = BackendId::new("smt-fixture");
     let item = ClaimItem {
         request_index: RequestIndex::new(0),
-        claim,
+        claim: claim.clone(),
         kind: Capability::TemporalSatisfaction,
         extent: ExtentClassification::Bounded,
         backend: Some(backend.clone()),
