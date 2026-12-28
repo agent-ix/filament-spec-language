@@ -51,14 +51,21 @@ Scope: FR-255-AC-12, FR-255-AC-13, FR-255-AC-83.
    `max_sample_steps` 1 run.
 6. For each of FR-1070's six `model_check.native_execution_*` rows, give the
    settings operation a valid value and verify that only the matching
-   `NativeExecutionLimitsV1` field changes. Then run a fixture whose measured
-   requirement equals the configured count/byte value, and repeat at one below
-   the measured need. Read each returned stop through
+   `NativeExecutionLimitsV1` field changes. Also pass each setting through an
+   admitted native `analyze` request and a routed `monitor` request, verifying
+   that each selected native EN-1 route receives only its matching field. Then
+   run fixtures through both routes whose measured requirement equals the
+   configured count/byte value, and repeat through both at one below the
+   measured need. Read each returned stop through
    FR-286 and compare setting, cause, unit, bound, needed amount, and canonical
    logical position. Run the identical fixture at equal capacities with
    bounded output that fills, drains, and resumes; it must complete without a
-   capacity stop or repeated logical charge. Submit each of the six settings
-   to `replay` and require operation-unavailable refusal before replay work.
+   capacity stop or repeated logical charge. For each setting, pass it through
+   the replay CLI `--limit` surface and require operation-unavailable refusal
+   naming the setting before work. Separately put it in a raw
+   `native-replay/1` `stage_limits` object and require decode-time
+   `invalid_runtime_input`/`unknown-member` naming that member before replay
+   work.
 
 Tag the tests `#[trace("TC-1161", "<criterion>")]`.
 
@@ -82,7 +89,8 @@ Tag the tests `#[trace("TC-1161", "<criterion>")]`.
   `model_check.native_execution_*` setting names. Each exact-need run
   completes; one below need stops with the matching FR-286 cause/unit and
   strict read-back preserves setting, bound, needed amount and position.
-  Applicable `analyze`/`monitor` caller-limit paths change only the matching
-  field; `replay` refuses each setting before work. A fill/drain/resume case
-  under sufficient limits completes without a stop or repeated logical
-  charge.
+  Both admitted native `analyze` and routed `monitor` paths change only the
+  matching field. The replay CLI gives operation-unavailable; raw
+  `native-replay/1` `stage_limits` gives decode-time
+  `invalid_runtime_input`/`unknown-member`. A fill/drain/resume case under
+  sufficient limits completes without a stop or repeated logical charge.

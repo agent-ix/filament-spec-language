@@ -232,9 +232,12 @@ pub enum NativeExecutionFailureV1 {
 
 Each member limits the maximum simultaneously resident resource named by its
 field, independently of the other members. `candidate_tile_bytes` bounds the
-sum across all simultaneously resident tiles and includes every immutable
-packed parent byte pinned by those tiles, candidate rows, variable state keys,
-diagnostic payloads, and candidate event payloads. `staged_output_bytes`
+sum across all simultaneously resident candidate tiles and includes every
+immutable packed parent byte pinned by those tiles, candidate rows, variable
+state keys, diagnostic payloads, and candidate event payloads. A parent pin
+remains charged to `candidate_tile_bytes` while its continuation is suspended
+between tiles, and is released only when that parent closes or its staged
+expansion is discarded. `staged_output_bytes`
 bounds the sum of staged successors, keys, findings, and diagnostic payloads.
 `merge_workspace_bytes` bounds merge runs and all continuation ownership and
 replay bookkeeping retained across tile boundaries. These bytes are charged
@@ -243,10 +246,13 @@ they are not omitted or double-counted.
 `parent_task_descriptors` separately bounds the count of outstanding parent
 and task descriptors.
 
-A zero or insufficient capacity
-returns an incomplete outcome with the corresponding capacity identity, bound,
-and needed value before the denied resource is retained or the next logical
-candidate is evaluated. A capacity stop is not an enumeration charge. The
+A zero or insufficient capacity returns an incomplete outcome only when the
+search next requires the denied resource. After empty-parent and horizon checks
+show that no candidate row, output, merge step, or parent/task descriptor is
+needed, a zero bound alone produces no capacity stop. When the first actual use
+does not fit, the engine returns the corresponding capacity identity, bound,
+and needed value before retaining that resource. A capacity stop is not an
+enumeration charge. The
 FR-286 `StopRecord.setting` is the FR-255 name bound to the field:
 `candidate_tile_rows` uses `model_check.native_execution_candidate_tile_rows`,
 `candidate_tile_bytes` uses `model_check.native_execution_candidate_tile_bytes`,
@@ -444,7 +450,7 @@ versions; a backend-specific capability remains outside the versioned
 payload. The CPU and PTX routes SHALL remain independently gated until the
 serial contract and exact route parity are demonstrated.
 
-## Bounded parent preparation and ordered commit
+## Canonical arbitration, bounded parent preparation, and ordered commit
 
 The consumer SHALL preserve FR-1070 `CandidatePosV1` order and FR-390's
 full-parent preparation barrier while bounding resident work independently of
@@ -456,11 +462,13 @@ bytes, and outstanding parent/task descriptors. Every bound is caller-visible
 through a distinct request field and typed capacity stop. No configured resident
 bound may be derived from total parent fanout, one parent's total candidate
 count, or level width. An implementation SHALL make progress when it can
-process one tile and its minimum merge workspace. The scheduler SHALL reserve
-the required tile window, output slot, merge workspace, and one descriptor for
-the earliest unfinished canonical parent/tile before later parents consume
-remaining capacity. Later completed parents SHALL NOT occupy these reserved
-progress resources or block that earliest tile. It SHALL stream empty
+process the next required tile, merge step, output, or descriptor. The
+scheduler SHALL reserve the resources required for the earliest unfinished
+canonical parent/tile before later parents consume remaining capacity. This
+reservation includes every resource that the next tile/merge/output/descriptor
+actually needs, with its byte ownership, rather than assuming a tile alone is
+sufficient. Later completed parents SHALL NOT occupy these reserved progress
+resources or block that earliest tile. It SHALL stream empty
 parents without retaining a descriptor for each one, and SHALL NOT require all
 successor rows for a parent or level to be resident simultaneously.
 
@@ -480,39 +488,60 @@ SHALL report physical tile evaluations, repeated candidate evaluations, key
 encodes, merge comparisons, and high-water marks separately from logical
 charges and output counts, so regeneration and moved work are visible.
 
-One stop arbiter SHALL choose the authoritative stop for the EN-1 search.
-It SHALL map events to the existing serial candidate and charge order and
-apply FR-101-AC-18's same-logical-allowance and canonical-head-denial
-precedence, FR-101-AC-19's cancellation checkpoint parity, and FR-1071-AC-5's
-earlier canonical finding/stop/failure precedence. At each existing FR-101
-cancellation checkpoint that coincides with a candidate resource preflight,
-the arbiter SHALL observe cancellation first. If cancellation is not present,
-it SHALL preflight capacity in this fixed `NativeExecutionLimitsV1` field
-order: `candidate_tile_rows`, `candidate_tile_bytes`, `staged_output_slots`,
-`staged_output_bytes`, `merge_workspace_bytes`, `parent_task_descriptors`.
-When multiple capacities fail at that preflight, the first denied field in
-this order supplies the single capacity stop. No candidate is evaluated
-between the cancellation observation and capacity preflight. Existing serial
-candidate charges and failures retain their ordering at all earlier canonical
-logical positions; resource preflight neither repeats nor advances that
-logical accounting. Existing FR-101/FR-1071 precedence chooses among already
-observed logical outcomes, and this fixed order only resolves simultaneous
-resource denials at one preflight. The selected stop's original cause and
-position SHALL not depend on physical tile completion order.
+The canonical stop arbiter SHALL select the first denial in this work order:
 
-The arbiter SHALL freeze new authoritative evaluation once it selects the
-stop. Work already in flight may finish privately as speculation, but its
-events, charges, findings, edges, and discoveries SHALL not be published or
-settled after the stop; no new candidate evaluation may begin after selection.
+1. After empty-parent and horizon checks establish which next resource is
+   actually needed, observe cancellation at the existing FR-101 checkpoint.
+   If the next work is empty and requires no bounded resource, no capacity
+   stop is possible, even when a corresponding bound is zero.
+2. Before candidate evaluation, preflight each fixed resource required to
+   start that work. At one preflight point, check only required fixed-resource
+   fields in this `NativeExecutionLimitsV1` order: `candidate_tile_rows`,
+   `candidate_tile_bytes`, `staged_output_slots`, `staged_output_bytes`,
+   `merge_workspace_bytes`, `parent_task_descriptors`. A field not needed at
+   this point is not checked. In particular, do not preflight an output slot
+   or output bytes for a candidate whose result has not shown that output is
+   required. A fixed-resource denial emits the authoritative stopped event at
+   that candidate position before any logical candidate charge.
+3. Evaluate the logical candidate and publish its semantic candidate/charge
+   events in existing EN-1 serial order. Existing logical charge denial or
+   failure at its owner sub-event is selected at that point.
+4. When evaluation produces a value whose retained size is value-dependent,
+   compute its exact needed amount and charge/check the corresponding bound
+   at the existing resource owner's point, after the value is known but before
+   retaining it. This rule applies to variable candidate/key/diagnostic bytes,
+   staged output bytes, and merge workspace bytes. For staged output, check
+   the required output slot and then its value-dependent bytes in
+   `NativeExecutionLimitsV1` field order. Select the first denial in this
+   event sequence. A value-dependent denial emits one stopped event at the
+   candidate position with only the logical charge deltas reached before that
+   owner check; it emits no post-state/finding event, output slot, or
+   discovery. The capacity denial adds no logical charge.
+
+This sequence composes with FR-101-AC-18's same-logical-allowance and
+canonical-head-denial precedence and FR-101-AC-19's cancellation checkpoint
+parity: FR-101 still orders logical candidate charges and failures, while this
+rule locates execution-capacity checks at their fixed preflight or original
+value-dependent owner point. If a logical charge denial and a value-dependent
+capacity denial coincide at one `CandidatePosV1` sub-event, the earlier
+semantic charge event wins; a fixed-resource denial before evaluation wins
+before any candidate event at that position. The cancellation poll precedes
+the corresponding fixed-resource preflight. A selected stop is one
+authoritative event: the `EventSink` SHALL publish it in canonical order and
+the consumer SHALL transition to quiescing. In-flight work may finish
+privately, but SHALL NOT publish events, charges, findings, edges, or
+discoveries after quiescing begins; no new candidate evaluation may begin.
+Physical completion order SHALL NOT change the selected cause or position.
 
 Backpressure SHALL suspend a producer before it exceeds any tile, output,
 merge, or descriptor bound. Suspension while bounded space is in use is not a
 model-check stop: the consumer may drain or merge the bounded output and resume
 the producer without changing candidate positions, logical charges, or
-published records. A capacity stop applies only when the minimum tile, output
-slot, merge step, or parent/task descriptor cannot fit under its corresponding bound; it SHALL be
-reported before retaining that resource or evaluating the next logical
-candidate. Cancellation or a consumer stop SHALL prevent later candidate
+published records. After empty-parent and horizon checks establish that a
+resource is required, a capacity stop applies only when its minimum tile,
+output slot, merge step, or parent/task descriptor cannot fit under its
+corresponding bound; it SHALL be reported before retaining that resource or
+evaluating the next logical candidate. Cancellation or a consumer stop SHALL prevent later candidate
 evaluation and later-parent publication. A preparation stop before
 the complete parent stream validates SHALL discard all staged successors and
 parent-local findings, retain a state finding already settled at that parent's
@@ -615,12 +644,12 @@ common stop record and the setting name listed above.
 | FR-1070-AC-7 | A native preparation whose generated executable and immutable-table bytes exceed `model_check.native_prepare_code_bytes` returns an incomplete result with a common stop record naming that setting and its configured bound. `needed` is `Exact(n)` when the full byte count is known, `AtLeast(n)` when only a byte lower bound is known, or `Unrepresentable` on checked counter overflow; each numeric value is a byte count. A request at the exact needed bound prepares successfully, and one below it stops before retaining the denied output bytes. | Test |
 | FR-1070-AC-8 | Cancellation during native preparation returns the typed cancellation outcome before search begins; neither a preparation limit nor cancellation starts a search or falls back to the reference engine. | Test |
 | FR-1070-AC-9 | A finite plan is rejected when any package, subject, selected-clause, semantics, layout, source-map, or capability binding differs from the admitted request; a compatible cache hit revalidates current limits and owns no per-request mutable state. | Test |
-| FR-1070-AC-10 | The serial contract runner splits at every candidate boundary, including rejected candidates and a candidate stream continued within one parent, then reproduces the unsplit ordered events, charges, diagnostics, findings, and stop record byte-for-byte. No parent commits until its complete expansion validates; earlier canonical findings/stops/failures retain FR-1071-AC-5 precedence. | Test |
+| FR-1070-AC-10 | The serial contract runner splits at every candidate boundary, including rejected candidates and a candidate stream continued within one parent, then reproduces the unsplit ordered events, charges, diagnostics, findings, and stop record byte-for-byte under the canonical arbitration rule in this FR-1070 section and FR-101-AC-18/19. No parent commits until its complete expansion validates; earlier canonical logical outcomes retain their existing FR-101 precedence. | Test |
 | FR-1070-AC-11 | A segment receipt and every referenced versioned word span are checked for version, range, length, initialized extent, index, discriminant, count, counter, and transfer consistency before use; malformed admitted output is an operational failure and cannot produce a verdict or retry. | Test |
 | FR-1070-AC-12 | Resident advancement returns a versioned receipt with committed ranges, event/post counts, disposition, stop details, and high-water marks; split and unsplit resident runs preserve the same ordered reference result. | Test |
 | FR-1070-AC-13 | Before a route switch, the published restoration matrix demonstrates FR-101 typed-state/key, canonical-byte, identity, order, and provenance restoration, and names the exact CPU/PTX/reference routes and their admission status. | Inspection |
 | FR-1070-AC-14 | Vary one parent's fanout and empty-parent count independently, including a reversed diamond and cancellation inside every candidate tile. Candidate-tile rows/bytes, staged-output slots/bytes, merge workspace, and outstanding parent/task descriptors stay within their independent limits; the earliest unfinished canonical tile retains its progress resources even when later parents complete first. Split, regenerated, and unsplit runs preserve the full-parent barrier, FR-181 edge order, original logical charges, exact stop identity under the FR-101-AC-18/19 arbiter, first parents, frontier, findings, open/closed status, result/evidence/replay/certificate bytes, and publish no duplicate events, findings, output slots, or discoveries; preparation and admission stops follow their distinct discard/prefix rules. Physical reevaluation, key encoding, merge work, pinned parent/key/diagnostic/continuation bytes, and all resource high-water marks are measured separately. | Test |
-| FR-1070-AC-15 | Force reversed physical completion while later parent output slots are full; the earliest unfinished canonical tile still progresses within its reserved resources and the settled result equals the serial run. Separately cancel at matched canonical logical checkpoints during preparation and admission and compare exact charge deltas, authoritative stop record, frontier, graph evidence, and prefix. At one preflight, deny two or more capacity fields and verify the first field in `NativeExecutionLimitsV1` order wins; request cancellation at the same checkpoint and verify it wins before preflight. Run same-budget parity separately from subminimum-capacity cases; only the latter may produce a capacity stop. Private work already in flight at the selected stop cannot publish effects, and no new evaluation starts after stop selection. | Test |
+| FR-1070-AC-15 | Force reversed physical completion while later parent output slots are full; the earliest unfinished canonical tile still progresses with every resource required by its next tile/merge/output/descriptor reserved, and the settled result equals the serial run. A zero bound with no demand after empty-parent/horizon checks produces no stop; the first actual use at that same bound produces a stop before retaining the resource. Keep parent/task pins byte-owned while continuation is suspended between tiles. Separately cancel at matched canonical logical checkpoints during preparation and admission and compare exact charge deltas, authoritative stop record, frontier, graph evidence, and prefix. At one fixed preflight, deny two or more required capacity fields and verify the first field in `NativeExecutionLimitsV1` order wins; request cancellation at the same checkpoint and verify it wins before preflight. Use paired cases at the same `CandidatePosV1` sub-event: a fixed-resource denial preflights before evaluation and wins before a logical charge event, while a value-dependent output-byte denial follows the existing semantic charge event and loses to a logical charge denial at that point. Run same-budget parity separately from subminimum-capacity cases; only the latter may produce a capacity stop. The `EventSink` publishes one authoritative stop and enters quiescing; private in-flight work cannot publish effects, and no new evaluation starts after quiescing begins. | Test |
 
 ## Dependencies
 
