@@ -189,7 +189,7 @@ pub(super) fn checked_body_locations(
         index += 1;
     }
     let origins = functions.iter().map(|function| &function.4).collect();
-    let applications = applications_at(graph, &origins, bounds, storage)?;
+    let applications = applications_at(graph, &origins, bounds, storage, false)?;
     let mut pending = Vec::new();
     let mut carriers = Vec::new();
     let mut carrier_owners = SourceUseKeyOrder::new();
