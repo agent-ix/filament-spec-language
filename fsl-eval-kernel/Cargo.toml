@@ -10,6 +10,7 @@ description = "Source-free property evaluation kernels and canonical encoding da
 [dependencies]
 filament-canonical = { workspace = true }
 filament-checked = { workspace = true }
+filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 filament-walk = { workspace = true }

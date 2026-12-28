@@ -4090,14 +4090,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 let high_location = node.child_location(*high);
                 self.push_task(Task::Apply(node))?;
                 self.push_task(Task::Eval(high_node))?;
-                self.push_task(Task::CheckSequenceLiteralBound(
-                    high_node,
-                    high_location,
-                ))?;
-                self.push_task(Task::CheckSequenceBound(
-                    low_node,
-                    low_location.clone(),
-                ))?;
+                self.push_task(Task::CheckSequenceLiteralBound(high_node, high_location))?;
+                self.push_task(Task::CheckSequenceBound(low_node, low_location.clone()))?;
                 self.push_task(Task::CheckSequenceLiteralBound(low_node, low_location))?;
                 self.push_task(Task::Eval(low_node))?;
                 return Ok(());
@@ -5574,9 +5568,12 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 let Value::Bytes(left) = self.pop()? else {
                     return Err(invariant("bytes-concat-left-kind"));
                 };
-                let bytes = filament_eval::bytes::concat(left.as_slice(), right.as_slice())
-                    .map_err(|_| invariant("bytes-concat-failed"))?;
-                Value::bytes(&bytes, self.ctx.bounds(), self.ctx.builder())?
+                fsl_eval_kernel::native_bytes::concat_bounded(
+                    left.as_slice(),
+                    right.as_slice(),
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                )?
             }
             NodeKind::Contains(_, _) => {
                 let item = self.pop()?;
@@ -6525,7 +6522,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let (Value::Integer(high), Value::Integer(low)) = (self.pop()?, self.pop()?) else {
             return Err(invariant("seq-integer-bounds-expected"));
         };
-        let NodeKind::Seq { high: high_node, .. } = node.kind() else {
+        let NodeKind::Seq {
+            high: high_node, ..
+        } = node.kind()
+        else {
             return Err(invariant("seq-node-expected"));
         };
         if let Err(stop) = self
@@ -7039,9 +7039,14 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             return None;
         }
         let shape = named_sum::shape(node)?;
-        (self.objects.population_completeness().get(shape.population.node.as_str()) == Some(&true)
-            && self.reads?.get(shape.read.location()?) != Some(&filament_checked::model::observation::Observation::Pre))
-            .then_some(shape.field)
+        (self
+            .objects
+            .population_completeness()
+            .get(shape.population.node.as_str())
+            == Some(&true)
+            && self.reads?.get(shape.read.location()?)
+                != Some(&filament_checked::model::observation::Observation::Pre))
+        .then_some(shape.field)
     }
 
     fn start_iteration(&mut self, node: N) -> Result<(), Halt> {
@@ -7913,14 +7918,14 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
 }
 
 mod named_sum;
-pub use named_sum::{NamedSumObserver, NamedSumSite};
 pub(super) use named_sum::NamedSumObservation;
+pub use named_sum::{NamedSumObserver, NamedSumSite};
 #[cfg(test)]
 mod invariants;
-#[cfg(test)]
-mod reference_lookup_tests;
 #[cfg(feature = "test-support")]
 mod recursive_chains;
+#[cfg(test)]
+mod reference_lookup_tests;
 
 /// Convert an admitted text value using the same bounded adapter as checked
 /// expression evaluation.
@@ -7943,9 +7948,9 @@ pub fn convert_text_value(
     )
 }
 
+pub(super) mod attribute_slot;
 mod clock_size;
 mod dispatch;
-pub(super) mod attribute_slot;
 pub(super) mod node_source;
 mod plan_classification;
 pub mod plan_nodes;
