@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
-use ix_trace_rs::trace;
 
 #[derive(Debug)]
 struct OwnerTag;
@@ -98,14 +97,24 @@ impl ModelRowArena {
 
     /// Intern one complete row and return its stable owner-scoped ID.
     pub fn intern(&self, bytes: &[u8]) -> Result<ModelRowId, ModelRowError> {
+        let mut owned = Vec::new();
+        owned
+            .try_reserve_exact(bytes.len())
+            .map_err(|_| ModelRowError::Allocation)?;
+        owned.extend_from_slice(bytes);
+        self.intern_owned(owned)
+    }
+
+    /// Intern an owned complete row without copying its bytes.
+    pub fn intern_owned(&self, bytes: Vec<u8>) -> Result<ModelRowId, ModelRowError> {
         let mut data = self
             .data
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let hash = (data.hash)(bytes);
+        let hash = (data.hash)(&bytes);
         if let Some(indices) = data.buckets.get(&hash) {
             for index in indices {
-                if data.rows[*index as usize].as_ref() == bytes {
+                if data.rows[*index as usize].as_ref() == bytes.as_slice() {
                     return Ok(ModelRowId {
                         owner: Arc::clone(&self.owner),
                         index: *index,
@@ -126,12 +135,7 @@ impl ModelRowArena {
                 .try_reserve(1)
                 .map_err(|_| ModelRowError::Allocation)?,
         }
-        let mut owned = Vec::new();
-        owned
-            .try_reserve_exact(bytes.len())
-            .map_err(|_| ModelRowError::Allocation)?;
-        owned.extend_from_slice(bytes);
-        data.rows.push(Arc::from(owned));
+        data.rows.push(Arc::from(bytes));
         let bucket = data.buckets.entry(hash).or_default();
         bucket.push(index);
         Ok(ModelRowId {

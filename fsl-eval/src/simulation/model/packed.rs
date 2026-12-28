@@ -10,6 +10,7 @@ use filament_exact::{
     IntegerArithmetic, ObjectReference, OptionValue, Outcome, Stop, StorageBox, StorageBudget,
     Value, ValueType,
 };
+use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 
@@ -20,15 +21,34 @@ use super::{ModelSimState, ModelStateProvenance};
 /// Populations whose key universe is not finite, types with values this layout
 /// cannot encode, and states containing relationship extents use canonical
 /// key bytes as their fallback representation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct PackedLayout {
     populations: Vec<PackedPopulation>,
     bit_len: usize,
+    rows: ModelRowArena,
 }
 
+impl PartialEq for PackedLayout {
+    fn eq(&self, other: &Self) -> bool {
+        self.populations == other.populations && self.bit_len == other.bit_len
+    }
+}
+
+impl Eq for PackedLayout {}
+
 /// A packed model state. Its bytes are private to the model checker.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PackedModelState(Vec<u8>);
+#[derive(Clone, Debug)]
+pub struct PackedModelState {
+    id: ModelRowId,
+}
+
+impl PartialEq for PackedModelState {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for PackedModelState {}
 
 /// A packed model payload with the provenance needed to restore its simulator
 /// state exactly.
@@ -241,6 +261,7 @@ impl PackedLayout {
         Ok(Some(Self {
             populations: packed_populations,
             bit_len,
+            rows: ModelRowArena::new(),
         }))
     }
 
@@ -333,7 +354,20 @@ impl PackedLayout {
         {
             return Ok(None);
         }
-        Ok(Some(PackedModelState(writer.bytes)))
+        let id = match self.rows.intern_owned(writer.bytes) {
+            Ok(id) => id,
+            Err(ModelRowError::Allocation) => {
+                return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: 1,
+                }));
+            }
+            Err(ModelRowError::OffsetOverflow | ModelRowError::WrongOwner | ModelRowError::UnknownRow) => {
+                return Ok(None);
+            }
+        };
+        Ok(Some(PackedModelState {
+            id,
+        }))
     }
 
     /// Reconstruct the typed state represented by `packed`; `None` when the
@@ -349,7 +383,11 @@ impl PackedLayout {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<ModelState>, Stop> {
-        let mut reader = BitReader::new(&packed.0, self.bit_len);
+        let bytes = match self.rows.get(&packed.id) {
+            Ok(bytes) => bytes,
+            Err(_) => return Ok(None),
+        };
+        let mut reader = BitReader::new(&bytes, self.bit_len);
         let mut populations = BTreeMap::new();
         for population in &self.populations {
             bounds.poll()?;

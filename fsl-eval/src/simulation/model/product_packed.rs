@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Value, ValueType};
+use fsl_eval_kernel::model_rows::{ModelRowArena, ProductKey};
 use fsl_semantics::model::state::{ModelState, StateObjects};
 use ix_trace_rs::implements;
 
@@ -17,7 +18,8 @@ const PRODUCT_POPULATIONS: usize = 8;
 /// The checked scalar record and native population handles of one product node.
 /// The retaining product keeps the state's other fields in their original owner.
 pub struct PackedProductDirectory {
-    record: [u8; PRODUCT_RECORD_BYTES],
+    rows: ModelRowArena,
+    key: ProductKey,
     populations: [Option<Arc<StateObjects>>; PRODUCT_POPULATIONS],
     population_count: usize,
 }
@@ -117,8 +119,16 @@ impl ModelSystem<'_> {
             }
             Some(())
         })?;
+        let rows = ModelRowArena::new();
+        let Ok(row) = rows.intern_owned(record.to_vec()) else {
+            return None;
+        };
+        let Ok(key) = ProductKey::new(&rows, vec![row]) else {
+            return None;
+        };
         let prepared = PreparedProductDirectory(PackedProductDirectory {
-            record,
+            rows,
+            key,
             populations: std::array::from_fn(|_| None),
             population_count: populations.len(),
         });
@@ -144,11 +154,17 @@ impl ModelSystem<'_> {
         packed: &mut PackedProductDirectory,
         use_state: impl FnOnce(&ModelSimState) -> R,
     ) -> R {
+        let archived = packed
+            .key
+            .rows()
+            .first()
+            .and_then(|row| packed.rows.get(row).ok())
+            .expect("packed product has one archived row");
         let loan = Loan::new(state, donor, packed);
         let mut offset = 0;
         let agrees = self.product_bits(loan.state.state(), |word, width| {
             for bit in 0..width {
-                let stored = *loan.packed.record.get(offset / 8)? & (1 << (offset % 8)) != 0;
+                let stored = *archived.get(offset / 8)? & (1 << (offset % 8)) != 0;
                 if stored != (word & (1 << bit) != 0) {
                     return None;
                 }
