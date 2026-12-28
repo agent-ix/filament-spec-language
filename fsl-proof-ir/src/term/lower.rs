@@ -8,8 +8,8 @@ use filament_contract_model::{
 use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
 
-use crate::law::{CatalogLaw, Law};
-use crate::shape::Declarations;
+use crate::law::{CatalogLaw, ExactApplication, Law, OperationId};
+use crate::shape::{Declarations, ReferenceDomain, Shape};
 
 use super::control::{self, Conditional, Demand};
 use super::storage as memory;
@@ -31,7 +31,9 @@ pub(super) const fn canonical_scalar_domain(domain: &ValueType) -> Option<&'stat
 }
 
 mod branch;
+mod case;
 mod construct;
+mod query;
 mod scoped;
 
 #[derive(Clone, Copy)]
@@ -81,6 +83,14 @@ enum Step<'a> {
         target: Target<'a>,
         first: usize,
     },
+    Upcast {
+        term: &'a CheckedTerm,
+        law: CatalogLaw<'a>,
+        path: &'a CheckedTerm,
+        result_type: &'a CheckedNodeId,
+        placement: Placement<'a>,
+        first: usize,
+    },
     ConstructUnion {
         source: &'a CheckedTerm,
         tag: crate::shape::Tag,
@@ -100,6 +110,40 @@ enum Step<'a> {
         target: Target<'a>,
         first: usize,
         child: Child,
+    },
+    BeginQuery {
+        term: &'a CheckedTerm,
+        law: CatalogLaw<'a>,
+        target: Target<'a>,
+        first: usize,
+    },
+    EndQuery {
+        term: &'a CheckedTerm,
+        law: CatalogLaw<'a>,
+        target: Target<'a>,
+        first: usize,
+        child: Child,
+        binder: Option<&'a CheckedNodeId>,
+    },
+    SelectCase {
+        term: &'a CheckedTerm,
+        target: Target<'a>,
+        first: usize,
+    },
+    BeginCaseArm {
+        shape: ShapeId,
+        tag: crate::shape::Tag,
+        argument: &'a CheckedTerm,
+        block: BlockId,
+        target: Target<'a>,
+    },
+    EndCaseArm(usize),
+    JoinCase {
+        term: &'a CheckedTerm,
+        target: Target<'a>,
+        selector: Slot,
+        tags: Box<[crate::shape::Tag]>,
+        children: Box<[Child]>,
     },
     Choose {
         term: &'a CheckedTerm,
@@ -164,6 +208,16 @@ pub(super) fn condition<'a, J, S, A>(
                 target,
                 first,
             } => compiler.apply(term, law, target, first)?,
+            Step::Upcast {
+                term,
+                law,
+                path,
+                result_type,
+                placement,
+                first,
+            } => {
+                compiler.upcast(term, law, (path, result_type, placement), first)?;
+            }
             Step::ConstructUnion {
                 tag,
                 payload,
@@ -189,6 +243,48 @@ pub(super) fn condition<'a, J, S, A>(
                 child,
             } => {
                 compiler.end_binding(term, law, target, first, child)?;
+            }
+            Step::BeginQuery {
+                term,
+                law,
+                target,
+                first,
+            } => {
+                compiler.begin_query(term, law, target, first)?;
+            }
+            Step::EndQuery {
+                term,
+                law,
+                target,
+                first,
+                child,
+                binder,
+            } => {
+                compiler.end_query(term, law, target, first, (child, binder))?;
+            }
+            Step::SelectCase {
+                term,
+                target,
+                first,
+            } => compiler.select_case(term, target, first)?,
+            Step::BeginCaseArm {
+                shape,
+                tag,
+                argument,
+                block,
+                target,
+            } => {
+                compiler.begin_case_arm((shape, tag), argument, block, target)?;
+            }
+            Step::EndCaseArm(locals) => compiler.locals.truncate(locals),
+            Step::JoinCase {
+                term,
+                target,
+                selector,
+                tags,
+                children,
+            } => {
+                compiler.join_case(term, target, selector, (tags, children))?;
             }
             Step::Choose {
                 term,
@@ -236,7 +332,7 @@ struct Compiler<'a, 'work, J, S, A, D> {
     pending: Vec<Step<'a>>,
     operands: Vec<Operand<'a>>,
     arms: Vec<Arm<'a>>,
-    locals: Vec<(&'a CheckedNodeId, Operand<'a>)>,
+    locals: Vec<(Option<&'a CheckedNodeId>, Operand<'a>)>,
     scratch: StorageLease,
 }
 
@@ -263,8 +359,10 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     Placement::Arm((_, _, domain)) => Some(domain),
                     Placement::Inferred => None,
                 };
-                if required.is_some_and(|domain| domain != operand.domain) {
-                    return Err(self.invalid());
+                if let Some(domain) = required {
+                    if !domain.try_eq_bounded(operand.domain, self.bounds, self.storage)? {
+                        return Err(self.invalid());
+                    }
                 }
                 return Ok(memory::push(
                     &mut self.operands,
@@ -284,13 +382,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     filament_contract_model::ValueForm::UnionValue,
                 ))
             {
-                for node in &package.resolved_graph().nodes {
-                    self.bounds.poll()?;
-                    if &node.node_id == target {
-                        return self.begin_union(path, node, placement);
-                    }
-                }
-                return Err(self.missing());
+                let node = super::producer::original_node(package, target, self.bounds)?
+                    .ok_or_else(|| self.missing())?;
+                return self.begin_union(path, node, placement);
             }
             term = package.term(target).ok_or_else(|| self.missing())?;
         }
@@ -307,18 +401,77 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                     if matches!(
                         step,
                         Step::Apply { term: active, .. }
+                        | Step::Upcast { term: active, .. }
                         | Step::BindLocal { term: active, .. }
                         | Step::EndBinding { term: active, .. }
+                        | Step::BeginQuery { term: active, .. }
+                        | Step::EndQuery { term: active, .. }
+                        | Step::SelectCase { term: active, .. }
+                        | Step::JoinCase { term: active, .. }
                         | Step::Choose { term: active, .. }
                         | Step::Join { term: active, .. } if std::ptr::eq(*active, term)
                     ) {
                         return Err(self.missing());
                     }
                 }
-                let target = self.result_site(path, result_type, placement)?;
                 let first = self.operands.len();
+                let identity = operation
+                    .read()
+                    .ok()
+                    .and_then(|operation| OperationId::from_identity(operation.identity));
+                if identity == Some(OperationId::ReferenceUpcast) {
+                    let law = CatalogLaw::exact(operation).ok_or_else(|| self.missing())?;
+                    let [operand] = arguments.as_slice() else {
+                        return Err(self.invalid());
+                    };
+                    self.enqueue(Step::Upcast {
+                        term,
+                        law,
+                        path,
+                        result_type,
+                        placement,
+                        first,
+                    })?;
+                    self.enqueue(Step::Visit {
+                        term: operand,
+                        placement: Placement::Inferred,
+                    })?;
+                    return Ok(());
+                }
+                let target = self.result_site(path, result_type, placement)?;
+                if identity == Some(OperationId::ControlCase) {
+                    let [scrutinee, ..] = arguments.as_slice() else {
+                        return Err(self.invalid());
+                    };
+                    self.enqueue(Step::SelectCase {
+                        term,
+                        target,
+                        first,
+                    })?;
+                    self.enqueue(Step::Visit {
+                        term: scrutinee,
+                        placement: Placement::Inferred,
+                    })?;
+                    return Ok(());
+                }
                 if let Some(law) = CatalogLaw::scoped_binding(operation) {
                     return self.begin_binding(term, law, target, first);
+                }
+                if let Some(law) = CatalogLaw::collection_query(operation) {
+                    let [source, CheckedTerm::Binding { .. }] = arguments.as_slice() else {
+                        return Err(self.invalid());
+                    };
+                    self.enqueue(Step::BeginQuery {
+                        term,
+                        law,
+                        target,
+                        first,
+                    })?;
+                    self.enqueue(Step::Visit {
+                        term: source,
+                        placement: Placement::Inferred,
+                    })?;
+                    return Ok(());
                 }
                 if let Some(demand) = control::conditional(operation) {
                     if arguments.len() != demand.arity {
@@ -338,7 +491,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 }
                 let law = CatalogLaw::exact(operation).ok_or_else(|| self.missing())?;
                 let signature = law.operation().signature();
-                if signature.rest.is_some() || arguments.len() != signature.operands.len() {
+                if arguments.len() < signature.operands.len()
+                    || (signature.rest.is_none() && arguments.len() != signature.operands.len())
+                {
                     return Err(self.invalid());
                 }
                 self.enqueue(Step::Apply {
@@ -385,9 +540,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         };
         for (position, (binder, operand)) in self.locals.iter().enumerate().rev() {
             self.bounds.poll()?;
-            if location
-                .package()
-                .structural_key(binder)
+            if binder
+                .and_then(|binder| location.package().structural_key(binder))
                 .is_some_and(|binder| std::ptr::eq(binder, key))
             {
                 return Ok(Some(Operand {
@@ -477,6 +631,16 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         type_id: &CheckedNodeId,
         placement: Placement<'a>,
     ) -> Result<Target<'a>, ProofRefusal<'a>> {
+        self.result_site_with_reference(path, type_id, placement, None)
+    }
+
+    fn result_site_with_reference(
+        &mut self,
+        path: &'a CheckedTerm,
+        type_id: &CheckedNodeId,
+        placement: Placement<'a>,
+        reference_source: Option<ReferenceDomain<'a>>,
+    ) -> Result<Target<'a>, ProofRefusal<'a>> {
         let projected = self.project_type(type_id)?;
         let expected = match placement {
             Placement::Root => Some((self.target.0, self.target.1, self.original.domain())),
@@ -516,9 +680,13 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             path,
             domain,
         );
-        let shape =
-            self.builder
-                .project_shape(read, self.declarations, self.bounds, self.storage)?;
+        let shape = self.builder.project_shape_with_reference(
+            read,
+            self.declarations,
+            self.bounds,
+            self.storage,
+            reference_source,
+        )?;
         memory::reserve(&mut self.builder.sites, 1, self.retained, self.storage)?;
         let site = self.builder.site(read, shape)?;
         Ok((site, shape, domain))
@@ -561,10 +729,30 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         Ok(self.builder.site(read, shape)?)
     }
 
-    fn apply(
+    fn upcast(
         &mut self,
         term: &'a CheckedTerm,
         law: CatalogLaw<'a>,
+        (path, result_type, placement): (&'a CheckedTerm, &'a CheckedNodeId, Placement<'a>),
+        first: usize,
+    ) -> Result<(), ProofRefusal<'a>> {
+        let [operand] = &self.operands[first..] else {
+            return Err(self.invalid());
+        };
+        let shape = self.builder.slots[operand.slot.ordinal() as usize];
+        let Some(Shape::Ref(source)) = self.builder.shapes[shape.ordinal() as usize].as_ref()
+        else {
+            return Err(self.invalid());
+        };
+        let target =
+            self.result_site_with_reference(path, result_type, placement, Some(*source))?;
+        self.apply(term, law, target, first)
+    }
+
+    fn apply(
+        &mut self,
+        term: &'a CheckedTerm,
+        mut law: CatalogLaw<'a>,
         target: (SiteId, ShapeId, &'a ValueType),
         first: usize,
     ) -> Result<(), ProofRefusal<'a>> {
@@ -577,6 +765,33 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             self.storage,
         )? {
             return Err(self.invalid());
+        }
+        if matches!(exact, ExactApplication::ReferenceUpcast) {
+            let [operand] = operands else {
+                return Err(self.invalid());
+            };
+            let source = self.builder.slots[operand.slot.ordinal() as usize];
+            let (Some(Shape::Ref(source)), Some(Shape::Ref(destination))) = (
+                &self.builder.shapes[source.ordinal() as usize],
+                &self.builder.shapes[target.1.ordinal() as usize],
+            ) else {
+                return Err(self.invalid());
+            };
+            match source.admits_upcast(destination, self.bounds, self.storage)? {
+                Some(true) => {}
+                Some(false) => return Err(self.invalid()),
+                None => return Err(self.missing()),
+            }
+        }
+        if matches!(exact, ExactApplication::QuantityConvert(_)) {
+            let [operand] = operands else {
+                return Err(self.invalid());
+            };
+            let scope = self
+                .declarations
+                .quantity_scope(self.original.occurrence().package())
+                .ok_or_else(|| self.missing())?;
+            law.bind_quantity(operand.domain, scope);
         }
         let CheckedTerm::Application {
             operation,
@@ -617,14 +832,21 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         memory::reserve(&mut self.builder.slots, 1, self.retained, self.storage)?;
         let slot = self.builder.slot_at(shape, site)?;
         let outputs = memory::boxed(std::iter::once((slot, shape)), self.retained, self.storage)?;
-        let mut instruction = self.builder.instruction(InstructionInput {
-            operation,
-            inputs,
-            outputs,
-            children,
-            site,
-            origin: self.original.occurrence(),
-        })?;
+        let constructor_tag = match &source {
+            Some(InstructionSource::Union(tag, _)) => Some(*tag),
+            _ => None,
+        };
+        let mut instruction = self.builder.instruction_with_constructor(
+            InstructionInput {
+                operation,
+                inputs,
+                outputs,
+                children,
+                site,
+                origin: self.original.occurrence(),
+            },
+            constructor_tag,
+        )?;
         match source {
             Some(InstructionSource::Application(CheckedTerm::Application {
                 operation,
@@ -637,8 +859,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             Some(InstructionSource::DecisiveValue(operation)) => {
                 instruction.synthesized_control = Some(operation);
             }
-            Some(InstructionSource::Union(tag, payload)) => {
-                instruction.constructor_tag = Some(tag);
+            Some(InstructionSource::Union(_, payload)) => {
                 instruction.checked_operands = Some(payload);
             }
             Some(InstructionSource::Application(_)) => return Err(self.invalid()),

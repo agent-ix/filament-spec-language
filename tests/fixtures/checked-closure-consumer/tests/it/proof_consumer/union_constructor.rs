@@ -17,13 +17,25 @@ fn declaration_site(
 #[test]
 #[trace("FSpec-FR-840-AC-2", "FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn generated_union_constructor_reifies_the_original_arm_and_payload() {
+    check_union_constructor("Figure::Circle(radius)", false);
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn generated_union_constructor_accepts_a_site_free_region_parameter() {
+    check_union_constructor("let local = radius in Figure::Circle(local)", true);
+}
+
+fn check_union_constructor(body: &str, captures_payload: bool) {
     let (bounds, storage) = execution();
-    let source = r#"language "ix:native" edition "1-draft";
+    let source = format!(
+        r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
-union Figure { Empty, Circle(Integer), Rect(Integer, Integer) }
-function circle using v(radius: Integer): Figure pure { Figure::Circle(radius) }
-"#;
-    let compilation = compile_fixture(source, None, &bounds, &storage);
+union Figure {{ Empty, Circle(Integer), Rect(Integer, Integer) }}
+function circle using v(radius: Integer): Figure pure {{ {body} }}
+"#
+    );
+    let compilation = compile_fixture(&source, None, &bounds, &storage);
     let package = read_fixture(&compilation, None);
     let identities = SourceWitnessSupplier::new(compilation.package().shared_emission())
         .supply(&package, &bounds, &storage)
@@ -65,6 +77,7 @@ function circle using v(radius: Integer): Figure pure { Figure::Circle(radius) }
             &row.type_handle,
             Nominal::Sum(SumDeclaration::Union(declaration), &arms),
         )),
+        quantity_scope: None,
     };
     let function = package
         .resolved_graph()
@@ -117,12 +130,21 @@ function circle using v(radius: Integer): Figure pure { Figure::Circle(radius) }
     let prepared = prepare_member(&member, &bounds, &storage).unwrap();
     let program = prepared.program();
     let goal = program.goals().next().unwrap();
-    let construct = program.blocks()[goal.block().ordinal() as usize]
-        .body()
+    let construct = program
+        .blocks()
         .iter()
+        .flat_map(|block| block.body())
         .find(|instruction| matches!(instruction.operation(), Op::Construct(_)))
         .unwrap();
-    assert_eq!(construct.site(), goal.site());
+    assert_eq!(construct.site() == goal.site(), !captures_payload);
+    let [payload] = construct.inputs() else {
+        panic!("the original Circle arm has one payload");
+    };
+    assert_eq!(payload.site().is_none(), captures_payload);
+    let [(output, _)] = construct.outputs() else {
+        panic!("the constructor produces one union");
+    };
+    assert_eq!(output.site(), Some(construct.site()));
     assert_eq!(construct.constructor_tag().unwrap().position(), 1);
     let result = goal
         .evaluate(|_, _| Eval::Val(Value::Integer(7_i64.into()), ()))

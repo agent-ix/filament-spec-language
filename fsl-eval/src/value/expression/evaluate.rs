@@ -93,11 +93,11 @@ use filament_semantic_value::enumeration::{compare_enum, EnumMemberIndex};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use filament_semantic_value::quantity::{
-    compare_quantity, convert_quantity, evaluate_quantity_unit, ConvertedValue, QuantityOperation,
-    QuantityTarget, UnitScope,
+    compare_quantity, evaluate_quantity_unit, QuantityOperation, UnitScope,
 };
 use filament_semantic_value::relationship_extent::Resolution;
 use filament_semantic_value::semantic_node::IDENTITY_LIMITS;
+use fsl_eval_kernel::quantity_conversion::{self, QuantityConversionError};
 use fsl_foundation::diagnostic::{kernel_refusal_record, Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::model::key::PopulationKey;
@@ -732,28 +732,6 @@ fn diagnostic_filled<T: Clone>(
     diagnostic_reserve_additional(&mut values, count)?;
     values.resize(count, value);
     Ok(values)
-}
-
-/// A bounded copy of a carried quantity's carrier: each bound is copied
-/// under the caller's bounds and storage.
-fn carrier_copy(
-    carrier: &filament_exact::QuantityCarrier,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> Result<filament_exact::QuantityCarrier, Stop> {
-    use filament_exact::QuantityCarrier;
-    Ok(match carrier {
-        QuantityCarrier::Decimal(decimal) => {
-            QuantityCarrier::Decimal(decimal.checked_copy(bounds, storage)?)
-        }
-        QuantityCarrier::Integer { domain, rounding } => QuantityCarrier::Integer {
-            domain: domain.checked_copy(bounds, storage)?,
-            rounding: *rounding,
-        },
-        QuantityCarrier::Rational(domain) => {
-            QuantityCarrier::Rational(domain.checked_copy(bounds, storage)?)
-        }
-    })
 }
 
 fn native_allocation_halt(requested: usize) -> Halt {
@@ -5543,16 +5521,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 elements,
             } => {
                 let occurrences = self.pop_many(elements.len())?;
-                admit_occurrences(
-                    self.ctx.bounds(),
-                    u64::try_from(occurrences.len()).unwrap_or(u64::MAX),
-                )?;
-                let value = into_stop(form(
-                    collection_type,
-                    occurrences,
-                    self.ctx.bounds(),
-                    self.ctx.builder(),
-                ))?;
+                let value = collections::literal(collection_type, occurrences, self.ctx)?;
                 self.note_built(node, &value);
                 value
             }
@@ -5902,57 +5871,36 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             return self.convert_to_float(node, &value, *float);
         }
         if carried_conversion {
-            let Value::Quantity(quantity) = &value else {
-                return Err(invariant("carried-quantity-conversion-source-expected"));
-            };
-            let Some(source) = self.units.resolve(quantity) else {
-                return Err(unresolved_unit());
-            };
-            let (unit_id, target) = if let ValueType::Quantity(unit) = target_type {
-                (unit.clone(), QuantityTarget::Exact)
-            } else if let ValueType::CarriedQuantity(target) = target_type {
-                (
-                    target.unit().clone(),
-                    QuantityTarget::Carried(carrier_copy(
-                        target.carrier(),
-                        self.ctx.bounds(),
-                        self.ctx.builder(),
-                    )?),
-                )
-            } else {
-                return Err(invariant("carried-quantity-conversion-target-expected"));
-            };
-            if !matches!(
+            let conversion = quantity_conversion::convert(
                 source_type,
-                ValueType::Quantity(_) | ValueType::CarriedQuantity(_)
-            ) {
-                return Err(invariant(
-                    "carried-quantity-conversion-source-type-expected",
-                ));
-            }
-            let Some(unit) = self.units.get(unit_id.clone()) else {
-                return Err(unresolved_unit());
-            };
-            let conversion =
-                convert_quantity(source, unit, &target, self.ctx.bounds(), self.ctx.builder())
-                    .map_err(|_| invariant("carried-quantity-conversion-rejected"))?;
-            let conversion = into_stop(conversion)?;
-            if let Some(loss) = conversion.value().loss() {
-                let loss = loss.checked_copy(self.ctx.bounds(), self.ctx.builder())?;
+                target_type,
+                &value,
+                &self.units,
+                self.ctx.bounds(),
+                self.ctx.builder(),
+            )
+            .map_err(|error| match error {
+                QuantityConversionError::Kernel(stop) => Halt::Stop(stop),
+                QuantityConversionError::SourceValue => {
+                    invariant("carried-quantity-conversion-source-expected")
+                }
+                QuantityConversionError::SourceType => {
+                    invariant("carried-quantity-conversion-source-type-expected")
+                }
+                QuantityConversionError::TargetType => {
+                    invariant("carried-quantity-conversion-target-expected")
+                }
+                QuantityConversionError::UnresolvedUnit => unresolved_unit(),
+                QuantityConversionError::IllTyped(_) => {
+                    invariant("carried-quantity-conversion-rejected")
+                }
+            })?;
+            if let Some(loss) = conversion.copy_loss(self.ctx.bounds(), self.ctx.builder())? {
                 self.record(node, || ValueLoss::Decimal(loss))?;
             }
-            let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
-            let magnitude = match conversion.value() {
-                ConvertedValue::Exact(exact) => exact.checked_copy(bounds, storage)?,
-                ConvertedValue::Decimal(result) => result
-                    .value()
-                    .representation()
-                    .to_rational(bounds, storage)?,
-                ConvertedValue::Integer { value, .. } => {
-                    Rational::from_parts(value, &Integer::one(), bounds, storage)?
-                }
-            };
-            return Ok(Value::Quantity(Quantity::new(magnitude, unit_id)));
+            return Ok(Value::Quantity(
+                conversion.into_quantity(self.ctx.bounds(), self.ctx.builder())?,
+            ));
         }
         let converted = convert_exact_scalar(
             self.world.types(),

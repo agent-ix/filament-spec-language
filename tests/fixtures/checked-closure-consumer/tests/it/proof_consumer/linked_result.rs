@@ -58,6 +58,7 @@ fn linked_result_supplies_a_nested_checked_application() {
     let types = OriginalTypes {
         identities: &identities,
         nominal: None,
+        quantity_scope: None,
     };
     let domain = ValueType::Boolean;
     let member = OriginalMember {

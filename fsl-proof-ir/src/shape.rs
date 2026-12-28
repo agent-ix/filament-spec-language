@@ -272,6 +272,17 @@ pub trait ReferenceTypeCatalog: Sync {
         storage: &StorageBudget,
     ) -> Result<bool, Stop>;
 
+    /// Static conformance between declared types, including abstract types.
+    fn conforms_declared(
+        &self,
+        actual: &EffectiveId,
+        expected: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        self.conforms(actual, expected, bounds, storage)
+    }
+
     /// Visit every concrete type in the original finite declaration catalog.
     ///
     /// False denotes an owner that cannot supply a complete census.
@@ -513,6 +524,29 @@ impl<'a> ReferenceDomain<'a> {
     /// The original population that owns the identity.
     pub const fn population(&self) -> &'a PopulationId {
         self.population
+    }
+
+    pub(crate) fn admits_upcast(
+        &self,
+        target: &Self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<bool>, Stop> {
+        let (Some(source), Some(destination)) = (self.source, target.source) else {
+            return Ok(None);
+        };
+        bounds.poll()?;
+        if self.population != target.population || !std::ptr::eq(source.types, destination.types) {
+            return Ok(Some(false));
+        }
+        source
+            .types
+            .conforms_declared(self.target, target.target, bounds, storage)
+            .map(Some)
+    }
+
+    pub(crate) fn with_target(self, target: &'a EffectiveId) -> Self {
+        Self { target, ..self }
     }
 
     /// Original declared member types and universes, including abstract bases.
@@ -811,6 +845,24 @@ mod tests {
             .unwrap()
         };
         let domain = ReferenceDomain::project_members(&model.base, &population, &declared, &model);
+        let child = ReferenceDomain::project_members(&model.child, &population, &declared, &model);
+        assert_eq!(
+            child.admits_upcast(&domain, &bounds, &storage).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            domain.admits_upcast(&child, &bounds, &storage).unwrap(),
+            Some(false)
+        );
+        let foreign_population = PopulationId::construct(node("other"), &bounds, &storage).unwrap();
+        let foreign_domain =
+            ReferenceDomain::project_members(&model.base, &foreign_population, &declared, &model);
+        assert_eq!(
+            child
+                .admits_upcast(&foreign_domain, &bounds, &storage)
+                .unwrap(),
+            Some(false)
+        );
         assert_eq!(domain.declared_types(), Some(declared.as_slice()));
         let mut ranked = Vec::new();
         assert!(domain

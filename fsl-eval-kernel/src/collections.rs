@@ -8,7 +8,7 @@
 use ix_trace_rs::implements;
 use std::cmp::Ordering;
 
-use filament_checked::node::Visit;
+pub use filament_checked::node::Visit;
 use filament_exact::{
     compare_keys, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
     form, form_grouped, member_equal, Bounds, CollectionKind, CollectionType, CollectionValue,
@@ -69,6 +69,27 @@ impl From<Stop> for ValueCollectionHalt {
     fn from(stop: Stop) -> Self {
         Self::Stop(stop)
     }
+}
+
+/// Form a collection literal from its evaluated, caller-typed occurrences.
+///
+/// # Errors
+/// The original occurrence bound or Exact construction stop.
+pub fn literal(
+    collection_type: &CollectionType,
+    occurrences: Vec<Value>,
+    ctx: &impl Scope,
+) -> Result<Value, Stop> {
+    admit_occurrences(
+        ctx.bounds(),
+        u64::try_from(occurrences.len()).unwrap_or(u64::MAX),
+    )?;
+    into_stop(form(
+        collection_type,
+        occurrences,
+        ctx.bounds(),
+        ctx.builder(),
+    ))
 }
 
 /// `size(collection)`.

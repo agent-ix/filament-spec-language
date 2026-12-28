@@ -5,6 +5,235 @@ use super::*;
 
 #[test]
 #[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_collection_sum_uses_the_exact_native_accumulator() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function total using v(items: Sequence<Integer>[0, 3]): Integer pure {
+    sum<Integer>(element in items: element)
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+        for (items, expected) in [(&[][..], 0_i64), (&[7_i64, -3, 7][..], 11)] {
+            let evaluated = goal
+                .evaluate(|_, site| {
+                    let ValueType::Collection(domain) = site.read().domain() else {
+                        panic!("the original input is a sequence");
+                    };
+                    let filament_exact::Outcome::Completed(argument) = form_collection(
+                        domain,
+                        items
+                            .iter()
+                            .map(|value| Value::Integer(Integer::from(*value)))
+                            .collect(),
+                        &bounds,
+                        &storage,
+                    ) else {
+                        panic!("the input sequence is admitted");
+                    };
+                    Eval::Val(argument, ())
+                })
+                .unwrap();
+            assert!(
+                matches!(evaluated, Eval::Val(GoalValue::Defined(Value::Integer(value)), ()) if value == Integer::from(expected))
+            );
+        }
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_collection_map_returns_each_reached_element_in_order() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function invert using v(items: Sequence<Boolean>[0, 3]): Sequence<Boolean>[0, 3] pure {
+    map(element in items: not element)
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+        let actual = goal
+            .evaluate(|_, site| {
+                let ValueType::Collection(domain) = site.read().domain() else {
+                    panic!("the original input is a sequence");
+                };
+                let filament_exact::Outcome::Completed(value) = form_collection(
+                    domain,
+                    vec![
+                        Value::Boolean(true),
+                        Value::Boolean(false),
+                        Value::Boolean(true),
+                    ],
+                    &bounds,
+                    &storage,
+                ) else {
+                    panic!("the fixture sequence is admitted");
+                };
+                Eval::Val(value, ())
+            })
+            .unwrap();
+        let Eval::Val(GoalValue::Defined(Value::Collection(result)), ()) = actual else {
+            panic!("map must produce a completed checked collection");
+        };
+        assert!(matches!(
+            result.elements(),
+            [
+                Value::Boolean(false),
+                Value::Boolean(true),
+                Value::Boolean(false)
+            ]
+        ));
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_collection_quantifier_repeats_the_body_and_short_circuits_before_a_stop() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function allPositive using v(items: Sequence<Integer>[0, 4]): Boolean pure {
+    forall(element in items: if element < 0 then false else 8 div element > 0)
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+        let program = goal.program();
+        let iteration = program
+            .blocks()
+            .iter()
+            .flat_map(|block| block.body())
+            .find(|instruction| matches!(instruction.operation(), Op::Iterate(_, _)))
+            .expect("the original forall has one checked iteration");
+        let Op::Iterate(bound, law) = iteration.operation() else {
+            unreachable!()
+        };
+        assert_eq!(program.bound(bound.ordinal()).unwrap().0, *bound);
+        assert!(
+            matches!(program.law(*law), Some(fsl_proof_ir::law::Law::Catalog(law))
+            if law.collection_visit() == Some(fsl_proof_ir::law::CollectionVisit::Forall))
+        );
+        let [(body, captures)] = iteration.children() else {
+            panic!("one explicitly bound query body");
+        };
+        let params = program.blocks()[body.ordinal() as usize].params();
+        assert_eq!(params.len(), captures.len() + 1);
+        assert!(params.last().unwrap().0.site().is_none());
+
+        let read = program
+            .site_instructions()
+            .find(|instruction| matches!(instruction.operation(), Op::Read))
+            .unwrap();
+        let ValueType::Collection(domain) = read.site().unwrap().read().domain() else {
+            panic!("the parameter has its declared collection type");
+        };
+        for (items, expected) in [
+            (&[][..], Some(true)),
+            (&[2_i64, 1][..], Some(true)),
+            (&[2, -1, 0][..], Some(false)),
+            (&[2, 0, -1][..], None),
+        ] {
+            let filament_exact::Outcome::Completed(argument) = form_collection(
+                domain,
+                items
+                    .iter()
+                    .map(|value| Value::Integer(Integer::from(*value)))
+                    .collect(),
+                &bounds,
+                &storage,
+            ) else {
+                panic!("fixture collection must admit")
+            };
+            let result = goal
+                .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds, &storage).unwrap(), ()))
+                .unwrap();
+            match expected {
+                Some(expected) => assert!(
+                    matches!(result, Eval::Val(GoalValue::Defined(Value::Boolean(actual)), ()) if actual == expected)
+                ),
+                None => assert!(
+                    matches!(result, Eval::Undefined(reached, _) if reached != iteration.site())
+                ),
+            }
+        }
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
+fn generated_sequence_literal_preserves_the_original_operand_order() {
+    let (bounds, storage) = execution();
+    let source = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function threeItems using v(item: Boolean): Sequence<Boolean>[3, 3] pure {
+    sequence[item, false, item]
+}
+"#;
+    let compiled = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compiled, None);
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
+        let program = goal.program();
+        let constructor = program
+            .site_instructions()
+            .find(|instruction| {
+                matches!(
+                    instruction.operation(),
+                    Op::Apply(id) if matches!(
+                        program.law(*id),
+                        Some(fsl_proof_ir::law::Law::Catalog(law))
+                            if law.operation() == fsl_proof_ir::law::OperationId::CollectionSequence
+                    )
+                )
+            })
+            .expect("the original sequence application");
+        let [first, _, third] = constructor.inputs() else {
+            panic!("the original sequence has three ordered operands");
+        };
+        assert_eq!(first, third);
+        let ValueType::Collection(target) = constructor.site().unwrap().read().domain() else {
+            panic!("the sequence retains its checked result type");
+        };
+        let native =
+            fsl_eval::context::EvalContext::route_root_with_owner(&bounds, storage.clone());
+        let Eval::Val(GoalValue::Defined(result), ()) = goal
+            .evaluate(|_, _| Eval::Val(Value::Boolean(true), ()))
+            .unwrap()
+        else {
+            panic!("the original sequence must complete");
+        };
+        let expected = fsl_eval::value::collections::literal(
+            target,
+            vec![
+                Value::Boolean(true),
+                Value::Boolean(false),
+                Value::Boolean(true),
+            ],
+            &native,
+        )
+        .unwrap();
+        for value in [result, expected] {
+            let Value::Collection(value) = value else {
+                panic!("expected a Sequence");
+            };
+            assert!(matches!(
+                value.elements(),
+                [
+                    Value::Boolean(true),
+                    Value::Boolean(false),
+                    Value::Boolean(true)
+                ]
+            ));
+        }
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
 fn generated_collection_size_matches_native_members_in_each_collection_kind() {
     let (bounds, storage) = execution();
     let native = fsl_eval::context::EvalContext::route_root_with_owner(&bounds, storage.clone());
@@ -21,7 +250,7 @@ fn generated_collection_size_matches_native_members_in_each_collection_kind() {
         );
         let compiled = compile_fixture(&source, None, &bounds, &storage);
         let package = read_fixture(&compiled, None);
-        with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+        with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
             let read = goal
                 .program()
                 .site_instructions()
@@ -30,6 +259,13 @@ fn generated_collection_size_matches_native_members_in_each_collection_kind() {
             let ValueType::Collection(domain) = read.site().unwrap().read().domain() else {
                 panic!("the checked input must retain its collection domain");
             };
+            assert!(goal.program().bounds().sizes().is_empty());
+            let (bound, size) = goal
+                .program()
+                .bound(0)
+                .expect("the original collection bound");
+            assert_eq!(bound.ordinal(), 0);
+            assert_eq!(size, Size::Finite(domain.bound().unwrap()));
             let formed = filament_exact::form_collection(
                 domain,
                 vec![Value::Boolean(true), Value::Boolean(true)],
@@ -67,7 +303,7 @@ function hasTrue using v(items: Bag<Boolean>[0, 3]): Boolean pure { contains(ite
 "#;
     let compiled = compile_fixture(source, None, &bounds, &storage);
     let package = read_fixture(&compiled, None);
-    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
         let input = goal
             .program()
             .site_instructions()
@@ -111,13 +347,13 @@ fn generated_collection_conversion_preserves_native_order_and_duplicate_removal(
     let (bounds, storage) = execution();
     let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
-function unique using v(items: Sequence<Boolean>[0, 3]): OrderedSet<Boolean>[0, 3] pure {
+function collectUnique using v(items: Sequence<Boolean>[0, 3]): OrderedSet<Boolean>[0, 3] pure {
     convert<OrderedSet<Boolean>[0, 3]>(items)
 }
 "#;
     let compiled = compile_fixture(source, None, &bounds, &storage);
     let package = read_fixture(&compiled, None);
-    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
         let input = goal
             .program()
             .site_instructions()
@@ -181,7 +417,7 @@ function joinItems using v(items: Sequence<Sequence<Boolean>[0, 3]>[0, 3]): Sequ
 "#;
     let compiled = compile_fixture(source, None, &bounds, &storage);
     let package = read_fixture(&compiled, None);
-    with_generated_scalar_goal(&package, &bounds, &storage, |goal, _| {
+    with_witnessed_generated_goal(&compiled, &package, &bounds, &storage, |goal, _| {
         let input = goal
             .program()
             .site_instructions()

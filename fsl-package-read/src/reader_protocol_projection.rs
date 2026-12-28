@@ -5385,8 +5385,12 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     .ok_or_else(|| fault("reader-quantity-conversion-has-checked-operand"))?;
                 let source = self.value_type(operand_id)?;
                 let target = self.value_type(id)?;
-                if !matches!(source, ValueType::Quantity(_))
-                    || !matches!(target, ValueType::Quantity(_))
+                if !matches!(
+                    source,
+                    ValueType::Quantity(_)
+                        | ValueType::BoundedQuantity(_)
+                        | ValueType::CarriedQuantity(_)
+                ) || !matches!(target, ValueType::Quantity(_) | ValueType::CarriedQuantity(_))
                 {
                     return Err(fault("reader-quantity-conversion-has-exact-units").into());
                 }

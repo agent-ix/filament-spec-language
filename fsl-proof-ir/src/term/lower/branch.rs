@@ -92,7 +92,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         };
         let site = self.site_at(path, target.1, target.2)?;
         let result = (site, target.1, target.2);
-        self.open_region(block, result, None)?;
+        self.open_region(block, result, None, &[])?;
         self.enqueue(Step::EndArm)?;
         match demand {
             Demand::Operand(_) => self.enqueue(Step::Visit {
@@ -111,11 +111,17 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         block: BlockId,
         result: Target<'a>,
         binding: Option<Slot>,
+        dynamic: &[ShapeId],
     ) -> Result<(), ProofRefusal<'a>> {
         let mut buffered = Vec::new();
         let mut lease = self.storage.reserve(0)?;
         let count = self.inputs.len() + self.locals.len() + usize::from(binding.is_some());
-        memory::reserve(&mut buffered, count, &mut lease, self.storage)?;
+        memory::reserve(
+            &mut buffered,
+            count + dynamic.len(),
+            &mut lease,
+            self.storage,
+        )?;
         for position in 0..count {
             self.bounds.poll()?;
             let parent = capture(
@@ -129,6 +135,11 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             memory::reserve(&mut self.builder.slots, 1, self.retained, self.storage)?;
             let slot = self.builder.slot(shape)?;
             buffered.push((slot, shape));
+        }
+        for &shape in dynamic {
+            self.bounds.poll()?;
+            memory::reserve(&mut self.builder.slots, 1, self.retained, self.storage)?;
+            buffered.push((self.builder.slot(shape)?, shape));
         }
         let params = memory::boxed(buffered.into_iter(), self.retained, self.storage)?;
         memory::push(
@@ -193,7 +204,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
 
 fn capture(
     inputs: &[Input<'_>],
-    locals: &[(&CheckedNodeId, Operand<'_>)],
+    locals: &[(Option<&CheckedNodeId>, Operand<'_>)],
     arm: Option<&Arm<'_>>,
     binding: Option<Slot>,
     position: usize,

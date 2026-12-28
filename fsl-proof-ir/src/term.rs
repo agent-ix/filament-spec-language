@@ -243,6 +243,15 @@ pub struct Bounds {
     steps: Option<u64>,
 }
 
+fn declared_size(shape: &Shape<'_>) -> Option<Size> {
+    match shape {
+        Shape::Seq { size, .. } | Shape::Map { size, .. } | Shape::Population { cap: size, .. } => {
+            Some(*size)
+        }
+        _ => None,
+    }
+}
+
 impl Bounds {
     /// Retain the admitted widths, size bounds and requested depth and steps.
     pub fn admit(
@@ -829,8 +838,8 @@ pub enum Op {
     Branch,
     /// Evaluate one alternative selected by a checked tag.
     Switch(Box<[crate::shape::Tag]>),
-    /// Traverse the admitted extent with explicit body and exit.
-    Iterate(BoundId),
+    /// Traverse the admitted extent with its original cardinality, law and body.
+    Iterate(BoundId, LawId),
     /// Invoke the original selected call.
     Call(CallId),
     /// Project one observation at its original phase.
@@ -854,7 +863,8 @@ pub enum Op {
 /// An ordered typed output slot.
 pub type TypedSlot = (Slot, ShapeId);
 
-/// A child block with its arguments in the declared entry order.
+/// A child block with its captured arguments in the declared entry order.
+/// An iteration's formal element follows these arguments in the child block.
 pub type Child = (BlockId, Box<[Slot]>);
 
 #[derive(Debug)]
@@ -1089,24 +1099,24 @@ impl<'a> Program<'a> {
 
     /// Borrow an original checked size in the program's bound arena.
     pub fn bound(&self, position: u32) -> Option<(BoundId, Size)> {
-        let size = *self.bounds.sizes.get(position as usize)?;
-        let declared = self
-            .shapes
+        self.indexed_bounds().nth(position as usize)
+    }
+
+    /// All checked size bounds in the original shape arena order.
+    pub fn indexed_bounds(&self) -> impl Iterator<Item = (BoundId, Size)> + '_ {
+        self.shapes
             .iter()
-            .filter_map(|shape| match shape {
-                Shape::Seq { size: declared, .. }
-                | Shape::Map { size: declared, .. }
-                | Shape::Population { cap: declared, .. } => Some(*declared),
-                _ => None,
+            .filter_map(declared_size)
+            .enumerate()
+            .map(|(index, size)| {
+                (
+                    BoundId {
+                        arena: self.id.arena,
+                        index: index as u32,
+                    },
+                    size,
+                )
             })
-            .nth(position as usize)?;
-        (declared == size).then_some((
-            BoundId {
-                arena: self.id.arena,
-                index: position,
-            },
-            size,
-        ))
     }
     /// Every interned shape in arena order.
     pub fn shapes(&self) -> &[Shape<'a>] {
@@ -1793,10 +1803,31 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
 
     /// Select a declared cardinality bound from the original bounds.
     pub fn bound(&self, index: u32) -> Option<BoundId> {
-        self.bounds.sizes.get(index as usize)?;
+        self.shapes
+            .iter()
+            .flatten()
+            .filter_map(declared_size)
+            .nth(index as usize)?;
         Some(BoundId {
             arena: self.arena,
             index,
+        })
+    }
+
+    fn shape_bound(&self, shape: ShapeId) -> Option<BoundId> {
+        if shape.arena != self.arena {
+            return None;
+        }
+        let source = self.shapes.get(shape.index as usize)?.as_ref()?;
+        declared_size(source)?;
+        let index = self.shapes[..shape.index as usize]
+            .iter()
+            .flatten()
+            .filter_map(declared_size)
+            .count();
+        Some(BoundId {
+            arena: self.arena,
+            index: u32::try_from(index).ok()?,
         })
     }
 
@@ -1925,6 +1956,14 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         &self,
         input: InstructionInput<'a>,
     ) -> Result<Instruction<'a>, Diagnostic<'a>> {
+        self.instruction_with_constructor(input, None)
+    }
+
+    fn instruction_with_constructor(
+        &self,
+        input: InstructionInput<'a>,
+        constructor_tag: Option<crate::shape::Tag>,
+    ) -> Result<Instruction<'a>, Diagnostic<'a>> {
         self.require_origin(input.origin)?;
         self.require(input.site.arena, input.site.index, self.sites.len())?;
         for slot in &input.inputs {
@@ -1936,14 +1975,16 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         if matches!(
             &input.operation,
             Op::Construct(_) | Op::Select(_) | Op::Call(_) | Op::Observe(_)
-        ) && input
-            .inputs
-            .iter()
-            .copied()
-            .chain(input.outputs.iter().map(|(slot, _)| *slot))
-            .any(|slot| slot.site().is_none())
-        {
-            return Err(self.diagnostic(DiagnosticCode::MissingMember));
+        ) {
+            let missing_output_site = input.outputs.iter().any(|(slot, _)| slot.site().is_none());
+            // Checked union payloads may be owned by region parameters. The
+            // lowerer validates their exact types and the block checks dominance.
+            let requires_input_sites = constructor_tag.is_none();
+            if missing_output_site
+                || (requires_input_sites && input.inputs.iter().any(|slot| slot.site().is_none()))
+            {
+                return Err(self.diagnostic(DiagnosticCode::MissingMember));
+            }
         }
         for (block, arguments) in &input.children {
             self.require(block.arena, block.index, self.blocks.len())?;
@@ -1962,7 +2003,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             checked_operands: None,
             checked_application: None,
             synthesized_control: None,
-            constructor_tag: None,
+            constructor_tag,
         })
     }
 
@@ -1998,7 +2039,22 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             Op::Select(id) => self.require(id.arena, id.index, self.fields.len()),
             Op::Apply(id) => self.require(id.arena, id.index, self.laws.len()),
             Op::Call(id) => self.check_call(*id, entry, input),
-            Op::Iterate(id) => self.require(id.arena, id.index, self.bounds.sizes.len()),
+            Op::Iterate(bound, law) => {
+                self.require(law.arena, law.index, self.laws.len())?;
+                let [source] = input.inputs.as_ref() else {
+                    return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
+                };
+                if children == 1
+                    && input.outputs.len() == 1
+                    && matches!(operand, Some(Shape::Seq { .. }))
+                    && self.shape_bound(self.slots[source.index as usize]) == Some(*bound)
+                    && matches!(&self.laws[law.index as usize], Law::Catalog(law) if law.collection_visit().is_some())
+                {
+                    Ok(())
+                } else {
+                    Err(self.diagnostic(DiagnosticCode::InvalidProgram))
+                }
+            }
             Op::Assert(id)
                 if effect_only && (boolean || self.kind.completion_goal() && operand.is_some()) =>
             {

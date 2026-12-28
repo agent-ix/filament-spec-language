@@ -67,7 +67,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         let child = self.child(Some(initializer.slot))?;
         let site = self.site_at(body, target.1, target.2)?;
         let body_result = (site, target.1, target.2);
-        self.open_region(child.0, body_result, Some(initializer.slot))?;
+        self.open_region(child.0, body_result, Some(initializer.slot), &[])?;
         let (formal, _) = self
             .arms
             .last()
@@ -77,7 +77,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         memory::push(
             &mut self.locals,
             (
-                binder,
+                Some(binder),
                 Operand {
                     slot: formal,
                     domain: initializer.domain,
@@ -113,7 +113,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         if !self
             .locals
             .pop()
-            .is_some_and(|(active, _)| std::ptr::eq(active, binder))
+            .is_some_and(|(active, _)| active.is_some_and(|node| std::ptr::eq(node, binder)))
         {
             return Err(self.invalid());
         }

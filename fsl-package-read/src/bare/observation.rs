@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_contract_model::CheckedTerm;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeOwner, CheckedOccurrenceRole, CheckedPackageV2, RequirementItemRow,
     RequirementRecord, SelectedExactIdentities, SelectedExactIdentity,
@@ -650,12 +651,35 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         self.declarations.exact_identities()
     }
 
+    fn quantity_scope(
+        &self,
+        package: &'a CheckedPackageV2,
+    ) -> Option<(
+        &'a filament_semantic_value::declaration::TypeEnvironment,
+        &'a filament_semantic_value::quantity::UnitScope<'a>,
+    )> {
+        if !std::ptr::eq(package, self.original.package) {
+            return None;
+        }
+        self.declarations.quantity_scope(package)
+    }
+
     fn inferred_type(
         &self,
         package: &'a CheckedPackageV2,
         subject: &CheckedNodeId,
     ) -> Option<&'a ValueType> {
         self.declarations.inferred_type(package, subject)
+    }
+
+    fn query_binder(
+        &self,
+        original: Occurrence<'a>,
+        query: &'a CheckedTerm,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<&'a CheckedNodeId>, ProofRefusal<'a>> {
+        crate::original_query_binder(original, query, bounds, storage)
     }
 
     fn nominal(&self, key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
@@ -1139,6 +1163,16 @@ impl ReferenceTypeCatalog for PreparedProtocolModel {
         if self.model.is_abstract(declaration) {
             return Ok(false);
         }
+        self.model.types.conforms(actual, expected, bounds, storage)
+    }
+
+    fn conforms_declared(
+        &self,
+        actual: &EffectiveId,
+        expected: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
         self.model.types.conforms(actual, expected, bounds, storage)
     }
 

@@ -217,11 +217,101 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                     },
                     _ => false,
                 };
-                for (child, arguments) in &instruction.children {
+                for (position, (child, arguments)) in instruction.children.iter().enumerate() {
                     bounds.poll()?;
                     let child = &blocks[child.index as usize];
                     let parameters = child.params();
-                    if parameters.len() != arguments.len() {
+                    let dynamic = if let Op::Iterate(_, law) = instruction.operation() {
+                        let Law::Catalog(law) = &self.laws[law.index as usize] else {
+                            return Err(invalid.into());
+                        };
+                        let [source] = instruction.inputs() else {
+                            return Err(invalid.into());
+                        };
+                        let source = self.slots[source.index as usize];
+                        let Shape::Seq { elem, .. } = &shapes[source.index as usize] else {
+                            return Err(invalid.into());
+                        };
+                        let [result] = child.exit().inputs() else {
+                            return Err(invalid.into());
+                        };
+                        let result_shape = self.slots[result.index as usize];
+                        let result_domain = &shapes[result_shape.index as usize];
+                        let output = instruction.outputs()[0].1;
+                        let valid_result = if law.collection_visit()
+                            == Some(crate::law::CollectionVisit::Map)
+                        {
+                            let Shape::Seq { elem, .. } = &shapes[output.index as usize] else {
+                                return Err(invalid.into());
+                            };
+                            match (
+                                self.shape_domains[elem.index as usize],
+                                self.shape_domains[result_shape.index as usize],
+                            ) {
+                                (Some(expected), Some(actual)) => {
+                                    expected.try_eq_bounded(actual, bounds, owner)?
+                                }
+                                _ => false,
+                            }
+                        } else if law.collection_visit() == Some(crate::law::CollectionVisit::Sum) {
+                            match (
+                                self.shape_domains[result_shape.index as usize],
+                                self.shape_domains[output.index as usize],
+                            ) {
+                                (Some(summand), Some(total)) => {
+                                    law.admits_exact_sum(summand, total)
+                                }
+                                _ => false,
+                            }
+                        } else {
+                            matches!(result_domain, Shape::Bool)
+                        };
+                        if !instruction
+                            .checked_application()
+                            .is_some_and(|checked| std::ptr::eq(checked, law.checked()))
+                            || !matches!(child.exit().operation(), Op::Return)
+                            || !valid_result
+                            || !parameters
+                                .last()
+                                .is_some_and(|(slot, shape)| slot.site().is_none() && shape == elem)
+                        {
+                            return Err(invalid.into());
+                        }
+                        1
+                    } else if let Op::Switch(tags) = instruction.operation() {
+                        let [source] = instruction.inputs() else {
+                            return Err(invalid.into());
+                        };
+                        let source = self.slots[source.index as usize];
+                        if let Shape::Sum { arms, .. } = &shapes[source.index as usize] {
+                            let tag = tags[position];
+                            let arm = arms.get(tag.position() as usize).ok_or(invalid)?;
+                            let formals = parameters.get(arguments.len()..).ok_or(invalid)?;
+                            if arm.tag() != tag
+                                || !arm.clock_places().is_empty()
+                                || !instruction.checked_application().is_some_and(|checked| {
+                                    checked.read().ok().and_then(|value| {
+                                        OperationId::from_identity(value.identity)
+                                    }) == Some(OperationId::ControlCase)
+                                })
+                                || formals.len() != arm.payload().len()
+                            {
+                                return Err(invalid.into());
+                            }
+                            for ((slot, shape), field) in formals.iter().zip(arm.payload()) {
+                                bounds.poll()?;
+                                if slot.site().is_some() || *shape != field.shape() {
+                                    return Err(invalid.into());
+                                }
+                            }
+                            formals.len()
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    };
+                    if parameters.len() != arguments.len() + dynamic {
                         return Err(invalid.into());
                     }
                     for ((_, shape), argument) in parameters.iter().zip(arguments.iter()) {
@@ -241,7 +331,8 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                             bounds.poll()?;
                             let result_shape = self.slots[result.index as usize];
                             if result_shape != *shape
-                                && !((binding || matches!(instruction.operation, Op::Branch))
+                                && !((binding
+                                    || matches!(instruction.operation, Op::Branch | Op::Switch(_)))
                                     && instruction.checked_application().is_some()
                                     && Self::same_native_join_domain(
                                         &shapes[result_shape.index as usize],

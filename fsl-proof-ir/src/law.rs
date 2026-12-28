@@ -3,25 +3,64 @@
 
 use filament_contract_model::{CheckedApplicationOperation, LawRole};
 use filament_exact::{
-    divide, evaluate_integer_arithmetic, modulo, order_numbers, Bounds, DivisionMember,
-    DivisionProfile, IeeeExactLoss, IeeeFlags, IntegerArithmetic, IntegerDomain, OrderedOperands,
-    OrderingOperator, Outcome, Refusal, SemanticStop, Stop, StorageBox, StorageBudget, Value,
-    ValueType,
+    divide, evaluate_integer_arithmetic, modulo, order_numbers, Bounds, CollectionKind,
+    DivisionMember, DivisionProfile, IeeeExactLoss, IeeeFlags, IntegerArithmetic, IntegerDomain,
+    OrderedOperands, OrderingOperator, Outcome, Refusal, SemanticStop, Stop, StorageBox,
+    StorageBudget, Value, ValueType,
 };
 use ix_trace_rs::implements;
+
+pub use fsl_eval_kernel::collections::Visit as CollectionVisit;
 
 use crate::term::{Instantiation, Occurrence, Profile, ShapeId};
 
 mod ieee;
+mod quantity;
 use ieee::IeeeConversion;
+use quantity::{QuantityApplication, QuantitySource};
 
 /// An observation retained by a reached scalar primitive in the proof program.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ScalarObservation {
     /// The IEEE operation's nonempty exception flags.
     IeeeFlags(IeeeFlags),
     /// Information lost when converting an IEEE value to an exact rational.
     IeeeExactLoss(IeeeExactLoss),
+    /// Rounding loss retained by the checked quantity's Decimal carrier.
+    DecimalLoss(filament_exact::DecimalLoss),
+}
+
+pub(crate) enum ScalarEvaluation {
+    Value(Value, Option<ScalarObservation>),
+    Quantity(fsl_eval_kernel::quantity_conversion::QuantityConversion),
+}
+
+impl ScalarEvaluation {
+    pub(crate) fn take_observation(
+        &mut self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<ScalarObservation>, Stop> {
+        match self {
+            Self::Value(_, event) => Ok(event.take()),
+            Self::Quantity(conversion) => Ok(conversion
+                .copy_loss(bounds, storage)?
+                .map(ScalarObservation::DecimalLoss)),
+        }
+    }
+
+    pub(crate) fn into_value(
+        self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Value, Stop> {
+        match self {
+            Self::Value(value, _) => Ok(value),
+            Self::Quantity(conversion) => conversion
+                .into_quantity(bounds, storage)
+                .map(Value::Quantity),
+        }
+    }
 }
 
 /// The semantic recipes in ADR-005 §5.2.
@@ -110,6 +149,7 @@ pub struct CatalogLaw<'a> {
     operation: OperationId,
     checked: &'a CheckedApplicationOperation,
     profile: Option<Profile>,
+    quantity: Option<QuantitySource<'a>>,
 }
 
 impl<'a> CatalogLaw<'a> {
@@ -124,6 +164,7 @@ impl<'a> CatalogLaw<'a> {
             operation,
             checked,
             profile: Some(profile),
+            quantity: None,
         })
     }
 
@@ -135,6 +176,7 @@ impl<'a> CatalogLaw<'a> {
             operation,
             checked,
             profile: None,
+            quantity: None,
         };
         law.exact_application()?;
         Some(law)
@@ -147,7 +189,60 @@ impl<'a> CatalogLaw<'a> {
             operation,
             checked,
             profile: None,
+            quantity: None,
         })
+    }
+
+    pub(crate) fn collection_query(checked: &'a CheckedApplicationOperation) -> Option<Self> {
+        let operation = OperationId::from_identity(checked.read().ok()?.identity)?;
+        let law = Self {
+            operation,
+            checked,
+            profile: None,
+            quantity: None,
+        };
+        law.collection_visit()?;
+        Some(law)
+    }
+
+    /// The checked query's native collection visit, when it has a single body binder.
+    pub fn collection_visit(&self) -> Option<CollectionVisit> {
+        match self.operation {
+            OperationId::CollectionCount => Some(CollectionVisit::Count),
+            OperationId::CollectionExists => Some(CollectionVisit::Exists),
+            OperationId::CollectionFilter => Some(CollectionVisit::Filter),
+            OperationId::CollectionForall => Some(CollectionVisit::Forall),
+            OperationId::CollectionMap => Some(CollectionVisit::Map),
+            OperationId::CollectionSumInteger
+            | OperationId::CollectionSumRational
+            | OperationId::CollectionSumDecimal => Some(CollectionVisit::Sum),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn admits_exact_sum(&self, summand: &ValueType, total: &ValueType) -> bool {
+        match self.operation {
+            OperationId::CollectionSumInteger => matches!(
+                (summand, total),
+                (
+                    ValueType::Integer | ValueType::Int(_),
+                    ValueType::Integer | ValueType::Int(_)
+                )
+            ),
+            OperationId::CollectionSumRational => {
+                matches!(
+                    (summand, total),
+                    (ValueType::Rational(_), ValueType::Rational(_))
+                )
+            }
+            OperationId::CollectionSumDecimal => {
+                matches!(
+                    (summand, total),
+                    (ValueType::Decimal(_), ValueType::Decimal(_))
+                )
+            }
+            _ => false,
+        }
     }
 
     /// The operation's original catalog identity.
@@ -165,8 +260,26 @@ impl<'a> CatalogLaw<'a> {
         self.profile
     }
 
-    pub(crate) fn exact_application(&self) -> Option<ExactApplication> {
+    pub(crate) fn bind_quantity(
+        &mut self,
+        domain: &'a ValueType,
+        (types, units): (
+            &'a filament_semantic_value::declaration::TypeEnvironment,
+            &'a filament_semantic_value::quantity::UnitScope<'a>,
+        ),
+    ) {
+        self.quantity = Some(QuantitySource {
+            domain,
+            types,
+            units,
+        });
+    }
+
+    pub(crate) fn exact_application(&self) -> Option<ExactApplication<'a>> {
         match self.operation {
+            OperationId::QuantityConvert => {
+                QuantityApplication::from_checked(self).map(ExactApplication::QuantityConvert)
+            }
             OperationId::IeeeToFloat32
             | OperationId::IeeeToFloat64
             | OperationId::IeeeToRational
@@ -201,7 +314,7 @@ impl<'a> CatalogLaw<'a> {
 
 /// The strict exact operations currently connected to their native evaluator.
 #[derive(Clone, Copy)]
-pub(crate) enum ExactApplication {
+pub(crate) enum ExactApplication<'a> {
     IntegerOrder(OrderingOperator),
     IntegerNegate,
     IntegerBinary(IntegerBinary),
@@ -209,6 +322,9 @@ pub(crate) enum ExactApplication {
     IntegerModulus,
     BooleanNot,
     RationalNarrow,
+    QuantityConvert(QuantityApplication<'a>),
+    ReferenceUpcast,
+    CollectionLiteral(CollectionKind),
     CollectionSize,
     CollectionContains,
     CollectionConvert,
@@ -223,7 +339,7 @@ pub(crate) enum IntegerBinary {
     Multiply,
 }
 
-impl ExactApplication {
+impl ExactApplication<'_> {
     pub(crate) fn admits_domains<'a>(
         self,
         mut operands: impl ExactSizeIterator<Item = &'a ValueType>,
@@ -255,6 +371,31 @@ impl ExactApplication {
                 matches!(result, ValueType::Rational(_))
                     && operands.len() == 1
                     && matches!(operands.next(), Some(ValueType::Rational(_)))
+            }
+            Self::QuantityConvert(conversion) => {
+                operands.len() == 1
+                    && operands
+                        .next()
+                        .is_some_and(|source| conversion.admits(source, result))
+            }
+            Self::ReferenceUpcast => {
+                matches!(result, ValueType::Reference(_))
+                    && operands.len() == 1
+                    && matches!(operands.next(), Some(ValueType::Reference(_)))
+            }
+            Self::CollectionLiteral(kind) => {
+                let ValueType::Collection(target) = result else {
+                    return Ok(false);
+                };
+                if target.kind() != kind {
+                    return Ok(false);
+                }
+                for element in operands {
+                    if !element.try_eq_bounded(target.element(), bounds, storage)? {
+                        return Ok(false);
+                    }
+                }
+                true
             }
             Self::CollectionSize => {
                 is_integer(result)
@@ -304,15 +445,25 @@ impl ExactApplication {
         target: &ValueType,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Option<(Value, Option<ScalarObservation>)>, Stop> {
-        if let Self::Ieee(conversion) = self {
+    ) -> Result<Option<ScalarEvaluation>, Stop> {
+        if let Self::QuantityConvert(conversion) = self {
             let [operand] = operands else {
                 return Ok(None);
             };
             return conversion.evaluate(operand, target, bounds, storage);
         }
+        if let Self::Ieee(conversion) = self {
+            let [operand] = operands else {
+                return Ok(None);
+            };
+            return conversion
+                .evaluate(operand, target, bounds, storage)
+                .map(|result| {
+                    result.map(|(value, observation)| ScalarEvaluation::Value(value, observation))
+                });
+        }
         self.evaluate_value(operands, target, bounds, storage)
-            .map(|result| result.map(|value| (value, None)))
+            .map(|result| result.map(|value| ScalarEvaluation::Value(value, None)))
     }
 
     fn evaluate_value(
@@ -357,6 +508,34 @@ impl ExactApplication {
                 };
             }
             (Self::BooleanNot, [Value::Boolean(value)]) => return Ok(Some(Value::Boolean(!value))),
+            (Self::ReferenceUpcast, [value @ Value::Reference(_)]) => {
+                return value.checked_copy(bounds, storage).map(Some);
+            }
+            (Self::CollectionLiteral(kind), elements) => {
+                let ValueType::Collection(target) = target else {
+                    return Ok(None);
+                };
+                if target.kind() != kind {
+                    return Ok(None);
+                }
+                let mut held = storage.reserve(0)?;
+                let mut occurrences = Vec::new();
+                crate::term::storage::reserve(
+                    &mut occurrences,
+                    elements.len(),
+                    &mut held,
+                    storage,
+                )?;
+                for element in elements {
+                    occurrences.push(element.checked_copy(bounds, storage)?);
+                }
+                return fsl_eval_kernel::collections::literal(
+                    target,
+                    occurrences,
+                    &(bounds, storage),
+                )
+                .map(Some);
+            }
             (Self::CollectionSize, [Value::Collection(collection)]) => {
                 return fsl_eval_kernel::collections::size(collection, &(bounds, storage))
                     .map(Some);
@@ -419,7 +598,7 @@ impl ExactApplication {
     }
 }
 
-const STRICT_EXACT: &[(OperationId, ExactApplication)] = &[
+const STRICT_EXACT: &[(OperationId, ExactApplication<'static>)] = &[
     (OperationId::IntegerNegate, ExactApplication::IntegerNegate),
     (
         OperationId::IntegerAdd,
@@ -454,6 +633,26 @@ const STRICT_EXACT: &[(OperationId, ExactApplication)] = &[
     (
         OperationId::RationalNarrow,
         ExactApplication::RationalNarrow,
+    ),
+    (
+        OperationId::ReferenceUpcast,
+        ExactApplication::ReferenceUpcast,
+    ),
+    (
+        OperationId::CollectionSequence,
+        ExactApplication::CollectionLiteral(CollectionKind::Sequence),
+    ),
+    (
+        OperationId::CollectionSet,
+        ExactApplication::CollectionLiteral(CollectionKind::Set),
+    ),
+    (
+        OperationId::CollectionBag,
+        ExactApplication::CollectionLiteral(CollectionKind::Bag),
+    ),
+    (
+        OperationId::CollectionOrderedSet,
+        ExactApplication::CollectionLiteral(CollectionKind::OrderedSet),
     ),
     (
         OperationId::CollectionSize,
@@ -580,12 +779,13 @@ mod tests {
             ExactApplication::RationalNarrow.evaluate(&[value], &target, &bounds, &storage)
         };
         let reduced = exact(6, 4);
-        let (result, observation) = evaluate(&reduced).unwrap().unwrap();
+        let ScalarEvaluation::Value(result, None) = evaluate(&reduced).unwrap().unwrap() else {
+            panic!("rational narrowing returns an exact result without an observation");
+        };
         assert!(matches!((result, reduced),
             (filament_exact::Value::Rational(result), filament_exact::Value::Rational(reduced))
             if result == reduced
         ));
-        assert!(observation.is_none());
         for outside in [exact(4, 1), exact(3, 4)] {
             assert!(matches!(
                 evaluate(&outside),
