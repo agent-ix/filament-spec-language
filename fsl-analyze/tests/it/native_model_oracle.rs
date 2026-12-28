@@ -964,6 +964,149 @@ fn compiled_postcondition_pages_preserve_live_charge_and_stop_parent() {
 
 #[test]
 #[trace("FR-1070-AC-1")]
+fn compiled_postcondition_range_matches_live_with_empty_and_wide_parents() {
+    const WIDTH: u64 = 512;
+    let mut model = live_fixture_model("test/native-wide-range", &["choose"]);
+    model.fields.push(crate::graph_world::Field {
+        name: "choice",
+        range: Some((0, WIDTH as i64 - 1)),
+        boolean: false,
+    });
+    model.operations[0].modifies = &["choice"];
+    let disabled: [crate::graph_world::Object<'_>; 1] = [("x", &[("flag", 0), ("choice", 0)])];
+    let enabled: [crate::graph_world::Object<'_>; 1] = [("x", &[("flag", 1), ("choice", 0)])];
+    let world = crate::graph_world::World::with_profiles(
+        model,
+        LIVE_FIXTURE_PROFILE,
+        "pre Enabled using v on M::Cell::choose { self.flag }
+         post AnyChoice using v on M::Cell::choose { true }
+         temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }",
+        &[&disabled, &enabled],
+    );
+    let root = TestRoot::new();
+    for limit in [WIDTH, WIDTH + 1, WIDTH + 2] {
+        let mut ctx = root.exec();
+        let (_, native) = prepare_live_fixture(&world, &["x"], limit, &mut ctx);
+        let initial = native.try_initial(&mut ctx).unwrap();
+        let [disabled, enabled] = [false, true].map(|flag| {
+            let state = initial
+                .iter()
+                .find(|state| world.boolean(state, "x", "flag") == flag)
+                .expect("both initial rows are admitted");
+            native
+                .pack_state(state, &ctx)
+                .unwrap()
+                .unwrap()
+                .native_bytes()
+                .to_vec()
+        });
+        let logical_byte_len = enabled.len();
+        let parents = NativeParentRange::new(vec![
+            NativePackedParentRow {
+                ordinal: NativeParentOrdinal(1),
+                packed_state: disabled,
+            },
+            NativePackedParentRow {
+                ordinal: NativeParentOrdinal(5),
+                packed_state: enabled.clone(),
+            },
+            NativePackedParentRow {
+                ordinal: NativeParentOrdinal(9),
+                packed_state: enabled,
+            },
+        ])
+        .unwrap();
+
+        let mut live_rows = Vec::new();
+        let mut live_stop = None;
+        for parent in parents.rows() {
+            let result = native
+                .native_expand_live(
+                    NativeExpansionParent::Packed(&parent.packed_state),
+                    &mut ctx,
+                    &mut |row, _| {
+                        live_rows.push((
+                            parent.ordinal,
+                            NativeRowOrdinal(u128::from(row.ordinal.0 - 1)),
+                            row.post_state,
+                        ));
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            match result {
+                Ok(charges) => assert_eq!(
+                    charges,
+                    if parent.ordinal == NativeParentOrdinal(1) {
+                        1
+                    } else {
+                        WIDTH + 1
+                    }
+                ),
+                Err(stop) => {
+                    live_stop = Some((parent.ordinal, stop));
+                    break;
+                }
+            }
+        }
+
+        for page_size in [17, 127] {
+            let mut range_rows = Vec::new();
+            let verifier = native.native_candidate_phase_verifier().unwrap();
+            let result = native
+                .native_visit_postcondition_range(
+                    &parents,
+                    NativeCandidateRange::new(std::num::NonZeroUsize::new(page_size).unwrap()),
+                    &mut ctx,
+                    &mut |page| {
+                        assert!(!page.rows().is_empty());
+                        assert!(page.rows().len() <= page_size);
+                        let reply = verifier.verify(page)?;
+                        page.validate_reply(&reply).unwrap();
+                        for (row, outcome) in page.rows().iter().zip(reply.outcomes) {
+                            assert_eq!(
+                                outcome.disposition,
+                                NativeCandidatePhaseDisposition::Accepted
+                            );
+                            let post = row.candidate_state.as_ref().unwrap();
+                            range_rows.push((
+                                row.parent,
+                                row.ordinal,
+                                post[..logical_byte_len].to_vec(),
+                            ));
+                        }
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                range_rows, live_rows,
+                "candidate order at page size {page_size}"
+            );
+            if limit == WIDTH {
+                assert_eq!(range_rows.len(), WIDTH as usize - 1);
+                let stop = result.unwrap_err();
+                let (parent, live_stop) = live_stop.as_ref().unwrap();
+                assert_eq!(stop.parent(), Some(*parent));
+                assert_eq!(*parent, NativeParentOrdinal(5));
+                assert_eq!(stop.ordinal(), NativeRowOrdinal(u128::from(WIDTH - 1)));
+                assert_eq!(
+                    stop.expansion_ordinal(),
+                    Some(NativeExpansionOrdinal(WIDTH))
+                );
+                assert_eq!(stop.expansion_ordinal(), Some(live_stop.ordinal));
+                assert_eq!(stop.failure(), &live_stop.failure);
+            } else {
+                assert!(live_stop.is_none());
+                result.unwrap();
+                assert_eq!(range_rows.len(), 2 * WIDTH as usize);
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("FR-1070-AC-1")]
 fn live_packed_expansion_preserves_writes_order_and_adjacent_candidate_limits() {
     let model = crate::graph_world::Model {
         package: "test/native-live-expansion",
@@ -1272,8 +1415,13 @@ fn compiled_postcondition_right_guard_preserves_defined_argument_prefix() {
         let fields = [("flag", 1), ("x", x)];
         let cells = [("cell", fields.as_slice())];
         let world = crate::graph_world::World::from_model_document(
-            model, serde_json::to_vec(&document).unwrap(), LIVE_FIXTURE_PROFILE,
-            "post Keep using v on M::Cell::keep {\n+                 (argument.flag = pre(argument.flag) or pre(self.x) = 0) and self.x <= pre(self.x)\n+             }\n+             temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }\n",
+            model,
+            serde_json::to_vec(&document).unwrap(),
+            LIVE_FIXTURE_PROFILE,
+            "post Keep using v on M::Cell::keep {
+                 (argument.flag = pre(argument.flag) or pre(self.x) = 0) and self.x <= pre(self.x)
+             }
+             temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }\n",
             &[&cells],
             filament_semantic_value::checking::CheckMode::Linked,
         );
@@ -1341,8 +1489,12 @@ fn compiled_postcondition_reads_the_live_slot_of_a_repeated_population_key() {
         .unwrap()
         .push(population);
     let mut world = crate::graph_world::World::from_model_document(
-        model, serde_json::to_vec(&document).unwrap(), LIVE_FIXTURE_PROFILE,
-        "pre Live using v on M::Cell::keep { self.flag and argument.flag }\n+         post Keep using v on M::Cell::keep { self.flag and argument.flag }\n+         temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }\n",
+        model,
+        serde_json::to_vec(&document).unwrap(),
+        LIVE_FIXTURE_PROFILE,
+        "pre Live using v on M::Cell::keep { self.flag and argument.flag }
+         post Keep using v on M::Cell::keep { self.flag and argument.flag }
+         temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }\n",
         &[],
         filament_semantic_value::checking::CheckMode::Linked,
     );
