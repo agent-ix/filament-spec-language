@@ -3481,7 +3481,7 @@ fn aot_body_source_map(
 ) -> Result<std::collections::BTreeMap<String, String>, GenerateRunFailure> {
     use filament_contract_model::CheckedBodyLocationCursorError as CursorError;
 
-    let Some(function) = claim.value_function() else {
+    let Some(function) = claim.value_function_node() else {
         return Ok(std::collections::BTreeMap::new());
     };
     let rows = GeneratePackageRequirementRows::new(package, bounds, storage);
