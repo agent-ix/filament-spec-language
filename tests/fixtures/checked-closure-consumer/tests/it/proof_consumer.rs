@@ -742,6 +742,24 @@ fn check_generated_integer_goal(
     let goal = checked.program().goals().next().unwrap();
     assert_eq!(goal.kind(), GoalKind::Definedness);
     assert!(std::ptr::eq(goal.origin().original(), function));
+    let program = checked.program();
+    let bindings = program.indexed_sites().collect::<Vec<_>>();
+    for instruction in program.site_instructions() {
+        let (id, site) = bindings[instruction.id().ordinal() as usize];
+        assert_eq!(instruction.id(), id);
+        assert!(std::ptr::eq(instruction.site(), site));
+    }
+    let result = program
+        .site_instructions()
+        .find(|instruction| {
+            instruction.id() == goal.site() && matches!(instruction.operation(), Op::Apply(_))
+        })
+        .expect("original result application");
+    let [(result_slot, result_shape)] = result.outputs() else {
+        panic!("the original result has one typed slot")
+    };
+    assert_eq!(*result_slot, goal.condition());
+    assert_eq!(*result_shape, result.site().shape());
     assert!(goal
         .reify(goal.evidence(), Eval::Val(Value::Boolean(true), ()))
         .is_err());

@@ -164,6 +164,7 @@ impl<'a> Occurrence<'a> {
 mod invariant_members;
 mod lower;
 mod producer;
+mod site_bindings;
 pub(crate) mod storage;
 mod validate;
 pub use invariant_members::{invariant_members, InvariantProofMember, InvariantProofMembers};
@@ -173,6 +174,7 @@ mod tests;
 pub use producer::{
     checked_function_parts, checked_operation, prepare_member, CheckedOperation, MemberOrigin,
 };
+pub use site_bindings::SiteInstruction;
 
 /// A declaration represented by its original checked declaration occurrence.
 pub type Declaration<'a> = Occurrence<'a>;
