@@ -31,18 +31,18 @@ filament-walk = { git = "https://github.com/agent-ix/filament-walk", rev = "c8d7
 # repository so IR, RT and CG depend on it without the FSL repo. Only
 # `fsl-semantics` requests `construct` in its manifest; Cargo unifies the
 # feature across the workspace build.
-filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "3a154763a33bbb3f2b0c66390b24dd257bd0490a" }
+filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "7b7ee86de2156e17b72f56bdd6c971b88ad697f5" }
 # ADR-011 §6.1 layer E: the shared evaluation-core interface (FR-262, FR-401),
 # its own repository so RT and CG depend on it without the FSL repo.
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "3a154763a33bbb3f2b0c66390b24dd257bd0490a" }
-filament-eval-corpus = { git = "https://github.com/agent-ix/filament-eval", rev = "3a154763a33bbb3f2b0c66390b24dd257bd0490a" }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "7b7ee86de2156e17b72f56bdd6c971b88ad697f5" }
+filament-eval-corpus = { git = "https://github.com/agent-ix/filament-eval", rev = "7b7ee86de2156e17b72f56bdd6c971b88ad697f5" }
 # Quire's extraction result types (`semantic`), which
 # `fsl-replay` reads and writes and `fsl-source` produces: one pin, one type.
 # The same revision as filament-core-data's extraction frontend below pins,
 # so the lock holds one quire-rs and one agent-ix-semantic-schema.
 quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "0d7ebfb345e376285e614378f26054357f82ddb1", default-features = false }
 # IR-owned staged identity, operation-member, and model-enum witness joins.
-filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "c28fc5478ee43acfc07d0b1143806c0432563b87" }
+filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "ba529ca3b34fd3879d26aaade4d9e53ddafef752" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "b5f44669c5e0a80a5e370d745804d9fc083099d6" }
 # filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
