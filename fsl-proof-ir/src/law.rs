@@ -508,7 +508,10 @@ mod tests {
         };
         let reduced = exact(6, 4);
         let (result, observation) = evaluate(&reduced).unwrap().unwrap();
-        assert_eq!(result, reduced);
+        assert!(matches!((result, reduced),
+            (filament_exact::Value::Rational(result), filament_exact::Value::Rational(reduced))
+            if result == reduced
+        ));
         assert!(observation.is_none());
         for outside in [exact(4, 1), exact(3, 4)] {
             assert!(matches!(

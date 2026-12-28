@@ -1024,17 +1024,18 @@ fn generated_collection_size_matches_native_members_in_each_collection_kind() {
             let filament_exact::Outcome::Completed(Value::Collection(collection)) = formed else {
                 panic!("the fixture's duplicate input forms an admitted {kind}");
             };
-            let expected = fsl_eval::value::collections::size(&collection, &native).unwrap();
-            assert_eq!(
-                expected,
-                Value::Integer(filament_exact::Integer::from(cardinality))
-            );
+            let Value::Integer(expected) =
+                fsl_eval::value::collections::size(&collection, &native).unwrap()
+            else {
+                panic!("native cardinality is an integer");
+            };
+            assert_eq!(expected, filament_exact::Integer::from(cardinality));
             let argument = Value::Collection(collection);
             let result = goal
                 .evaluate(|_, _| Eval::Val(argument.checked_copy(&bounds, &storage).unwrap(), ()))
                 .unwrap();
             assert!(
-                matches!(result, Eval::Val(GoalValue::Defined(value), ()) if value == expected)
+                matches!(result, Eval::Val(GoalValue::Defined(Value::Integer(value)), ()) if value == expected)
             );
         });
     }
