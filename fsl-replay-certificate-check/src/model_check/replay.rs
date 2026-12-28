@@ -40,6 +40,7 @@ use std::collections::BTreeMap;
 
 use crate::certificate::fairness::{check_loop, enablement_constraint};
 use crate::certificate::protocol_fairness::{fairness_set, protocol_constraints, FairnessInputs};
+use filament_checked::model::temporal::Activation;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_contract_model::CheckedSchedulabilityKind;
 use filament_exact::{CancelCause, Stop, ValueType};
@@ -3741,10 +3742,11 @@ fn check_formula<S: SubjectSystem>(
     // formula reads. Do not re-expand its final state just to distinguish an
     // open prefix from a terminally closed trace; that expansion would undo
     // the exact-application replay's avoidance of a wide parameter product.
-    let horizon_covered = formula
-        .clause
-        .horizon()
-        .is_some_and(|horizon| position_of(positions.len().saturating_sub(1)) >= horizon);
+    let horizon_covered = formula.clause.activation() == Activation::Origin
+        && formula
+            .clause
+            .horizon()
+            .is_some_and(|horizon| position_of(positions.len().saturating_sub(1)) >= horizon);
     let open = payload.lasso.is_none()
         && formula.clause.profile().is_bounded()
         && !horizon_covered

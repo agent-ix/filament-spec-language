@@ -1828,13 +1828,29 @@ pub(super) fn apply_exact(
     arguments
         .try_reserve_exact(parameters.len())
         .map_err(|_| room_stop::<(String, Value)>(parameters.len()))?;
-    for ((name, value_type), value) in parameters.iter().zip(values) {
+    for (position, ((name, value_type), value)) in parameters.iter().zip(values).enumerate() {
         let admitted = {
             let mut ctx = walk.ctx();
             value_type.admits(value, ctx.bounds(), ctx.builder())
         }
         .map_err(ExpansionFailure::from_stop)?;
         if !admitted {
+            return Ok(());
+        }
+        if let Some(support) = walk.system.probabilistic.support(
+            application.declaring.clone(),
+            &application.name,
+            position,
+        ) && !support
+            .items
+            .iter()
+            .any(|item| super::probabilistic::same_value(item.value, value))
+        {
+            return Ok(());
+        }
+        if let Value::Reference(reference) = value
+            && !walk.rows.iter().any(|row| row.reference == *reference)
+        {
             return Ok(());
         }
         arguments.push((name.clone(), copied(walk, value)?));

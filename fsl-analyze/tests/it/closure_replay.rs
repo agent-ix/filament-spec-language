@@ -251,6 +251,120 @@ fn replay_entry(
     )
 }
 
+fn each_activation_fixture() -> crate::liveness_support::Fixture {
+    let document = counter::document_with_ranged_parameter();
+    let body = format!(
+        "{}post SetTo using v on M::Counter::setTo {{ self.value = n }}\n",
+        CONTRACT
+    );
+    let activation = "on each (q: M::Counter)";
+    let formula = "always[0,1] holds(c.value = 0)";
+    let (package, clauses) =
+        counter::package_with_activated_clause(&document, &body, "C", activation, formula);
+    let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&package);
+    let unit = counter::unit_text(&(body + &counter::clause_text_on("C", activation, formula)))
+        .into_bytes();
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
+    let initial = vec![documents.start("s0", &[("c", 0)])];
+    crate::liveness_support::Fixture {
+        claims: crate::liveness_support::claims_of(&package),
+        package,
+        temporal_clock_selections,
+        clauses,
+        documents,
+        initial,
+        keys: vec!["c"],
+        unit,
+    }
+}
+
+/// A bounded `on each` clause can open a new window at the last supplied
+/// position even when the prefix length reaches the origin's horizon.
+#[trace("FSpec-FR-331-AC-87")]
+#[test]
+fn each_activation_at_horizon_end_keeps_finite_prefix_open() {
+    let fixture = each_activation_fixture();
+    let (prefix, _) = walk(&fixture, &[("setTo", 0)]);
+    let payload = TemporalCounterexample {
+        initial_state: 0,
+        prefix,
+        over_binding: Some(ModelInstance {
+            population: crate::counter::key("counters"),
+            key: "c".to_owned(),
+        }),
+        fairness: fixture.clauses[0].fairness().to_vec(),
+        kind: CounterexampleKind::Formula,
+        lasso: None,
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    let (cause, ..) = refusal(replay_entry(&fixture, payload, false));
+    assert!(
+        matches!(
+            cause,
+            ModelTraceRefusal::PrefixShort {
+                horizon: 1,
+                positions: 2
+            }
+        ),
+        "{cause:?}"
+    );
+}
+
+/// Exact replay rejects a typed argument outside a random parameter's support.
+#[trace("FSpec-FR-485-AC-18")]
+#[test]
+fn exact_transition_replay_rejects_argument_outside_random_support() {
+    let body = format!(
+        "{}post SetTo using v on M::Counter::setTo {{ self.value = n }}\n\
+         random Counter::setTo(n) ~ {{ 0: 1 }};\n",
+        CONTRACT
+    );
+    let fixture = crate::liveness_support::fixture(
+        counter::document_with_ranged_parameter(),
+        &body,
+        "",
+        "always eventually holds(c.value = 0)",
+        &[("c", 0)],
+    );
+    let system = system(&fixture);
+    let mut exec = TestRoot::new().exec();
+    let initial = system
+        .try_initial(&mut exec)
+        .expect("the initial state is admitted")[0]
+        .clone();
+    let (operation, text) = system
+        .operations()
+        .into_iter()
+        .find(|(_, name, _)| name == "setTo")
+        .map(|(_, name, text)| (name, text))
+        .expect("setTo is declared");
+    let valid = system
+        .successors(&initial, &mut exec)
+        .expect("the state expands")
+        .successors
+        .into_iter()
+        .find(|(transition, _)| transition.operation() == text)
+        .map(|(transition, _)| transition)
+        .expect("the supported setTo value is enabled");
+    assert_eq!(valid.arguments(), [r#"{"type":"integer","value":"0"}"#]);
+    let outside_support = ModelTransition::new(
+        text,
+        valid.receiver().map(str::to_owned),
+        vec![r#"{"type":"integer","value":"1"}"#.to_owned()],
+        filament_canonical::Limits::new(u64::MAX),
+    )
+    .expect("the typed argument is a canonical transition");
+    let cases = system
+        .operation_cases_for_transition(&initial, &outside_support, &|_| true, &mut exec)
+        .expect("exact application checks the supplied transition")
+        .expect("the operation is admitted");
+    assert!(cases.steps.is_empty(), "{operation}: {cases:?}");
+    assert_eq!(cases.enabled, 0, "{operation}: {cases:?}");
+}
+
 /// The reference-literal source route, which bypasses `ModelTraceSubject`.
 fn replay_reference_route(
     fixture: &Fixture,
