@@ -331,6 +331,21 @@ mod tests {
         }
     }
 
+    fn model_input() -> fsl_semantics::model::intake::ModelPackageInput {
+        let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+        let document: serde_json::Value =
+            serde_json::from_slice(bytes).expect("the admitted model fixture is JSON");
+        let mut packages = fsl_semantics::model::intake::ModelPackageInput::new();
+        packages
+            .insert(
+                "acme/orders".to_owned(),
+                fsl_semantics::model::intake::ModelPackageDocument::from_value(document),
+                u64::try_from(bytes.len()).expect("fixture byte count fits"),
+            )
+            .expect("the fixture package identity is unique");
+        packages
+    }
+
     fn package_with_protocol_captures(
         count: usize,
     ) -> (
@@ -341,15 +356,16 @@ mod tests {
         use fsl_semantics::check::PackageDeclarations;
 
         let captures = (0..count)
-            .map(|ordinal| format!("capture capture_{ordinal}: Boolean = input;\n"))
+            .map(|ordinal| format!("capture capture_{ordinal}: M::Widget = input;\n"))
             .collect::<String>();
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile p = \"filament.protocol.finite-global/v1\";\n\
-             record Item {{ ready: Boolean; }}\n\
-             protocol P using p over (input: Boolean) on origin {{\n\
+             profile m = \"filament.model.complete/v1\";\n\
+             model M = \"acme/orders\";\n\
+             protocol P using p over (input: M::Widget) on origin {{\n\
              {captures}\
-             role R on Item;\n\
+             role R on M::Widget;\n\
              run sequence Main {{ }}\n\
              finish Done as (answer: Boolean) {{ true }};\n\
              }}\n"
@@ -369,11 +385,20 @@ mod tests {
         );
         let unit = fsl_forms::build_unit(&parsed).expect("capture scale forms build");
         let (bounds, storage) = crate::term_scan::deep::limits();
+        let packages = model_input();
+        let selected_models = fsl_semantics::model::intake::admit_unit(
+            &unit.selections().models,
+            &packages,
+            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
+        )
+        .unwrap_or_else(|error| panic!("capture model input admits: {error:?}"));
         let graph = PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             "scale".to_owned(),
             unit,
-            Vec::new(),
+            selected_models,
             Vec::new(),
             &bounds,
             &storage,
@@ -397,11 +422,12 @@ mod tests {
     fn protocol_row_read_refusal(mutate: impl FnOnce(&mut serde_json::Value)) -> String {
         let source = "language \"ix:native\" edition \"1-draft\";\n\
              profile p = \"filament.protocol.finite-global/v1\";\n\
-             record Item { ready: Boolean; }\n\
-             protocol P using p over (input: Boolean) on origin {\n\
-             capture first: Boolean = input and true;\n\
-             capture second: Boolean = input or false;\n\
-             role R on Item;\n\
+             profile m = \"filament.model.complete/v1\";\n\
+             model M = \"acme/orders\";\n\
+             protocol P using p over (input: M::Widget) on origin {\n\
+             capture Alpha: M::Widget = input;\n\
+             capture Beta: M::Widget = input;\n\
+             role R on M::Widget;\n\
              run sequence Main { }\n\
              finish Done as (answer: Boolean) { true };\n\
              }\n";
@@ -420,11 +446,20 @@ mod tests {
         );
         let unit = fsl_forms::build_unit(&parsed).expect("mutation forms build");
         let (bounds, storage) = crate::term_scan::deep::limits();
+        let packages = model_input();
+        let selected_models = fsl_semantics::model::intake::admit_unit(
+            &unit.selections().models,
+            &packages,
+            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
+        )
+        .unwrap_or_else(|error| panic!("mutation model input admits: {error:?}"));
         let graph = fsl_semantics::check::PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             "mutations".to_owned(),
             unit,
-            Vec::new(),
+            selected_models,
             Vec::new(),
             &bounds,
             &storage,
@@ -454,11 +489,12 @@ mod tests {
         };
         let identity = fsl_semantics::library::LibraryName::new("mutations")
             .expect("the library name is valid");
+        let packages = model_input();
         let error = match crate::source_read::read_evaluation_emission(
             &package,
             &emission,
             identity,
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &packages,
             fsl_package_base::V2ReadLimits::bounded(1 << 30),
             std::collections::BTreeMap::new(),
             crate::source_read::SourceWitnessSupplier::new(&emission),
@@ -539,7 +575,7 @@ mod tests {
             let cancel = filament_exact::Cancel::new();
             let (view_bounds, view_storage) =
                 read_limits.execution_resources(&filament_exact::Cancel::new());
-            let domain_packages = fsl_semantics::model::intake::ModelPackageInput::new();
+            let domain_packages = model_input();
             let identity = fsl_semantics::library::LibraryName::new("scale")
                 .expect("the library name is valid");
             let mut measurements = None;
