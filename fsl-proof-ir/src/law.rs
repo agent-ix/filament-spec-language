@@ -468,6 +468,8 @@ pub(crate) enum ExactApplication<'a> {
     BooleanEquality(EqualityOperator),
     IntegerEquality(EqualityOperator),
     StringEquality(EqualityOperator),
+    BytesEquality(EqualityOperator),
+    JsonObjectEquality(EqualityOperator),
     UuidEquality(EqualityOperator),
     TimestampEquality(EqualityOperator),
     OptionPresent,
@@ -480,6 +482,7 @@ pub(crate) enum ExactApplication<'a> {
     ReferenceUpcast,
     CollectionLiteral(CollectionKind),
     CollectionSize,
+    BytesLength,
     CollectionContains,
     CollectionConvert,
     CollectionFlatten,
@@ -535,11 +538,15 @@ impl ExactApplication<'_> {
             }
             Self::BooleanEquality(_)
             | Self::StringEquality(_)
+            | Self::BytesEquality(_)
+            | Self::JsonObjectEquality(_)
             | Self::UuidEquality(_)
             | Self::TimestampEquality(_) => {
                 let domain = match self {
                     Self::BooleanEquality(_) => ValueType::Boolean,
                     Self::StringEquality(_) => ValueType::String,
+                    Self::BytesEquality(_) => ValueType::Bytes,
+                    Self::JsonObjectEquality(_) => ValueType::JsonObject,
                     Self::UuidEquality(_) => ValueType::Uuid,
                     Self::TimestampEquality(_) => ValueType::Timestamp,
                     _ => unreachable!("only fixed equality domains select this arm"),
@@ -560,6 +567,11 @@ impl ExactApplication<'_> {
                 result == &ValueType::Boolean
                     && operands.len() == 1
                     && matches!(operands.next(), Some(ValueType::Option(_)))
+            }
+            Self::BytesLength => {
+                result == &ValueType::Integer
+                    && operands.len() == 1
+                    && operands.next() == Some(&ValueType::Bytes)
             }
             Self::OptionValue if operands.len() == 1 => match operands.next() {
                 Some(ValueType::Option(option)) => {
@@ -832,6 +844,11 @@ impl ExactApplication<'_> {
                 Self::StringEquality(operator),
                 [left @ Value::String(_), right @ Value::String(_)],
             )
+            | (Self::BytesEquality(operator), [left @ Value::Bytes(_), right @ Value::Bytes(_)])
+            | (
+                Self::JsonObjectEquality(operator),
+                [left @ Value::JsonObject(_), right @ Value::JsonObject(_)],
+            )
             | (Self::UuidEquality(operator), [left @ Value::Uuid(_), right @ Value::Uuid(_)])
             | (
                 Self::TimestampEquality(operator),
@@ -889,6 +906,9 @@ impl ExactApplication<'_> {
             (Self::CollectionSize, [Value::Collection(collection)]) => {
                 return fsl_eval_kernel::collections::size(collection, &(bounds, storage))
                     .map(Some);
+            }
+            (Self::BytesLength, [Value::Bytes(bytes)]) => {
+                return filament_eval::bytes::length(bytes, &(bounds, storage)).map(Some);
             }
             (Self::CollectionSize, [Value::Map(map)]) => {
                 let size = fsl_eval_kernel::collections::map_size(map);
@@ -1004,6 +1024,23 @@ const STRICT_EXACT: &[(OperationId, ExactApplication<'static>)] = &[
         OperationId::StringNe,
         ExactApplication::StringEquality(EqualityOperator::NotEqual),
     ),
+    (
+        OperationId::BytesEq,
+        ExactApplication::BytesEquality(EqualityOperator::Equal),
+    ),
+    (
+        OperationId::BytesNe,
+        ExactApplication::BytesEquality(EqualityOperator::NotEqual),
+    ),
+    (
+        OperationId::JsonObjectEq,
+        ExactApplication::JsonObjectEquality(EqualityOperator::Equal),
+    ),
+    (
+        OperationId::JsonObjectNe,
+        ExactApplication::JsonObjectEquality(EqualityOperator::NotEqual),
+    ),
+    (OperationId::BytesLength, ExactApplication::BytesLength),
     (
         OperationId::UuidEq,
         ExactApplication::UuidEquality(EqualityOperator::Equal),
