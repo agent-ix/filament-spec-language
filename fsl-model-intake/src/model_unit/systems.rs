@@ -16,7 +16,13 @@ pub(super) fn read_systems_interface(
     interface.wire["kind"]["name"] = json!("interface");
     if let Some(fields) = interface.wire["fields"].as_array_mut() {
         for field in fields {
-            field["multiplicity"]["unique"] = json!(false);
+            let is_collection = field["identity"]
+                .as_str()
+                .and_then(|identity| identity.rsplit('/').next())
+                .is_some_and(|name| interface.collection_fields.contains(name));
+            if !is_collection {
+                field["multiplicity"]["unique"] = json!(false);
+            }
         }
     }
     interface.wire.as_object_mut()?.remove("identityFields");

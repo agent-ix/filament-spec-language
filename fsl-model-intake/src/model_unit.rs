@@ -1760,6 +1760,7 @@ struct ObjectRead {
     additional_types: Vec<Value>,
     /// Generated bounded integer aliases and their authored type spans.
     inline_integers: Vec<(String, Span)>,
+    collection_fields: std::collections::BTreeSet<String>,
     member_names: Vec<(String, Span)>,
     relationship_targets: Vec<(String, Span)>,
     links: ObjectLinks,
@@ -1864,6 +1865,7 @@ fn read_object(
     let mut clauses = Vec::new();
     let mut additional_types = Vec::new();
     let mut inline_integers = Vec::new();
+    let mut collection_fields = std::collections::BTreeSet::new();
     let mut relationship_targets = Vec::new();
     let mut field_links = Vec::new();
     let mut operation_links = Vec::new();
@@ -1969,6 +1971,7 @@ fn read_object(
                 let mut type_reference = None;
                 let mut collection_multiplicity = None;
                 if let Some((ordered, unique)) = collection_flags(&type_name) {
+                    collection_fields.insert(field_name.clone());
                     let collection = read_collection_field_type(
                         tokens,
                         index - 1,
@@ -2154,6 +2157,7 @@ fn read_object(
             wire,
             additional_types,
             inline_integers,
+            collection_fields,
             member_names,
             relationship_targets,
         },
@@ -3341,7 +3345,7 @@ fn read_operation(
                 parsed,
                 &mut additional_types,
                 &mut inline_integers,
-                format!("Option_operation_{owner}_{name}_result"),
+                format!("operation-result-option/{owner}/{name}"),
             )?
         } else if type_name == "Int" {
             let (reference, next) = read_type(index, None)?;

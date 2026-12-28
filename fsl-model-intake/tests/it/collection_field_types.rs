@@ -206,6 +206,7 @@ fn bounded_integer_elements_and_option_operation_results_are_admitted() {
 domain "example/w01";
 object Ring {
   slots: Sequence<Int[0,9]>[2,2];
+  dequeue_result: Option<Boolean>;
   operation dequeue(): Option<Boolean>;
 }
 "#;
@@ -230,13 +231,25 @@ object Ring {
 
     let wire: serde_json::Value = serde_json::from_slice(compiled.bytes()).unwrap();
     let types = wire["types"].as_array().unwrap();
+    let expected_option_identity = "ix://example/w01/operation-result-option/Ring/dequeue";
     let option = types
         .iter()
-        .find(|node| node["kind"] == "option" && node["displayName"] == "Option<Boolean>")
+        .find(|node| node["identity"] == expected_option_identity)
         .expect("operation result Option has exact display name");
     let option_identity = option["identity"].as_str().unwrap();
+    assert_eq!(
+        option_identity,
+        "ix://example/w01/operation-result-option/Ring/dequeue"
+    );
     assert_eq!(option["inner"], "ix://filament/native/Boolean");
     assert_eq!(option["displayName"], "Option<Boolean>");
+    assert!(
+        types.iter().any(|node| {
+            node["identity"] == "ix://example/w01/Option_Ring_dequeue_result"
+                && node["kind"] == "option"
+        }),
+        "field Option identity remains separate from the operation result"
+    );
     assert!(domain.records.iter().any(|record| matches!(
         record,
         DomainPackageRecord::OptionType(found)
@@ -297,11 +310,21 @@ object Ring {
 #[trace("FR-710-AC-24", "TC-1942")]
 #[test]
 fn record_and_interface_collection_fields_use_shared_element_lowering() {
-    for (declaration, owner) in [
-        ("record Row { members: Sequence<Boolean>[2,2]; }", "Row"),
+    for (declaration, owner, fields) in [
         (
-            "interface Ports { members: Sequence<Boolean>[2,2]; }",
+            "record Row { members: Sequence<Boolean>[2,2]; }",
+            "Row",
+            vec![("members", 2, Some(2), true, false)],
+        ),
+        (
+            "interface Ports { sequence: Sequence<Boolean>[2,2]; members: Set<Boolean>[1,4]; ordered: OrderedSet<Boolean>[0,5]; plain: Boolean; }",
             "Ports",
+            vec![
+                ("sequence", 2, Some(2), true, false),
+                ("members", 1, Some(4), false, true),
+                ("ordered", 0, Some(5), true, true),
+                ("plain", 1, Some(1), false, false),
+            ],
         ),
     ] {
         let source = format!(
@@ -326,17 +349,87 @@ fn record_and_interface_collection_fields_use_shared_element_lowering() {
         .expect("FR-154 admits record or interface collection field");
         let domain =
             read_domain_package(selection, &document).expect("admitted records are readable");
-        let field_identity = format!("ix://example/interface/{owner}/members");
+        for (name, lower, upper, ordered, unique) in fields {
+            let field_identity = format!("ix://example/interface/{owner}/{name}");
+            assert!(domain.records.iter().any(|record| matches!(
+                record,
+                DomainPackageRecord::FieldMember(field)
+                    if field.key.node == field_identity
+                        && field.value_type == ValueTypeRef::Native(NativeValueType::Boolean)
+                        && field.multiplicity.lower == lower
+                        && field.multiplicity.upper == upper
+                        && field.multiplicity.ordered == ordered
+                        && field.multiplicity.unique == unique
+            )), "{owner}.{name} retains its lowering flags and bounds");
+        }
+    }
+}
+
+#[trace("FR-710-AC-24", "TC-1942")]
+#[test]
+fn operation_option_identities_are_injective_across_owner_and_name_splits() {
+    let source = r#"language "ix:native" edition "1-draft";
+domain "example/option-identities";
+object Ring_A { operation pop(): Option<Boolean>; }
+object Ring { operation A_pop(): Option<Boolean>; }
+"#;
+    let parsed = fsl_forms::cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:option-result-identities"),
+        "option-identities.fsl",
+        source.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .expect("identity collision fixture parses");
+    let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default())
+        .expect("separately scoped option results compile");
+    let packages = package_input([compiled.bytes()]).expect("document is package input");
+    let (selection, document) = admit(
+        "example/option-identities",
+        &packages,
+        ModelNormalizationLimits::default().intake,
+    )
+    .expect("FR-154 admits both option result nodes");
+    let domain = read_domain_package(selection, &document).expect("admitted records are readable");
+    let wire: serde_json::Value = serde_json::from_slice(compiled.bytes()).unwrap();
+    let expected = [
+        (
+            "Ring_A",
+            "pop",
+            "ix://example/option-identities/operation-result-option/Ring_A/pop",
+        ),
+        (
+            "Ring",
+            "A_pop",
+            "ix://example/option-identities/operation-result-option/Ring/A_pop",
+        ),
+    ];
+    for (owner, operation_name, identity) in expected {
+        let owner_type = wire["types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["identity"] == format!("ix://example/option-identities/{owner}"))
+            .expect("owner object is emitted");
+        let operation = owner_type["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["name"] == operation_name)
+            .expect("operation is emitted");
+        assert_eq!(operation["returns"]["typeRef"], identity);
         assert!(domain.records.iter().any(|record| matches!(
             record,
-            DomainPackageRecord::FieldMember(field)
-                if field.key.node == field_identity
-                    && field.value_type == ValueTypeRef::Native(NativeValueType::Boolean)
-                    && field.multiplicity.lower == 2
-                    && field.multiplicity.upper == Some(2)
-                    && field.multiplicity.ordered
-                    && !field.multiplicity.unique
+            DomainPackageRecord::OperationMember(found)
+                if found.key.node == format!("ix://example/option-identities/{owner}/{operation_name}")
+                    && matches!(found.result.as_ref().map(|result| &result.value_type),
+                        Some(ValueTypeRef::Package(key)) if key.node == identity)
         )));
+        assert!(wire["types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| { node["identity"] == identity && node["kind"] == "option" }));
     }
 }
 
