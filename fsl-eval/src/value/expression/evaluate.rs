@@ -99,6 +99,7 @@ use filament_semantic_value::quantity::{
 use filament_semantic_value::relationship_extent::Resolution;
 use filament_semantic_value::semantic_node::IDENTITY_LIMITS;
 use fsl_eval_kernel::quantity_conversion::{self, QuantityConversionError};
+use fsl_eval_kernel::text_conversion;
 use fsl_foundation::diagnostic::{kernel_refusal_record, Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::model::key::PopulationKey;
@@ -4423,11 +4424,11 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 }
                 let source = self.pop()?;
                 let (value, loss) = text_conversion::convert(
-                    self.world.types(),
-                    &self.units,
+                    Some((self.world.types().units(), &self.units)),
                     target,
                     &source,
-                    self.ctx,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
                 )
                 .map_err(Halt::from)?;
                 if let Some(loss) = loss {
@@ -7910,7 +7911,6 @@ mod invariants;
 mod reference_lookup_tests;
 #[cfg(feature = "test-support")]
 mod recursive_chains;
-mod text_conversion;
 
 /// Convert an admitted text value using the same bounded adapter as checked
 /// expression evaluation.
@@ -7923,7 +7923,14 @@ pub fn convert_text_value(
     source: &Value,
     ctx: &EvalContext<'_>,
 ) -> Result<(Value, Option<ValueLoss>), Stop> {
-    text_conversion::convert(types, &UnitScope::new(types.units()), target, source, ctx)
+    let table = types.units();
+    text_conversion::convert(
+        Some((table, &UnitScope::new(table))),
+        target,
+        source,
+        ctx.bounds(),
+        ctx.builder(),
+    )
 }
 
 mod clock_size;

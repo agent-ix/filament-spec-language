@@ -13,6 +13,7 @@ pub mod quantity_conversion;
 #[cfg(any(test, feature = "test-support"))]
 mod state_key_index;
 pub mod temporal_subject;
+pub mod text_conversion;
 pub(crate) mod timed;
 pub mod value_stop;
 
