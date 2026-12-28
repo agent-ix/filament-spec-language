@@ -257,6 +257,18 @@ pub trait ReferenceTypeCatalog: Sync {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<bool, Stop>;
+
+    /// Visit every concrete type in the original finite declaration catalog.
+    ///
+    /// False denotes an owner that cannot supply a complete census.
+    fn visit_concrete_types<'a>(
+        &'a self,
+        _: &Bounds,
+        _: &StorageBudget,
+        _: &mut dyn FnMut(&'a EffectiveId) -> Result<(), Stop>,
+    ) -> Result<bool, Stop> {
+        Ok(false)
+    }
 }
 
 /// The live key census borrowed from the admitted original snapshot.
@@ -453,6 +465,59 @@ impl<'a> ReferenceDomain<'a> {
     /// The original population that owns the identity.
     pub const fn population(&self) -> &'a PopulationId {
         self.population
+    }
+
+    /// Original declared member types and universes, including abstract bases.
+    pub fn declared_types(&self) -> Option<&'a [(EffectiveId, UniverseId)]> {
+        self.source.map(|source| source.declared)
+    }
+
+    /// Visit the complete finite concrete type and universe rank domain.
+    ///
+    /// The owner visits the original catalog without consulting live object
+    /// keys. A repeated compatible universe is emitted once for each concrete
+    /// type. False means the declaration owner lacks a complete census.
+    pub fn visit_concrete_members(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+        mut receive: impl FnMut(&'a EffectiveId, &'a UniverseId) -> Result<(), Stop>,
+    ) -> Result<bool, Stop> {
+        bounds.poll()?;
+        let Some(source) = self.source else {
+            return Ok(false);
+        };
+        source
+            .types
+            .visit_concrete_types(bounds, storage, &mut |actual| {
+                bounds.poll()?;
+                if !source
+                    .types
+                    .conforms(actual, self.target, bounds, storage)?
+                {
+                    return Ok(());
+                }
+                for (index, (declared, universe)) in source.declared.iter().enumerate() {
+                    bounds.poll()?;
+                    if !source.types.conforms(actual, declared, bounds, storage)? {
+                        continue;
+                    }
+                    let mut already_visited = false;
+                    for (earlier, previous_universe) in &source.declared[..index] {
+                        bounds.poll()?;
+                        if previous_universe == universe
+                            && source.types.conforms(actual, earlier, bounds, storage)?
+                        {
+                            already_visited = true;
+                            break;
+                        }
+                    }
+                    if !already_visited {
+                        receive(actual, universe)?;
+                    }
+                }
+                Ok(())
+            })
     }
 
     /// Check the dynamic type and universe independently of object liveness.
@@ -656,6 +721,19 @@ mod tests {
                 bounds.poll()?;
                 Ok(actual == expected || (actual == &self.child && expected == &self.base))
             }
+
+            fn visit_concrete_types<'a>(
+                &'a self,
+                bounds: &Bounds,
+                _: &StorageBudget,
+                visit: &mut dyn FnMut(&'a EffectiveId) -> Result<(), Stop>,
+            ) -> Result<bool, Stop> {
+                bounds.poll()?;
+                visit(&self.base)?;
+                bounds.poll()?;
+                visit(&self.child)?;
+                Ok(true)
+            }
         }
 
         let bounds = fixture::bounds();
@@ -670,7 +748,10 @@ mod tests {
         let population = PopulationId::construct(node("objects"), &bounds, &storage).unwrap();
         let original = UniverseId::construct(node("original"), &bounds, &storage).unwrap();
         let foreign = UniverseId::construct(node("foreign"), &bounds, &storage).unwrap();
-        let declared = [(model.base.clone(), original.clone())];
+        let declared = [
+            (model.base.clone(), original.clone()),
+            (model.child.clone(), original.clone()),
+        ];
         let make = |universe, dynamic| {
             ObjectReference::construct(
                 universe,
@@ -682,6 +763,18 @@ mod tests {
             .unwrap()
         };
         let domain = ReferenceDomain::project_members(&model.base, &population, &declared, &model);
+        assert_eq!(domain.declared_types(), Some(declared.as_slice()));
+        let mut ranked = Vec::new();
+        assert!(domain
+            .visit_concrete_members(&bounds, &storage, |concrete, universe| {
+                ranked.push((concrete, universe));
+                Ok(())
+            })
+            .unwrap());
+        assert_eq!(
+            ranked,
+            [(&model.base, &original), (&model.child, &original)]
+        );
         let absent = make(original, model.child.clone());
         assert_eq!(
             domain.admits(&absent, &bounds, &storage).unwrap(),

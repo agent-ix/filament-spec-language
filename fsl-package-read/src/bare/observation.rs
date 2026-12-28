@@ -652,7 +652,40 @@ impl ReferenceTypeCatalog for PreparedProtocolModel {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<bool, Stop> {
+        let Some(declaration) = self
+            .model
+            .declaration_key_with_work(actual, &mut |_| bounds.poll())?
+        else {
+            return Ok(false);
+        };
+        if self.model.is_abstract(declaration) {
+            return Ok(false);
+        }
         self.model.types.conforms(actual, expected, bounds, storage)
+    }
+
+    fn visit_concrete_types<'a>(
+        &'a self,
+        bounds: &Bounds,
+        _: &StorageBudget,
+        visit: &mut dyn FnMut(&'a EffectiveId) -> Result<(), Stop>,
+    ) -> Result<bool, Stop> {
+        bounds.poll()?;
+        for object in self.model.types.object_types() {
+            bounds.poll()?;
+            let actual = object.key_ref();
+            if let Some(original) = self
+                .model
+                .declaration_key_with_work(actual, &mut |_| bounds.poll())?
+            {
+                if !self.model.is_abstract(original) {
+                    visit(actual)?;
+                }
+            } else {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
