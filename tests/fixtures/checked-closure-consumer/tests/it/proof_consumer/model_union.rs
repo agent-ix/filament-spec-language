@@ -138,6 +138,7 @@ fn selected_model_union_preserves_authored_arm_order_and_payload_owners() {
             nominal: Some((
                 &row.type_handle,
                 Nominal::Sum(SumDeclaration::Union(declaration), &arms),
+                None,
             )),
             quantity_scope: None,
         };
