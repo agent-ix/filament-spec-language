@@ -5,6 +5,7 @@ use filament_eval::{FamilyOutcome, SessionLimits, StopAtStep};
 use filament_exact::{
     Cancel, CancelCause, Origin, Outcome, Role, StorageBudget, StorageClass, Value,
 };
+use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::execution::{CallLimits, PrepareLimits, PrepareSteps, PreparedCall};
 use fsl_foundation::identity_text::WireLimits;
@@ -29,8 +30,8 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 use crate::common::{
-    bounds, int, interpreted_over, interpreted_stopping, name, package_of, rendered, supplied_run,
-    with_ctx, ROOMY,
+    bounds, int, interpreted_over, interpreted_stopping, name, package_of, package_with_mode,
+    rendered, supplied_run, with_ctx, ROOMY,
 };
 
 #[path = "aot_projection/generated_fixture.rs"]
@@ -54,7 +55,10 @@ fn original_read(package: &CheckedPackage) -> OriginalPackageRead<'_> {
 #[test]
 #[trace("FR-1059-AC-3", "FR-1059-AC-7")]
 fn aot_projection_executes_option_operations_with_interpreter_parity() {
-    let package = package_of("function has using v(x: Boolean): Boolean pure { present(Some(x)) }");
+    let package = package_of(
+        "function has using v(x: Boolean): Boolean pure { \
+         let option = Some(x) in if present(option) then value(option) else false }",
+    );
     let original = original_read(&package);
     let graph = package.checker_record();
     let value_bounds = bounds(ROOMY);
@@ -88,12 +92,17 @@ fn aot_projection_executes_option_operations_with_interpreter_parity() {
     assert!(kernel_operations >= 2, "Some and present are both lowered");
     let runtime =
         RuntimePlan::bind(&projection, &original, &wire).expect("bind option executor calls");
-    let argument = [Value::Boolean(true)];
-    let expected = interpreted_stopping(&package, "has", &argument, ROOMY, None);
-    let actual = run_projected_entry(&projection, &runtime, "has", &argument, &value_bounds);
-    assert_eq!(actual.result, expected.result);
+    for value in [true, false] {
+        let argument = [Value::Boolean(value)];
+        let expected = interpreted_stopping(&package, "has", &argument, ROOMY, None);
+        let actual = run_projected_entry(&projection, &runtime, "has", &argument, &value_bounds);
+        assert_eq!(actual.result, expected.result);
+    }
 
-    let missing = package_of("function missing using v(): Boolean pure { value(None) }");
+    let missing = package_with_mode(
+        "function missing using v(): Boolean pure { let option: Option<Boolean> = none in value(option) }",
+        CheckMode::Kernel,
+    );
     let original = original_read(&missing);
     let graph = missing.checker_record();
     let body = graph
@@ -130,9 +139,6 @@ fn run_projected_entry(
     bounds: &filament_exact::Bounds,
 ) -> crate::common::Run {
     let function = &projection.functions()[projection.check_embedded_function().unwrap().0];
-    let [block] = function.blocks.as_slice() else {
-        panic!("the option fixture has one checked block");
-    };
     let mut run = supplied_run(bounds);
     let actual = with_ctx(bounds, None, |context| {
         runtime.call_function(
@@ -150,25 +156,59 @@ fn run_projected_entry(
             },
             |_, runtime, state, words| {
                 let mut slots = vec![0; function.slots.len()];
-                for instruction in &block.instrs {
-                    match instruction {
-                        Instr::Const { dst, word } => slots[dst.0] = *word,
-                        Instr::Kernel { dst, op, args } => {
-                            let operands = (*args).map(|slot| slot.map_or(0, |slot| slots[slot.0]));
-                            slots[dst.0] =
-                                runtime.invoke(*op, state, (operands[0], operands[1]))?;
-                        }
-                        _ => panic!("option fixture contains only checked kernel instructions"),
+                for (index, parameter) in function.params.iter().enumerate() {
+                    if let Some(parameter) = parameter {
+                        slots[parameter.0] = words[index];
                     }
                 }
-                match &block.end {
-                    Terminator::Return(slot) => Ok(slots[slot.0]),
-                    _ => panic!("option fixture returns from its sole block"),
+                let mut current = BlockId(0);
+                loop {
+                    let block = &function.blocks[current.0];
+                    for instruction in &block.instrs {
+                        match instruction {
+                            Instr::Const { dst, word } => slots[dst.0] = *word,
+                            Instr::Kernel { dst, op, args } => {
+                                let operands =
+                                    (*args).map(|slot| slot.map_or(0, |slot| slots[slot.0]));
+                                slots[dst.0] =
+                                    runtime.invoke(*op, state, (operands[0], operands[1]))?;
+                            }
+                            _ => panic!("option fixture contains only checked kernel instructions"),
+                        }
+                    }
+                    match &block.end {
+                        Terminator::Return(slot) => return Ok(slots[slot.0]),
+                        Terminator::Jump(edge) => {
+                            transfer_edge(function, edge, &mut slots);
+                            current = edge.to;
+                        }
+                        Terminator::Branch {
+                            on,
+                            then,
+                            otherwise,
+                        } => {
+                            let edge = if slots[on.0] != 0 { then } else { otherwise };
+                            transfer_edge(function, edge, &mut slots);
+                            current = edge.to;
+                        }
+                        _ => panic!("option fixture has no calls or tail calls"),
+                    }
                 }
             },
         )
     });
     rendered(actual)
+}
+
+fn transfer_edge(function: &fsl_plan::Function, edge: &fsl_plan::Edge, slots: &mut [i64]) {
+    let incoming = edge
+        .args
+        .iter()
+        .map(|slot| slots[slot.0])
+        .collect::<Vec<_>>();
+    for (value, parameter) in incoming.iter().zip(&function.blocks[edge.to.0].params) {
+        slots[parameter.0] = *value;
+    }
 }
 
 #[test]
