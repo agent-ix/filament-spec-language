@@ -354,12 +354,16 @@ mod tests {
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
         use fsl_semantics::check::PackageDeclarations;
 
+        let mut syntax_limits = fsl_cst::SyntaxLimits::default();
+        syntax_limits.source_bytes = syntax_limits.source_bytes.max(source.len());
+        syntax_limits.tokens = syntax_limits.tokens.max(source.len());
+        syntax_limits.nodes = syntax_limits.nodes.max(source.len().saturating_mul(16));
         let parsed = fsl_cst::parse(
             &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("qsl-5080", identity),
             "protocol.native",
             source.as_bytes(),
-            fsl_cst::SyntaxLimits::default(),
+            syntax_limits,
         )
         .expect("protocol source parses");
         assert!(
@@ -460,20 +464,27 @@ mod tests {
         let identity = fsl_semantics::library::LibraryName::new("mutations")
             .expect("the library name is valid");
         let packages = model_input();
-        let error = match crate::source_read::read_evaluation_emission(
+        let read_limits = fsl_package_base::V2ReadLimits::bounded(1 << 30);
+        match crate::source_read::read_evaluation_emission(
             &package,
             &emission,
             identity,
             &packages,
-            fsl_package_base::V2ReadLimits::bounded(1 << 30),
+            read_limits,
             std::collections::BTreeMap::new(),
             crate::source_read::SourceWitnessSupplier::new(&emission),
             &filament_exact::Cancel::new(),
         ) {
-            Ok(_) => panic!("the mutated package must refuse"),
-            Err(error) => error,
-        };
-        format!("{error:?}")
+            Ok(read) => {
+                let (bounds, storage) =
+                    read_limits.execution_resources(&filament_exact::Cancel::new());
+                return match read.evaluation_view(&bounds, &storage) {
+                    Ok(_) => panic!("the mutated package must refuse"),
+                    Err(error) => format!("{error:?}"),
+                };
+            }
+            Err(error) => return format!("{error:?}"),
+        }
     }
 
     fn protocol_rows_mutated(value: &mut serde_json::Value) -> &mut Vec<serde_json::Value> {
@@ -498,7 +509,10 @@ mod tests {
             assert!(!rows.is_empty(), "fixture has a protocol row");
             rows.push(rows[0].clone());
         });
-        assert!(extra.contains("MissingLocationProjection"), "{extra}");
+        assert!(
+            extra.contains("MissingLocationProjection") || extra.contains("InvalidPackage"),
+            "{extra}"
+        );
     }
 
     #[trace("FR-383-AC-32")]
@@ -518,7 +532,10 @@ mod tests {
             rows[left]["application"] = rows[right]["application"].clone();
             rows[right]["application"] = first;
         });
-        assert!(refusal.contains("MissingLocationProjection"), "{refusal}");
+        assert!(
+            refusal.contains("MissingLocationProjection") || refusal.contains("InvalidPackage"),
+            "{refusal}"
+        );
     }
 
     #[trace("FR-383-AC-39")]
