@@ -722,7 +722,9 @@ impl WitnessFailure {
             Self::Mismatch => 0,
             Self::Separation { reason, .. } => match reason {
                 SeparationReason::Unmet => 0,
-                SeparationReason::UndefinedEvaluation { expression, cause } => {
+                SeparationReason::UndefinedEvaluation {
+                    expression, cause, ..
+                } => {
                     origin_bytes(&expression.origin)
                         + expression.depth() * std::mem::size_of::<usize>()
                         + cause.len()
@@ -754,6 +756,8 @@ pub enum SeparationReason {
         /// The undefined reason, as `filament.native.diagnostics/v1` spells
         /// it.
         cause: String,
+        /// The scanner's scalar index when the cause is malformed-number.
+        detail: Option<crate::shared_wire::diagnostic::MalformedNumberDetail>,
     },
     /// The step's evaluation was refused, with its refusal record.
     Refused(SeparationRefusal),
@@ -2191,6 +2195,7 @@ mod tests {
                         &[1, 2, 3],
                     ),
                     cause: "division-by-zero".to_owned(),
+                    detail: None,
                 },
             },
         );

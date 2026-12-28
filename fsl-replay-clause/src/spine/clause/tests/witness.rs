@@ -3733,11 +3733,41 @@ fn tc_744_an_undefined_step_maps_to_undefined_evaluation() {
         &context,
     )
     .expect("the mapping settles");
-    let Ok(SeparationReason::UndefinedEvaluation { expression, cause }) = reason else {
+    let Ok(SeparationReason::UndefinedEvaluation {
+        expression,
+        cause,
+        detail,
+    }) = reason
+    else {
         panic!("expected UndefinedEvaluation, got {reason:?}");
     };
     assert_eq!(expression, at);
     assert_eq!(cause, "precondition-false");
+    assert_eq!(detail, None);
+
+    let malformed = filament_eval::Evaluation {
+        outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(
+            filament_exact::Stop::Semantic(filament_exact::SemanticStop::Undefined(
+                filament_exact::Undefined::MalformedNumber { scalar_index: 3 },
+            )),
+        )),
+        location: Some(at.clone()),
+        losses: Vec::new(),
+        stop: None,
+        peak_live_occurrences: 0,
+    };
+    let reason = stopped_reason(
+        malformed,
+        unit.compiled.package.checker_record(),
+        std::slice::from_ref(&unit.compiled.source),
+        &context,
+    )
+    .expect("the kernel undefined outcome settles");
+    assert!(matches!(reason, Ok(SeparationReason::UndefinedEvaluation {
+        expression,
+        cause,
+        detail: Some(detail),
+    }) if expression == at && cause == "malformed-number" && detail.scalar_index.0 == 3));
 }
 
 #[derive(Debug)]

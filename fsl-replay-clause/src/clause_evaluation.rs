@@ -169,6 +169,8 @@ pub enum ClauseEvaluation {
     Undefined {
         /// The reason's tabled spelling.
         reason: &'static str,
+        /// The scanner's scalar index when the reason is malformed-number.
+        detail: Option<fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail>,
     },
     /// The request was refused before a value was computed.
     Refused(ClauseRefusal),
@@ -337,7 +339,9 @@ fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
             .expect("matched evaluation disposition")
         {
             CallOutcome::Completed(CallValue::Boolean(value)) => ClauseEvaluation::Completed(value),
-            CallOutcome::Undefined { reason, .. } => ClauseEvaluation::Undefined { reason },
+            CallOutcome::Undefined { reason, detail, .. } => {
+                ClauseEvaluation::Undefined { reason, detail }
+            }
             CallOutcome::Incomplete(incomplete) => {
                 ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Accounting(incomplete)))
             }
@@ -570,7 +574,8 @@ mod tests {
             matches!(
                 result,
                 ClauseEvaluation::Undefined {
-                    reason: "division-by-zero"
+                    reason: "division-by-zero",
+                    detail: None,
                 }
             ),
             "{result:?}"
@@ -597,7 +602,8 @@ mod tests {
             matches!(
                 undefined,
                 ClauseEvaluation::Undefined {
-                    reason: "division-by-zero"
+                    reason: "division-by-zero",
+                    detail: None,
                 }
             ),
             "{undefined:?}"
@@ -609,6 +615,23 @@ mod tests {
             matches!(holds, ClauseEvaluation::Completed(true)),
             "{holds:?}"
         );
+    }
+
+    #[test]
+    #[trace("FSpec-FR-478-AC-13")]
+    fn the_clause_outcome_retains_the_malformed_number_scalar_index() {
+        let detail = fsl_replay_base::shared_wire::diagnostic::MalformedNumberDetail {
+            scalar_index: fsl_foundation::scalar_wire::U64String(3),
+        };
+        let outcome = settle(ClauseDisposition::Evaluate(CallOutcome::Undefined {
+            reason: "malformed-number",
+            detail: Some(detail),
+            location: None,
+        }));
+        assert!(matches!(outcome, ClauseEvaluation::Undefined {
+            reason: "malformed-number",
+            detail: Some(found),
+        } if found == detail));
     }
 
     /// FR-491-AC-7: a refusal of the evaluation's inputs settles by its own
