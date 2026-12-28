@@ -45,6 +45,8 @@ use crate::executor_data::{
     RemoveOneData, SequencePushData, TupleProjectData, UnionMemberData, UnionPayloadData,
 };
 use crate::{NativeArithmetic, Repr};
+#[cfg(feature = "test-support")]
+use filament_checked::node::IntegerDivisionOperator;
 use filament_checked::node::{Arithmetic, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
 use fsl_eval::value::composite::{
@@ -80,6 +82,7 @@ impl ExecutorInvariant {
 #[cfg(feature = "test-support")]
 std::thread_local! {
     static INTEGER_ARITHMETIC_CALLS: std::cell::RefCell<Vec<(Arithmetic, String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static INTEGER_DIVISION_DISPATCHES: std::cell::RefCell<(usize, Vec<IntegerDivisionOperator>)> = const { std::cell::RefCell::new((0, Vec::new())) };
 }
 
 /// Drain the current thread's exact integer arithmetic calls through the fixed
@@ -87,6 +90,18 @@ std::thread_local! {
 #[cfg(feature = "test-support")]
 pub fn take_integer_arithmetic_calls_for_test() -> Vec<(Arithmetic, String, String)> {
     INTEGER_ARITHMETIC_CALLS.with(|calls| std::mem::take(&mut *calls.borrow_mut()))
+}
+
+/// Drain the current thread's native division admission count and the exact
+/// division, remainder, and modulo operations dispatched to the kernel.
+#[cfg(feature = "test-support")]
+pub fn take_integer_division_dispatches_for_test() -> (usize, Vec<IntegerDivisionOperator>) {
+    INTEGER_DIVISION_DISPATCHES.with(|calls| std::mem::take(&mut *calls.borrow_mut()))
+}
+
+#[cfg(feature = "test-support")]
+fn record_exact_division_dispatch(operator: IntegerDivisionOperator) {
+    INTEGER_DIVISION_DISPATCHES.with(|calls| calls.borrow_mut().1.push(operator));
 }
 
 #[cfg(feature = "test-support")]
@@ -865,6 +880,10 @@ impl Executor<'_, '_> {
             .plan
             .admit(operands)
             .map_err(|_| Halt::Fault("executor-native-operands-fit-checked-intervals"))?;
+        #[cfg(feature = "test-support")]
+        if admitted.into_non_division().is_none() {
+            INTEGER_DIVISION_DISPATCHES.with(|calls| calls.borrow_mut().0 += 1);
+        }
         completed(evaluate_native_integer_arithmetic(
             admitted,
             self.exec.bounds(),
@@ -1103,6 +1122,8 @@ impl Executor<'_, '_> {
         a: i64,
         b: i64,
     ) -> Result<i64, Halt> {
+        #[cfg(feature = "test-support")]
+        record_exact_division_dispatch(IntegerDivisionOperator::Div);
         let left = integer_operand(operands, &self.values, a, 0)?;
         let right = integer_operand(operands, &self.values, b, 1)?;
         let outcome = divide_quotient(
@@ -1126,6 +1147,8 @@ impl Executor<'_, '_> {
         a: i64,
         b: i64,
     ) -> Result<i64, Halt> {
+        #[cfg(feature = "test-support")]
+        record_exact_division_dispatch(IntegerDivisionOperator::Rem);
         let left = integer_operand(operands, &self.values, a, 0)?;
         let right = integer_operand(operands, &self.values, b, 1)?;
         let outcome = divide_remainder(
@@ -1143,6 +1166,8 @@ impl Executor<'_, '_> {
     }
 
     pub fn run_modulo(&mut self, operands: [Repr; 2], a: i64, b: i64) -> Result<i64, Halt> {
+        #[cfg(feature = "test-support")]
+        record_exact_division_dispatch(IntegerDivisionOperator::Mod);
         let left = integer_operand(operands, &self.values, a, 0)?;
         let right = integer_operand(operands, &self.values, b, 1)?;
         let result = completed(modulo(left.integer()?, right.integer()?, self.exec))?;

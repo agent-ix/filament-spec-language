@@ -115,10 +115,16 @@ fn modulo_fast_path_keeps_the_full_interval_for_multiplication() {
 
     let reference = interpreted(&package, "rm", &arguments, ROOMY);
     fsl_jit::take_integer_arithmetic_calls_for_test();
+    let _ = fsl_plan::executor::take_integer_division_dispatches_for_test();
     let actual = jitted(&prepared, &package, "rm", &arguments, ROOMY);
 
     assert_eq!(actual.result, reference.result);
     assert!(actual.result.contains("16000000000000000000"));
+    assert_eq!(
+        fsl_plan::executor::take_integer_division_dispatches_for_test(),
+        (1, Vec::new()),
+        "the modulo uses native lowering, not the exact modulo helper"
+    );
     assert_eq!(
         fsl_jit::take_integer_arithmetic_calls_for_test()
             .iter()
@@ -248,14 +254,41 @@ fn remainder_and_modulo_fast_paths_cover_every_integer_pair() {
             for b in divisor_range[0]..=divisor_range[1] {
                 let arguments = [int(a), int(b)];
                 let expected = interpreted(&package, function, &arguments, ROOMY);
-                fsl_jit::take_integer_arithmetic_calls_for_test();
+                let _ = fsl_plan::executor::take_integer_division_dispatches_for_test();
                 let actual = jitted(&prepared, &package, function, &arguments, ROOMY);
                 assert_eq!(actual.result, expected.result, "{function}({a}, {b})");
                 assert!(
-                    fsl_jit::take_integer_arithmetic_calls_for_test().is_empty(),
-                    "{function}({a}, {b}) must not call the integer kernel"
+                    fsl_plan::executor::take_integer_division_dispatches_for_test()
+                        == (1, Vec::new()),
+                    "{function}({a}, {b}) must use one native division check and no exact division helper"
                 );
             }
         }
+    }
+}
+
+/// An operand interval containing zero cannot use a machine remainder; its
+/// call remains on the exact helper path for every admitted divisor.
+#[trace("FR-562-AC-8")]
+#[test]
+fn remainder_with_a_zero_in_the_divisor_interval_falls_back_to_exact() {
+    let package = package_of(
+        "profile law = \"filament.value.integer-division.truncating/v1\";\n\
+         function rem using v(a: Int[-10, 10], b: Int[-2, 2]): Integer pure { a rem b }\n",
+    );
+    let prepared = prepare(&package, &["rem"]);
+    assert!(crate::common::unsupported_names(&prepared).is_empty());
+
+    for (a, b) in [(1, 0), (-7, 2), (7, -2)] {
+        let arguments = [int(a), int(b)];
+        let expected = interpreted(&package, "rem", &arguments, ROOMY);
+        let _ = fsl_plan::executor::take_integer_division_dispatches_for_test();
+        let actual = jitted(&prepared, &package, "rem", &arguments, ROOMY);
+        assert_eq!(actual.result, expected.result, "rem({a}, {b})");
+        assert_eq!(
+            fsl_plan::executor::take_integer_division_dispatches_for_test(),
+            (0, vec![filament_checked::node::IntegerDivisionOperator::Rem]),
+            "an interval containing zero must retain the exact helper"
+        );
     }
 }

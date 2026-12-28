@@ -2,6 +2,7 @@
 //! Emit one Cranelift function per plan function, including its resume entries.
 
 use cranelift_codegen::binemit::Reloc;
+use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
     types, AbiParam, Block, BlockArg, InstBuilder, MemFlagsData, Type, Value,
 };
@@ -13,6 +14,7 @@ use cranelift_codegen::{MachReloc, RelocTarget};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Module};
+use filament_exact::DivisionProfile;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_eval::execution::{PrepareFailure, PrepareSteps};
 use fsl_plan::{
@@ -1533,21 +1535,51 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                     Machine::Subtract => self.builder.ins().isub(a, b),
                     Machine::Multiply => self.builder.ins().imul(a, b),
                     Machine::Negate => self.builder.ins().ineg(a),
-                    Machine::Modulo => {
-                        let remainder = self.builder.ins().srem(a, b);
-                        let negative = self.builder.ins().icmp_imm_s(
-                            cranelift_codegen::ir::condcodes::IntCC::SignedLessThan,
-                            remainder,
-                            0,
-                        );
-                        let adjusted = self.builder.ins().iadd(remainder, b);
-                        self.builder.ins().select(negative, adjusted, remainder)
-                    }
+                    Machine::Remainder(law) => self.remainder(law, a, b),
+                    Machine::Modulo => self.remainder(DivisionProfile::Euclidean, a, b),
                 };
                 (*dst, value)
             }
         };
         self.define(dst, value)
+    }
+
+    #[implements("FR-562-AC-8")]
+    fn remainder(&mut self, law: DivisionProfile, dividend: Value, divisor: Value) -> Value {
+        // The checked interval excludes zero. Cranelift's srem also handles
+        // MIN % -1, whose remainder fits even though the quotient does not.
+        let remainder = self.builder.ins().srem(dividend, divisor);
+        match law {
+            DivisionProfile::Truncating => remainder,
+            DivisionProfile::Floor => {
+                let signs = self.builder.ins().bxor(remainder, divisor);
+                let opposite_sign = self
+                    .builder
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedLessThan, signs, 0);
+                let nonzero = self.builder.ins().icmp_imm_s(IntCC::NotEqual, remainder, 0);
+                let correct_sign = self.builder.ins().band(opposite_sign, nonzero);
+                let adjusted = self.builder.ins().iadd(remainder, divisor);
+                self.builder.ins().select(correct_sign, adjusted, remainder)
+            }
+            DivisionProfile::Euclidean => {
+                let negative = self
+                    .builder
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedLessThan, remainder, 0);
+                let negative_divisor = self
+                    .builder
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedLessThan, divisor, 0);
+                let added = self.builder.ins().iadd(remainder, divisor);
+                let subtracted = self.builder.ins().isub(remainder, divisor);
+                let adjusted = self
+                    .builder
+                    .ins()
+                    .select(negative_divisor, subtracted, added);
+                self.builder.ins().select(negative, adjusted, remainder)
+            }
+        }
     }
 
     fn terminate(

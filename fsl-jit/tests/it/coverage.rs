@@ -877,9 +877,7 @@ fn small_sequence(length: usize) -> Value {
 #[trace(
     "FR-1056-AC-3",
     "FR-560-AC-2",
-    "FR-560-AC-1",
-    "FR-561-AC-4",
-    "FR-568-AC-5"
+    "FR-560-AC-1"
 )]
 #[test]
 fn a_stop_inside_a_compiled_iteration_is_a_cancellation_never_a_verdict() {
