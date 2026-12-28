@@ -341,9 +341,10 @@ mod tests {
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile p = \"filament.protocol.finite-global/v1\";\n\
+             record Item {{ ready: Boolean; }}\n\
              protocol P using p over (input: Boolean) on origin {{\n\
              {captures}\
-             role R on Boolean;\n\
+             role R on Item;\n\
              run sequence Main {{ }}\n\
              finish Done as (result: Boolean) {{ true }};\n\
              }}\n"
@@ -391,10 +392,11 @@ mod tests {
     fn protocol_row_read_refusal(mutate: impl FnOnce(&mut serde_json::Value)) -> String {
         let source = "language \"ix:native\" edition \"1-draft\";\n\
              profile p = \"filament.protocol.finite-global/v1\";\n\
+             record Item { ready: Boolean; }\n\
              protocol P using p over (input: Boolean) on origin {\n\
              capture first: Boolean = input and true;\n\
              capture second: Boolean = input or false;\n\
-             role R on Boolean;\n\
+             role R on Item;\n\
              run sequence Main { }\n\
              finish Done as (result: Boolean) { true };\n\
              }\n";
