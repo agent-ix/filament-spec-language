@@ -7,7 +7,7 @@ use std::mem::size_of;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     Bounds, FieldValue, LimitKind, Needed, ObjectReference, PhysicalStop, PopulationId, Stop,
-    StorageBudget, Value,
+    StorageBudget, UniverseId, Value,
 };
 use filament_semantic_value::object_closure::{
     ObjectClosure, ObjectClosureCause, ObjectClosureError,
@@ -18,13 +18,15 @@ use fsl_foundation::exec::StorageOwner;
 use ix_trace_rs::implements;
 
 use crate::model::key::PopulationKey;
-use crate::model::object_environment::ObjectEnvironment;
+use crate::model::object_environment::{
+    ObjectEnvironment, ReferenceOccurrence, ReferenceOriginProjectionError, ReferenceOrigins,
+};
 use crate::model::state::StateModel;
 
 use super::relationships::{self, Listed};
 use super::{
     admission_record, incomplete, refuse, AdmissionFailure, AdmissionRecordExt,
-    EnvironmentRelationship, Observation,
+    EnvironmentRelationship, Observation, PathStep,
 };
 
 /// A native candidate's one unique typed row for an object. Several population
@@ -68,6 +70,21 @@ pub struct NativeSnapshotCandidate<'a> {
     pub relationships: &'a [EnvironmentRelationship<'a>],
 }
 
+/// The actual population selected for one native field reference.
+#[derive(Clone, Copy, Debug)]
+pub struct NativeFieldReference<'a> {
+    /// The object whose effective field holds the reference.
+    pub owner: &'a ObjectReference,
+    /// The original declaration key of that field.
+    pub field: &'a DeclarationKey,
+    /// The exact typed path to the reference, or to the map for a map key.
+    pub path: &'a [PathStep],
+    /// The retained map entry position for a reference used as a map key.
+    pub map_key: Option<usize>,
+    /// The population whose declaration validates the reference.
+    pub population: &'a PopulationId,
+}
+
 /// Admit exact native values against the prepared model's object closure and
 /// relationship owners. This uses the same declarations, identity checks and
 /// extent intake that give document observations their authority.
@@ -81,6 +98,7 @@ pub fn admit_native_snapshot(
     model: &StateModel,
     original: &Observation,
     candidate: NativeSnapshotCandidate<'_>,
+    supplied_origins: &[NativeFieldReference<'_>],
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Observation, AdmissionFailure> {
@@ -221,33 +239,130 @@ pub fn admit_native_snapshot(
     let owner = StorageOwner::new(storage.clone(), BUILDER_BYTES_SETTING);
     let mut edges = LeasedVec::new(&owner)?;
     let mut pending = LeasedVec::new(&owner)?;
+    let mut tolerated = LeasedVec::new(&owner)?;
+    let mut field_origins = LeasedVec::new(&owner)?;
+    let mut attached = 0usize;
+    let custody = CandidateReferences {
+        model,
+        original: scope,
+        listed: &listed,
+        completeness: &completeness,
+        bounds,
+        storage,
+    };
     for object in candidate.objects {
-        for field in object.attributes {
+        for (position, field) in object.attributes.iter().enumerate() {
             bounds.poll()?;
             if let FieldValue::Present(value) = field.value {
+                let mut attributed = LeasedVec::new(&owner)?;
+                let mut occurrences = Vec::new();
+                let mut dependency = |target: &PopulationId| {
+                    for source in candidate.populations {
+                        bounds.poll()?;
+                        if source.members.binary_search(&object.reference).is_ok() {
+                            edges.push((
+                                population_name(scope, source.population)?,
+                                population_name(scope, target)?,
+                            ))?;
+                        }
+                    }
+                    Ok(())
+                };
+                for claim in supplied_origins {
+                    bounds.poll()?;
+                    if claim.owner != object.reference || claim.field != field.declaration {
+                        continue;
+                    }
+                    let reference = custody.reference_at(value, claim)?;
+                    let present = custody.qualify(reference, claim.population)?;
+                    if attributed.as_slice().iter().any(
+                        |(_, old): &(&ObjectReference, &NativeFieldReference<'_>)| {
+                            old.path == claim.path && old.map_key == claim.map_key
+                        },
+                    ) {
+                        return Err(invalid("duplicate-field-reference"));
+                    }
+                    attributed.push((reference, claim))?;
+                    attached += 1;
+                    dependency(claim.population)?;
+                    if !present {
+                        tolerated.push(reference.clone())?;
+                    }
+                    if claim.map_key.is_none() {
+                        occurrences
+                            .try_reserve_exact(1)
+                            .map_err(|_| allocation_for::<ReferenceOccurrence>(1))?;
+                        occurrences.push(ReferenceOccurrence {
+                            path: own_path(claim.path, bounds, &mut summary_storage)?,
+                            population: claim.population.node().checked_copy(bounds, storage)?,
+                        });
+                    }
+                }
+                if !occurrences.is_empty() {
+                    let origins =
+                        ReferenceOrigins::try_from_occurrences_with(occurrences, bounds, storage)
+                            .map_err(origin_failure)?;
+                    let attributes = types
+                        .attributes(object.reference.object_type().clone())
+                        .ok_or_else(|| invalid("wrong-object-type"))?;
+                    let attribute = attributes
+                        .iter()
+                        .nth(position)
+                        .ok_or_else(|| invalid("wrong-field-owner"))?;
+                    for population in candidate.populations {
+                        bounds.poll()?;
+                        if population.members.binary_search(&object.reference).is_ok() {
+                            let field = filament_semantic_value::declaration::FieldRef::new(
+                                attribute.owner().checked_copy(bounds, storage)?,
+                                attribute.field().name(),
+                            );
+                            field_origins.push((
+                                population.population.node().checked_copy(bounds, storage)?,
+                                object.reference.object().as_str().to_owned(),
+                                field,
+                                origins.clone(),
+                            ))?;
+                        }
+                    }
+                }
                 check_field_references(
                     value,
                     candidate.populations,
                     &mut pending,
                     bounds,
-                    |target| {
-                        for source in candidate.populations {
-                            bounds.poll()?;
-                            if source.members.binary_search(&object.reference).is_ok() {
-                                edges.push((
-                                    population_name(scope, source.population)?,
-                                    population_name(scope, target)?,
-                                ))?;
-                            }
+                    |reference| {
+                        if let Some(index) = attributed
+                            .as_slice()
+                            .iter()
+                            .position(|(seen, _)| *seen == reference)
+                        {
+                            let last = attributed.len() - 1;
+                            attributed.as_mut_slice().swap(index, last);
+                            attributed.pop();
+                            return true;
+                        }
+                        false
+                    },
+                    dependency,
+                    |universe, text, legacy| {
+                        custody.admit_clock(universe, text)?;
+                        if let Some(reference) = legacy {
+                            tolerated.push(reference.clone())?;
                         }
                         Ok(())
                     },
                 )?;
+                if !attributed.is_empty() {
+                    return Err(invalid("unvisited-field-reference"));
+                }
             }
         }
     }
-    let closure =
-        ObjectClosure::new(types, rows, &[], bounds, storage).map_err(|error| match error {
+    if attached != supplied_origins.len() {
+        return Err(invalid("unvisited-field-reference"));
+    }
+    let closure = ObjectClosure::new(types, rows, tolerated.as_slice(), bounds, storage).map_err(
+        |error| match error {
             ObjectClosureError::Stopped(stop) => AdmissionFailure::Stopped(stop),
             ObjectClosureError::Invalid(refusal) => match &refusal.cause {
                 ObjectClosureCause::DanglingReference(_)
@@ -263,7 +378,8 @@ pub fn admit_native_snapshot(
                 }
                 _ => invalid("invalid-object-fields"),
             },
-        })?;
+        },
+    )?;
     for population in members.values() {
         for reference in population {
             bounds.poll()?;
@@ -308,6 +424,7 @@ pub fn admit_native_snapshot(
         .with_population_completeness_with_budget(completeness.clone(), bounds, storage)?
         .with_references(references)
         .with_original_population_provenance(scope)
+        .with_field_reference_origins(field_origins.into_vec())
         .with_population_reference_closures(dependency_closures)
         .with_native_snapshot_storage(summary_storage);
     Ok(Observation {
@@ -323,7 +440,9 @@ fn check_field_references<'a>(
     populations: &[NativeSnapshotPopulation<'_>],
     pending: &mut LeasedVec<&'a Value>,
     bounds: &Bounds,
+    mut attributed: impl FnMut(&ObjectReference) -> bool,
     mut visit: impl FnMut(&PopulationId) -> Result<(), AdmissionFailure>,
+    mut clock: impl FnMut(&UniverseId, &str, Option<&ObjectReference>) -> Result<(), AdmissionFailure>,
 ) -> Result<(), AdmissionFailure> {
     pending.push(value)?;
     while let Some(value) = pending.pop() {
@@ -331,7 +450,15 @@ fn check_field_references<'a>(
         match value {
             Value::Reference(reference) => {
                 if crate::model::clock_reference::is_clock_type(reference.object_type()) {
-                    return Err(unavailable("clock-reference-provenance"));
+                    clock(
+                        reference.universe(),
+                        reference.object().as_str(),
+                        Some(reference),
+                    )?;
+                    continue;
+                }
+                if attributed(reference) {
+                    continue;
                 }
                 let mut holder = None;
                 for population in populations {
@@ -346,8 +473,8 @@ fn check_field_references<'a>(
                     visit(holder)?;
                 }
             }
-            Value::ClockReference(_) => return Err(unavailable("clock-reference-provenance")),
-            Value::Population(_) => return Err(unavailable("nested-population-binding")),
+            Value::ClockReference(place) => clock(place.universe(), place.text(), None)?,
+            Value::Population(_) => return Err(invalid("nested-population-binding")),
             Value::Option(option) => {
                 if let Some(payload) = option.payload() {
                     pending.push(payload)?;
@@ -380,6 +507,241 @@ fn check_field_references<'a>(
         }
     }
     Ok(())
+}
+
+struct CandidateReferences<'a> {
+    model: &'a StateModel,
+    original: &'a ObjectEnvironment,
+    listed: &'a Listed,
+    completeness: &'a BTreeMap<PopulationKey, bool>,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+}
+
+impl CandidateReferences<'_> {
+    fn reference_at<'a>(
+        &self,
+        mut value: &'a Value,
+        claim: &NativeFieldReference<'_>,
+    ) -> Result<&'a ObjectReference, AdmissionFailure> {
+        let types = self.model.type_environment();
+        for step in claim.path {
+            self.bounds.poll()?;
+            let next = match (step, value) {
+                (PathStep::OptionValue, Value::Option(option)) => option.payload(),
+                (PathStep::Index(index), Value::Collection(collection)) => {
+                    collection.elements().get(*index)
+                }
+                (PathStep::Index(index), Value::Map(map)) => {
+                    map.entries().get(*index).map(|(_, value)| value)
+                }
+                (PathStep::Index(index), Value::Union(union)) => union.payload().get(*index),
+                (step, Value::Composite(composite)) => {
+                    use filament_semantic_value::declaration::CompositeShape;
+                    let shape = types
+                        .composite(composite.declaration(), self.bounds, self.storage)?
+                        .map(|declaration| declaration.shape());
+                    let position = match (step, shape) {
+                        (PathStep::Field(name), Some(CompositeShape::Record(fields))) => {
+                            fields.iter().position(|field| field.name() == name)
+                        }
+                        (PathStep::Index(index), Some(CompositeShape::Tuple(_))) => Some(*index),
+                        _ => None,
+                    };
+                    position.and_then(|index| match composite.slots().get(index) {
+                        Some(FieldValue::Present(value)) => Some(value),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            };
+            value = next.ok_or_else(|| invalid("field-reference-path"))?;
+        }
+        if let Some(index) = claim.map_key {
+            let Value::Map(map) = value else {
+                return Err(invalid("field-reference-map-key"));
+            };
+            value = map
+                .entries()
+                .get(index)
+                .map(|(key, _)| key)
+                .ok_or_else(|| invalid("field-reference-map-key"))?;
+        }
+        match value {
+            Value::Reference(reference)
+                if !crate::model::clock_reference::is_clock_type(reference.object_type()) =>
+            {
+                Ok(reference)
+            }
+            _ => Err(invalid("field-reference-path")),
+        }
+    }
+
+    fn qualify(
+        &self,
+        reference: &ObjectReference,
+        population: &PopulationId,
+    ) -> Result<bool, AdmissionFailure> {
+        let binding = self
+            .original
+            .population_provenance(population.node())
+            .ok_or_else(|| invalid("wrong-field-reference-population"))?;
+        let name = &binding.declaration().node;
+        let members = self
+            .listed
+            .get(name)
+            .ok_or_else(|| unavailable("field-reference-population"))?;
+        for (member, universe) in binding.member_types() {
+            self.bounds.poll()?;
+            if reference.universe() != universe
+                || !self.model.type_environment().conforms(
+                    reference.object_type(),
+                    member,
+                    self.bounds,
+                    self.storage,
+                )?
+            {
+                continue;
+            }
+            if let Some(found) = members.get(reference.object().as_str()) {
+                return if found == reference {
+                    Ok(true)
+                } else {
+                    Err(invalid("field-reference-type"))
+                };
+            }
+            let complete = self
+                .completeness
+                .iter()
+                .find_map(|(key, complete)| (key.as_str() == name).then_some(*complete));
+            return match complete {
+                Some(false) => Ok(false),
+                Some(true) => Err(dangling(reference.object().as_str())),
+                None => Err(unavailable("field-reference-population")),
+            };
+        }
+        Err(invalid("wrong-field-reference-population"))
+    }
+
+    #[implements("FR-106-AC-72", "FR-106-AC-73", "FSpec-FR-840-AC-6")]
+    fn admit_clock(&self, universe: &UniverseId, text: &str) -> Result<(), AdmissionFailure> {
+        use crate::model::clock_reference::identity::{IdentityError, PlaceIdentity};
+        use crate::model::clock_reference::{
+            has_valid_selectors, is_declared_owner_scope, is_declared_template,
+        };
+
+        let bounds = self.bounds;
+        let storage = self.storage;
+        let ceiling =
+            filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes;
+        let identity = PlaceIdentity::decode_with_budget(
+            text,
+            filament_canonical::Limits::new(ceiling),
+            bounds,
+            storage,
+        )
+        .map_err(|error| match error {
+            IdentityError::Stopped(stop) => stop.into(),
+            _ => invalid("clock-identity"),
+        })?;
+        let table = self
+            .model
+            .views
+            .iter()
+            .find_map(|view| view.clock_declarations.as_ref())
+            .ok_or_else(|| unavailable("clock-declaration-table"))?;
+        let source = table.source_declarations();
+        for population in self.original.retained_population_provenance() {
+            bounds.poll()?;
+            let scope = source
+                .population_scope_with(
+                    population.declaration(),
+                    Some(population.node()),
+                    bounds,
+                    storage,
+                )?
+                .map_err(AdmissionFailure::Fault)?;
+            if scope != identity.population {
+                continue;
+            }
+            let name = &population.declaration().node;
+            let owner = self
+                .listed
+                .get(name)
+                .and_then(|objects| objects.get(identity.owner.as_str()));
+            let Some(owner) = owner else {
+                let listed = self
+                    .completeness
+                    .iter()
+                    .find(|(key, _)| key.as_str() == name)
+                    .map(|(_, complete)| *complete);
+                return Err(match listed {
+                    Some(true) => dangling(&identity.owner),
+                    _ => unavailable("clock-owner"),
+                });
+            };
+            let types = self.model.type_environment();
+            if universe != owner.universe()
+                || !is_declared_owner_scope(
+                    &identity.template.scope,
+                    owner,
+                    table,
+                    types,
+                    bounds,
+                    storage,
+                )?
+            {
+                return Err(invalid("clock-place-declaration"));
+            }
+            if !is_declared_template(&identity, &scope, owner, table, types, bounds, storage)? {
+                return Err(dangling(&identity.owner));
+            }
+            if !has_valid_selectors(&identity) {
+                return Err(invalid("clock-place-selector"));
+            }
+            return Ok(());
+        }
+        Err(invalid("clock-population-declaration"))
+    }
+}
+
+fn own_path(
+    path: &[PathStep],
+    bounds: &Bounds,
+    storage: &mut filament_exact::StorageLease,
+) -> Result<Vec<PathStep>, Stop> {
+    let mut amount = path.len() as u128 * size_of::<PathStep>() as u128;
+    amount += size_of::<ReferenceOccurrence>() as u128;
+    for step in path {
+        bounds.poll()?;
+        if let PathStep::Field(name) = step {
+            amount += name.len() as u128;
+        }
+    }
+    let bytes = u64::try_from(amount).map_err(|_| capacity())?;
+    storage.resize(storage.bytes().checked_add(bytes).ok_or_else(capacity)?)?;
+    let mut held = Vec::new();
+    held.try_reserve_exact(path.len())
+        .map_err(|_| allocation_for::<PathStep>(path.len()))?;
+    for step in path {
+        bounds.poll()?;
+        held.push(step.clone());
+    }
+    Ok(held)
+}
+
+fn origin_failure(error: ReferenceOriginProjectionError) -> AdmissionFailure {
+    match error {
+        ReferenceOriginProjectionError::Stopped(stop) => stop.into(),
+        ReferenceOriginProjectionError::Allocation { requested } => {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: requested,
+            })
+            .into()
+        }
+        ReferenceOriginProjectionError::SizeOverflow => capacity().into(),
+        _ => invalid("field-reference-path"),
+    }
 }
 
 fn population_name<'a>(
@@ -449,6 +811,16 @@ fn invalid(cause: &'static str) -> AdmissionFailure {
 fn unavailable(what: &'static str) -> AdmissionFailure {
     incomplete(
         admission_record(Code::UnavailableObservation, "incomplete-scope").with("what", what),
+    )
+}
+
+fn dangling(object: &str) -> AdmissionFailure {
+    refuse(
+        admission_record(
+            Code::DanglingReference,
+            "absent-target-in-complete-population",
+        )
+        .with("object", object),
     )
 }
 

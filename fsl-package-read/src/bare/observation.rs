@@ -26,7 +26,7 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, admit_native_snapshot, admit_prepared_snapshot, write_environment_candidate,
     AdmissionFailure, DocumentRef, EnvironmentPopulation, EnvironmentRelationship, Observation,
-    NativeSnapshotCandidate, ObservationLimits,
+    NativeFieldReference, NativeSnapshotCandidate, ObservationLimits,
 };
 use fsl_semantics::model::StopRecord;
 use ix_trace_rs::implements;
@@ -1095,6 +1095,22 @@ impl<'package> BarePackage<'package> {
         program: &Program<'_>,
         candidate: NativeSnapshotCandidate<'_>,
     ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, StopRecord> {
+        self.admit_native_proof_snapshot_with_references(scope, program, candidate, &[])
+    }
+
+    /// Re-admit native rows with explicit population selections for their
+    /// typed field references.
+    ///
+    /// # Errors
+    /// The same caller stops and admission outcomes as native replay.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn admit_native_proof_snapshot_with_references(
+        &self,
+        scope: ProofPopulationScope<'_>,
+        program: &Program<'_>,
+        candidate: NativeSnapshotCandidate<'_>,
+        references: &[NativeFieldReference<'_>],
+    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, StopRecord> {
         use fsl_proof_ir::transport::{check_population_snapshot, TransportError};
 
         let original = scope.observation();
@@ -1127,6 +1143,7 @@ impl<'package> BarePackage<'package> {
             original.prepared.model(),
             original.observation.observation(),
             candidate,
+            references,
             bounds,
             storage,
         ) {

@@ -3780,8 +3780,8 @@ mod frame;
 mod initial;
 mod native_candidate;
 pub use native_candidate::{
-    admit_native_snapshot, NativeSnapshotCandidate, NativeSnapshotField, NativeSnapshotObject,
-    NativeSnapshotPopulation,
+    admit_native_snapshot, NativeFieldReference, NativeSnapshotCandidate, NativeSnapshotField,
+    NativeSnapshotObject, NativeSnapshotPopulation,
 };
 mod preparation;
 pub use preparation::ObservationPreparationError;

@@ -425,6 +425,64 @@ fn reified_snapshot_keeps_authored_link_ends_when_populations_share_objects() {
         let native = extents.observed_extent(&key, &bounds, &storage).unwrap().unwrap();
         assert_eq!(native.links().next().unwrap().source.object().as_str(), "c1");
         assert_eq!(projected[0].ends[0].object().as_str(), "c9");
+
+        use filament_exact::FieldValue;
+        use filament_semantic_value::declaration::FieldRef;
+        use fsl_package_read::{
+            NativeFieldReference, NativeSnapshotCandidate, NativeSnapshotField,
+            NativeSnapshotObject, NativeSnapshotPopulation,
+        };
+        use fsl_semantics::model::observation::admit_native_snapshot;
+        let first = projected[1].ends[0];
+        let second = projected[0].ends[0];
+        let population_refs = [first, second];
+        let bindings = [POPULATION, ALIAS].map(|name| {
+            proof.population(&PopulationKey::decode(name.to_owned())).unwrap()
+        });
+        let populations = bindings.map(|binding| NativeSnapshotPopulation {
+            population: binding.population_id(),
+            complete: true,
+            members: &population_refs,
+        });
+        let concrete = DeclarationKey { package: MODEL.to_owned(), node: OBJECT.to_owned() };
+        let fields = prepared.model().fields_shared(&concrete, &bounds, &storage).unwrap().unwrap();
+        let version = FieldValue::Present(Value::Integer(Integer::from(1_i64)));
+        let parent = FieldValue::Present(Value::Reference(second.clone()));
+        let absent = FieldValue::Absent;
+        let attributes = [&parent, &absent].map(|parent| {
+            fields.iter().map(|field| NativeSnapshotField {
+                declaration: &field.key,
+                value: if field.name == "parent" { parent } else { &version },
+            }).collect::<Vec<_>>()
+        });
+        let objects = std::array::from_fn::<_, 2, _>(|index| NativeSnapshotObject {
+            reference: population_refs[index],
+            attributes: &attributes[index],
+        });
+        let candidate = NativeSnapshotCandidate { objects: &objects, populations: &populations, relationships: &[] };
+        let origin = NativeFieldReference {
+            owner: first,
+            field: &fields.iter().find(|field| field.name == "parent").unwrap().key,
+            path: &[],
+            map_key: None,
+            population: bindings[1].population_id(),
+        };
+        let restore = |origins: &[NativeFieldReference<'_>]| {
+            admit_native_snapshot(prepared.model(), initial.observation(), candidate, origins, &bounds, &storage)
+        };
+        assert!(matches!(restore(&[]), Err(AdmissionFailure::Incomplete(_))));
+        let restored = restore(&[origin]).expect("the supplied alias authenticates the field reference");
+        let parent = FieldRef::new(first.object_type().clone(), "parent");
+        assert_eq!(
+            restored.environment.field_reference_origins(bindings[0].node(), "c1", &parent)
+                .unwrap().population(),
+            Some(bindings[1].node())
+        );
+        let dependencies = restored.environment.population_reference_closure(
+            &PopulationKey::decode(POPULATION.to_owned()),
+        ).unwrap();
+        assert!(dependencies.iter().any(|population| population.as_str() == ALIAS));
+        assert!(matches!(restore(&[origin, origin]), Err(AdmissionFailure::Refused(_))));
     });
 }
 
@@ -1087,6 +1145,67 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             .flat_map(|objects| objects.values())
             .flat_map(|object| object.fields.values())
             .any(|value| matches!(value.as_ref(), Value::ClockReference(actual) if actual.text() == place)));
+        {
+            use filament_exact::{ClockPlaceReference, FieldValue};
+            use fsl_package_read::{
+                NativeSnapshotCandidate, NativeSnapshotField, NativeSnapshotObject,
+                NativeSnapshotPopulation,
+            };
+            use fsl_semantics::model::observation::admit_native_snapshot;
+
+            let admitted = bare
+                .admit_prepared_protocol_state(
+                    &prepared, &selection(), &state, identity(), &bounds, &storage,
+                )
+                .unwrap();
+            let original = admitted.authority().unwrap();
+            let proof = bare.proof_observation(&prepared, original).unwrap();
+            let key = PopulationKey::decode(POPULATION.to_owned());
+            let owner = &original.environment().population_members(&key).unwrap()[0];
+            let members = [owner];
+            let population = [NativeSnapshotPopulation {
+                population: proof.population(&key).unwrap().population_id(),
+                complete: true,
+                members: &members,
+            }];
+            let concrete = filament_checked::key::DeclarationKey {
+                package: MODEL.to_owned(),
+                node: OBJECT.to_owned(),
+            };
+            let fields = prepared.model().fields_shared(&concrete, &bounds, &storage)
+                .unwrap().unwrap();
+            let held = original.environment().objects().object(owner).unwrap();
+            let mut attributes = fields.iter().zip(held.iter()).map(|(field, (name, value))| {
+                assert_eq!(field.name, name);
+                NativeSnapshotField { declaration: &field.key, value }
+            }).collect::<Vec<_>>();
+            let restore = |attributes: &[NativeSnapshotField<'_>]| {
+                let objects = [NativeSnapshotObject { reference: owner, attributes }];
+                admit_native_snapshot(
+                    prepared.model(), original.observation(),
+                    NativeSnapshotCandidate { objects: &objects, populations: &population, relationships: &[] },
+                    &[], &bounds, &storage,
+                )
+            };
+            let reified = restore(&attributes).expect("the declared place re-admits");
+            assert!(reified.environment.objects().object(owner).unwrap().iter().any(
+                |(name, value)| name == "r" && matches!(value,
+                    FieldValue::Present(Value::ClockReference(clock))
+                        if clock.text() == place && clock.universe() == owner.universe()
+                ),
+            ));
+            let mut foreign = PlaceIdentity::decode(&place, filament_canonical::Limits::new(1 << 16))
+                .unwrap();
+            foreign.owner = "missing".to_owned();
+            let foreign = foreign.encode(filament_canonical::Limits::new(1 << 16)).unwrap();
+            let foreign = FieldValue::Present(Value::ClockReference(
+                ClockPlaceReference::new(owner.universe().clone(), &foreign, &bounds, &storage)
+                    .unwrap(),
+            ));
+            let clock_field = fields.iter().position(|field| field.name == "r").unwrap();
+            attributes[clock_field].value = &foreign;
+            assert!(matches!(restore(&attributes), Err(AdmissionFailure::Refused(_))));
+        }
         let original_model = std::ptr::from_ref(prepared.model());
         for _ in 0..2 {
             let admitted =

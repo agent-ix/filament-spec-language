@@ -147,8 +147,9 @@ pub use bare::{
 #[cfg(feature = "std")]
 pub use fsl_semantics::model::observation::{
     AdmissionFailure as ProofFieldLookupFailure, EnvironmentRelationship,
-    EnvironmentRelationshipEnd, EnvironmentRelationshipInstance, NativeSnapshotCandidate,
-    NativeSnapshotField, NativeSnapshotObject, NativeSnapshotPopulation,
+    EnvironmentRelationshipEnd, EnvironmentRelationshipInstance, NativeFieldReference,
+    NativeSnapshotCandidate, NativeSnapshotField, NativeSnapshotObject, NativeSnapshotPopulation,
+    PathStep as ProofFieldPathStep,
 };
 #[cfg(feature = "std")]
 pub use filament_semantic_value::admission::ObservationAdmission as ProofSnapshotAdmission;
