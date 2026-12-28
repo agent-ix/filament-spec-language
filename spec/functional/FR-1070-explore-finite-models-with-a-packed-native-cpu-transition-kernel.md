@@ -98,6 +98,102 @@ pub enum NativePreparationFailure {
 }
 ```
 
+## Permanent finite execution boundary
+
+This section freezes the request and segment contract shared by the serial
+reference runner and future resident CPU/PTX implementations. It does not
+admit a new model shape or change FR-101 ordering, charges, diagnostics,
+stops, or settlement.
+
+`FinitePlanV1` SHALL bind one admitted package digest, subject identity,
+ordered selected clause identities, semantic version, state-layout
+version, source-map identity, and requested capability set. Preparation SHALL
+reject a plan whose binding differs from the admitted request. A cached
+prepared value SHALL revalidate all request limits and bindings before reuse;
+it SHALL contain no request frontier, remaining budget, origin accumulator,
+cancellation state, or mutable settlement policy. Per-request scratch,
+frontier, cancellation, and evidence state SHALL be isolated.
+
+The shared API owned by `fsl-eval::execution` is:
+
+```rust
+trait FiniteCompiler {
+    type Prepared: PreparedFinite;
+    fn prepare(
+        &self,
+        plan: &FinitePlanV1,
+        limits: NativePreparationLimits,
+        cancel: &Cancel,
+    ) -> Result<Self::Prepared, FinitePrepareError>;
+}
+
+trait PreparedFinite {
+    fn expand(
+        &self,
+        parents: ParentRange,
+        candidates: CandidateRange,
+        scratch: &mut Scratch,
+        events: &mut dyn EventSink,
+    ) -> Result<ExpansionReceipt, FiniteExecutionError>;
+}
+
+trait ResidentRun {
+    fn advance(&mut self, budget: SegmentBudget)
+        -> Result<SegmentReceiptV1, FiniteExecutionError>;
+}
+```
+
+The exact Rust visibility and concrete range storage are implementation
+details; the method roles, ownership, and observable fields below are
+normative. `ParentRange` identifies an ordered half-open range of already
+admitted parent states. `CandidateRange` identifies an ordered half-open
+range in each parent's candidate stream, before guard, clause, or relation
+evaluation. `expand` SHALL continue inside one high-fanout parent when a
+candidate range ends; it SHALL not treat a chunk boundary as a parent or
+semantic boundary. `Scratch` is caller-owned and request-local. `EventSink`
+receives events in reference order and can stop admission; no later candidate
+may be evaluated after a sink stop or admitted stop.
+
+Every `StepEventV1` SHALL carry a `CandidatePosV1` (parent ordinal and
+operation, receiver, argument, membership, field, and result positions as
+applicable), the checked source occurrence, exact per-counter charge deltas,
+and exactly one of: a typed stop, a finding, or a packed post-state with its
+transition descriptor, effects, and origin references. A rejected candidate
+still emits its ordered charge/diagnostic event at the same point as the
+reference relation. A segment split SHALL neither omit nor duplicate an
+event. EN-1's `SearchPolicy` owns edge admission and settlement; kernel
+expansion SHALL not commit edges or choose a verdict.
+
+`ResidentRun::advance` combines resident expansion and local buffering for
+the requested segment without a host callback for each event. Its
+`SegmentReceiptV1` SHALL include version, committed parent and candidate
+ranges, event and post-state counts, ordered first stop/finding disposition,
+stop setting/bound/needed/locus/losses where stopped, and checked high-water
+marks for resident words and output slots. The word-span representation SHALL
+be versioned and specify element width, alignment, length, and initialized
+extent. A consumer SHALL validate version, range containment, lengths,
+indices, discriminants, counter relationships, and transfer completion before
+reading any span or using any result. A malformed or incomplete admitted
+receipt is a typed operational failure and SHALL NOT become a model verdict,
+finding, or fallback retry.
+
+The serial contract runner SHALL split at every candidate boundary, including
+rejected candidates and high-fanout parents, concatenate `StepEventV1` values
+in reference order, and reproduce the unsplit reference's ordered charges,
+diagnostics, findings, and stop record exactly. A stop after admission SHALL
+never retry on a different provider or cheaper limit contract. CPU and PTX
+implementations use the same plan binding, event, word-span, and receipt
+versions; a backend-specific capability remains outside the versioned
+payload. The CPU and PTX routes SHALL remain independently gated until the
+serial contract and exact route parity are demonstrated.
+
+The packed restoration route SHALL preserve FR-101's typed state and key,
+canonical bytes, state identity, transition order, and provenance/origin
+references. Packing is optional: an unsupported or refused optional packing
+workspace may retain native values only where FR-101 permits it, with the same
+logical result and charges. The restoration and route matrix SHALL be
+published before any route switch.
+
 For `CompileWorkUnits`, `Exact` and `AtLeast` carry visit counts; for
 `CodeBytes`, they carry byte counts. `Exact` gives the complete amount,
 `AtLeast` gives the lower bound established before stopping, and
@@ -165,6 +261,11 @@ common stop record and the setting name listed above.
 | FR-1070-AC-6 | A native preparation whose checked-model node visits exceed `model_check.native_prepare_work_units` returns an incomplete result with a common stop record naming that setting and its configured bound. `needed` is `Exact(n)` when the full visit count is known, `AtLeast(n)` when only a visit lower bound is known, or `Unrepresentable` on checked counter overflow; each numeric value is a visit count. A request at the exact needed bound prepares successfully, and one below it stops before the denied visit. | Test |
 | FR-1070-AC-7 | A native preparation whose generated executable and immutable-table bytes exceed `model_check.native_prepare_code_bytes` returns an incomplete result with a common stop record naming that setting and its configured bound. `needed` is `Exact(n)` when the full byte count is known, `AtLeast(n)` when only a byte lower bound is known, or `Unrepresentable` on checked counter overflow; each numeric value is a byte count. A request at the exact needed bound prepares successfully, and one below it stops before retaining the denied output bytes. | Test |
 | FR-1070-AC-8 | Cancellation during native preparation returns the typed cancellation outcome before search begins; neither a preparation limit nor cancellation starts a search or falls back to the reference engine. | Test |
+| FR-1070-AC-9 | A finite plan is rejected when any package, subject, selected-clause, semantics, layout, source-map, or capability binding differs from the admitted request; a compatible cache hit revalidates current limits and owns no per-request mutable state. | Test |
+| FR-1070-AC-10 | The serial contract runner splits at every candidate boundary, including rejected candidates and a candidate stream continued within one parent, then reproduces the unsplit ordered events, charges, diagnostics, findings, and stop record byte-for-byte. | Test |
+| FR-1070-AC-11 | A segment receipt and every referenced versioned word span are checked for version, range, length, initialized extent, index, discriminant, count, counter, and transfer consistency before use; malformed admitted output is an operational failure and cannot produce a verdict or retry. | Test |
+| FR-1070-AC-12 | Resident advancement returns a versioned receipt with committed ranges, event/post counts, disposition, stop details, and high-water marks; split and unsplit resident runs preserve the same ordered reference result. | Test |
+| FR-1070-AC-13 | Before a route switch, the published restoration matrix demonstrates FR-101 typed-state/key, canonical-byte, identity, order, and provenance restoration, and names the exact CPU/PTX/reference routes and their admission status. | Inspection |
 
 ## Dependencies
 
