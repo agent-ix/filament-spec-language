@@ -1113,6 +1113,7 @@ impl ReferenceTypeCatalog for PreparedProtocolModel {
         self.model.types.conforms(actual, expected, bounds, storage)
     }
 
+    #[implements("FSpec-FR-840-AC-5")]
     fn visit_concrete_types<'a>(
         &'a self,
         bounds: &Bounds,
@@ -1123,6 +1124,12 @@ impl ReferenceTypeCatalog for PreparedProtocolModel {
         for object in self.model.types.object_types() {
             bounds.poll()?;
             let actual = object.key_ref();
+            // Dense type admission supplies the native Clock DATA target as a
+            // synthetic declaration. A place identity uses its own scalar
+            // route and can never be an instance in an object population.
+            if fsl_semantics::model::clock_reference::is_clock_type(actual) {
+                continue;
+            }
             if let Some(original) = self
                 .model
                 .declaration_key_with_work(actual, &mut |_| bounds.poll())?

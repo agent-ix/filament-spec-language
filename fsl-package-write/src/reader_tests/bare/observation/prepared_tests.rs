@@ -1506,6 +1506,7 @@ fn declared_place(table: &ClockDeclarationTable) -> String {
 }
 
 #[trace(
+    "FSpec-FR-840-AC-5",
     "FR-056-AC-43",
     "FR-106-AC-72",
     "FR-106-AC-73",
@@ -1514,13 +1515,17 @@ fn declared_place(table: &ClockDeclarationTable) -> String {
 )]
 #[test]
 fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority() {
+    use filament_exact::ObjectReference;
+    use fsl_proof_ir::shape::{ReferenceDomain, ReferenceTypeCatalog};
+
     let (bounds, storage) = crate::emit::tests::execution();
     let header = HEADER.replace(
         "model Config =",
         "profile t = \"filament.temporal.complete/v1\";\nmodel Config =",
     );
     let text = format!(
-        "{header}dimension Time; unit ms : Time = rational(1, 1); time Config dense unit ms;\n"
+        "{header}dimension Time; unit ms : Time = rational(1, 1); time Config dense unit ms;\n\
+         object Unselected {{ n: Integer; }}"
     );
     let mut document: serde_json::Value =
         serde_json::from_slice(&clock_document("x")).expect("clock JSON");
@@ -1666,6 +1671,42 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             let proof = bare.proof_observation(&prepared, original).unwrap();
             let key = PopulationKey::decode(POPULATION.to_owned());
             let owner = &original.environment().population_members(&key).unwrap()[0];
+            let clock_target = fsl_semantics::model::clock_reference::clock_reference_target(
+                &bounds, &storage,
+            ).unwrap();
+            assert!(prepared.model().type_environment().object_type_ref(&clock_target).is_some());
+            assert!(prepared.model().declaration_key_with_work(
+                &clock_target, &mut |_| bounds.poll(),
+            ).unwrap().is_none());
+            let domain = proof.reference(&key, owner.object_type(), &bounds, &storage)
+                .unwrap().unwrap();
+            let mut ranks = Vec::new();
+            assert!(domain.visit_concrete_members(&bounds, &storage, |ty, universe| {
+                ranks.push((ty, universe));
+                Ok(())
+            }).unwrap());
+            assert_eq!(ranks, [(owner.object_type(), owner.universe())]);
+            assert_eq!(domain.admits(owner, &bounds, &storage).unwrap(), Some(true));
+            let foreign = ObjectReference::construct(
+                owner.universe().clone(), clock_target, owner.object().clone(), &bounds, &storage,
+            ).unwrap();
+            assert_eq!(domain.admits(&foreign, &bounds, &storage).unwrap(), Some(false));
+            let no_provenance = ReferenceDomain::project(domain.target(), domain.population());
+            assert!(!no_provenance.visit_concrete_members(&bounds, &storage, |_, _| {
+                panic!("a population name alone lends no concrete ranks")
+            }).unwrap());
+
+            let unselected_world = bare.world_with_source_objects(&bounds, &storage).unwrap();
+            let unselected = unselected_world.types().object_types()
+                .find(|declaration| declaration.name().ends_with("Unselected")).unwrap();
+            let omitted = bare.prepare_protocol_model(
+                &unselected_world, ModelSelections::new(&selected, &[]), &packages,
+                ModelNormalizationLimits::default(), &bounds, &storage,
+            ).unwrap();
+            assert!(omitted.model().declaration_key_with_work(
+                unselected.key_ref(), &mut |_| bounds.poll(),
+            ).unwrap().is_none());
+            assert!(!omitted.visit_concrete_types(&bounds, &storage, |_| Ok(())).unwrap());
             let members = [owner];
             let population = [NativeSnapshotPopulation {
                 population: proof.population(&key).unwrap().population_id(),
