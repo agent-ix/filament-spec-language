@@ -5,7 +5,7 @@ use super::{ProviderAnswer, ProviderRequest, ProviderTarget};
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_proof_ir::term::{LawId, QualifiedEvidence};
+use fsl_proof_ir::term::LawId;
 use fsl_replay::outcome::accounting::AccountingRecord;
 use fsl_replay::RecordedWarning;
 use fsl_replay::{
@@ -520,12 +520,6 @@ impl AgreementRow<'_, '_> {
     /// the typed confirmation report.
     pub const fn emitted_source(&self) -> EmittedSourceDigest {
         self.emitted_source
-    }
-}
-
-impl QualifiedEvidence for AgreementRow<'_, '_> {
-    fn owner_law(&self) -> Option<LawId> {
-        Some(self.owner_law)
     }
 }
 

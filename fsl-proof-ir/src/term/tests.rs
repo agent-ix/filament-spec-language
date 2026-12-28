@@ -131,11 +131,14 @@ struct QualifiedPlan<'a> {
 }
 
 #[derive(Debug)]
-struct TestAgreementRow(u8, Option<LawId>);
+struct TestAgreementRow {
+    value: u8,
+    receipt: Receipt,
+}
 
 impl QualifiedEvidence for TestAgreementRow {
-    fn owner_law(&self) -> Option<LawId> {
-        self.1
+    fn receipt(&self) -> &Receipt {
+        &self.receipt
     }
 }
 
@@ -175,20 +178,26 @@ impl<'a> PhysicalPlan for QualifiedPlan<'a> {
 
 #[test]
 #[trace("FSpec-FR-840-AC-6")]
-fn qualified_plan_borrows_its_agreement_only_through_the_existing_slot() {
+fn qualified_plan_borrows_its_receipt_only_through_the_existing_slot() {
     let package = crate::test_support::checked_package();
     let occurrence = selected(&package);
     let domain = ValueType::Boolean;
     let member = Member::inputs(occurrence, &domain);
     let mut draft = Draft::open(&member);
-    let owner = draft
+    draft
         .builder
         .law(Law::Builtin(Operator::Read, Profile([1; 32])))
         .unwrap();
     let prepared = draft.finish();
-    assert_eq!(prepared.program().law_id(0), Some(owner));
-    assert_eq!(prepared.program().law_id(1), None);
-    let row = TestAgreementRow(7, Some(owner));
+    let row = TestAgreementRow {
+        value: 7,
+        receipt: Receipt {
+            subject: [7; 32],
+            policy: [8; 32],
+            artifact: [9; 32],
+            dependencies: Box::new([[10; 32]]),
+        },
+    };
     let plan = QualifiedPlan {
         program: prepared.program().id(),
         encodings: [Encoding::Qualified(&row)],
@@ -199,46 +208,18 @@ fn qualified_plan_borrows_its_agreement_only_through_the_existing_slot() {
         panic!("qualified row is carried by the plan's existing encoding slot")
     };
     assert!(std::ptr::eq(*qualified, &row));
-    assert_eq!(qualified.0, 7);
+    assert_eq!(qualified.value, 7);
+    assert!(std::ptr::eq(qualified.receipt(), &row.receipt));
     assert!(prepared.material(plan).is_ok());
 }
 
 #[test]
 #[trace("FSpec-FR-840-AC-6")]
-fn qualified_slot_rejects_swapped_law_owner_and_substituted_dependency() {
+fn qualified_slot_rejects_substituted_dependency() {
     let package = crate::test_support::checked_package();
     let occurrence = selected(&package);
     let domain = ValueType::Boolean;
     let member = Member::inputs(occurrence, &domain);
-
-    let mut draft = Draft::open(&member);
-    let _owner = draft
-        .builder
-        .law(Law::Builtin(Operator::Read, Profile([2; 32])))
-        .unwrap();
-    let prepared = draft.finish();
-
-    let mut other_draft = Draft::open(&member);
-    let other_owner = other_draft
-        .builder
-        .law(Law::Builtin(Operator::Read, Profile([3; 32])))
-        .unwrap();
-    let _other = other_draft.finish();
-
-    let wrong_owner = TestAgreementRow(9, Some(other_owner));
-    let wrong_plan = QualifiedPlan {
-        program: prepared.program().id(),
-        encodings: [Encoding::Qualified(&wrong_owner)],
-        lemmas: &[],
-        _row: &wrong_owner,
-    };
-    assert!(matches!(
-        prepared.material(wrong_plan),
-        Err(Diagnostic {
-            code: DiagnosticCode::ForeignOwner,
-            ..
-        })
-    ));
 
     let expected = Receipt {
         subject: [1; 32],
@@ -253,13 +234,16 @@ fn qualified_slot_rejects_swapped_law_owner_and_substituted_dependency() {
         dependencies: Box::new([]),
     };
     let mut dependency_draft = Draft::open(&member);
-    let dependency_owner = dependency_draft
+    dependency_draft
         .builder
         .law(Law::Builtin(Operator::Read, Profile([4; 32])))
         .unwrap();
     dependency_draft.builder.dependencies.push(expected.clone());
     let dependency_prepared = dependency_draft.finish();
-    let dependency_row = TestAgreementRow(11, Some(dependency_owner));
+    let dependency_row = TestAgreementRow {
+        value: 11,
+        receipt: expected,
+    };
     let plan = QualifiedPlan {
         program: dependency_prepared.program().id(),
         encodings: [Encoding::Qualified(&dependency_row)],

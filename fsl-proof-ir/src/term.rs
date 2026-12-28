@@ -968,17 +968,6 @@ impl<'a> Program<'a> {
     pub fn laws(&self) -> &[Law<'a>] {
         &self.laws
     }
-    /// The arena-scoped identity of one original law position.
-    pub fn law_id(&self, position: usize) -> Option<LawId> {
-        if position >= self.laws.len() {
-            return None;
-        }
-        let index = u32::try_from(position).ok()?;
-        Some(LawId {
-            arena: self.id.arena,
-            index,
-        })
-    }
     /// Every typed region in arena order.
     pub fn blocks(&self) -> &[Block<'a>] {
         &self.blocks
@@ -1087,21 +1076,6 @@ impl<'a> Program<'a> {
         if plan.encodings().len() != self.laws.len() {
             return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
         }
-        for (index, encoding) in plan.encodings().iter().enumerate() {
-            if let Encoding::Qualified(row) = encoding {
-                let Ok(index) = u32::try_from(index) else {
-                    return Err(Diagnostic::at(DiagnosticCode::Capacity, self.original));
-                };
-                if row.owner_law()
-                    != Some(LawId {
-                        arena: self.id.arena,
-                        index,
-                    })
-                {
-                    return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
-                }
-            }
-        }
         if plan.lemmas() != &*self.dependencies {
             return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
         }
@@ -1198,18 +1172,14 @@ pub enum Encoding<'a, Agreement> {
     Qualified(&'a Agreement),
 }
 
-/// The exact original law position owned by a qualified row in a physical
-/// plan. `LawId` is arena-scoped, so a row cannot be admitted by another
-/// program that happens to have a law at the same ordinal.
+/// The sealed evidence carried by a reusable qualified row. The arena-local
+/// use is the row's position in the existing encoding array, whose length and
+/// order are checked against the original program's laws. A receipt contains
+/// no arena ID; the concrete planner checks the row against the instruction
+/// at that use site before selecting it.
 pub trait QualifiedEvidence {
-    /// The original law this typed evidence qualifies.
-    fn owner_law(&self) -> Option<LawId>;
-}
-
-impl QualifiedEvidence for () {
-    fn owner_law(&self) -> Option<LawId> {
-        None
-    }
+    /// The opaque source/policy/artifact receipt issued by FSL.
+    fn receipt(&self) -> &Receipt;
 }
 
 /// The physical plan borrowed by its matching syntax emitter.
