@@ -5,7 +5,7 @@ use filament_contract_model::{
     CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
 };
 use fsl_proof_ir::rule::RuleKind;
-use fsl_proof_ir::term::{prepare_member, Bounds as ProofBounds, DiagnosticCode};
+use fsl_proof_ir::term::{prepare_member, Bounds as ProofBounds, DiagnosticCode, MemberSource};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
