@@ -415,7 +415,7 @@ fn graph_profiles(
         let operation_name = operation
             .get("name")
             .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| "QSL operation identity lacks a name".to_owned())?;
+            .ok_or_else(|| format!("QSL operation identity lacks a name: {operation}"))?;
         let suffix = operation_name
             .strip_prefix("step")
             .ok_or_else(|| format!("unexpected QSL operation name {operation_name:?}"))?;
