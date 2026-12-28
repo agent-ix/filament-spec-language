@@ -2043,16 +2043,18 @@ pub fn decode_element(
                     fields.push(field);
                 }
                 fields.reverse();
-                let peak_bytes = core::alloc::Layout::array::<FieldValue>(fields.capacity())
-                    .map_err(|_| ValueWireError::Value("deciding-element slots"))?
-                    .size()
-                    .checked_add(
-                        core::alloc::Layout::array::<FieldValue>(fields.len())
-                            .map_err(|_| ValueWireError::Value("deciding-element slots"))?
-                            .size(),
-                    )
-                    .ok_or(ValueWireError::Value("deciding-element slots"))?;
-                fields_scratch.resize(filament_exact::length_amount(peak_bytes))?;
+                if fields.capacity() > fields.len() {
+                    let peak_bytes = core::alloc::Layout::array::<FieldValue>(fields.capacity())
+                        .map_err(|_| ValueWireError::Value("deciding-element slots"))?
+                        .size()
+                        .checked_add(
+                            core::alloc::Layout::array::<FieldValue>(fields.len())
+                                .map_err(|_| ValueWireError::Value("deciding-element slots"))?
+                                .size(),
+                        )
+                        .ok_or(ValueWireError::Value("deciding-element slots"))?;
+                    fields_scratch.resize(filament_exact::length_amount(peak_bytes))?;
+                }
                 let slots = fields.into_boxed_slice();
                 push_decode(&mut values, keys.shaped(declaration, slots)?, &mut scratch)?;
             }

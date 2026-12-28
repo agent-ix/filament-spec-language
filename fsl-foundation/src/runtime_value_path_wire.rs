@@ -1096,11 +1096,19 @@ impl StepWire {
                     &mut reservation,
                 )
                 .map_err(|error| {
-                    reservation
-                        .stop
-                        .take()
-                        .map(ValueWireError::Stopped)
-                        .unwrap_or(ValueWireError::Read(error))
+                    if let Some(stop) = reservation.stop.take() {
+                        return ValueWireError::Stopped(stop);
+                    }
+                    match error {
+                        filament_canonical::ReadError::Allocation { requested } => {
+                            ValueWireError::Stopped(Stop::Physical(
+                                filament_exact::PhysicalStop::Allocation {
+                                    requested_bytes: requested,
+                                },
+                            ))
+                        }
+                        other => ValueWireError::Read(other),
+                    }
                 })?;
                 document.root().encode_into(writer)?;
                 writer.name("tag")?;
