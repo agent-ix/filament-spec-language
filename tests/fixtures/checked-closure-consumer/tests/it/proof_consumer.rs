@@ -10,6 +10,7 @@ use filament_exact::{
     Cancel, Integer, NodeKey, PopulationId, StorageBudget, StorageClass, Value, ValueLimits,
     ValueType,
 };
+use filament_semantic_value::checking::CheckMode;
 use fsl_proof_ir::goal::{EvidenceIdentity, GoalKind, GoalValue};
 use fsl_proof_ir::inventory::ProofTool;
 use fsl_proof_ir::rule::RuleKind;
@@ -24,9 +25,10 @@ use fsl_proof_ir::term::{
     Resolved,
 };
 use fsl_proof_ir::visit::{walk, Edge, Event};
+use fsl_replay::spine::{self, ParseRequest, SpineLimits, UnitCheckOptions};
 use fsl_replay::{
-    acquire_checked_closure, CheckedClosureCompilation, CompileUnit, ReplayLimits, SourceIdentity,
-    StageLimits,
+    acquire_checked_closure, CheckedClosureCompilation, CompileUnit, DefinitionRole, ReplayLimits,
+    SourceIdentity, StageLimits,
 };
 use ix_trace_rs::trace;
 
@@ -558,7 +560,10 @@ language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
 function advance using v(input: Integer): Integer pure { input + 1 }
 "#;
-    check_generated_integer_goal(source, &[(3, Some(4))]);
+    let (bounds, storage) = execution();
+    let compilation = compile_fixture(source, None, &bounds, &storage);
+    let package = read_fixture(&compilation, None);
+    check_generated_integer_goal(&package, &bounds, &storage, &[(3, Some(4))]);
 }
 
 #[test]
@@ -569,30 +574,109 @@ language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
 "#;
     for (law, quotient, remainder) in [
-        ("truncating", [-2, 2], [-1, -1]),
-        ("floor", [-3, 2], [2, -1]),
-        ("euclidean", [-3, 3], [2, 2]),
+        (DefinitionRole::IntegerDivisionTruncating, [2, -2], [-1, 1]),
+        (DefinitionRole::IntegerDivisionFloor, [2, -3], [-1, -2]),
+        (DefinitionRole::IntegerDivisionEuclidean, [3, -2], [2, 1]),
     ] {
         for (operator, [positive, negative]) in [("div", quotient), ("rem", remainder)] {
             let source = format!(
-                "{header}profile d = \"filament.value.integer-division.{law}/v1\";\n\
-                 function divide using v(input: Integer): Integer pure {{ -7 {operator} input }}"
+                "{header}function divide using v(input: Integer): Integer pure {{ input {operator} -3 }}"
             );
+            let (bounds, storage) = execution();
+            let package =
+                compile_division_fixture(&source, CheckMode::Linked, Some(law), &bounds, &storage);
             check_generated_integer_goal(
-                &source,
-                &[(3, Some(positive)), (-3, Some(negative)), (0, None)],
+                &package,
+                &bounds,
+                &storage,
+                &[(-7, Some(positive)), (7, Some(negative))],
+            );
+            let source = format!(
+                "{header}function divide using v(input: Integer): Integer pure {{ -7 {operator} input }}"
+            );
+            let package =
+                compile_division_fixture(&source, CheckMode::Kernel, Some(law), &bounds, &storage);
+            check_generated_integer_goal(
+                &package,
+                &bounds,
+                &storage,
+                &[(-3, Some(positive)), (0, None)],
             );
         }
     }
     let source =
         format!("{header}function modulo using v(input: Integer): Integer pure {{ -7 mod input }}");
-    check_generated_integer_goal(&source, &[(3, Some(2)), (-3, Some(2)), (0, None)]);
+    let (bounds, storage) = execution();
+    let package = compile_division_fixture(&source, CheckMode::Kernel, None, &bounds, &storage);
+    check_generated_integer_goal(
+        &package,
+        &bounds,
+        &storage,
+        &[(3, Some(2)), (-3, Some(2)), (0, None)],
+    );
 }
 
-fn check_generated_integer_goal(source: &str, cases: &[(i64, Option<i64>)]) {
-    let (bounds, storage) = execution();
-    let compilation = compile_fixture(source, None, &bounds, &storage);
-    let package = read_fixture(&compilation, None);
+fn compile_division_fixture(
+    source: &str,
+    mode: CheckMode,
+    law: Option<DefinitionRole>,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+) -> Box<CheckedPackageV2> {
+    let identity = SourceIdentity::new("consumer", "division.native");
+    let limits = SpineLimits::default();
+    let parsed = spine::parse(
+        &ParseRequest {
+            source: &identity,
+            path: "division.native",
+            bytes: source.as_bytes(),
+        },
+        limits.source,
+        bounds.cancel(),
+    )
+    .expect("parse division fixture")
+    .into_value();
+    let models = spine::select(&parsed, &Default::default(), limits.model, bounds, storage)
+        .expect("select division fixture")
+        .into_value();
+    let dependencies = Default::default();
+    let checked = spine::check(
+        &parsed,
+        UnitCheckOptions {
+            check_mode: Some(mode),
+            integer_division: law
+                .map(|role| fsl_replay::admit_integer_division(&[role.reference()], None).unwrap()),
+            ..UnitCheckOptions::new(
+                "division".to_owned(),
+                &models,
+                &dependencies,
+                limits,
+                bounds,
+                storage,
+            )
+        },
+    )
+    .expect("check division fixture")
+    .into_value();
+    let emitted = spine::package(&checked, limits.package, bounds.cancel())
+        .expect("emit division fixture")
+        .into_value();
+    match read_checked_package(
+        emitted.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        emitted.evidence(),
+    ) {
+        CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        other => panic!("strict division package read: {other:?}"),
+    }
+}
+
+fn check_generated_integer_goal(
+    package: &CheckedPackageV2,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+    cases: &[(i64, Option<i64>)],
+) {
     let function = package
         .resolved_graph()
         .nodes
@@ -609,7 +693,7 @@ fn check_generated_integer_goal(source: &str, cases: &[(i64, Option<i64>)]) {
         .iter()
         .find(|occurrence| occurrence.role == CheckedOccurrenceRole::Declaration)
         .unwrap();
-    let original = Occurrence::from_checked(&package, &function.node_id, declaration).unwrap();
+    let original = Occurrence::from_checked(package, &function.node_id, declaration).unwrap();
     let (parameters, body) = checked_function_parts(&function.body).unwrap();
     let [CheckedTerm::Reference { target: input }] = parameters else {
         panic!("one declared argument")
@@ -623,17 +707,17 @@ fn check_generated_integer_goal(source: &str, cases: &[(i64, Option<i64>)]) {
         .iter()
         .find(|node| &node.node_id == input)
         .unwrap();
-    let input_site = Occurrence::from_checked(&package, input, &input_node.occurrences[0]).unwrap();
+    let input_site = Occurrence::from_checked(package, input, &input_node.occurrences[0]).unwrap();
     let identities = SelectedExactIdentities::default();
     let types = OriginalTypes {
         identities: &identities,
         nominal: None,
     };
     let input_type = package
-        .project_exact_type_bounded(input, &identities, &bounds, &storage)
+        .project_exact_type_bounded(input, &identities, bounds, storage)
         .unwrap();
     let result_type = package
-        .project_exact_type_bounded(result, &identities, &bounds, &storage)
+        .project_exact_type_bounded(result, &identities, bounds, storage)
         .unwrap();
     let generated = OriginalMember {
         occurrence: original,
@@ -653,7 +737,7 @@ fn check_generated_integer_goal(source: &str, cases: &[(i64, Option<i64>)]) {
         ],
         invocation: Invocation::InputsOnly,
     };
-    let checked = prepare_member(&generated, &bounds, &storage).unwrap();
+    let checked = prepare_member(&generated, bounds, storage).unwrap();
     assert!(checked.program().requirement().is_none());
     let goal = checked.program().goals().next().unwrap();
     assert_eq!(goal.kind(), GoalKind::Definedness);
