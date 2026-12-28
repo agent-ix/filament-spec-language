@@ -7342,6 +7342,7 @@ struct Negotiation {
 /// the one negotiation both routes share.
 #[implements("FR-633-AC-1", "FR-633-AC-2", "FR-633-AC-3")]
 #[implements("FR-224-AC-9")]
+#[implements("FSpec-FR-290-AC-7")]
 fn negotiate_items(
     mut items: Held<'_, ResolvedItem>,
     negotiate: &mut dyn Negotiate,
@@ -7534,6 +7535,14 @@ fn negotiate_items(
         let (disposition, diagnostic) = negotiate
             .negotiate(&item, &candidates, bounds, exec.builder(), bounds.cancel())
             .map_err(|stop| stopped(exec, stop))?;
+        if reads.operation == fsl_replay::Operation::Prove
+            && disposition.target().is_some_and(|target| {
+                !matches!(&candidates, CandidateOutcome::Candidates(set) if set.candidates().contains(target))
+                    || item.backend.as_ref().is_some_and(|backend| backend != target.id())
+            })
+        {
+            return Err(AnalyzeDocumentError::Fault);
+        }
         // A member no route reads settles `unsupported`, except where
         // negotiation refused the item as invalid first: a kind its
         // claim's family does not admit (FR-507, FR-627-AC-4).

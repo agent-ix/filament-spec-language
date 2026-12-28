@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
     analyze, clause, counter_request_with, counter_snapshot, label, package_selection,
-    request_members, Workspace, HANDOFF,
+    package_selection_named_with_mode, request_members, Workspace, HANDOFF,
 };
 use crate::counter::{document, symmetric_document, unit_text_with_profiles, CONTRACT, PACKAGE};
 
@@ -172,6 +172,82 @@ fn a_constraint_never_proves_past_its_boundary() {
     ));
     let item = run.item(0);
     assert_ne!(label(&item), "proved", "{item}");
+}
+
+/// A false context object cuts a state only after the rest of its constraint
+/// evaluations are defined. Native source analysis checks in Linked mode,
+/// which refuses the unproved divisor. A Kernel-checked handoff lets strict
+/// package analysis exercise the runtime failure.
+#[trace("FR-158-AC-3", "FSpec-FR-383-AC-6")]
+#[test]
+fn a_false_constraint_object_does_not_mask_a_later_undefined_object() {
+    let body = format!(
+        "function quotient using v(divisor: Integer): Integer pure {{ 2 div divisor }}\n\
+         constraint Mixed using v on M::Counter at current {{ quotient(2 - self.value) = 2 }}\n{}",
+        clause("Claim", "", "eventually holds(c.value = 3)")
+    );
+    let ws = Workspace::new("fr158-constraint-false-then-undefined");
+    let selection = request_members(Some(json!([
+        {"claim": "Claim", "reductions": {"constraint": "Mixed"}}
+    ])));
+    let _ = counter_request_with(&ws, &body, selection.clone());
+    ws.write(
+        "program.fsl",
+        unit_text_with_profiles(
+            PACKAGE,
+            "profile d = \"filament.value.integer-division.euclidean/v1\";\n",
+            &format!("{CONTRACT}{body}"),
+        )
+        .as_bytes(),
+    );
+    let (selected, _) = package_selection_named_with_mode(
+        &ws,
+        &selection,
+        "analyze-unit",
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    std::fs::remove_file(ws.path("program.fsl")).expect("the original source is removed");
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
+        .expect("the handoff's source copy is removed");
+    let package_path = ws.write(
+        "analyze-package.json",
+        json!({"format": "native-analyze/1", "request": selected})
+            .to_string()
+            .as_bytes(),
+    );
+
+    // a is false (2 div 2 = 1), then b has a zero divisor.
+    ws.write("start.json", &counter_snapshot(&[("a", 0), ("b", 2)]));
+    let run = analyze(&package_path);
+    let item = run.item(0);
+    assert_eq!(label(&item), "refuted", "{item}");
+    assert_eq!(run.exit, 10, "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "undefined-evaluation");
+    assert_eq!(item["record"]["cause"]["cause"], "division-by-zero");
+    let witness = &item["counterexample"];
+    let kind = &witness["kind"];
+    assert_eq!(kind["type"], "undefined-evaluation", "{witness}");
+    assert_eq!(kind["cause"], "division-by-zero", "{witness}");
+    assert_eq!(witness["prefix"], json!([]), "{witness}");
+    let site = &kind["where"];
+    assert_eq!(site["position"], 0, "{witness}");
+    assert!(site["state_key"]["key"].is_string(), "{witness}");
+    assert_eq!(
+        site["locus"]["node"], item["request"]["claim"]["node"],
+        "{witness}"
+    );
+    assert_eq!(site["locus"]["occurrence"]["role"], "claim", "{witness}");
+    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+
+    // With b true (2 div 1 = 2), the same false a is an initial boundary.
+    ws.write("start.json", &counter_snapshot(&[("a", 0), ("b", 1)]));
+    let run = analyze(&package_path);
+    let item = run.item(0);
+    assert_eq!(label(&item), "inconclusive", "{item}");
+    assert_eq!(run.exit, 22, "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "constraint-reached");
+    assert_eq!(item["record"]["cause"]["boundary_states"], 1);
+    assert_eq!(states(&item), 1);
 }
 
 /// TC-581: a request naming Low runs AC-1's boundary counterexample and

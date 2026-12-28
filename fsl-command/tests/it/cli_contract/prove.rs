@@ -2386,6 +2386,92 @@ fn prove_unknown_backend_is_invalid_capability_without_a_result_entry() {
 }
 
 #[test]
+#[trace("FSpec-FR-290-AC-7")]
+fn prove_refuses_a_negotiator_target_outside_the_candidates() {
+    struct Substitute;
+
+    impl fsl_analyze::analyze::document::Negotiate for Substitute {
+        fn negotiate(
+            &mut self,
+            _: &fsl_analyze::analyze::ClaimItem,
+            candidates: &fsl_route::CandidateOutcome,
+            _: &filament_exact::Bounds,
+            _: &filament_exact::StorageBudget,
+            _: &Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
+            let fsl_route::CandidateOutcome::Candidates(candidates) = candidates else {
+                panic!("the prove item has one registered candidate");
+            };
+            let [candidate] = candidates.candidates() else {
+                panic!("the prove item has one eligible candidate");
+            };
+            assert_eq!(candidate.id().as_str(), "intended");
+            Ok((
+                fsl_route::routing::RouteDisposition::Supported(fsl_route::Candidate::new(
+                    fsl_foundation::BackendId::new("substitute"),
+                )),
+                None,
+            ))
+        }
+    }
+
+    let (case, _) = prepare_source_case();
+    case.write("workflow.fsl", proof_eligible_source().as_bytes());
+    let compile = json!({"format":"native-compile/1","request":{
+        "models":[model_selection()],
+        "program":{"source":source_selection()},
+        "output":{"package":"package.json"},
+        "handoff":{"directory":"handoff","package_name":"prove-negotiation",
+            "native_join":{"storage":16777216_u64}}
+    }});
+    let compile_path = case.json("compile-negotiation.json", &compile);
+    command::compile(&command::CompileRequest::new(&compile_path))
+        .expect("source emits the checked package handoff");
+
+    for route in ["source", "package"] {
+        for (selection, named) in [("explicit", true), ("automatic", false)] {
+            let mut request = prove_request(route == "package");
+            let mut item = json!({"claim":"Positive", "kind":"value-validity"});
+            if named {
+                item["backend"] = json!("intended");
+            }
+            request["request"]["items"][0] = item;
+            let path = case.json(&format!("prove-{route}-{selection}.json"), &request);
+            let intended = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let substitute = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let mut providers = vec![proof_backend("intended", Arc::clone(&intended))];
+            if named {
+                providers.push(proof_backend("substitute", Arc::clone(&substitute)));
+            }
+            let result = command::prove_with_providers_and_limits(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::prove(),
+                &mut Substitute,
+                providers,
+                &ProviderOptions {
+                    engine_set: fsl_analyze::provider::EngineSet::Empty,
+                    ..ProviderOptions::default()
+                },
+                &Cancel::new(),
+            );
+            assert!(
+                intended.lock().unwrap().is_empty() && substitute.lock().unwrap().is_empty(),
+                "{route}/{selection}: a substituted target reached a provider"
+            );
+            let error = result.expect_err("a substituted target is a route invariant failure");
+            assert!(matches!(error.cause, command::RunCause::AnalyzeFault));
+        }
+    }
+}
+
+#[test]
 #[trace("FSpec-FR-833-AC-7", "FSpec-FR-833-AC-20", "FSpec-FR-290-AC-1")]
 fn prove_known_backend_without_a_candidate_is_unsupported() {
     let (_case, path) = prove_request_for_backend("contract-checker");
