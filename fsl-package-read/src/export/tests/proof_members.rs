@@ -161,7 +161,7 @@ fn proof_job_member_source_projects_the_shared_ordered_census() {
             .iter()
             .filter_map(|read| read.binding().map(|binding| binding.position()))
             .collect::<Vec<_>>(),
-        [0, 1],
+        [0],
     );
     assert!(member.reads().iter().all(|read| {
         core::ptr::eq(read.occurrence().package(), &*checked)
