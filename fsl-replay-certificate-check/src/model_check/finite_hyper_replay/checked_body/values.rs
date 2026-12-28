@@ -107,14 +107,6 @@ fn unresolved_unit() -> Halt {
     invariant("quantity-unit-unresolved-past-admission")
 }
 
-#[implements("FR-090-AC-28")]
-fn byte_concat_failure(error: filament_eval::bytes::ConcatFailure) -> Halt {
-    Halt::Fault(fsl_foundation::diagnostic::FaultEnvelope::with_source(
-        InternalFault::new("S6a", "bytes-concat-failed"),
-        error,
-    ))
-}
-
 impl<'a> Values<'a, '_> {
     #[implements("FR-049-AC-3", "FR-049-AC-6")]
     pub(super) fn apply<C: Cursor<'a>>(
@@ -582,9 +574,7 @@ impl<'a> Values<'a, '_> {
                 let Value::Bytes(left) = self.pop()? else {
                     return Err(invariant("bytes-concat-left-kind"));
                 };
-                let bytes = filament_eval::bytes::concat(left.as_slice(), right.as_slice())
-                    .map_err(byte_concat_failure)?;
-                Value::bytes(&bytes, self.exec.bounds(), self.exec.builder())?
+                Value::concat_bytes(&left, &right, self.exec.bounds(), self.exec.builder())?
             }
             NodeKind::Contains(_, _) => {
                 let item = self.pop()?;
@@ -791,28 +781,6 @@ impl<'a> Values<'a, '_> {
             return Err(invariant("collection-value-expected"));
         };
         Ok(v)
-    }
-}
-
-#[cfg(test)]
-mod error_source_tests {
-    use super::byte_concat_failure;
-    use crate::model_check::finite_hyper_replay::checked_body::stop::Halt;
-    use filament_eval::bytes::ConcatFailure;
-    use ix_trace_rs::trace;
-
-    #[trace("FR-090-AC-28")]
-    #[test]
-    fn byte_concat_fault_keeps_the_concrete_failure_as_a_source() {
-        let Halt::Fault(fault) = byte_concat_failure(ConcatFailure::AllocationFailed) else {
-            panic!("byte concatenation failure must remain a fault");
-        };
-        let source = std::error::Error::source(&fault).expect("concat failure is retained");
-        assert_eq!(
-            source.to_string(),
-            "could not reserve memory for the concatenated bytes"
-        );
-        assert!(source.downcast_ref::<ConcatFailure>().is_some());
     }
 }
 

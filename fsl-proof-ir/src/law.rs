@@ -454,6 +454,7 @@ pub(crate) enum ExactApplication<'a> {
     ReferenceUpcast,
     CollectionLiteral(CollectionKind),
     CollectionSize,
+    BytesConcat,
     CollectionContains,
     CollectionConvert,
     CollectionFlatten,
@@ -579,6 +580,11 @@ impl ExactApplication<'_> {
                         operands.next(),
                         Some(ValueType::Collection(_) | ValueType::Map(_))
                     )
+            }
+            Self::BytesConcat => {
+                result == &ValueType::Bytes
+                    && operands.len() == 2
+                    && operands.all(|operand| operand == &ValueType::Bytes)
             }
             Self::CollectionContains if result == &ValueType::Boolean && operands.len() == 2 => {
                 match (operands.next(), operands.next()) {
@@ -739,6 +745,9 @@ impl ExactApplication<'_> {
         storage: &StorageBudget,
     ) -> Result<Option<Value>, Stop> {
         bounds.poll()?;
+        if let (Self::BytesConcat, [Value::Bytes(left), Value::Bytes(right)]) = (self, operands) {
+            return Value::concat_bytes(left, right, bounds, storage).map(Some);
+        }
         let arithmetic = match (self, operands) {
             (Self::IntegerOrder(operator), [Value::Integer(left), Value::Integer(right)]) => {
                 return match order_numbers(
@@ -903,6 +912,7 @@ impl ExactApplication<'_> {
 }
 
 const STRICT_EXACT: &[(OperationId, ExactApplication<'static>)] = &[
+    (OperationId::BytesConcat, ExactApplication::BytesConcat),
     (OperationId::IntegerNegate, ExactApplication::IntegerNegate),
     (
         OperationId::IntegerAdd,
@@ -1148,6 +1158,71 @@ mod tests {
                 }))) if matches!(&target, ValueType::Rational(domain) if &*refused == domain)
             ));
         }
+    }
+
+    #[test]
+    #[trace("FR-093-AC-78")]
+    fn bytes_concat_uses_the_bounded_exact_operation() {
+        use filament_exact::{Cancel, LimitKind, Needed, StorageClass, ValueLimits};
+
+        let limits = |text_input_bytes| ValueLimits {
+            integer_bits: 128,
+            decimal_digits: 128,
+            scale_expansion: 128,
+            text_input_bytes,
+            text_scalars: 128,
+            normalized_scalars: 128,
+            unit_edges: 128,
+            value_occurrences: 128,
+        };
+        let bounds = Bounds::new(limits(128), Cancel::new());
+        let narrow = Bounds::new(limits(2), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Workspace, 1_000_000);
+        let output_storage = StorageBudget::new(StorageClass::Workspace, 3);
+        let left = Value::bytes(&[1, 2], &bounds, &storage).unwrap();
+        let right = Value::bytes(&[3], &bounds, &storage).unwrap();
+        let operands = [&left, &right];
+        assert!(ExactApplication::BytesConcat
+            .admits_domains(
+                [&ValueType::Bytes, &ValueType::Bytes].into_iter(),
+                &ValueType::Bytes,
+                &bounds,
+                &storage,
+            )
+            .unwrap());
+
+        let Some(ScalarEvaluation::Value(Value::Bytes(joined), None)) =
+            ExactApplication::BytesConcat
+                .evaluate(&operands, &ValueType::Bytes, &bounds, &output_storage)
+                .unwrap()
+        else {
+            panic!("bounded Bytes concatenation returns a Bytes value");
+        };
+        assert_eq!(joined.as_slice(), [1, 2, 3]);
+        assert_eq!(output_storage.live(), 3);
+        drop(joined);
+        assert_eq!(output_storage.live(), 0);
+
+        assert!(matches!(
+            ExactApplication::BytesConcat.evaluate(&operands, &ValueType::Bytes, &narrow, &storage),
+            Err(Stop::ValueLimit {
+                limit: LimitKind::TextInputBytes,
+                bound: 2,
+                needed: Needed::Exact(3),
+            })
+        ));
+        let no_space = StorageBudget::new(StorageClass::Workspace, 0);
+        assert!(matches!(
+            ExactApplication::BytesConcat.evaluate(
+                &operands,
+                &ValueType::Bytes,
+                &bounds,
+                &no_space
+            ),
+            Err(Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { .. }
+            ))
+        ));
     }
 
     #[test]
