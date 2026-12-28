@@ -37,6 +37,12 @@ enum Variant {
     NoOp,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TlcTier {
+    C1,
+    Ordinary,
+}
+
 impl Variant {
     fn parse(value: &str) -> Option<Self> {
         match value {
@@ -459,7 +465,8 @@ fn usage() -> ExitCode {
     eprintln!(
         "usage: fsl-bench-tlc-compare matrix\n\
          one case: fsl-bench-tlc-compare case <family> <3|5|7> [split|full-frame|no-op]\n\
-         safety: fsl-bench-tlc-compare safety two-phase-commit <12|14>"
+         safety: fsl-bench-tlc-compare safety two-phase-commit <12|14>\n\
+         isolated QSL safety: fsl-bench-tlc-compare safety-qsl two-phase-commit <12|14>"
     );
     ExitCode::from(2)
 }
@@ -472,6 +479,7 @@ fn main() -> ExitCode {
         Some("matrix") => run_matrix(&mut arguments),
         Some("case") => run_case(&mut arguments),
         Some("safety") => run_safety_case(&mut arguments),
+        Some("safety-qsl") => run_safety_qsl_case(&mut arguments),
         _ => usage(),
     }
 }
@@ -487,7 +495,7 @@ fn run_matrix(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    println!("family,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_states_s,qsl_peak_rss_kib,qsl_workers,oracle_states,oracle_edges,oracle_action_edges,oracle_wall_s,oracle_states_s,oracle_peak_rss_kib,oracle_depth,oracle_levels,oracle_projected_edges,stateright_states,stateright_generated_including_initial,stateright_depth,stateright_wall_s,stateright_states_s,stateright_peak_rss_kib,tlc_states,tlc_successors,tlc_wall_s,tlc_states_s,tlc_peak_rss_kib,tlc_workers,tlc_version,expected_states,counts_match,action_edges_match,oracle_match,stateright_match");
+    println!("family,n,qsl_states,qsl_retained_edges,qsl_action_edges,qsl_noop_edges,qsl_wall_s,qsl_states_s,qsl_peak_rss_kib,qsl_workers,oracle_states,oracle_edges,oracle_action_edges,oracle_wall_s,oracle_states_s,oracle_peak_rss_kib,oracle_depth,oracle_levels,oracle_projected_edges,stateright_states,stateright_generated_including_initial,stateright_depth,stateright_wall_s,stateright_states_s,stateright_peak_rss_kib,tlc_ordinary_states,tlc_ordinary_successors,tlc_ordinary_wall_s,tlc_ordinary_states_s,tlc_ordinary_peak_rss_kib,tlc_ordinary_workers,tlc_c1_states,tlc_c1_successors,tlc_c1_wall_s,tlc_c1_states_s,tlc_c1_peak_rss_kib,tlc_c1_workers,tlc_version,tlc_jvm_image,tlc_ordinary_options,tlc_c1_options,expected_states,counts_match,action_edges_match,oracle_match,stateright_match,tlc_tiers_match");
     let mut failed = false;
     for family in [
         Family::TwoPhaseCommit,
@@ -605,9 +613,58 @@ fn run_safety_case(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
     }
 }
 
+fn run_safety_qsl_case(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
+    let Some(Family::TwoPhaseCommit) = arguments.next().as_deref().and_then(Family::parse) else {
+        return usage();
+    };
+    let Some(size) = arguments
+        .next()
+        .and_then(|value| value.parse::<usize>().ok())
+    else {
+        return usage();
+    };
+    if arguments.next().is_some() || !SAFETY_SIZES.contains(&size) {
+        return usage();
+    }
+    match check_safety(Family::TwoPhaseCommit, size) {
+        Ok(measurement) => {
+            println!(
+                "family,n,states,retained_edges,action_edges,wall_s,states_s,peak_rss_kib,workers",
+            );
+            println!(
+                "two-phase-commit-safety,{size},{},{},{},{:.3},{:.3},{},{}",
+                measurement.states,
+                measurement.edges,
+                measurement.edges.saturating_sub(measurement.no_op_edges),
+                measurement.elapsed_secs,
+                measurement.states_per_second(),
+                measurement
+                    .peak_rss_kib
+                    .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
+                measurement.workers,
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("QSL safety({size}) failed: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn run_safety_pair(size: usize, jar: &Path) -> Result<(), String> {
+    eprintln!("stage=qsl_safety_start n={size} workers=1");
     let qsl = check_safety(Family::TwoPhaseCommit, size)?;
-    let tlc = run_tlc(Family::TwoPhaseCommit, size, jar)?;
+    eprintln!(
+        "stage=qsl_safety_done n={size} states={} edges={} wall_s={:.3}",
+        qsl.states, qsl.edges, qsl.elapsed_secs
+    );
+    eprintln!("stage=tlc_start n={size} workers=1 mode=ordinary");
+    let tlc = run_tlc(Family::TwoPhaseCommit, size, jar, TlcTier::Ordinary)?;
+    eprintln!(
+        "stage=tlc_done n={size} states={} successors={} wall_s={:.3}",
+        tlc.states, tlc.edges, tlc.elapsed_secs
+    );
     let expected = Family::TwoPhaseCommit.expected_states(size);
     let qsl_action_edges = qsl
         .edges
@@ -662,7 +719,8 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
     let qsl = parse_qsl_measurement(&qsl_output.stdout)?;
     let oracle = oracle_measurement(family, size);
     let stateright = run_stateright_child_process(family, size)?;
-    let tlc = run_tlc(family, size, jar)?;
+    let tlc = run_tlc(family, size, jar, TlcTier::Ordinary)?;
+    let tlc_c1 = run_tlc(family, size, jar, TlcTier::C1)?;
     let expected = family.expected_states(size);
     let qsl_action_edges = qsl
         .edges
@@ -685,6 +743,7 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
     let stateright_match = stateright.states == oracle.states
         && stateright.generated.saturating_sub(1) == oracle.edges
         && stateright.depth == oracle.depth;
+    let tlc_tiers_match = tlc.states == tlc_c1.states && tlc.edges == tlc_c1.edges;
     let columns = [
         family.label().to_owned(),
         size.to_string(),
@@ -723,19 +782,31 @@ fn run_pair(family: Family, size: usize, jar: &Path) -> Result<(), String> {
         tlc.peak_rss_kib
             .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
         tlc.workers.to_string(),
+        tlc_c1.states.to_string(),
+        tlc_c1.edges.to_string(),
+        format!("{:.3}", tlc_c1.elapsed_secs),
+        format!("{:.3}", tlc_c1.states_per_second()),
+        tlc_c1
+            .peak_rss_kib
+            .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
+        tlc_c1.workers.to_string(),
         tlc.version.as_deref().unwrap_or("unknown").to_owned(),
+        TEMURIN_IMAGE.to_owned(),
+        "default-tiered;-workers=1;-deadlock;-cleanup".to_owned(),
+        "-XX:TieredStopAtLevel=1;-workers=1;-deadlock;-cleanup".to_owned(),
         expected.to_string(),
         matches.to_string(),
         action_edges_match.to_string(),
         oracle_match.to_string(),
         stateright_match.to_string(),
+        tlc_tiers_match.to_string(),
     ];
     println!("{}", columns.join(","));
-    if matches && action_edges_match && oracle_match && stateright_match {
+    if matches && action_edges_match && oracle_match && stateright_match && tlc_tiers_match {
         Ok(())
     } else {
         Err(format!(
-            "{}({size}) mismatch: QSL states {}, TLC states {}, expected {expected}; QSL action edges {qsl_action_edges}, TLC successors {}; oracle_match={oracle_match}, stateright_match={stateright_match}",
+            "{}({size}) mismatch: QSL states {}, TLC states {}, expected {expected}; QSL action edges {qsl_action_edges}, TLC successors {}; oracle_match={oracle_match}, stateright_match={stateright_match}, tlc_tiers_match={tlc_tiers_match}",
             family.label(),
             qsl.states,
             tlc.states,
@@ -1270,7 +1341,7 @@ fn full_frame_action(transition: &(String, Vec<String>), fields: &[String]) -> S
     format!("({})", terms.join(" and "))
 }
 
-fn run_tlc(family: Family, size: usize, jar: &Path) -> Result<Measurement, String> {
+fn run_tlc(family: Family, size: usize, jar: &Path, tier: TlcTier) -> Result<Measurement, String> {
     let jar = fs::canonicalize(jar).map_err(|error| format!("resolve TLC jar: {error}"))?;
     let timer = Path::new("/usr/bin/time");
     if !timer.is_file() {
@@ -1291,7 +1362,8 @@ fn run_tlc(family: Family, size: usize, jar: &Path) -> Result<Measurement, Strin
         ),
     )
     .map_err(|error| format!("write TLC config: {error}"))?;
-    let output = Command::new("docker")
+    let mut command = Command::new("docker");
+    command
         .args([
             OsStr::new("run"),
             OsStr::new("--rm"),
@@ -1315,9 +1387,17 @@ fn run_tlc(family: Family, size: usize, jar: &Path) -> Result<Measurement, Strin
             OsStr::new("--entrypoint"),
             OsStr::new("/usr/bin/time"),
             OsStr::new(TEMURIN_IMAGE),
+        ])
+        .args([
             OsStr::new("-f"),
             OsStr::new("peak_rss_kib=%M elapsed_s=%e"),
             OsStr::new("java"),
+        ]);
+    if tier == TlcTier::C1 {
+        command.arg("-XX:TieredStopAtLevel=1");
+    }
+    let output = command
+        .args([
             OsStr::new("-jar"),
             OsStr::new("/tlc/tla2tools.jar"),
             OsStr::new("-workers"),
