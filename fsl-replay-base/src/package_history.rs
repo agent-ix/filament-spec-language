@@ -10,6 +10,7 @@ use crate::refinement::package::PreparedPackageHistory;
 use filament_checked::model::operation::{OperationDeclaration, OperationTable};
 use filament_exact::EffectiveId;
 use fsl_eval::simulation::model::PackageModelInput;
+use fsl_package_read::input_preparation::InputPreparationFailure;
 use fsl_package_read::refinement_view::{RefinementProjector, RefinementView};
 use fsl_package_read::BarePackage;
 use ix_trace_rs::implements;
@@ -199,9 +200,26 @@ fn order_histories(
 
 /// The route's stop during the history walk, carried as the preparation's.
 fn stopped(stop: filament_exact::Stop) -> PackageRefinementRefusal {
-    PackageRefinementRefusal::from(
-        fsl_package_read::refinement_view::RefinementRowRefusal::from(
-            fsl_package_read::input_preparation::InputPreparationFailure::from(stop),
-        ),
-    )
+    PackageRefinementRefusal::Preparation(Box::new(InputPreparationFailure::from(stop)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{stopped, PackageRefinementRefusal};
+    use filament_exact::{CancelCause, Stop};
+    use fsl_package_read::input_preparation::InputPreparationFailure;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-149-AC-11")]
+    fn stopped_preserves_preparation_stop() {
+        let refusal = stopped(Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        });
+        assert!(matches!(
+            refusal,
+            PackageRefinementRefusal::Preparation(failure)
+                if matches!(*failure, InputPreparationFailure::Stop(Stop::Cancelled { cause: CancelCause::Deadline }))
+        ));
+    }
 }

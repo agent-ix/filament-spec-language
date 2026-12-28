@@ -811,6 +811,193 @@ fn supplied_model_selectors_do_not_admit_occurrence_or_target_derivation() {
 
 #[trace("FR-1051-AC-1", "FR-1051-AC-8")]
 #[test]
+fn scoped_projection_error_is_type_data_without_its_projection_behavior() {
+    const ITEM: &str = "fsl_replay_base::model_check::subject_identity::settlement_scope::ScopeProjectionError";
+    const BEHAVIOR: &str = "fsl_replay_base::model_check::subject_identity::settlement_scope::ScopeProjectionError::project";
+    let fixture = Fixture::new();
+    fixture.replay_base(
+        "model_check/subject_identity/settlement_scope",
+        "pub struct ScopeProjectionError; impl ScopeProjectionError { pub fn project() {} }",
+    );
+    fixture.checker(
+        "use fsl_replay_base::model_check::subject_identity::settlement_scope::ScopeProjectionError; fn read(_: ScopeProjectionError) { ScopeProjectionError::project(); }",
+    );
+    let policy = Policy {
+        base: &[BaseRow {
+            id: "B-12",
+            modules: &["fsl_replay_base::model_check::subject_identity::settlement_scope"],
+            prefix: "",
+            extent: Extent::TypeItems,
+            except: &[],
+            recorded: &[],
+            type_items: &[ITEM],
+        }],
+        ..BARE
+    };
+    let outcome = fixture.run(&policy);
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert!(outcome.findings.iter().any(|finding| finding.contains(BEHAVIOR)));
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn route_setup_is_shared_but_neighboring_execution_behavior_is_not() {
+    const ALLOWED: &[&str] = &[
+        "fsl_replay_spine::route::STORAGE_SETTINGS",
+        "fsl_replay_spine::route::route_bounds",
+        "fsl_replay_spine::route::route_ctx",
+        "fsl_replay_base::reference_budget::ReferenceResources::new",
+        "fsl_eval_kernel::probabilistic::MeasureError::from",
+    ];
+    const DENIED: &str = "fsl_replay_spine::route::route_exec";
+    let fixture = Fixture::new();
+    fixture.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"fsl-replay\", \"fsl-replay-spine\", \"fsl-replay-base\", \"fsl-eval-kernel\"]\nresolver = \"2\"\n",
+    );
+    fixture.package("fsl-replay-base", "");
+    fixture.package("fsl-eval-kernel", "");
+    fixture.package(
+        "fsl-replay",
+        "fsl-replay-spine = { path = \"../fsl-replay-spine\" }\nfsl-replay-base = { path = \"../fsl-replay-base\" }\nfsl-eval-kernel = { path = \"../fsl-eval-kernel\" }\n",
+    );
+    fixture.package("fsl-replay-spine", "");
+    fixture
+        .write("fsl-replay-spine/src/lib.rs", "pub mod route;\n")
+        .write(
+            "fsl-replay-spine/src/route.rs",
+            "pub struct StorageSettings; pub const STORAGE_SETTINGS: StorageSettings = StorageSettings; pub fn route_bounds() {} pub fn route_ctx() {} pub fn route_exec() {}\n",
+        )
+        .write(
+            "fsl-replay-base/src/lib.rs",
+            "pub mod reference_budget;\n",
+        )
+        .write(
+            "fsl-replay-base/src/reference_budget.rs",
+            "pub struct ReferenceResources; impl ReferenceResources { pub fn new() -> Self { Self } }\n",
+        )
+        .write(
+            "fsl-eval-kernel/src/lib.rs",
+            "pub mod probabilistic;\n",
+        )
+        .write(
+            "fsl-eval-kernel/src/probabilistic.rs",
+            "pub struct MeasureError; impl MeasureError { pub fn from() {} }\n",
+        )
+        .write(
+            "fsl-replay/src/lib.rs",
+            "pub fn check() { let _ = fsl_replay_spine::route::STORAGE_SETTINGS; fsl_replay_spine::route::route_bounds(); fsl_replay_spine::route::route_ctx(); let _ = fsl_replay_base::reference_budget::ReferenceResources::new(); let _ = fsl_eval_kernel::probabilistic::MeasureError::from(); fsl_replay_spine::route::route_exec(); }\n",
+        );
+    let policy = Policy {
+        classes: Classes {
+            by_file: &[],
+            checker_crates: &["fsl-replay"],
+            producer_crates: &["fsl-replay-spine"],
+            trusted_crates: &["fsl-replay-base", "fsl-eval-kernel"],
+            ..BARE.classes
+        },
+        base: &[
+            BaseRow {
+                id: "B-17",
+                modules: &[
+                    "fsl_replay_spine::route",
+                    "fsl_replay_base::reference_budget",
+                    "fsl_eval_kernel::probabilistic",
+                ],
+                prefix: "",
+                extent: Extent::Recorded,
+                except: &[],
+                recorded: ALLOWED,
+                type_items: &["fsl_replay_base::reference_budget::ReferenceResources"],
+            },
+            BaseRow {
+                id: "B-12",
+                modules: &["fsl_eval_kernel::probabilistic"],
+                prefix: "",
+                extent: Extent::TypeItems,
+                except: &[],
+                recorded: &[],
+                type_items: &[
+                    "fsl_eval_kernel::probabilistic::MeasureError",
+                ],
+            },
+        ],
+        ..BARE
+    };
+    let outcome = fixture.run(&policy);
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings.len(), 1, "{}", outcome.report());
+    assert!(outcome.findings[0].contains(DENIED), "{}", outcome.report());
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn wire_projections_are_exact_codec_items_not_module_wide_behavior() {
+    const ALLOWED: &[&str] = &[
+        "fsl_replay_base::shared_wire::diagnostic::stop_record_catalog",
+        "fsl_replay_base::shared_wire::diagnostic::stop_catalog",
+        "fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog",
+        "fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes",
+        "fsl_replay_base::shared_wire::rational::whole_rational",
+        "fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::interval_scalar_needed",
+    ];
+    const DENIED: &str = "fsl_replay_base::shared_wire::diagnostic::decide_verdict";
+    let fixture = Fixture::new();
+    fixture.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"fsl-replay\", \"fsl-replay-base\"]\nresolver = \"2\"\n",
+    );
+    fixture.package("fsl-replay-base", "");
+    fixture.package(
+        "fsl-replay",
+        "fsl-replay-base = { path = \"../fsl-replay-base\" }\n",
+    );
+    fixture
+        .write(
+            "fsl-replay-base/src/lib.rs",
+            "pub mod shared_wire; pub mod probability_certificate;\n",
+        )
+        .write(
+            "fsl-replay-base/src/shared_wire.rs",
+            "pub mod diagnostic { pub fn stop_record_catalog() {} pub fn stop_catalog() {} pub fn kernel_stop_catalog() {} pub fn stop_allocation_bytes() {} pub fn decide_verdict() {} } pub mod rational { pub fn whole_rational() {} }\n",
+        )
+        .write(
+            "fsl-replay-base/src/probability_certificate.rs",
+            "pub mod document { pub mod vocabulary { pub struct ProbabilityDocumentLimits; impl ProbabilityDocumentLimits { pub fn interval_scalar_needed() {} } } }\n",
+        )
+        .write(
+            "fsl-replay/src/lib.rs",
+            "pub fn check() { use fsl_replay_base::shared_wire::{diagnostic, rational}; diagnostic::stop_record_catalog(); diagnostic::stop_catalog(); diagnostic::kernel_stop_catalog(); diagnostic::stop_allocation_bytes(); rational::whole_rational(); fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::interval_scalar_needed(); diagnostic::decide_verdict(); }\n",
+        );
+    let policy = Policy {
+        classes: Classes {
+            by_file: &[],
+            checker_crates: &["fsl-replay"],
+            trusted_crates: &["fsl-replay-base"],
+            ..BARE.classes
+        },
+        base: &[BaseRow {
+            id: "B-12",
+            modules: &[
+                "fsl_replay_base::shared_wire",
+                "fsl_replay_base::probability_certificate::document",
+            ],
+            prefix: "",
+            extent: Extent::TypeItems,
+            except: &[],
+            recorded: ALLOWED,
+            type_items: &[],
+        }],
+        ..BARE
+    };
+    let outcome = fixture.run(&policy);
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings.len(), 1, "{}", outcome.report());
+    assert!(outcome.findings[0].contains(DENIED), "{}", outcome.report());
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
 fn native_query_data_admits_only_the_named_type() {
     const QUERY_DATA: &[BaseRow] = &[BaseRow {
         id: "B-12",
@@ -912,7 +1099,7 @@ fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
         .iter()
         .find(|row| row.id == "B-12")
         .expect("B-12 native interface row is present");
-    assert_eq!(b12.type_items.len(), 145);
+    assert_eq!(b12.type_items.len(), 149);
     for item in [
         "fsl_eval_kernel::automaton::capture_vector::CaptureBound",
         "fsl_eval_kernel::automaton::capture_vector::CaptureVector",
@@ -923,6 +1110,10 @@ fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
         "fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity",
         "fsl_eval::temporal::outcome::UndefinedEvaluation",
         "fsl_replay_base::plan_certificate_transport::TimedCertificateCell",
+        "fsl_eval::temporal::ActivationObservation",
+        "fsl_eval_kernel::automaton::timed_claim_funding::TimedClaimError",
+        "fsl_eval_kernel::key::StateKeyError",
+        "fsl_replay_base::model_check::subject_identity::settlement_scope::ScopeProjectionError",
     ] {
         assert!(b12.type_items.contains(&item), "missing {item}");
     }
@@ -936,7 +1127,7 @@ fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
         .find(|row| row.id == "B-15")
         .expect("B-15 shared task-transition data row is present");
     assert_eq!(b15.type_items.len(), 3);
-    assert_eq!(b12.type_items.len() + b15.type_items.len(), 148);
+    assert_eq!(b12.type_items.len() + b15.type_items.len(), 152);
     assert!(b15
         .type_items
         .contains(&"fsl_foundation::task_transition::TaskTransitionAction"));

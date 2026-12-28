@@ -681,7 +681,7 @@ impl HybridPlanSchedule {
             return Ok(None);
         }
         let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
-        let mut sum = crate::hybrid_replay::trace::zero();
+        let mut sum = Rational::from_parts(&Integer::zero(), &Integer::one(), bounds, storage)?;
         for dwell in &self.dwells {
             if dwell.numerator().is_negative() {
                 return Ok(None);

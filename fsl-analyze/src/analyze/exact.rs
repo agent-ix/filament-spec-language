@@ -6875,6 +6875,24 @@ fn interval_role(
     }
 }
 
+/// Project a scalar bit requirement onto the active interval precision bound,
+/// preserving whether the raw requirement was exact or a lower bound.
+/// Unrepresentable scalar requirements remain conservative lower bounds.
+fn interval_scalar_needed(needed: filament_exact::Needed) -> filament_exact::Needed {
+    const INTERVAL_BITS_PER_PRECISION_BIT: u64 = 16;
+    match needed {
+        filament_exact::Needed::Exact(bits) => {
+            filament_exact::Needed::Exact(bits.div_ceil(INTERVAL_BITS_PER_PRECISION_BIT))
+        }
+        filament_exact::Needed::AtLeast(bits) => {
+            filament_exact::Needed::AtLeast(bits.div_ceil(INTERVAL_BITS_PER_PRECISION_BIT))
+        }
+        filament_exact::Needed::Unrepresentable => {
+            filament_exact::Needed::AtLeast(u64::MAX / INTERVAL_BITS_PER_PRECISION_BIT + 1)
+        }
+    }
+}
+
 /// A stop of an interval document names the setting that raises its bound
 /// (FR-255): `max_precision_bits` when the widened term binds it, else
 /// `max_rational_bits`.
@@ -6893,8 +6911,7 @@ fn interval_failure(
                 record.setting = Some(limit.setting());
                 record.bound = Some(value);
                 if let Some(needed) = &mut record.needed {
-                    needed.amount =
-                        ProbabilityDocumentLimits::interval_scalar_needed(needed.amount);
+                    needed.amount = interval_scalar_needed(needed.amount);
                 }
             }
             stopped_with_record(&record)
@@ -9439,6 +9456,27 @@ fn timed_step_failure(
     }
 }
 include!("exact_threshold_tests.rs");
+
+#[cfg(test)]
+mod interval_scalar_tests {
+    use super::interval_scalar_needed;
+
+    #[test]
+    fn interval_scalar_needed_preserves_exactness_and_conservative_lower_bounds() {
+        assert_eq!(
+            interval_scalar_needed(filament_exact::Needed::Exact(33)),
+            filament_exact::Needed::Exact(3)
+        );
+        assert_eq!(
+            interval_scalar_needed(filament_exact::Needed::AtLeast(33)),
+            filament_exact::Needed::AtLeast(3)
+        );
+        assert_eq!(
+            interval_scalar_needed(filament_exact::Needed::Unrepresentable),
+            filament_exact::Needed::AtLeast(u64::MAX / 16 + 1)
+        );
+    }
+}
 
 #[cfg(test)]
 mod stop_tests {
