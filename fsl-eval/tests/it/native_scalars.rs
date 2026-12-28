@@ -305,7 +305,7 @@ fn durations_are_quantities_of_seconds_and_compare_after_explicit_conversion() {
 }
 
 /// E1 to E13 and the L literals over `Bytes`.
-#[trace("TC-1231", "FR-091-AC-56", "FR-093-AC-78")]
+#[trace("TC-1231", "FR-049-AC-6")]
 #[test]
 fn bytes_equality_length_concat_and_literals() {
     let package = package(

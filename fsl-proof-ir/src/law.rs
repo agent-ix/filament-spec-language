@@ -1163,8 +1163,19 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-322-AC-103", "FR-049-AC-6")]
     fn bytes_concat_uses_the_bounded_exact_operation() {
+        use filament_contract_model::CheckedApplicationOperationFixture;
         use filament_exact::{Cancel, LimitKind, Needed, StorageClass, ValueLimits};
 
+        let checked = CheckedApplicationOperation::from_test_fixture(
+            CheckedApplicationOperationFixture {
+                identity: Some("filament.op.bytes.concat".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let law = CatalogLaw::exact(&checked).expect("the checked concat has an Exact law");
+        assert_eq!(law.operation(), OperationId::BytesConcat);
+        let application = law.exact_application().unwrap();
         let limits = |text_input_bytes| ValueLimits {
             integer_bits: 128,
             decimal_digits: 128,
@@ -1182,7 +1193,7 @@ mod tests {
         let left = Value::bytes(&[1, 2], &bounds, &storage).unwrap();
         let right = Value::bytes(&[3], &bounds, &storage).unwrap();
         let operands = [&left, &right];
-        assert!(ExactApplication::BytesConcat
+        assert!(application
             .admits_domains(
                 [&ValueType::Bytes, &ValueType::Bytes].into_iter(),
                 &ValueType::Bytes,
@@ -1190,7 +1201,7 @@ mod tests {
                 &storage,
             )
             .unwrap());
-        assert!(!ExactApplication::BytesConcat
+        assert!(!application
             .admits_domains(
                 [&ValueType::Bytes, &ValueType::JsonObject].into_iter(),
                 &ValueType::Bytes,
@@ -1200,7 +1211,7 @@ mod tests {
             .unwrap());
 
         let Some(ScalarEvaluation::Value(Value::Bytes(joined), None)) =
-            ExactApplication::BytesConcat
+            application
                 .evaluate(&operands, &ValueType::Bytes, &bounds, &output_storage)
                 .unwrap()
         else {
@@ -1212,7 +1223,7 @@ mod tests {
         assert_eq!(output_storage.live(), 0);
 
         assert!(matches!(
-            ExactApplication::BytesConcat.evaluate(&operands, &ValueType::Bytes, &narrow, &storage),
+            application.evaluate(&operands, &ValueType::Bytes, &narrow, &storage),
             Err(Stop::ValueLimit {
                 limit: LimitKind::TextInputBytes,
                 bound: 2,
@@ -1221,12 +1232,7 @@ mod tests {
         ));
         let no_space = StorageBudget::new(StorageClass::Workspace, 0);
         assert!(matches!(
-            ExactApplication::BytesConcat.evaluate(
-                &operands,
-                &ValueType::Bytes,
-                &bounds,
-                &no_space
-            ),
+            application.evaluate(&operands, &ValueType::Bytes, &bounds, &no_space),
             Err(Stop::Physical(
                 filament_exact::PhysicalStop::WorkspaceLimit { .. }
             ))
