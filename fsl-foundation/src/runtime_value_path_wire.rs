@@ -6,6 +6,7 @@ use crate::value_wire::{
     validate_element_shape, ValueWireContext, ValueWireError,
 };
 use alloc::{borrow::ToOwned, boxed::Box, string::String, vec::Vec};
+use filament_canonical::{Encode, Sink, Writer};
 use filament_exact::{NodeKey, Origin, PathSegmentView, Role};
 use filament_semantic_value::{
     provenance::OccurrenceKey,
@@ -158,11 +159,21 @@ enum StepWire {
         index: u64,
     },
     MapKey {
+        #[serde(deserialize_with = "deserialize_map_key")]
         key: Box<RawValue>,
     },
     Reference {
         object: ObjectWire,
     },
+}
+
+fn deserialize_map_key<'de, D>(decoder: D) -> Result<Box<RawValue>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(decoder)?;
+    let text = serde_json::to_string(&value).map_err(serde::de::Error::custom)?;
+    RawValue::from_string(text).map_err(serde::de::Error::custom)
 }
 
 // Wire equality compares the retained canonical element text; native semantic
@@ -193,6 +204,37 @@ struct ObjectWire {
 }
 
 impl RuntimeValuePathWire {
+    /// Write the canonical path while treating map-key JSON as a canonical
+    /// value tree. `serde_json::RawValue`'s private marker is not part of the
+    /// canonical wire protocol and must never cross this boundary.
+    pub(crate) fn write_canonical<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), ValueWireError> {
+        writer.begin_object()?;
+        writer.name("kind")?;
+        writer.string("runtime_value")?;
+        writer.name("root")?;
+        writer.begin_object()?;
+        writer.name("observation")?;
+        writer.begin_object()?;
+        writer.name("authority")?;
+        writer.string(&self.root.observation.authority)?;
+        writer.name("identity")?;
+        writer.string(&self.root.observation.identity)?;
+        writer.end_object()?;
+        writer.name("subject")?;
+        self.root.subject.write_canonical(writer)?;
+        writer.end_object()?;
+        writer.name("steps")?;
+        writer.begin_array()?;
+        for step in &self.steps {
+            step.write_canonical(writer)?;
+        }
+        writer.end_array()?;
+        writer.end_object()
+    }
+
     /// Borrow the root fields when this path names an object without steps.
     #[implements("FSpec-FR-207-AC-13")]
     pub fn object_root(&self) -> Option<RuntimeValuePathObjectRoot<'_>> {
@@ -585,6 +627,146 @@ impl RuntimeValuePathWire {
                 })
                 .collect::<Result<_, ValueWireError>>()?,
         })
+    }
+}
+
+impl SubjectWire {
+    fn write_canonical<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), ValueWireError> {
+        writer.begin_object()?;
+        match self {
+            Self::Object {
+                universe,
+                object_type,
+                object_identity,
+            } => {
+                writer.name("object_identity")?;
+                writer.string(object_identity)?;
+                writer.name("tag")?;
+                writer.string("object")?;
+                writer.name("type")?;
+                writer.string(object_type)?;
+                writer.name("universe")?;
+                writer.string(universe)?;
+            }
+            Self::Invocation {
+                invocation,
+                binding,
+                parameter,
+            } => {
+                writer.name("binding")?;
+                writer.string(match binding {
+                    InvocationBindingWire::Parameter => "parameter",
+                    InvocationBindingWire::Result => "result",
+                    InvocationBindingWire::Receiver => "receiver",
+                })?;
+                writer.name("invocation")?;
+                match invocation {
+                    InvocationWire::Snapshot(snapshot) => {
+                        writer.begin_object()?;
+                        writer.name("authority")?;
+                        writer.string(&snapshot.authority)?;
+                        writer.name("identity")?;
+                        writer.string(&snapshot.identity)?;
+                        writer.end_object()?;
+                    }
+                    InvocationWire::Function(function) => {
+                        writer.begin_object()?;
+                        writer.name("authority")?;
+                        writer.string(&function.authority)?;
+                        writer.name("identity")?;
+                        writer.string(&function.identity)?;
+                        writer.name("revision")?;
+                        writer.string(&function.revision)?;
+                        writer.name("revision_namespace")?;
+                        writer.string(&function.revision_namespace)?;
+                        writer.end_object()?;
+                    }
+                }
+                writer.name("tag")?;
+                writer.string("invocation")?;
+                if let Some(parameter) = parameter {
+                    writer.name("parameter")?;
+                    writer.string(parameter)?;
+                }
+            }
+            Self::Population { universe } => {
+                writer.name("tag")?;
+                writer.string("population")?;
+                writer.name("universe")?;
+                writer.string(universe)?;
+            }
+            Self::Built { occurrence } => {
+                writer.name("occurrence")?;
+                writer.begin_object()?;
+                writer.name("node_id")?;
+                writer.string(&occurrence.node_id)?;
+                writer.name("ordinal")?;
+                writer.serialize(&occurrence.ordinal)?;
+                writer.name("role")?;
+                writer.string(&occurrence.role)?;
+                writer.end_object()?;
+                writer.name("tag")?;
+                writer.string("built")?;
+            }
+        }
+        writer.end_object()
+    }
+}
+
+impl StepWire {
+    fn write_canonical<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), ValueWireError> {
+        writer.begin_object()?;
+        match self {
+            Self::Field { name } => {
+                writer.name("name")?;
+                writer.string(name)?;
+                writer.name("tag")?;
+                writer.string("field")?;
+            }
+            Self::OptionValue => {
+                writer.name("tag")?;
+                writer.string("option_value")?;
+            }
+            Self::Member { name } => {
+                writer.name("name")?;
+                writer.string(name)?;
+                writer.name("tag")?;
+                writer.string("member")?;
+            }
+            Self::Index { index } => {
+                writer.name("index")?;
+                writer.serialize(index)?;
+                writer.name("tag")?;
+                writer.string("index")?;
+            }
+            Self::MapKey { key } => {
+                writer.name("key")?;
+                let document = filament_canonical::read(key.get().as_bytes(), u64::MAX)?;
+                document.root().encode_into(writer)?;
+                writer.name("tag")?;
+                writer.string("map_key")?;
+            }
+            Self::Reference { object } => {
+                writer.name("object")?;
+                writer.begin_object()?;
+                writer.name("object_identity")?;
+                writer.string(&object.object_identity)?;
+                writer.name("type")?;
+                writer.string(&object.object_type)?;
+                writer.name("universe")?;
+                writer.string(&object.universe)?;
+                writer.end_object()?;
+                writer.name("tag")?;
+                writer.string("reference")?;
+            }
+        }
+        writer.end_object()
     }
 }
 

@@ -142,7 +142,7 @@ fn registered_family_results_round_trip_every_public_field() {
     use filament_semantic_value::incomplete::IncompleteCoded;
     use filament_semantic_value::value_path::{
         InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath,
-        ValuePathSubject,
+        ValuePathStep, ValuePathSubject,
     };
 
     use super::super::result_owner::{
@@ -377,7 +377,12 @@ fn registered_family_results_round_trip_every_public_field() {
             }),
             binding: InvocationBinding::Result,
         },
-        steps: Vec::new(),
+        steps: vec![
+            ValuePathStep::MapKey(filament_exact::Value::Integer(
+                filament_exact::Integer::one(),
+            )),
+            ValuePathStep::Index(3),
+        ],
     };
     let retained = round_trip(
         "incomplete with path",
@@ -408,5 +413,11 @@ fn registered_family_results_round_trip_every_public_field() {
     };
     assert_eq!(invocation.authority, "fixture-authority");
     assert_eq!(invocation.identity, "fixture-invocation");
-    assert!(path.steps.is_empty());
+    assert!(matches!(
+        path.steps.as_slice(),
+        [
+            ValuePathStep::MapKey(filament_exact::Value::Integer(value)),
+            ValuePathStep::Index(3)
+        ] if *value == filament_exact::Integer::one()
+    ));
 }
