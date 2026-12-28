@@ -267,14 +267,14 @@ fn remainder_and_modulo_fast_paths_cover_every_integer_pair() {
     }
 }
 
-/// An operand interval containing zero cannot use a machine remainder; its
-/// call remains on the exact helper path for every admitted divisor.
+/// An unbounded divisor type cannot use a machine remainder; guarded
+/// nonzero calls remain on the exact helper path.
 #[trace("FR-562-AC-8")]
 #[test]
 fn remainder_with_a_zero_in_the_divisor_interval_falls_back_to_exact() {
     let package = package_of(
         "profile law = \"filament.value.integer-division.truncating/v1\";\n\
-         function remainder_fn using v(a: Int[-10, 10], b: Int[-2, 2]): Integer pure { a rem b }\n",
+         function remainder_fn using v(a: Int[-10, 10], b: Integer): Integer pure { if b = 0 then 0 else a rem b }\n",
     );
     let prepared = prepare(&package, &["remainder_fn"]);
     assert!(crate::common::unsupported_names(&prepared).is_empty());
@@ -287,8 +287,15 @@ fn remainder_with_a_zero_in_the_divisor_interval_falls_back_to_exact() {
         assert_eq!(actual.result, expected.result, "rem({a}, {b})");
         assert_eq!(
             fsl_plan::executor::take_integer_division_dispatches_for_test(),
-            (0, vec![filament_checked::node::IntegerDivisionOperator::Rem]),
-            "an interval containing zero must retain the exact helper"
+            if b == 0 {
+                (0, Vec::new())
+            } else {
+                (
+                    0,
+                    vec![filament_checked::node::IntegerDivisionOperator::Rem],
+                )
+            },
+            "the unbounded divisor must retain the exact helper"
         );
     }
 }
