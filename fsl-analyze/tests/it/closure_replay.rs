@@ -499,20 +499,26 @@ fn exact_transition_replay_admits_reference_to_present_subtype() {
         .find(|(_, name, _)| *name == "setTo")
         .map(|(_, _, operation)| operation.to_owned())
         .expect("setTo is declared");
-    let transition = system
+    let (transition, ordinary_post) = system
         .successors(&initial, &mut exec)
         .expect("the subtype state expands")
         .successors
         .into_iter()
         .find(|(transition, _)| transition.operation() == operation)
-        .map(|(transition, _)| transition)
         .expect("the base-typed parameter accepts the subtype reference");
+    let ordinary_post_key = key_of(&system, &ordinary_post);
     let cases = system
         .operation_cases_for_transition(&initial, &transition, &|_| true, &mut exec)
         .expect("exact application checks the supplied transition")
         .expect("the operation is admitted");
     assert_eq!(cases.enabled, 1, "{cases:?}");
-    assert_eq!(cases.steps.len(), 1, "{cases:?}");
+    assert!(
+        cases
+            .steps
+            .iter()
+            .any(|step| key_of(&system, &step.post) == ordinary_post_key),
+        "the exact result includes the ordinary subtype witness: {cases:?}"
+    );
 }
 
 /// The reference-literal source route, which bypasses `ModelTraceSubject`.

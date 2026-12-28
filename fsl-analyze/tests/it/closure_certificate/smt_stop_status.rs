@@ -244,16 +244,10 @@ fn linked_temporal_result(
             "filament.temporal.infinite-trace/v1",
             "filament.temporal.event-position.false-extension/v1",
         );
-    linked_temporal_result_in_world(
-        world,
-        package,
-        source,
-        property,
-        reply,
-        3,
-        |value| Some(value <= 3),
-        None,
-    )
+    let letters = crate::counter::Letters {
+        atom: |value| Some(value <= 3),
+    };
+    linked_temporal_result_in_world(world, package, source, property, reply, 3, &letters, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -264,7 +258,7 @@ fn linked_temporal_result_in_world(
     property: &str,
     reply: LinkedTemporal,
     max_depth: usize,
-    atom: fn(i64) -> Option<bool>,
+    letters: &dyn fsl_eval::model_subject::ModelLetters,
     max_candidates: Option<u64>,
 ) -> fsl_analyze::analyze::AnalyzeOutcome {
     use fsl_analyze::analyze::{analyze, AnalyzeRequest, BackendTool, Engine, NegotiatedItem};
@@ -311,19 +305,22 @@ fn linked_temporal_result_in_world(
     .unwrap();
     item.backend = Some(backend);
     item.candidates = vec![candidate.clone()];
-    item.form = Some(ItemForm::Temporal(TemporalItem {
+    let mut temporal = TemporalItem {
         max_depth: Some(max_depth),
         smt_max_solver_steps: std::num::NonZeroU64::new(1),
         smt_max_solver_time: std::num::NonZeroU64::new(5),
         ..TemporalItem::default()
-    }));
-    let letters = crate::counter::Letters { atom };
+    };
+    if let Some(max_candidates) = max_candidates {
+        temporal.max_candidates = max_candidates;
+    }
+    item.form = Some(ItemForm::Temporal(temporal));
     let subject = world
         .request_in(
             &package,
             ModelCheckItem::Clause {
                 clause: clause.clause(),
-                letters: &letters,
+                letters,
             },
             Some(&item.claim),
         )
@@ -346,9 +343,6 @@ fn linked_temporal_result_in_world(
         invocation: None,
     };
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    if let Some(max_candidates) = max_candidates {
-        limits.subject.expansion.max_candidates = max_candidates;
-    }
     assert!(limits.engines.set(
         fsl_foundation::Setting::CertificateCheckMaxCertificateBytes,
         4096
@@ -364,6 +358,37 @@ fn linked_temporal_result_in_world(
     .into_value();
     assert_eq!(result.records[0].request_index(), RequestIndex::new(7));
     result
+}
+
+struct HitLetters;
+
+impl fsl_eval::model_subject::ModelLetters for HitLetters {
+    crate::letters::unguarded!();
+
+    fn reads(
+        &self,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::letters::Reads {
+        crate::letters::unread()
+    }
+
+    fn atom(
+        &self,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
+        instance: &fsl_eval::model_subject::ModelInstance,
+        state: &fsl_eval::simulation::model::ModelSimState,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
+        let value = state.state().populations[&crate::counter::key("counters")][&instance.key]
+            .fields[&crate::counter::key("Counter/hit")]
+            .as_ref();
+        match value {
+            filament_exact::Value::Boolean(true) => Ok(fsl_eval::temporal::AtomReading::True),
+            filament_exact::Value::Boolean(false) => Ok(fsl_eval::temporal::AtomReading::False),
+            other => panic!("hit is not Boolean: {other:?}"),
+        }
+    }
 }
 
 #[test]
@@ -762,9 +787,16 @@ fn linked_temporal_wide_parameter_refutation_settles_and_replays_exactly() {
         .remove(0);
     document["types"][1]["operations"][0]["params"][0]["typeRef"] =
         serde_json::json!("ix://test/counter/Level");
+    document["types"][1]["fields"][0]["identity"] =
+        serde_json::json!("ix://test/counter/Counter/hit");
+    document["types"][1]["fields"][0]["name"] = serde_json::json!("hit");
+    document["types"][1]["fields"][0]["typeRef"] =
+        serde_json::json!("ix://filament/native/Boolean");
+    document["types"][1]["operations"][0]["frame"]["modifies"][0] =
+        serde_json::json!("ix://test/counter/Counter/hit");
     let document = serde_json::to_vec(&document).expect("wide parameter document");
-    let body = "post SetTo using v on M::Counter::setTo { self.value = n }\n";
-    let property = "always[0,1] holds(c.value < 70000)";
+    let body = "post SetTo using v on M::Counter::setTo { self.hit = (n = 70000) }\n";
+    let property = "always[0,1] holds(c.hit = false)";
     let package = std::sync::Arc::new(crate::counter::bounded_package_with_body_and_clauses(
         &document,
         body,
@@ -778,7 +810,19 @@ fn linked_temporal_wide_parameter_refutation_settles_and_replays_exactly() {
         "filament.temporal.event-position.false-extension/v1",
     );
     let mut documents = crate::shared_world::ModelDocuments::new(document);
-    let initial = vec![documents.start("s0", &[("c", 0)])];
+    let initial = vec![documents.write(
+        "s0",
+        crate::counter::PACKAGE,
+        vec![serde_json::json!({
+            "population": "ix://test/counter/counters",
+            "complete": true,
+            "objects": [{
+                "key": "c",
+                "type": "ix://test/counter/Counter",
+                "fields": {"hit": {"boolean": false}}
+            }]
+        })],
+    )];
     let world = super::World {
         package: std::sync::Arc::clone(&package),
         documents,
@@ -789,7 +833,8 @@ fn linked_temporal_wide_parameter_refutation_settles_and_replays_exactly() {
             check_mode: CheckMode::Linked,
         },
     };
-    let model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun h2 () Bool true)\n (define-fun s0.c.value () Int 0)\n (define-fun s1.c.value () Int 70000)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
+    let model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun h2 () Bool true)\n (define-fun s0.c.hit () Bool false)\n (define-fun s1.c.hit () Bool true)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
+    let letters = HitLetters;
     let result = linked_temporal_result_in_world(
         world,
         package,
@@ -797,8 +842,8 @@ fn linked_temporal_wide_parameter_refutation_settles_and_replays_exactly() {
         property,
         LinkedTemporal::Model(model),
         3,
-        |value| Some(value < 70000),
-        Some(1),
+        &letters,
+        Some(2),
     );
     assert!(matches!(result.records[0].value(), TerminalValue::Refuted));
     let [counterexample] = result.counterexamples.as_slice() else {
@@ -819,9 +864,9 @@ fn linked_temporal_wide_parameter_refutation_settles_and_replays_exactly() {
     assert!(
         step.post_state
             .as_bytes()
-            .windows(b"70000".len())
-            .any(|window| window == b"70000"),
-        "the replayed post-key retains the wide parameter value"
+            .windows(b"true".len())
+            .any(|window| window == b"true"),
+        "the replayed post-key retains the Boolean hit"
     );
 }
 

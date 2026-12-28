@@ -1833,7 +1833,16 @@ pub(super) fn apply_exact(
         .map_err(|_| room_stop::<ObjectReference>(walk.rows.len()))?;
     references.extend(walk.rows.iter().map(|row| row.reference.clone()));
     for (position, ((name, value_type), value)) in parameters.iter().zip(values).enumerate() {
-        let in_domain = if let Some(domain) = walk.value_domain(value_type, &references)? {
+        let admitted = if let Some(support) = walk.system.probabilistic.support(
+            application.declaring.clone(),
+            &application.name,
+            position,
+        ) {
+            support
+                .items
+                .iter()
+                .any(|item| super::probabilistic::same_value(item.value, value))
+        } else if let Some(domain) = walk.value_domain(value_type, &references)? {
             domain
                 .index_of(value, &walk.ctx())
                 .map_err(construction_stop)?
@@ -1848,17 +1857,6 @@ pub(super) fn apply_exact(
                     .map_err(ExpansionFailure::from_stop)?
             }
         };
-        let in_support = walk
-            .system
-            .probabilistic
-            .support(application.declaring.clone(), &application.name, position)
-            .is_none_or(|support| {
-                support
-                    .items
-                    .iter()
-                    .any(|item| super::probabilistic::same_value(item.value, value))
-            });
-        let admitted = in_domain && in_support;
         if !admitted {
             return Ok(());
         }
