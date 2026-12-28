@@ -270,14 +270,22 @@ impl ModelRowArena {
                 .map_err(|_| ModelRowError::Allocation)?;
             index
         };
-        match data.buckets.get_mut(&hash) {
-            Some(bucket) => bucket
+        let mut new_bucket = if data.buckets.contains_key(&hash) {
+            None
+        } else {
+            data.buckets
                 .try_reserve(1)
-                .map_err(|_| ModelRowError::Allocation)?,
-            None => data
-                .buckets
+                .map_err(|_| ModelRowError::Allocation)?;
+            let mut bucket = Vec::new();
+            bucket
+                .try_reserve_exact(1)
+                .map_err(|_| ModelRowError::Allocation)?;
+            Some(bucket)
+        };
+        if let Some(bucket) = data.buckets.get_mut(&hash) {
+            bucket
                 .try_reserve(1)
-                .map_err(|_| ModelRowError::Allocation)?,
+                .map_err(|_| ModelRowError::Allocation)?;
         }
         if reused.is_some() {
             let popped = data.free_indices.pop();
@@ -295,7 +303,13 @@ impl ModelRowArena {
         } else {
             data.rows[index_usize] = Some(slot);
         }
-        let bucket = data.buckets.entry(hash).or_default();
+        let bucket = if let Some(bucket) = data.buckets.get_mut(&hash) {
+            bucket
+        } else {
+            data.buckets
+                .insert(hash, new_bucket.take().expect("new bucket was reserved"));
+            data.buckets.get_mut(&hash).expect("inserted bucket")
+        };
         bucket.push(index);
         Ok(ModelRowId {
             owner: Arc::clone(&self.owner),
@@ -319,11 +333,17 @@ impl ModelRowArena {
             .data
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        data.rows
+        let row = data
+            .rows
             .get(usize::try_from(id.index).map_err(|_| ModelRowError::UnknownRow)?)
             .and_then(Option::as_ref)
-            .map(|row| use_row(&row.bytes))
-            .ok_or(ModelRowError::UnknownRow)
+            .ok_or(ModelRowError::UnknownRow)?;
+        let mut copy = Vec::new();
+        copy.try_reserve_exact(row.bytes.len())
+            .map_err(|_| ModelRowError::Allocation)?;
+        copy.extend_from_slice(&row.bytes);
+        drop(data);
+        Ok(use_row(&copy))
     }
 
     /// Compare row identity across owners by complete structural bytes.
@@ -337,19 +357,59 @@ impl ModelRowArena {
         if Arc::ptr_eq(&self.data, &other.data) {
             return Ok(left == right);
         }
-        let left_bytes = self.with_row(left, |bytes| {
-            let mut copy = Vec::new();
-            copy.try_reserve_exact(bytes.len())
-                .map_err(|_| ModelRowError::Allocation)?;
-            copy.extend_from_slice(bytes);
-            Ok::<_, ModelRowError>(copy)
-        })??;
-        other.with_row(right, |bytes| bytes == left_bytes.as_slice())
+        if !left.belongs_to(&self.owner)
+            || !Arc::ptr_eq(&left.data, &self.data)
+            || !right.belongs_to(&other.owner)
+            || !Arc::ptr_eq(&right.data, &other.data)
+        {
+            return Err(ModelRowError::WrongOwner);
+        }
+        let left_first = Arc::as_ptr(&self.data) as usize <= Arc::as_ptr(&other.data) as usize;
+        if left_first {
+            let left_data = self
+                .data
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let right_data = other
+                .data
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            compare_locked_rows(&left_data, left, &right_data, right)
+        } else {
+            let right_data = other
+                .data
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let left_data = self
+                .data
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            compare_locked_rows(&left_data, left, &right_data, right)
+        }
     }
 
     fn owns(&self, id: &ModelRowId) -> bool {
         id.belongs_to(&self.owner)
     }
+}
+
+fn compare_locked_rows(
+    left_data: &ArenaData,
+    left: &ModelRowId,
+    right_data: &ArenaData,
+    right: &ModelRowId,
+) -> Result<bool, ModelRowError> {
+    let left = left_data
+        .rows
+        .get(usize::try_from(left.index).map_err(|_| ModelRowError::UnknownRow)?)
+        .and_then(Option::as_ref)
+        .ok_or(ModelRowError::UnknownRow)?;
+    let right = right_data
+        .rows
+        .get(usize::try_from(right.index).map_err(|_| ModelRowError::UnknownRow)?)
+        .and_then(Option::as_ref)
+        .ok_or(ModelRowError::UnknownRow)?;
+    Ok(left.bytes == right.bytes)
 }
 
 /// An ordered product of model rows under one owning arena.
@@ -504,6 +564,21 @@ mod tests {
         assert_eq!(
             arena.with_row(&reused, |bytes| bytes.to_vec()),
             Ok(b"second".to_vec())
+        );
+    }
+
+    #[trace("FR-101-AC-21")]
+    #[test]
+    fn row_callback_can_clone_its_live_handle() {
+        let arena = ModelRowArena::new();
+        let row = arena.intern(b"row").expect("row allocation");
+        let clone = arena
+            .with_row(&row, |_| row.clone())
+            .expect("callback runs without the arena lock");
+        assert_eq!(row, clone);
+        assert_eq!(
+            arena.with_row(&clone, |bytes| bytes.to_vec()),
+            Ok(b"row".to_vec())
         );
     }
 }

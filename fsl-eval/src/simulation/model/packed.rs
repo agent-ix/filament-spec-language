@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-101 typed packed model-state representation.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -827,8 +828,40 @@ impl PackedValueType {
                 if count < *minimum || count > *maximum {
                     return Ok(None);
                 }
+                let mut ordered = Vec::new();
+                if ordered.try_reserve_exact(value.entries().len()).is_err() {
+                    return Err(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                        requested_bytes: value
+                            .entries()
+                            .len()
+                            .saturating_mul(std::mem::size_of::<usize>()),
+                    }));
+                }
+                for index in 0..value.entries().len() {
+                    let mut insert_at = ordered.len();
+                    for (position, prior) in ordered.iter().copied().enumerate() {
+                        let Some(order) = filament_exact::compare_keys(
+                            &value.entries()[index].0,
+                            &value.entries()[prior].0,
+                            bounds,
+                            storage,
+                        )?
+                        else {
+                            return Ok(None);
+                        };
+                        if order == Ordering::Equal {
+                            return Ok(None);
+                        }
+                        if order == Ordering::Less {
+                            insert_at = position;
+                            break;
+                        }
+                    }
+                    ordered.insert(insert_at, index);
+                }
                 writer.write(count, *length_bits);
-                for (entry_key, entry_value) in value.entries() {
+                for index in ordered {
+                    let (entry_key, entry_value) = &value.entries()[index];
                     if key.pack(entry_key, writer, bounds, storage)?.is_none()
                         || item_type
                             .pack(entry_value, writer, bounds, storage)?
@@ -1294,7 +1327,37 @@ mod tests {
                 storage,
             )
             .expect("valid bounded map");
-            assert_typed_round_trip(ValueType::Map(admitted(map_type)), map_value);
+            let reversed = from_admitted_map(
+                map_type
+                    .checked_copy(bounds, storage)
+                    .expect("map type copy"),
+                vec![
+                    (
+                        Value::Integer(Integer::from(1_i64)),
+                        Value::Integer(Integer::from(4_i64)),
+                    ),
+                    (
+                        Value::Integer(Integer::from(2_i64)),
+                        Value::Integer(Integer::from(5_i64)),
+                    ),
+                ],
+                bounds,
+                storage,
+            )
+            .expect("same bounded map in reverse insertion order");
+            let value_type = ValueType::Map(admitted(map_type));
+            let layout = layout(value_type);
+            let packed = pack(&layout, &state_with_value(map_value)).expect("map packs");
+            let reversed = pack(&layout, &state_with_value(reversed)).expect("reversed map packs");
+            assert_eq!(packed, reversed, "map rows use canonical key order");
+            assert_typed_round_trip(
+                ValueType::Map(admitted(
+                    MapType::new(range(), range(), bound).expect("map type"),
+                )),
+                unpack(&layout, &packed)
+                    .and_then(|restored| Some(field_value(&restored).clone()))
+                    .expect("map restores"),
+            );
         });
     }
 
