@@ -690,7 +690,7 @@ fn linked_temporal_unbounded_parameter_uses_direct_native_application() {
     let backend = BackendId::new("smt-fixture");
     let item = ClaimItem {
         request_index: RequestIndex::new(0),
-        claim,
+        claim: claim.clone(),
         kind: Capability::TemporalSatisfaction,
         extent: ExtentClassification::Bounded,
         backend: Some(backend.clone()),
