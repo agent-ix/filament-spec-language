@@ -465,7 +465,8 @@ impl<'program, 'source> Goal<'program, 'source> {
                             | Recipe::Quantity
                             | Recipe::Collection
                             | Recipe::Fraction
-                            | Recipe::Decimal,
+                            | Recipe::Decimal
+                            | Recipe::Text,
                             _,
                         )
                         | (
@@ -473,9 +474,7 @@ impl<'program, 'source> Goal<'program, 'source> {
                             OperationId::RationalNarrow
                             | OperationId::NumericConvertRounding
                             | OperationId::OptionValue,
-                        ) => {
-                            Cause::Semantic(*law_id, reason)
-                        }
+                        ) => Cause::Semantic(*law_id, reason),
                         _ => Cause::Domain(*law_id),
                     };
                     let value = match value {

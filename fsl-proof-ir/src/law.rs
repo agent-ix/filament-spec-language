@@ -20,10 +20,12 @@ mod decimal;
 mod ieee;
 mod quantity;
 mod rational;
+mod text;
 use decimal::DecimalApplication;
 use ieee::{IeeeApplication, IeeeConversion};
 use quantity::{QuantityApplication, QuantitySource};
 use rational::RationalApplication;
+use text::TextApplication;
 
 /// An observation retained by a reached scalar primitive in the proof program.
 #[derive(Debug, Eq, PartialEq)]
@@ -422,7 +424,8 @@ impl<'a> CatalogLaw<'a> {
                 .or_else(|| DecimalApplication::from_checked(self).map(ExactApplication::Decimal))
                 .or_else(|| {
                     IeeeApplication::from_checked(self).map(ExactApplication::IeeeOperation)
-                }),
+                })
+                .or_else(|| TextApplication::from_checked(self).map(ExactApplication::Text)),
         }
     }
 }
@@ -447,6 +450,7 @@ pub(crate) enum ExactApplication<'a> {
     RationalNarrow,
     Decimal(DecimalApplication),
     QuantityConvert(QuantityApplication<'a>),
+    Text(TextApplication<'a>),
     ReferenceUpcast,
     CollectionLiteral(CollectionKind),
     CollectionSize,
@@ -538,6 +542,12 @@ impl ExactApplication<'_> {
                     && matches!(operands.next(), Some(ValueType::Rational(_)))
             }
             Self::QuantityConvert(conversion) => {
+                operands.len() == 1
+                    && operands
+                        .next()
+                        .is_some_and(|source| conversion.admits(source, result))
+            }
+            Self::Text(conversion) => {
                 operands.len() == 1
                     && operands
                         .next()
@@ -680,6 +690,12 @@ impl ExactApplication<'_> {
             return application.evaluate(operands, target, bounds, storage);
         }
         if let Self::QuantityConvert(conversion) = self {
+            let [operand] = operands else {
+                return Ok(None);
+            };
+            return conversion.evaluate(operand, target, bounds, storage);
+        }
+        if let Self::Text(conversion) = self {
             let [operand] = operands else {
                 return Ok(None);
             };

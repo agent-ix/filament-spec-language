@@ -769,7 +769,9 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 None => return Err(self.missing()),
             }
         }
-        if matches!(exact, ExactApplication::QuantityConvert(_)) {
+        if matches!(exact, ExactApplication::QuantityConvert(_))
+            || matches!(exact, ExactApplication::Text(conversion) if conversion.needs_unit_scope())
+        {
             let operand = operands.first().ok_or_else(|| self.invalid())?;
             let scope = self
                 .declarations
