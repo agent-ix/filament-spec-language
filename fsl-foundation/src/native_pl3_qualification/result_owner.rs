@@ -8,11 +8,11 @@
 
 use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
 
-use filament_canonical::{Limits, Node, NodeRef, Sink, Writer};
+use filament_canonical::{Node, NodeRef, Sink, Writer};
 use filament_exact::{Bounds, StorageBudget, StorageLease};
 use filament_semantic_value::{
     catalog::{
-        projection::{self, ProjectedFields, ProjectedUndefinedRecord},
+        projection::{self, ProjectedFields},
         CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
     },
     incomplete::IncompleteCoded,
@@ -432,25 +432,39 @@ impl filament_eval::result_wire::ResultLeaf<filament_eval::FamilyResult> for Fam
                 )
             }
             filament_eval::FamilyResult::Undefined(cause) => {
-                let code = cause.catalog_code();
+                // The controlled projection owns the reason identity. Calling
+                // catalog_code here may allocate before the result lease is held.
+                let record = projection::undefined_record(
+                    cause.as_ref(),
+                    self.bounds,
+                    self.storage,
+                    &mut |bytes| retain_projection_bytes(bytes, &mut leases, self.storage),
+                )
+                .map_err(projection_error)?
+                .map_err(|_| filament_eval::result_wire::ResultWireError::UnsupportedOwner)?;
+                let reason = record.reason;
                 let definition = self
                     .registry
                     .definitions
                     .iter()
                     .find(|definition| {
                         definition.category == FamilyResultCategory::Undefined
-                            && definition.code == code
+                            && definition.cause == reason.as_str()
                             && definition.prefix == cause.catalog_prefix()
                     })
                     .ok_or(filament_eval::result_wire::ResultWireError::UnsupportedOwner)?;
-                let (fields, reason) = project_undefined_fields(definition, || {
-                    projection::undefined_record(
-                        cause.as_ref(),
-                        self.bounds,
-                        self.storage,
-                        &mut |bytes| retain_projection_bytes(bytes, &mut leases, self.storage),
-                    )
-                })?;
+                if !registered_undefined_code(definition, reason) {
+                    return Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner);
+                }
+                let fields = record.fields;
+                if fields.len() != definition.fields.len()
+                    || definition
+                        .fields
+                        .iter()
+                        .any(|name| fields.get(name).is_none())
+                {
+                    return Err(filament_eval::result_wire::ResultWireError::Invalid);
+                }
                 (
                     FamilyResultCategory::Undefined,
                     definition,
@@ -477,11 +491,19 @@ impl filament_eval::result_wire::ResultLeaf<filament_eval::FamilyResult> for Fam
                 let path = cause
                     .value_path()
                     .map(|path| {
-                        crate::runtime_value_path_wire::RuntimeValuePathWire::of(
+                        crate::runtime_value_path_wire::RuntimeValuePathWire::project(
                             path,
                             &WireLimits::new(self.bounds, self.storage),
+                            &mut |bytes| retain_projection_bytes(bytes, &mut leases, self.storage),
                         )
-                        .map_err(value_wire_error)
+                        .map_err(|error| match error {
+                            crate::runtime_value_path_wire::PathProjectionError::Admission(
+                                stop,
+                            ) => filament_eval::result_wire::ResultWireError::Stopped(stop),
+                            crate::runtime_value_path_wire::PathProjectionError::Wire(error) => {
+                                value_wire_error(error)
+                            }
+                        })
                     })
                     .transpose()?;
                 (
@@ -511,7 +533,7 @@ impl filament_eval::result_wire::ResultLeaf<filament_eval::FamilyResult> for Fam
                 writer.begin_array()?;
                 write_optional_index(index, writer)?;
                 if let Some(path) = path {
-                    writer.serialize(&path)?;
+                    path.write_canonical(writer).map_err(value_wire_error)?;
                 } else {
                     writer.null()?;
                 }
@@ -623,12 +645,35 @@ impl FamilyResultOwner<'_> {
         let value_path = if matches!(path.node(), Node::Null) {
             None
         } else {
-            let bytes = filament_canonical::to_vec(
+            // Reserve the fixed path encoder walk before its bounded stack,
+            // then count canonical bytes without allocating the output.
+            scope.retain_bytes(1024)?;
+            struct Count(usize);
+            impl filament_canonical::Sink for Count {
+                fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
+                    self.0 = self.0.checked_add(bytes.len()).ok_or(
+                        filament_canonical::Error::Protocol(
+                            filament_canonical::ProtocolViolation::Incomplete,
+                        ),
+                    )?;
+                    Ok(())
+                }
+            }
+            let mut count = Count(0);
+            filament_canonical::encode(
+                &mut count,
                 &path,
-                Limits::new(self.bounds.limits().text_input_bytes),
+                filament_canonical::Limits::new(self.bounds.limits().text_input_bytes),
             )
             .map_err(ResultWireError::Canonical)?;
-            scope.retain_bytes(bytes.len())?;
+            scope.retain_bytes(count.0)?;
+            let bytes = filament_canonical::to_vec(
+                &path,
+                filament_canonical::Limits::new(self.bounds.limits().text_input_bytes),
+            )
+            .map_err(ResultWireError::Canonical)?;
+            let reserve = bytes.len().checked_mul(8).ok_or(ResultWireError::Invalid)?;
+            scope.retain_bytes(reserve)?;
             let wire: crate::runtime_value_path_wire::RuntimeValuePathWire =
                 serde_json::from_slice(&bytes).map_err(|_| ResultWireError::Invalid)?;
             Some(
@@ -712,6 +757,7 @@ fn project_fields(
     })?;
     let fields = match result {
         Ok(Some(fields)) => fields,
+        Ok(None) if definition.fields.is_empty() => ProjectedFields::default(),
         Ok(None) | Err(_) => {
             return Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
         }
@@ -727,32 +773,27 @@ fn project_fields(
     Ok(fields)
 }
 
-fn project_undefined_fields(
-    definition: &FamilyResultDefinition,
-    projection: impl FnOnce() -> Result<
-        Result<ProjectedUndefinedRecord, projection::ProjectionUnavailable>,
-        projection::ProjectionError<filament_exact::Stop>,
-    >,
-) -> Result<(ProjectedFields, UndefinedReason), filament_eval::result_wire::ResultWireError> {
-    let result = projection().map_err(|error| match error {
+fn projection_error(
+    error: projection::ProjectionError<filament_exact::Stop>,
+) -> filament_eval::result_wire::ResultWireError {
+    match error {
         projection::ProjectionError::Stopped(stop) | projection::ProjectionError::Caller(stop) => {
             filament_eval::result_wire::ResultWireError::Stopped(stop)
         }
-    })?;
-    let record = match result {
-        Ok(record) => record,
-        Err(_) => return Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner),
-    };
-    if record.reason.as_str() != definition.cause
-        || record.fields.len() != definition.fields.len()
-        || definition
-            .fields
-            .iter()
-            .any(|name| record.fields.get(name).is_none())
-    {
-        return Err(filament_eval::result_wire::ResultWireError::Invalid);
     }
-    Ok((record.fields, record.reason))
+}
+
+fn registered_undefined_code(definition: &FamilyResultDefinition, reason: UndefinedReason) -> bool {
+    match definition.prefix {
+        Some(prefix) => {
+            definition
+                .code
+                .strip_prefix(prefix)
+                .and_then(|suffix| suffix.strip_prefix('/'))
+                == Some(reason.as_str())
+        }
+        None => definition.code == reason.as_str(),
+    }
 }
 
 fn retain_projection_bytes(
