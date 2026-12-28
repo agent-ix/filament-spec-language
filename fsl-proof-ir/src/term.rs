@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original occurrences, private arena identifiers and the shared program.
 
-use std::{borrow::Cow, collections::HashSet};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use filament_contract_model::{
@@ -773,6 +773,21 @@ pub type TypedSlot = (Slot, ShapeId);
 /// A child block with its arguments in the declared entry order.
 pub type Child = (BlockId, Box<[Slot]>);
 
+#[derive(Debug)]
+enum Constant<'a> {
+    Borrowed(&'a Value),
+    Owned(Value),
+}
+
+impl Constant<'_> {
+    fn as_value(&self) -> &Value {
+        match self {
+            Self::Borrowed(value) => value,
+            Self::Owned(value) => value,
+        }
+    }
+}
+
 /// A checked instruction and its original source custody.
 #[derive(Debug)]
 pub struct Instruction<'a> {
@@ -888,7 +903,7 @@ pub struct Program<'a> {
     dependencies: Box<[Receipt]>,
     goals: Box<[GoalRecord<'a>]>,
     products: Box<[Product<'a>]>,
-    constants: Box<[Cow<'a, Value>]>,
+    constants: Box<[Constant<'a>]>,
     bounds: &'a Bounds,
     slots: Box<[ShapeId]>,
     effects: EffectSet,
@@ -1032,12 +1047,12 @@ impl<'a> Program<'a> {
     }
     /// Every exact constant in arena order.
     pub fn constants(&self) -> impl ExactSizeIterator<Item = &Value> {
-        self.constants.iter().map(Cow::as_ref)
+        self.constants.iter().map(Constant::as_value)
     }
     /// Borrow this program's original checked constant.
     pub fn constant(&self, id: ValueId) -> Option<&Value> {
         owns(self.id.arena, id.arena, id.index, self.constants.len())
-            .then(|| self.constants[id.index as usize].as_ref())
+            .then(|| self.constants[id.index as usize].as_value())
     }
 
     pub(crate) fn slot_count(&self) -> usize {
@@ -1336,7 +1351,7 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     calls: Vec<Occurrence<'a>>,
     dependencies: Vec<Receipt>,
     products: Vec<Product<'a>>,
-    constants: Vec<Cow<'a, Value>>,
+    constants: Vec<Constant<'a>>,
     slots: Vec<ShapeId>,
     fields: Vec<FieldInput<'a>>,
     goals: u32,
@@ -1524,10 +1539,10 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
 
     /// Retain the exact originally selected value.
     pub fn constant(&mut self, value: &'a Value) -> Result<ValueId, Diagnostic<'a>> {
-        self.retain_constant(Cow::Borrowed(value))
+        self.retain_constant(Constant::Borrowed(value))
     }
 
-    fn retain_constant(&mut self, value: Cow<'a, Value>) -> Result<ValueId, Diagnostic<'a>> {
+    fn retain_constant(&mut self, value: Constant<'a>) -> Result<ValueId, Diagnostic<'a>> {
         let index = self.next(self.constants.len())?;
         self.constants.push(value);
         Ok(ValueId {

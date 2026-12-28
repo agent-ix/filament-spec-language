@@ -63,7 +63,10 @@ impl<'program, 'source> Goal<'program, 'source> {
                         Eval::Stop(stop) => return Ok(Eval::Stop(stop)),
                     }
                 }
-                Op::Const(constant) => program.constant(*constant).ok_or_else(invalid)?.clone(),
+                Op::Const(constant) => program
+                    .constant(*constant)
+                    .ok_or_else(invalid)?
+                    .checked_copy(bounds, storage)?,
                 Op::Apply(law_id) => {
                     let Some(Law::Catalog(law)) = program.law(*law_id) else {
                         return Err(invalid().into());

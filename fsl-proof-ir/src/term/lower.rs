@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Ordered lowering of original package terms into the shared Program.
 
-use std::borrow::Cow;
-
 use filament_contract_model::{
     CheckedLiteralValue, CheckedNodeId, CheckedTerm, ExactTypeProjectionBoundedError,
 };
@@ -14,9 +12,12 @@ use crate::shape::Declarations;
 
 use super::storage as memory;
 use super::{
-    Diagnostic, DiagnosticCode, Instruction, InstructionInput, Occurrence, Op, ProgramBuilder,
-    ProofRefusal, ReadSite, ShapeId, SiteId, Slot, Value, ValueType,
+    Constant, Diagnostic, DiagnosticCode, Instruction, InstructionInput, Occurrence, Op,
+    ProgramBuilder, ProofRefusal, ReadSite, ShapeId, SiteId, Slot, Value, ValueType,
 };
+
+static BOOLEAN_DOMAIN: ValueType = ValueType::Boolean;
+static INTEGER_DOMAIN: ValueType = ValueType::Integer;
 
 #[derive(Clone, Copy)]
 pub(super) struct Input<'a> {
@@ -247,7 +248,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
             return Err(self.invalid());
         }
         memory::reserve(&mut self.builder.constants, 1, self.retained, self.storage)?;
-        let constant = self.builder.retain_constant(Cow::Owned(value))?;
+        let constant = self.builder.retain_constant(Constant::Owned(value))?;
         self.emit(Op::Const(constant), target, Box::new([]), None)
     }
 
@@ -277,8 +278,8 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         }
         let domain = match projected.value_type() {
             domain if domain == self.original.domain() => self.original.domain(),
-            ValueType::Boolean => &ValueType::Boolean,
-            ValueType::Integer => &ValueType::Integer,
+            ValueType::Boolean => &BOOLEAN_DOMAIN,
+            ValueType::Integer => &INTEGER_DOMAIN,
             _ => return Err(self.missing()),
         };
         let read = ReadSite::project(
