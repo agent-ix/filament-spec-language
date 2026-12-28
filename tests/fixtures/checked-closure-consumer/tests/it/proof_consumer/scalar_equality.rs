@@ -237,7 +237,7 @@ fn original_string_equality_matches_native_without_unicode_normalization() {
         OperationId::StringNe,
         "é",
         "e\u{301}",
-        |value, _, _| Value::String(value.to_owned().into()),
+        |value, bounds, storage| Value::string(value, bounds, storage).unwrap(),
     );
 }
 
