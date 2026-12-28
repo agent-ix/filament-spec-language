@@ -186,6 +186,9 @@ fn malformed_number_requires_canonical_scalar_index_at_the_original_point() {
         invalid["detail"] = invalid_detail;
         assert!(serde_json::from_value::<DiagnosticCause<serde_json::Value>>(invalid).is_err());
     }
+    let mut fieldless = wire;
+    fieldless.as_object_mut().unwrap().remove("detail");
+    assert!(serde_json::from_value::<DiagnosticCause<serde_json::Value>>(fieldless).is_err());
 }
 
 #[trace("FR-226-AC-13", "FSpec-FR-331-AC-84")]

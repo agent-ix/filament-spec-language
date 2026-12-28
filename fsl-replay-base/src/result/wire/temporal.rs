@@ -581,11 +581,6 @@ pub fn replay_outcome_wire(
     if let TemporalOutcome::Undefined(undefined) = outcome {
         value["reason"] =
             Value::String(crate::outcome::label::undefined_reason(&undefined.cause).to_owned());
-        if let Some(detail) =
-            crate::shared_wire::diagnostic::MalformedNumberDetail::from_cause(&undefined.cause)
-        {
-            value["detail"] = serde_json::to_value(detail)?;
-        }
     }
     Ok(value)
 }
