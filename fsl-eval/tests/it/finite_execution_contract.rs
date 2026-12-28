@@ -555,12 +555,23 @@ struct Binding {
 struct CacheEntry {
     binding: Binding,
     work: u64,
+    code_bytes: u64,
+    table_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PrepareLimits {
+    work: u64,
+    code_bytes: u64,
+    table_bytes: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum PrepareError {
     BindingMismatch,
     WorkLimit { bound: u64, needed: u64 },
+    CodeLimit { bound: u64, needed: u64 },
+    TableLimit { bound: u64, needed: u64 },
     Cancelled,
 }
 
@@ -574,7 +585,7 @@ fn prepare(
     cache: &CacheEntry,
     admitted: &Binding,
     plan: &Binding,
-    limit: u64,
+    limits: PrepareLimits,
     cancelled: bool,
 ) -> Result<RequestState, PrepareError> {
     if &cache.binding != admitted || plan != admitted {
@@ -583,10 +594,22 @@ fn prepare(
     if cancelled {
         return Err(PrepareError::Cancelled);
     }
-    if cache.work > limit {
+    if cache.work > limits.work {
         return Err(PrepareError::WorkLimit {
-            bound: limit,
+            bound: limits.work,
             needed: cache.work,
+        });
+    }
+    if cache.code_bytes > limits.code_bytes {
+        return Err(PrepareError::CodeLimit {
+            bound: limits.code_bytes,
+            needed: cache.code_bytes,
+        });
+    }
+    if cache.table_bytes > limits.table_bytes {
+        return Err(PrepareError::TableLimit {
+            bound: limits.table_bytes,
+            needed: cache.table_bytes,
         });
     }
     Ok(RequestState {
@@ -647,6 +670,9 @@ fn validate(receipt: &Receipt, span: &WordSpan) -> Result<(), &'static str> {
         .is_some_and(|i| i >= receipt.event_count)
     {
         return Err("finding-index");
+    }
+    if receipt.first_stop.is_some() && receipt.first_stop == receipt.first_finding {
+        return Err("overlapping-outcomes");
     }
     if receipt.word_high_water > span.length || receipt.output_high_water > span.length {
         return Err("high-water");
@@ -892,66 +918,111 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
     let cache = CacheEntry {
         binding: binding.clone(),
         work: 5,
+        code_bytes: 7,
+        table_bytes: 11,
+    };
+    let limits = PrepareLimits {
+        work: 5,
+        code_bytes: 7,
+        table_bytes: 11,
     };
     let mut changed = binding.clone();
     changed.package += 1;
     assert_eq!(
-        prepare(&cache, &binding, &changed, 5, false),
+        prepare(&cache, &binding, &changed, limits, false),
         Err(PrepareError::BindingMismatch)
     );
     changed = binding.clone();
     changed.subject += 1;
     assert_eq!(
-        prepare(&cache, &binding, &changed, 5, false),
+        prepare(&cache, &binding, &changed, limits, false),
         Err(PrepareError::BindingMismatch)
     );
     changed = binding.clone();
     changed.clauses.reverse();
     assert_eq!(
-        prepare(&cache, &binding, &changed, 5, false),
+        prepare(&cache, &binding, &changed, limits, false),
         Err(PrepareError::BindingMismatch)
     );
     changed = binding.clone();
     changed.semantics += 1;
     assert_eq!(
-        prepare(&cache, &binding, &changed, 5, false),
+        prepare(&cache, &binding, &changed, limits, false),
         Err(PrepareError::BindingMismatch)
     );
     changed = binding.clone();
     changed.layout += 1;
     assert_eq!(
-        prepare(&cache, &binding, &changed, 5, false),
+        prepare(&cache, &binding, &changed, limits, false),
         Err(PrepareError::BindingMismatch)
     );
     changed = binding.clone();
     changed.source_map += 1;
     assert_eq!(
-        prepare(&cache, &binding, &changed, 5, false),
+        prepare(&cache, &binding, &changed, limits, false),
         Err(PrepareError::BindingMismatch)
     );
     changed = binding.clone();
     changed.capabilities += 1;
     assert_eq!(
-        prepare(&cache, &binding, &changed, 5, false),
+        prepare(&cache, &binding, &changed, limits, false),
         Err(PrepareError::BindingMismatch)
     );
-    let mut first =
-        prepare(&cache, &binding, &binding, 5, false).expect("exact cached limit is admitted");
+    let mut first = prepare(&cache, &binding, &binding, limits, false)
+        .expect("exact cached limits are admitted");
     assert_eq!(
-        prepare(&cache, &binding, &binding, 4, false),
+        prepare(
+            &cache,
+            &binding,
+            &binding,
+            PrepareLimits {
+                code_bytes: 1,
+                ..limits
+            },
+            false
+        ),
+        Err(PrepareError::CodeLimit {
+            bound: 1,
+            needed: 7
+        })
+    );
+    assert_eq!(
+        prepare(
+            &cache,
+            &binding,
+            &binding,
+            PrepareLimits {
+                table_bytes: 8,
+                ..limits
+            },
+            false
+        ),
+        Err(PrepareError::TableLimit {
+            bound: 8,
+            needed: 11
+        })
+    );
+    assert_eq!(
+        prepare(
+            &cache,
+            &binding,
+            &binding,
+            PrepareLimits { work: 4, ..limits },
+            false
+        ),
         Err(PrepareError::WorkLimit {
             bound: 4,
             needed: 5
         })
     );
     assert_eq!(
-        prepare(&cache, &binding, &binding, 5, true),
+        prepare(&cache, &binding, &binding, limits, true),
         Err(PrepareError::Cancelled)
     );
     first.frontier.push(7);
     first.origins.push(9);
-    let second =
-        prepare(&cache, &binding, &binding, 5, false).expect("cache hit has fresh request state");
+    let second = prepare(&cache, &binding, &binding, limits, false)
+        .expect("cache hit has fresh request state");
     assert_eq!(second.frontier, Vec::<u32>::new());
     assert_eq!(second.origins, Vec::<u32>::new());
 
@@ -1007,6 +1078,9 @@ fn cache_receipts_resident_advances_and_stops_are_checked() {
     bad = valid.clone();
     bad.first_finding = Some(5);
     assert_eq!(validate(&bad, &span), Err("finding-index"));
+    bad = valid.clone();
+    bad.first_finding = bad.first_stop;
+    assert_eq!(validate(&bad, &span), Err("overlapping-outcomes"));
     bad = valid.clone();
     bad.word_high_water = 9;
     assert_eq!(validate(&bad, &span), Err("high-water"));
