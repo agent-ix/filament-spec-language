@@ -413,6 +413,18 @@ fn checked_with_abstraction_options(
     }
     let document = crate::emit::tests::wire_bytes(&document_value).expect("the fixture serializes");
     let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
+    let unit = unit_with_abstraction(abstraction);
+    let graph = assemble_with_models(unit.as_bytes(), &packages)
+        .expect("the unit assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )?;
+    Ok((document, CheckedPackage::link(graph)))
+}
+
+fn unit_with_abstraction(abstraction: &str) -> String {
     let profile = if abstraction.is_empty() {
         "filament.value.complete/v1"
     } else {
@@ -423,22 +435,14 @@ fn checked_with_abstraction_options(
     } else {
         "dimension Time;\nunit ms : Time = rational(1, 1);\n"
     };
-    let unit = format!(
+    format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"{profile}\";\n\
          model M = {package:?};\n\
          {units}\
          {CLAUSES}\n{abstraction}",
         package = fixture::PACKAGE,
-    );
-    let graph = assemble_with_models(unit.as_bytes(), &packages)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )?;
-    Ok((document, CheckedPackage::link(graph)))
+    )
 }
 
 struct Emitted {
@@ -752,6 +756,26 @@ fn source_binding_adapters_refuse_incomplete_or_wrong_model_selections() {
             ..
         }
     ));
+}
+
+#[trace("FSpec-FR-450-AC-13")]
+#[test]
+fn missing_source_outcome_points_at_the_cases_closing_brace() {
+    let changed = SOURCE_BINDING_ADAPTERS.replace(r#" "Err::Short" as short;"#, "\n        ");
+    let refused = checked_with_abstraction_result_type(&changed, Some(&fixture::id("Outcome")))
+        .expect_err("one branch of the operation's result union is missing");
+    let AbstractionRefusal::InvalidAdapter {
+        component: "outcome coverage",
+        span: Some(span),
+        ..
+    } = single_abstraction_refusal(refused)
+    else {
+        panic!("the missing outcome must have a located coverage refusal");
+    };
+    let source = unit_with_abstraction(&changed);
+    let cases = source.find("cases {").expect("the authored cases");
+    let closing_brace = cases + source[cases..].find('}').expect("the cases closing brace");
+    assert_eq!(span.start..span.end, closing_brace..closing_brace + 1);
 }
 
 #[trace("FSpec-FR-451-AC-7")]

@@ -41,6 +41,8 @@ pub use fsl_package_read::{
 pub use fsl_package_read::bare_probability::{ProbabilityPolicyRefusal, ProbabilityReadFailure};
 #[cfg(feature = "std")]
 pub use fsl_package_read::input_preparation;
+#[cfg(feature = "std")]
+pub use fsl_package_read::{original_query_binder, original_query_binders};
 /// FR-286: the package reader's typed refusal catalog pairs.
 #[cfg(feature = "std")]
 pub use fsl_package_read::CATALOG_PAIRS;

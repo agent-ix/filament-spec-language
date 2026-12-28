@@ -4,14 +4,15 @@
 use filament_contract_model::{
     CapabilityKind, CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, CheckedPackageV2,
     CheckedSemanticNodeV2, CheckedTerm, FunctionForm, ProtocolForm, RequirementItemRow,
+    ScalarTypeForm,
 };
 use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
-use fsl_proof_ir::term::{invariant_members, DiagnosticCode, ProofRefusal};
 pub use fsl_proof_ir::term::{
     checked_operation, CheckedOperation, InvariantProofMember, InvariantProofMembers, Occurrence,
 };
+use fsl_proof_ir::term::{invariant_members, DiagnosticCode, ProofRefusal};
 
 mod protocol_targets;
 mod source_invariant;
@@ -29,6 +30,7 @@ pub use target::{CheckedInvocation, ProofSubject, ProofTarget};
 pub struct ProofJob<'a> {
     original: Occurrence<'a>,
     source: ProofSource<'a>,
+    function_value_validity: bool,
 }
 
 /// The checked requirement or generated body that supplies the proof's terms.
@@ -71,6 +73,7 @@ impl<'a> ProofJob<'a> {
         Ok(Self {
             original,
             source: ProofSource::Requirement(requirement),
+            function_value_validity: false,
         })
     }
 
@@ -80,6 +83,16 @@ impl<'a> ProofJob<'a> {
     pub fn for_function(
         original: Occurrence<'a>,
         function: &crate::ValueFunction,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, ProofSelectionRefusal> {
+        Self::admit_function(original, function, false, bounds, storage)
+    }
+
+    fn admit_function(
+        original: Occurrence<'a>,
+        function: &crate::ValueFunction,
+        function_value_validity: bool,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, ProofSelectionRefusal> {
@@ -102,6 +115,12 @@ impl<'a> ProofJob<'a> {
         {
             return Err(ProofSelectionRefusal::WrongRequirement);
         }
+        if function_value_validity
+            && package.node_kind(&declaration.semantic_type)
+                != Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean))
+        {
+            return Err(ProofSelectionRefusal::WrongRequirement);
+        }
         let bare = crate::BarePackage::new(package);
         let body = bare
             .value_function_clause(function, bounds, storage)
@@ -111,12 +130,18 @@ impl<'a> ProofJob<'a> {
             .node_key(original.node(), bounds, storage)
             .map_err(ProofSelectionRefusal::Stopped)?
             .ok_or(ProofSelectionRefusal::WrongRequirement)?;
-        if body.node != original_node
-            || !body.occurrences.iter().any(|occurrence| {
-                occurrence.origin().role().as_str() == original.site().role.as_wire()
-                    && occurrence.origin().ordinal() == original.site().ordinal
-            })
-        {
+        let same_site = |occurrence: &filament_semantic_value::provenance::OccurrenceKey| {
+            occurrence.origin().role().as_str() == original.site().role.as_wire()
+                && occurrence.origin().ordinal() == original.site().ordinal
+        };
+        let selected_site = if function_value_validity {
+            body.named_value_occurrence(bounds)
+                .map_err(ProofSelectionRefusal::Stopped)?
+                .is_some_and(same_site)
+        } else {
+            body.occurrences.iter().any(same_site)
+        };
+        if body.node != original_node || !selected_site {
             return Err(ProofSelectionRefusal::WrongRequirement);
         }
         if package.node_kind(original.node())
@@ -134,7 +159,19 @@ impl<'a> ProofJob<'a> {
         Ok(Self {
             original,
             source: ProofSource::Function(declaration),
+            function_value_validity,
         })
+    }
+
+    /// Authenticate the body occurrence of a named Boolean value-validity request.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn for_function_value_validity(
+        original: Occurrence<'a>,
+        function: &crate::ValueFunction,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, ProofSelectionRefusal> {
+        Self::admit_function(original, function, true, bounds, storage)
     }
 
     /// The exact original claim or generated body occurrence.

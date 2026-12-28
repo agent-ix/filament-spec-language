@@ -64,7 +64,7 @@ use filament_exact::{
 };
 use filament_exact::{
     compare_ieee, convert_ieee_width, evaluate_ieee, exact_to_ieee, ieee_to_exact, IeeeComparison,
-    IeeeFlags, IeeeOperation, IeeeValue, IeeeWidth,
+    IeeeFlags, IeeeOperation, IeeeValue,
 };
 use filament_exact::{
     compare_keys, form, form_grouped, ClockPlaceReference, CollectionValue, CompositeValue,
@@ -90,14 +90,16 @@ use filament_semantic_value::declaration::{
     OperandValue, TypeEnvironment,
 };
 use filament_semantic_value::enumeration::{compare_enum, EnumMemberIndex};
+use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use filament_semantic_value::quantity::{
-    compare_quantity, convert_quantity, evaluate_quantity_unit, ConvertedValue, QuantityOperation,
-    QuantityTarget, UnitScope,
+    compare_quantity, evaluate_quantity_unit, QuantityOperation, UnitScope,
 };
 use filament_semantic_value::relationship_extent::Resolution;
 use filament_semantic_value::semantic_node::IDENTITY_LIMITS;
+use fsl_eval_kernel::quantity_conversion::{self, QuantityConversionError};
+use fsl_eval_kernel::text_conversion;
 use fsl_foundation::diagnostic::{kernel_refusal_record, Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::model::key::PopulationKey;
@@ -619,7 +621,7 @@ fn bounded_result_interval(
     ))
 }
 
-/// The `size` of a text (its profile length); a collection is sized by
+/// The `size` of text or a map. A collection is sized by
 /// [`collections::size`] and any other operand is an invariant fault.
 fn size_of(
     operand: Value,
@@ -632,7 +634,7 @@ fn size_of(
             bounds,
             storage,
         )?)),
-        Value::Map(map) => Ok(Integer::from(map.entries().len())),
+        Value::Map(map) => Ok(fsl_eval_kernel::collections::map_size(&map)),
         Value::Bytes(_) => Err(unsupported_construct("bytes")),
         Value::JsonObject(_) => Err(unsupported_construct("json_object")),
         Value::Boolean(_)
@@ -732,28 +734,6 @@ fn diagnostic_filled<T: Clone>(
     diagnostic_reserve_additional(&mut values, count)?;
     values.resize(count, value);
     Ok(values)
-}
-
-/// A bounded copy of a carried quantity's carrier: each bound is copied
-/// under the caller's bounds and storage.
-fn carrier_copy(
-    carrier: &filament_exact::QuantityCarrier,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-) -> Result<filament_exact::QuantityCarrier, Stop> {
-    use filament_exact::QuantityCarrier;
-    Ok(match carrier {
-        QuantityCarrier::Decimal(decimal) => {
-            QuantityCarrier::Decimal(decimal.checked_copy(bounds, storage)?)
-        }
-        QuantityCarrier::Integer { domain, rounding } => QuantityCarrier::Integer {
-            domain: domain.checked_copy(bounds, storage)?,
-            rounding: *rounding,
-        },
-        QuantityCarrier::Rational(domain) => {
-            QuantityCarrier::Rational(domain.checked_copy(bounds, storage)?)
-        }
-    })
 }
 
 fn native_allocation_halt(requested: usize) -> Halt {
@@ -856,49 +836,6 @@ fn only_source_name<'a, N: NodeSource<'a>>(mut node: N) -> Result<&'a str, Halt>
 /// Whether `node` is a named population operand (FR-391).
 fn is_named<'a, N: NodeSource<'a>>(node: N) -> bool {
     matches!(node.kind(), NodeKind::NamedPopulation { .. })
-}
-
-/// The empty sum of the numeric family of `N`: its additive zero (FR-145).
-fn sum_zero(value_type: &ValueType, ctx: &EvalContext<'_>) -> Result<Value, Halt> {
-    if let Some(zero) = collections::exact_zero(value_type, ctx)? {
-        return Ok(zero);
-    }
-    let zero_rational = || {
-        Rational::from_parts(
-            &Integer::zero(),
-            &Integer::one(),
-            ctx.bounds(),
-            ctx.builder(),
-        )
-    };
-    Ok(match value_type {
-        ValueType::Float(float) => Value::Float(match float.width() {
-            IeeeWidth::Binary32 => IeeeValue::binary32(0),
-            IeeeWidth::Binary64 => IeeeValue::binary64(0),
-        }),
-        ValueType::Quantity(unit) => Value::Quantity(filament_exact::Quantity::new(
-            zero_rational()?,
-            unit.clone(),
-        )),
-        // Zero is not a member of every carrier; the caller decides that.
-        ValueType::CarriedQuantity(carried) => Value::Quantity(filament_exact::Quantity::new(
-            zero_rational()?,
-            carried.unit().clone(),
-        )),
-        _ => return Err(invariant("sum-family-invalid")),
-    })
-}
-
-/// Whether `value` is a member of the total type `N` of a `sum<N>`: a carried
-/// quantity is a quantity of its unit inside its carrier (FR-142 "Carried
-/// quantity sum"), which the kernel's `admits` does not decide.
-fn sum_admits(value_type: &ValueType, value: &Value, ctx: &EvalContext<'_>) -> Result<bool, Stop> {
-    match (value_type, value) {
-        (ValueType::CarriedQuantity(carried), Value::Quantity(quantity)) => Ok(quantity.unit()
-            == carried.unit()
-            && carried_sum::carrier_admits(carried, quantity.magnitude(), ctx)?),
-        _ => value_type.admits(value, ctx.bounds(), ctx.builder()),
-    }
 }
 
 /// The same immutable sparse authority retained by model admission.
@@ -1808,6 +1745,44 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 location: body.location().cloned(),
             }))
         }
+    }
+
+    #[implements("FSpec-FR-145-AC-14", "FSpec-FR-145-AC-15")]
+    fn collection_unavailable(
+        &self,
+        source: &ValueArc<CollectionValue>,
+        cause: UnavailableObservation,
+    ) -> Result<Halt, Stop> {
+        let position = cause.index();
+        let provenance = self
+            .trail
+            .as_ref()
+            .and_then(|trail| trail.provenance(&Value::Collection(ValueArc::clone(source))));
+        let cause = if let Some((provenance, original)) = provenance.and_then(|provenance| {
+            provenance
+                .position(position)
+                .map(|original| (provenance, original))
+        }) {
+            let bounds = self.ctx.bounds();
+            let storage = self.ctx.builder();
+            let mut prefix = provenance.path(original, bounds, storage)?;
+            if matches!(prefix.subject, ValuePathSubject::Built(_)) {
+                // The built-element helper already appended the index. The
+                // incomplete cause takes the collection's prefix instead.
+                let _ = prefix.steps.pop();
+            }
+            let index = usize::try_from(original).map_err(|_| {
+                Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::Unrepresentable,
+                })
+            })?;
+            cause
+                .attach_value_path(prefix, index, bounds, storage)
+                .map_err(|error| error.into_parts().2)?
+        } else {
+            cause
+        };
+        Ok(Halt::Family(FamilyResult::Incomplete(Box::new(cause))))
     }
 
     pub(crate) fn with_diagnostic_accounting(
@@ -3312,75 +3287,22 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         total: Option<Value>,
         summand: Value,
     ) -> Result<Value, Halt> {
-        let value_type = node.value_type();
-        // The exact families run the shared step, which the JIT runs too.
-        if collections::is_exact_sum(value_type) {
-            let stepped = collections::sum_exact(value_type, total, summand, self.ctx)
-                .ok_or_else(|| invariant("sum-family-invalid"))?;
-            let (value, loss) = stepped.map_err(|halt| match halt {
-                collections::ValueCollectionHalt::SumSeedOutOfDomain => self.sum_seed_stop(body),
-                other => lift(other),
-            })?;
-            if let Some(loss) = loss {
-                self.record(node, || ValueLoss::Decimal(loss))?;
-            }
-            return Ok(value);
+        let stepped = collections::sum_step(
+            node.value_type(),
+            total,
+            summand,
+            self.world.has_ieee_profile(),
+            Some(&mut self.units),
+            self.ctx,
+        );
+        let (value, loss) = stepped.map_err(|halt| match halt {
+            collections::ValueCollectionHalt::SumSeedOutOfDomain => self.sum_seed_stop(body),
+            other => lift(other),
+        })?;
+        if let Some(loss) = loss {
+            self.record(node, || loss)?;
         }
-        let Some(total) = total else {
-            if !sum_admits(value_type, &summand, self.ctx)? {
-                return Err(self.sum_seed_stop(body));
-            }
-            return Ok(summand);
-        };
-        match (value_type, total, summand) {
-            (ValueType::Float(float), Value::Float(total), Value::Float(summand)) => {
-                if !self.world.has_ieee_profile() {
-                    return Err(invariant("ieee-profile-unresolved"));
-                }
-                let result = into_stop(
-                    evaluate_ieee(
-                        IeeeOperation::Add(total, summand),
-                        float.rounding(),
-                        self.ctx.bounds(),
-                        self.ctx.builder(),
-                    )
-                    .map_err(|_| invariant("ieee-operation-rejected"))?,
-                )?;
-                if result.flags() != IeeeFlags::EMPTY {
-                    self.record(node, || ValueLoss::IeeeFlags(result.flags()))?;
-                }
-                Ok(Value::Float(result.value()))
-            }
-            (ValueType::Quantity(_), Value::Quantity(total), Value::Quantity(summand)) => {
-                let (Some(left), Some(right)) =
-                    (self.units.resolve(&total), self.units.resolve(&summand))
-                else {
-                    return Err(unresolved_unit());
-                };
-                let (quantity, unit) = into_stop(
-                    evaluate_quantity_unit(
-                        QuantityOperation::Add(left, right),
-                        IDENTITY_LIMITS,
-                        self.ctx.bounds(),
-                        self.ctx.builder(),
-                    )
-                    .map_err(|_| invariant("quantity-operation-rejected"))?,
-                )?;
-                self.form_unit(unit)?;
-                Ok(Value::Quantity(quantity))
-            }
-            (
-                ValueType::CarriedQuantity(carried),
-                Value::Quantity(total),
-                Value::Quantity(summand),
-            ) => {
-                // FR-142: no unit edge, no rounding and no loss record; the
-                // bound is decided after every addition.
-                let quantity = carried_sum::add(carried, &total, &summand, self.ctx)?;
-                Ok(Value::Quantity(quantity))
-            }
-            _ => Err(invariant("sum-accumulator-value-invalid")),
-        }
+        Ok(value)
     }
 
     /// Evaluate a decimal operation into `target`, recording its loss.
@@ -4502,11 +4424,11 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 }
                 let source = self.pop()?;
                 let (value, loss) = text_conversion::convert(
-                    self.world.types(),
-                    &self.units,
+                    Some((self.world.types().units(), &self.units)),
                     target,
                     &source,
-                    self.ctx,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
                 )
                 .map_err(Halt::from)?;
                 if let Some(loss) = loss {
@@ -5543,16 +5465,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 elements,
             } => {
                 let occurrences = self.pop_many(elements.len())?;
-                admit_occurrences(
-                    self.ctx.bounds(),
-                    u64::try_from(occurrences.len()).unwrap_or(u64::MAX),
-                )?;
-                let value = into_stop(form(
-                    collection_type,
-                    occurrences,
-                    self.ctx.bounds(),
-                    self.ctx.builder(),
-                ))?;
+                let value = collections::literal(collection_type, occurrences, self.ctx)?;
                 self.note_built(node, &value);
                 value
             }
@@ -5669,16 +5582,22 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 let item = self.pop()?;
                 match self.pop()? {
                     Value::Collection(collection) => {
-                        collections::contains(&item, &collection, self.ctx)?
+                        match collections::contains(&item, &collection, self.ctx)? {
+                            collections::OrderedMemberScan::Complete(index) => {
+                                Value::Boolean(index.is_some())
+                            }
+                            collections::OrderedMemberScan::Incomplete(cause) => {
+                                return Err(self.collection_unavailable(&collection, cause)?);
+                            }
+                        }
                     }
                     // FSpec FR-144 "Map values": `contains(m, k)` tests keys
                     // only.
                     Value::Map(map) => {
-                        self.ctx.bounds().poll()?;
                         let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
-                        Value::Boolean(
-                            crate::value::map_entry(&map, &item, bounds, storage)?.is_some(),
-                        )
+                        Value::Boolean(fsl_eval_kernel::collections::map_contains(
+                            &map, &item, bounds, storage,
+                        )?)
                     }
                     Value::Boolean(_)
                     | Value::Integer(_)
@@ -5902,57 +5821,36 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             return self.convert_to_float(node, &value, *float);
         }
         if carried_conversion {
-            let Value::Quantity(quantity) = &value else {
-                return Err(invariant("carried-quantity-conversion-source-expected"));
-            };
-            let Some(source) = self.units.resolve(quantity) else {
-                return Err(unresolved_unit());
-            };
-            let (unit_id, target) = if let ValueType::Quantity(unit) = target_type {
-                (unit.clone(), QuantityTarget::Exact)
-            } else if let ValueType::CarriedQuantity(target) = target_type {
-                (
-                    target.unit().clone(),
-                    QuantityTarget::Carried(carrier_copy(
-                        target.carrier(),
-                        self.ctx.bounds(),
-                        self.ctx.builder(),
-                    )?),
-                )
-            } else {
-                return Err(invariant("carried-quantity-conversion-target-expected"));
-            };
-            if !matches!(
+            let conversion = quantity_conversion::convert(
                 source_type,
-                ValueType::Quantity(_) | ValueType::CarriedQuantity(_)
-            ) {
-                return Err(invariant(
-                    "carried-quantity-conversion-source-type-expected",
-                ));
-            }
-            let Some(unit) = self.units.get(unit_id.clone()) else {
-                return Err(unresolved_unit());
-            };
-            let conversion =
-                convert_quantity(source, unit, &target, self.ctx.bounds(), self.ctx.builder())
-                    .map_err(|_| invariant("carried-quantity-conversion-rejected"))?;
-            let conversion = into_stop(conversion)?;
-            if let Some(loss) = conversion.value().loss() {
-                let loss = loss.checked_copy(self.ctx.bounds(), self.ctx.builder())?;
+                target_type,
+                &value,
+                &self.units,
+                self.ctx.bounds(),
+                self.ctx.builder(),
+            )
+            .map_err(|error| match error {
+                QuantityConversionError::Kernel(stop) => Halt::Stop(stop),
+                QuantityConversionError::SourceValue => {
+                    invariant("carried-quantity-conversion-source-expected")
+                }
+                QuantityConversionError::SourceType => {
+                    invariant("carried-quantity-conversion-source-type-expected")
+                }
+                QuantityConversionError::TargetType => {
+                    invariant("carried-quantity-conversion-target-expected")
+                }
+                QuantityConversionError::UnresolvedUnit => unresolved_unit(),
+                QuantityConversionError::IllTyped(_) => {
+                    invariant("carried-quantity-conversion-rejected")
+                }
+            })?;
+            if let Some(loss) = conversion.copy_loss(self.ctx.bounds(), self.ctx.builder())? {
                 self.record(node, || ValueLoss::Decimal(loss))?;
             }
-            let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
-            let magnitude = match conversion.value() {
-                ConvertedValue::Exact(exact) => exact.checked_copy(bounds, storage)?,
-                ConvertedValue::Decimal(result) => result
-                    .value()
-                    .representation()
-                    .to_rational(bounds, storage)?,
-                ConvertedValue::Integer { value, .. } => {
-                    Rational::from_parts(value, &Integer::one(), bounds, storage)?
-                }
-            };
-            return Ok(Value::Quantity(Quantity::new(magnitude, unit_id)));
+            return Ok(Value::Quantity(
+                conversion.into_quantity(self.ctx.bounds(), self.ctx.builder())?,
+            ));
         }
         let converted = convert_exact_scalar(
             self.world.types(),
@@ -7266,6 +7164,13 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let (element, position) = match iteration.state.next(self.ctx).map_err(lift)? {
             Flow::Exhausted => return self.finish(*iteration),
             Flow::Visit { element, position } => (element, position),
+            Flow::Unavailable { position } => {
+                self.iterations = self.iterations.saturating_sub(1);
+                return Err(self.collection_unavailable(
+                    &iteration.state.source,
+                    UnavailableObservation::new(position),
+                )?);
+            }
         };
         let element_origins = match &iteration.population_origin {
             Some(origin) => origin.clone(),
@@ -7976,19 +7881,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         self.iterations = self.iterations.saturating_sub(1);
         let node = iteration.node;
         let spec = Self::iteration_spec(node)?;
-        let mut state = iteration.state;
-        // The empty sum of a family the shared iteration does not run (a
-        // float or a quantity) takes this evaluator's zero (FR-145).
-        if spec.shape() == Shape::Query(Visit::Sum)
-            && state.accumulator.is_none()
-            && !collections::is_exact_sum(spec.value_type())
-        {
-            let zero = sum_zero(spec.value_type(), self.ctx)?;
-            if !sum_admits(spec.value_type(), &zero, self.ctx)? {
-                return Err(undefined(Undefined::SumOutOfDomain).into());
-            }
-            state.accumulator = Some(zero);
-        }
+        let state = iteration.state;
         let source = ValueArc::clone(&state.source);
         let keep = self.on_claim_level();
         let finished = state.finish(&spec, keep, self.ctx).map_err(lift)?;
@@ -8019,7 +7912,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     }
 }
 
-mod carried_sum;
 mod named_sum;
 pub use named_sum::{NamedSumObserver, NamedSumSite};
 pub(super) use named_sum::NamedSumObservation;
@@ -8029,7 +7921,6 @@ mod invariants;
 mod reference_lookup_tests;
 #[cfg(feature = "test-support")]
 mod recursive_chains;
-mod text_conversion;
 
 /// Convert an admitted text value using the same bounded adapter as checked
 /// expression evaluation.
@@ -8042,7 +7933,14 @@ pub fn convert_text_value(
     source: &Value,
     ctx: &EvalContext<'_>,
 ) -> Result<(Value, Option<ValueLoss>), Stop> {
-    text_conversion::convert(types, &UnitScope::new(types.units()), target, source, ctx)
+    let table = types.units();
+    text_conversion::convert(
+        Some((table, &UnitScope::new(table))),
+        target,
+        source,
+        ctx.bounds(),
+        ctx.builder(),
+    )
 }
 
 mod clock_size;

@@ -2169,8 +2169,12 @@ name = "fsl-proof-ir"
 version = "0.1.0"
 dependencies = [
  "filament-contract-model",
+ "filament-eval",
  "filament-exact",
+ "filament-semantic-value",
  "filament-verification-contracts",
+ "fsl-eval-kernel",
+ "fsl-package-base",
  "ix-trace-rs",
  "serde",
  "serde_json",

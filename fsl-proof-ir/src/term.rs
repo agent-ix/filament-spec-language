@@ -79,8 +79,26 @@ ids! {
     TypeId,
     /// An immutable program in its own arena.
     ProgramId,
-    /// An SSA slot owned by a single proof program.
-    Slot,
+}
+
+/// An SSA slot owned by a single proof program.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Slot {
+    arena: Arena,
+    index: u32,
+    site: Option<SiteId>,
+}
+
+impl Slot {
+    /// The ordinal within the owning arena.
+    pub const fn ordinal(self) -> u32 {
+        self.index
+    }
+
+    /// The original checked value site, when this is a source-backed slot.
+    pub const fn site(self) -> Option<SiteId> {
+        self.site
+    }
 }
 
 /// The original occurrence with its package closure, node, role and ordinal.
@@ -143,16 +161,22 @@ impl<'a> Occurrence<'a> {
     }
 }
 
+mod control;
 mod invariant_members;
+mod lower;
 mod producer;
+mod site_bindings;
+pub(crate) mod storage;
+mod validate;
 pub use invariant_members::{invariant_members, InvariantProofMember, InvariantProofMembers};
 pub(crate) use producer::{admit_requirement, checked_rule};
 #[cfg(test)]
 mod tests;
 pub use producer::{
     checked_function_parts, checked_operation, original_operation, original_reads, prepare_member,
-    CheckedOperation, MemberOrigin, ReadBinding, ReadCensus, ReadCondition,
+    CallResult, CallSite, CheckedOperation, MemberOrigin, ReadBinding, ReadCensus, ReadCondition,
 };
+pub use site_bindings::SiteInstruction;
 
 /// A declaration represented by its original checked declaration occurrence.
 pub type Declaration<'a> = Occurrence<'a>;
@@ -183,6 +207,10 @@ pub enum Phase {
 pub enum Cause {
     /// A value was outside the indicated law's domain.
     Domain(LawId),
+    /// The semantic reason retained by a reached checked law.
+    Semantic(LawId, filament_exact::SemanticStop),
+    /// The checked collection operation reached an unavailable source occurrence.
+    UnavailableOccurrence(LawId, usize),
     /// The checked site has no matching implementation binding.
     Binding(SiteId),
     /// The original checked occurrence has no supported reading in this route.
@@ -215,6 +243,15 @@ pub struct Bounds {
     sizes: Box<[Size]>,
     depth: u32,
     steps: Option<u64>,
+}
+
+fn declared_size(shape: &Shape<'_>) -> Option<Size> {
+    match shape {
+        Shape::Seq { size, .. } | Shape::Map { size, .. } | Shape::Population { cap: size, .. } => {
+            Some(*size)
+        }
+        _ => None,
+    }
 }
 
 impl Bounds {
@@ -329,6 +366,7 @@ impl<'a, Members: ?Sized, Bindings: ?Sized, Scope: ?Sized> Selected<'a, Members,
 pub struct ReadSite<'a> {
     occurrence: Occurrence<'a>,
     binding: Option<ReadBinding<'a>>,
+    call_result: Option<CallResult<'a>>,
     phase: Phase,
     lane: u32,
     path: &'a CheckedTerm,
@@ -347,6 +385,7 @@ impl<'a> ReadSite<'a> {
         Self {
             occurrence,
             binding: None,
+            call_result: None,
             phase,
             lane,
             path,
@@ -358,9 +397,22 @@ impl<'a> ReadSite<'a> {
         Self {
             occurrence: binding.original(),
             binding: Some(binding),
+            call_result: None,
             phase: Phase::Entry,
             lane: 0,
             path,
+            domain,
+        }
+    }
+
+    fn for_call_result(result: CallResult<'a>, domain: &'a ValueType) -> Self {
+        Self {
+            occurrence: result.original(),
+            binding: None,
+            call_result: Some(result),
+            phase: Phase::Result,
+            lane: 0,
+            path: result.path(),
             domain,
         }
     }
@@ -369,9 +421,13 @@ impl<'a> ReadSite<'a> {
     pub const fn occurrence(&self) -> Occurrence<'a> {
         self.occurrence
     }
-    /// The checked input binding, when this read is independent of use sites.
+    /// The original input binding, independent of its use occurrences.
     pub const fn binding(&self) -> Option<ReadBinding<'a>> {
         self.binding
+    }
+    /// The exact checked operation result that owns this typed site.
+    pub const fn call_result(&self) -> Option<CallResult<'a>> {
+        self.call_result
     }
     /// The evaluation phase.
     pub const fn phase(&self) -> Phase {
@@ -398,6 +454,11 @@ impl<'a> ReadSite<'a> {
         };
         self.occurrence.same(other.occurrence)
             && same_binding
+            && match (self.call_result, other.call_result) {
+                (None, None) => true,
+                (Some(left), Some(right)) => left.same(right),
+                _ => false,
+            }
             && self.phase == other.phase
             && self.lane == other.lane
             && std::ptr::eq(self.path, other.path)
@@ -411,6 +472,33 @@ pub struct Site<'a> {
     read: ReadSite<'a>,
     shape: ShapeId,
     abi: TypeId,
+}
+
+/// One original value access or invocation action in the shared site arena.
+#[derive(Debug)]
+pub enum SiteEntry<'a> {
+    /// A checked value site with its exact shape.
+    Value(Site<'a>),
+    /// A checked invocation action without a value representation.
+    Call(CallSite<'a>),
+}
+
+impl<'a> SiteEntry<'a> {
+    /// The typed site when this entry owns a value.
+    pub const fn value(&self) -> Option<&Site<'a>> {
+        match self {
+            Self::Value(site) => Some(site),
+            Self::Call(_) => None,
+        }
+    }
+
+    /// The original invocation when this entry owns an action.
+    pub const fn call(&self) -> Option<CallSite<'a>> {
+        match self {
+            Self::Value(_) => None,
+            Self::Call(site) => Some(*site),
+        }
+    }
 }
 
 impl<'a> Site<'a> {
@@ -524,6 +612,10 @@ pub trait MemberSource<'a, Snapshot, Abi> {
     fn reads(&self) -> &[ReadSite<'a>];
     /// The original input-only or resolved code invocation for this member.
     fn invocation(&self) -> &Invocation<'a, Snapshot, Abi>;
+    /// The retained Exact domain of this original checked invocation result.
+    fn call_result_domain(&self, _result: CallResult<'a>) -> Option<&'a ValueType> {
+        None
+    }
     /// Whether this concrete original source carries its admitted observation.
     fn has_observation(&self) -> bool {
         false
@@ -731,6 +823,15 @@ impl From<Stop> for ProofRefusal<'_> {
     }
 }
 
+/// The coverage obligation attached to the original checked value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CoverRole {
+    /// The original precondition holds for an admitted input.
+    PremiseTruth,
+    /// Evaluation reaches this assertion after its ordered premises and value.
+    AssertionReached(GoalId),
+}
+
 /// One instruction in the shared typed SSA program.
 #[derive(Debug)]
 pub enum Op {
@@ -748,16 +849,16 @@ pub enum Op {
     Branch,
     /// Evaluate one alternative selected by a checked tag.
     Switch(Box<[crate::shape::Tag]>),
-    /// Traverse the admitted extent with explicit body and exit.
-    Iterate(BoundId),
+    /// Traverse the admitted extent with its original cardinality, law and body.
+    Iterate(BoundId, LawId),
     /// Invoke the original selected call.
     Call(CallId),
     /// Project one observation at its original phase.
     Observe(Phase),
     /// Prove the premise defined before restricting the domain.
     Require,
-    /// Check feasibility in the original domain.
-    Cover,
+    /// Report the selected kind of coverage in the original domain.
+    Cover(CoverRole),
     /// Check a mandatory goal.
     Assert(GoalId),
     /// Return the region results.
@@ -773,8 +874,24 @@ pub enum Op {
 /// An ordered typed output slot.
 pub type TypedSlot = (Slot, ShapeId);
 
-/// A child block with its arguments in the declared entry order.
+/// A child block with its captured arguments in the declared entry order.
+/// An iteration's formal element follows these arguments in the child block.
 pub type Child = (BlockId, Box<[Slot]>);
+
+#[derive(Debug)]
+enum Constant<'a> {
+    Borrowed(&'a Value),
+    Owned(Value),
+}
+
+impl Constant<'_> {
+    fn as_value(&self) -> &Value {
+        match self {
+            Self::Borrowed(value) => value,
+            Self::Owned(value) => value,
+        }
+    }
+}
 
 /// A checked instruction and its original source custody.
 #[derive(Debug)]
@@ -785,6 +902,10 @@ pub struct Instruction<'a> {
     children: Box<[Child]>,
     site: SiteId,
     origin: Occurrence<'a>,
+    checked_operands: Option<&'a [CheckedTerm]>,
+    checked_application: Option<&'a filament_contract_model::CheckedApplicationOperation>,
+    synthesized_control: Option<&'a filament_contract_model::CheckedApplicationOperation>,
+    constructor_tag: Option<crate::shape::Tag>,
 }
 
 impl<'a> Instruction<'a> {
@@ -811,6 +932,52 @@ impl<'a> Instruction<'a> {
     /// The original occurrence.
     pub const fn origin(&self) -> Occurrence<'a> {
         self.origin
+    }
+
+    /// Original application arguments in authored order, including lazy operands.
+    pub const fn checked_operands(&self) -> Option<&'a [CheckedTerm]> {
+        self.checked_operands
+    }
+
+    /// Original checked operation whose demand or computation this instruction implements.
+    pub const fn checked_application(
+        &self,
+    ) -> Option<&'a filament_contract_model::CheckedApplicationOperation> {
+        self.checked_application
+    }
+
+    /// The original declared arm selected by a checked sum construction.
+    pub const fn constructor_tag(&self) -> Option<crate::shape::Tag> {
+        self.constructor_tag
+    }
+
+    /// The original control law that generated this decisive arm value.
+    ///
+    /// A synthesized arm value does not introduce another authored decision.
+    pub const fn synthesized_control(
+        &self,
+    ) -> Option<&'a filament_contract_model::CheckedApplicationOperation> {
+        self.synthesized_control
+    }
+
+    pub(crate) fn binding_body(&self, law: &crate::law::CatalogLaw<'a>) -> Option<&Child> {
+        let [initializer] = self.inputs() else {
+            return None;
+        };
+        let [child] = self.children() else {
+            return None;
+        };
+        let original = self.checked_application()?;
+        let [CheckedTerm::Binding {
+            binder: Some(_), ..
+        }, _] = self.checked_operands()?
+        else {
+            return None;
+        };
+        (std::ptr::eq(original, law.checked())
+            && child.1.last() == Some(initializer)
+            && self.outputs().len() == 1)
+            .then_some(child)
     }
 }
 
@@ -875,7 +1042,7 @@ pub struct Program<'a> {
     operation: Option<CheckedOperation<'a>>,
     shapes: Box<[Shape<'a>]>,
     shape_domains: Box<[Option<&'a ValueType>]>,
-    sites: Box<[Site<'a>]>,
+    sites: Box<[SiteEntry<'a>]>,
     reads: Box<[SiteId]>,
     fields: Box<[FieldInput<'a>]>,
     laws: Box<[Law<'a>]>,
@@ -886,7 +1053,7 @@ pub struct Program<'a> {
     dependencies: Box<[Receipt]>,
     goals: Box<[GoalRecord<'a>]>,
     products: Box<[Product<'a>]>,
-    constants: Box<[&'a Value]>,
+    constants: Box<[Constant<'a>]>,
     bounds: &'a Bounds,
     slots: Box<[ShapeId]>,
     effects: EffectSet,
@@ -943,24 +1110,24 @@ impl<'a> Program<'a> {
 
     /// Borrow an original checked size in the program's bound arena.
     pub fn bound(&self, position: u32) -> Option<(BoundId, Size)> {
-        let size = *self.bounds.sizes.get(position as usize)?;
-        let declared = self
-            .shapes
+        self.indexed_bounds().nth(position as usize)
+    }
+
+    /// All checked size bounds in the original shape arena order.
+    pub fn indexed_bounds(&self) -> impl Iterator<Item = (BoundId, Size)> + '_ {
+        self.shapes
             .iter()
-            .filter_map(|shape| match shape {
-                Shape::Seq { size: declared, .. }
-                | Shape::Map { size: declared, .. }
-                | Shape::Population { cap: declared, .. } => Some(*declared),
-                _ => None,
+            .filter_map(declared_size)
+            .enumerate()
+            .map(|(index, size)| {
+                (
+                    BoundId {
+                        arena: self.id.arena,
+                        index: index as u32,
+                    },
+                    size,
+                )
             })
-            .nth(position as usize)?;
-        (declared == size).then_some((
-            BoundId {
-                arena: self.id.arena,
-                index: position,
-            },
-            size,
-        ))
     }
     /// Every interned shape in arena order.
     pub fn shapes(&self) -> &[Shape<'a>] {
@@ -970,7 +1137,10 @@ impl<'a> Program<'a> {
     pub fn indexed_shapes(&self) -> impl ExactSizeIterator<Item = (ShapeId, &Shape<'a>)> + '_ {
         self.shapes.iter().enumerate().map(|(index, shape)| {
             (
-                ShapeId { arena: self.id.arena, index: index as u32 },
+                ShapeId {
+                    arena: self.id.arena,
+                    index: index as u32,
+                },
                 shape,
             )
         })
@@ -1000,21 +1170,13 @@ impl<'a> Program<'a> {
             _ => None,
         })
     }
-    /// Every typed site in arena order.
-    pub fn sites(&self) -> &[Site<'a>] {
+    /// Every site entry in contiguous arena order.
+    pub fn site_entries(&self) -> &[SiteEntry<'a>] {
         &self.sites
     }
-    /// Every typed site with its checked ID, in arena order.
-    pub fn indexed_sites(&self) -> impl ExactSizeIterator<Item = (SiteId, &Site<'a>)> + '_ {
-        self.sites.iter().enumerate().map(|(index, site)| {
-            (
-                SiteId {
-                    arena: self.id.arena,
-                    index: index as u32,
-                },
-                site,
-            )
-        })
+    /// Every typed value site, skipping invocation actions in arena order.
+    pub fn sites(&self) -> impl Iterator<Item = &Site<'a>> + '_ {
+        self.sites.iter().filter_map(SiteEntry::value)
     }
     /// The original read IDs, in checked order.
     pub fn read_site_ids(&self) -> &[SiteId] {
@@ -1022,7 +1184,10 @@ impl<'a> Program<'a> {
     }
     /// The complete original read census, in checked order.
     pub fn reads(&self) -> impl ExactSizeIterator<Item = &Site<'a>> + '_ {
-        self.reads.iter().map(|id| &self.sites[id.index as usize])
+        self.reads.iter().map(|id| {
+            self.site(*id)
+                .expect("sealed read census has typed value sites")
+        })
     }
     /// The backed original name, owner and position of a field.
     pub fn field_identity(&self, id: FieldId) -> Option<FieldInput<'a>> {
@@ -1033,7 +1198,7 @@ impl<'a> Program<'a> {
     pub fn laws(&self) -> &[Law<'a>] {
         &self.laws
     }
-    /// The original law for an ID from this program only.
+    /// Borrow this program's original application law.
     pub fn law(&self, id: LawId) -> Option<&Law<'a>> {
         owns(self.id.arena, id.arena, id.index, self.laws.len())
             .then(|| &self.laws[id.index as usize])
@@ -1069,8 +1234,17 @@ impl<'a> Program<'a> {
         &self.products
     }
     /// Every exact constant in arena order.
-    pub fn constants(&self) -> &[&'a Value] {
-        &self.constants
+    pub fn constants(&self) -> impl ExactSizeIterator<Item = &Value> {
+        self.constants.iter().map(Constant::as_value)
+    }
+    /// Borrow this program's original checked constant.
+    pub fn constant(&self, id: ValueId) -> Option<&Value> {
+        owns(self.id.arena, id.arena, id.index, self.constants.len())
+            .then(|| self.constants[id.index as usize].as_value())
+    }
+
+    pub(crate) fn slot_count(&self) -> usize {
+        self.slots.len()
     }
     /// Borrow one shape only within this original program.
     pub fn shape(&self, id: ShapeId) -> Option<&Shape<'a>> {
@@ -1078,8 +1252,13 @@ impl<'a> Program<'a> {
             .then(|| &self.shapes[id.index as usize])
     }
 
-    /// Borrow a site only within this original program.
+    /// Borrow a typed value site only within this original program.
     pub fn site(&self, id: SiteId) -> Option<&Site<'a>> {
+        self.site_entry(id)?.value()
+    }
+
+    /// Borrow a typed value site or a checked action within this original program.
+    pub fn site_entry(&self, id: SiteId) -> Option<&SiteEntry<'a>> {
         owns(self.id.arena, id.arena, id.index, self.sites.len())
             .then(|| &self.sites[id.index as usize])
     }
@@ -1108,7 +1287,7 @@ impl<'a> Program<'a> {
         }
         let matches_domain = match validity {
             RepresentationValidity::ExactDomain => matches!(slots.as_ref(), [slot]
-                if self.slot_shape(*slot) == Some(read.shape())),
+                if slot.site() == Some(site) && self.slot_shape(*slot) == Some(read.shape())),
             RepresentationValidity::Block(id) => {
                 if !owns(self.id.arena, id.arena, id.index, self.blocks.len()) {
                     return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
@@ -1331,10 +1510,11 @@ pub trait Emit {
     type Plan: PhysicalPlan;
 
     /// Emit from the checked program and its matching physical material.
+    /// A resource stop retains the original budget's typed cause.
     fn emit<'a>(
         &mut self,
         material: &Material<'_, 'a, Self::Plan>,
-    ) -> Result<Self::Out, Diagnostic<'a>>;
+    ) -> Result<Self::Out, ProofRefusal<'a>>;
 }
 
 /// One original checked arena under construction. Only its sealed program
@@ -1358,7 +1538,7 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     kind: RuleKind,
     shapes: Vec<Option<Shape<'a>>>,
     shape_domains: Vec<Option<&'a ValueType>>,
-    sites: Vec<Site<'a>>,
+    sites: Vec<SiteEntry<'a>>,
     reads: Vec<SiteId>,
     expected_reads: &'a [ReadSite<'a>],
     laws: Vec<Law<'a>>,
@@ -1366,7 +1546,7 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     calls: Vec<Occurrence<'a>>,
     dependencies: Vec<Receipt>,
     products: Vec<Product<'a>>,
-    constants: Vec<&'a Value>,
+    constants: Vec<Constant<'a>>,
     slots: Vec<ShapeId>,
     fields: Vec<FieldInput<'a>>,
     goals: u32,
@@ -1374,6 +1554,7 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     effects: Vec<SiteId>,
     evaluation: Option<(&'a ExecutionBounds, &'a StorageBudget)>,
     original_observation: bool,
+    computed_goal: Option<ReadSite<'a>>,
     pub(crate) shape_storage: Option<StorageLease>,
 }
 
@@ -1409,8 +1590,9 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             goals: 0,
             abi_types: 0,
             effects: Vec::new(),
-            evaluation: None,
+            evaluation: member.execution_scope(),
             original_observation: member.has_observation(),
+            computed_goal: None,
             shape_storage: None,
         })
     }
@@ -1452,9 +1634,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                 return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
             }
             for (position, arm) in arms.iter().enumerate() {
-                if arm.tag().position() as usize != position
-                    || family != arm.record().is_some()
-                {
+                if arm.tag().position() as usize != position || family != arm.record().is_some() {
                     return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
                 }
             }
@@ -1515,12 +1695,31 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
 
     /// Allocate a typed slot inside this program only.
     pub fn slot(&mut self, shape: ShapeId) -> Result<Slot, Diagnostic<'a>> {
+        self.allocate_slot(shape, None)
+    }
+
+    /// Allocate a source-backed slot at its exact checked site.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn slot_at(&mut self, shape: ShapeId, site: SiteId) -> Result<Slot, Diagnostic<'a>> {
+        self.require(site.arena, site.index, self.sites.len())?;
+        if self.sites[site.index as usize].value().map(Site::shape) != Some(shape) {
+            return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
+        }
+        self.allocate_slot(shape, Some(site))
+    }
+
+    fn allocate_slot(
+        &mut self,
+        shape: ShapeId,
+        site: Option<SiteId>,
+    ) -> Result<Slot, Diagnostic<'a>> {
         self.require(shape.arena, shape.index, self.shapes.len())?;
         let index = self.next(self.slots.len())?;
         self.slots.push(shape);
         Ok(Slot {
             arena: self.arena,
             index,
+            site,
         })
     }
 
@@ -1531,13 +1730,19 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         let arena = self.arena;
         let index = self.next(self.sites.len())?;
         let abi = self.abi_type()?;
-        self.sites.push(Site { read, shape, abi });
+        self.sites.push(SiteEntry::Value(Site { read, shape, abi }));
         Ok(SiteId { arena, index })
     }
 
     /// Record an original read in the checked member's census.
     pub fn record_read(&mut self, site: SiteId) -> Result<(), Diagnostic<'a>> {
         self.require(site.arena, site.index, self.sites.len())?;
+        if !self.sites[site.index as usize]
+            .value()
+            .is_some_and(|site| site.read().call_result().is_none())
+        {
+            return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
+        }
         if self.reads.contains(&site) {
             return Err(self.diagnostic(DiagnosticCode::DuplicateMember));
         }
@@ -1548,6 +1753,9 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
     /// Record an effect comparison in the checked operation's order.
     pub fn effect(&mut self, site: SiteId) -> Result<(), Diagnostic<'a>> {
         self.require(site.arena, site.index, self.sites.len())?;
+        if self.sites[site.index as usize].value().is_none() {
+            return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
+        }
         if self.effects.contains(&site) {
             return Err(self.diagnostic(DiagnosticCode::DuplicateMember));
         }
@@ -1557,6 +1765,10 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
 
     /// Retain the exact originally selected value.
     pub fn constant(&mut self, value: &'a Value) -> Result<ValueId, Diagnostic<'a>> {
+        self.retain_constant(Constant::Borrowed(value))
+    }
+
+    fn retain_constant(&mut self, value: Constant<'a>) -> Result<ValueId, Diagnostic<'a>> {
         let index = self.next(self.constants.len())?;
         self.constants.push(value);
         Ok(ValueId {
@@ -1602,10 +1814,31 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
 
     /// Select a declared cardinality bound from the original bounds.
     pub fn bound(&self, index: u32) -> Option<BoundId> {
-        self.bounds.sizes.get(index as usize)?;
+        self.shapes
+            .iter()
+            .flatten()
+            .filter_map(declared_size)
+            .nth(index as usize)?;
         Some(BoundId {
             arena: self.arena,
             index,
+        })
+    }
+
+    fn shape_bound(&self, shape: ShapeId) -> Option<BoundId> {
+        if shape.arena != self.arena {
+            return None;
+        }
+        let source = self.shapes.get(shape.index as usize)?.as_ref()?;
+        declared_size(source)?;
+        let index = self.shapes[..shape.index as usize]
+            .iter()
+            .flatten()
+            .filter_map(declared_size)
+            .count();
+        Some(BoundId {
+            arena: self.arena,
+            index: u32::try_from(index).ok()?,
         })
     }
 
@@ -1734,6 +1967,14 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         &self,
         input: InstructionInput<'a>,
     ) -> Result<Instruction<'a>, Diagnostic<'a>> {
+        self.instruction_with_constructor(input, None)
+    }
+
+    fn instruction_with_constructor(
+        &self,
+        input: InstructionInput<'a>,
+        constructor_tag: Option<crate::shape::Tag>,
+    ) -> Result<Instruction<'a>, Diagnostic<'a>> {
         self.require_origin(input.origin)?;
         self.require(input.site.arena, input.site.index, self.sites.len())?;
         for slot in &input.inputs {
@@ -1741,6 +1982,20 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         }
         for &(slot, shape) in &input.outputs {
             self.check_typed_slot(slot, shape)?;
+        }
+        if matches!(
+            &input.operation,
+            Op::Construct(_) | Op::Select(_) | Op::Call(_) | Op::Observe(_)
+        ) {
+            let missing_output_site = input.outputs.iter().any(|(slot, _)| slot.site().is_none());
+            // Checked union payloads may be owned by region parameters. The
+            // lowerer validates their exact types and the block checks dominance.
+            let requires_input_sites = constructor_tag.is_none();
+            if missing_output_site
+                || (requires_input_sites && input.inputs.iter().any(|slot| slot.site().is_none()))
+            {
+                return Err(self.diagnostic(DiagnosticCode::MissingMember));
+            }
         }
         for (block, arguments) in &input.children {
             self.require(block.arena, block.index, self.blocks.len())?;
@@ -1756,219 +2011,10 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             children: input.children,
             site: input.site,
             origin: input.origin,
-        })
-    }
-
-    /// Define a reserved block, checking dominance and single assignment in region order.
-    pub fn define_block(
-        &mut self,
-        block: BlockId,
-        params: Box<[TypedSlot]>,
-        body: Box<[Instruction<'a>]>,
-        exit: Instruction<'a>,
-    ) -> Result<(), Diagnostic<'a>> {
-        self.require(block.arena, block.index, self.blocks.len())?;
-        let mut defined = HashSet::new();
-        for &(slot, shape) in &params {
-            self.check_typed_slot(slot, shape)?;
-            if !defined.insert(slot) {
-                return Err(self.diagnostic(DiagnosticCode::DuplicateMember));
-            }
-        }
-        for instruction in body.iter().chain(std::iter::once(&exit)) {
-            self.require(
-                instruction.site.arena,
-                instruction.site.index,
-                self.sites.len(),
-            )?;
-            if instruction
-                .inputs
-                .iter()
-                .chain(
-                    instruction
-                        .children
-                        .iter()
-                        .flat_map(|(_, args)| args.iter()),
-                )
-                .any(|slot| !defined.contains(slot))
-            {
-                return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
-            }
-            for (slot, _) in &instruction.outputs {
-                if !defined.insert(*slot) {
-                    return Err(self.diagnostic(DiagnosticCode::DuplicateMember));
-                }
-            }
-        }
-        if !matches!(
-            exit.operation,
-            Op::Return | Op::Undefined(_) | Op::Refused(_)
-        ) || body.iter().any(|instruction| {
-            matches!(
-                instruction.operation,
-                Op::Return | Op::Undefined(_) | Op::Refused(_)
-            )
-        }) {
-            return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
-        }
-        let slot = &mut self.blocks[block.index as usize];
-        if slot.is_some() {
-            return Err(self.diagnostic(DiagnosticCode::DuplicateMember));
-        }
-        *slot = Some(Block { params, body, exit });
-        Ok(())
-    }
-
-    /// Finalize the internal checked lowerer's program.
-    #[allow(
-        dead_code,
-        reason = "the checked semantic lowerer owns this transition"
-    )]
-    #[implements("FSpec-FR-840-AC-6")]
-    pub(crate) fn seal(
-        self,
-        entry: BlockId,
-    ) -> Result<PreparedMember<'a, Job, Snapshot, Abi>, Diagnostic<'a>> {
-        self.require(entry.arena, entry.index, self.blocks.len())?;
-        let missing = self.diagnostic(DiagnosticCode::MissingMember);
-        let invalid = self.diagnostic(DiagnosticCode::InvalidProgram);
-        let duplicate = self.diagnostic(DiagnosticCode::DuplicateMember);
-        let shapes = self
-            .shapes
-            .into_iter()
-            .collect::<Option<Box<[_]>>>()
-            .ok_or(missing)?;
-        let blocks = self
-            .blocks
-            .into_iter()
-            .collect::<Option<Box<[_]>>>()
-            .ok_or(missing)?;
-        if self.goals == 0 {
-            return Err(missing);
-        }
-        let mut reached = HashSet::new();
-        let mut goals = vec![None; self.goals as usize];
-        let mut reads = HashSet::new();
-        let mut pending = vec![entry];
-        while let Some(id) = pending.pop() {
-            if !reached.insert(id) {
-                continue;
-            }
-            let block = &blocks[id.index as usize];
-            for instruction in block.body.iter().chain(std::iter::once(&block.exit)) {
-                if let Op::Assert(goal) = instruction.operation {
-                    let [condition] = instruction.inputs.as_ref() else {
-                        return Err(invalid);
-                    };
-                    let record = GoalRecord {
-                        id: goal,
-                        block: id,
-                        condition: *condition,
-                        site: instruction.site,
-                        origin: instruction.origin,
-                    };
-                    if goals[goal.index as usize].replace(record).is_some() {
-                        return Err(duplicate);
-                    }
-                }
-                if matches!(instruction.operation, Op::Read) {
-                    reads.insert(instruction.site);
-                }
-                pending.extend(instruction.children.iter().map(|(child, _)| *child));
-            }
-        }
-        let goals = goals
-            .into_iter()
-            .collect::<Option<Box<[_]>>>()
-            .ok_or(missing)?;
-        if reads.len() != self.reads.len() || !self.reads.iter().all(|site| reads.contains(site)) {
-            return Err(missing);
-        }
-        if self.reads.len() != self.expected_reads.len()
-            || !self
-                .reads
-                .iter()
-                .map(|id| self.sites[id.index as usize].read())
-                .zip(self.expected_reads)
-                .all(|(checked, original)| checked.same(*original))
-        {
-            return Err(invalid);
-        }
-        let mut definitions = HashSet::new();
-        for block in &blocks {
-            for (slot, _) in block
-                .params
-                .iter()
-                .chain(block.body.iter().flat_map(|op| op.outputs.iter()))
-            {
-                if !definitions.insert(*slot) {
-                    return Err(duplicate);
-                }
-            }
-            for instruction in block.body.iter().chain(std::iter::once(&block.exit)) {
-                for (child, arguments) in &instruction.children {
-                    let child = &blocks[child.index as usize];
-                    let parameters = child.params();
-                    if parameters.len() != arguments.len()
-                        || !parameters
-                            .iter()
-                            .zip(arguments.iter())
-                            .all(|((_, shape), argument)| {
-                                self.slots[argument.index as usize] == *shape
-                            })
-                    {
-                        return Err(invalid);
-                    }
-                    if matches!(instruction.operation, Op::Branch | Op::Switch(_))
-                        && matches!(child.exit().operation(), Op::Return)
-                        && !child
-                            .exit()
-                            .inputs()
-                            .iter()
-                            .map(|slot| self.slots[slot.index as usize])
-                            .eq(instruction.outputs.iter().map(|(_, shape)| *shape))
-                    {
-                        return Err(invalid);
-                    }
-                }
-            }
-        }
-        let program = Program {
-            id: ProgramId {
-                arena: self.arena,
-                index: 0,
-            },
-            original: self.original,
-            requirement: self.requirement,
-            invariant_member: self.invariant_member,
-            operation: self.operation,
-            shapes,
-            shape_domains: self.shape_domains.into_boxed_slice(),
-            sites: self.sites.into(),
-            reads: self.reads.into(),
-            fields: self.fields.into(),
-            laws: self.laws.into(),
-            blocks,
-            entry,
-            kind: self.kind,
-            calls: self.calls.into(),
-            dependencies: self.dependencies.into(),
-            goals,
-            products: self.products.into(),
-            constants: self.constants.into(),
-            bounds: self.bounds,
-            slots: self.slots.into(),
-            effects: EffectSet {
-                sites: self.effects.into(),
-            },
-            evaluation: self.evaluation,
-            original_observation: self.original_observation,
-            _shape_storage: self.shape_storage,
-        };
-        Ok(PreparedMember {
-            job: self.member,
-            invocation: self.invocation,
-            program,
+            checked_operands: None,
+            checked_application: None,
+            synthesized_control: None,
+            constructor_tag,
         })
     }
 
@@ -1993,14 +2039,43 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
         };
         let boolean = matches!(operand, Some(Shape::Bool));
         let effect_only = input.outputs.is_empty() && children == 0;
-        let site = &self.sites[input.site.index as usize];
+        let entry = &self.sites[input.site.index as usize];
+        let site = entry.value();
+        if matches!(input.operation, Op::Call(_)) != entry.call().is_some() {
+            return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
+        }
         match &input.operation {
             Op::Const(id) => self.require(id.arena, id.index, self.constants.len()),
             Op::Construct(id) => self.require(id.arena, id.index, self.shapes.len()),
             Op::Select(id) => self.require(id.arena, id.index, self.fields.len()),
             Op::Apply(id) => self.require(id.arena, id.index, self.laws.len()),
-            Op::Call(id) => self.require(id.arena, id.index, self.calls.len()),
-            Op::Iterate(id) => self.require(id.arena, id.index, self.bounds.sizes.len()),
+            Op::Call(id) => self.check_call(*id, entry, input),
+            Op::Iterate(bound, law) => {
+                self.require(law.arena, law.index, self.laws.len())?;
+                let Law::Catalog(law) = &self.laws[law.index as usize] else {
+                    return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
+                };
+                let [source, seed @ ..] = input.inputs.as_ref() else {
+                    return Err(self.diagnostic(DiagnosticCode::InvalidProgram));
+                };
+                let expected_seeds =
+                    usize::from(law.operation() == crate::law::OperationId::CollectionFold);
+                let source_shape = self.slots[source.index as usize];
+                if children == 1
+                    && input.outputs.len() == 1
+                    && seed.len() == expected_seeds
+                    && matches!(
+                        self.shapes[source_shape.index as usize].as_ref(),
+                        Some(Shape::Seq { .. })
+                    )
+                    && self.shape_bound(source_shape) == Some(*bound)
+                    && (law.collection_visit().is_some() || law.accumulation())
+                {
+                    Ok(())
+                } else {
+                    Err(self.diagnostic(DiagnosticCode::InvalidProgram))
+                }
+            }
             Op::Assert(id)
                 if effect_only && (boolean || self.kind.completion_goal() && operand.is_some()) =>
             {
@@ -2025,20 +2100,34 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                 }
                 Ok(())
             }
-            Op::Observe(phase) if children == 0 && *phase == site.read().phase() => Ok(()),
-            Op::Read
-                if input.inputs.is_empty()
-                    && children == 0
-                    && matches!(input.outputs.as_ref(), [(_, shape)] if *shape == site.shape) =>
+            Op::Observe(phase)
+                if children == 0 && site.is_some_and(|site| *phase == site.read().phase()) =>
             {
                 Ok(())
             }
-            Op::Require | Op::Cover if boolean && effect_only => Ok(()),
+            Op::Read
+                if input.inputs.is_empty()
+                    && children == 0
+                    && matches!(input.outputs.as_ref(), [(_, shape)] if site.is_some_and(|site| {
+                        *shape == site.shape && site.read().call_result().is_none()
+                    })) =>
+            {
+                Ok(())
+            }
+            Op::Require if boolean && effect_only => Ok(()),
+            Op::Cover(CoverRole::PremiseTruth)
+                if boolean && effect_only && self.kind == RuleKind::Precondition =>
+            {
+                Ok(())
+            }
+            Op::Cover(CoverRole::AssertionReached(goal)) if operand.is_some() && effect_only => {
+                self.require(goal.arena, goal.index, self.goals as usize)
+            }
             Op::Return | Op::Undefined(_) | Op::Refused(_) if effect_only => Ok(()),
             Op::Assert(_)
             | Op::Read
             | Op::Require
-            | Op::Cover
+            | Op::Cover(_)
             | Op::Return
             | Op::Undefined(_)
             | Op::Refused(_)

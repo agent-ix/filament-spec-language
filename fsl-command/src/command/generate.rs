@@ -30,16 +30,18 @@ use std::time::Duration;
 
 pub(super) mod api;
 mod proof;
-mod source_handoff;
-mod source_invariant;
 #[cfg(test)]
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod refinement_mapping_fixture;
+mod source_handoff;
+mod source_invariant;
 pub use proof::{GenerateClaimContext, GenerateDispatch, GenerateProofTarget};
 pub use source_handoff::{
     GenerateSourceAcquisitionRefusal, GenerateSourceHandoff, GenerateSourceHandoffRefusal,
 };
-pub use source_invariant::{NativeInvariantMembers, NativeInvariantOperation, SourceInvariantMembers};
+pub use source_invariant::{
+    NativeInvariantMembers, NativeInvariantOperation, SourceInvariantMembers,
+};
 
 const FORMAT: &str = fsl_foundation::wire_format::WireFormat::GenerateRequest.as_str();
 const DEFAULT_OUTPUT_BYTES: u64 = 16_777_216;
@@ -408,13 +410,15 @@ impl GeneratePackageInputs {
         bounds: &'a filament_exact::Bounds,
         storage: &'a filament_exact::StorageBudget,
     ) -> GeneratePackageRequirementRows<'a> {
-        GeneratePackageRequirementRows::with_supply(
+        let mut rows = GeneratePackageRequirementRows::with_supply(
             &self.package,
             &self.identity_rows,
             self.equality_rows.as_deref(),
             bounds,
             storage,
-        )
+        );
+        rows.dependencies = self.dependencies();
+        rows
     }
     /// Derive a single owned candidate context and route item from the
     /// strictly admitted package, charging the same native-join ledger used
@@ -472,13 +476,7 @@ impl GeneratePackageInputs {
         } else {
             None
         };
-        let rows = GeneratePackageRequirementRows::with_supply(
-            &self.package,
-            &self.identity_rows,
-            self.equality_rows.as_deref(),
-            bounds,
-            storage,
-        );
+        let rows = self.requirement_rows(bounds, storage);
         rows.route_context(
             row_index,
             request_index,
@@ -517,14 +515,9 @@ impl GeneratePackageInputs {
             ClaimRoute::Row(row_index) => {
                 self.route_context(*row_index, request_index, subject, bounds, storage)
             }
-            ClaimRoute::FunctionClause(claim) => GeneratePackageRequirementRows::with_supply(
-                &self.package,
-                &self.identity_rows,
-                self.equality_rows.as_deref(),
-                bounds,
-                storage,
-            )
-            .function_clause_context(claim, request_index, subject),
+            ClaimRoute::FunctionClause(claim) => self
+                .requirement_rows(bounds, storage)
+                .function_clause_context(claim, request_index, subject),
         }
     }
     /// Whether the selected strict package row needs model admission for its
@@ -1129,6 +1122,7 @@ pub struct GeneratePackageRequirementRows<'a> {
     rows: &'a [filament_contract_model::RequirementItemRow],
     identity_rows: Option<&'a fsl_package::ReadIdentityRows>,
     equality_rows: Option<&'a fsl_package::ReadEqualityRows>,
+    dependencies: &'a [fsl_package::DependencyArtifact],
     bounds: &'a filament_exact::Bounds,
     storage: &'a filament_exact::StorageBudget,
 }
@@ -1233,6 +1227,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             rows: package.requirement_items(),
             identity_rows: None,
             equality_rows: None,
+            dependencies: &[],
             bounds,
             storage,
         }
@@ -1252,6 +1247,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             rows: package.requirement_items(),
             identity_rows: Some(identity_rows),
             equality_rows,
+            dependencies: &[],
             bounds,
             storage,
         }
@@ -1496,29 +1492,33 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         }
     }
 
-    /// The extent of a function claim, from the parameter domains of the
-    /// function's clause as analyze reads them (`ValueTarget::select_package`
-    /// over the identity-supplied package), so an unbounded-parameter
-    /// function is `unbounded` here as it is there and FR-290 selects over
-    /// that extent. A claim that is no form has no clause to classify and is
-    /// `bounded`; the lifecycle settles it `unsupported` after selection.
+    /// The extent of a function claim from the original checked signature.
+    /// FR-290 classifies parameter domains before backend body preparation.
+    /// A claim that is no form is `bounded`; the lifecycle settles it
+    /// `unsupported` after selection.
     ///
     /// # Errors
     ///
     /// [`GeneratePackageItemError::FunctionClauseUnread`] when the identity
-    /// supply or the function's projection is refused: the extent is never
-    /// guessed.
+    /// supply or the selected function signature cannot be read.
     #[implements("FR-255-AC-19")]
     fn function_clause_extent(
         &self,
         claim: &fsl_analyze::analyze::document::ValueClaim,
     ) -> Result<fsl_semantics::family::ClaimExtent, GeneratePackageItemError> {
-        use fsl_analyze::analyze::document::ValueClaim;
+        use fsl_analyze::analyze::document::{
+            clause_target, package_value_claim, ClauseTarget, ValueClaim,
+        };
+        use fsl_package_read::input_preparation::InputPreparation;
+        use fsl_package_read::CallableReadFailure;
+        use fsl_semantics::family::requirements::{classify_extent, ClassifyFailure};
+        use fsl_semantics::family::ClaimExtent;
+
         let ValueClaim::Clause {
             function, claim, ..
         } = claim
         else {
-            return Ok(fsl_semantics::family::ClaimExtent::Bounded);
+            return Ok(ClaimExtent::Bounded);
         };
         let unread = |reason: String| GeneratePackageItemError::FunctionClauseUnread {
             function: function.name.clone(),
@@ -1528,7 +1528,41 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         let identities = self
             .identity_rows
             .ok_or_else(|| unread("no admitted identity rows".to_owned()))?;
+        let native_join = |failure: Box<fsl_package_base::NativeJoinFailure>| {
+            if let Some(stop) = failure.stop().cloned() {
+                return stop.into();
+            }
+            GeneratePackageItemError::FunctionClauseUnread {
+                function: function.name.clone(),
+                reason: failure.to_string(),
+                native_join: Some(failure),
+            }
+        };
+        let refused = |failure: fsl_package_read::BareSelectionFailure| {
+            if let Some(stop) = failure.stop().cloned() {
+                return stop.into();
+            }
+            match failure {
+                fsl_package_read::BareSelectionFailure::NativeJoin(original) => {
+                    native_join(original)
+                }
+                fsl_package_read::BareSelectionFailure::FunctionParameterType {
+                    position, ..
+                } => unread(format!(
+                    "the checked type of parameter {} is unavailable",
+                    position + 1
+                )),
+                _ => unread("the selected function signature could not be read".to_owned()),
+            }
+        };
         let bare = fsl_package::BarePackage::new(self.package)
+            .with_dependency_artifacts(self.dependencies, self.bounds, self.storage)
+            .map_err(|failure| match failure {
+                fsl_package_base::DependencyJoinRefusal::Native(failure) => {
+                    native_join(Box::new(failure))
+                }
+                failure => unread(failure.to_string()),
+            })?
             .with_supply(
                 fsl_package::BareSupply {
                     identities,
@@ -1537,40 +1571,71 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 self.bounds,
                 self.storage,
             )
-            .map_err(|failure| {
-                if let Some(stop) = failure.stop().cloned() {
-                    return stop.into();
-                }
-                GeneratePackageItemError::FunctionClauseUnread {
+            .map_err(|failure| native_join(Box::new(failure)))?;
+        let original_clause =
+            package_value_claim(&bare, &function.name, None, self.bounds, self.storage)?;
+        if !matches!(original_clause, Some(ValueClaim::Clause { claim: original, .. }) if original == *claim)
+        {
+            return match clause_target(&bare, function, claim, self.bounds, self.storage) {
+                ClauseTarget::Target(target) => Ok(target
+                    .clause_extent()
+                    .cloned()
+                    .unwrap_or(ClaimExtent::Bounded)),
+                ClauseTarget::NotAForm => Err(GeneratePackageItemError::FunctionNotAForm {
                     function: function.name.clone(),
-                    reason: failure.to_string(),
-                    native_join: Some(Box::new(failure)),
-                }
+                }),
+                ClauseTarget::Unread(fsl_replay::value_check::PackageSelection::Selection(
+                    fsl_replay::value_check::ValueCheckSelection::Stopped(stop),
+                )) => Err(GeneratePackageItemError::Stopped(stop)),
+                ClauseTarget::Unread(_) => Err(unread(
+                    "the selected function claim is not a package form yet".to_owned(),
+                )),
+            };
+        }
+        let declaration = self.occurrence(
+            self.required_node_key(&function.node)?,
+            function.declaration.role.as_wire(),
+            function.declaration.ordinal,
+        )?;
+        let world = bare.world(self.bounds, self.storage).map_err(&refused)?;
+        let mut preparation = InputPreparation::new(
+            self.bounds,
+            self.storage,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "callable-signature-input",
+            },
+        );
+        let parameters = bare
+            .value_function_parameters_in_world(function, &declaration, &world, &mut preparation)
+            .map_err(|failure| match failure {
+                CallableReadFailure::Selection(selection) => refused(selection),
+                CallableReadFailure::Preparation(original) => original.stop().cloned().map_or_else(
+                    || unread(original.to_string()),
+                    GeneratePackageItemError::from,
+                ),
+                invalid @ CallableReadFailure::InvalidBinding => unread(invalid.to_string()),
+            })?
+            .ok_or_else(|| GeneratePackageItemError::FunctionNotAForm {
+                function: function.name.clone(),
             })?;
-        match fsl_analyze::analyze::document::clause_target(
-            &bare,
-            function,
-            claim,
+        let owner =
+            fsl_foundation::exec::StorageOwner::new(self.storage.clone(), "storage.builder_bytes");
+        let mut roots = fsl_foundation::eval_storage::LeasedVec::new(&owner)?;
+        for parameter in &parameters {
+            self.bounds.poll()?;
+            roots.push((parameter.node.clone(), &parameter.value_type))?;
+        }
+        match classify_extent(
+            roots.as_slice(),
+            world.types(),
+            u64::MAX,
             self.bounds,
             self.storage,
         ) {
-            fsl_analyze::analyze::document::ClauseTarget::Target(target) => Ok(target
-                .clause_extent()
-                .cloned()
-                .unwrap_or(fsl_semantics::family::ClaimExtent::Bounded)),
-            fsl_analyze::analyze::document::ClauseTarget::NotAForm => {
-                Err(GeneratePackageItemError::FunctionNotAForm {
-                    function: function.name.clone(),
-                })
-            }
-            fsl_analyze::analyze::document::ClauseTarget::Unread(
-                fsl_replay::value_check::PackageSelection::Selection(
-                    fsl_replay::value_check::ValueCheckSelection::Stopped(stop),
-                ),
-            ) => Err(GeneratePackageItemError::Stopped(stop)),
-            fsl_analyze::analyze::document::ClauseTarget::Unread(_) => Err(unread(
-                "the selected function claim is not a package form yet".to_owned(),
-            )),
+            Ok(extent) => Ok(extent),
+            Err(ClassifyFailure::Stopped(stop)) => Err(stop.into()),
+            Err(_) => Ok(ClaimExtent::Bounded),
         }
     }
 

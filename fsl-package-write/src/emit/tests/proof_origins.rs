@@ -78,6 +78,46 @@ fn generated_claim_origin_stays_with_its_own_function() {
             ProofTarget::Rule { kind: RuleKind::Function, subject, .. }
                 if core::ptr::eq(subject.occurrence().site(), originals[index].site())
         ));
+        let value_job =
+            ProofJob::for_function_value_validity(originals[index], function, &bounds, &storage)
+                .unwrap();
+        assert!(matches!(
+            value_job.target(&bounds, &storage).unwrap(),
+            ProofTarget::Rule { kind: RuleKind::Value, subject, .. }
+                if core::ptr::eq(subject.occurrence().site(), originals[index].site())
+        ));
+        assert!(matches!(
+            ProofJob::for_function_value_validity(
+                originals[1 - index],
+                function,
+                &bounds,
+                &storage
+            ),
+            Err(ProofSelectionRefusal::WrongRequirement)
+        ));
+        let body = bare
+            .value_function_clause(function, &bounds, &storage)
+            .unwrap()
+            .unwrap();
+        let alternate = body
+            .occurrences
+            .iter()
+            .find(|site| site.origin().role().as_str() == "declaration")
+            .expect("the same function body carries its declaration occurrence");
+        let alternate = Occurrence::from_checked(
+            &admitted,
+            originals[index].node(),
+            &CheckedOccurrence {
+                role: CheckedOccurrenceRole::Declaration,
+                ordinal: alternate.origin().ordinal(),
+            },
+        )
+        .unwrap();
+        assert!(ProofJob::for_function(alternate, function, &bounds, &storage).is_ok());
+        assert!(matches!(
+            ProofJob::for_function_value_validity(alternate, function, &bounds, &storage),
+            Err(ProofSelectionRefusal::WrongRequirement)
+        ));
         assert!(matches!(
             ProofJob::for_function(originals[1 - index], function, &bounds, &storage),
             Err(ProofSelectionRefusal::WrongRequirement)

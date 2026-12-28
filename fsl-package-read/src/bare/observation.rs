@@ -5,13 +5,14 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_contract_model::CheckedTerm;
 use filament_contract_model::{
-    CheckedNodeOwner, CheckedOccurrenceRole, CheckedPackageV2, RequirementItemRow, RequirementRecord,
-    SelectedExactIdentities, SelectedExactIdentity,
+    CheckedNodeId, CheckedNodeOwner, CheckedOccurrenceRole, CheckedPackageV2, RequirementItemRow,
+    RequirementRecord, SelectedExactIdentities, SelectedExactIdentity,
 };
 use filament_exact::{
-    Bounds, CardinalityBound, CollectionKind, CollectionType, EffectiveId, Integer, IntegerInterval,
-    PopulationId, Stop, StorageBudget, UniverseId, ValueType,
+    Bounds, CardinalityBound, CollectionKind, CollectionType, EffectiveId, Integer,
+    IntegerInterval, PopulationId, Stop, StorageBudget, UniverseId, ValueType,
 };
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
@@ -24,9 +25,10 @@ use fsl_semantics::model::domain_package::{
 };
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
-    admit_current_snapshot, admit_native_snapshot, admit_prepared_snapshot, write_environment_candidate,
-    AdmissionFailure, DocumentRef, EnvironmentPopulation, EnvironmentRelationship, Observation,
-    NativeFieldReference, NativeSnapshotCandidate, ObservationLimits,
+    admit_current_snapshot, admit_native_snapshot, admit_prepared_snapshot,
+    write_environment_candidate, AdmissionFailure, DocumentRef, EnvironmentPopulation,
+    EnvironmentRelationship, NativeFieldReference, NativeSnapshotCandidate, Observation,
+    ObservationLimits,
 };
 use fsl_semantics::model::StopRecord;
 use ix_trace_rs::implements;
@@ -39,8 +41,9 @@ use fsl_proof_ir::shape::{
     RelationshipDirection, RelationshipEnd, RelationshipLink, RelationshipMultiplicity,
 };
 use fsl_proof_ir::term::{
-    prepare_member, Bounds as ProofBounds, Diagnostic, DiagnosticCode, FieldId, Invocation,
-    MemberOrigin, MemberSource, Occurrence, PreparedMember, Program, ProofRefusal, ReadSite, ShapeId,
+    prepare_member, Bounds as ProofBounds, CallResult, Diagnostic, DiagnosticCode, FieldId,
+    Invocation, MemberOrigin, MemberSource, Occurrence, PreparedMember, Program, ProofRefusal,
+    ReadSite, ShapeId,
 };
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::PopulationProvenance;
@@ -152,15 +155,19 @@ impl<'a> ProofPopulationScope<'a> {
         if !self.owns_member(program) {
             return Ok(None);
         }
-        let Some(fsl_proof_ir::shape::Shape::Population { observation: Some(original), objects, .. }) =
-            program.shape(population)
+        let Some(fsl_proof_ir::shape::Shape::Population {
+            observation: Some(original),
+            objects,
+            ..
+        }) = program.shape(population)
         else {
             return Ok(None);
         };
         if !self.observation.owns_population(*original) {
             return Ok(None);
         }
-        let Some(FieldInput::ObjectAttribute { name, position, .. }) = program.field_identity(field)
+        let Some(FieldInput::ObjectAttribute { name, position, .. }) =
+            program.field_identity(field)
         else {
             return Ok(None);
         };
@@ -169,7 +176,10 @@ impl<'a> ProofPopulationScope<'a> {
         for object in objects {
             self.bounds.poll()?;
             if object.concrete() == concrete {
-                selected = object.fields().get(position).is_some_and(|slot| slot.name() == field);
+                selected = object
+                    .fields()
+                    .get(position)
+                    .is_some_and(|slot| slot.name() == field);
                 break;
             }
         }
@@ -184,7 +194,10 @@ impl<'a> ProofPopulationScope<'a> {
         let Some(fields) = model.fields_shared(owner, self.bounds, self.storage)? else {
             return Ok(None);
         };
-        if fields.get(position).is_some_and(|original| original.name == name) {
+        if fields
+            .get(position)
+            .is_some_and(|original| original.name == name)
+        {
             return Ok(Some(ProofPopulationField { fields, position }));
         }
         Ok(None)
@@ -219,10 +232,10 @@ impl<'a> ProofObservation<'a> {
     ) -> Option<ProofPopulationSnapshot<'a>> {
         (candidate.is_for_preparation(&self.prepared.instance)
             && candidate.model_selection() == self.observation.model_selection())
-            .then_some(ProofPopulationSnapshot {
-                original: self,
-                candidate,
-            })
+        .then_some(ProofPopulationSnapshot {
+            original: self,
+            candidate,
+        })
     }
 
     /// Borrow the selected proof member together with this exact observation.
@@ -336,9 +349,10 @@ impl<'a> ProofObservation<'a> {
                 binding.member_types(),
                 self.prepared,
             );
-            let complete = domain.visit_concrete_members(bounds, storage, |concrete, universe| {
-                visit(binding.declaration(), concrete, universe)
-            })?;
+            let complete =
+                domain.visit_concrete_members(bounds, storage, |concrete, universe| {
+                    visit(binding.declaration(), concrete, universe)
+                })?;
             if !complete {
                 return Ok(false);
             }
@@ -501,7 +515,8 @@ impl PopulationSnapshot for ProofPopulationSnapshot<'_> {
         let model = self.original.prepared.model();
         for original in model.relationship_declarations() {
             bounds.poll()?;
-            if original.key.package == declaration.package && original.key.node == declaration.node {
+            if original.key.package == declaration.package && original.key.node == declaration.node
+            {
                 return observed_relationship(
                     self.candidate.environment(),
                     &original.key,
@@ -520,10 +535,7 @@ fn observed_relationship<'a, E: From<Stop>>(
     original: &filament_checked::key::DeclarationKey,
     bounds: &Bounds,
     storage: &StorageBudget,
-    mut visit: impl FnMut(
-        Option<bool>,
-        &mut dyn Iterator<Item = RelationshipLink<'a>>,
-    ) -> Result<(), E>,
+    mut visit: impl FnMut(Option<bool>, &mut dyn Iterator<Item = RelationshipLink<'a>>) -> Result<(), E>,
 ) -> Result<(), E> {
     let Some(extents) = environment.extents() else {
         return visit(None, &mut std::iter::empty());
@@ -599,6 +611,10 @@ where
         self.original.invocation()
     }
 
+    fn call_result_domain(&self, result: CallResult<'a>) -> Option<&'a ValueType> {
+        self.original.call_result_domain(result)
+    }
+
     fn has_observation(&self) -> bool {
         true
     }
@@ -633,6 +649,44 @@ pub struct ObservedDeclarations<'a, D> {
 impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
     fn exact_identities(&self) -> &SelectedExactIdentities {
         self.declarations.exact_identities()
+    }
+
+    fn quantity_scope(
+        &self,
+        package: &'a CheckedPackageV2,
+    ) -> Option<&'a fsl_proof_ir::shape::AdmittedUnitWorld<'a>> {
+        if !std::ptr::eq(package, self.original.package) {
+            return None;
+        }
+        self.declarations.quantity_scope(package)
+    }
+
+    fn inferred_type(
+        &self,
+        package: &'a CheckedPackageV2,
+        subject: &CheckedNodeId,
+    ) -> Option<&'a ValueType> {
+        self.declarations.inferred_type(package, subject)
+    }
+
+    fn query_binder(
+        &self,
+        original: Occurrence<'a>,
+        query: &'a CheckedTerm,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<&'a CheckedNodeId>, ProofRefusal<'a>> {
+        crate::original_query_binder(original, query, bounds, storage)
+    }
+
+    fn query_binders(
+        &self,
+        original: Occurrence<'a>,
+        query: &'a CheckedTerm,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<fsl_proof_ir::shape::QueryBinders<'a>, ProofRefusal<'a>> {
+        crate::original_query_binders(original, query, bounds, storage)
     }
 
     fn nominal(&self, key: &filament_exact::NodeKey) -> Option<Nominal<'a>> {
@@ -722,7 +776,9 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         if !std::ptr::eq(selected.package(), self.original.package) {
             return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, selected).into());
         }
-        let Some(population) = read.binding().and_then(fsl_proof_ir::term::ReadBinding::population)
+        let Some(population) = read
+            .binding()
+            .and_then(fsl_proof_ir::term::ReadBinding::population)
         else {
             return Ok(None);
         };
@@ -739,7 +795,8 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
         for binding in environment.retained_population_provenance() {
             self.bounds.poll()?;
             let declaration = binding.declaration();
-            if declaration.package != population.model || declaration.node != population.population {
+            if declaration.package != population.model || declaration.node != population.population
+            {
                 continue;
             }
             let Some(domain) = model.population_domain_for_declaration(declaration) else {
@@ -753,7 +810,8 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
                 {
                     continue;
                 }
-                let Some(member) = self.original.package.structural_key(&original.member_type) else {
+                let Some(member) = self.original.package.structural_key(&original.member_type)
+                else {
                     continue;
                 };
                 for witness in self.exact_identities().declaration_rows() {
@@ -762,12 +820,14 @@ impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
                         && matches!(&witness.exact_identity, SelectedExactIdentity::Object(identity) if identity == &target)
                     {
                         let object = model.type_environment().object_type_ref(&target);
-                        return Ok(object.map(|object| ReferenceDomain::project_members(
-                            object.key_ref(),
-                            binding.population_id(),
-                            binding.member_types(),
-                            self.original.prepared,
-                        )));
+                        return Ok(object.map(|object| {
+                            ReferenceDomain::project_members(
+                                object.key_ref(),
+                                binding.population_id(),
+                                binding.member_types(),
+                                self.original.prepared,
+                            )
+                        }));
                     }
                 }
             }
@@ -1113,6 +1173,16 @@ impl ReferenceTypeCatalog for PreparedProtocolModel {
         self.model.types.conforms(actual, expected, bounds, storage)
     }
 
+    fn conforms_declared(
+        &self,
+        actual: &EffectiveId,
+        expected: &EffectiveId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        self.model.types.conforms(actual, expected, bounds, storage)
+    }
+
     #[implements("FSpec-FR-840-AC-5")]
     fn visit_concrete_types<'a>(
         &'a self,
@@ -1215,7 +1285,9 @@ impl<'package> BarePackage<'package> {
     ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, StopRecord> {
         if !std::ptr::eq(self.package(), original.package)
             || !original.observation.is_for_bare_package(self)
-            || !original.observation.is_for_preparation(&original.prepared.instance)
+            || !original
+                .observation
+                .is_for_preparation(&original.prepared.instance)
         {
             return Ok(ObservationAdmission::Refused(refused(
                 CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
@@ -1236,7 +1308,13 @@ impl<'package> BarePackage<'package> {
             Ok(document) => document,
             Err(failure) => return not_admitted(failure),
         };
-        match admit_prepared_snapshot(original.prepared.model(), &document, limits, bounds, storage) {
+        match admit_prepared_snapshot(
+            original.prepared.model(),
+            &document,
+            limits,
+            bounds,
+            storage,
+        ) {
             Ok((environment, usage)) => {
                 let populations = environment.population_completeness().clone();
                 Ok(ObservationAdmission::Admitted(
@@ -1340,7 +1418,10 @@ impl<'package> BarePackage<'package> {
         if let Some(limits) = original.observation.snapshot_limits() {
             authority = authority.with_snapshot_limits(limits);
         }
-        let rows = ProofPopulationSnapshot { original, candidate: &authority };
+        let rows = ProofPopulationSnapshot {
+            original,
+            candidate: &authority,
+        };
         match check_population_snapshot(program, &rows, bounds, storage) {
             Ok(()) => Ok(ObservationAdmission::Admitted(authority)),
             Err(TransportError::Stopped(stop)) => observation_stop(stop),

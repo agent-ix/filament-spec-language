@@ -17,6 +17,9 @@ use std::rc::Rc;
 use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2, CheckedTerm};
 use filament_exact::Stop;
 
+mod query;
+pub use query::{original_query_binder, original_query_binders};
+
 /// The binders in force at a point of a walk: the names `let` and collection
 /// queries bound, and the nodes `case` arms bound.
 #[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]

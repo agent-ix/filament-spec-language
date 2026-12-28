@@ -43,8 +43,8 @@ use filament_contract_model::{
     ModelForm, OperationModeKind, ScalarTypeForm, ValueForm,
 };
 use filament_exact::{
-    ArithmeticOperator, Bounds, NodeKey, OrderingOperator, StorageBudget, Timestamp, Uuid, Value,
-    ValueType,
+    ArithmeticOperator, Bounds, NodeKey, OrderingOperator, Stop, StorageBudget, Timestamp, Uuid,
+    Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{
@@ -3389,6 +3389,26 @@ pub struct ReaderFunctionBody {
     pub occurrences: Vec<filament_semantic_value::provenance::OccurrenceKey>,
 }
 
+impl ReaderFunctionBody {
+    /// The least admitted body occurrence eligible for a named value-validity request.
+    #[implements("FR-940-AC-71")]
+    pub fn named_value_occurrence(
+        &self,
+        bounds: &Bounds,
+    ) -> Result<Option<&filament_semantic_value::provenance::OccurrenceKey>, Stop> {
+        let mut least = None;
+        for occurrence in &self.occurrences {
+            bounds.poll()?;
+            if matches!(occurrence.origin().role().as_str(), "claim" | "declaration")
+                && least.is_none_or(|other| occurrence < other)
+            {
+                least = Some(occurrence);
+            }
+        }
+        Ok(least)
+    }
+}
+
 pub(crate) struct ReaderFunctionResultType {
     pub(crate) function_node: NodeKey,
     pub(crate) value_type: ValueType,
@@ -5385,8 +5405,12 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     .ok_or_else(|| fault("reader-quantity-conversion-has-checked-operand"))?;
                 let source = self.value_type(operand_id)?;
                 let target = self.value_type(id)?;
-                if !matches!(source, ValueType::Quantity(_))
-                    || !matches!(target, ValueType::Quantity(_))
+                if !matches!(
+                    source,
+                    ValueType::Quantity(_)
+                        | ValueType::BoundedQuantity(_)
+                        | ValueType::CarriedQuantity(_)
+                ) || !matches!(target, ValueType::Quantity(_) | ValueType::CarriedQuantity(_))
                 {
                     return Err(fault("reader-quantity-conversion-has-exact-units").into());
                 }

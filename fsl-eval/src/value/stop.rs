@@ -7,7 +7,7 @@
 //! physical storage failure. A cancellation is never a verdict; it is carried
 //! as its own `Stop::Cancelled` and never recovered through another stop.
 
-use filament_exact::{Bounds, LimitKind, Needed, Outcome, Refusal, SemanticStop, Stop, Undefined};
+use filament_exact::{Bounds, Outcome, Refusal, SemanticStop, Stop, Undefined};
 
 /// The outcome of a `Result` that failed with a [`Stop`].
 pub fn from_stop<T>(result: Result<T, Stop>) -> Outcome<T> {
@@ -23,22 +23,19 @@ pub fn from_stop<T>(result: Result<T, Stop>) -> Outcome<T> {
 ///
 /// The stop the operation ended with.
 pub fn into_stop<T>(outcome: Outcome<T>) -> Result<T, Stop> {
-    match outcome {
-        Outcome::Completed(value) => Ok(value),
-        Outcome::Stopped(stop) => Err(stop),
-    }
+    fsl_eval_kernel::value_stop::into_stop(outcome)
 }
 
 /// A semantic refusal as a stop.
 #[must_use]
 pub const fn refused(refusal: Refusal) -> Stop {
-    Stop::Semantic(SemanticStop::Refused(refusal))
+    fsl_eval_kernel::value_stop::refused(refusal)
 }
 
 /// An undefined result as a stop.
 #[must_use]
 pub const fn undefined(cause: Undefined) -> Stop {
-    Stop::Semantic(SemanticStop::Undefined(cause))
+    fsl_eval_kernel::value_stop::undefined(cause)
 }
 
 /// The refusal or undefined result a stop carries, when it is one.
@@ -58,14 +55,5 @@ pub const fn semantic(stop: &Stop) -> Option<&SemanticStop> {
 /// The cancellation observed, or the value-limit stop naming the bound and the
 /// exact count that did not fit.
 pub fn admit_occurrences(bounds: &Bounds, count: u64) -> Result<(), Stop> {
-    bounds.poll()?;
-    let bound = bounds.limits().value_occurrences;
-    if count > bound {
-        return Err(Stop::ValueLimit {
-            limit: LimitKind::ValueOccurrences,
-            bound,
-            needed: Needed::Exact(count),
-        });
-    }
-    Ok(())
+    fsl_eval_kernel::value_stop::admit_occurrences(bounds, count)
 }

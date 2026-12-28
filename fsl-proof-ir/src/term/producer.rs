@@ -5,20 +5,26 @@ use filament_contract_model::{
     CheckedAbstractionFrame, CheckedBindingNameKind, CheckedClausePopulation, CheckedLiteralValue,
     CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, CheckedPackageV2, CheckedSemanticNodeV2,
     CheckedTerm, CorrespondenceForm, ExactTypeProjectionBoundedError, FunctionForm, ProtocolForm,
-    RelationForm, RequirementItemRow, RequirementRecord, StateClauseKind, StateForm, TemporalForm,
+    RelationForm, RequirementItemRow, RequirementRecord, ScalarTypeForm, StateClauseKind,
+    StateForm, TemporalForm,
 };
 use filament_exact::{
     Bounds as ExecutionBounds, Needed, PhysicalStop, Stop, StorageBudget, StorageLease,
 };
 use ix_trace_rs::implements;
 
+use super::lower;
+use super::storage as memory;
 use super::{
-    Diagnostic, DiagnosticCode, Instruction, InstructionInput, Invocation, MemberSource,
+    CoverRole, Diagnostic, DiagnosticCode, Instruction, InstructionInput, Invocation, MemberSource,
     Occurrence, Op, Phase, PreparedMember, ProgramBuilder, ReadSite, SiteId, Slot, ValueType,
 };
 use super::{InvariantProofMember, ProofRefusal};
 use crate::rule::{ClaimRoute, RuleKind};
 use crate::shape::Declarations;
+
+mod call;
+pub use call::{CallResult, CallSite};
 
 /// An original requirement or a generated goal owned by a checked declaration.
 #[derive(Clone, Copy, Debug)]
@@ -38,6 +44,7 @@ pub struct ReadCensus<'a> {
     condition: ReadCondition<'a>,
     requirement: Option<&'a RequirementItemRow>,
     operation: Option<CheckedOperation<'a>>,
+    call_result: Option<CallResult<'a>>,
     _population_storage: Option<StorageLease>,
 }
 
@@ -70,6 +77,11 @@ impl<'a> ReadCensus<'a> {
     /// The required condition read after the input census.
     pub const fn condition(&self) -> ReadCondition<'a> {
         self.condition
+    }
+
+    /// The original typed result of the selected linked invocation.
+    pub const fn call_result(&self) -> Option<CallResult<'a>> {
+        self.call_result
     }
 }
 
@@ -114,8 +126,14 @@ impl<'a> ReadBinding<'a> {
 
     /// Read this binding at entry with the adapter's original Exact type loan.
     pub fn project(self, domain: &'a ValueType) -> Result<ReadSite<'a>, Diagnostic<'a>> {
-        if self.population_domain().is_some_and(|original| &original != domain) {
-            return Err(Diagnostic::at(DiagnosticCode::InvalidProgram, self.original));
+        if self
+            .population_domain()
+            .is_some_and(|original| &original != domain)
+        {
+            return Err(Diagnostic::at(
+                DiagnosticCode::InvalidProgram,
+                self.original,
+            ));
         }
         let path = self
             .original
@@ -210,15 +228,26 @@ pub fn original_reads<'a, Snapshot, Abi>(
             | RuleKind::Constraint,
             CheckedTerm::Application { arguments, .. },
         ) => arguments.last().ok_or_else(missing)?,
-        (RuleKind::Function, function) => checked_function_parts(function).ok_or_else(missing)?.1,
+        (_, function) if matches!(source, MemberOrigin::Function(_)) => {
+            checked_function_parts(function).ok_or_else(missing)?.1
+        }
         (_, body) => body,
     };
     let type_subject = if std::ptr::eq(path, original_term) {
         original.node()
     } else {
-        term_reference(path).ok_or_else(invalid)?
+        match path {
+            CheckedTerm::Reference { target } => target,
+            CheckedTerm::Literal { type_id, .. } => type_id,
+            CheckedTerm::Application { result_type, .. } => result_type,
+            _ => return Err(invalid().into()),
+        }
     };
     let operation = admit_invocation(original, requirement, kind, invocation, bounds, storage)?;
+    let call_result = operation
+        .map(|operation| call::result(original, operation, kind))
+        .transpose()?
+        .flatten();
     let (populations, population_storage) =
         original_population_bounds(original, requirement, bounds, storage)?;
     Ok(ReadCensus {
@@ -232,6 +261,7 @@ pub fn original_reads<'a, Snapshot, Abi>(
         },
         requirement,
         operation,
+        call_result,
         _population_storage: population_storage,
     })
 }
@@ -254,7 +284,8 @@ fn original_population_bounds<'a>(
     };
     for row in &data.clause_population_bounds {
         bounds.poll()?;
-        if &row.occurrence != original.site() || !same_node(original, &row.clause, original.node()) {
+        if &row.occurrence != original.site() || !same_node(original, &row.clause, original.node())
+        {
             continue;
         }
         if row.bounds.is_empty() {
@@ -271,9 +302,13 @@ fn original_population_bounds<'a>(
             }))?;
         let held = storage.reserve(bytes as u64)?;
         let mut populations = Vec::new();
-        populations.try_reserve_exact(row.bounds.len()).map_err(|_| {
-            Stop::Physical(PhysicalStop::Allocation { requested_bytes: bytes })
-        })?;
+        populations
+            .try_reserve_exact(row.bounds.len())
+            .map_err(|_| {
+                Stop::Physical(PhysicalStop::Allocation {
+                    requested_bytes: bytes,
+                })
+            })?;
         for population in borrowed {
             bounds.poll()?;
             populations.push(population);
@@ -286,9 +321,10 @@ fn original_population_bounds<'a>(
     Ok((Vec::new(), None))
 }
 
-/// Prepare the shared checked-read program from its original selected member.
+/// Prepare the shared program from its original selected member.
 ///
-/// The admitted condition is read through its original checked access path.
+/// Checked computations are lowered from the admitted condition. Actual
+/// observations retain their original checked access paths.
 /// The producer retains each input's shape and occurrence in the same arena
 /// as the mandatory assertion. An implementation invocation, when owed,
 /// occurs before result reads. A backend's representation is joined later
@@ -343,20 +379,25 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         storage,
     )?;
     builder.requirement = census.requirement;
-    builder.operation = census.operation;
     if let MemberOrigin::Invariant(member) = source {
         builder.invariant_member = Some(member);
     }
+    builder.operation = census.operation;
     let condition_spec = census.condition();
+    let condition_term = condition_spec.path();
     let mut inputs = census.bindings();
+    let mut retained = storage.reserve(0)?;
+    let mut scratch = storage.reserve(0)?;
+    memory::reserve(&mut builder.blocks, 1, &mut retained, storage)?;
     let entry = builder.reserve_block()?;
-    let mut sites = Vec::new();
+    let mut body = Vec::new();
+    let mut arguments = Vec::new();
     let mut goal = None;
     for read in builder.expected_reads {
         bounds.poll()?;
         let condition = read.binding().is_none()
             && read.occurrence().same(condition_spec.original())
-            && std::ptr::eq(read.path(), condition_spec.path());
+            && std::ptr::eq(read.path(), condition_term);
         if read.lane() != 0 || !std::ptr::eq(read.occurrence().package(), package) {
             return Err(invalid().into());
         }
@@ -381,75 +422,118 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
                     storage,
                 )
                 .map_err(|error| match error {
-                    ExactTypeProjectionBoundedError::Refused(_) => ProofRefusal::Admission(invalid()),
+                    ExactTypeProjectionBoundedError::Refused(_) => {
+                        ProofRefusal::Admission(invalid())
+                    }
                     ExactTypeProjectionBoundedError::Stopped(stop) => ProofRefusal::Stopped(stop),
                 })?;
             exact_type.value_type()
         };
-        if original_domain != read.domain() {
+        if !original_domain.try_eq_bounded(read.domain(), bounds, storage)? {
             return Err(invalid().into());
         }
         let shape = builder.project_shape(*read, declarations, bounds, storage)?;
+        memory::reserve(&mut builder.sites, 1, &mut retained, storage)?;
         let site = builder.site(*read, shape)?;
-        let value = builder.slot(shape)?;
-        builder.record_read(site)?;
         if condition {
             if !builder.kind.completion_goal() && !matches!(read.domain(), ValueType::Boolean)
                 || read.phase() != condition_spec.phase()
             {
                 return Err(invalid().into());
             }
-            if goal.replace((site, value)).is_some() {
+            if goal.replace((site, shape, *read)).is_some() {
                 return Err(Diagnostic::at(DiagnosticCode::DuplicateMember, occurrence).into());
             }
+        } else {
+            let value = record_read(
+                &mut builder,
+                site,
+                shape,
+                *read,
+                &mut body,
+                (&mut retained, storage),
+            )?;
+            memory::push(
+                &mut arguments,
+                lower::Input {
+                    read: *read,
+                    slot: value,
+                },
+                &mut scratch,
+                storage,
+            )?;
         }
-        sites.push((site, value, shape, *read));
     }
     if inputs.next().is_some() {
         return Err(missing().into());
     }
-    let (goal_site, condition) = goal.ok_or_else(missing)?;
-    let mut body = Vec::new();
-    let mut call = builder
-        .operation
-        .map(|_| builder.call(occurrence))
-        .transpose()?;
-    let mut phase = Phase::Entry;
-    for (site, value, shape, read) in sites {
-        if !phase_in_order(phase, read.phase()) {
-            return Err(invalid().into());
+    let (goal_site, goal_shape, goal_read) = goal.ok_or_else(missing)?;
+    if let Some(operation) = builder.operation {
+        if goal_read.phase() == Phase::Entry {
+            return Err(missing().into());
         }
-        if read.phase() != Phase::Entry {
-            if let Some(invocation) = call.take() {
-                body.push(instruction(&builder, Op::Call(invocation), goal_site, &[])?);
-            }
+        // Named population bounds are snapshot reads, outside the operation's argument list.
+        let call_arguments = &arguments[..arguments.len() - census.populations.len()];
+        let result = call::record(
+            original,
+            &mut builder,
+            operation,
+            census.call_result(),
+            call_arguments,
+            &mut body,
+            (bounds, storage, &mut retained),
+        )?;
+        if let Some(result) = result.filter(|input| {
+            input
+                .read
+                .call_result()
+                .and_then(CallResult::binding)
+                .is_some()
+        }) {
+            memory::push(&mut arguments, result, &mut scratch, storage)?;
         }
-        phase = read.phase();
-        body.push(builder.instruction(InstructionInput {
-            operation: Op::Read,
-            inputs: Box::new([]),
-            outputs: Box::new([(value, shape)]),
-            children: Box::new([]),
-            site,
-            origin: read.occurrence(),
-        })?);
     }
-    if call.is_some() {
-        return Err(missing().into());
+    builder.computed_goal = Some(goal_read);
+    let condition = lower::condition(
+        &mut builder,
+        declarations,
+        (bounds, storage, &mut retained),
+        goal_read,
+        (goal_site, goal_shape),
+        &arguments,
+        &mut body,
+    )?;
+    drop(arguments);
+    drop(scratch);
+    let goal = builder.goal()?;
+    if builder.kind != RuleKind::Precondition {
+        let slots = memory::boxed(std::iter::once(condition), &mut retained, storage)?;
+        let cover = instruction(
+            &builder,
+            Op::Cover(CoverRole::AssertionReached(goal)),
+            goal_site,
+            slots,
+        )?;
+        memory::push(&mut body, cover, &mut retained, storage)?;
     }
-    let assertion = builder.goal()?;
-    body.push(instruction(
-        &builder,
-        Op::Assert(assertion),
-        goal_site,
-        &[condition],
-    )?);
+    let slots = memory::boxed(std::iter::once(condition), &mut retained, storage)?;
+    let assertion = instruction(&builder, Op::Assert(goal), goal_site, slots)?;
+    memory::push(&mut body, assertion, &mut retained, storage)?;
     if builder.kind == RuleKind::Precondition {
-        body.push(instruction(&builder, Op::Cover, goal_site, &[condition])?);
+        let slots = memory::boxed(std::iter::once(condition), &mut retained, storage)?;
+        let cover = instruction(&builder, Op::Cover(CoverRole::PremiseTruth), goal_site, slots)?;
+        memory::push(&mut body, cover, &mut retained, storage)?;
     }
-    let exit = instruction(&builder, Op::Return, goal_site, &[])?;
+    let exit = instruction(&builder, Op::Return, goal_site, Box::new([]))?;
     builder.define_block(entry, Box::new([]), body.into_boxed_slice(), exit)?;
     bounds.poll()?;
+    if let Some(owner) = &mut builder.shape_storage {
+        owner
+            .merge(retained)
+            .map_err(|_| Diagnostic::at(DiagnosticCode::ForeignOwner, occurrence))?;
+    } else {
+        builder.shape_storage = Some(retained);
+    }
     let prepared = builder.seal(entry)?;
     if prepared.program().requires_observation() && !prepared.program().original_observation {
         return Err(missing().into());
@@ -463,14 +547,17 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
     {
         return Err(invalid().into());
     }
-    for position in 0..prepared.program().bounds().sizes().len() {
+    let mut original_sizes = prepared.program().indexed_bounds();
+    for supplied in scoped.sizes() {
         bounds.poll()?;
-        let position = u32::try_from(position)
-            .map_err(|_| Diagnostic::at(DiagnosticCode::Capacity, occurrence))?;
-        if prepared.program().bound(position).is_none() {
+        if !original_sizes
+            .next()
+            .is_some_and(|(_, original)| *supplied == original)
+        {
             return Err(invalid().into());
         }
     }
+    drop(original_sizes);
     Ok(prepared)
 }
 
@@ -497,11 +584,11 @@ fn instruction<'a, Job, S, A>(
     builder: &ProgramBuilder<'a, Job, S, A>,
     operation: Op,
     site: SiteId,
-    inputs: &[Slot],
+    inputs: Box<[Slot]>,
 ) -> Result<Instruction<'a>, Diagnostic<'a>> {
     builder.instruction(InstructionInput {
         operation,
-        inputs: inputs.into(),
+        inputs,
         outputs: Box::new([]),
         children: Box::new([]),
         site,
@@ -509,12 +596,29 @@ fn instruction<'a, Job, S, A>(
     })
 }
 
-fn phase_in_order(previous: Phase, current: Phase) -> bool {
-    match previous {
-        Phase::Entry => true,
-        Phase::Current => current != Phase::Entry,
-        Phase::Result => current == Phase::Result,
-    }
+fn record_read<'a, Job, S, A>(
+    builder: &mut ProgramBuilder<'a, Job, S, A>,
+    site: SiteId,
+    shape: super::ShapeId,
+    read: super::ReadSite<'a>,
+    body: &mut Vec<Instruction<'a>>,
+    (retained, storage): (&mut StorageLease, &StorageBudget),
+) -> Result<Slot, ProofRefusal<'a>> {
+    memory::reserve(&mut builder.slots, 1, retained, storage)?;
+    let value = builder.slot_at(shape, site)?;
+    memory::reserve(&mut builder.reads, 1, retained, storage)?;
+    builder.record_read(site)?;
+    let outputs = memory::boxed(std::iter::once((value, shape)), retained, storage)?;
+    let read = builder.instruction(InstructionInput {
+        operation: Op::Read,
+        inputs: Box::new([]),
+        outputs,
+        children: Box::new([]),
+        site,
+        origin: read.occurrence(),
+    })?;
+    memory::push(body, read, retained, storage)?;
+    Ok(value)
 }
 
 fn same_node(
@@ -543,7 +647,8 @@ fn admit_source<'a>(
             admit_requirement(selected, original, bounds).map(Some)
         }
         MemberOrigin::Function(declaration)
-            if rule == RuleKind::Function && declaration.same(original) =>
+            if matches!(rule, RuleKind::Function | RuleKind::Value)
+                && declaration.same(original) =>
         {
             Ok(None)
         }
@@ -654,7 +759,9 @@ fn original_inputs<'a>(
             }
             Ok(Inputs::Terms(inputs.iter()))
         }
-        None if kind == RuleKind::Function => {
+        None if matches!(kind, RuleKind::Function | RuleKind::Value)
+            && original.site().role == CheckedOccurrenceRole::Declaration =>
+        {
             let (parameters, _) =
                 checked_function_parts(&original.original().body).ok_or_else(missing)?;
             if !parameters.iter().all(|term| term_reference(term).is_some()) {
@@ -711,6 +818,28 @@ impl<'a> CheckedOperation<'a> {
     }
 }
 
+pub(super) fn original_node<'a>(
+    package: &'a CheckedPackageV2,
+    node: &CheckedNodeId,
+    bounds: &ExecutionBounds,
+) -> Result<Option<&'a CheckedSemanticNodeV2>, Stop> {
+    bounds.poll()?;
+    let Some(key) = package.structural_key(node) else {
+        return Ok(None);
+    };
+    for (candidate, node) in package
+        .structural_keys()
+        .iter()
+        .zip(&package.resolved_graph().nodes)
+    {
+        bounds.poll()?;
+        if std::ptr::eq(candidate.as_ref(), key) {
+            return Ok(Some(node));
+        }
+    }
+    Ok(None)
+}
+
 /// Read the operation identity from its admitted typed anchor.
 #[implements("FR-940-AC-85")]
 pub fn checked_operation<'a>(
@@ -719,16 +848,7 @@ pub fn checked_operation<'a>(
     bounds: &ExecutionBounds,
     storage: &StorageBudget,
 ) -> Result<Option<CheckedOperation<'a>>, Stop> {
-    bounds.poll()?;
-    let Some(key) = package.structural_key(node) else {
-        return Ok(None);
-    };
-    let Some(anchor) = package
-        .structural_keys()
-        .iter()
-        .zip(&package.resolved_graph().nodes)
-        .find_map(|(candidate, node)| std::ptr::eq(candidate.as_ref(), key).then_some(node))
-    else {
+    let Some(anchor) = original_node(package, node, bounds)? else {
         return Ok(None);
     };
     let CheckedTerm::OperationAnchorBody(body) = &anchor.body else {
@@ -876,6 +996,17 @@ pub(crate) fn checked_rule(
             ) =>
         {
             role == &CheckedOccurrenceRole::Expression
+        }
+        RuleKind::Value if role == &CheckedOccurrenceRole::Declaration && requirement.is_none() => {
+            matches!(
+                node,
+                Some(CheckedNodeKind::Function(
+                    FunctionForm::PureFunction | FunctionForm::Predicate
+                ))
+            ) && occurrence
+                .package()
+                .node_kind(&occurrence.original().semantic_type)
+                == Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean))
         }
         RuleKind::Value | RuleKind::Graph | RuleKind::TwoRun | RuleKind::StepRelation => {
             claim

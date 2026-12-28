@@ -789,7 +789,7 @@ impl SourceCheckedGraph {
             };
             let mut rows: BTreeMap<Vec<String>, Identifier> = BTreeMap::new();
             let mut tags = BTreeSet::new();
-            for outcome in outcomes {
+            for outcome in &outcomes.arms {
                 let path = checked_adapter_path(key, &outcome.path)?;
                 let segments = path
                     .as_str()
@@ -817,7 +817,11 @@ impl SourceCheckedGraph {
                 rows.insert(segments, tag);
             }
             if rows.len() != members.len() {
-                return Err(invalid_adapter(key, "outcome coverage", Some(form.span)));
+                return Err(invalid_adapter(
+                    key,
+                    "outcome coverage",
+                    Some(outcomes.closing_brace),
+                ));
             }
             Some(rows)
         } else {

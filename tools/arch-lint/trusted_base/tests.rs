@@ -3334,16 +3334,16 @@ fn a_changed_native_measure_type_extent_is_named() {
 
 #[trace("FR-1051-AC-9")]
 #[test]
-fn a_changed_native_value_type_extent_is_named() {
+fn a_changed_kernel_collection_type_extent_is_named() {
     let changed = read(REQUIREMENT).replace(
-        "- `fsl_eval::value::collections::Spec`",
-        "- `fsl_eval::value::collections::UndeclaredState`",
+        "- `fsl_eval_kernel::collections::Spec`",
+        "- `fsl_eval_kernel::collections::UndeclaredState`",
     );
     let differences = spec::differences(&changed, &data::FSL);
     assert!(has(&differences,
-        "B-12 native interface type items: FR-1051 has fsl_eval::value::collections::UndeclaredState, the data does not"));
+        "B-14 moved model StateKey type items: FR-1051 has fsl_eval_kernel::collections::UndeclaredState, the data does not"));
     assert!(has(&differences,
-        "B-12 native interface type items: the data has fsl_eval::value::collections::Spec, FR-1051 does not"));
+        "B-14 moved model StateKey type items: the data has fsl_eval_kernel::collections::Spec, FR-1051 does not"));
 }
 
 #[trace("FR-1051-AC-9")]

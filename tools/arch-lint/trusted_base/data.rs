@@ -719,6 +719,7 @@ const BASE: &[BaseRow] = &[
             "fsl_eval::simulation::model::timed::weighted_plan_regions",
             "fsl_eval::value::collections",
             "fsl_eval::value::expression",
+            "fsl_eval_kernel::collections",
         ],
         prefix: "",
         extent: Extent::Recorded,
@@ -833,6 +834,10 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         &[
             ("fsl_eval::temporal", &["fsl_eval::temporal"]),
             ("fsl_eval::value", &["fsl_eval::value"]),
+            (
+                "fsl_eval_kernel::collections",
+                &["fsl_eval_kernel::collections"],
+            ),
         ],
     ),
     row(

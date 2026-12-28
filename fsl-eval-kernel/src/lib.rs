@@ -2,16 +2,20 @@
 //! Source-free property evaluation kernels and shared encoding data.
 
 pub mod automaton;
+pub mod collections;
 mod encoding;
 pub mod fairness;
 mod key;
 mod order;
 pub mod policy_budget;
 pub mod probabilistic;
+pub mod quantity_conversion;
 #[cfg(any(test, feature = "test-support"))]
 mod state_key_index;
 pub mod temporal_subject;
+pub mod text_conversion;
 pub(crate) mod timed;
+pub mod value_stop;
 
 pub use encoding::{
     encode_node_identity, sort_admitted, take_children, Canonicalizer, DeclarationRecord, Enc,

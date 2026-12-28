@@ -2,36 +2,21 @@
 //! A downstream reader can borrow the original checked proof selection.
 
 use filament_contract_model::{RequirementRecord, SelectedExactIdentities};
-use filament_exact::{PopulationId, Value, ValueType};
+use filament_exact::{Integer, PopulationId, Value, ValueType};
 use fsl_proof_ir::goal::GoalValue;
 use fsl_proof_ir::inventory::ProofTool;
+use fsl_proof_ir::law::{Law, OperationId};
 use fsl_proof_ir::rule::{ClaimRoute, RuleKind};
 use fsl_proof_ir::shape::{Declarations, Nominal, ReferenceDomain, Shape};
 use fsl_proof_ir::term::{
-    original_reads, prepare_member, BoundId, Bounds, CheckedOperation, Encoding, Eval, Invocation,
-    MemberOrigin, MemberSource, Occurrence, Phase, PhysicalPlan, Program, ProgramId, ReadSite,
-    Receipt, Representation, Selected,
+    original_reads, prepare_member, BoundId, Bounds, Cause, CheckedOperation, DiagnosticCode,
+    Encoding, Eval, Invocation, MemberOrigin, MemberSource, Occurrence, Op, Phase, PhysicalPlan,
+    Program, ProgramId, ProofRefusal, ReadSite, Receipt, Representation, Selected,
 };
 use ix_trace_rs::trace;
 
 mod support;
-
-fn execution_bounds() -> filament_exact::Bounds {
-    use filament_exact::{Bounds, Cancel, ValueLimits};
-    Bounds::new(
-        ValueLimits {
-            integer_bits: 1000,
-            decimal_digits: 1000,
-            scale_expansion: 1000,
-            text_input_bytes: 1000,
-            text_scalars: 1000,
-            normalized_scalars: 1000,
-            unit_edges: 1000,
-            value_occurrences: 1000,
-        },
-        Cancel::new(),
-    )
-}
+use support::execution_bounds;
 
 #[test]
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
@@ -123,6 +108,7 @@ impl<'a> Declarations<'a> for CheckedTypes {
 struct Plan<'a> {
     program: &'a Program<'a>,
     tool: ProofTool,
+    encodings: [Encoding<'a, ()>; 1],
 }
 
 impl<'a> PhysicalPlan for Plan<'a> {
@@ -140,7 +126,7 @@ impl<'a> PhysicalPlan for Plan<'a> {
     }
 
     fn encodings(&self) -> &[Encoding<'_, Self::Agreement>] {
-        &[]
+        &self.encodings
     }
     fn layout(&self) -> &[Representation] {
         &[]
@@ -154,7 +140,7 @@ impl<'a> PhysicalPlan for Plan<'a> {
 }
 
 #[test]
-#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6", "FR-277-AC-1")]
 fn external_owner_prepares_checked_read_and_reuses_its_goal() {
     let package = support::checked_package();
     let requirement = &package.requirement_items()[1];
@@ -220,7 +206,9 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
         bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
         reads: vec![entry, read],
     };
+    let before = storage.live();
     let prepared = prepare_member(&member, &bounds, &storage).unwrap();
+    assert!(storage.live() > before);
     assert!(std::ptr::eq(prepared.job(), &member));
     let program = prepared.program();
     assert_eq!(program.goals().len(), 1);
@@ -240,8 +228,64 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
     assert!(std::ptr::eq(retained.target(), root));
     assert!(std::ptr::eq(retained.original().site(), original.site()));
 
+    let entry_block = &program.blocks()[program.entry().ordinal() as usize];
+    let [load, literal, application, assertion] = entry_block.body() else {
+        panic!("the condition is lowered after the single original input read");
+    };
+    assert!(matches!(load.operation(), Op::Read));
+    assert!(matches!(literal.operation(), Op::Const(_)));
+    assert!(matches!(assertion.operation(), Op::Assert(_)));
+    let Op::Apply(law) = application.operation() else {
+        panic!("the original comparison has one catalog application");
+    };
+    assert!(
+        matches!(program.law(*law), Some(Law::Catalog(law)) if law.operation() == OperationId::IntegerGt)
+    );
+    let filament_contract_model::CheckedTerm::Application { arguments, .. } = read.path() else {
+        panic!("the original checked condition is an application");
+    };
+    assert!(std::ptr::eq(
+        application.checked_operands().unwrap(),
+        arguments.as_slice()
+    ));
+    assert_eq!(
+        application.inputs(),
+        &[load.outputs()[0].0, literal.outputs()[0].0]
+    );
+    assert!(application
+        .inputs()
+        .iter()
+        .all(|slot| slot.site().is_some()));
+    assert_eq!(application.outputs()[0].0.site(), Some(goal.site()));
+    assert_eq!(program.reads().len(), 1);
+
+    for (argument, expected) in [(0_i64, false), (1, true)] {
+        let mut reads = 0;
+        let evaluated = goal
+            .evaluate(|_, site| {
+                reads += 1;
+                let observed = site.read().binding().unwrap();
+                assert!(std::ptr::eq(
+                    observed.original().package(),
+                    parameter.package()
+                ));
+                assert!(std::ptr::eq(observed.target(), root));
+                assert_eq!(observed.position(), binding.position());
+                Eval::Val(Value::Integer(Integer::from(argument)), ())
+            })
+            .unwrap();
+        assert_eq!(reads, 1);
+        assert!(matches!(evaluated, Eval::Val(GoalValue::Truth(value), ()) if value == expected));
+    }
+
     for tool in ProofTool::ALL {
-        let material = prepared.material(Plan { program, tool }).unwrap();
+        let material = prepared
+            .material(Plan {
+                program,
+                tool,
+                encodings: [Encoding::Exact],
+            })
+            .unwrap();
         assert!(std::ptr::eq(material.source(), &member));
         assert_eq!(material.plan().backend(), tool);
         assert_eq!(
@@ -254,29 +298,57 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
         Ok(Eval::Val(GoalValue::Truth(false), 12))
     ));
     let again = prepare_member(&member, &bounds, &storage).unwrap();
-    let foreign = again.program().goals().next().unwrap().evidence();
+    let foreign_goal = again.program().goals().next().unwrap();
+    let foreign = foreign_goal.evidence();
     assert!(goal
         .reify(foreign, Eval::Val(Value::Boolean(true), ()))
         .is_err());
+    let unreached = literal.site();
+    for wrong in [unreached, foreign_goal.site()] {
+        for evaluation in [
+            Eval::Undefined(wrong, Cause::Unsupported),
+            Eval::Refused(wrong, Cause::Unsupported),
+            Eval::Incomplete(wrong, Cause::Unsupported),
+        ] {
+            let mut supplied = Some(evaluation);
+            assert!(matches!(
+                goal.evaluate(|_, _| supplied.take().unwrap()),
+                Err(ProofRefusal::Admission(diagnostic)) if diagnostic.code() == DiagnosticCode::ForeignOwner
+            ));
+        }
+    }
+    assert!(matches!(
+        goal.evaluate(|active, _| Eval::Undefined(active, Cause::Unsupported)),
+        Ok(Eval::Undefined(site, Cause::Unsupported)) if site == load.site()
+    ));
     drop(again);
     drop(prepared);
+    assert_eq!(storage.live(), before);
     let uses = &parameter.original().occurrences;
     assert!(
         uses.len() > 1,
-        "the parameter is used at different admitted occurrences"
+        "the parameter has multiple checked use occurrences"
     );
-    for site in &uses[..2] {
-        let use_occurrence = Occurrence::from_checked(&package, root, site).unwrap();
+    for use_site in &uses[..2] {
+        let used = Occurrence::from_checked(&package, root, use_site).unwrap();
         member.reads[0] = ReadSite::project(
-            use_occurrence,
+            used,
             Phase::Entry,
             0,
-            &use_occurrence.original().body,
+            &used.original().body,
             input.value_type(),
         );
         assert!(prepare_member(&member, &bounds, &storage).is_err());
     }
     member.reads[0] = entry;
+    let too_small = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    assert!(matches!(
+        prepare_member(&member, &bounds, &too_small),
+        Err(ProofRefusal::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit { .. }
+        )))
+    ));
+    assert_eq!(too_small.live(), 0);
     let cloned_requirement = requirement.clone();
     member.selected = MemberOrigin::Requirement(&cloned_requirement);
     assert!(prepare_member(&member, &bounds, &storage).is_err());

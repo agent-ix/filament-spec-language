@@ -18,7 +18,7 @@ use filament_exact::{
     Refusal, SemanticStop, Stop, Undefined, Value, ValueArc, ValueType,
 };
 use fsl_eval::value::collections::{
-    Absorbed, Finished, Flow, Iteration, Sequence, Shape, Spec, ValueCollectionHalt,
+    Absorbed, Finished, Iteration, Sequence, Shape, Spec, ValueCollectionHalt,
 };
 use fsl_eval::value::stop::{admit_occurrences, into_stop, refused, undefined};
 
@@ -424,18 +424,15 @@ pub(super) fn iteration_absorb<E: From<ValueCollectionHalt>>(
 pub(super) fn iteration_next(
     state: &mut Iteration,
     exec: &Exec<'_>,
-) -> Result<Flow, ValueCollectionHalt> {
+) -> Result<Option<Value>, ValueCollectionHalt> {
     let Some(element) = state.source.elements().get(state.next) else {
-        return Ok(Flow::Exhausted);
+        return Ok(None);
     };
     exec.bounds().poll()?;
     let element = element.checked_copy(exec.bounds(), exec.builder())?;
     state.next = state.next.saturating_add(1);
     state.awaiting = true;
-    Ok(Flow::Visit {
-        element,
-        position: state.next.saturating_sub(1),
-    })
+    Ok(Some(element))
 }
 
 /// The elements of the source at the kept `positions`, copied once.

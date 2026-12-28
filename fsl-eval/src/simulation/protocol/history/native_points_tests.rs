@@ -864,12 +864,33 @@ protocol Named using p over (c: M::Cell) on origin {
 )]
 #[test]
 fn original_unavailable_sequence_incomplete_keeps_native_index_and_source_point() {
-    unavailable_sequence_request(&[0, 1, 3]);
+    unavailable_sequence_request(
+        "function missing using e(s: Sequence<Boolean>[0, 4]): Boolean pure { size(removeOne(s, true)) > 0 }",
+        filament_exact::ValueType::Boolean,
+        || Value::Boolean(false),
+        &[0, 1, 3],
+    );
 }
 
-fn unavailable_sequence_request(missing_indices: &[usize]) {
+#[trace("FSpec-FR-145-AC-14", "FSpec-FR-145-AC-15")]
+#[test]
+fn original_sum_unavailable_keeps_the_reached_native_sequence_position() {
+    unavailable_sequence_request(
+        "type Total = Integer; function missing using e(s: Sequence<Integer>[0, 4]): Boolean pure { sum<Total>(x in s: x) > 0 }",
+        filament_exact::ValueType::Integer,
+        || Value::Integer(filament_exact::Integer::one()),
+        &[0, 1],
+    );
+}
+
+fn unavailable_sequence_request(
+    body: &str,
+    element: filament_exact::ValueType,
+    available: impl Fn() -> Value,
+    missing_indices: &[usize],
+) {
     use crate::simulation::sampled::world::{Model, World};
-    use filament_exact::{CardinalityBound, CollectionKind, CollectionType, ValueType};
+    use filament_exact::{CardinalityBound, CollectionKind, CollectionType};
     let world = World::with_profiles(
         &Model {
             package: "test/history-native-incomplete",
@@ -879,7 +900,7 @@ fn unavailable_sequence_request(missing_indices: &[usize]) {
             integers: Vec::new(),
             fields: Vec::new(),
             operations: Vec::new(),
-            body: "function missing using e(s: Sequence<Boolean>[0, 4]): Boolean pure { size(removeOne(s, true)) > 0 }".into(),
+            body: body.into(),
             initial: serde_json::json!({}),
         },
         &[("e", "filament.value.complete/v1")],
@@ -888,15 +909,20 @@ fn unavailable_sequence_request(missing_indices: &[usize]) {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(100_000_000, LIMITS, &request);
         let mut producers = Producers::new(&owner);
-        let mut members: Vec<Value> = (0..missing).map(|_| Value::Boolean(false)).collect();
+        let mut members: Vec<Value> = (0..missing).map(|_| available()).collect();
         members.push(Value::UnavailableSequenceOccurrence);
+        if members.len() < 4 {
+            members.push(available());
+        }
         // Native trusted source fixture: exact sequence order is preserved,
         // including its explicit unavailable occurrence. This is not a raw
         // package decoder, inferred P or alternate collection engine.
         let argument = crate::test_support::collection(
             CollectionType::new(
                 CollectionKind::Sequence,
-                ValueType::Boolean,
+                element
+                    .checked_copy(owner.bounds(), owner.workspace())
+                    .expect("the original sequence element descriptor fits its owner"),
                 Some(CardinalityBound::new(0, 4).expect("original declared bound")),
             ),
             members,
