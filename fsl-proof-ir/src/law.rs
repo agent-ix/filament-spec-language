@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The immutable law of a checked application or structural operation.
 
-use filament_contract_model::CheckedApplicationOperation;
+use filament_contract_model::{CheckedApplicationOperation, LawRole};
 use filament_exact::{
-    evaluate_integer_arithmetic, order_numbers, Bounds, IntegerArithmetic, OrderedOperands,
-    OrderingOperator, Outcome, Stop, StorageBudget, Value, ValueType,
+    divide, evaluate_integer_arithmetic, modulo, order_numbers, Bounds, DivisionMember,
+    DivisionProfile, IntegerArithmetic, IntegerDomain, OrderedOperands, OrderingOperator, Outcome,
+    Stop, StorageBudget, Value, ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -117,12 +118,13 @@ impl<'a> CatalogLaw<'a> {
     #[implements("FSpec-FR-840-AC-1")]
     pub(crate) fn exact(checked: &'a CheckedApplicationOperation) -> Option<Self> {
         let operation = OperationId::from_identity(checked.read().ok()?.identity)?;
-        exact_application(operation)?;
-        Some(Self {
+        let law = Self {
             operation,
             checked,
             profile: None,
-        })
+        };
+        law.exact_application()?;
+        Some(law)
     }
 
     /// The operation's original catalog identity.
@@ -139,6 +141,33 @@ impl<'a> CatalogLaw<'a> {
     pub const fn profile(&self) -> Option<Profile> {
         self.profile
     }
+
+    pub(crate) fn exact_application(&self) -> Option<ExactApplication> {
+        match self.operation {
+            OperationId::IntegerDiv | OperationId::IntegerRem => {
+                let [law] = self.checked.read().ok()?.laws else {
+                    return None;
+                };
+                // The reader authenticated the complete definition against the catalog.
+                if law.role != LawRole::IntegerDivision {
+                    return None;
+                }
+                let profile = DivisionProfile::ALL.into_iter().find(|profile| {
+                    profile.definition_identity() == law.definition.identity.as_ref()
+                })?;
+                let member = if self.operation == OperationId::IntegerDiv {
+                    DivisionMember::Quotient
+                } else {
+                    DivisionMember::Remainder
+                };
+                Some(ExactApplication::IntegerDivision(profile, member))
+            }
+            operation => STRICT_EXACT
+                .iter()
+                .find(|(id, _)| *id == operation)
+                .map(|(_, evaluator)| *evaluator),
+        }
+    }
 }
 
 /// The strict exact operations currently connected to their native evaluator.
@@ -147,6 +176,8 @@ pub(crate) enum ExactApplication {
     IntegerOrder(OrderingOperator),
     IntegerNegate,
     IntegerBinary(IntegerBinary),
+    IntegerDivision(DivisionProfile, DivisionMember),
+    IntegerModulus,
     BooleanNot,
 }
 
@@ -175,6 +206,9 @@ impl ExactApplication {
             Self::IntegerBinary(_) => {
                 result == &ValueType::Integer && operands.len() == 2 && operands.all(is_integer)
             }
+            Self::IntegerDivision(_, _) | Self::IntegerModulus => {
+                is_integer(result) && operands.len() == 2 && operands.all(is_integer)
+            }
             Self::BooleanNot => {
                 result == &ValueType::Boolean
                     && operands.len() == 1
@@ -186,6 +220,7 @@ impl ExactApplication {
     pub(crate) fn evaluate(
         self,
         operands: &[&Value],
+        target: &ValueType,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<Value>, Stop> {
@@ -199,6 +234,27 @@ impl ExactApplication {
                     storage,
                 ) {
                     Outcome::Completed(value) => Ok(Some(Value::Boolean(value))),
+                    Outcome::Stopped(stop) => Err(stop),
+                };
+            }
+            (
+                division @ (Self::IntegerDivision(_, _) | Self::IntegerModulus),
+                [Value::Integer(left), Value::Integer(right)],
+            ) => {
+                let domain = match target {
+                    ValueType::Integer => IntegerDomain::Mathematical,
+                    ValueType::Int(interval) => {
+                        IntegerDomain::Bounded(interval.checked_copy(bounds, storage)?)
+                    }
+                    _ => return Ok(None),
+                };
+                let outcome = if let Self::IntegerDivision(profile, member) = division {
+                    divide(profile, member, left, right, &domain, bounds, storage)
+                } else {
+                    modulo(left, right, &domain, bounds, storage)
+                };
+                return match outcome {
+                    Outcome::Completed(value) => Ok(Some(Value::Integer(value))),
                     Outcome::Stopped(stop) => Err(stop),
                 };
             }
@@ -251,14 +307,8 @@ const STRICT_EXACT: &[(OperationId, ExactApplication)] = &[
         ExactApplication::IntegerOrder(OrderingOperator::GreaterOrEqual),
     ),
     (OperationId::BooleanNot, ExactApplication::BooleanNot),
+    (OperationId::IntegerMod, ExactApplication::IntegerModulus),
 ];
-
-pub(crate) fn exact_application(operation: OperationId) -> Option<ExactApplication> {
-    STRICT_EXACT
-        .iter()
-        .find(|(id, _)| *id == operation)
-        .map(|(_, evaluator)| *evaluator)
-}
 
 /// A law referenced by one typed instruction.
 #[derive(Debug)]

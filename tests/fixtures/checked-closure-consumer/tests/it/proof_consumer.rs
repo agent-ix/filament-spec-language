@@ -553,12 +553,44 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
 #[test]
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn generated_function_retains_its_declaration_and_nonboolean_completion_goal() {
-    let (bounds, storage) = execution();
     let source = r#"
 language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
 function advance using v(input: Integer): Integer pure { input + 1 }
 "#;
+    check_generated_integer_goal(source, &[(3, Some(4))]);
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-3")]
+fn generated_division_goal_retains_the_selected_law_and_reached_zero() {
+    let header = r#"
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+"#;
+    for (law, quotient, remainder) in [
+        ("truncating", [-2, 2], [-1, -1]),
+        ("floor", [-3, 2], [2, -1]),
+        ("euclidean", [-3, 3], [2, 2]),
+    ] {
+        for (operator, [positive, negative]) in [("div", quotient), ("rem", remainder)] {
+            let source = format!(
+                "{header}profile d = \"filament.value.integer-division.{law}/v1\";\n\
+                 function divide using v(input: Integer): Integer pure {{ -7 {operator} input }}"
+            );
+            check_generated_integer_goal(
+                &source,
+                &[(3, Some(positive)), (-3, Some(negative)), (0, None)],
+            );
+        }
+    }
+    let source =
+        format!("{header}function modulo using v(input: Integer): Integer pure {{ -7 mod input }}");
+    check_generated_integer_goal(&source, &[(3, Some(2)), (-3, Some(2)), (0, None)]);
+}
+
+fn check_generated_integer_goal(source: &str, cases: &[(i64, Option<i64>)]) {
+    let (bounds, storage) = execution();
     let compilation = compile_fixture(source, None, &bounds, &storage);
     let package = read_fixture(&compilation, None);
     let function = package
@@ -633,17 +665,36 @@ function advance using v(input: Integer): Integer pure { input + 1 }
         goal.reify(goal.evidence(), Eval::Val(Value::Integer(Integer::from(4_u64)), ())),
         Ok(Eval::Val(GoalValue::Defined(Value::Integer(value)), ())) if value.to_u64() == Some(4)
     ));
-    let mut reads = 0;
-    let evaluated = goal
-        .evaluate(|_, site| {
-            reads += 1;
-            assert!(std::ptr::eq(site.read().occurrence().original(), input_node));
-            Eval::Val(Value::Integer(Integer::from(3_u64)), ())
-        })
-        .unwrap();
-    assert_eq!(reads, 1);
-    assert!(matches!(
-        evaluated,
-        Eval::Val(GoalValue::Defined(Value::Integer(value)), ()) if value.to_u64() == Some(4)
-    ));
+    for &(input, expected) in cases {
+        let mut reads = 0;
+        let evaluated = goal
+            .evaluate(|_, site| {
+                reads += 1;
+                assert!(std::ptr::eq(
+                    site.read().occurrence().original(),
+                    input_node
+                ));
+                Eval::Val(Value::Integer(Integer::from(input)), ())
+            })
+            .unwrap();
+        assert_eq!(reads, 1);
+        match (evaluated, expected) {
+            (Eval::Val(GoalValue::Defined(Value::Integer(value)), ()), Some(expected)) => {
+                assert_eq!(value, Integer::from(expected));
+            }
+            (Eval::Undefined(site, fsl_proof_ir::term::Cause::Domain(law)), None) => {
+                let program = checked.program();
+                let instruction = program.blocks()[0]
+                    .body()
+                    .iter()
+                    .find(|instruction| {
+                        instruction.site() == site
+                            && matches!(instruction.operation(), Op::Apply(id) if *id == law)
+                    })
+                    .expect("the native fault belongs to the reached checked law");
+                assert_eq!(instruction.checked_operands().unwrap().len(), 2);
+            }
+            (other, expected) => panic!("expected {expected:?}, got {other:?}"),
+        }
+    }
 }

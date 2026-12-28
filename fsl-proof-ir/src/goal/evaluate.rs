@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Evaluate the sealed instruction order for the selected assertion.
 
-use filament_exact::Value;
+use filament_exact::{SemanticStop, Stop, Value};
 use ix_trace_rs::implements;
 
-use crate::law::{exact_application, Law};
+use crate::law::Law;
 use crate::term::storage as memory;
 use crate::term::{Cause, Diagnostic, DiagnosticCode, Eval, Op, ProofRefusal, Site, SiteId};
 
@@ -64,24 +64,44 @@ impl<'program, 'source> Goal<'program, 'source> {
                     }
                 }
                 Op::Const(constant) => program.constant(*constant).ok_or_else(invalid)?.clone(),
-                Op::Apply(law) => {
-                    let Some(Law::Catalog(law)) = program.law(*law) else {
+                Op::Apply(law_id) => {
+                    let Some(Law::Catalog(law)) = program.law(*law_id) else {
                         return Err(invalid().into());
                     };
-                    let Some(evaluator) = exact_application(law.operation()) else {
+                    let Some(evaluator) = law.exact_application() else {
                         return Ok(Eval::Incomplete(instruction.site(), Cause::Unsupported));
                     };
+                    let target = program.site(instruction.site()).ok_or_else(invalid)?;
+                    let domain = target.read().domain();
                     let borrow = |slot: &crate::term::Slot| {
                         slots[slot.ordinal() as usize].as_ref().ok_or_else(invalid)
                     };
                     let value = match instruction.inputs() {
-                        [one] => evaluator.evaluate(&[borrow(one)?], bounds, storage)?,
-                        [left, right] => {
-                            evaluator.evaluate(&[borrow(left)?, borrow(right)?], bounds, storage)?
-                        }
+                        [one] => evaluator.evaluate(&[borrow(one)?], domain, bounds, storage),
+                        [left, right] => evaluator.evaluate(
+                            &[borrow(left)?, borrow(right)?],
+                            domain,
+                            bounds,
+                            storage,
+                        ),
                         _ => return Err(invalid().into()),
                     };
-                    value.ok_or_else(invalid)?
+                    match value {
+                        Ok(value) => value.ok_or_else(invalid)?,
+                        Err(Stop::Semantic(SemanticStop::Undefined(_))) => {
+                            let cause = Cause::Domain(*law_id);
+                            return self.reify(
+                                self.evidence(),
+                                Eval::Undefined(instruction.site(), cause),
+                            );
+                        }
+                        Err(Stop::Semantic(SemanticStop::Refused(_))) => {
+                            let cause = Cause::Domain(*law_id);
+                            return self
+                                .reify(self.evidence(), Eval::Refused(instruction.site(), cause));
+                        }
+                        Err(stop) => return Err(stop.into()),
+                    }
                 }
                 Op::Assert(goal) if *goal == self.evidence().goal() => {
                     let result = slots[self.condition().ordinal() as usize]

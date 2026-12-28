@@ -9,7 +9,7 @@ use filament_contract_model::{
 use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
 
-use crate::law::{exact_application, CatalogLaw, ExactApplication, Law};
+use crate::law::{CatalogLaw, Law};
 use crate::shape::Declarations;
 
 use super::storage as memory;
@@ -304,7 +304,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         first: usize,
     ) -> Result<(), ProofRefusal<'a>> {
         let operands = &self.operands[first..];
-        let exact = exact_application(law.operation()).ok_or_else(|| self.missing())?;
+        let exact = law.exact_application().ok_or_else(|| self.missing())?;
         if !exact.admits_domains(operands.iter().map(|operand| operand.domain), target.2) {
             return Err(self.invalid());
         }
