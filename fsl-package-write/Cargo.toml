@@ -38,7 +38,6 @@ serde_json = { version = "1.0.151", optional = true }
 thiserror = { version = "2.0.20", default-features = false, optional = true }
 
 [dev-dependencies]
-fsl-proof-ir = { path = "../fsl-proof-ir" }
 allocation-counter = "0.8.1"
 fsl-proof-ir = { path = "../fsl-proof-ir" }
 fsl-package-base = { workspace = true, features = ["test-support"] }

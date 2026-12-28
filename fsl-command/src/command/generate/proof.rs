@@ -9,8 +9,58 @@ use fsl_foundation::RequestIndex;
 use fsl_package::proof::{Occurrence, ProofJob, ProofSelectionRefusal, ProofTarget};
 
 use super::{
-    capability_from_row, GenerateClaimContext, GeneratePackageRequirementRows, GenerateRequestItem,
+    capability_from_row, GenerateAdmittedInputs, GenerateClaimContext,
+    GeneratePackageRequirementRows, GeneratePrepared, GenerateRequestItem,
 };
+
+impl GenerateAdmittedInputs {
+    /// Ensure the optional source loan belongs to the original native request.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub(super) fn proof_source<'a>(
+        &self,
+        prepared: &'a impl GeneratePrepared,
+        bounds: &Bounds,
+    ) -> Result<Option<&'a fsl_replay_spine::spine::CheckedUnit>, ProofSelectionRefusal> {
+        let Some(unit) = prepared.source_unit() else {
+            return Ok(None);
+        };
+        let Self::Source(inputs) = self else {
+            return Err(ProofSelectionRefusal::ForeignPackage);
+        };
+        let source = unit.source();
+        let original = inputs.program.source();
+        if source.identity() != original.identity()
+            || source.path() != original.path()
+            || source.text().len() != original.text().len()
+        {
+            return Err(ProofSelectionRefusal::ForeignPackage);
+        }
+        for (actual, original) in source
+            .text()
+            .as_bytes()
+            .chunks(64 * 1024)
+            .zip(original.text().as_bytes().chunks(64 * 1024))
+        {
+            bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+            if actual != original {
+                return Err(ProofSelectionRefusal::ForeignPackage);
+            }
+        }
+        for imported in prepared.checked_package().direct_dependencies() {
+            bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+            let identity = fsl_semantics::library::LibraryName::new(imported.name())
+                .map_err(|_| ProofSelectionRefusal::ForeignPackage)?;
+            let original = unit
+                .admitted_libraries()
+                .shared_package(&identity)
+                .ok_or(ProofSelectionRefusal::ForeignPackage)?;
+            if imported != original.as_ref() {
+                return Err(ProofSelectionRefusal::ForeignPackage);
+            }
+        }
+        Ok(Some(unit))
+    }
+}
 
 /// The original request item and its checked source, lent by the FSL dispatch.
 ///

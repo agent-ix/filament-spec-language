@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Effective operations retained by the original native source checker.
+
+use filament_checked::model::capability::Capability;
+use filament_checked::model::operation::OperationDeclaration;
+use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2};
+use filament_exact::{Bounds, StorageBudget};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::eval_storage::LeasedVec;
+use fsl_foundation::exec::StorageOwner;
+use fsl_package_base::wire_id::{try_structural_id_bounded, BoundedStructuralIdError};
+use fsl_proof_ir::term::{checked_operation, CheckedOperation};
+use ix_trace_rs::implements;
+
+use super::{local_node, Occurrence, ProofSelectionRefusal};
+
+/// The original source invariant and its checked effective operations.
+pub struct NativeInvariantMembers<'a> {
+    initial: Occurrence<'a>,
+    operations: LeasedVec<NativeInvariantOperation<'a>>,
+}
+
+impl<'a> NativeInvariantMembers<'a> {
+    /// The original initialization premise, at ordinal zero.
+    pub const fn initial(&self) -> Occurrence<'a> {
+        self.initial
+    }
+
+    /// All preservation operations in checked effective-view order.
+    pub fn operations(&self) -> &[NativeInvariantOperation<'a>] {
+        self.operations.as_slice()
+    }
+}
+
+/// An effective operation of the invariant's native source object.
+pub struct NativeInvariantOperation<'a> {
+    ordinal: usize,
+    declaring: &'a CheckedSemanticNodeV2,
+    operation: &'a OperationDeclaration,
+    anchor: Option<CheckedOperation<'a>>,
+}
+
+impl<'a> NativeInvariantOperation<'a> {
+    /// The preservation position after initialization at ordinal zero.
+    pub const fn ordinal(&self) -> usize {
+        self.ordinal
+    }
+
+    /// The original checked declaring object, including inherited declarations.
+    pub const fn declaring(&self) -> &'a CheckedSemanticNodeV2 {
+        self.declaring
+    }
+
+    /// The exact operation signature in the original source checker's scope.
+    pub const fn operation(&self) -> &'a OperationDeclaration {
+        self.operation
+    }
+
+    /// The checked anchor when a contract clause or attempt supplied one.
+    pub const fn anchor(&self) -> Option<CheckedOperation<'a>> {
+        self.anchor
+    }
+}
+
+#[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+pub(super) fn borrow_members<'a>(
+    original: Occurrence<'a>,
+    context: &CheckedNodeId,
+    source: &'a crate::CheckedPackage,
+    claim: &OccurrenceKey,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<NativeInvariantMembers<'a>, ProofSelectionRefusal> {
+    let foreign = || ProofSelectionRefusal::ForeignPackage;
+    let stopped = ProofSelectionRefusal::Stopped;
+    let target = || ProofSelectionRefusal::Target;
+    let package = original.package();
+    let source = source.checker_record();
+    let source_claim =
+        try_structural_id_bounded(claim.node(), bounds, storage).map_err(key_refusal)?;
+    let source_key = package.structural_key(&source_claim).ok_or_else(foreign)?;
+    if package.structural_key(original.node()) != Some(source_key)
+        || original.site().role.as_wire() != claim.origin().role().as_str()
+        || original.site().ordinal != claim.origin().ordinal()
+        || source
+            .requirements()
+            .get_kind(claim, Capability::OperationContract)
+            .is_none()
+    {
+        return Err(foreign());
+    }
+    let key = crate::BarePackage::new(package)
+        .node_key(context, bounds, storage)
+        .map_err(stopped)?
+        .ok_or_else(target)?;
+    let checked = source.checked();
+    let declaration = checked.resolve_declaration(&key).ok_or_else(foreign)?;
+    let effective = checked
+        .object_types()
+        .get(declaration)
+        .ok_or_else(foreign)?;
+    let scope = source.scope();
+    let ordered = scope
+        .operations()
+        .effective(scope.types(), effective.clone(), bounds, storage)
+        .map_err(stopped)?;
+    let owner = StorageOwner::new(storage.clone(), "storage.builder_bytes");
+    let mut operations = LeasedVec::new(&owner).map_err(stopped)?;
+    for (index, (declaring, operation)) in ordered.into_iter().enumerate() {
+        let mut declaring_node = None;
+        for (declaration, effective) in checked.object_types() {
+            bounds.poll().map_err(stopped)?;
+            if effective == &declaring {
+                declaring_node = checked.object_nodes().get(declaration);
+                break;
+            }
+        }
+        let declaring_node = declaring_node.ok_or_else(target)?;
+        let key =
+            try_structural_id_bounded(declaring_node, bounds, storage).map_err(key_refusal)?;
+        let declaring_node = local_node(package, &key, bounds)?.ok_or_else(foreign)?;
+        let anchor = match source.operation_anchor_of(declaring, operation.name()) {
+            Some(anchor) => {
+                let anchor =
+                    try_structural_id_bounded(&anchor, bounds, storage).map_err(key_refusal)?;
+                let checked = checked_operation(package, &anchor, bounds, storage)
+                    .map_err(stopped)?
+                    .ok_or_else(foreign)?;
+                if package.structural_key(checked.context()) != package.structural_key(&key)
+                    || checked.operation() != operation.name()
+                {
+                    return Err(foreign());
+                }
+                Some(checked)
+            }
+            None => None,
+        };
+        operations
+            .push(NativeInvariantOperation {
+                ordinal: index + 1,
+                declaring: declaring_node,
+                operation,
+                anchor,
+            })
+            .map_err(stopped)?;
+    }
+    Ok(NativeInvariantMembers {
+        initial: original,
+        operations,
+    })
+}
+
+fn key_refusal(error: BoundedStructuralIdError) -> ProofSelectionRefusal {
+    match error {
+        BoundedStructuralIdError::Stopped(stop) => ProofSelectionRefusal::Stopped(stop),
+        BoundedStructuralIdError::Allocation(error) => ProofSelectionRefusal::Allocation(error),
+    }
+}

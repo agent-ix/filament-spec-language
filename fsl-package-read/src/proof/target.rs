@@ -2,16 +2,19 @@
 //! Rule targets and ordered members of the original checked proof item.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedSchedulabilityClaimRef,
-    CheckedSemanticNodeV2, CheckedTerm, CorrespondenceForm, ProtocolForm, RefinementStep,
-    RelationForm, RequirementRecord, StateClauseKind, StateForm, TemporalForm,
+    CheckedNodeId, CheckedNodeKind, CheckedNodeOwner, CheckedPackageV2,
+    CheckedSchedulabilityClaimRef, CheckedSemanticNodeV2, CheckedTerm, CorrespondenceForm,
+    ProtocolForm, RefinementStep, RelationForm, RequirementRecord, StateClauseKind, StateForm,
+    TemporalForm,
 };
 use filament_exact::{Bounds, StorageBudget};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_proof_ir::rule::{ClaimRoute, RuleKind};
 use ix_trace_rs::implements;
 
 use super::{
-    local_node, InvariantProofMembers, Occurrence, ProofJob, ProofSelectionRefusal, ProofSource,
+    local_node, InvariantProofMembers, NativeInvariantMembers, Occurrence, ProofJob,
+    ProofSelectionRefusal, ProofSource,
 };
 
 /// The checked condition or obligation, with its original selected occurrence.
@@ -73,6 +76,14 @@ pub enum ProofTarget<'a> {
         /// Complete operation census in the checked reader's declaration order.
         members: InvariantProofMembers<'a>,
     },
+    /// Initialization and the effective operations of an original native source object.
+    #[non_exhaustive]
+    NativeInvariant {
+        /// The original invariant selected for initialization and preservation.
+        subject: ProofSubject<'a>,
+        /// The original checker-owned operation declarations in effective order.
+        members: NativeInvariantMembers<'a>,
+    },
     /// A temporal goal and its ordered fairness obligations.
     #[non_exhaustive]
     Temporal {
@@ -109,6 +120,7 @@ impl<'a> ProofTarget<'a> {
         match self {
             Self::Rule { subject, .. }
             | Self::Invariant { subject, .. }
+            | Self::NativeInvariant { subject, .. }
             | Self::Temporal { subject, .. }
             | Self::Refinement { subject, .. }
             | Self::Schedulability { subject, .. }
@@ -122,6 +134,18 @@ impl<'a> ProofJob<'a> {
     #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
     pub fn target(
         &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ProofTarget<'a>, ProofSelectionRefusal> {
+        self.target_with_source(None, bounds, storage)
+    }
+
+    /// Read a target with the already selected native unit, when it owns
+    /// source-only facts required for the proof.
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+    pub fn target_with_source(
+        &self,
+        source: Option<(&'a crate::CheckedPackage, &OccurrenceKey)>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<ProofTarget<'a>, ProofSelectionRefusal> {
@@ -166,7 +190,7 @@ impl<'a> ProofJob<'a> {
             },
             Some(CheckedNodeKind::Function(_)) => Ok(rule(subject, RuleKind::Function, None)),
             Some(CheckedNodeKind::State(StateForm::StateClause)) => {
-                state_clause(self, subject, anchor, bounds, storage)
+                state_clause(self, subject, anchor, source, bounds, storage)
             }
             Some(CheckedNodeKind::State(StateForm::Frame)) => {
                 let binding = invocation(
@@ -239,6 +263,7 @@ fn state_clause<'a>(
     job: &ProofJob<'a>,
     subject: ProofSubject<'a>,
     recorded: Option<&CheckedNodeId>,
+    source: Option<(&'a crate::CheckedPackage, &OccurrenceKey)>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<ProofTarget<'a>, ProofSelectionRefusal> {
@@ -279,6 +304,25 @@ fn state_clause<'a>(
             Ok(rule(subject, rule_kind, Some(call)))
         }
         StateClauseKind::Invariant => {
+            let [_, context, _] = arguments.as_slice() else {
+                return Err(ProofSelectionRefusal::Target);
+            };
+            let context = reference(context).ok_or(ProofSelectionRefusal::Target)?;
+            if matches!(
+                package.node(context).and_then(|node| node.owner.as_ref()),
+                Some(CheckedNodeOwner::Source { .. })
+            ) {
+                let (source, occurrence) = source.ok_or(ProofSelectionRefusal::Target)?;
+                let members = super::source_invariant::borrow_members(
+                    subject.occurrence,
+                    context,
+                    source,
+                    occurrence,
+                    bounds,
+                    storage,
+                )?;
+                return Ok(ProofTarget::NativeInvariant { subject, members });
+            }
             let members = job.invariant_members(None, (bounds, storage))?;
             Ok(ProofTarget::Invariant { subject, members })
         }

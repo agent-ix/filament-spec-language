@@ -23,7 +23,6 @@ test-support = [
 [dependencies]
 filament-contract-model = { workspace = true }
 fsl-package-base = { workspace = true, default-features = false }
-fsl-proof-ir = { path = "../fsl-proof-ir", optional = true }
 fsl-foundation = { path = "../fsl-foundation", default-features = false }
 fsl-proof-ir = { path = "../fsl-proof-ir", optional = true }
 fsl-semantics = { path = "../fsl-semantics" }

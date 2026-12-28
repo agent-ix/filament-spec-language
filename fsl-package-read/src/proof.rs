@@ -2,19 +2,20 @@
 //! Reader-owned proof selections and authenticated local protocol targets.
 
 use filament_contract_model::{
-    CapabilityKind, CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole,
-    CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, FunctionForm, ProtocolForm,
-    RequirementItemRow,
+    CapabilityKind, CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, CheckedPackageV2,
+    CheckedSemanticNodeV2, CheckedTerm, FunctionForm, ProtocolForm, RequirementItemRow,
 };
 use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
-pub use fsl_proof_ir::term::{InvariantProofMember, InvariantProofMembers, Occurrence};
 use fsl_proof_ir::term::{invariant_members, DiagnosticCode, ProofRefusal};
+pub use fsl_proof_ir::term::{InvariantProofMember, InvariantProofMembers, Occurrence};
 
 mod protocol_targets;
+mod source_invariant;
 mod target;
 pub use protocol_targets::{ProtocolCall, ProtocolVisit};
+pub use source_invariant::{NativeInvariantMembers, NativeInvariantOperation};
 pub use target::{CheckedInvocation, ProofSubject, ProofTarget};
 
 /// The authenticated checked subject of a proof. The request owner lends

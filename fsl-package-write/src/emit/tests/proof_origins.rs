@@ -9,7 +9,9 @@ use fsl_package_read::{analysis_view::AnalysisView, BarePackage};
 use fsl_proof_ir::rule::RuleKind;
 use ix_trace_rs::trace;
 
-use super::{emit_model_unit, execution, spine_model_without, Read};
+use super::{
+    emit_checked, emit_model_unit, execution, package_from_text, spine_model_without, Read,
+};
 
 #[trace("FSpec-FR-840-AC-6", "FR-940-AC-71")]
 #[test]
@@ -91,4 +93,113 @@ fn generated_claim_origin_stays_with_its_own_function() {
             ));
         }
     }
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn native_invariant_borrows_the_original_effective_operations() {
+    use filament_contract_model::{
+        CapabilityKind, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    };
+    use filament_semantic_value::provenance::OccurrenceKey;
+
+    let (_, source) = package_from_text(
+        "object Order {
+           total: Int[0, 9];
+           operation measure(n: Integer): Integer;
+           operation tally(): Integer;
+         }
+         object Sub extends Order {
+           operation measure(m: Integer): Integer redefines Order::measure;
+         }
+         body B using v on Sub::measure(m) { m }
+         body C using v on Order::measure(n) { n }
+         invariant J using v on Sub at current { self.total >= 0 }
+         invariant Other using v on Sub at current { self.total >= 1 }",
+    );
+    let emission = emit_checked(&source).unwrap();
+    let admitted = match CheckedPackageV2::read(
+        emission.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        emission.evidence(),
+    ) {
+        CheckedPackageV2ReadResult::Admitted(package) => package,
+        failure => panic!("native object package admits: {failure:?}"),
+    };
+    let claim = |name: &str| {
+        let clause = source.checked().state_clause(name).unwrap();
+        OccurrenceKey::new(clause.identity().clone(), clause.claim().clone())
+    };
+    let original = claim("J");
+    let (bounds, storage) = execution();
+    let key =
+        fsl_package_base::wire_id::try_structural_id_bounded(original.node(), &bounds, &storage)
+            .unwrap();
+    let site = CheckedOccurrence {
+        role: CheckedOccurrenceRole::Claim,
+        ordinal: original.origin().ordinal(),
+    };
+    let occurrence = Occurrence::from_checked(&admitted, &key, &site).unwrap();
+    let row = admitted
+        .requirement_items()
+        .iter()
+        .position(|row| {
+            row.kind == CapabilityKind::OperationContract
+                && row.occurrence == site
+                && admitted.structural_key(&row.claim) == admitted.structural_key(occurrence.node())
+        })
+        .unwrap();
+    let job = ProofJob::select(
+        &admitted,
+        occurrence,
+        row,
+        CapabilityKind::OperationContract,
+        &bounds,
+    )
+    .unwrap();
+    let ProofTarget::NativeInvariant { members, .. } = job
+        .target_with_source(Some((&source, &original)), &bounds, &storage)
+        .unwrap()
+    else {
+        panic!("the original source lends an effective operation census")
+    };
+    assert!(std::ptr::eq(members.initial().site(), occurrence.site()));
+    let operations = members.operations();
+    let [measure, tally] = operations else {
+        panic!("both effective operations are retained")
+    };
+    assert_eq!([measure.ordinal(), tally.ordinal()], [1, 2]);
+    assert_eq!(
+        [measure.operation().name(), tally.operation().name()],
+        ["measure", "tally"]
+    );
+    assert_eq!(
+        measure
+            .declaring()
+            .declaration
+            .as_ref()
+            .unwrap()
+            .qualified_name[0]
+            .as_ref(),
+        "Sub"
+    );
+    assert_eq!(
+        tally
+            .declaring()
+            .declaration
+            .as_ref()
+            .unwrap()
+            .qualified_name[0]
+            .as_ref(),
+        "Order"
+    );
+    assert!(measure.anchor().is_some());
+    assert!(matches!(
+        job.target_with_source(Some((&source, &claim("Other"))), &bounds, &storage),
+        Err(ProofSelectionRefusal::ForeignPackage)
+    ));
+    assert!(matches!(
+        job.target(&bounds, &storage),
+        Err(ProofSelectionRefusal::Target)
+    ));
 }

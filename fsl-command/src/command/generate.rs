@@ -3490,7 +3490,14 @@ fn generate_admitted<E: GenerateExecutor>(
                     };
                     let proof_target = proof
                         .as_ref()
-                        .map(|proof| proof.target(bounds, storage))
+                        .map(|job| {
+                            let source = inputs.proof_source(&prepared, bounds)?;
+                            job.target_with_source(
+                                source.map(|unit| (unit.package(), claim.occurrence())),
+                                bounds,
+                                storage,
+                            )
+                        })
                         .transpose()?;
                     let dispatch = GenerateDispatch {
                         request: fsl_foundation::RequestIndex::new(index),

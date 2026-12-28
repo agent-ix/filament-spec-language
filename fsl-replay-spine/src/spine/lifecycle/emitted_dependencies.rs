@@ -18,6 +18,16 @@ impl<C> EmittedUnit<C> {
         self.sources.get(self.library_source_start..)?.get(range)
     }
 
+    /// Share the actual checked package used by this emission for a library in
+    /// its admitted import closure.
+    #[implements("FR-640-AC-17", "FSpec-FR-840-AC-6")]
+    pub fn admitted_dependency(
+        &self,
+        library: &LibraryName,
+    ) -> Option<std::sync::Arc<filament_contract_model::CheckedPackageV2>> {
+        self.library_admissions.shared_package(library)
+    }
+
     /// Supply the exact packages selected by this emission's import lock.
     /// Each package is shared from the source acquisition's completed I2 read.
     #[implements("FR-640-AC-17", "FSpec-FR-840-AC-6")]
@@ -31,10 +41,7 @@ impl<C> EmittedUnit<C> {
             bounds.poll().map_err(EmittedDependencyRefusal::Stopped)?;
             let missing = || EmittedDependencyRefusal::Missing(selection.identity.clone());
             let identity = LibraryName::new(selection.identity.as_ref()).map_err(|_| missing())?;
-            let package = self
-                .library_admissions
-                .shared_package(&identity)
-                .ok_or_else(missing)?;
+            let package = self.admitted_dependency(&identity).ok_or_else(missing)?;
             evidence
                 .insert_dependency_package(selection.identity.clone(), package)
                 .map_err(|cause| EmittedDependencyRefusal::Evidence {
