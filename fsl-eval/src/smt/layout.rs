@@ -398,7 +398,7 @@ pub(crate) fn translated_sort(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Result<FieldSort, &'static str>, Stop> {
-    sort_of(value_type, bounds, storage).map(|result| result.map_err(|error| error.0))
+    sort_of(value_type, false, None, bounds, storage).map(|result| result.map_err(|error| error.0))
 }
 
 pub(super) fn exact_sort_of(

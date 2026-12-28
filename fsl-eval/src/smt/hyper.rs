@@ -132,7 +132,7 @@ fn symbolic_match_predicate(
                 };
                 let fallback = match argument.parameter_type() {
                     filament_exact::ValueType::Boolean => Sym::Bool(Term::literal(false)),
-                    _ => Sym::Int(Term::int(0)),
+                    _ => Sym::Int(Term::int(0, self.bounds, self.storage)?),
                 };
                 slots.push(Some(Sym::Option {
                     present: Term::literal(value.is_some()),
@@ -224,32 +224,20 @@ fn symbolic_match_result(
     let mut false_decisive = Vec::new();
     let mut undefined_decisive = Vec::new();
     for (value, defined) in readings {
-        false_decisive.push(Term::all([
-            prefix
-                .checked_copy(bounds, storage)
-                .map_err(SmtEncodingRefusal::from)?,
-            defined
-                .checked_copy(bounds, storage)
-                .map_err(SmtEncodingRefusal::from)?,
-            value
-                .checked_copy(bounds, storage)
-                .map_err(SmtEncodingRefusal::from)?
-                .not(),
-        ]));
-        undefined_decisive.push(Term::all([
-            prefix
-                .checked_copy(bounds, storage)
-                .map_err(SmtEncodingRefusal::from)?,
-            defined
-                .checked_copy(bounds, storage)
-                .map_err(SmtEncodingRefusal::from)?
-                .not(),
-        ]));
-        prefix = Term::all([prefix, defined, value]);
+        let not_value = Term::not(value.checked_copy(bounds, storage)?, bounds, storage)?;
+        false_decisive.push(Term::all(
+            [prefix.clone(), defined.clone(), not_value],
+            bounds,
+            storage,
+        )?);
+        let not_defined = Term::not(defined.clone(), bounds, storage)?;
+        undefined_decisive.push(Term::all([prefix.clone(), not_defined], bounds, storage)?);
+        prefix = Term::all([prefix, defined, value], bounds, storage)
+            .map_err(SmtEncodingRefusal::from)?;
     }
     Ok((
-        Term::any(false_decisive).not(),
-        Term::any(undefined_decisive),
+        Term::not(Term::any(false_decisive, bounds, storage)?, bounds, storage)?,
+        Term::any(undefined_decisive, bounds, storage)?,
     ))
 }
 

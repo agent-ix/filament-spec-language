@@ -254,7 +254,7 @@ pub(crate) fn declare_parameters(
                         ),
                         Sort::Int,
                     ),
-                    FieldSort::Exact(_) => continue,
+                    _ => continue,
                 };
                 script.declare(&name, sort)?;
             }
@@ -288,10 +288,14 @@ pub(crate) fn parameter_ranges(
                 let FieldSort::Int(Some((lower, upper))) = sort else {
                     continue;
                 };
-                let symbol = Term::constant(format!(
-                    "{}.a{receiver}.o{operation_index}.p{parameter}",
-                    copy.parameter_name()
-                ));
+                let symbol = Term::constant(
+                    format!(
+                        "{}.a{receiver}.o{operation_index}.p{parameter}",
+                        copy.parameter_name()
+                    ),
+                    route.0,
+                    route.1,
+                )?;
                 ranges.push(symbol.within(&lower, &upper, route.0, route.1)?);
             }
         }
@@ -831,9 +835,13 @@ impl<'s, 'a> Application<'s, 'a> {
                         index
                     );
                     Ok(match sort {
-                        FieldSort::Bool => Some(Sym::Bool(Term::constant(symbol))),
-                        FieldSort::Int(_) => Some(Sym::Int(Term::constant(symbol))),
-                        FieldSort::Exact(_) => None,
+                        FieldSort::Bool => {
+                            Some(Sym::Bool(Term::constant(symbol, route.0, route.1)?))
+                        }
+                        FieldSort::Int(_) => {
+                            Some(Sym::Int(Term::constant(symbol, route.0, route.1)?))
+                        }
+                        _ => None,
                     })
                 }
             })
@@ -906,7 +914,7 @@ impl<'s, 'a> Application<'s, 'a> {
                 };
                 match sort {
                     FieldSort::Bool | FieldSort::Int(_) => Some((index, sort)),
-                    FieldSort::Exact(_) => None,
+                    _ => None,
                 }
             })
             .collect();
@@ -928,11 +936,11 @@ impl<'s, 'a> Application<'s, 'a> {
             .into());
         }
         if symbolic.is_empty() {
-            return Ok(enabled.not());
+            return Ok(Term::not(enabled, route.0, route.1)?);
         }
         let mut declarations = Vec::new();
         let mut ranges = Vec::new();
-        let mut body = enabled.text(route.0, route.1)?;
+        let body = enabled.text(route.0, route.1)?;
         let mut substitutions = Vec::new();
         for (index, sort) in &symbolic {
             let free = format!(
@@ -950,10 +958,13 @@ impl<'s, 'a> Application<'s, 'a> {
                 FieldSort::Int(range) => {
                     declarations.push(format!("({bound} Int)"));
                     if let Some((lower, upper)) = range {
-                        ranges.push(Term::constant(&bound).within(lower, upper, route.0, route.1)?);
+                        ranges.push(
+                            Term::constant(&bound, route.0, route.1)?
+                                .within(lower, upper, route.0, route.1)?,
+                        );
                     }
                 }
-                FieldSort::Exact(_) => {
+                _ => {
                     return Err(Refusal::OutOfFragment {
                         form: "a symbolic parameter without a terminal quantifier sort",
                         locus: crate::smt::refusal::ExpressionLocus {
@@ -968,12 +979,16 @@ impl<'s, 'a> Application<'s, 'a> {
         }
         // Two-phase symbol substitution prevents generated binders from
         // becoming inputs to a later replacement.
-        body = substitute_symbols(&body, &substitutions);
-        let guard = Term::all(ranges).text(route.0, route.1)?;
-        Ok(Term::raw(format!(
-            "(forall ({}) (=> {guard} (not {body})))",
-            declarations.join(" ")
-        )))
+        let body = substitute_symbols(body.as_str(), &substitutions);
+        let guard = Term::all(ranges, route.0, route.1)?.text(route.0, route.1)?;
+        Ok(Term::raw(
+            format!(
+                "(forall ({}) (=> {guard} (not {body})))",
+                declarations.join(" ")
+            ),
+            route.0,
+            route.1,
+        )?)
     }
 
     /// The application's step disjunct between `from` and `to`, as one
@@ -1050,7 +1065,7 @@ fn failure_witness_for_symbols(
     }
     let mut declarations = Vec::new();
     let mut ranges = Vec::new();
-    let mut body = failure.text(route.0, route.1)?;
+    let body = failure.text(route.0, route.1)?;
     let mut substitutions = Vec::new();
     for (index, sort) in symbolic {
         let free = format!(
@@ -1067,10 +1082,13 @@ fn failure_witness_for_symbols(
             FieldSort::Int(range) => {
                 declarations.push(format!("({bound} Int)"));
                 if let Some((lower, upper)) = range {
-                    ranges.push(Term::constant(&bound).within(lower, upper, route.0, route.1)?);
+                    ranges.push(
+                        Term::constant(&bound, route.0, route.1)?
+                            .within(lower, upper, route.0, route.1)?,
+                    );
                 }
             }
-            FieldSort::Exact(_) => {
+            _ => {
                 return Err(Refusal::OutOfFragment {
                     form: "a symbolic partiality witness without an SMT sort",
                     locus: crate::smt::refusal::ExpressionLocus {
@@ -1083,12 +1101,13 @@ fn failure_witness_for_symbols(
             }
         }
     }
-    body = substitute_symbols(&body, &substitutions);
-    let guard = Term::all(ranges).text(route.0, route.1)?;
-    Ok(Term::raw(format!(
-        "(exists ({}) (and {guard} {body}))",
-        declarations.join(" ")
-    )))
+    let body = substitute_symbols(body.as_str(), &substitutions);
+    let guard = Term::all(ranges, route.0, route.1)?.text(route.0, route.1)?;
+    Ok(Term::raw(
+        format!("(exists ({}) (and {guard} {body}))", declarations.join(" ")),
+        route.0,
+        route.1,
+    )?)
 }
 
 /// The binder for one operation parameter at `copy`'s state and trace.
@@ -1186,7 +1205,8 @@ mod symbolic_parameter_tests {
             .expect("range endpoint is admitted");
         let upper = StorageBox::admitted(Integer::from(70_000_i64), &bounds, &storage)
             .expect("range endpoint is admitted");
-        let failure = Term::raw("(= s0.a0.o0.p0 70000)");
+        let failure = Term::raw("(= s0.a0.o0.p0 70000)", &bounds, &storage)
+            .expect("failure term is admitted");
         let witness = failure_witness_for_symbols(
             failure,
             &[(0, FieldSort::Int(Some((lower.clone(), upper.clone()))))],
@@ -1200,7 +1220,8 @@ mod symbolic_parameter_tests {
         let expected = "(exists ((f0.a0.o0.p0 Int)) (and (and (<= 0 f0.a0.o0.p0) (<= f0.a0.o0.p0 70000)) (= f0.a0.o0.p0 70000)))";
         let text = witness.text(&bounds, &storage).expect("the witness prints");
         assert_eq!(text, expected);
-        let premise = std::ops::Not::not(witness)
+        let premise = Term::not(witness, &bounds, &storage)
+            .expect("the witness negation is admitted")
             .text(&bounds, &storage)
             .expect("the induction premise prints");
         assert_eq!(premise, format!("(not {expected})"));
@@ -1224,7 +1245,8 @@ mod symbolic_parameter_tests {
             "u1.a.0.0.1"
         );
         let hyper_witness = failure_witness_for_symbols(
-            Term::raw("(= s1.a.a0.o0.p0 70000)"),
+            Term::raw("(= s1.a.a0.o0.p0 70000)", &bounds, &storage)
+                .expect("failure term is admitted"),
             &[(0, FieldSort::Int(Some((lower, upper))))],
             0,
             0,

@@ -181,51 +181,6 @@ impl fmt::Debug for Sym {
     }
 }
 
-/// Equality of SMT values whose checked expression types already agree.
-#[implements("FR-315-AC-73")]
-fn equal_symbols(
-    left: &mut Sym,
-    right: &mut Sym,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Option<Term>, Stop> {
-    Ok(match (left, right) {
-        (Sym::Bool(left), Sym::Bool(right)) | (Sym::Int(left), Sym::Int(right)) => {
-            Some(left.take().equal(right.take()))
-        }
-        (Sym::Exact(left_kind, left), Sym::Exact(right_kind, right)) if left_kind == right_kind => {
-            Some(left.take().equal(right.take()))
-        }
-        (Sym::Object(left), Sym::Object(right)) => Some(Term::literal(left == right)),
-        (Sym::String(left), Sym::String(right)) => Some(Term::literal(left == right)),
-        (
-            Sym::Option {
-                present: left_present,
-                value: left_value,
-            },
-            Sym::Option {
-                present: right_present,
-                value: right_value,
-            },
-        ) => {
-            let Some(values_equal) =
-                equal_symbols(left_value.as_mut(), right_value.as_mut(), bounds, storage)?
-            else {
-                return Ok(None);
-            };
-            let both_absent = Term::all([
-                left_present.checked_copy(bounds, storage)?.not(),
-                right_present.checked_copy(bounds, storage)?.not(),
-            ]);
-            Some(Term::any([
-                both_absent,
-                Term::all([left_present.take(), right_present.take(), values_equal]),
-            ]))
-        }
-        _ => None,
-    })
-}
-
 /// An expression's value and the condition under which it is defined.
 #[derive(Debug)]
 pub(super) struct Encoded {
@@ -1746,20 +1701,10 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 })
             }
             NodeKind::Equality(operator, ..) => {
-                let mut left = next()?;
-                let mut right = next()?;
-                let same = match (&mut left.sym, &mut right.sym) {
-                    (Sym::Bool(left), Sym::Bool(right)) | (Sym::Int(left), Sym::Int(right)) => {
-                        left.take().equal(right.take())
-                    }
-                    (Sym::Exact(left_kind, left), Sym::Exact(right_kind, right))
-                        if left_kind == right_kind =>
-                    {
-                        left.take().equal(right.take())
-                    }
-                    (Sym::Object(left), Sym::Object(right)) => Term::literal(left == right),
-                    _ => return Err(reader.refuse(node, "equality of options or mixed sorts")),
-                };
+                let left = next()?;
+                let right = next()?;
+                let same = sym_equal(&left.sym, &right.sym, reader.bounds, reader.storage)?
+                    .ok_or_else(|| reader.refuse(node, "equality of mixed sorts"))?;
                 let value = match operator {
                     EqualityOperator::Equal => same,
                     EqualityOperator::NotEqual => Term::not(same, reader.bounds, reader.storage)?,

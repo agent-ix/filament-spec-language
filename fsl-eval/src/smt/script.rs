@@ -98,7 +98,7 @@ pub enum Term {
     /// A declared constant, by its printed symbol.
     Const(StorageBox<StoredText>),
     /// A complete, internally generated SMT-LIB term.
-    Raw(String),
+    Raw(StorageBox<StoredText>),
     /// `(not t)`.
     Not(SharedTerm),
     /// `(and t ...)`, with at least two operands.
@@ -233,6 +233,14 @@ pub struct StoredText {
 impl fmt::Debug for StoredText {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.value.fmt(f)
+    }
+}
+
+impl Deref for StoredText {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.value
     }
 }
 
@@ -615,7 +623,11 @@ impl Term {
 
     /// A negation with a shared child.
     pub fn not(term: Self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
-        SharedTerm::admitted(term, bounds, storage).map(Self::Not)
+        match term {
+            Self::Cond(value) => return Ok(Self::Cond(!value)),
+            Self::Bool(value) => return Ok(Self::Bool(!value)),
+            term => SharedTerm::admitted(term, bounds, storage).map(Self::Not),
+        }
     }
 
     /// An exact quotient with shared operands.
@@ -672,8 +684,15 @@ impl Term {
         .map(Self::Const)
     }
 
-    pub(crate) fn raw(text: impl Into<String>) -> Self {
-        Self::Raw(text.into())
+    pub(crate) fn raw(
+        text: impl AsRef<str>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let Self::Const(text) = Self::constant(text, bounds, storage)? else {
+            unreachable!("constant constructor returns Const")
+        };
+        Ok(Self::Raw(text))
     }
 
     /// Whether this term is the Boolean constant `value`.
@@ -1223,7 +1242,7 @@ impl Term {
                 left.value == right.value
             }
             (Self::Const(left), Self::Const(right)) => left.value == right.value,
-            (Self::Raw(left), Self::Raw(right)) => left == right,
+            (Self::Raw(left), Self::Raw(right)) => left.value == right.value,
             (Self::Compare(left, ..), Self::Compare(right, ..)) => left == right,
             (Self::Scale(left, _), Self::Scale(right, _))
             | (Self::Modulo(_, left), Self::Modulo(_, right)) => left.value == right.value,
@@ -1262,7 +1281,7 @@ impl Term {
                 Self::real(value.value.checked_copy(bounds, storage)?, bounds, storage)?
             }
             Self::Const(symbol) => Self::constant(symbol.value.clone(), bounds, storage)?,
-            Self::Raw(text) => Self::Raw(text.clone()),
+            Self::Raw(text) => Self::raw(text.as_str(), bounds, storage)?,
             Self::Not(_) => Self::not(next.next().unwrap_or(Self::Cond(false)), bounds, storage)?,
             Self::Negate(_) => Self::Negate(Self::boxed(next, bounds, storage)?),
             Self::ToReal(_) => Self::ToReal(Self::boxed(next, bounds, storage)?),
@@ -1489,7 +1508,7 @@ impl fmt::Debug for Term {
                     DebugNode::tuple(name, [DebugField::Value(&value.value)])
                 }
                 Term::Const(symbol) => DebugNode::tuple(name, [DebugField::Value(&symbol.value)]),
-                Term::Raw(text) => DebugNode::tuple(name, [DebugField::Value(text)]),
+                Term::Raw(text) => DebugNode::tuple(name, [DebugField::Value(&text.value)]),
                 Term::Not(inner) | Term::Negate(inner) | Term::ToReal(inner) => {
                     DebugNode::tuple(name, [DebugField::Node(&**inner)])
                 }
@@ -2050,7 +2069,7 @@ mod tests {
             Term::Int(value) => Derived::Int(shown(&value.value)),
             Term::Real(value) => Derived::Real(shown(&value.value)),
             Term::Const(symbol) => Derived::Const(symbol.value.as_str()),
-            Term::Raw(text) => Derived::Raw(text),
+            Term::Raw(text) => Derived::Raw(text.value.as_str()),
             Term::Not(inner) => Derived::Not(boxed(inner)),
             Term::And(terms) => Derived::And(all(terms)),
             Term::Or(terms) => Derived::Or(all(terms)),
