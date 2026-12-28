@@ -490,7 +490,7 @@ fn reified_snapshot_keeps_authored_link_ends_when_populations_share_objects() {
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn observed_member_material_borrows_the_original_admission() {
     use filament_contract_model::{
-        CheckedNodeKind, CheckedOccurrenceRole, CheckedTerm, SelectedExactIdentities, StateForm,
+        CheckedNodeKind, CheckedOccurrenceRole, SelectedExactIdentities, StateForm,
     };
     use filament_exact::{PopulationId, ValueType};
     use fsl_package_read::ObservedProofMember;
@@ -498,8 +498,8 @@ fn observed_member_material_borrows_the_original_admission() {
     use fsl_proof_ir::rule::RuleKind;
     use fsl_proof_ir::shape::{Declarations, DomainSite, Nominal, ReferenceDomain, Shape};
     use fsl_proof_ir::term::{
-        invariant_members, BoundId, Bounds, CheckedOperation, Encoding, Invocation, MemberOrigin,
-        MemberSource, Occurrence, Phase, PhysicalPlan, ProgramId, ProofRefusal, ReadSite, Receipt,
+        invariant_members, original_reads, BoundId, Bounds, CheckedOperation, Encoding, Invocation,
+        MemberOrigin, MemberSource, Occurrence, PhysicalPlan, ProgramId, ProofRefusal, ReadSite, Receipt,
         Representation,
     };
 
@@ -634,43 +634,38 @@ fn observed_member_material_borrows_the_original_admission() {
             .unwrap();
         let claim =
             Occurrence::from_checked(package, &requirement.claim, &requirement.occurrence).unwrap();
-        let CheckedTerm::Application { arguments, .. } = &claim.original().body else {
-            panic!("original state clause")
-        };
-        let [CheckedTerm::Aggregate { members, .. }, _, condition] = arguments.as_slice() else {
-            panic!("original state clause signature")
-        };
-        let [CheckedTerm::Reference { target: input }] = members.as_slice() else {
-            panic!("original receiver")
-        };
-        let input_node = package
-            .resolved_graph()
-            .nodes
-            .iter()
-            .find(|node| &node.node_id == input)
-            .unwrap();
-        let receiver =
-            Occurrence::from_checked(package, input, &input_node.occurrences[0]).unwrap();
         let identities = bare.identities().unwrap();
-        let domain = package
-            .project_exact_type_bounded(input, identities, &bounds, &storage)
-            .unwrap();
-        let boolean = ValueType::Boolean;
         let census = invariant_members(claim, requirement, None, &bounds, &storage).unwrap();
+        let selection = MemberOrigin::Invariant(census.iter().next().unwrap());
+        let census = original_reads(
+            selection,
+            RuleKind::Initial,
+            claim,
+            &Invocation::<(), ()>::InputsOnly,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+        let mut inputs = census.bindings();
+        let receiver = inputs.next().expect("the original receiver binding");
+        assert!(inputs.next().is_none());
+        let domain = package
+            .project_exact_type_bounded(receiver.target(), identities, &bounds, &storage)
+            .unwrap();
+        let condition = census.condition();
+        let boolean = package
+            .project_exact_type_bounded(condition.type_subject(), identities, &bounds, &storage)
+            .unwrap();
         let original = Original {
             claim,
-            selected: MemberOrigin::Invariant(census.iter().next().unwrap()),
+            selected: selection,
             types: Types(identities),
             bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
             reads: [
+                receiver.project(domain.value_type()).unwrap(),
                 ReadSite::project(
-                    receiver,
-                    Phase::Entry,
-                    0,
-                    &input_node.body,
-                    domain.value_type(),
+                    condition.original(), condition.phase(), 0, condition.path(), boolean.value_type(),
                 ),
-                ReadSite::project(claim, Phase::Current, 0, condition, &boolean),
             ],
         };
         let selected = borrowed.member(&original, &bounds, &storage).unwrap();
