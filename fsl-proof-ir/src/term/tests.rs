@@ -125,14 +125,21 @@ impl<'a> PhysicalPlan for TestPlan<'a> {
 struct QualifiedPlan<'a> {
     program: ProgramId,
     encodings: [Encoding<'a, TestAgreementRow>; 1],
+    lemmas: &'a [Receipt],
     _row: &'a TestAgreementRow,
 }
 
 #[derive(Debug)]
-struct TestAgreementRow(u8);
+struct TestAgreementRow(u8, Option<LawId>);
 
-impl PhysicalPlan for QualifiedPlan<'_> {
-    type Source = Member<'static>;
+impl QualifiedEvidence for TestAgreementRow {
+    fn owner_law(&self) -> Option<LawId> {
+        self.1
+    }
+}
+
+impl<'a> PhysicalPlan for QualifiedPlan<'a> {
+    type Source = Member<'a>;
     type Agreement = TestAgreementRow;
     type Invocation = ();
 
@@ -161,7 +168,7 @@ impl PhysicalPlan for QualifiedPlan<'_> {
     }
 
     fn lemmas(&self) -> &[Receipt] {
-        &[]
+        self.lemmas
     }
 }
 
@@ -172,11 +179,19 @@ fn qualified_plan_borrows_its_agreement_only_through_the_existing_slot() {
     let occurrence = selected(&package);
     let domain = ValueType::Boolean;
     let member = Member::inputs(occurrence, &domain);
-    let prepared = Draft::open(&member).finish();
-    let row = TestAgreementRow(7);
+    let mut draft = Draft::open(&member);
+    let owner = draft
+        .builder
+        .law(Law::Builtin(Operator::Read, Profile([1; 32])))
+        .unwrap();
+    let prepared = draft.finish();
+    assert_eq!(prepared.program().law_id(0), Some(owner));
+    assert_eq!(prepared.program().law_id(1), None);
+    let row = TestAgreementRow(7, Some(owner));
     let plan = QualifiedPlan {
         program: prepared.program().id(),
         encodings: [Encoding::Qualified(&row)],
+        lemmas: &[],
         _row: &row,
     };
     let [Encoding::Qualified(qualified)] = plan.encodings() else {
@@ -184,6 +199,79 @@ fn qualified_plan_borrows_its_agreement_only_through_the_existing_slot() {
     };
     assert!(std::ptr::eq(*qualified, &row));
     assert_eq!(qualified.0, 7);
+    assert!(prepared.material(plan).is_ok());
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-6")]
+fn qualified_slot_rejects_swapped_law_owner_and_substituted_dependency() {
+    let package = crate::test_support::checked_package();
+    let occurrence = selected(&package);
+    let domain = ValueType::Boolean;
+    let member = Member::inputs(occurrence, &domain);
+
+    let mut draft = Draft::open(&member);
+    let owner = draft
+        .builder
+        .law(Law::Builtin(Operator::Read, Profile([2; 32])))
+        .unwrap();
+    let prepared = draft.finish();
+
+    let mut other_draft = Draft::open(&member);
+    let other_owner = other_draft
+        .builder
+        .law(Law::Builtin(Operator::Read, Profile([3; 32])))
+        .unwrap();
+    let _other = other_draft.finish();
+
+    let wrong_owner = TestAgreementRow(9, Some(other_owner));
+    let wrong_plan = QualifiedPlan {
+        program: prepared.program().id(),
+        encodings: [Encoding::Qualified(&wrong_owner)],
+        lemmas: &[],
+        _row: &wrong_owner,
+    };
+    assert!(matches!(
+        prepared.material(wrong_plan),
+        Err(Diagnostic {
+            code: DiagnosticCode::ForeignOwner,
+            ..
+        })
+    ));
+
+    let expected = Receipt {
+        subject: [1; 32],
+        policy: [2; 32],
+        artifact: [3; 32],
+        dependencies: Box::new([]),
+    };
+    let substituted = Receipt {
+        subject: [9; 32],
+        policy: [2; 32],
+        artifact: [3; 32],
+        dependencies: Box::new([]),
+    };
+    let mut dependency_draft = Draft::open(&member);
+    let dependency_owner = dependency_draft
+        .builder
+        .law(Law::Builtin(Operator::Read, Profile([4; 32])))
+        .unwrap();
+    dependency_draft.builder.dependencies.push(expected.clone());
+    let dependency_prepared = dependency_draft.finish();
+    let dependency_row = TestAgreementRow(11, Some(dependency_owner));
+    let plan = QualifiedPlan {
+        program: dependency_prepared.program().id(),
+        encodings: [Encoding::Qualified(&dependency_row)],
+        lemmas: std::slice::from_ref(&substituted),
+        _row: &dependency_row,
+    };
+    assert!(matches!(
+        dependency_prepared.material(plan),
+        Err(Diagnostic {
+            code: DiagnosticCode::MissingMember,
+            ..
+        })
+    ));
 }
 
 struct TestEmitter<'a>(std::marker::PhantomData<Member<'a>>);

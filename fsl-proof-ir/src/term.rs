@@ -968,6 +968,17 @@ impl<'a> Program<'a> {
     pub fn laws(&self) -> &[Law<'a>] {
         &self.laws
     }
+    /// The arena-scoped identity of one original law position.
+    pub fn law_id(&self, position: usize) -> Option<LawId> {
+        if position >= self.laws.len() {
+            return None;
+        }
+        let index = u32::try_from(position).ok()?;
+        Some(LawId {
+            arena: self.id.arena,
+            index,
+        })
+    }
     /// Every typed region in arena order.
     pub fn blocks(&self) -> &[Block<'a>] {
         &self.blocks
@@ -1076,6 +1087,21 @@ impl<'a> Program<'a> {
         if plan.encodings().len() != self.laws.len() {
             return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
         }
+        for (index, encoding) in plan.encodings().iter().enumerate() {
+            if let Encoding::Qualified(row) = encoding {
+                let Ok(index) = u32::try_from(index) else {
+                    return Err(Diagnostic::at(DiagnosticCode::Capacity, self.original));
+                };
+                if row.owner_law()
+                    != Some(LawId {
+                        arena: self.id.arena,
+                        index,
+                    })
+                {
+                    return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
+                }
+            }
+        }
         if plan.lemmas() != &*self.dependencies {
             return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
         }
@@ -1172,6 +1198,20 @@ pub enum Encoding<'a, Agreement> {
     Qualified(&'a Agreement),
 }
 
+/// The exact original law position owned by a qualified row in a physical
+/// plan. `LawId` is arena-scoped, so a row cannot be admitted by another
+/// program that happens to have a law at the same ordinal.
+pub trait QualifiedEvidence {
+    /// The original law this typed evidence qualifies.
+    fn owner_law(&self) -> Option<LawId>;
+}
+
+impl QualifiedEvidence for () {
+    fn owner_law(&self) -> Option<LawId> {
+        None
+    }
+}
+
 /// The physical plan borrowed by its matching syntax emitter.
 ///
 /// Each emitter specifies its concrete plan type. A backend that consumes
@@ -1181,7 +1221,7 @@ pub trait PhysicalPlan {
     /// The concrete original member adapter this plan consumes.
     type Source;
     /// The backend's concrete agreement row type.
-    type Agreement;
+    type Agreement: QualifiedEvidence;
     /// The concrete planner's immutable admitted invocation loan.
     type Invocation;
     /// Which original program the backend admitted.

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Borrowed linked-proof selection and the sole FSL-issued agreement row.
 
-use super::{ProviderRequest, ProviderTarget};
+use super::{ProviderAnswer, ProviderRequest, ProviderTarget};
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_proof_ir::term::{LawId, QualifiedEvidence};
 use fsl_replay::outcome::accounting::AccountingRecord;
 use fsl_replay::RecordedWarning;
 use fsl_replay::{
@@ -53,6 +54,9 @@ pub enum ProofJobRefusal {
     /// The FR-331 accounting record is not bound to the selected tool run.
     #[error("the FR-331 accounting record is not bound to this selected tool run")]
     MismatchedTool,
+    /// The provider answer has no exact classified execution attestation.
+    #[error("the provider answer has no exact classified execution attestation")]
+    MismatchedExecution,
 }
 
 /// One borrowed view of an original provider request slot.
@@ -188,12 +192,13 @@ impl<'s, 'r> ProofJob<'s, 'r> {
     /// terminal record and accounting record all remain bound to this job.
     pub fn agreement_row_for_parity(
         &self,
+        owner_law: LawId,
+        answer: &'s ProviderAnswer,
         terminal: &'s TerminalRecord,
-        accounting: &'s AccountingRecord<RecordedWarning>,
         emitted_source: EmittedSourceDigest,
         report: &'s CompositeParityReport,
     ) -> Result<AgreementRow<'s, 'r>, ProofJobRefusal> {
-        self.check_terminal(terminal, accounting)?;
+        self.check_terminal(answer, terminal, emitted_source, report.claim())?;
         check_identity(
             self.item(),
             self.value_limits()?,
@@ -203,10 +208,14 @@ impl<'s, 'r> ProofJob<'s, 'r> {
         if !parity_terminal_matches(report, terminal) {
             return Err(ProofJobRefusal::Unconfirmed);
         }
+        if !parity_verdict_matches(report.result(), &answer.verdict) {
+            return Err(ProofJobRefusal::Unconfirmed);
+        }
         Ok(AgreementRow {
             job: *self,
+            owner_law,
+            answer,
             terminal,
-            accounting,
             emitted_source,
             confirmation: Confirmation::Parity(report),
         })
@@ -219,12 +228,13 @@ impl<'s, 'r> ProofJob<'s, 'r> {
     /// cannot issue one.
     pub fn agreement_row_for_verified(
         &self,
+        owner_law: LawId,
+        answer: &'s ProviderAnswer,
         terminal: &'s TerminalRecord,
-        accounting: &'s AccountingRecord<RecordedWarning>,
         emitted_source: EmittedSourceDigest,
         report: &'s VerifiedShadowReport,
     ) -> Result<AgreementRow<'s, 'r>, ProofJobRefusal> {
-        self.check_terminal(terminal, accounting)?;
+        self.check_terminal(answer, terminal, emitted_source, report.claim())?;
         check_identity(
             self.item(),
             self.value_limits()?,
@@ -234,20 +244,23 @@ impl<'s, 'r> ProofJob<'s, 'r> {
         let VerifiedShadowResult::Proved { success_checks } = report.result() else {
             return Err(ProofJobRefusal::Unconfirmed);
         };
+        if !matches!(answer.verdict, super::ProviderVerdict::Proved) {
+            return Err(ProofJobRefusal::Unconfirmed);
+        }
         let value = terminal.value();
         if value.category() != Category::Success
             || value.proof_basis()
                 != Some(&fsl_replay::ProofBasis::Checks {
                     success_checks: *success_checks,
                 })
-            || value.certification() != Some(fsl_replay::Certification::Certified)
         {
             return Err(ProofJobRefusal::Unconfirmed);
         }
         Ok(AgreementRow {
             job: *self,
+            owner_law,
+            answer,
             terminal,
-            accounting,
             emitted_source,
             confirmation: Confirmation::Verified(report),
         })
@@ -255,21 +268,89 @@ impl<'s, 'r> ProofJob<'s, 'r> {
 
     fn check_terminal(
         &self,
+        answer: &ProviderAnswer,
         terminal: &TerminalRecord,
-        accounting: &AccountingRecord<RecordedWarning>,
+        emitted_source: EmittedSourceDigest,
+        identity: &CompositeIdentity,
     ) -> Result<(), ProofJobRefusal> {
         check_terminal_binding(
             self.index(),
             self.backend(),
             self.request.tool,
             terminal,
-            accounting,
-        )
+            &answer.accounting,
+        )?;
+        let evidence = answer
+            .classified_execution
+            .as_ref()
+            .ok_or(ProofJobRefusal::MismatchedExecution)?;
+        let obligation =
+            fsl_package_base::ObligationIdentity::from_claim_occurrence(self.item().occurrence())
+                .map_err(|_| ProofJobRefusal::MismatchedSource)?;
+        if answer.kind != self.role()
+            || !classified_execution_matches(
+                evidence,
+                answer.kind,
+                self.index(),
+                self.role(),
+                self.backend(),
+                self.request.tool,
+                self.item().occurrence(),
+                &obligation,
+                emitted_source,
+                terminal.value(),
+            )
+            || identity.emitted_source != emitted_source
+        {
+            return Err(ProofJobRefusal::MismatchedExecution);
+        }
+        Ok(())
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classified_execution_matches(
+    evidence: &super::ClassifiedExecutionEvidence,
+    answer_role: Capability,
+    index: RequestIndex,
+    role: Capability,
+    backend: &BackendId,
+    tool: &fsl_replay::outcome::accounting::BackendTool,
+    occurrence: &filament_semantic_value::provenance::OccurrenceKey,
+    obligation: &fsl_package_base::ObligationIdentity,
+    emitted_source: EmittedSourceDigest,
+    terminal: &TerminalValue,
+) -> bool {
+    answer_role == role
+        && evidence.request_index == index
+        && evidence.role == role
+        && evidence.backend == *backend
+        && evidence.tool == *tool
+        && evidence.occurrence == *occurrence
+        && evidence.obligation == *obligation
+        && evidence.emitted_source == emitted_source
+        && terminal_values_equal(&evidence.terminal, terminal)
 }
 
 fn parity_terminal_matches(report: &CompositeParityReport, terminal: &TerminalRecord) -> bool {
     parity_result_matches_terminal(report.result(), report.claim(), terminal)
+}
+
+fn parity_verdict_matches(
+    result: &CompositeParityResult,
+    verdict: &super::ProviderVerdict,
+) -> bool {
+    match result {
+        CompositeParityResult::Agrees { .. } => matches!(verdict, super::ProviderVerdict::Proved),
+        CompositeParityResult::Diverged { .. }
+        | CompositeParityResult::Disagreed
+        | CompositeParityResult::GeneratedFault { .. } => {
+            matches!(verdict, super::ProviderVerdict::Refuted { .. })
+        }
+        CompositeParityResult::RefusedInput(_)
+        | CompositeParityResult::Incomplete { .. }
+        | CompositeParityResult::Refused(_) => false,
+    }
 }
 
 fn parity_result_matches_terminal(
@@ -359,23 +440,25 @@ fn check_terminal_binding(
 /// the existing tool-independent parity or verified-shadow confirmations,
 /// while FR-331 accounting binds the exact tool and version.
 ///
-/// Its fields are private. Callers cannot assemble a success from a terminal
-/// label, a raw witness, or an asserted tool identity; only the issuer above
-/// can bind the original request to the existing replay report and FR-331
-/// terminal/accounting owners.
+/// Its fields are private. The issuer retains the exact provider answer
+/// carrying the in-process execution attestation, then binds it to the
+/// original request, typed replay report, and FR-331 terminal/accounting
+/// owners.
 ///
 /// ```compile_fail,E0451
 /// use fsl_analyze::provider::AgreementRow;
 /// fn forge() {
-///     let _ = AgreementRow { job: todo!(), terminal: todo!(),
-///         accounting: todo!(), confirmation: todo!() };
+///     let _ = AgreementRow { job: todo!(), answer: todo!(),
+///         terminal: todo!(), confirmation: todo!(), owner_law: todo!(),
+///         emitted_source: todo!() };
 /// }
 /// ```
 #[derive(Clone, Copy)]
 pub struct AgreementRow<'s, 'r> {
     job: ProofJob<'s, 'r>,
+    owner_law: LawId,
+    answer: &'s ProviderAnswer,
     terminal: &'s TerminalRecord,
-    accounting: &'s AccountingRecord<RecordedWarning>,
     emitted_source: EmittedSourceDigest,
     confirmation: Confirmation<'s>,
 }
@@ -399,7 +482,7 @@ impl AgreementRow<'_, '_> {
 
     /// The actual tool accounting retained for this terminal.
     pub const fn accounting(&self) -> &AccountingRecord<RecordedWarning> {
-        self.accounting
+        &self.answer.accounting
     }
 
     /// The exact registered tool, including version, that the provider
@@ -438,6 +521,54 @@ impl AgreementRow<'_, '_> {
     pub const fn emitted_source(&self) -> EmittedSourceDigest {
         self.emitted_source
     }
+}
+
+impl QualifiedEvidence for AgreementRow<'_, '_> {
+    fn owner_law(&self) -> Option<LawId> {
+        Some(self.owner_law)
+    }
+}
+
+fn terminal_values_equal(left: &TerminalValue, right: &TerminalValue) -> bool {
+    match (left, right) {
+        (
+            TerminalValue::Proved {
+                basis: left_basis,
+                certification: left_certification,
+            },
+            TerminalValue::Proved {
+                basis: right_basis,
+                certification: right_certification,
+            },
+        ) => left_basis == right_basis && left_certification == right_certification,
+        (TerminalValue::Failed, TerminalValue::Failed) => true,
+        (left, right) => match (left.inconclusive_cause(), right.inconclusive_cause()) {
+            (
+                Some(ReportedInconclusiveCause::Cause(InconclusiveCause::ScalarAgrees(left))),
+                Some(ReportedInconclusiveCause::Cause(InconclusiveCause::ScalarAgrees(right))),
+            ) => scalar_agreements_match(left, right),
+            _ => false,
+        },
+    }
+}
+
+fn scalar_agreements_match(
+    left: &fsl_replay::ScalarAgreement,
+    right: &fsl_replay::ScalarAgreement,
+) -> bool {
+    let (
+        Some(ScalarClaim::CompositeEquality(left_claim)),
+        Some(ScalarClaim::CompositeEquality(right_claim)),
+    ) = (left.claim(), right.claim())
+    else {
+        return false;
+    };
+    let (Some(ScalarOutcome::Equality(left_outcome)), Some(ScalarOutcome::Equality(right_outcome))) =
+        (left.outcome(), right.outcome())
+    else {
+        return false;
+    };
+    left_outcome == right_outcome && composite_identity_matches(left_claim, right_claim)
 }
 
 fn check_identity(
@@ -740,6 +871,176 @@ mod tests {
             ),
             Err(ProofJobRefusal::MismatchedSource)
         );
+    }
+
+    #[test]
+    fn classified_execution_binding_rejects_every_identity_mutation() {
+        use filament_semantic_value::provenance::OccurrenceKey;
+
+        let node = fsl_replay_base::test_support::fixture_node(17);
+        let occurrence = fsl_replay_base::test_support::fixture_origin("claim", 4);
+        let occurrence_key = OccurrenceKey::new(node.clone(), occurrence);
+        let obligation = fsl_package_base::ObligationIdentity::new(node.clone(), None, 4);
+        let index = RequestIndex::new(2);
+        let role = Capability::ValueValidity;
+        let backend = BackendId::new("provider");
+        let tool = BackendTool::new("kani", "0.66.0").expect("tool identity");
+        let digest = EmittedSourceDigest::from_sha256([0x42; 32]);
+        let terminal = || TerminalValue::Proved {
+            basis: fsl_replay::ProofBasis::Checks { success_checks: 3 },
+            certification: fsl_replay::Certification::Trusted,
+        };
+        let make = |index, role, backend, tool, occurrence, obligation, digest, terminal| {
+            super::super::ClassifiedExecutionEvidence::new(
+                index, role, backend, tool, occurrence, obligation, digest, terminal,
+            )
+        };
+        let matches = |evidence: &super::super::ClassifiedExecutionEvidence,
+                       answer_role: Capability| {
+            classified_execution_matches(
+                evidence,
+                answer_role,
+                index,
+                role,
+                &backend,
+                &tool,
+                &occurrence_key,
+                &obligation,
+                digest,
+                &terminal(),
+            )
+        };
+
+        let exact = make(
+            index,
+            role,
+            backend.clone(),
+            tool.clone(),
+            occurrence_key.clone(),
+            obligation.clone(),
+            digest,
+            terminal(),
+        );
+        assert!(matches(&exact, role));
+        assert!(!matches(&exact, Capability::TemporalSatisfaction));
+
+        let mutations = [
+            make(
+                RequestIndex::new(3),
+                role,
+                backend.clone(),
+                tool.clone(),
+                occurrence_key.clone(),
+                obligation.clone(),
+                digest,
+                terminal(),
+            ),
+            make(
+                index,
+                Capability::TemporalSatisfaction,
+                backend.clone(),
+                tool.clone(),
+                occurrence_key.clone(),
+                obligation.clone(),
+                digest,
+                terminal(),
+            ),
+            make(
+                index,
+                role,
+                BackendId::new("other"),
+                tool.clone(),
+                occurrence_key.clone(),
+                obligation.clone(),
+                digest,
+                terminal(),
+            ),
+            make(
+                index,
+                role,
+                backend.clone(),
+                BackendTool::new("kani", "0.67.0").unwrap(),
+                occurrence_key.clone(),
+                obligation.clone(),
+                digest,
+                terminal(),
+            ),
+            make(
+                index,
+                role,
+                backend.clone(),
+                tool.clone(),
+                OccurrenceKey::new(
+                    node.clone(),
+                    fsl_replay_base::test_support::fixture_origin("other", 4),
+                ),
+                obligation.clone(),
+                digest,
+                terminal(),
+            ),
+            make(
+                index,
+                role,
+                backend.clone(),
+                tool.clone(),
+                occurrence_key.clone(),
+                fsl_package_base::ObligationIdentity::new(node.clone(), None, 5),
+                digest,
+                terminal(),
+            ),
+            make(
+                index,
+                role,
+                backend.clone(),
+                tool.clone(),
+                occurrence_key.clone(),
+                obligation.clone(),
+                EmittedSourceDigest::from_sha256([0x43; 32]),
+                terminal(),
+            ),
+            make(
+                index,
+                role,
+                backend.clone(),
+                tool.clone(),
+                occurrence_key.clone(),
+                obligation.clone(),
+                digest,
+                TerminalValue::Proved {
+                    basis: fsl_replay::ProofBasis::Checks { success_checks: 4 },
+                    certification: fsl_replay::Certification::Trusted,
+                },
+            ),
+            make(
+                index,
+                role,
+                backend.clone(),
+                tool.clone(),
+                occurrence_key.clone(),
+                obligation.clone(),
+                digest,
+                TerminalValue::Proved {
+                    basis: fsl_replay::ProofBasis::Checks { success_checks: 3 },
+                    certification: fsl_replay::Certification::Uncertified,
+                },
+            ),
+        ];
+        assert!(mutations.iter().all(|evidence| !matches(evidence, role)));
+    }
+
+    #[test]
+    fn parity_classified_verdict_must_match_the_typed_report_outcome() {
+        let result = CompositeParityResult::Disagreed;
+        assert!(parity_verdict_matches(
+            &result,
+            &super::ProviderVerdict::Refuted {
+                counterexample: Vec::new(),
+            }
+        ));
+        assert!(!parity_verdict_matches(
+            &result,
+            &super::ProviderVerdict::Proved
+        ));
     }
 
     #[test]

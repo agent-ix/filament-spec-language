@@ -49,7 +49,7 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::TerminalRecordCrossCheck;
 use fsl_replay::CertificationPolicy;
 use fsl_replay::ToolFailure;
-use fsl_replay::{DeclineCode, ProofRefusalCause, SolverStatus, TerminalRecord};
+use fsl_replay::{DeclineCode, ProofRefusalCause, SolverStatus, TerminalRecord, TerminalValue};
 pub use fsl_replay::{
     HybridAnswer, HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal,
     UnsupportedConstruct,
@@ -2475,9 +2475,11 @@ pub enum ProviderPluginInput {
 }
 
 /// One provider answer in provider-local request order, carrying the existing
-/// verdict, typed plugin input and shared accounting core together.
+/// verdict, optional in-process runner attestation, typed plugin input and
+/// shared accounting core together.
 #[derive(Debug)]
 pub struct ProviderAnswer {
+    classified_execution: Option<ClassifiedExecutionEvidence>,
     induction: Option<induction::Evidence>,
     temporal_smt: Option<Box<temporal::Contribution>>,
     refinement_smt: Option<Box<refinement::Contribution>>,
@@ -2491,6 +2493,55 @@ pub struct ProviderAnswer {
     accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
     _storage: Option<StorageLease>,
     _assignment_storage: Option<StorageLease>,
+}
+
+/// In-process attestation for one classified execution of the selected
+/// provider member. This is not an FR-331 wire member. The W01 adapter creates
+/// it only after binding its opaque Kani receipt or sealed Verus handoff to
+/// this selected member and the exact staged/emitted bytes. FSL still checks
+/// every field against the borrowed [`ProofJob`], the answer's accounting,
+/// terminal and typed replay report before issuing an agreement row.
+#[derive(Debug)]
+pub struct ClassifiedExecutionEvidence {
+    request_index: RequestIndex,
+    role: Capability,
+    backend: BackendId,
+    tool: fsl_replay::outcome::accounting::BackendTool,
+    occurrence: OccurrenceKey,
+    obligation: fsl_package_base::ObligationIdentity,
+    emitted_source: fsl_replay::EmittedSourceDigest,
+    terminal: TerminalValue,
+}
+
+impl ClassifiedExecutionEvidence {
+    /// Attest one selected-member run at the existing provider boundary.
+    ///
+    /// The caller must construct this only after matching the opaque runner
+    /// receipt to the selected member and exact source artifact. FSL treats
+    /// these fields as provider evidence and checks their identity against the
+    /// original request and terminal; this value adds no transport route.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        request_index: RequestIndex,
+        role: Capability,
+        backend: BackendId,
+        tool: fsl_replay::outcome::accounting::BackendTool,
+        occurrence: OccurrenceKey,
+        obligation: fsl_package_base::ObligationIdentity,
+        emitted_source: fsl_replay::EmittedSourceDigest,
+        terminal: TerminalValue,
+    ) -> Self {
+        Self {
+            request_index,
+            role,
+            backend,
+            tool,
+            occurrence,
+            obligation,
+            emitted_source,
+            terminal,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -2574,6 +2625,7 @@ impl ProviderAnswer {
         verdict: ProviderVerdict,
     ) -> Result<Self, fsl_replay::outcome::accounting::AccountingError> {
         Ok(Self {
+            classified_execution: None,
             kind,
             verdict,
             induction: None,
@@ -2597,6 +2649,15 @@ impl ProviderAnswer {
     #[must_use]
     pub fn with_plugin_input(mut self, plugin: ProviderPluginInput) -> Self {
         self.plugin = Some(plugin);
+        self
+    }
+
+    /// Attach the exact classified execution evidence produced for this
+    /// selected member. FSL validates it against the original request slot,
+    /// accounting and terminal before it can issue an agreement row.
+    #[must_use]
+    pub fn with_classified_execution(mut self, evidence: ClassifiedExecutionEvidence) -> Self {
+        self.classified_execution = Some(evidence);
         self
     }
 
