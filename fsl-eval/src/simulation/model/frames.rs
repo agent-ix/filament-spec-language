@@ -1807,10 +1807,9 @@ pub(super) fn apply_bound(
 }
 
 /// Apply an already restored, typed operation tuple directly. Unlike
-/// [`apply_bound`], this path validates each value against its declared type
-/// and constraints, without constructing the parameter's finite domain.
-/// Replay payloads carry the exact values, so domain enumeration adds no
-/// information here and can reject large integer domains before evaluation.
+/// [`apply_bound`], this path checks each value against its native domain
+/// without enumerating that domain. Replay payloads carry the exact values,
+/// so constructing candidate vectors adds no information here.
 pub(super) fn apply_exact(
     walk: &Walk<'_, '_, '_>,
     row: &Row,
@@ -1828,32 +1827,40 @@ pub(super) fn apply_exact(
     arguments
         .try_reserve_exact(parameters.len())
         .map_err(|_| room_stop::<(String, Value)>(parameters.len()))?;
+    let mut references = Vec::new();
+    references
+        .try_reserve_exact(walk.rows.len())
+        .map_err(|_| room_stop::<ObjectReference>(walk.rows.len()))?;
+    references.extend(walk.rows.iter().map(|row| row.reference.clone()));
     for (position, ((name, value_type), value)) in parameters.iter().zip(values).enumerate() {
-        let admitted = {
-            let ctx = walk.ctx();
-            value_type.admits(value, ctx.bounds(), ctx.builder())
-        }
-        .map_err(ExpansionFailure::from_stop)?;
+        let in_domain = if let Some(domain) = walk.value_domain(value_type, &references)? {
+            domain
+                .index_of(value, &walk.ctx())
+                .map_err(construction_stop)?
+                .is_some()
+        } else {
+            if !matches!(value_type, ValueType::Integer) {
+                false
+            } else {
+                let ctx = walk.ctx();
+                value_type
+                    .admits(value, ctx.bounds(), ctx.builder())
+                    .map_err(ExpansionFailure::from_stop)?
+            }
+        };
+        let in_support = walk
+            .system
+            .probabilistic
+            .support(application.declaring.clone(), &application.name, position)
+            .is_none_or(|support| {
+                support
+                    .items
+                    .iter()
+                    .any(|item| super::probabilistic::same_value(item.value, value))
+            });
+        let admitted = in_domain && in_support;
         if !admitted {
             return Ok(());
-        }
-        if let Some(support) = walk.system.probabilistic.support(
-            application.declaring.clone(),
-            &application.name,
-            position,
-        ) {
-            if !support
-                .items
-                .iter()
-                .any(|item| super::probabilistic::same_value(item.value, value))
-            {
-                return Ok(());
-            }
-        }
-        if let Value::Reference(reference) = value {
-            if !walk.rows.iter().any(|row| row.reference == *reference) {
-                return Ok(());
-            }
         }
         arguments.push((name.clone(), copied(walk, value)?));
     }

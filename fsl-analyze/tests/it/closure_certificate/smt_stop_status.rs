@@ -233,22 +233,44 @@ fn linked_temporal_result(
     property: &str,
     reply: LinkedTemporal,
 ) -> fsl_analyze::analyze::AnalyzeOutcome {
-    use fsl_analyze::analyze::{analyze, AnalyzeRequest, BackendTool, Engine, NegotiatedItem};
-    use fsl_route::{
-        BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
-    };
-
     let world = world(CONTRACT, &[("c", 0)]);
-    let package = crate::counter::bounded_package_with_clauses(
+    let package = std::sync::Arc::new(crate::counter::bounded_package_with_clauses(
         &world.documents.document,
         &[("Bounded", "", property)],
-    );
+    ));
     let source = (crate::counter::unit_text("")
         + &crate::counter::clause_text("Bounded", "", property))
         .replace(
             "filament.temporal.infinite-trace/v1",
             "filament.temporal.event-position.false-extension/v1",
         );
+    linked_temporal_result_in_world(
+        world,
+        package,
+        source,
+        property,
+        reply,
+        3,
+        |value| Some(value <= 3),
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn linked_temporal_result_in_world(
+    world: super::World,
+    package: std::sync::Arc<fsl_package::CheckedPackage>,
+    source: String,
+    property: &str,
+    reply: LinkedTemporal,
+    max_depth: usize,
+    atom: fn(i64) -> Option<bool>,
+    max_candidates: Option<u64>,
+) -> fsl_analyze::analyze::AnalyzeOutcome {
+    use fsl_analyze::analyze::{analyze, AnalyzeRequest, BackendTool, Engine, NegotiatedItem};
+    use fsl_route::{
+        BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
+    };
     let clause = &package.checked().temporal_clauses()[0];
     let claim = fsl_replay::node_occurrence(clause);
     let backend = BackendId::new("smt-fixture");
@@ -290,14 +312,12 @@ fn linked_temporal_result(
     item.backend = Some(backend);
     item.candidates = vec![candidate.clone()];
     item.form = Some(ItemForm::Temporal(TemporalItem {
-        max_depth: Some(3),
+        max_depth: Some(max_depth),
         smt_max_solver_steps: std::num::NonZeroU64::new(1),
         smt_max_solver_time: std::num::NonZeroU64::new(5),
         ..TemporalItem::default()
     }));
-    let letters = crate::counter::Letters {
-        atom: |value| Some(value <= 3),
-    };
+    let letters = crate::counter::Letters { atom };
     let subject = world
         .request_in(
             &package,
@@ -326,6 +346,9 @@ fn linked_temporal_result(
         invocation: None,
     };
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    if let Some(max_candidates) = max_candidates {
+        limits.subject.expansion.max_candidates = max_candidates;
+    }
     assert!(limits.engines.set(
         fsl_foundation::Setting::CertificateCheckMaxCertificateBytes,
         4096
@@ -724,6 +747,81 @@ fn linked_temporal_unbounded_parameter_uses_direct_native_application() {
             r#"{"type":"integer","value":"70000"}"#,
             r#"{"type":"boolean","value":true}"#,
         ]
+    );
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FR-128-AC-20", "FR-315-AC-71")]
+fn linked_temporal_wide_parameter_refutation_settles_and_replays_exactly() {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&crate::counter::document(true)).expect("Counter document");
+    document["types"][0]["constraints"][1]["operands"]["value"] = serde_json::json!("70000");
+    document["types"][1]["operations"]
+        .as_array_mut()
+        .expect("Counter operations")
+        .remove(0);
+    document["types"][1]["operations"][0]["params"][0]["typeRef"] =
+        serde_json::json!("ix://test/counter/Level");
+    let document = serde_json::to_vec(&document).expect("wide parameter document");
+    let body = "post SetTo using v on M::Counter::setTo { self.value = n }\n";
+    let property = "always[0,1] holds(c.value < 70000)";
+    let package = std::sync::Arc::new(crate::counter::bounded_package_with_body_and_clauses(
+        &document,
+        body,
+        &[("Bounded", "", property)],
+    ));
+    let source = (crate::counter::unit_text(
+        &(body.to_owned() + &crate::counter::clause_text("Bounded", "", property)),
+    ))
+    .replace(
+        "filament.temporal.infinite-trace/v1",
+        "filament.temporal.event-position.false-extension/v1",
+    );
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
+    let initial = vec![documents.start("s0", &[("c", 0)])];
+    let world = super::World {
+        package: std::sync::Arc::clone(&package),
+        documents,
+        initial,
+        extra: super::ClosureExtra {
+            body: body.to_owned(),
+            keys: vec!["c"],
+            check_mode: CheckMode::Linked,
+        },
+    };
+    let model = b"sat\n((define-fun h0 () Bool false)\n (define-fun h1 () Bool false)\n (define-fun h2 () Bool true)\n (define-fun s0.c.value () Int 0)\n (define-fun s1.c.value () Int 70000)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
+    let result = linked_temporal_result_in_world(
+        world,
+        package,
+        source,
+        property,
+        LinkedTemporal::Model(model),
+        3,
+        |value| Some(value < 70000),
+        Some(1),
+    );
+    assert!(matches!(result.records[0].value(), TerminalValue::Refuted));
+    let [counterexample] = result.counterexamples.as_slice() else {
+        panic!("the linked settlement retains its one refuted witness");
+    };
+    let fsl_analyze::analyze::Counterexample::Temporal { counterexample, .. } =
+        &counterexample.counterexample
+    else {
+        panic!("the witness is a temporal counterexample");
+    };
+    let [step] = counterexample.prefix.as_slice() else {
+        panic!("the witness replays exactly one step");
+    };
+    assert_eq!(
+        step.transition.arguments(),
+        &[r#"{"type":"integer","value":"70000"}"#]
+    );
+    assert!(
+        step.post_state
+            .as_bytes()
+            .windows(b"70000".len())
+            .any(|window| window == b"70000"),
+        "the replayed post-key retains the wide parameter value"
     );
 }
 

@@ -5,14 +5,13 @@
 //! through `ModelTraceSubject` or, on the reference-literal source route,
 //! through the entry's own argument.
 
+use crate::route::TestRoot;
 use filament_exact::Cancel;
 use filament_semantic_value::model_transition::ModelTransition;
-use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_foundation::diagnostic::Code;
-use fsl_replay_base::test_support::prelude::*;
 use fsl_replay::{
     replay_checked_source_model_trace, replay_model_trace_with_temporal_selections,
     settle_model_check_over_stutter_closure, ClosureRule, ClosureStutter, CounterexampleKind,
@@ -21,6 +20,7 @@ use fsl_replay::{
     ModelTraceValue, ReplayLimits, ReplayRefusal, RunStats, StepSite, TemporalCounterexample,
     TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use crate::counter::{document, document_with_ranged_parameter, subject, value, CONTRACT};
@@ -363,6 +363,151 @@ fn exact_transition_replay_rejects_argument_outside_random_support() {
         .expect("the operation is admitted");
     assert!(cases.steps.is_empty(), "{operation}: {cases:?}");
     assert_eq!(cases.enabled, 0, "{operation}: {cases:?}");
+}
+
+/// Exact replay checks references nested inside optional operation arguments.
+#[trace("FSpec-FR-485-AC-18")]
+#[test]
+fn exact_transition_replay_rejects_nested_option_with_missing_reference() {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&counter::document_with_ranged_parameter())
+            .expect("Counter document");
+    let parameter = &mut document["types"][1]["operations"][1]["params"][0];
+    parameter["typeRef"] = serde_json::json!(format!("ix://{}/Counter", counter::PACKAGE));
+    parameter["nullable"] = serde_json::json!(true);
+    let fixture = crate::liveness_support::fixture(
+        serde_json::to_vec(&document).expect("optional reference document"),
+        "",
+        "",
+        "always eventually holds(c.value = 0)",
+        &[("c", 0)],
+    );
+    let system = system(&fixture);
+    let mut exec = TestRoot::new().exec();
+    let initial = system
+        .try_initial(&mut exec)
+        .expect("the initial state is admitted")[0]
+        .clone();
+    let (_, _, operation) = system
+        .operations()
+        .into_iter()
+        .find(|(_, name, _)| name == "setTo")
+        .expect("setTo is declared");
+    let valid = system
+        .successors(&initial, &mut exec)
+        .expect("the state expands")
+        .successors
+        .into_iter()
+        .find(|(transition, _)| {
+            transition.operation() == operation
+                && serde_json::from_str::<serde_json::Value>(&transition.arguments()[0])
+                    .is_ok_and(|value| value["value"].is_object())
+        })
+        .map(|(transition, _)| transition)
+        .expect("a present optional reference is enabled");
+    let mut argument: serde_json::Value =
+        serde_json::from_str(&valid.arguments()[0]).expect("canonical option argument");
+    fn replace_identity(value: &mut serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Object(fields) => {
+                if fields.get("type").and_then(serde_json::Value::as_str) == Some("reference") {
+                    fields.insert("identity".to_owned(), serde_json::json!("missing"));
+                    return true;
+                }
+                fields.values_mut().any(replace_identity)
+            }
+            serde_json::Value::Array(values) => values.iter_mut().any(replace_identity),
+            _ => false,
+        }
+    }
+    assert!(
+        replace_identity(&mut argument),
+        "the argument contains a reference"
+    );
+    let forged = ModelTransition::new(
+        operation,
+        valid.receiver().map(str::to_owned),
+        vec![serde_json::to_string(&argument).expect("forged option argument")],
+        filament_canonical::Limits::new(u64::MAX),
+    )
+    .expect("the typed argument is a canonical transition");
+    let cases = system
+        .operation_cases_for_transition(&initial, &forged, &|_| true, &mut exec)
+        .expect("exact application checks the supplied transition")
+        .expect("the operation is admitted");
+    assert!(cases.steps.is_empty(), "{cases:?}");
+    assert_eq!(cases.enabled, 0, "{cases:?}");
+}
+
+/// Exact replay admits a state-present subtype reference for a base parameter.
+#[trace("FSpec-FR-485-AC-18")]
+#[test]
+fn exact_transition_replay_admits_reference_to_present_subtype() {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&counter::document_with_ranged_parameter())
+            .expect("Counter document");
+    let counter_type = format!("ix://{}/Counter", counter::PACKAGE);
+    let derived_type = format!("ix://{}/Derived", counter::PACKAGE);
+    document["types"][1]["operations"][1]["params"][0]["typeRef"] = serde_json::json!(counter_type);
+    document["types"][1]["operations"][1]["params"][0]["nullable"] = serde_json::json!(false);
+    document["types"]
+        .as_array_mut()
+        .expect("type declarations")
+        .push(serde_json::json!({
+            "identity": derived_type,
+            "displayName": "Derived",
+            "kind": {"module": counter::PACKAGE, "name": "object_type"},
+            "roles": [],
+            "origin": {"generated": {"generatorIdentity": "Derived", "generatorVersion": "1.0.0", "inputIdentities": ["Derived"]}},
+            "constraints": [], "extensions": [], "unknownPolicy": "reject",
+            "supertypes": [counter_type], "fields": [], "operations": [], "relationships": []
+        }));
+    document["populations"][0]["members"] = serde_json::json!([derived_type]);
+    let mut fixture = crate::liveness_support::fixture(
+        serde_json::to_vec(&document).expect("subtype document"),
+        "",
+        "",
+        "always eventually holds(c.value = 0)",
+        &[],
+    );
+    fixture.initial = vec![fixture.documents.write(
+        "derived-start",
+        counter::PACKAGE,
+        vec![serde_json::json!({
+            "population": format!("ix://{}/counters", counter::PACKAGE),
+            "complete": true,
+            "objects": [{
+                "key": "c", "type": format!("ix://{}/Derived", counter::PACKAGE),
+                "fields": {"value": {"integer": "0"}}
+            }]
+        })],
+    )];
+    fixture.keys = vec!["c"];
+    let system = system(&fixture);
+    let mut exec = TestRoot::new().exec();
+    let initial = system
+        .try_initial(&mut exec)
+        .expect("the subtype initial state is admitted")[0]
+        .clone();
+    let (_, _, operation) = system
+        .operations()
+        .into_iter()
+        .find(|(_, name, _)| name == "setTo")
+        .expect("setTo is declared");
+    let transition = system
+        .successors(&initial, &mut exec)
+        .expect("the subtype state expands")
+        .successors
+        .into_iter()
+        .find(|(transition, _)| transition.operation() == operation)
+        .map(|(transition, _)| transition)
+        .expect("the base-typed parameter accepts the subtype reference");
+    let cases = system
+        .operation_cases_for_transition(&initial, &transition, &|_| true, &mut exec)
+        .expect("exact application checks the supplied transition")
+        .expect("the operation is admitted");
+    assert_eq!(cases.enabled, 1, "{cases:?}");
+    assert_eq!(cases.steps.len(), 1, "{cases:?}");
 }
 
 /// The reference-literal source route, which bypasses `ModelTraceSubject`.
