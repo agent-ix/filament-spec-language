@@ -406,12 +406,7 @@ fn invariant_proof_members_keep_initialization_then_the_checked_operation_order(
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn postcondition_member_joins_the_original_linked_frame() {
     let domain = fixture::document();
-    let mut source = super::package(
-        "post Updated using v on M::ConfigVersion::attemptUpdate { true }\n\
-         abstraction A using v {\n\
-           operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"store\" (n to \"count\" means Integer, m to \"limit\" means Integer);\n\
-         }\n",
-    );
+    let mut source = super::package(super::CLAUSES);
     let (bind_bounds, bind_storage) = limits();
     source
         .bind_abstraction(
