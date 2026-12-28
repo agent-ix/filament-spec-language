@@ -8,7 +8,7 @@ use filament_exact::{
     evaluate_integer_arithmetic, form, Integer, IntegerArithmetic, Stop, Value, ValueType,
 };
 pub use fsl_eval_kernel::collections::{
-    contains, convert, exact_zero, flatten, is_exact_sum, literal, size, sum_exact, Absorbed,
+    contains, convert, exact_zero, flatten, is_exact_sum, literal, size, sum_exact, sum_step, Absorbed,
     Finished, Flow, Iteration, Shape, Spec, ValueCollectionHalt,
 };
 
