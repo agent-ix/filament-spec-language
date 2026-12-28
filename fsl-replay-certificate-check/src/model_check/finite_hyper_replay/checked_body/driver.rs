@@ -27,7 +27,7 @@ use filament_semantic_value::loss::ValueLoss;
 use filament_semantic_value::quantity::UnitScope;
 use filament_semantic_value::quantity::{evaluate_quantity_unit, QuantityOperation};
 use fsl_eval::value::collections::ValueCollectionHalt as CollectionHalt;
-use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Sequence, Shape, Spec};
+use fsl_eval::value::collections::{Absorbed, Iteration, Sequence, Shape, Spec};
 use fsl_eval::value::stop::from_stop as outcome_from_stop;
 use fsl_eval::value::stop::into_stop as outcome_into_stop;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -828,7 +828,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
             }
         }
         match collections::iteration_next(&mut state, self.exec)? {
-            Flow::Exhausted => {
+            None => {
                 if spec.shape == Shape::Query(Visit::Sum)
                     && state.accumulator.is_none()
                     && !collections::is_exact_sum(spec.value_type)
@@ -845,7 +845,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                 let value = collections::iteration_finish(*state, &spec, false, self.exec)?.value;
                 self.push(value);
             }
-            Flow::Visit { element, .. } => {
+            Some(element) => {
                 let body = match node.kind() {
                     NodeKind::Query { slot, body, .. } => {
                         self.frame()?.bind(*slot, element).map_err(Halt::from)?;
