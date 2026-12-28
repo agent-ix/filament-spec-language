@@ -141,6 +141,7 @@ fn selected_model_union_preserves_authored_arm_order_and_payload_owners() {
             )),
             quantity_scope: None,
         };
+        let result_domain = ValueType::Boolean;
         let member = OriginalMember {
             occurrence,
             rule: RuleKind::Function,
@@ -154,7 +155,7 @@ fn selected_model_union_preserves_authored_arm_order_and_payload_owners() {
                     Phase::Entry,
                     0,
                     census.condition().path(),
-                    &ValueType::Boolean,
+                    &result_domain,
                 ),
             ],
             invocation: Invocation::InputsOnly,
