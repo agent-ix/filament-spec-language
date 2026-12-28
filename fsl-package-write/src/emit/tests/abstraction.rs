@@ -639,13 +639,13 @@ fn source_binding_adapters_reach_the_admitted_package() {
     let exported =
         fsl_package_read::export::export_bindings(&emitted.package, &items, &bounds, &storage)
             .expect("the export completes");
-    let bindings = || {
+    let exported_bindings = || {
         exported
             .iter()
             .filter_map(|item| item.as_ref().ok())
             .flat_map(|item| &item.bindings)
     };
-    let checked_frame = bindings()
+    let checked_frame = exported_bindings()
         .find_map(|(key, binding)| match (key, binding) {
             (AbstractionKey::Frame(key), fsl_semantics::check::CheckedBinding::Frame(binding))
                 if key.operation.as_str() == "attemptUpdate" =>
@@ -660,7 +660,7 @@ fn source_binding_adapters_reach_the_admitted_package() {
         "run"
     );
     assert_eq!(checked_frame.adapters.outcomes.as_ref().unwrap().len(), 2);
-    let checked_object = bindings()
+    let checked_object = exported_bindings()
         .find_map(|(key, binding)| match (key, binding) {
             (
                 AbstractionKey::Object(key),
