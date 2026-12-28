@@ -131,10 +131,19 @@ fn prove_observer_acknowledges_the_complete_native_inventory_before_launch() {
 
     for package in [false, true] {
         let mut request = prove_request(package);
+        // Package intake cannot infer whether a missing name denotes one of
+        // the handoff's unnamed claims. Select a known temporal clause with
+        // an inapplicable capability to produce the early Package disposition.
+        let sibling = if package {
+            json!({"claim":"WithinCapacity","kind":"composition"})
+        } else {
+            json!({"claim":"Missing","kind":"value-validity","backend":"opaque"})
+        };
         request["request"]["items"] = json!([
             {"claim":"Positive","kind":"value-validity","backend":"opaque"},
-            {"claim":"Missing","kind":"value-validity","backend":"opaque"}
+            sibling
         ]);
+        let sibling_name = request["request"]["items"][1]["claim"].as_str().unwrap();
         let path = case.json(&format!("observed-{package}.json"), &request);
         let mut pre_engine_item = None;
         for (accept, interrupt) in [
@@ -178,7 +187,7 @@ fn prove_observer_acknowledges_the_complete_native_inventory_before_launch() {
                     );
                     assert!(checked.component_package.is_none());
                     assert_eq!(unresolved.request_index.get(), 1);
-                    assert_eq!(unresolved.claim_name.as_deref(), Some("Missing"));
+                    assert_eq!(unresolved.claim_name.as_deref(), Some(sibling_name));
                     assert!(unresolved.occurrence.is_none());
                     assert!(unresolved.owning_model.is_none());
                     assert!(unresolved.component_package.is_none());
@@ -195,7 +204,10 @@ fn prove_observer_acknowledges_the_complete_native_inventory_before_launch() {
                     accept
                 },
             );
-            assert_eq!(observations, 1);
+            assert_eq!(
+                observations, 1,
+                "package={package}, accept={accept}, interrupt={interrupt:?}, settlement={settled:?}"
+            );
             if let Some((_, expected_source)) = interrupt {
                 let result = settled.expect("the acknowledged interruption settles");
                 let [stopped, sibling] = result.outcome.items() else {

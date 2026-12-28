@@ -223,6 +223,20 @@ impl SettledLedger {
             let request_echo_sha256 = requests
                 .next_if(|request| request["request_index"].as_u64() == u64::try_from(index).ok())
                 .map(|request| {
+                    let current = storage
+                        .bytes()
+                        .checked_add(
+                            own_graph
+                                .as_ref()
+                                .map_or(0, |(_, lease): &(_, StorageLease)| lease.bytes()),
+                        )
+                        .ok_or(RecoveryRefusal::Limit)?;
+                    let echo_storage = reserve_projection_workspace(
+                        structural_echo_workspace(request, 0)?,
+                        current,
+                        ceiling,
+                        exec,
+                    )?;
                     if !held_identity::needs_hold(request) {
                         return canonical_digest(request, bytes);
                     }
@@ -233,7 +247,22 @@ impl SettledLedger {
                     }
                     if own_graph.is_none() {
                         use fsl_package_base::wire_id::BoundedWireGraphError;
-                        own_graph = Some(
+                        let graph_bytes = byte_count(own_package_bytes)?
+                            .checked_mul(64)
+                            .ok_or(RecoveryRefusal::Limit)?;
+                        // Retain a separate lease for the rebuilt index after
+                        // the existing graph reader releases its build scratch.
+                        // The rows, index entries and operand slots are all
+                        // backed by fields in these exact package bytes.
+                        let graph_storage = reserve_projection_workspace(
+                            graph_bytes,
+                            current
+                                .checked_add(echo_storage.bytes())
+                                .ok_or(RecoveryRefusal::Limit)?,
+                            ceiling,
+                            exec,
+                        )?;
+                        own_graph = Some((
                             super::super::DocumentGraphs::of_bytes(
                                 own_package_bytes,
                                 super::super::reference_output::identity_limits(limits),
@@ -248,9 +277,10 @@ impl SettledLedger {
                                     )
                                 }
                             })?,
-                        );
+                            graph_storage,
+                        ));
                     }
-                    let graph = own_graph.as_ref().ok_or(RecoveryRefusal::Inventory)?;
+                    let (graph, _) = own_graph.as_ref().ok_or(RecoveryRefusal::Inventory)?;
                     let held = held_identity::hold(
                         request,
                         graph,
@@ -981,6 +1011,51 @@ fn canonical_digest(value: &Value, max_bytes: u64) -> Result<[u8; 32], RecoveryR
 
 fn byte_count(bytes: &[u8]) -> Result<u64, RecoveryRefusal> {
     u64::try_from(bytes.len()).map_err(|_| RecoveryRefusal::Limit)
+}
+
+fn reserve_projection_workspace(
+    additional: u64,
+    retained: u64,
+    ceiling: RecoveryLimits,
+    exec: &EvalContext<'_>,
+) -> Result<StorageLease, RecoveryRefusal> {
+    if retained
+        .checked_add(additional)
+        .is_none_or(|total| total > ceiling.workspace_bytes)
+    {
+        return Err(RecoveryRefusal::Limit);
+    }
+    exec.builder()
+        .reserve(additional)
+        .map_err(RecoveryRefusal::Stopped)
+}
+
+// Charge the full structural tree before cloning it. Its held encoding is
+// often much smaller, so the terminal wire limit is not a clone allowance.
+fn structural_echo_workspace(value: &Value, depth: u8) -> Result<u64, RecoveryRefusal> {
+    if depth == 96 {
+        return Err(RecoveryRefusal::Limit);
+    }
+    let total = match value {
+        Value::Object(object) => object.iter().try_fold(1_u64, |total, (key, value)| {
+            let child = structural_echo_workspace(value, depth + 1)?;
+            let key_bytes = byte_count(key.as_bytes())?;
+            total
+                .checked_add(child)
+                .and_then(|total| total.checked_add(key_bytes))
+                .ok_or(RecoveryRefusal::Limit)
+        })?,
+        Value::Array(items) => items.iter().try_fold(1_u64, |total, value| {
+            total
+                .checked_add(structural_echo_workspace(value, depth + 1)?)
+                .ok_or(RecoveryRefusal::Limit)
+        })?,
+        Value::String(text) => byte_count(text.as_bytes())?
+            .checked_add(1)
+            .ok_or(RecoveryRefusal::Limit)?,
+        _ => 1,
+    };
+    total.checked_add(240).ok_or(RecoveryRefusal::Limit)
 }
 
 fn spend_wire(remaining: &mut u64, bytes: usize) -> Result<(), RecoveryRefusal> {
