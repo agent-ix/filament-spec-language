@@ -4,9 +4,9 @@
 use filament_contract_model::{CheckedApplicationOperation, LawRole};
 use filament_exact::{
     divide, evaluate_integer_arithmetic, modulo, order_numbers, Bounds, DivisionMember,
-    DivisionProfile, IeeeExactLoss, IeeeFlags, Integer, IntegerArithmetic, IntegerDomain,
-    OrderedOperands, OrderingOperator, Outcome, Refusal, SemanticStop, Stop, StorageBox,
-    StorageBudget, Value, ValueType,
+    DivisionProfile, IeeeExactLoss, IeeeFlags, IntegerArithmetic, IntegerDomain, OrderedOperands,
+    OrderingOperator, Outcome, Refusal, SemanticStop, Stop, StorageBox, StorageBudget, Value,
+    ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -325,10 +325,8 @@ impl ExactApplication {
             }
             (Self::BooleanNot, [Value::Boolean(value)]) => return Ok(Some(Value::Boolean(!value))),
             (Self::CollectionSize, [Value::Collection(collection)]) => {
-                let cardinality = Integer::from(collection.elements().len());
-                return Ok(Some(Value::Integer(
-                    cardinality.checked_copy(bounds, storage)?,
-                )));
+                return fsl_eval_kernel::collections::size(collection, &(bounds, storage))
+                    .map(Some);
             }
             (Self::RationalNarrow, [value @ Value::Rational(_)]) => {
                 let ValueType::Rational(domain) = target else {

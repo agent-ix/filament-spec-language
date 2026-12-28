@@ -2171,6 +2171,7 @@ dependencies = [
  "filament-contract-model",
  "filament-exact",
  "filament-verification-contracts",
+ "fsl-eval-kernel",
  "ix-trace-rs",
  "serde",
  "serde_json",
