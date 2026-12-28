@@ -4,6 +4,7 @@
 mod emission;
 mod hyper;
 mod induction;
+mod proof_job;
 mod refinement;
 mod temporal;
 mod value;
@@ -21,6 +22,7 @@ pub use induction::{
     InductionInvocationEvidence, InductionQueries, InductionQueryPart, InductionSelection,
     InductionSelectionRefusal,
 };
+pub use proof_job::{ProofJob, ProofJobRefusal};
 pub(crate) use refinement::item as refinement_smt_item;
 pub use refinement::{
     RefinementSmtFailure, RefinementSmtInvocationEvidence, RefinementSmtQuery,
@@ -47,7 +49,7 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::TerminalRecordCrossCheck;
 use fsl_replay::CertificationPolicy;
 use fsl_replay::ToolFailure;
-use fsl_replay::{DeclineCode, ProofRefusalCause, SolverStatus, TerminalRecord};
+use fsl_replay::{DeclineCode, ProofRefusalCause, SolverStatus, TerminalRecord, TerminalValue};
 pub use fsl_replay::{
     HybridAnswer, HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal,
     UnsupportedConstruct,
@@ -630,11 +632,16 @@ pub struct ProviderRequest<'r> {
     targets: Vec<ProviderTarget<'r>>,
     /// Caller's explicit case ceiling for each value item, by local index.
     value_max_cases: BTreeMap<RequestIndex, std::num::NonZeroU64>,
+    /// The native replay limits retained with each original value target.
+    value_limits: BTreeMap<RequestIndex, filament_exact::ValueLimits>,
     smt_run: Vec<fsl_replay::SmtRunLimits>,
     /// Original native checker ceilings for selected induction items.
     induction_check: BTreeMap<RequestIndex, fsl_replay::CertificateCheckLimits>,
     manifest: Vec<&'r BackendDescriptor>,
     descriptor: &'r BackendDescriptor,
+    /// The exact registered tool identity paired with `descriptor`; it is
+    /// retained in-process and is not an additional FR-331 request member.
+    tool: &'r fsl_replay::outcome::accounting::BackendTool,
     limits: ProviderLimits,
     /// The package's dependency closure, each after the dependencies it
     /// imports (FSpec FR-331 `request.dependencies`).
@@ -2488,9 +2495,11 @@ pub enum ProviderPluginInput {
 }
 
 /// One provider answer in provider-local request order, carrying the existing
-/// verdict, typed plugin input and shared accounting core together.
+/// verdict, optional in-process runner attestation, typed plugin input and
+/// shared accounting core together.
 #[derive(Debug)]
 pub struct ProviderAnswer {
+    classified_execution: Option<ClassifiedExecutionEvidence>,
     induction: Option<induction::Evidence>,
     temporal_smt: Option<Box<temporal::Contribution>>,
     refinement_smt: Option<Box<refinement::Contribution>>,
@@ -2504,6 +2513,74 @@ pub struct ProviderAnswer {
     accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
     _storage: Option<StorageLease>,
     _assignment_storage: Option<StorageLease>,
+}
+
+/// Crate-private projection of one selected provider execution. This is not
+/// an FR-331 wire member and is not itself a sealed linked-run capability.
+/// Production issuance must come from the existing linked execution path
+/// after the runner's selected-member/staging observation and FSL's typed
+/// recheck are joined under the original proof budget. That combined
+/// capability is not available on current main yet.
+#[derive(Debug)]
+pub(crate) struct ClassifiedExecutionEvidence {
+    owner_law: fsl_proof_ir::term::LawId,
+    fields: ClassifiedExecutionFields,
+}
+
+/// The non-law fields that bind one classified result to its provider slot.
+/// Kept separately so unit tests can cover these bindings without forging the
+/// reader-owned, arena-scoped `LawId` carried by `ClassifiedExecutionEvidence`.
+#[derive(Debug)]
+pub(crate) struct ClassifiedExecutionFields {
+    request_index: RequestIndex,
+    role: Capability,
+    backend: BackendId,
+    tool: fsl_replay::outcome::accounting::BackendTool,
+    occurrence: OccurrenceKey,
+    obligation: fsl_package_base::ObligationIdentity,
+    emitted_source: fsl_replay::EmittedSourceDigest,
+    terminal: TerminalValue,
+}
+
+impl ClassifiedExecutionFields {
+    /// Retain the non-law identity for one selected-member run.
+    ///
+    /// These fields remain provider evidence and are not a sealed execution
+    /// capability until the opaque runner receipt and admitted owner law are
+    /// joined at the existing provider boundary.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        request_index: RequestIndex,
+        role: Capability,
+        backend: BackendId,
+        tool: fsl_replay::outcome::accounting::BackendTool,
+        occurrence: OccurrenceKey,
+        obligation: fsl_package_base::ObligationIdentity,
+        emitted_source: fsl_replay::EmittedSourceDigest,
+        terminal: TerminalValue,
+    ) -> Self {
+        Self {
+            request_index,
+            role,
+            backend,
+            tool,
+            occurrence,
+            obligation,
+            emitted_source,
+            terminal,
+        }
+    }
+}
+
+impl ClassifiedExecutionEvidence {
+    /// Seal the selected-member fields to their admitted, per-use owner law.
+    /// `LawId` is arena-scoped and must not enter reusable row identity.
+    pub(crate) fn new(
+        owner_law: fsl_proof_ir::term::LawId,
+        fields: ClassifiedExecutionFields,
+    ) -> Self {
+        Self { owner_law, fields }
+    }
 }
 
 #[derive(Debug)]
@@ -2587,6 +2664,7 @@ impl ProviderAnswer {
         verdict: ProviderVerdict,
     ) -> Result<Self, fsl_replay::outcome::accounting::AccountingError> {
         Ok(Self {
+            classified_execution: None,
             kind,
             verdict,
             induction: None,
@@ -2610,6 +2688,18 @@ impl ProviderAnswer {
     #[must_use]
     pub fn with_plugin_input(mut self, plugin: ProviderPluginInput) -> Self {
         self.plugin = Some(plugin);
+        self
+    }
+
+    /// Attach the exact classified execution evidence produced for this
+    /// selected member. FSL validates it against the original request slot,
+    /// accounting and terminal before it can issue an agreement row.
+    #[must_use]
+    pub(crate) fn with_classified_execution(
+        mut self,
+        evidence: ClassifiedExecutionEvidence,
+    ) -> Self {
+        self.classified_execution = Some(evidence);
         self
     }
 
@@ -3957,6 +4047,7 @@ pub(crate) fn settle_items(
         let mut routed = Vec::new();
         let mut targets = Vec::new();
         let mut value_max_cases = BTreeMap::new();
+        let mut value_limits = BTreeMap::new();
         let mut smt_run = Vec::new();
         let mut induction_check = BTreeMap::new();
         let mut indices = Vec::new();
@@ -3981,6 +4072,9 @@ pub(crate) fn settle_items(
                     }
                     if let Some(limit) = work.value_max_cases {
                         value_max_cases.insert(local.index(), limit);
+                    }
+                    if let ProviderSelection::Value(_, limits) = &work.selection {
+                        value_limits.insert(local.index(), *limits);
                     }
                     routed.push(local);
                     targets.push(target);
@@ -4212,10 +4306,12 @@ pub(crate) fn settle_items(
             items: routed,
             targets,
             value_max_cases,
+            value_limits,
             smt_run,
             induction_check,
             manifest: engines.registrations().collect(),
             descriptor: engine.descriptor(),
+            tool: engine.tool(),
             limits,
             exec: exec.execution(),
             wire,

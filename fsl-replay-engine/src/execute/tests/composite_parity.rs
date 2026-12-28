@@ -21,7 +21,7 @@ use fsl_replay_base::witness::{WitnessField, WitnessSlot};
 use crate::scalar::ScalarAgreementView;
 use crate::composite::parity::{identity_tie, parity_preimage};
 use crate::composite::{CompositeParityReport, CompositeParityResult, IncompleteStage, VerifiedShadowReport, VerifiedShadowResult};
-use crate::scalar::{CompositeParityClaim, EqualityOutcome, FalsifiedParity, NativeCause, NativeParityObservation, Refinement, VerifiedShadow};
+use crate::scalar::{CompositeParityClaim, EmittedSourceDigest, EqualityOutcome, FalsifiedParity, NativeCause, NativeParityObservation, Refinement, VerifiedShadow};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{SuppliedLimitKind, SuppliedLimits};
 
@@ -291,6 +291,7 @@ impl Unit {
             obligation_kind: "bounded_shadow".to_owned(),
             harness_bounds,
             limits: fsl_replay_base::limits::default_value_limits(),
+            emitted_source: Some(EmittedSourceDigest::from_sha256([0x53; 32])),
         }
     }
 
@@ -762,6 +763,7 @@ fn tc_907_the_common_steps_refuse_for_both_entries() {
                     .map(FixtureCheckedCopy::fixture_copy)
                     .collect(),
                 limits: claim.limits,
+                emitted_source: claim.emitted_source,
             },
             FalsifiedParity {
                 operands,
@@ -851,6 +853,28 @@ fn tc_907_a_covering_harness_proves() {
         })
         .collect();
     proved(&settle(&unit, "c", bounds, vec![], exhausted));
+}
+
+/// A pre-run claim can name its semantic obligation before a proof artifact
+/// exists. Receipt issuance later requires the exact staged-source digest.
+#[trace("TC-907", "IR-1701")]
+#[test]
+fn verified_shadow_claim_keeps_source_digest_absent_until_receipt_issuance() {
+    let unit = unit();
+    let mut claim = unit.claim("f", EqualityOperator::Equal, unit.covering());
+    claim.emitted_source = None;
+    let wire = unit.wire("f", &claim, vec![]);
+    let report = settle_verified_shadow_with_input(
+        wire,
+        claim,
+        verified(4, Refinement::Exhausted),
+        ReplayLimits::default(),
+    );
+    assert_eq!(report.claim().emitted_source, None);
+    assert!(matches!(
+        report.result(),
+        VerifiedShadowResult::Proved { success_checks: 4 }
+    ));
 }
 
 /// FR-358-AC-5 (TC-907 step 5): evidence short of covering the claim's
@@ -1467,6 +1491,7 @@ fn tc_907_a_tampered_obligation_identity_refuses() {
             })
             .collect(),
         limits: claim.limits,
+        emitted_source: claim.emitted_source,
     };
     let report = replay_composite_parity_with_input(
         wire.fixture_copy(),
@@ -1711,6 +1736,7 @@ fn tc_907_every_outcome_carries_the_full_claim() {
                 })
                 .collect(),
             limits: claim.limits,
+            emitted_source: claim.emitted_source,
         };
         let obligation = wire.obligation_identity.clone();
         let report = replay_composite_parity_with_input(
@@ -1783,6 +1809,7 @@ fn tc_907_every_outcome_carries_the_full_claim() {
                 })
                 .collect(),
             limits: claim.limits,
+            emitted_source: claim.emitted_source,
         };
         let mut wire = unit.wire("f", &claim, vec![]);
         if refuse {

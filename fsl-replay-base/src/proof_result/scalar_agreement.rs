@@ -15,8 +15,9 @@ use ix_trace_rs::implements;
 mod composite;
 
 pub use composite::{
-    CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome, FalsifiedParity,
-    NativeCause, NativeParityObservation, Refinement, VerifiedShadow,
+    CompositeEvidence, CompositeIdentity, CompositeParityClaim, EmittedSourceDigest,
+    EqualityOutcome, FalsifiedParity, NativeCause, NativeParityObservation, Refinement,
+    VerifiedShadow,
 };
 /// An upper bound on the bytes of `value`'s canonical decimal spelling, read
 /// from its magnitude: no spelling is built to measure it.

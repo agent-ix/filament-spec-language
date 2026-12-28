@@ -1307,6 +1307,7 @@ dependencies = [
  "fsl-monitor",
  "fsl-package",
  "fsl-package-base",
+ "fsl-proof-ir",
  "fsl-proptest-policy",
  "fsl-replay",
  "fsl-replay-base",

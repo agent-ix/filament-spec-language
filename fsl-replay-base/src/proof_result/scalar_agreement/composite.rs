@@ -79,6 +79,26 @@ pub enum Refinement {
     Disagreed,
 }
 
+/// SHA-256 identity of the producer-retained emitted source artifact.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EmittedSourceDigest([u8; 32]);
+
+impl EmittedSourceDigest {
+    /// The SHA-256 identity of the exact retained emitted source artifact.
+    ///
+    /// This is an in-process identity supplied by the producer from the
+    /// artifact it retained for execution. It is not a digest of the checked
+    /// FSL package or of a legacy selector/record.
+    pub const fn from_sha256(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    /// The exact emitted-source SHA-256 bytes.
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
 /// A composite equality-parity claim (FR-358): what CG FR-033 builds for a
 /// `bounded_shadow` item, field for field.
 #[derive(Debug)]
@@ -100,6 +120,10 @@ pub struct CompositeParityClaim {
     /// The accounting limits the exact evaluation runs under, retained from
     /// the proving run.
     pub limits: ValueLimits,
+    /// SHA-256 identity of the exact retained emitted source artifact, once
+    /// the proof runner has retained it. A pre-run claim carries `None`; a
+    /// classified execution receipt must bind `Some` to the staged bytes.
+    pub emitted_source: Option<EmittedSourceDigest>,
 }
 
 /// The falsified item's evidence: the operands CG decoded from the
@@ -191,6 +215,9 @@ pub struct CompositeIdentity {
     pub evidence: CompositeEvidence,
     /// The limits the exact evaluation runs under.
     pub limits: ValueLimits,
+    /// SHA-256 identity of the exact retained emitted source artifact, when
+    /// the claim's proof artifact was available to this report.
+    pub emitted_source: Option<EmittedSourceDigest>,
     /// The FR-070 text bytes of a falsified item's operands, counted under
     /// the caller's bounds when the identity was built.
     operand_text_bytes: usize,
@@ -240,6 +267,7 @@ impl CompositeIdentity {
             harness_bounds,
             evidence,
             limits: claim.limits,
+            emitted_source: claim.emitted_source,
             operand_text_bytes,
         })
     }
@@ -248,7 +276,7 @@ impl CompositeIdentity {
     /// the obligation and node identities, the kind, the bounds and
     /// the operands.
     pub(crate) fn measured_bytes(&self) -> usize {
-        2 * 32
+        3 * 32
             + self.occurrence.role().as_str().len()
             + self.obligation_kind.len()
             + self

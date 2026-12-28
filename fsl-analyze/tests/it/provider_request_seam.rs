@@ -17,6 +17,12 @@ const PROVIDER: &str = "fsl.test-recording-provider";
 struct Seen {
     calls: usize,
     complete: Vec<Option<CompleteRequest>>,
+    proof_jobs: Vec<(
+        u64,
+        filament_checked::model::capability::Capability,
+        Vec<u8>,
+        bool,
+    )>,
 }
 /// The FR-331 members FR-950 requires the request to carry.
 #[derive(Debug)]
@@ -59,9 +65,38 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
             let mut seen = self.0.lock().expect("the record lock");
             seen.calls += 1;
             seen.complete.push(complete(request));
+            for item in request.items() {
+                let job = fsl_analyze::provider::ProofJob::try_new(request, item.index())
+                    .expect("the proof job binds the original target");
+                assert_eq!(job.item().occurrence(), job.target().claim());
+                assert_eq!(job.item().kind(), job.role());
+                assert!(job.max_cases().get() > 0);
+                assert_eq!(
+                    job.value_limits()
+                        .expect("the selected value target has its original limits"),
+                    &fsl_replay_base::limits::default_value_limits()
+                );
+                let missing = fsl_analyze::provider::ProofJob::try_new(
+                    request,
+                    fsl_foundation::RequestIndex::new(item.index().get().saturating_add(10_000)),
+                );
+                assert!(matches!(
+                    missing,
+                    Err(fsl_analyze::provider::ProofJobRefusal::MissingItem)
+                ));
+                seen.proof_jobs.push((
+                    u64::try_from(job.index().get()).expect("request index fits wire count"),
+                    job.role(),
+                    job.package_bytes().to_vec(),
+                    job.dependencies().is_empty(),
+                ));
+            }
             crate::provider_test_support::answers(
                 request,
-                request.items().iter().map(|_| fsl_analyze::provider::ProviderVerdict::Proved),
+                request
+                    .items()
+                    .iter()
+                    .map(|_| fsl_analyze::provider::ProviderVerdict::Proved),
             )
         })
     }
@@ -129,4 +164,11 @@ fn the_provider_receives_the_complete_request_analyze_built() {
     assert_eq!(complete.request_indexes, vec![0], "only the routed item");
     assert_eq!(complete.manifest_backend, PROVIDER);
     assert_eq!(complete.deadline_ms, 600_000, "FR-287's default deadline");
+    assert_eq!(seen.proof_jobs.len(), 1);
+    assert_eq!(seen.proof_jobs[0].0, 0);
+    assert!(!seen.proof_jobs[0].2.is_empty());
+    assert!(
+        seen.proof_jobs[0].3,
+        "the fixture has no package dependencies"
+    );
 }
