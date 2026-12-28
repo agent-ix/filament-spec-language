@@ -49,18 +49,40 @@ fn authored_quantity_conversion_distinguishes_the_wrong_addend() {
             panic!("{path}: strict IR admission failed: {read:?}");
         };
         let nodes = &package.resolved_graph().nodes;
-        assert_eq!(
-            nodes
+        assert!(nodes.iter().any(|node| matches!(
+            &node.body,
+            CheckedTerm::Application { operation, .. }
+                if operation.identity() == Some("filament.op.quantity.add")
+        )));
+        let wire: serde_json::Value = serde_json::from_slice(emitted.package().bytes()).unwrap();
+        let wire_nodes = wire["semantic_graph"]["nodes"].as_array().unwrap();
+        let application = |identity| {
+            wire_nodes
                 .iter()
-                .filter(|node| matches!(
-                    &node.body,
-                    CheckedTerm::Application { operation, .. }
-                        if operation.identity() == Some("filament.op.quantity.convert")
-                ))
-                .count(),
-            2,
-            "{path}: the graph retains both explicit conversion directions",
-        );
+                .filter(move |node| node["body"]["operation"]["identity"] == identity)
+        };
+        let equality = application("filament.op.quantity.eq")
+            .next()
+            .expect("emitted quantity equality");
+        let conversions: Vec<_> = application("filament.op.quantity.convert").collect();
+        assert_eq!(conversions.len(), 2);
+        let outer_id = &equality["body"]["arguments"][0]["target"];
+        let outer = conversions
+            .iter()
+            .find(|node| &node["node_id"] == outer_id)
+            .unwrap();
+        let inner_id = &outer["body"]["arguments"][0]["target"];
+        let inner = conversions
+            .iter()
+            .find(|node| &node["node_id"] == inner_id)
+            .unwrap();
+        assert_ne!(inner["semantic_type"], outer["semantic_type"]);
+        for conversion in conversions {
+            assert_eq!(
+                conversion["body"]["operation"]["mode"],
+                serde_json::json!({"kind": "rounding", "value": "exact"})
+            );
+        }
 
         let function = nodes
             .iter()
