@@ -109,7 +109,7 @@ pub fn admit_native_snapshot(
     let types = model.type_environment();
     let scope = &original.environment;
     let mut rows = Vec::new();
-    let _rows = reserve(&mut rows, candidate.objects.len(), storage)?;
+    let row_storage = reserve(&mut rows, candidate.objects.len(), storage)?;
     let mut listed = Listed::new();
     let mut sizes = BTreeMap::new();
     let mut members = BTreeMap::new();
@@ -409,6 +409,13 @@ pub fn admit_native_snapshot(
     }
     let dependency_closures =
         reference_closures(scope, edges.as_slice(), bounds, &mut summary_storage)?;
+    // The semantic owner consumes the attribute rows to build another
+    // representation of the same named slots. Keep the admitted slot and
+    // object charges for the lifetime of that exact candidate environment.
+    summary_storage.merge(row_storage).map_err(|_| capacity())?;
+    summary_storage
+        .merge(object_slots)
+        .map_err(|_| capacity())?;
     let mut references = Vec::new();
     let reference_slots = reserve(&mut references, candidate.objects.len(), storage)?;
     summary_storage
