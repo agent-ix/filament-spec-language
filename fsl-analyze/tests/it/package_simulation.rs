@@ -115,6 +115,16 @@ fn simulation_package_preserves_whole_source_result_and_exit() {
         members["limits"] = limits;
         let path = counter_request_with(&ws, &bounded(), members);
         let source = analyze(&path);
+        if case == "sample" {
+            let uncached =
+                fsl_eval::simulation::with_uncached_sampled_model_runs(|| analyze(&path));
+            assert_eq!(source.exit, uncached.exit, "memoized and uncached exit");
+            assert_eq!(
+                serde_json::to_vec(source.document()).expect("memoized document serializes"),
+                serde_json::to_vec(uncached.document()).expect("uncached document serializes"),
+                "memoized and uncached Analyze document bytes"
+            );
+        }
         if index == 1 {
             assert_eq!(
                 label(&source.item(0)),

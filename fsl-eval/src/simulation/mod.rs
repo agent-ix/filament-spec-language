@@ -43,8 +43,11 @@ mod subject;
 #[cfg(feature = "test-support")]
 mod test_probe;
 #[cfg(feature = "test-support")]
+pub(crate) use test_probe::sampled_model_runs_are_uncached;
+#[cfg(feature = "test-support")]
 pub use test_probe::{
-    observe_explorer_retention, with_seen_set_probe, Packing, RetentionCounts, SeenSetProbe,
+    observe_explorer_retention, with_seen_set_probe, with_uncached_sampled_model_runs, Packing,
+    RetentionCounts, SeenSetProbe,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_route;

@@ -7780,6 +7780,10 @@ fn sample_model_runs_observed(
     ctx: &mut EvalContext<'_>,
 ) -> Result<SampledDraw, NotSimulated> {
     let memo = WalkMemo::new();
+    #[cfg(feature = "test-support")]
+    let memo = (!super::sampled_model_runs_are_uncached()).then_some(&memo);
+    #[cfg(not(feature = "test-support"))]
+    let memo = Some(&memo);
     sample_model_runs_observed_with_memo(
         system,
         position_limit,
@@ -7787,7 +7791,7 @@ fn sample_model_runs_observed(
         runs,
         poll,
         observer,
-        Some(&memo),
+        memo,
         ctx,
     )
 }

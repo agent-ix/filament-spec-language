@@ -1563,7 +1563,7 @@ fn sampled_walk_memo_performance() {
             None,
         ),
         (
-            "low-reuse-8x32-16k-bound",
+            "low-reuse-8x32-1m-bound",
             &low_reuse,
             SampledRuns {
                 seed: 719,
@@ -1625,7 +1625,7 @@ fn sampled_walk_memo_performance() {
         let lookup_count = stats.hits.saturating_add(stats.misses);
         let hit_ratio = f64::from(u32::try_from(stats.hits).unwrap_or(u32::MAX))
             / f64::from(u32::try_from(lookup_count.max(1)).unwrap_or(u32::MAX));
-        if name == "low-reuse-8x32-16k-bound" {
+        if name == "low-reuse-8x32-1m-bound" {
             assert!(stats.hits > 0, "the richer control has reusable states");
             assert!(
                 stats.refused_admissions > 0,
@@ -1813,6 +1813,16 @@ fn sampled_undefined_invariant_finding_matches_the_uncached_route() {
     use filament_semantic_value::checking::CheckMode;
 
     let mut model = world::link();
+    model.body = model
+        .body
+        .replace(
+            "not self.delivered and self.attempts < 2",
+            "self.attempts < 2",
+        )
+        .replace(
+            "terminal Stop using v on M when { self.delivered or self.attempts = 2 };\n",
+            "",
+        );
     model.body.push_str(
         "function quotient using v(divisor: Integer): Integer pure { 2 div divisor }\n\
          invariant Uncertain using v on M::Msg at current { quotient(0) > 0 }\n",
@@ -1859,9 +1869,9 @@ fn sampled_undefined_invariant_finding_matches_the_uncached_route() {
     assert_eq!(cached.coverage.states, uncached.coverage.states);
     assert_eq!(cached.coverage.transitions, uncached.coverage.transitions);
     assert_eq!(cached.coverage.choices, uncached.coverage.choices);
-    assert!(
-        cached.coverage.choices > 0,
-        "the one-step horizon has a choice"
+    assert_eq!(
+        cached.coverage.choices, 2,
+        "initial and horizon states choose"
     );
     assert_eq!(cached.stopped, uncached.stopped);
     assert_eq!(cached.stop_limits, uncached.stop_limits);
@@ -1869,11 +1879,19 @@ fn sampled_undefined_invariant_finding_matches_the_uncached_route() {
     let (actual, expected) = (&cached.traces[0], &uncached.traces[0]);
     assert_eq!(actual.initial, expected.initial);
     assert_eq!(actual.steps, expected.steps);
+    assert_eq!(
+        actual.steps.len(),
+        1,
+        "the sampled walk reaches its horizon"
+    );
     assert_eq!(actual.findings.len(), expected.findings.len());
-    assert!(actual.findings.iter().any(|entry| entry
-        .findings
-        .iter()
-        .any(|finding| matches!(finding, ModelFinding::InvariantUndetermined { .. }))));
+    assert!(actual.findings.iter().any(|entry| {
+        entry.depth == 1
+            && entry
+                .findings
+                .iter()
+                .any(|finding| matches!(finding, ModelFinding::InvariantUndetermined { .. }))
+    }));
     assert_eq!(memo.ordered_cache_stats().hits, 0);
     assert!(memo.ordered_cache_stats().misses > 0);
     for (actual, expected) in actual.findings.iter().zip(&expected.findings) {
