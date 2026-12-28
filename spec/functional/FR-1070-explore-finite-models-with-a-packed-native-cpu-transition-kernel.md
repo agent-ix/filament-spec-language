@@ -481,16 +481,27 @@ encodes, merge comparisons, and high-water marks separately from logical
 charges and output counts, so regeneration and moved work are visible.
 
 One stop arbiter SHALL choose the authoritative stop for the EN-1 search.
-It SHALL map native capacity stops, existing candidate/charge failures, and
-cancellation to the existing serial candidate and charge order, then apply
-FR-101-AC-18's same-logical-allowance and canonical-head-denial precedence and
-FR-101-AC-19's cancellation checkpoint parity and FR-1071-AC-5's earlier
-canonical finding/stop/failure precedence. FR-1070 adds no tie priority among
-those stop sources: at the same canonical logical position, the existing
-FR-101 rules are authoritative, and the stop outcome SHALL retain
-their original selected cause and position instead of using tile completion
-order. The arbiter SHALL freeze new authoritative evaluation once it selects
-the stop. Work already in flight may finish privately as speculation, but its
+It SHALL map events to the existing serial candidate and charge order and
+apply FR-101-AC-18's same-logical-allowance and canonical-head-denial
+precedence, FR-101-AC-19's cancellation checkpoint parity, and FR-1071-AC-5's
+earlier canonical finding/stop/failure precedence. At each existing FR-101
+cancellation checkpoint that coincides with a candidate resource preflight,
+the arbiter SHALL observe cancellation first. If cancellation is not present,
+it SHALL preflight capacity in this fixed `NativeExecutionLimitsV1` field
+order: `candidate_tile_rows`, `candidate_tile_bytes`, `staged_output_slots`,
+`staged_output_bytes`, `merge_workspace_bytes`, `parent_task_descriptors`.
+When multiple capacities fail at that preflight, the first denied field in
+this order supplies the single capacity stop. No candidate is evaluated
+between the cancellation observation and capacity preflight. Existing serial
+candidate charges and failures retain their ordering at all earlier canonical
+logical positions; resource preflight neither repeats nor advances that
+logical accounting. Existing FR-101/FR-1071 precedence chooses among already
+observed logical outcomes, and this fixed order only resolves simultaneous
+resource denials at one preflight. The selected stop's original cause and
+position SHALL not depend on physical tile completion order.
+
+The arbiter SHALL freeze new authoritative evaluation once it selects the
+stop. Work already in flight may finish privately as speculation, but its
 events, charges, findings, edges, and discoveries SHALL not be published or
 settled after the stop; no new candidate evaluation may begin after selection.
 
@@ -609,7 +620,7 @@ common stop record and the setting name listed above.
 | FR-1070-AC-12 | Resident advancement returns a versioned receipt with committed ranges, event/post counts, disposition, stop details, and high-water marks; split and unsplit resident runs preserve the same ordered reference result. | Test |
 | FR-1070-AC-13 | Before a route switch, the published restoration matrix demonstrates FR-101 typed-state/key, canonical-byte, identity, order, and provenance restoration, and names the exact CPU/PTX/reference routes and their admission status. | Inspection |
 | FR-1070-AC-14 | Vary one parent's fanout and empty-parent count independently, including a reversed diamond and cancellation inside every candidate tile. Candidate-tile rows/bytes, staged-output slots/bytes, merge workspace, and outstanding parent/task descriptors stay within their independent limits; the earliest unfinished canonical tile retains its progress resources even when later parents complete first. Split, regenerated, and unsplit runs preserve the full-parent barrier, FR-181 edge order, original logical charges, exact stop identity under the FR-101-AC-18/19 arbiter, first parents, frontier, findings, open/closed status, result/evidence/replay/certificate bytes, and publish no duplicate events, findings, output slots, or discoveries; preparation and admission stops follow their distinct discard/prefix rules. Physical reevaluation, key encoding, merge work, pinned parent/key/diagnostic/continuation bytes, and all resource high-water marks are measured separately. | Test |
-| FR-1070-AC-15 | Force reversed physical completion while later parent output slots are full; the earliest unfinished canonical tile still progresses within its reserved resources and the settled result equals the serial run. Separately cancel at matched canonical logical checkpoints during preparation and admission and compare exact charge deltas, authoritative stop record, frontier, graph evidence, and prefix. Run same-budget parity separately from subminimum-capacity cases; only the latter may produce a capacity stop. Private work already in flight at the selected stop cannot publish effects, and no new evaluation starts after stop selection. | Test |
+| FR-1070-AC-15 | Force reversed physical completion while later parent output slots are full; the earliest unfinished canonical tile still progresses within its reserved resources and the settled result equals the serial run. Separately cancel at matched canonical logical checkpoints during preparation and admission and compare exact charge deltas, authoritative stop record, frontier, graph evidence, and prefix. At one preflight, deny two or more capacity fields and verify the first field in `NativeExecutionLimitsV1` order wins; request cancellation at the same checkpoint and verify it wins before preflight. Run same-budget parity separately from subminimum-capacity cases; only the latter may produce a capacity stop. Private work already in flight at the selected stop cannot publish effects, and no new evaluation starts after stop selection. | Test |
 
 ## Dependencies
 
