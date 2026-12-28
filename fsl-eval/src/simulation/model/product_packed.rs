@@ -119,11 +119,16 @@ impl ModelSystem<'_> {
             }
             Some(())
         })?;
-        let rows = self
-            .product_rows
-            .get_or_init(|| ModelRowArena::try_new().ok())
-            .as_ref()?
-            .clone();
+        let rows = if let Some(rows) = self.product_rows.get() {
+            rows.clone()
+        } else {
+            let rows = ModelRowArena::try_new().ok()?;
+            if self.product_rows.set(rows.clone()).is_err() {
+                self.product_rows.get()?.clone()
+            } else {
+                rows
+            }
+        };
         let Ok(row) = rows.intern(&record) else {
             return None;
         };

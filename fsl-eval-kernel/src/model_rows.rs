@@ -326,10 +326,6 @@ impl ModelRowArena {
                 .try_reserve(1)
                 .map_err(|_| ModelRowError::Allocation)?;
         }
-        if reused.is_some() {
-            let popped = data.free_indices.pop();
-            debug_assert_eq!(popped, reused);
-        }
         let byte_capacity =
             u64::try_from(bytes.capacity()).map_err(|_| ModelRowError::InsufficientLease)?;
         let (metadata_lease, bytes_lease) = if let Some(mut lease) = lease {
@@ -341,6 +337,10 @@ impl ModelRowArena {
             (None, None)
         };
         let bytes = Arc::try_new(bytes).map_err(|_| ModelRowError::Allocation)?;
+        if reused.is_some() {
+            let popped = data.free_indices.pop();
+            debug_assert_eq!(popped, reused);
+        }
         let slot = RowSlot {
             bytes: Some(bytes),
             references: 1,

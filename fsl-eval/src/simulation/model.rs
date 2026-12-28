@@ -212,7 +212,8 @@ use filament_checked::model::operation::OperationDeclaration;
 use filament_checked::model::operation::OperationKey;
 use filament_exact::{
     Bounds, ClockPlaceReference, EffectiveId, Integer, IntegerArithmetic, IntegerInterval, NodeKey,
-    ObjectReference, Refusal, Stop, StorageBox, StorageBudget, Undefined, UniverseId, Value,
+    ObjectReference, PhysicalStop, Refusal, Stop, StorageBox, StorageBudget, Undefined, UniverseId,
+    Value,
     ValueType,
 };
 use filament_semantic_value::bound::DomainKey;
@@ -1778,8 +1779,7 @@ pub struct ModelSystem<'a> {
     /// eligibility so an independently retained graph keeps its fallback.
     reconstruction_layout: std::sync::OnceLock<Option<std::sync::Arc<PackedLayout>>>,
     /// Shared exact row owner for packed product sidecars in this system.
-    product_rows:
-        std::sync::OnceLock<Option<fsl_eval_kernel::model_rows::ModelRowArena>>,
+    product_rows: std::sync::OnceLock<fsl_eval_kernel::model_rows::ModelRowArena>,
     /// FR-1000: subject-specific resolutions for checked reference literals.
     reference_bindings: ReferenceBindings,
     /// FR-125 "Instancing": the type of the member record the initial states
@@ -3794,9 +3794,12 @@ impl<'a> ModelSystem<'a> {
             binary64,
             ctx.bounds(),
             ctx.builder(),
-        )
-        .map_err(ExpansionFailure::from_stop)?
-        .map(std::sync::Arc::new);
+        );
+        let layout = match layout {
+            Ok(layout) => layout.map(std::sync::Arc::new),
+            Err(Stop::Physical(PhysicalStop::Allocation { .. })) => return Ok(None),
+            Err(stop) => return Err(ExpansionFailure::from_stop(stop)),
+        };
         Ok(cache.get_or_init(|| layout).clone())
     }
 

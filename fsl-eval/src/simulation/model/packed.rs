@@ -9,8 +9,8 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{
     evaluate_integer_arithmetic, form_collection, from_admitted_map, Bounds, CollectionKind,
     CollectionType, EffectiveId, EnumMember, IeeeValue, IeeeWidth, Integer, IntegerArithmetic,
-    MapType, ObjectReference, OptionValue, Outcome, Stop, StorageBox, StorageBudget, Value,
-    ValueType,
+    MapType, ObjectReference, OptionValue, Outcome, PhysicalStop, Stop, StorageBox, StorageBudget,
+    Value, ValueType,
 };
 use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
@@ -327,9 +327,11 @@ impl PackedLayout {
                 objects,
             });
         }
-        let Ok(rows) = ModelRowArena::try_new() else {
-            return Ok(None);
-        };
+        let rows = ModelRowArena::try_new().map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: ModelRowArena::one_row_storage_bytes(0),
+            })
+        })?;
         Ok(Some(Self {
             schema: Arc::new(PackedSchema {
                 populations: packed_populations,
