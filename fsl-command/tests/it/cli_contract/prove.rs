@@ -387,7 +387,7 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
     assert_eq!(*reached, stop);
     let settled = recovery.settle(*reached, &exec).unwrap();
     assert_eq!(
-        settled.outcome().items()[0]["record"]["cause"]["stop"]["setting"],
+        settled.outcome().items()[0]["record"]["cause"]["setting"],
         "proof.worker.memory"
     );
     assert_eq!(settled.outcome().items()[1], result.outcome.items()[1]);

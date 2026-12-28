@@ -964,7 +964,17 @@ pub fn reserve_workspace(
 
 #[cfg(test)]
 mod tests {
-    use super::{graph_free, held_identity, json};
+    use super::{check_terminal_nodes, graph_free, held_identity, json, RecoveryRefusal};
+
+    #[test]
+    fn terminal_projection_obeys_the_admitted_node_ceiling() {
+        let tree = json!({"items": [{"claim_name": "checked"}]});
+        assert!(check_terminal_nodes(&tree, &mut 4).is_ok());
+        assert!(matches!(
+            check_terminal_nodes(&tree, &mut 3),
+            Err(RecoveryRefusal::Limit)
+        ));
+    }
 
     #[test]
     fn recovery_refuses_pre_engine_rows_with_already_held_operands() {
