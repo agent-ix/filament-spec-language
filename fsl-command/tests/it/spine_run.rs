@@ -1188,7 +1188,7 @@ fn tc_450_step_6_libraries_and_models_both_present_runs() {
 }
 
 #[test]
-#[trace("FSpec-FR-478-AC-13", "FR-100-AC-3")]
+#[trace("FSpec-FR-478-AC-13")]
 fn malformed_number_keeps_reached_conversion_across_equal_import_locations() {
     const HEADER: &str =
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
