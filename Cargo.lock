@@ -2139,7 +2139,6 @@ dependencies = [
  "ix-trace-rs",
  "serde",
  "serde_json",
- "sha2",
  "thiserror",
 ]
 

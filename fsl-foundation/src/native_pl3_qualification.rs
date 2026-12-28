@@ -4,7 +4,9 @@
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+#[path = "native_pl3_qualification/framing.rs"]
 pub mod framing;
+#[path = "native_pl3_qualification/native_call.rs"]
 pub mod native_call;
 
 const VERSION: &str = "filament.aot-plan/v1";
