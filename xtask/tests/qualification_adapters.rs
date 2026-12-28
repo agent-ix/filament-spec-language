@@ -725,14 +725,17 @@ fn run002_expected(clause: &str) -> Value {
         events.push(event);
     }
     let final_event = events.last().unwrap();
+    let breaches = u64::from(!settled_truth);
     json!({
         "format":"filament.monitor-run/1","events":events,
         "summary":{
             "format":"filament.monitor-summary/1","records":3,"refused":0,
+            "checked":3,"gaps":0,"violations":breaches,
             "clauses":[{
                 "clause":clause,"settled":true,"category":final_category,
                 "basis":"closed-scope","disposition":final_event["disposition"],
-                "settlement":final_event["settlement"]
+                "settlement":final_event["settlement"],
+                "breaches":breaches,"breaches_complete":true
             }]
         }
     })
@@ -2680,12 +2683,8 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
 }
 
 #[test]
-#[trace("TC-1325", "FR-350-AC-10")]
-fn replay_zero_value_bound_stops_at_stage_assembly_as_a_stage_limit() {
-    // No value bound is reached during evaluation for this fixture, so the
-    // zero bound is observed as the stage-assembly stop. That stop record
-    // carries no budget kind, bound or setting (details and locus are null),
-    // which FR-350-AC-3 requires of an incomplete vector.
+#[trace("TC-1325", "FR-350-AC-3", "FR-350-AC-10")]
+fn replay_zero_integer_bound_retains_the_evaluated_result_limit() {
     let fixture = replay_fixture();
     let path = fixture.corpus.join("inputs/request.json");
     let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -2697,9 +2696,20 @@ fn replay_zero_value_bound_stops_at_stage_assembly_as_a_stage_limit() {
         "{limited}"
     );
     let actual = &limited["capabilities"][0]["vectors"][0]["actual"];
-    assert_eq!(actual["code"], "stage_limit_exceeded", "{limited}");
-    assert_eq!(actual["cause"], "insufficient-next-charge", "{limited}");
-    assert!(actual.get("results").is_none());
+    let [row] = actual["results"].as_array().unwrap().as_slice() else {
+        panic!("the replay reports one result: {actual}");
+    };
+    assert_eq!(row["arm"], "input", "{row}");
+    assert_eq!(row["category"], "incomplete", "{row}");
+    assert_eq!(row["settlement"], "inconclusive", "{row}");
+    assert_eq!(row.get("value"), Some(&Value::Null), "{row}");
+    assert!(row.get("supplied").is_none(), "{row}");
+    assert_eq!(
+        row["limit"],
+        json!({"kind":"value-limit", "bound":"0", "counter":"1",
+            "field":"value.integer_bits", "setting":"value.integer_bits"}),
+        "{row}"
+    );
 }
 
 #[test]
@@ -3437,19 +3447,23 @@ fn native_request_mode_rejects_argv_and_package_dispatch_before_routing() {
         assert_eq!(actual["cause"], "corpus-decode", "{actual}");
         assert_eq!(actual["pointer"], "/request", "{actual}");
     }
-    let fixture = native_clause_fixture();
-    let path = fixture.corpus.join("inputs/run.json");
-    let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    request["request"]
-        .as_object_mut()
-        .unwrap()
-        .remove("program");
-    request["request"]["package"] = json!({"directory":"/unlisted-handoff"});
-    fs::write(path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let failed = fixture.execute(&[]);
-    let actual = report(&failed)["capabilities"][0]["vectors"][0]["actual"].clone();
-    assert_eq!(actual["cause"], "corpus-decode", "{actual}");
-    assert_eq!(actual["pointer"], "/request", "{actual}");
+    for package in [
+        json!({"directory":"/unlisted-handoff"}),
+        json!({"file":"package.json"}),
+    ] {
+        let fixture = native_clause_fixture();
+        let path = fixture.corpus.join("inputs/run.json");
+        let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let members = request["request"].as_object_mut().unwrap();
+        members.remove("program");
+        members.insert("package".to_owned(), package);
+        fs::write(path, serde_json::to_vec(&request).unwrap()).unwrap();
+        let failed = fixture.execute(&[]);
+        let actual = report(&failed)["capabilities"][0]["vectors"][0]["actual"].clone();
+        assert_eq!(actual["cause"], "corpus-decode", "{actual}");
+        assert_eq!(actual["pointer"], "/request", "{actual}");
+        assert!(failed.outputs.is_empty());
+    }
 }
 
 #[test]

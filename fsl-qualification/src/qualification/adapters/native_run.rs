@@ -85,6 +85,12 @@ pub(super) fn execute(
         return Err(Failure::decode("/request", "native qualification input must select one call or clause without analysis requirements"));
     }
     let request = super::object(&document["request"], "/request")?;
+    if request.contains_key("package") {
+        return Err(Failure::decode(
+            "/request",
+            "native qualification requires a source program",
+        ));
+    }
     let mut references = Vec::new();
     if request.contains_key("clause") {
         let observations = super::object(
