@@ -47,8 +47,8 @@ type OrderId = Int[0,99];
    opening with comments, the `N::E::case` and `E::case` clause spellings,
    and reserved words as member names used by a consuming unit.
 6. Compile the W01 Ring model field `slots: Sequence<Option<Boolean>>[2,2];`
-   and inspect the complete field type-reference chain, sequence collection
-   bounds and the distinct field-slot multiplicity.
+   and inspect the element type-reference chain and the field multiplicity
+   encoding of the outer collection.
 
 ## Expected Results
 
@@ -71,11 +71,9 @@ Step 4: each unit refuses `ambiguous_declaration`/`ambiguous-name`, located
 at the inline field type `Int[0,9]`, and writes no domain package document.
 The shared identity is exactly `ix://example/shop/OrderId`; neither source
 order changes the generated identity or permits silent replacement.
-Step 6: admitted with the `slots` field type reference resolving through a
-sequence `items` edge to an option `inner` edge and then to native Boolean.
-The sequence type and its collection descriptor retain inclusive bounds
-`[2,2]`, with ordered `true` and unique `false`; the object's field-slot
-multiplicity remains the default `[1,1]`. The sequence collection bounds are
-not represented as field-slot multiplicity. Origins identify the W01 model
-source and the generated chain retains its authored spans. Repeated
-compilation produces equal bytes.
+Step 6: admitted with the `slots` field type reference resolving to the
+Option type whose `inner` edge resolves to native Boolean; no Sequence
+value-type node is emitted. The field multiplicity is `{lower: 2, upper: 2,
+ordered: true, unique: false}`, and field presence is required. Origins
+identify the W01 model source and the generated chain retains its authored
+spans. Repeated compilation produces equal bytes.

@@ -177,30 +177,31 @@ in a model unit is one segment. Clause bodies (`block`) are FSL expressions
 over `self`, the operation's parameters, `result` and `pre(...)`, exactly as
 a state clause on the declaring type reads them (FR-104).
 
-### Recursive collection field types
+### Collection-valued fields
 
-For every object field whose `type-ref` contains a `Sequence<T>`, `Set<T>`,
-`Bag<T>` or `OrderedSet<T>` wrapper, the compiler SHALL lower the complete
-type reference recursively. It SHALL preserve each wrapper's collection
-meaning, its nested element type and its inclusive minimum and maximum bounds
-in the existing admitted domain-package type and member representation
-(FSpec FR-154; FR-322). A wrapper around another type constructor SHALL retain
-that constructor in the element type rather than flattening, widening or
-discarding it. The same recursive lowering contract SHALL handle all four
-collection constructors at every nesting depth; they do not have
-family-specific parsing or lowering routes.
+For an object field whose outer type reference is `Sequence<T>`, `Set<T>`,
+`Bag<T>` or `OrderedSet<T>`, the compiler SHALL use the single shared type
+lowering contract: lower `T` as the field's element `value_type` and lower the
+collection's inclusive bounds and kind to the field's admitted
+`Multiplicity` (FSpec FR-154; FR-322). The collection constructor does not
+become a separate field value-type node. Its `ordered` and `unique` flags
+SHALL be, respectively: Sequence `(true, false)`, Set `(false, true)`, Bag
+`(false, false)` and OrderedSet `(true, true)`. The collection bounds and
+kind define the member multiplicity. Field presence `?` remains a separate
+property; without `?`, the field remains required. This contract has one
+lowering route for all four constructors. It SHALL retain a nested
+non-collection element type (for example, Option) through the existing
+type-reference representation. This contract covers one outer collection
+wrapper over its element type; it does not require a representation for
+nested collection wrappers or their cardinalities.
 
 For example, `slots: Sequence<Option<Boolean>>[2,2];` SHALL compile as a field
-whose type reference resolves to the admitted sequence type, whose `items`
-resolves to the admitted option type, and whose option `inner` is the native
-Boolean type. The sequence type SHALL retain collection bounds `[2,2]` in its
-type representation (and in the corresponding collection descriptor where
-FR-531 records source-object identity); these are the sequence value's
-inclusive cardinality bounds. They SHALL NOT be copied into the object's
-field-slot multiplicity. Since the field declares no separate multiplicity,
-its admitted slot multiplicity SHALL remain the default `[1,1]`. The generated
-type nodes, member and their origins SHALL retain the model unit's source
-identity and source spans.
+whose `typeRef` resolves to the admitted Option type, whose `inner` resolves
+to native Boolean, and whose field multiplicity is lower `2`, upper `2`,
+ordered `true`, unique `false`. Where FR-531 source-object identity is
+emitted, the corresponding `slots` member retains the element `member_type`.
+The field is required. The field and generated type nodes retain the model
+unit's source identity and source spans.
 
 An invariant declared on a model-unit type is a type-level invariant under
 FR-366. A run request selects it with a `value_invariants` entry inside
@@ -475,7 +476,7 @@ checked package (FR-810).
 | FR-710-AC-18 | A model unit that opens with a line comment or blank lines before `language` is a model unit: supplied as `native-model-unit/1` it compiles, and its document equals that of the unit without the comment up to the source spans. | Test (TC-1942) |
 | FR-710-AC-19 | With `enum E { A, B }`, `object O { e: E; operation f() modifies self.e { pre p { self.e = N::E::A }; } }` and `namespace N { members O; }`, the unit is admitted and the clause checks. With `self.e = E::A` in that unit, and in the unit with no `namespace`, the clause refuses `missing_declaration`/`missing-name` at the first segment, and the message gives the spelling `N::E::A`. | Test (TC-1942) |
 | FR-710-AC-20 | A model unit declaring a field `role` and operations `release`, `send` and `clock` is admitted, and a consuming unit reads `self.role` and names `M::Order::release` in a state clause. | Test (TC-1942) |
-| FR-710-AC-21 | The W01 Ring model field `slots: Sequence<Option<Boolean>>[2,2];` compiles to a document admitted by FSpec FR-154. Its field `typeRef` resolves to a sequence type whose collection bounds are lower `2`, upper `2`, ordered `true`, unique `false`; its `items` resolves to an option type whose `inner` is `ix://filament/native/Boolean`. The object's field slot multiplicity remains the default `[1,1]`, distinct from the sequence value's `[2,2]` cardinality. Where FR-531 source-object identity is emitted, the `slots` member retains sequence `member_type` and a collection descriptor with kind `sequence`, minimum `2` and maximum `2`. The field and generated type nodes retain the source identity and source spans, and repeated compilation gives equal bytes. | Test (TC-1942) |
+| FR-710-AC-21 | The W01 Ring model field `slots: Sequence<Option<Boolean>>[2,2];` compiles to a document admitted by FSpec FR-154. Its field `typeRef` resolves to the Option type whose `inner` is `ix://filament/native/Boolean`; no Sequence value-type node is emitted. Its field multiplicity is `{lower: 2, upper: 2, ordered: true, unique: false}`, and field presence remains required. The field and generated type nodes retain the source identity and source spans, and repeated compilation gives equal bytes. | Test (TC-1942) |
 
 ## Dependencies
 
