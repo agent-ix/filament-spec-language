@@ -10,8 +10,11 @@ use filament_exact::{admit_text, Outcome, TextPayload, TextProfile, TextType, Va
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
-use fsl_replay::{DependencyInput, SourceIdentity};
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay::{
+    compile_admitted, CompileRequest, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
+    StageLimits,
+};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureContext};
 use fsl_replay_spine::route::{route_ctx, test_bounds};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
@@ -28,11 +31,24 @@ fn authored_text_symmetry_distinguishes_the_wrong_comparison() {
 
     for (source, unequal_result) in [(verify, true), (mutant, false)] {
         let checked = compile(source);
-        let emitted = fsl_package::emit(
-            checked.package(),
-            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(16 * 1024 * 1024)),
+        let fixture = FixtureContext::new();
+        let compiled = compile_admitted(
+            CompileRequest::new(
+                CompileUnit {
+                    source: SourceIdentity::new("a", "text-symmetry"),
+                    package_name: "fixture".to_owned(),
+                    path: "text-symmetry.native",
+                    bytes: source.as_bytes(),
+                },
+                &Default::default(),
+                &DependencyInput::default(),
+                StageLimits::default(),
+                ReplayLimits::default(),
+            ),
+            &fixture.exec(),
         )
         .expect("the checked predicate emits");
+        let emitted = compiled.package();
         let read = CheckedPackageV2::read(
             emitted.package().bytes(),
             CheckedPackageReadLimits::bounded(),
