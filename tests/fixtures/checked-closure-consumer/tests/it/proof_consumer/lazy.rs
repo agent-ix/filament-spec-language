@@ -11,7 +11,9 @@ fn generated_false_value_reaches_its_definedness_assertion() {
     let compiled = compile_fixture(
         r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
-function completed using v(): Boolean pure { false }
+function completed using v(input: Boolean): Boolean pure {
+  if input then false else false
+}
 "#,
         None,
         &bounds,
@@ -30,11 +32,16 @@ function completed using v(): Boolean pure { false }
             .expect("the original assertion has its own reachability cover");
         assert!(matches!(pair[1].operation(), Op::Assert(id) if *id == goal.evidence().goal()));
         assert_eq!(pair[0].inputs(), &[goal.condition()]);
-        assert!(matches!(
-            goal.evaluate(|_, _| panic!("there are no original input reads"))
+        for input in [false, true] {
+            assert!(matches!(
+                goal.evaluate(|_, site| {
+                    assert_eq!(site.read().domain(), &ValueType::Boolean);
+                    Eval::Val(Value::Boolean(input), ())
+                })
                 .unwrap(),
-            Eval::Val(GoalValue::Defined(Value::Boolean(false)), ())
-        ));
+                Eval::Val(GoalValue::Defined(Value::Boolean(false)), ())
+            ));
+        }
     });
 }
 
