@@ -420,7 +420,9 @@ impl<'a> CatalogLaw<'a> {
                     RationalApplication::from_operation(operation).map(ExactApplication::Rational)
                 })
                 .or_else(|| DecimalApplication::from_checked(self).map(ExactApplication::Decimal))
-                .or_else(|| IeeeApplication::from_checked(self).map(ExactApplication::IeeeOperation)),
+                .or_else(|| {
+                    IeeeApplication::from_checked(self).map(ExactApplication::IeeeOperation)
+                }),
         }
     }
 }
@@ -436,6 +438,9 @@ pub(crate) enum ExactApplication<'a> {
     BooleanNot,
     BooleanEquality(EqualityOperator),
     IntegerEquality(EqualityOperator),
+    StringEquality(EqualityOperator),
+    UuidEquality(EqualityOperator),
+    TimestampEquality(EqualityOperator),
     OptionPresent,
     OptionValue,
     Rational(RationalApplication),
@@ -489,10 +494,20 @@ impl ExactApplication<'_> {
                     && operands.len() == 1
                     && operands.next() == Some(&ValueType::Boolean)
             }
-            Self::BooleanEquality(_) => {
+            Self::BooleanEquality(_)
+            | Self::StringEquality(_)
+            | Self::UuidEquality(_)
+            | Self::TimestampEquality(_) => {
+                let domain = match self {
+                    Self::BooleanEquality(_) => ValueType::Boolean,
+                    Self::StringEquality(_) => ValueType::String,
+                    Self::UuidEquality(_) => ValueType::Uuid,
+                    Self::TimestampEquality(_) => ValueType::Timestamp,
+                    _ => unreachable!("only fixed equality domains select this arm"),
+                };
                 result == &ValueType::Boolean
                     && operands.len() == 2
-                    && operands.all(|operand| operand == &ValueType::Boolean)
+                    && operands.all(|operand| operand == &domain)
             }
             Self::IntegerEquality(_) if result == &ValueType::Boolean && operands.len() == 2 => {
                 match (operands.next(), operands.next()) {
@@ -736,6 +751,15 @@ impl ExactApplication<'_> {
             | (
                 Self::IntegerEquality(operator),
                 [left @ Value::Integer(_), right @ Value::Integer(_)],
+            )
+            | (
+                Self::StringEquality(operator),
+                [left @ Value::String(_), right @ Value::String(_)],
+            )
+            | (Self::UuidEquality(operator), [left @ Value::Uuid(_), right @ Value::Uuid(_)])
+            | (
+                Self::TimestampEquality(operator),
+                [left @ Value::Timestamp(_), right @ Value::Timestamp(_)],
             ) => {
                 return match planned_equality(left, right, bounds, storage) {
                     Outcome::Completed(equal) => {
@@ -748,9 +772,11 @@ impl ExactApplication<'_> {
                 return Ok(Some(Value::Boolean(option.payload().is_some())));
             }
             (Self::OptionValue, [Value::Option(option)]) => {
-                let payload = option.payload().ok_or(Stop::Semantic(SemanticStop::Undefined(
-                    filament_exact::Undefined::NoneValue,
-                )))?;
+                let payload = option
+                    .payload()
+                    .ok_or(Stop::Semantic(SemanticStop::Undefined(
+                        filament_exact::Undefined::NoneValue,
+                    )))?;
                 return payload.checked_copy(bounds, storage).map(Some);
             }
             (Self::Rational(application), operands) => {
@@ -901,6 +927,30 @@ const STRICT_EXACT: &[(OperationId, ExactApplication<'static>)] = &[
     (
         OperationId::IntegerNe,
         ExactApplication::IntegerEquality(EqualityOperator::NotEqual),
+    ),
+    (
+        OperationId::StringEq,
+        ExactApplication::StringEquality(EqualityOperator::Equal),
+    ),
+    (
+        OperationId::StringNe,
+        ExactApplication::StringEquality(EqualityOperator::NotEqual),
+    ),
+    (
+        OperationId::UuidEq,
+        ExactApplication::UuidEquality(EqualityOperator::Equal),
+    ),
+    (
+        OperationId::UuidNe,
+        ExactApplication::UuidEquality(EqualityOperator::NotEqual),
+    ),
+    (
+        OperationId::TimestampEq,
+        ExactApplication::TimestampEquality(EqualityOperator::Equal),
+    ),
+    (
+        OperationId::TimestampNe,
+        ExactApplication::TimestampEquality(EqualityOperator::NotEqual),
     ),
     (OperationId::OptionPresent, ExactApplication::OptionPresent),
     (OperationId::OptionValue, ExactApplication::OptionValue),
