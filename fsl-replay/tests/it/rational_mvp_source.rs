@@ -27,7 +27,7 @@ fn rational_commutativity_and_wrong_addend_admit_and_evaluate() {
         ("wrong_addend.native", MUTANT, false),
     ] {
         let fixture = FixtureContext::new();
-        let mut exec = fixture.exec();
+        let exec = fixture.exec();
         let acquired = acquire_checked_closure(
             CompileUnit {
                 source: SourceIdentity::new("a", "rational-source"),
@@ -103,8 +103,12 @@ fn rational_commutativity_and_wrong_addend_admit_and_evaluate() {
             Value::Rational(fixture_rational(1, 2)),
             Value::Rational(fixture_rational(1, 3)),
         ];
+        let mut route = fsl_eval::context::EvalContext::route_root_with_owner(
+            fixture.bounds(),
+            fixture.storage().clone(),
+        );
         let evaluation = registry
-            .begin_call_default(&selection, arguments, &environment, &mut exec)
+            .begin_call_default(&selection, arguments, &environment, route.exec_mut())
             .expect("the exact witness is admitted")
             .run()
             .expect("the checked function runs on the original witness");
