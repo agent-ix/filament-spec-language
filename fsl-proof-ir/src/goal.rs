@@ -142,7 +142,7 @@ impl<'program, 'source> Goal<'program, 'source> {
         }
         let own = |site| {
             self.program
-                .site(site)
+                .site_entry(site)
                 .is_some()
                 .then_some(())
                 .ok_or_else(|| refusal(DiagnosticCode::ForeignOwner))

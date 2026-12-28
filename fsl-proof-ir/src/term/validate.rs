@@ -181,10 +181,11 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             if !reads[site.index as usize] {
                 return Err(missing.into());
             }
-            if !expected
-                .next()
-                .is_some_and(|original| self.sites[site.index as usize].read().same(original))
-            {
+            if !expected.next().is_some_and(|original| {
+                self.sites[site.index as usize]
+                    .value()
+                    .is_some_and(|site| site.read().same(original))
+            }) {
                 return Err(invalid.into());
             }
         }

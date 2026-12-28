@@ -20,6 +20,9 @@ use super::{InvariantProofMember, ProofRefusal};
 use crate::rule::{ClaimRoute, RuleKind};
 use crate::shape::Declarations;
 
+mod call;
+pub use call::{CallResult, CallSite};
+
 /// An original requirement or a generated goal owned by a checked declaration.
 #[derive(Clone, Copy, Debug)]
 pub enum MemberOrigin<'a> {
@@ -37,6 +40,7 @@ pub struct ReadCensus<'a> {
     condition: ReadCondition<'a>,
     requirement: Option<&'a RequirementItemRow>,
     operation: Option<CheckedOperation<'a>>,
+    call_result: Option<CallResult<'a>>,
 }
 
 impl<'a> ReadCensus<'a> {
@@ -60,6 +64,11 @@ impl<'a> ReadCensus<'a> {
     /// The required condition read after the input census.
     pub const fn condition(&self) -> ReadCondition<'a> {
         self.condition
+    }
+
+    /// The original typed result of the selected linked invocation.
+    pub const fn call_result(&self) -> Option<CallResult<'a>> {
+        self.call_result
     }
 }
 
@@ -196,6 +205,10 @@ pub fn original_reads<'a, Snapshot, Abi>(
         }
     };
     let operation = admit_invocation(original, requirement, kind, invocation, bounds, storage)?;
+    let call_result = operation
+        .map(|operation| call::result(original, operation, kind))
+        .transpose()?
+        .flatten();
     Ok(ReadCensus {
         inputs: original_inputs(original, requirement, kind, operation)?,
         condition: ReadCondition {
@@ -206,6 +219,7 @@ pub fn original_reads<'a, Snapshot, Abi>(
         },
         requirement,
         operation,
+        call_result,
     })
 }
 
@@ -348,43 +362,39 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         return Err(missing().into());
     }
     let (goal_site, goal_shape, goal_read) = goal.ok_or_else(missing)?;
-    if builder.operation.is_some() {
+    if let Some(operation) = builder.operation {
         if goal_read.phase() == Phase::Entry {
             return Err(missing().into());
         }
-        memory::reserve(&mut builder.calls, 1, &mut retained, storage)?;
-        let invocation = builder.call(occurrence)?;
-        let slots = memory::boxed(
-            arguments.iter().map(|argument| argument.slot),
-            &mut retained,
-            storage,
-        )?;
-        let call = instruction(&builder, Op::Call(invocation), goal_site, slots)?;
-        memory::push(&mut body, call, &mut retained, storage)?;
-    }
-    let condition = if builder.kind == RuleKind::Postcondition
-        && observes_result(occurrence, builder.operation, condition_term)
-    {
-        record_read(
+        let result = call::record(
+            original,
             &mut builder,
-            goal_site,
-            goal_shape,
-            goal_read,
-            &mut body,
-            (&mut retained, storage),
-        )?
-    } else {
-        builder.computed_goal = Some(goal_read);
-        lower::condition(
-            &mut builder,
-            declarations,
-            (bounds, storage, &mut retained),
-            goal_read,
-            (goal_site, goal_shape),
+            operation,
+            census.call_result(),
             &arguments,
             &mut body,
-        )?
-    };
+            (bounds, storage, &mut retained),
+        )?;
+        if let Some(result) = result.filter(|input| {
+            input
+                .read
+                .call_result()
+                .and_then(CallResult::binding)
+                .is_some()
+        }) {
+            memory::push(&mut arguments, result, &mut scratch, storage)?;
+        }
+    }
+    builder.computed_goal = Some(goal_read);
+    let condition = lower::condition(
+        &mut builder,
+        declarations,
+        (bounds, storage, &mut retained),
+        goal_read,
+        (goal_site, goal_shape),
+        &arguments,
+        &mut body,
+    )?;
     drop(arguments);
     drop(scratch);
     let assertion = builder.goal()?;
@@ -488,32 +498,6 @@ fn record_read<'a, Job, S, A>(
     })?;
     memory::push(body, read, retained, storage)?;
     Ok(value)
-}
-
-fn observes_result(
-    original: Occurrence<'_>,
-    operation: Option<CheckedOperation<'_>>,
-    condition: &CheckedTerm,
-) -> bool {
-    if operation
-        .and_then(|call| call.binding()?.result_view.as_ref())
-        .is_none()
-    {
-        return false;
-    }
-    let CheckedTerm::Application { arguments, .. } = &original.original().body else {
-        return false;
-    };
-    let Some(CheckedTerm::Aggregate { members, .. }) = arguments.first() else {
-        return false;
-    };
-    // The checked operation-clause binder group is receiver, result,
-    // then authored arguments. Join the referenced result, not its name.
-    members
-        .get(1)
-        .and_then(term_reference)
-        .zip(term_reference(condition))
-        .is_some_and(|(result, condition)| same_node(original, result, condition))
 }
 
 fn same_node(

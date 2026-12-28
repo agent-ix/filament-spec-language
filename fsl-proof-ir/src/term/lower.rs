@@ -22,6 +22,14 @@ use super::{
 static BOOLEAN_DOMAIN: ValueType = ValueType::Boolean;
 static INTEGER_DOMAIN: ValueType = ValueType::Integer;
 
+pub(super) const fn canonical_scalar_domain(domain: &ValueType) -> Option<&'static ValueType> {
+    match domain {
+        ValueType::Boolean => Some(&BOOLEAN_DOMAIN),
+        ValueType::Integer => Some(&INTEGER_DOMAIN),
+        _ => None,
+    }
+}
+
 mod branch;
 mod scoped;
 
@@ -357,6 +365,12 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
                 .read
                 .binding()
                 .map(ReadBinding::target)
+                .or_else(|| {
+                    input
+                        .read
+                        .call_result()
+                        .and_then(super::CallResult::binding)
+                })
                 .unwrap_or(input.read.occurrence().node());
             let input_key = location.package().structural_key(original);
             if input_key.is_some_and(|input_key| std::ptr::eq(input_key, key)) {
@@ -435,9 +449,7 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         }
         let domain = match projected.value_type() {
             domain if domain == self.original.domain() => self.original.domain(),
-            ValueType::Boolean => &BOOLEAN_DOMAIN,
-            ValueType::Integer => &INTEGER_DOMAIN,
-            _ => return Err(self.missing()),
+            domain => canonical_scalar_domain(domain).ok_or_else(|| self.missing())?,
         };
         let read = ReadSite::project(
             self.original.occurrence(),

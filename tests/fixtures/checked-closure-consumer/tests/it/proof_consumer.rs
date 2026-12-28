@@ -381,14 +381,49 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     };
     let selected = member(frame);
     let prepared =
-        prepare_member(&selected, &bounds, &storage).expect("checked call and result read");
+        prepare_member(&selected, &bounds, &storage).expect("checked call and its result");
     let program = prepared.program();
     assert_eq!(prepared.operation().unwrap().operation(), "attemptUpdate");
     assert!(std::ptr::eq(program.requirement().unwrap(), requirement));
     let block = &program.blocks()[program.entry().ordinal() as usize];
-    assert!(matches!(block.body()[0].operation(), Op::Call(_)));
-    assert!(matches!(block.body()[1].operation(), Op::Read));
+    let call = &block.body()[0];
+    assert!(matches!(call.operation(), Op::Call(_)));
+    assert!(program.reads().next().is_none());
+    let action = program.site_entry(call.site()).unwrap().call().unwrap();
+    assert!(std::ptr::eq(action.operation().binding().unwrap(), frame));
+    assert!(std::ptr::eq(
+        action.frame().unwrap(),
+        package.term(action.operation().frame()).unwrap()
+    ));
+    assert!(action.authored_effects().is_none());
+    assert!(program.site(call.site()).is_none());
+    let [(result, _)] = call.outputs() else {
+        panic!("exactly one original operation result");
+    };
+    let result_site = result.site().expect("the checked result's own value site");
+    let output = program
+        .site(result_site)
+        .unwrap()
+        .read()
+        .call_result()
+        .unwrap();
+    assert!(std::ptr::eq(
+        output.view(),
+        frame.result_view.as_ref().unwrap()
+    ));
     let goal = program.goals().next().unwrap();
+    assert_eq!(goal.condition(), *result);
+    assert_ne!(goal.site(), result_site);
+    assert_ne!(goal.site(), call.site());
+    for foreign_site in [call.site(), goal.site()] {
+        assert!(program
+            .representation(
+                foreign_site,
+                Box::new([*result]),
+                RepresentationValidity::ExactDomain,
+            )
+            .is_err());
+    }
     assert!(std::ptr::eq(
         program.site(goal.site()).unwrap().read().path(),
         condition
@@ -488,7 +523,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     let plan = |tool, resolved| {
         let representation = program
             .representation(
-                goal.site(),
+                result_site,
                 Box::new([goal.condition()]),
                 RepresentationValidity::ExactDomain,
             )
@@ -508,7 +543,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         let material = prepared.material(plan(tool, resolved)).unwrap();
         assert!(std::ptr::eq(material.source(), &selected));
         assert_eq!(material.plan().backend(), tool);
-        assert_eq!(material.plan().layout()[0].site(), goal.site());
+        assert_eq!(material.plan().layout()[0].site(), result_site);
         assert_eq!(
             material.program().goals().next().unwrap().evidence(),
             material.plan().goal
@@ -760,7 +795,7 @@ fn check_generated_integer_goal(
     for instruction in program.site_instructions() {
         let (id, site) = bindings[instruction.id().ordinal() as usize];
         assert_eq!(instruction.id(), id);
-        assert!(std::ptr::eq(instruction.site(), site));
+        assert!(std::ptr::eq(instruction.site_entry(), site));
     }
     let result = program
         .site_instructions()
@@ -772,7 +807,7 @@ fn check_generated_integer_goal(
         panic!("the original result has one typed slot")
     };
     assert_eq!(*result_slot, goal.condition());
-    assert_eq!(*result_shape, result.site().shape());
+    assert_eq!(*result_shape, result.site().unwrap().shape());
     let input = program
         .site_instructions()
         .find(|instruction| matches!(instruction.operation(), Op::Read))
@@ -780,7 +815,10 @@ fn check_generated_integer_goal(
     let [(input_slot, _)] = input.outputs() else {
         panic!("the original input has one typed slot")
     };
-    assert_eq!(input.site().read().domain(), result.site().read().domain());
+    assert_eq!(
+        input.site().unwrap().read().domain(),
+        result.site().unwrap().read().domain()
+    );
     assert!(program
         .representation(
             goal.site(),
