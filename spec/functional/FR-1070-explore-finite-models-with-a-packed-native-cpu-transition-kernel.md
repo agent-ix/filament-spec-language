@@ -337,8 +337,10 @@ range in each parent's candidate stream, before guard, clause, or relation
 evaluation. `expand` SHALL continue inside one high-fanout parent when a
 candidate range ends; it SHALL not treat a chunk boundary as a parent or
 semantic boundary. `Scratch` is caller-owned and request-local. `EventSink`
-receives events in reference order and can stop admission; no later candidate
-may be evaluated after a sink stop or admitted stop.
+receives only `StepEventV1` outcomes for candidates that have actually begun
+evaluation, in reference order. It may request an admission stop at an event
+boundary; it is not the transport for a host stop that occurs before a
+candidate or while admitting edges.
 
 Every `StepEventV1` SHALL carry a `CandidatePosV1` (parent ordinal and
 operation, receiver, argument, membership, field, and result positions as
@@ -375,8 +377,9 @@ commit edges or choose a verdict.
 
 `CandidatePosV1` is the identity and order of one logical candidate evaluation
 in the native relation. FR-1070 defines it for this contract; it is not an
-edge ordinal. `EdgePosV1` is the position of a distinct, fully prepared graph
-edge after canonical ordering and coalescing. Its total order is FIFO parent
+edge ordinal. `EdgePosV1` is a pair of the parent ordinal and the zero-based
+edge ordinal in that parent's distinct, fully prepared graph-edge run after
+canonical ordering and coalescing. Its total order is FIFO parent
 ordinal, unsigned-lexicographic transition-identity bytes, post-state key
 bytes, then source-candidate occurrence in `CandidatePosV1` order. The
 occurrence is the final tie-break only after parent, transition, and post-key
@@ -385,6 +388,65 @@ both positions where an event produces an admitted edge and SHALL never use
 candidate order as a substitute for the preceding edge-order keys. When equal
 transition identity/post-key pairs coalesce, the earliest candidate occurrence
 in `CandidatePosV1` order supplies the retained origin provenance.
+
+Host stops whose boundary is not a candidate outcome use a coordinator envelope,
+not `StepEventV1`:
+
+```rust
+pub enum NativeCoordinatorBoundaryV1 {
+    BeforeCandidate {
+        parent_ordinal: Option<u64>,
+        next_candidate: Option<CandidatePosV1>,
+    },
+    CandidateEvaluation {
+        position: CandidatePosV1,
+    },
+    EdgeAdmission {
+        parent_ordinal: u64,
+        next_edge: Option<EdgePosV1>,
+    },
+}
+
+pub struct NativeCoordinatorStopV1 {
+    pub version: u16,
+    pub boundary: NativeCoordinatorBoundaryV1,
+    pub stop_record: StopRecord,
+}
+```
+
+Version 1 is the only accepted envelope version. Its tagged boundary is the
+canonical work position: `BeforeCandidate` represents cancellation before the
+first candidate or before a later parent's next candidate; `CandidateEvaluation`
+represents a stop at an evaluated candidate checkpoint; `EdgeAdmission`
+represents a stop before the next edge, with `next_edge: None` at the end of
+that parent's prepared edge run. The envelope carries the common FR-286
+`StopRecord` unchanged, including every nullable member. It SHALL preserve
+null setting, needed, or locus fields as null and SHALL NOT invent a
+`CandidatePosV1`, `EdgePosV1`, setting, or source locus to fit the stop into a
+candidate event. `EventSink` carries candidate `StepEventV1` outcomes only;
+the coordinator path carries caller cancellation and consumer/admission stops
+that a candidate event cannot represent losslessly. The native
+`FiniteExecutionError` SHALL return `CoordinatorStop(NativeCoordinatorStopV1)`
+for these host/coordinator stops.
+
+The `native-coordinator-stop/1` wire form is UTF-8 JCS JSON with exactly the
+top-level members `boundary`, `stop_record`, and `version` (`1`). `boundary`
+is a tagged object with exact phase strings `before_candidate`,
+`candidate_evaluation`, or `edge_admission`. Its exact members are `phase`,
+`parent_ordinal`, and `next_candidate` for `before_candidate`; `phase` and
+`position` for `candidate_evaluation`; and `phase`, `parent_ordinal`, and
+`next_edge` for `edge_admission`. A candidate position is encoded as the
+eight `StepEventV1` position fields
+`parent_ordinal`, `candidate_ordinal`, `operation`, `receiver`, `argument`,
+`membership`, `field`, and `result`, with `null` for each not-applicable
+position. An edge position is encoded as `parent_ordinal` and
+`edge_ordinal`. Optional ordinal/position members are present as JSON `null`
+when absent. `stop_record` is encoded and read back by FR-286's common
+`StopRecord` codec and schema, without projecting away nullable members. The
+strict reader rejects an unknown or missing envelope member, an invalid phase
+payload, a candidate/edge position whose parent disagrees with its boundary,
+an unsupported version, or a malformed FR-286 record. Re-encoding a
+successful strict read SHALL reproduce the original canonical bytes exactly.
 
 The runner SHALL keep each parent's output staged until its complete candidate
 expansion is validated. A chunk ending inside a parent is continuation data,
@@ -501,8 +563,9 @@ The canonical stop arbiter SHALL select the first denial in this work order:
    `merge_workspace_bytes`, `parent_task_descriptors`. A field not needed at
    this point is not checked. In particular, do not preflight an output slot
    or output bytes for a candidate whose result has not shown that output is
-   required. A fixed-resource denial emits the authoritative stopped event at
-   that candidate position before any logical candidate charge.
+   required. A fixed-resource denial uses the coordinator-stop envelope at
+   that canonical boundary; it emits no candidate event or logical candidate
+   charge.
 3. Evaluate the logical candidate and publish its semantic candidate/charge
    events in existing EN-1 serial order. Existing logical charge denial or
    failure at its owner sub-event is selected at that point.
@@ -527,11 +590,13 @@ capacity denial coincide at one `CandidatePosV1` sub-event, the earlier
 semantic charge event wins; a fixed-resource denial before evaluation wins
 before any candidate event at that position. The cancellation poll precedes
 the corresponding fixed-resource preflight. A selected stop is one
-authoritative event: the `EventSink` SHALL publish it in canonical order and
-the consumer SHALL transition to quiescing. In-flight work may finish
-privately, but SHALL NOT publish events, charges, findings, edges, or
-discoveries after quiescing begins; no new candidate evaluation may begin.
-Physical completion order SHALL NOT change the selected cause or position.
+authoritative stop in canonical order: a representable candidate stop uses
+its stopped `StepEventV1`; a host or admission stop uses
+`NativeCoordinatorStopV1`. That publication transitions the consumer to
+quiescing. In-flight work may finish privately, but SHALL NOT publish events,
+charges, findings, edges, or discoveries after quiescing begins; no new
+candidate evaluation may begin. Physical completion order SHALL NOT change
+the selected cause or position.
 
 Backpressure SHALL suspend a producer before it exceeds any tile, output,
 merge, or descriptor bound. Suspension while bounded space is in use is not a
@@ -541,8 +606,10 @@ published records. After empty-parent and horizon checks establish that a
 resource is required, a capacity stop applies only when its minimum tile,
 output slot, merge step, or parent/task descriptor cannot fit under its
 corresponding bound; it SHALL be reported before retaining that resource or
-evaluating the next logical candidate. Cancellation or a consumer stop SHALL prevent later candidate
-evaluation and later-parent publication. A preparation stop before
+evaluating the next logical candidate. Cancellation or a consumer stop SHALL
+select an authoritative stop and enter quiescing as specified above. After
+that stop, no new candidate evaluation may begin, and in-flight work SHALL
+publish nothing. A preparation stop before
 the complete parent stream validates SHALL discard all staged successors and
 parent-local findings, retain a state finding already settled at that parent's
 canonical state position, leave that parent open, and publish no candidate
@@ -649,7 +716,8 @@ common stop record and the setting name listed above.
 | FR-1070-AC-12 | Resident advancement returns a versioned receipt with committed ranges, event/post counts, disposition, stop details, and high-water marks; split and unsplit resident runs preserve the same ordered reference result. | Test |
 | FR-1070-AC-13 | Before a route switch, the published restoration matrix demonstrates FR-101 typed-state/key, canonical-byte, identity, order, and provenance restoration, and names the exact CPU/PTX/reference routes and their admission status. | Inspection |
 | FR-1070-AC-14 | Vary one parent's fanout and empty-parent count independently, including a reversed diamond and cancellation inside every candidate tile. Candidate-tile rows/bytes, staged-output slots/bytes, merge workspace, and outstanding parent/task descriptors stay within their independent limits; the earliest unfinished canonical tile retains its progress resources even when later parents complete first. Split, regenerated, and unsplit runs preserve the full-parent barrier, FR-181 edge order, original logical charges, exact stop identity under the FR-101-AC-18/19 arbiter, first parents, frontier, findings, open/closed status, result/evidence/replay/certificate bytes, and publish no duplicate events, findings, output slots, or discoveries; preparation and admission stops follow their distinct discard/prefix rules. Physical reevaluation, key encoding, merge work, pinned parent/key/diagnostic/continuation bytes, and all resource high-water marks are measured separately. | Test |
-| FR-1070-AC-15 | Force reversed physical completion while later parent output slots are full; the earliest unfinished canonical tile still progresses with every resource required by its next tile/merge/output/descriptor reserved, and the settled result equals the serial run. A zero bound with no demand after empty-parent/horizon checks produces no stop; the first actual use at that same bound produces a stop before retaining the resource. Keep parent/task pins byte-owned while continuation is suspended between tiles. Separately cancel at matched canonical logical checkpoints during preparation and admission and compare exact charge deltas, authoritative stop record, frontier, graph evidence, and prefix. At one fixed preflight, deny two or more required capacity fields and verify the first field in `NativeExecutionLimitsV1` order wins; request cancellation at the same checkpoint and verify it wins before preflight. Use paired cases at the same `CandidatePosV1` sub-event: a fixed-resource denial preflights before evaluation and wins before a logical charge event, while a value-dependent output-byte denial follows the existing semantic charge event and loses to a logical charge denial at that point. Run same-budget parity separately from subminimum-capacity cases; only the latter may produce a capacity stop. The `EventSink` publishes one authoritative stop and enters quiescing; private in-flight work cannot publish effects, and no new evaluation starts after quiescing begins. | Test |
+| FR-1070-AC-15 | Force reversed physical completion while later parent output slots are full; the earliest unfinished canonical tile still progresses with every resource required by its next tile/merge/output/descriptor reserved, and the settled result equals the serial run. A zero bound with no demand after empty-parent/horizon checks produces no stop; the first actual use at that same bound produces a stop before retaining the resource. Keep parent/task pins byte-owned while continuation is suspended between tiles. Separately cancel at matched canonical logical checkpoints during preparation and admission and compare exact charge deltas, authoritative stop record, frontier, graph evidence, and prefix. At one fixed preflight, deny two or more required capacity fields and verify the first field in `NativeExecutionLimitsV1` order wins; request cancellation at the same checkpoint and verify it wins before preflight. Use paired cases at the same `CandidatePosV1` sub-event: a fixed-resource denial uses the coordinator envelope before evaluation and wins before a logical charge event, while a value-dependent output-byte denial follows the existing semantic charge event and loses to a logical charge denial at that point. Run same-budget parity separately from subminimum-capacity cases; only the latter may produce a capacity stop. The stop owner transitions to quiescing; private in-flight work cannot publish effects, and no new evaluation starts after quiescing begins. | Test |
+| FR-1070-AC-16 | Cancel before the first candidate and separately during edge admission. The first stop carries a `BeforeCandidate` boundary and the second an `EdgeAdmission` boundary in `NativeCoordinatorStopV1`; each retains its exact canonical boundary and unchanged FR-286 `StopRecord`, including null setting, needed, or locus fields where the common record has them null. Encode both as `native-coordinator-stop/1`, strictly read them back, and require byte-identical re-encoding. Neither stop is fabricated as a `StepEventV1`, the `EventSink` receives no event after quiescing begins, and in-flight work publishes no later event, charge, finding, edge, or discovery. | Test |
 
 ## Dependencies
 
