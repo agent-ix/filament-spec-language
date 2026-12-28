@@ -211,7 +211,7 @@ impl SettledLedger {
             return Err(RecoveryRefusal::Inventory);
         }
         let bytes = limits.replay.input_bytes.min(ceiling.bytes);
-        let storage = reserve_workspace(bytes, ceiling, exec)?;
+        let mut storage = reserve_workspace(0, ceiling, exec)?;
         let projected_nodes = limits
             .subject
             .emit
@@ -225,6 +225,13 @@ impl SettledLedger {
                 spend_wire(&mut remaining, label.len())?;
             }
         }
+        let registry_bytes = bytes - remaining;
+        grow_workspace(
+            &mut storage,
+            projection_size(registry_bytes, 1024)?,
+            0,
+            ceiling,
+        )?;
         let mut registry: Vec<_> = registry_entries(engines).collect();
         registry.sort_unstable_by(|left, right| left.backend.as_str().cmp(right.backend.as_str()));
         let mut requests = selection.requests().iter().peekable();
@@ -331,6 +338,34 @@ impl SettledLedger {
                 spend_wire(&mut room, occurrence.origin().role().as_str().len())?;
                 check_occurrence_size(occurrence.node().view(), &mut room, 0)?;
             }
+            let mut projected_row_bytes = projection_size(remaining - room, 1024)?;
+            if let Some(settled) = records.get(&member.request_index) {
+                for detail in [
+                    settled.record.diagnostic_detail(),
+                    settled.record.disposition_detail(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    for (name, value) in detail {
+                        projected_row_bytes = projected_row_bytes
+                            .checked_add(byte_count(name.as_bytes())?)
+                            .and_then(|size| {
+                                size.checked_add(structural_echo_workspace(value, 0).ok()?)
+                            })
+                            .ok_or(RecoveryRefusal::Limit)?;
+                    }
+                }
+            }
+            let held_graph_bytes = own_graph.as_ref().map_or(0, |(_, lease)| lease.bytes());
+            grow_workspace(
+                &mut storage,
+                projection_size(registry_bytes, bytes - remaining - registry_bytes)?
+                    .checked_add(projected_row_bytes)
+                    .ok_or(RecoveryRefusal::Limit)?,
+                held_graph_bytes,
+                ceiling,
+            )?;
             let pre_engine = if let Some(settled) = records.get(&member.request_index) {
                 if member.occurrence.is_some() || !settled.record.settled_by_disposition() {
                     return Err(RecoveryRefusal::UnavailableProjection(
@@ -404,6 +439,15 @@ impl SettledLedger {
         if requests.next().is_some() || providers.next().is_some() {
             return Err(RecoveryRefusal::Inventory);
         }
+        drop(own_graph);
+        grow_workspace(
+            &mut storage,
+            projection_size(registry_bytes, bytes - remaining - registry_bytes)?
+                .checked_add(1024)
+                .ok_or(RecoveryRefusal::Limit)?,
+            0,
+            ceiling,
+        )?;
         let wire = WireReceipt {
             binding,
             canonical_request_sha256,
@@ -418,6 +462,10 @@ impl SettledLedger {
         let value = serde_json::to_value(wire).map_err(|_| RecoveryRefusal::Malformed)?;
         let bytes = canonical_json::encode_value_with_limit(&value, bytes)
             .map_err(|_| RecoveryRefusal::Limit)?;
+        drop(value);
+        storage
+            .resize(filament_exact::length_amount(bytes.capacity()))
+            .map_err(RecoveryRefusal::Stopped)?;
         Ok(EncodedRecovery {
             commitment: RecoveryCommitment {
                 binding,
@@ -642,7 +690,30 @@ impl AcknowledgedRecovery {
         let exec = projection.exec();
         let admitted = self.0;
         let bytes = admitted.limits.bytes.min(admitted.wire.replay_bytes);
-        let storage = reserve_workspace(bytes, admitted.limits, &exec)?;
+        let mut result_bytes = 1024_u64;
+        for member in &admitted.wire.members {
+            let name = member.claim_name.as_ref().map_or(0, String::len);
+            let size = if let Some(item) = &member.pre_engine {
+                structural_echo_workspace(item, 0)?
+            } else {
+                projection_size(filament_exact::length_amount(name), 1024)?
+            };
+            result_bytes = result_bytes
+                .checked_add(size)
+                .ok_or(RecoveryRefusal::Limit)?;
+        }
+        for entry in &admitted.wire.registry {
+            result_bytes = result_bytes
+                .checked_add(structural_echo_workspace(entry, 0)?)
+                .ok_or(RecoveryRefusal::Limit)?;
+        }
+        let mut storage = reserve_workspace(0, admitted.limits, &exec)?;
+        grow_workspace(
+            &mut storage,
+            result_bytes,
+            admitted._storage.bytes(),
+            admitted.limits,
+        )?;
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
             projected_nodes: admitted.wire.projected_nodes,
         });
@@ -1127,16 +1198,39 @@ pub fn reserve_workspace(
     limits: RecoveryLimits,
     exec: &EvalContext<'_>,
 ) -> Result<StorageLease, RecoveryRefusal> {
+    let mut lease = exec
+        .builder()
+        .reserve(0)
+        .map_err(RecoveryRefusal::Stopped)?;
+    grow_workspace(&mut lease, bytes, 0, limits)?;
+    Ok(lease)
+}
+
+fn projection_size(escaped_fields: u64, fixed_or_measured: u64) -> Result<u64, RecoveryRefusal> {
+    escaped_fields
+        .checked_mul(6)
+        .and_then(|size| size.checked_add(fixed_or_measured))
+        .ok_or(RecoveryRefusal::Limit)
+}
+
+fn grow_workspace(
+    lease: &mut StorageLease,
+    bytes: u64,
+    other_live: u64,
+    limits: RecoveryLimits,
+) -> Result<(), RecoveryRefusal> {
     // Each wire token may occupy a map slot or typed row. Allow for the
     // parser tree, normalized tree, typed copies and writer scratch together.
     let amount = bytes
         .checked_mul(512)
         .and_then(|bytes| bytes.checked_add(4096))
-        .filter(|amount| *amount <= limits.workspace_bytes)
+        .filter(|amount| {
+            amount
+                .checked_add(other_live)
+                .is_some_and(|total| total <= limits.workspace_bytes)
+        })
         .ok_or(RecoveryRefusal::Limit)?;
-    exec.builder()
-        .reserve(amount)
-        .map_err(RecoveryRefusal::Stopped)
+    lease.resize(amount).map_err(RecoveryRefusal::Stopped)
 }
 
 #[cfg(test)]

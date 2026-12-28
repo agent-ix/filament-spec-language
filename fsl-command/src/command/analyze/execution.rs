@@ -450,6 +450,38 @@ impl<'a> AnalyzeInputs<'a> {
         sources: &crate::Sources,
         max_bytes: u64,
     ) -> Result<Vec<u8>, AnalyzeMeaningError> {
+        self.with_request_meaning(selected, sources, max_bytes, |meaning| {
+            filament_canonical::to_vec(meaning, Limits::new(max_bytes))
+        })
+    }
+
+    pub(super) fn recovery_meaning_digest(
+        &self,
+        selected: &AnalyzeSelection<'_>,
+        sources: &crate::Sources,
+        max_bytes: u64,
+        storage: &mut dyn filament_canonical::Reservation,
+    ) -> Result<[u8; 32], AnalyzeMeaningError> {
+        use sha2::{Digest, Sha256};
+        self.with_request_meaning(selected, sources, max_bytes, |meaning| {
+            let mut digest = Sha256::new();
+            filament_canonical::encode_with_reservation(
+                &mut digest,
+                meaning,
+                Limits::new(max_bytes),
+                storage,
+            )?;
+            Ok(digest.finalize().into())
+        })
+    }
+
+    fn with_request_meaning<T>(
+        &self,
+        selected: &AnalyzeSelection<'_>,
+        sources: &crate::Sources,
+        max_bytes: u64,
+        encode: impl FnOnce(&Meaning<'_>) -> Result<T, filament_canonical::Error>,
+    ) -> Result<T, AnalyzeMeaningError> {
         if self
             .selections
             .iter()
@@ -656,10 +688,7 @@ impl<'a> AnalyzeInputs<'a> {
                 .map(|value| value.to_string())
             },
         };
-        Ok(filament_canonical::to_vec(
-            &meaning,
-            Limits::new(max_bytes),
-        )?)
+        Ok(encode(&meaning)?)
     }
 }
 

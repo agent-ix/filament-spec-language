@@ -2247,8 +2247,6 @@ impl<'a> AnalyzeExecution<'a> {
         limits: super::RecoveryLimits,
         exec: &fsl_analyze::analyze::document::EvalContext<'_>,
     ) -> std::result::Result<super::EncodedRecovery, super::RecoveryRefusal> {
-        use sha2::{Digest, Sha256};
-
         if self.prove_recovery_binding(binding.run) != binding {
             return Err(super::RecoveryRefusal::Association);
         }
@@ -2256,34 +2254,84 @@ impl<'a> AnalyzeExecution<'a> {
             execution::Package::Source(_) => self
                 .selection()
                 .source_emission()
-                .ok_or(super::RecoveryRefusal::UnavailableProjection("the admitted source emission"))?
+                .ok_or(super::RecoveryRefusal::UnavailableProjection(
+                    "the admitted source emission",
+                ))?
                 .package()
                 .bytes(),
             execution::Package::Admitted(_, bytes, _, _) => *bytes,
         };
         let canonical = {
-            // Full effective meaning embeds existing package and model bytes.
-            // Fund canonical writer scratch independently of the receipt.
-            let workspace = limits
-                .meaning_bytes
+            struct MeaningStorage {
+                lease: filament_exact::StorageLease,
+                ceiling: u64,
+                refused: Option<super::RecoveryRefusal>,
+            }
+            impl filament_canonical::Reservation for MeaningStorage {
+                fn reserve(
+                    &mut self,
+                    growth: usize,
+                ) -> std::result::Result<(), filament_canonical::ReservationDenied>
+                {
+                    let result = self
+                        .lease
+                        .bytes()
+                        .checked_add(filament_exact::length_amount(growth))
+                        .filter(|total| *total <= self.ceiling)
+                        .ok_or(super::RecoveryRefusal::Limit)
+                        .and_then(|total| {
+                            self.lease
+                                .resize(total)
+                                .map_err(super::RecoveryRefusal::Stopped)
+                        });
+                    result.map_err(|cause| {
+                        self.refused = Some(cause);
+                        filament_canonical::ReservationDenied
+                    })
+                }
+            }
+
+            let count = self
+                .selection()
+                .requests()
+                .len()
+                .saturating_add(self.sources.as_slice().len())
+                .saturating_add(self.inputs.documents.iter().count());
+            // The working metadata borrows package/content bytes. The canonical
+            // writer separately admits its actual buffer growth before encoding.
+            let workspace = filament_exact::length_amount(self.request_bytes.len())
                 .checked_mul(64)
+                .and_then(|bytes| {
+                    bytes.checked_add(filament_exact::length_amount(count).saturating_mul(512))
+                })
+                .and_then(|bytes| bytes.checked_add(16 * 1024))
                 .filter(|bytes| *bytes <= limits.workspace_bytes)
                 .ok_or(super::RecoveryRefusal::Limit)?;
-            let _storage = exec
-                .builder()
-                .reserve(workspace)
-                .map_err(super::RecoveryRefusal::Stopped)?;
-            let bytes = self
-                .canonical_request(limits.meaning_bytes)
-                .map_err(|error| match error {
-                    AnalyzeMeaningError::Canonical(error) => {
-                        super::RecoveryRefusal::CanonicalMeaning(error)
-                    }
-                    _ => super::RecoveryRefusal::UnavailableProjection(
-                        "the complete effective request",
-                    ),
-                })?;
-            Sha256::digest(bytes).into()
+            let mut storage = MeaningStorage {
+                lease: exec
+                    .builder()
+                    .reserve(workspace)
+                    .map_err(super::RecoveryRefusal::Stopped)?,
+                ceiling: limits.workspace_bytes,
+                refused: None,
+            };
+            self.inputs
+                .recovery_meaning_digest(
+                    self.selection(),
+                    &self.sources,
+                    limits.meaning_bytes,
+                    &mut storage,
+                )
+                .map_err(|error| {
+                    storage.refused.unwrap_or_else(|| match error {
+                        AnalyzeMeaningError::Canonical(error) => {
+                            super::RecoveryRefusal::CanonicalMeaning(error)
+                        }
+                        _ => super::RecoveryRefusal::UnavailableProjection(
+                            "the complete effective request",
+                        ),
+                    })
+                })?
         };
         ledger.project_prove_recovery(
             binding,

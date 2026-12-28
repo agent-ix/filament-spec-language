@@ -251,10 +251,11 @@ fn assert_prove_worker_terminal(path: &std::path::Path) {
     );
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let limits = command::RecoveryLimits {
-        bytes: 64 * 1024,
-        meaning_bytes: 2 * 1024 * 1024,
+        bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
+        meaning_bytes: (RunLimits::default().request_bytes + RunLimits::default().dependent_bytes)
+            as u64,
         projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        workspace_bytes: 160 * 1024 * 1024,
+        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
     };
     let raw = std::fs::read(path).unwrap();
     let original_digest: [u8; 32] = Sha256::digest(&raw).into();
@@ -450,10 +451,11 @@ fn assert_prove_recovery(path: &std::path::Path, sibling: &Value) {
     );
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let limits = command::RecoveryLimits {
-        bytes: 64 * 1024,
-        meaning_bytes: 2 * 1024 * 1024,
+        bytes: fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES,
+        meaning_bytes: (RunLimits::default().request_bytes + RunLimits::default().dependent_bytes)
+            as u64,
         projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        workspace_bytes: 160 * 1024 * 1024,
+        workspace_bytes: filament_eval::StorageLimits::default().builder_bytes,
     };
     let request_bytes = std::fs::read(path).unwrap();
     let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
