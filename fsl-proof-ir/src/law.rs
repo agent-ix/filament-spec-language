@@ -1164,7 +1164,9 @@ mod tests {
     #[trace("FSpec-FR-322-AC-103", "FR-049-AC-6")]
     fn bytes_concat_uses_the_bounded_exact_operation() {
         use filament_contract_model::CheckedApplicationOperationFixture;
-        use filament_exact::{Cancel, LimitKind, Needed, StorageClass, ValueLimits};
+        use filament_exact::{
+            Cancel, LimitKind, Needed, StorageClass, Value as ExactValue, ValueLimits,
+        };
 
         let checked = CheckedApplicationOperation::from_test_fixture(
             CheckedApplicationOperationFixture {
@@ -1190,8 +1192,8 @@ mod tests {
         let narrow = Bounds::new(limits(2), Cancel::new());
         let storage = StorageBudget::new(StorageClass::Workspace, 1_000_000);
         let output_storage = StorageBudget::new(StorageClass::Workspace, 3);
-        let left = Value::bytes(&[1, 2], &bounds, &storage).unwrap();
-        let right = Value::bytes(&[3], &bounds, &storage).unwrap();
+        let left = ExactValue::bytes(&[1, 2], &bounds, &storage).unwrap();
+        let right = ExactValue::bytes(&[3], &bounds, &storage).unwrap();
         let operands = [&left, &right];
         assert!(application
             .admits_domains(
@@ -1210,7 +1212,7 @@ mod tests {
             )
             .unwrap());
 
-        let Some(ScalarEvaluation::Value(Value::Bytes(joined), None)) =
+        let Some(ScalarEvaluation::Value(ExactValue::Bytes(joined), None)) =
             application
                 .evaluate(&operands, &ValueType::Bytes, &bounds, &output_storage)
                 .unwrap()
