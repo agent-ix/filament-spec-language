@@ -3178,6 +3178,12 @@ pub struct GenerateExecution {
 pub trait GeneratePrepared {
     /// The exact checked package returned by FSL's strict read in preparation.
     fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2;
+
+    /// The original S3 unit used to emit this prepared package, when the
+    /// invocation acquired source.
+    fn source_unit(&self) -> Option<&fsl_replay_spine::spine::CheckedUnit> {
+        None
+    }
 }
 
 /// The executor's prepared subject, ordered selections and registered tools.
