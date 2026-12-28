@@ -38,13 +38,13 @@ mod protocol;
 pub use protocol::ProtocolAnalysisRecord;
 mod protocol_entry;
 mod stop_wire;
+#[doc(hidden)]
+pub use stop_wire::{read_result_entry_stop, ResultEntryStopError};
 pub use protocol_entry::{
     ProtocolAnalysisKind, ProtocolAnalysisSettlement, ProtocolIncompleteCause,
     ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError, ProtocolSettlementEntry,
     UnsupportedDiagnostic,
 };
-#[doc(hidden)]
-pub use stop_wire::{read_result_entry_stop, ResultEntryStopError};
 pub mod temporal;
 pub use temporal::{
     ClosureRead, CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead,
@@ -578,8 +578,11 @@ impl ClauseRunRecord {
         if let Some(stop) = &self.5 {
             return Some(NativeRunOutcome::Stopped(stop));
         }
-        self.0.disposition.outcome.as_ref().and_then(|outcome| {
-            Some(match outcome {
+        self.0
+            .disposition
+            .outcome
+            .as_ref()
+            .and_then(|outcome| Some(match outcome {
                 Outcome::Completed {
                     value: OutcomeValue::Boolean { value },
                 } => NativeRunOutcome::Boolean(*value),
@@ -626,8 +629,7 @@ impl ClauseRunRecord {
                     occurrence_index: *occurrence_index,
                     value_path: value_path.as_ref(),
                 },
-            })
-        })
+            }))
     }
 
     /// Admission bytes, objects and values consumed, in that order.
@@ -900,12 +902,7 @@ fn catalog_category(code: &str) -> Option<&'static str> {
 /// The compact outcome is reserved for the window and typed relationship rows.
 #[implements("FR-267-AC-43", "FSpec-FR-352-AC-30")]
 fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunReadError> {
-    if let Some(Outcome::Incomplete {
-        limit,
-        value,
-        setting,
-    }) = outcome
-    {
+    if let Some(Outcome::Incomplete { limit, value, setting }) = outcome {
         for (present, member) in [
             (setting.is_some(), "disposition.outcome.setting"),
             (value.is_some(), "disposition.outcome.value"),
@@ -919,12 +916,8 @@ fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunRead
         }
         if !matches!(
             limit.as_str(),
-            "max_window_values"
-                | "relationship-correlation"
-                | "max_records"
-                | "max_members"
-                | "max_relationships"
-                | "max_required_relationships"
+            "max_window_values" | "relationship-correlation" | "max_records" | "max_members"
+                | "max_relationships" | "max_required_relationships"
         ) {
             return Err(NativeRunReadError::invalid(
                 "disposition.outcome",
@@ -1105,7 +1098,9 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
                 && matches!(value.category, Category::Incomplete)
                 && refusal.code == "invalid_runtime_input"
                 && refusal.cause.as_deref() == Some("missing-member");
-            if !absent_member && catalog_category(&refusal.code) != Some(value.category.as_str()) {
+            if !absent_member
+                && catalog_category(&refusal.code) != Some(value.category.as_str())
+            {
                 return Err(invalid(
                     "disposition.category",
                     "category disagrees with refusal catalog code",

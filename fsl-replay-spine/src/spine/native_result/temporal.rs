@@ -568,10 +568,9 @@ pub fn verdict_wire(
                 None,
             )),
         ),
-        TemporalVerdict::Incomplete(incomplete) => (
-            TemporalWire::Incomplete,
-            Some(Outcome::stopped(incomplete, &w)?),
-        ),
+        TemporalVerdict::Incomplete(incomplete) => {
+            (TemporalWire::Incomplete, Some(Outcome::stopped(incomplete, &w)?))
+        }
         TemporalVerdict::FamilyIncomplete(cause) => (
             TemporalWire::FamilyIncomplete {
                 code: cause.code.clone(),
@@ -654,10 +653,9 @@ pub fn verdict_wire(
         // the `incomplete` row, its outcome naming the limit (the candidate
         // bound `max_candidates`, or the `accounting.*` counter), its value
         // and its setting.
-        TemporalVerdict::ExpansionLimitReached(reached) => (
-            TemporalWire::Incomplete,
-            Some(Outcome::stopped(reached, &w)?),
-        ),
+        TemporalVerdict::ExpansionLimitReached(reached) => {
+            (TemporalWire::Incomplete, Some(Outcome::stopped(reached, &w)?))
+        }
     })
 }
 
@@ -2403,7 +2401,7 @@ mod shared_family_projection_tests {
         });
         let result = crate::spine::temporal_disposition_json(
             Ok(evaluated),
-            Some(&counterexample),
+            Some(counterexample.clone()),
             &mut owner(1_000_000),
             fsl_foundation::identity_text::WireLimits::new(&bounds, &storage),
         )
