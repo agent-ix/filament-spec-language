@@ -895,20 +895,23 @@ fn assert_generated_integer_goal(
 #[test]
 #[trace("FSpec-FR-840-AC-1", "FSpec-FR-840-AC-6")]
 fn generated_ieee_conversion_preserves_reached_flags_at_the_checked_site() {
-    use filament_exact::{IeeeFlag, IeeeFlags};
+    use filament_exact::{IeeeFlag, IeeeValue};
     use fsl_proof_ir::law::ScalarObservation;
 
     let (bounds, storage) = execution();
     let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
-function narrow using v(input: Integer): Float32[nearest-even] pure {
-    convert<Float32[nearest-even]>(input)
+function widen using v(input: Float32): Float64 pure {
+    convert<Float64>(input)
 }
 "#;
     let compiled = compile_fixture(source, None, &bounds, &storage);
     let package = read_fixture(&compiled, None);
     with_generated_scalar_goal(&package, &bounds, &storage, |goal, binding| {
-        for input in [16_777_216_i64, 16_777_217] {
+        for (input, expected, invalid) in [
+            (0x3f80_0000, 0x3ff0_0000_0000_0000, false),
+            (0x7f80_0001, 0x7ff8_0000_0000_0001, true),
+        ] {
             let mut flags = Vec::new();
             let evaluated = goal
                 .evaluate_observing(
@@ -917,7 +920,7 @@ function narrow using v(input: Integer): Float32[nearest-even] pure {
                             site.read().binding().unwrap().target(),
                             binding
                         ));
-                        Eval::Val(Value::Integer(Integer::from(input)), ())
+                        Eval::Val(Value::Float(IeeeValue::binary32(input)), ())
                     },
                     |site, observation| {
                         flags.push((site, observation));
@@ -926,19 +929,18 @@ function narrow using v(input: Integer): Float32[nearest-even] pure {
                 )
                 .unwrap();
             assert!(matches!(evaluated,
-                Eval::Val(GoalValue::Defined(Value::Float(value)), ()) if value.bits() == 0x4b80_0000
+                Eval::Val(GoalValue::Defined(Value::Float(value)), ()) if value.bits() == expected
             ));
-            if input == 16_777_216 {
+            if !invalid {
                 assert!(flags.is_empty());
             } else {
                 let [(site, ScalarObservation::IeeeFlags(flags))] = flags.as_slice() else {
-                    panic!("inexact conversion retains one observation")
+                    panic!("a reached signaling NaN retains one observation")
                 };
                 assert_eq!(*site, goal.site());
-                assert_ne!(*flags, IeeeFlags::EMPTY);
-                assert_eq!(flags.iter().collect::<Vec<_>>(), [IeeeFlag::Inexact]);
+                assert_eq!(flags.iter().collect::<Vec<_>>(), [IeeeFlag::Invalid]);
                 assert!(goal
-                    .evaluate(|_, _| Eval::Val(Value::Integer(Integer::from(input)), ()))
+                    .evaluate(|_, _| Eval::Val(Value::Float(IeeeValue::binary32(input)), ()))
                     .is_err());
             }
         }
