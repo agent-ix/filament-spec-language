@@ -36,35 +36,37 @@ impl From<Stop> for QuantityConversionError {
 }
 
 /// A completed placement before the caller records any loss and obtains the
-/// carried magnitude. Both operations use the original execution owners.
+/// carried magnitude.
 #[derive(Debug)]
-pub struct QuantityConversion<'a> {
+pub struct QuantityConversion {
     placement: Conversion,
     unit: UnitId,
-    bounds: &'a Bounds,
-    storage: &'a StorageBudget,
 }
 
-impl QuantityConversion<'_> {
-    /// Copy the placement's original loss under the conversion's owners.
+impl QuantityConversion {
+    /// Copy the placement's original loss under the original execution owners.
     /// The caller locates it before materializing the result quantity.
     ///
     /// # Errors
     /// A typed Exact stop while copying the loss.
-    pub fn copy_loss(&self) -> Result<Option<DecimalLoss>, Stop> {
+    pub fn copy_loss(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<DecimalLoss>, Stop> {
         self.placement
             .value()
             .loss()
-            .map(|loss| loss.checked_copy(self.bounds, self.storage))
+            .map(|loss| loss.checked_copy(bounds, storage))
             .transpose()
     }
 
-    /// Form the quantity with the placed magnitude and original target unit.
+    /// Form the quantity with the placed magnitude and original target unit
+    /// under the original execution owners.
     ///
     /// # Errors
     /// A typed Exact stop while forming the magnitude.
-    pub fn into_quantity(self) -> Result<Quantity, Stop> {
-        let (bounds, storage) = (self.bounds, self.storage);
+    pub fn into_quantity(self, bounds: &Bounds, storage: &StorageBudget) -> Result<Quantity, Stop> {
         let magnitude = match self.placement.value() {
             ConvertedValue::Exact(exact) => exact.checked_copy(bounds, storage)?,
             ConvertedValue::Decimal(result) => result
@@ -85,14 +87,14 @@ impl QuantityConversion<'_> {
 /// # Errors
 /// The original Exact stop or the precise failed checked precondition.
 #[implements("FSpec-FR-144-AC-35")]
-pub fn convert<'a>(
+pub fn convert(
     source_type: &ValueType,
     target_type: &ValueType,
     value: &Value,
     units: &UnitScope<'_>,
-    bounds: &'a Bounds,
-    storage: &'a StorageBudget,
-) -> Result<QuantityConversion<'a>, QuantityConversionError> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<QuantityConversion, QuantityConversionError> {
     use QuantityConversionError as Error;
 
     let Value::Quantity(quantity) = value else {
@@ -119,8 +121,6 @@ pub fn convert<'a>(
     Ok(QuantityConversion {
         placement: into_stop(outcome)?,
         unit,
-        bounds,
-        storage,
     })
 }
 

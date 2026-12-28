@@ -5895,10 +5895,12 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     invariant("carried-quantity-conversion-rejected")
                 }
             })?;
-            if let Some(loss) = conversion.copy_loss()? {
+            if let Some(loss) = conversion.copy_loss(self.ctx.bounds(), self.ctx.builder())? {
                 self.record(node, || ValueLoss::Decimal(loss))?;
             }
-            return Ok(Value::Quantity(conversion.into_quantity()?));
+            return Ok(Value::Quantity(
+                conversion.into_quantity(self.ctx.bounds(), self.ctx.builder())?,
+            ));
         }
         let converted = convert_exact_scalar(
             self.world.types(),
