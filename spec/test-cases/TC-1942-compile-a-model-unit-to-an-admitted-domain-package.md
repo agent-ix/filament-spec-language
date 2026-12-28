@@ -59,7 +59,7 @@ type OrderId = Int[0,99];
    element to its generated alias and check inclusive `min`/`max` constraints
    and source origins. Resolve `dequeue`'s result `typeRef` to the generated
    Option node, assert its `inner` is native Boolean, exact display name and
-   length-delimited owner/operation identity. Resolve the admitted `dequeue` operation
+   hyphenated length-delimited owner/operation identity. Resolve the admitted `dequeue` operation
    and assert its `returns.typeRef` resolves to this same Option node. Admit
    record and interface collection-field fixtures and assert their element
    type and multiplicity. On the interface fixture, check Set and OrderedSet
