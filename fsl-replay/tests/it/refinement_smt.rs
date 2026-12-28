@@ -819,14 +819,11 @@ fn refinement_queries_are_in_normal_form() {
     );
 }
 
-/// FR-315-AC-63 (TC-900): `widen(n)` ranges over 70,001 values, more than
-/// FR-120 enumerates, and maps to the abstract `inc` although it changes
-/// nothing. Neither encoder drops the operation to an unsatisfiable step
-/// query: the producer refuses `parameter-domain`, and the checker's
-/// independent encoder reports the step `Unencodable`.
-#[trace("TC-900", "FR-315-AC-63")]
+/// FR-315-AC-63/69: `widen(n)` ranges over 70,001 values, more than FR-120
+/// enumerates, and remains a typed symbolic parameter in a refinement step.
+#[trace("TC-900", "FR-315-AC-63", "FR-315-AC-69")]
 #[test]
-fn an_operation_over_a_too_large_domain_is_refused_not_dropped() {
+fn a_refinement_step_encodes_a_large_range_parameter_symbolically() {
     let world = World::with(
         Variant {
             wide: true,
@@ -841,26 +838,15 @@ fn an_operation_over_a_too_large_domain_is_refused_not_dropped() {
     );
     let widen = row_of(&world, "widen");
     with_request(&world, |request| {
-        assert_eq!(
-            encode(request, RefinementQueryKind::Step { row: widen }),
-            Err(Refusal::ParameterDomain {
-                operation: "widen".to_owned(),
-                parameter: "n".to_owned(),
-            }
-            .into())
-        );
-        let mut certificate = certificate(request, 8);
-        certificate.steps[usize::try_from(widen).expect("small")] =
-            part("anything".to_owned(), "(not a proof".to_owned());
-        let checked = check(request, &certificate);
+        let text = encode(request, RefinementQueryKind::Step { row: widen })
+            .expect("a translated large-range parameter is symbolic");
         assert!(
-            matches!(
-                checked,
-                Ok(SmtProofCheck::Unencodable {
-                    part: QueryPart::Step { row: Some(_) }
+            text.starts_with("(set-logic LIA)\n")
+                && text.lines().any(|line| {
+                    line.starts_with("(declare-const ") && line.contains(".p0 Int)")
                 })
-            ),
-            "every step of a subject with a too-large domain is unencodable: {checked:?}"
+                && text.contains("70000"),
+            "{text}"
         );
     });
 }

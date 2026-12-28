@@ -2602,9 +2602,15 @@ fn the_monitor_implications_follow_the_step_assertions() {
 }
 
 /// FR-315-AC-21: the refusals, with their codes.
-#[trace("TC-900", "FR-315-AC-21", "FR-315-AC-40")]
+#[trace(
+    "TC-900",
+    "FR-315-AC-21",
+    "FR-315-AC-40",
+    "FR-315-AC-69",
+    "FR-315-AC-70"
+)]
 #[test]
-fn each_refusal_has_its_code() {
+fn each_refusal_has_its_code_and_symbolic_parameters_are_encoded() {
     let code = |result: Result<String, SmtEncodingRefusal>| match result {
         Err(refusal) => refusal.code().expect("a refusal, not a fault"),
         Ok(script) => panic!("expected a refusal, got\n{script}"),
@@ -2708,34 +2714,53 @@ fn each_refusal_has_its_code() {
         }
         other => panic!("expected object-lifecycle, got {other:?}"),
     }
+    let parameter_document = document(
+        "Counter",
+        vec![field("Counter", "value", &ident("Level"), "required")],
+        vec![operation_with(
+            "Counter",
+            "setTo",
+            &[("n", "ix://filament/native/Integer".to_owned())],
+            None,
+            &["value"],
+            false,
+        )],
+    );
     let unbounded = world(
         ("Counter", "c"),
-        &document(
-            "Counter",
-            vec![field("Counter", "value", &ident("Level"), "required")],
-            vec![operation_with(
-                "Counter",
-                "setTo",
-                &[("n", "ix://filament/native/Integer".to_owned())],
-                None,
-                &["value"],
-                false,
-            )],
-        ),
+        &parameter_document,
         "",
         INFINITE,
         &["always holds(c.value <= 3)"],
         &[("c", json!({"value": {"integer": "0"}}))],
     );
-    let parameter_refusal = unbounded.query(0, kind);
-    assert_eq!(parameter_refusal, unbounded.query(0, kind));
-    match parameter_refusal {
-        Err(SmtEncodingRefusal::Refused(Refusal::ParameterDomain {
-            operation,
-            parameter,
-        })) => assert_eq!((operation.as_str(), parameter.as_str()), ("setTo", "n")),
-        other => panic!("expected parameter-domain, got {other:?}"),
-    }
+    let script = unbounded
+        .query(0, kind)
+        .expect("unbounded translated parameter encodes");
+    assert!(script.contains("(set-logic LIA)"), "{script}");
+    assert!(
+        script.contains("(declare-const s0.a0.o0.p0 Int)"),
+        "{script}"
+    );
+    let finite = world(
+        ("Counter", "c"),
+        &parameter_document,
+        "",
+        BOUNDED,
+        &["always[0,1] holds(c.value <= 3)"],
+        &[("c", json!({"value": {"integer": "0"}}))],
+    );
+    let terminal_script = finite
+        .deadlock(SmtQueryKind::Unrolling { depth: 0 })
+        .expect("terminal check quantifies an unbounded parameter");
+    assert!(
+        terminal_script.contains("(forall ((u0.s0.a0.o0.p0 Int))"),
+        "{terminal_script}"
+    );
+    assert!(
+        !terminal_script.contains("(declare-const s0.a0.o0.p0 Int)"),
+        "{terminal_script}"
+    );
 }
 
 /// FND-005: a step case whose pairwise distinctness alone passes the byte

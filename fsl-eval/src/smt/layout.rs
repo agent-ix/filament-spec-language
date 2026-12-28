@@ -19,6 +19,11 @@ use crate::smt::{Refusal, SmtEncodingRefusal};
 pub(crate) struct StateCopy(String);
 
 impl StateCopy {
+    /// The printed prefix used by this copy's constants.
+    pub(crate) fn name(&self) -> &str {
+        &self.0
+    }
+
     /// The copy at `position` of a single subject.
     pub(crate) fn at(position: u64) -> Self {
         Self(format!("s{position}"))
@@ -133,6 +138,16 @@ fn sort_of(
         ValueType::ClockReference => Err(NoSort("a ClockReference")),
         ValueType::Population(_) => Err(NoSort("a Population")),
     })
+}
+
+/// The supported SMT sort and declared range of an operation parameter or
+/// result type.
+pub(crate) fn translated_sort(
+    value_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<FieldSort, &'static str>, Stop> {
+    sort_of(value_type, bounds, storage).map(|result| result.map_err(|error| error.0))
 }
 
 /// One field of one object.

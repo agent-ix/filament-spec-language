@@ -44,6 +44,7 @@ use filament_checked::model::observation::Observation;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use fsl_package_base::CheckedPackage;
+use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
 use crate::model_subject::ModelSubject;
@@ -52,7 +53,8 @@ use crate::smt::expression::{Encoded, Reader, Sym, Views};
 use crate::smt::layout::{value_term, FieldTerms, StateCopy, StateLayout, StateRef};
 use crate::smt::refusal::ExpressionLocus;
 use crate::smt::relation::{
-    applications, check_domains, read_bound, result_values, symbol_of, writes, Application,
+    applications, check_domains, declare_parameters, has_symbolic_parameters, parameter_ranges,
+    read_bound, result_values, symbol_of, writes, Application,
 };
 use crate::smt::script::{Script, Term};
 use crate::smt::{Measure, Refusal, SmtEncodingRefusal};
@@ -157,6 +159,7 @@ fn refinement_of<'p>(
 /// `out-of-fragment` for a mapping row, receiver or argument outside
 /// `QF_LIA`, the subject refusals of FR-315's table, or a fault when the
 /// request names no refinement of its package; no script is written.
+#[implements("FR-315-AC-69", "FR-315-AC-72")]
 pub fn encode_refinement_query(
     request: &RefinementCertificateRequest<'_>,
     kind: RefinementQueryKind,
@@ -245,13 +248,25 @@ pub fn encode_refinement_query(
         None => vec![&first],
         Some(_) => vec![&first, &second],
     };
-    let mut script = Script::new(storage)?;
-    for copy in &copies {
+    let mut script = if row.is_some() && has_symbolic_parameters(&concrete) {
+        Script::new_lia(storage)?
+    } else {
+        Script::new(storage)?
+    };
+    for (index, copy) in copies.iter().enumerate() {
         concrete_layout.declare(copy, &mut script)?;
+        if row.is_some() && index == 0 {
+            declare_parameters(&concrete, copy, &mut script, (bounds, storage))?;
+        }
     }
-    for copy in &copies {
+    for (index, copy) in copies.iter().enumerate() {
         for range in concrete_layout.ranges(copy, bounds, storage)? {
             script.assert(&range.normal(bounds, storage)?, bounds, storage)?;
+        }
+        if row.is_some() && index == 0 {
+            for range in parameter_ranges(&concrete, copy, (bounds, storage))? {
+                script.assert(&range.normal(bounds, storage)?, bounds, storage)?;
+            }
         }
     }
     if row.is_none() {
@@ -264,7 +279,7 @@ pub fn encode_refinement_query(
     let negated = match (row, operation) {
         (Some((position, row)), Some(operation)) => {
             let spelling = step_spelling(refinement, position)?;
-            check_domains(&concrete)?;
+            check_domains(&concrete, (bounds, storage))?;
             let built = applications(&concrete, u64::MAX, (bounds, storage))?;
             let before = Views::of(StateRef::Copy(first.clone()));
             let across = Views {
@@ -449,7 +464,7 @@ fn field_terms(mut sym: Sym, optional: bool) -> Option<FieldTerms> {
             value: value.take(),
             present: optional.then(|| Term::literal(true)),
         }),
-        Sym::Object(_) | Sym::Exact(_, _) => None,
+        Sym::Object(_) | Sym::String(_) | Sym::Exact(_, _) => None,
     }
 }
 
@@ -660,9 +675,7 @@ impl<'q> Sides<'q, '_> {
             } => {
                 let (concrete, _) = self.concrete;
                 let mut bindings = vec![Some(Sym::Object(application.receiver()))];
-                for value in application.arguments() {
-                    bindings.push(symbol_of(concrete, value, self.route())?);
-                }
+                bindings.extend(application.argument_symbols(concrete, from, self.route())?);
                 let site = format!("step {spelling}");
                 let target = self.read_row(
                     receiver,

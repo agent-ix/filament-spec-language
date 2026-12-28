@@ -59,6 +59,8 @@ pub(crate) enum Sym {
     },
     /// A universe object, by its index in the layout.
     Object(usize),
+    /// A statically known operation identity used by hyper `μ_U` lowering.
+    String(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +113,7 @@ impl Sym {
                     break Self::Exact(*kind, term.checked_copy(bounds, storage)?)
                 }
                 Self::Object(index) => break Self::Object(*index),
+                Self::String(value) => break Self::String(value.clone()),
             }
         };
         for present in presents.into_iter().rev() {
@@ -140,8 +143,54 @@ impl fmt::Debug for Sym {
                 DebugNode::tuple("Exact", [DebugField::Value(kind), DebugField::Value(term)])
             }
             Self::Object(index) => DebugNode::tuple("Object", [DebugField::Value(index)]),
+            Self::String(value) => DebugNode::tuple("String", [DebugField::Value(value)]),
         })
     }
+}
+
+/// Equality of SMT values whose checked expression types already agree.
+#[implements("FR-315-AC-73")]
+fn equal_symbols(
+    left: &mut Sym,
+    right: &mut Sym,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Term>, Stop> {
+    Ok(match (left, right) {
+        (Sym::Bool(left), Sym::Bool(right)) | (Sym::Int(left), Sym::Int(right)) => {
+            Some(left.take().equal(right.take()))
+        }
+        (Sym::Exact(left_kind, left), Sym::Exact(right_kind, right)) if left_kind == right_kind => {
+            Some(left.take().equal(right.take()))
+        }
+        (Sym::Object(left), Sym::Object(right)) => Some(Term::literal(left == right)),
+        (Sym::String(left), Sym::String(right)) => Some(Term::literal(left == right)),
+        (
+            Sym::Option {
+                present: left_present,
+                value: left_value,
+            },
+            Sym::Option {
+                present: right_present,
+                value: right_value,
+            },
+        ) => {
+            let Some(values_equal) =
+                equal_symbols(left_value.as_mut(), right_value.as_mut(), bounds, storage)?
+            else {
+                return Ok(None);
+            };
+            let both_absent = Term::all([
+                left_present.checked_copy(bounds, storage)?.not(),
+                right_present.checked_copy(bounds, storage)?.not(),
+            ]);
+            Some(Term::any([
+                both_absent,
+                Term::all([left_present.take(), right_present.take(), values_equal]),
+            ]))
+        }
+        _ => None,
+    })
 }
 
 /// An expression's value and the condition under which it is defined.
@@ -476,6 +525,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         encoded
     }
 
+    #[implements("FR-315-AC-73")]
     fn literal(&self, node: CheckedNode<'_>, value: &Value) -> Result<Encoded, SmtEncodingRefusal> {
         if self.reads_exact_tuple() {
             return ExactBindings::tuple_value(value, self.bounds, self.storage)?
@@ -491,6 +541,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
         let sym = match value {
             Value::Boolean(value) => Sym::Bool(Term::literal(*value)),
+            Value::String(value) => Sym::String(value.as_str().to_owned()),
             Value::Integer(value) => Sym::Int(Term::Int(self.copy_integer(value)?)),
             Value::Enum(member) => Sym::Int(Term::Int(Integer::from(u64::from(member.rank())))),
             Value::Reference(reference) => {
@@ -859,6 +910,7 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
         Ok(Flow::Continue)
     }
 
+    #[implements("FR-315-AC-73")]
     fn exit(
         &mut self,
         open: Open<'n>,
@@ -1041,18 +1093,9 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
             NodeKind::Equality(operator, ..) => {
                 let mut left = next()?;
                 let mut right = next()?;
-                let same = match (&mut left.sym, &mut right.sym) {
-                    (Sym::Bool(left), Sym::Bool(right)) | (Sym::Int(left), Sym::Int(right)) => {
-                        left.take().equal(right.take())
-                    }
-                    (Sym::Exact(left_kind, left), Sym::Exact(right_kind, right))
-                        if left_kind == right_kind =>
-                    {
-                        left.take().equal(right.take())
-                    }
-                    (Sym::Object(left), Sym::Object(right)) => Term::literal(left == right),
-                    _ => return Err(reader.refuse(node, "equality of options or mixed sorts")),
-                };
+                let same =
+                    equal_symbols(&mut left.sym, &mut right.sym, reader.bounds, reader.storage)?
+                        .ok_or_else(|| reader.refuse(node, "equality of options or mixed sorts"))?;
                 let value = match operator {
                     EqualityOperator::Equal => same,
                     EqualityOperator::NotEqual => same.not(),
@@ -1122,7 +1165,7 @@ fn sorted(mut encoded: Encoded) -> Result<(Term, Term), SmtEncodingRefusal> {
         Sym::Bool(term) | Sym::Int(term) | Sym::Exact(_, term) => {
             Ok((term.take(), encoded.defined))
         }
-        Sym::Option { .. } | Sym::Object(_) => Err(SmtEncodingRefusal::fault(
+        Sym::Option { .. } | Sym::Object(_) | Sym::String(_) => Err(SmtEncodingRefusal::fault(
             "an operand's sort is checked when it is read",
         )),
     }
@@ -1344,6 +1387,7 @@ mod tests {
                         left.take().equal(right.take())
                     }
                     (Sym::Object(left), Sym::Object(right)) => Term::literal(left == right),
+                    (Sym::String(left), Sym::String(right)) => Term::literal(left == right),
                     _ => return Err(reader.refuse(node, "equality of options or mixed sorts")),
                 };
                 let value = match operator {

@@ -125,7 +125,9 @@ impl Fold for Normalizing<'_> {
     ) -> Result<Entered<Rewrite, Term>, Stop> {
         let rewrite = match &mut term {
             Term::Cond(value) => return Ok(Entered::Done(Term::Bool(*value))),
-            Term::Bool(_) | Term::Int(_) | Term::Const(_) => return Ok(Entered::Done(term)),
+            Term::Bool(_) | Term::Int(_) | Term::Const(_) | Term::Raw(_) => {
+                return Ok(Entered::Done(term))
+            }
             // Exact tuple terms do not take part in the QF_LIA normal form.
             Term::Real(_) | Term::Product(..) | Term::Quotient(..) | Term::ToReal(_) => {
                 return Ok(Entered::Done(term));
@@ -748,6 +750,7 @@ mod walk_tests {
             Term::Bool(_)
             | Term::Int(_)
             | Term::Const(_)
+            | Term::Raw(_)
             | Term::Real(_)
             | Term::Product(..)
             | Term::Quotient(..)
@@ -976,6 +979,7 @@ mod walk_tests {
             Term::Int(value) => number(value, "", out),
             Term::Real(value) => number(value, ".0", out),
             Term::Const(symbol) => out.push_str(symbol),
+            Term::Raw(text) => out.push_str(text),
             Term::Not(inner) => apply("not", [inner.as_ref()], out),
             Term::And(terms) => apply("and", terms, out),
             Term::Or(terms) => apply("or", terms, out),

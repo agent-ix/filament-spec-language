@@ -150,6 +150,11 @@ consumer.
     undefined-match failure. A non-linear `μ_U` expression over that parameter
     refuses `out-of-fragment` at the conjunct, with no `parameter-domain`
     refusal for the translated parameter type.
+36. For a package-form `μ_U` predicate over a finite parameter tuple, confirm
+    the existing evaluator path is retained. With a symbolic parameter tuple,
+    confirm the unprojectable package condition refuses `out-of-fragment` at
+    the package match predicate, not `parameter-domain` for the translated
+    parameter.
 
 Tag the tests `#[trace("TC-900", "FR-315-AC-n")]`.
 
@@ -285,3 +290,6 @@ and no other application is enabled, so the script is unsatisfiable.
 - Step 35: the hyper query keeps true and undefined `μ_U` tuples and drops a
   false one; the non-linear expression refuses `out-of-fragment` at the
   conjunct.
+- Step 36: package-form `μ_U` keeps the existing finite evaluator path; a
+  symbolic tuple requiring lowering an unprojectable package `NodeKey` refuses
+  `out-of-fragment` at that match predicate.

@@ -749,7 +749,7 @@ below hold for every TP-2 item.
      item, `(not h0)`;
   5. one step assertion per step, in ascending order. Each operation with
      symbolic parameters has a fresh tuple for that step, with symbols named
-     `a<i>.<receiver-index>.<operation-index>.<parameter-index>`; the tuple
+     `s<i>.a<receiver-index>.o<operation-index>.p<parameter-index>`; the tuple
      is existential as part of the step disjunction;
   6. the monitor implications, position by position, within a position
      instance by instance in instance order, and each instance's in
@@ -1252,7 +1252,13 @@ ADR-023 HV-3 reads.
   keeps it and contributes the undefined-match failure. A `μ_U` construct
   outside the linear SMT expression fragment is refused `out-of-fragment` at
   its conjunct; a parameter is not refused merely because its range is
-  symbolic. The label of an operation disjunct is the `ModelTransition` that
+  symbolic. Package-form `μ_U` conjuncts whose condition is available only as
+  a package `NodeKey` retain the finite-domain evaluator path; when a tuple
+  with a symbolic parameter would require lowering such a conjunct, the query
+  SHALL refuse `out-of-fragment` at the package match predicate because the
+  encoder has no checked expression node to translate. This refusal SHALL not
+  be `parameter-domain` for a translated parameter. The label of an operation
+  disjunct is the `ModelTransition` that
   FR-120 gives the same application (operation, receiver and argument
   vector), and the label of the proof-query stutter is `StepLabel::Stutter`.
   An empty `μ_U` admits every tuple.
@@ -1737,7 +1743,7 @@ sidecar transport remain outside this bounded model disposition.
 | FR-315-AC-70 | A temporal or hyper transition disjunction admits a symbolic parameter tuple as an existential witness. Deadlock and false-extension terminal predicates universally quantify a separate tuple and hold only when no admissible tuple enables any operation. A state with some enabled tuple is not terminal, while a state with none is. | Test |
 | FR-315-AC-71 | Through the Codegen SMT consumer and a real LIA solver, a planted transition fault requiring `n = 70000`, above the former enumeration cutoff, is SAT and yields a witness carrying 70000. FR-314 rebuilds the same temporal query byte-for-byte. | Test |
 | FR-315-AC-72 | In a refinement `Step` query, each symbolic concrete operation parameter value that satisfies the transition is the argument value used by the refinement mapping rule for that application. | Test |
-| FR-315-AC-73 | In a hyper query whose `μ_U` compares a translated symbolic operation parameter in the linear SMT fragment, the query keeps the joint tuple when the conjunct is true or undefined and drops it when false. An undefined conjunct contributes the existing undefined-match failure. A `μ_U` expression with no linear SMT translation refuses `out-of-fragment` at that conjunct; the parameter's translated type does not itself cause `parameter-domain`. | Test |
+| FR-315-AC-73 | In a hyper query whose source-checked `μ_U` compares a translated symbolic operation parameter in the linear SMT fragment, the query keeps the joint tuple when the conjunct is true or undefined and drops it when false. An undefined conjunct contributes the existing undefined-match failure. A `μ_U` expression with no linear SMT translation refuses `out-of-fragment` at that conjunct. A package-form `μ_U` predicate remains supported for finite parameter tuples and refuses `out-of-fragment` at that predicate if symbolic parameter lowering would be required because its condition is available only as a package `NodeKey`. Neither refusal is `parameter-domain` for a translated parameter type. | Test |
 
 ## Dependencies
 
