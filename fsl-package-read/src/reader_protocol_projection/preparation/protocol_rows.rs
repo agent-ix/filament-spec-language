@@ -439,7 +439,7 @@ mod tests {
         );
         let identity = fsl_semantics::library::LibraryName::new("mutations")
             .expect("the library name is valid");
-        let error = crate::source_read::read_evaluation_emission(
+        let error = match crate::source_read::read_evaluation_emission(
             &package,
             &emission,
             identity,
@@ -448,8 +448,10 @@ mod tests {
             std::collections::BTreeMap::new(),
             crate::source_read::SourceWitnessSupplier::new(&emission),
             &filament_exact::Cancel::new(),
-        )
-        .expect_err("the mutated package must refuse");
+        ) {
+            Ok(_) => panic!("the mutated package must refuse"),
+            Err(error) => error,
+        };
         format!("{error:?}")
     }
 
