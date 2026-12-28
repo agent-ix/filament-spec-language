@@ -706,8 +706,13 @@ profile v = "filament.value.complete/v1";
                 "{header}function divide using v(input: Integer): Integer pure {{ input {operator} -3 }}"
             );
             let (bounds, storage) = execution();
-            let package =
-                compile_division_fixture(&source, CheckMode::Linked, Some(law), &bounds, &storage);
+            let package = compile_typed_value_fixture(
+                &source,
+                CheckMode::Linked,
+                Some(law),
+                &bounds,
+                &storage,
+            );
             check_generated_integer_goal(
                 &package,
                 &bounds,
@@ -717,8 +722,13 @@ profile v = "filament.value.complete/v1";
             let source = format!(
                 "{header}function divide using v(input: Integer): Integer pure {{ -7 {operator} input }}"
             );
-            let package =
-                compile_division_fixture(&source, CheckMode::Kernel, Some(law), &bounds, &storage);
+            let package = compile_typed_value_fixture(
+                &source,
+                CheckMode::Kernel,
+                Some(law),
+                &bounds,
+                &storage,
+            );
             check_generated_integer_goal(
                 &package,
                 &bounds,
@@ -730,7 +740,7 @@ profile v = "filament.value.complete/v1";
     let source =
         format!("{header}function modulo using v(input: Integer): Integer pure {{ -7 mod input }}");
     let (bounds, storage) = execution();
-    let package = compile_division_fixture(&source, CheckMode::Kernel, None, &bounds, &storage);
+    let package = compile_typed_value_fixture(&source, CheckMode::Kernel, None, &bounds, &storage);
     check_generated_integer_goal(
         &package,
         &bounds,
@@ -739,28 +749,28 @@ profile v = "filament.value.complete/v1";
     );
 }
 
-fn compile_division_fixture(
+fn compile_typed_value_fixture(
     source: &str,
     mode: CheckMode,
     law: Option<DefinitionRole>,
     bounds: &filament_exact::Bounds,
     storage: &StorageBudget,
 ) -> Box<CheckedPackageV2> {
-    let identity = SourceIdentity::new("consumer", "division.native");
+    let identity = SourceIdentity::new("consumer", "checked-value.native");
     let limits = SpineLimits::default();
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
-            path: "division.native",
+            path: "checked-value.native",
             bytes: source.as_bytes(),
         },
         limits.source,
         bounds.cancel(),
     )
-    .expect("parse division fixture")
+    .expect("parse checked-value fixture")
     .into_value();
     let models = spine::select(&parsed, &Default::default(), limits.model, bounds, storage)
-        .expect("select division fixture")
+        .expect("select checked-value fixture")
         .into_value();
     let dependencies = Default::default();
     let checked = spine::check(
@@ -770,7 +780,7 @@ fn compile_division_fixture(
             integer_division: law
                 .map(|role| fsl_replay::admit_integer_division(&[role.reference()], None).unwrap()),
             ..UnitCheckOptions::new(
-                "division".to_owned(),
+                "checked-value".to_owned(),
                 &models,
                 &dependencies,
                 limits,
@@ -779,10 +789,10 @@ fn compile_division_fixture(
             )
         },
     )
-    .expect("check division fixture")
+    .expect("check checked-value fixture")
     .into_value();
     let emitted = spine::package(&checked, limits.package, bounds.cancel())
-        .expect("emit division fixture")
+        .expect("emit checked-value fixture")
         .into_value();
     match read_checked_package(
         emitted.package().bytes(),
@@ -790,7 +800,7 @@ fn compile_division_fixture(
         emitted.evidence(),
     ) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
-        other => panic!("strict division package read: {other:?}"),
+        other => panic!("strict checked-value package read: {other:?}"),
     }
 }
 
@@ -1069,6 +1079,8 @@ function narrow using v(input: Float64): Float32 pure {
 mod chained_conversion;
 #[path = "proof_consumer/collections.rs"]
 mod collections;
+#[path = "proof_consumer/conversion_domains.rs"]
+mod conversion_domains;
 #[path = "proof_consumer/lazy.rs"]
 mod lazy;
 #[path = "proof_consumer/linked_result.rs"]

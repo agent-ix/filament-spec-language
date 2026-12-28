@@ -86,7 +86,7 @@ fn check_control(
     inspect: impl FnOnce(&Program<'_>),
 ) {
     let (bounds, storage) = execution();
-    let package = compile_division_fixture(
+    let package = compile_typed_value_fixture(
         source,
         CheckMode::Kernel,
         Some(DefinitionRole::IntegerDivisionTruncating),
