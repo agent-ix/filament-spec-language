@@ -190,13 +190,28 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
     let input = package
         .project_exact_type_bounded(parameter.node(), &types.0, &bounds, &storage)
         .unwrap();
-    let entry = ReadSite::project(
-        parameter,
-        Phase::Entry,
-        0,
-        &parameter.original().body,
-        input.value_type(),
-    );
+    let census = original_reads(
+        MemberOrigin::Requirement(requirement),
+        RuleKind::Value,
+        original,
+        &Invocation::<(), ()>::InputsOnly,
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    assert!(census.inputs().eq([root]));
+    let mut bindings = census.bindings();
+    let binding = bindings.next().unwrap();
+    assert!(bindings.next().is_none());
+    assert_eq!(binding.position(), 0);
+    assert!(std::ptr::eq(binding.target(), root));
+    assert!(std::ptr::eq(binding.original().site(), original.site()));
+    let entry = binding.project(input.value_type()).unwrap();
+    let condition = census.condition();
+    assert!(std::ptr::eq(condition.type_subject(), original.node()));
+    assert!(std::ptr::eq(condition.path(), read.path()));
+    assert_eq!(condition.phase(), read.phase());
+
     let mut member = Member {
         original,
         selected: MemberOrigin::Requirement(requirement),
@@ -205,20 +220,6 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
         bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
         reads: vec![entry, read],
     };
-    let census = original_reads(
-        member.selected,
-        member.kind,
-        member.original,
-        member.invocation(),
-        &bounds,
-        &storage,
-    )
-    .unwrap();
-    assert!(census.inputs().eq([root]));
-    let condition = census.condition();
-    assert!(std::ptr::eq(condition.type_subject(), original.node()));
-    assert!(std::ptr::eq(condition.path(), read.path()));
-    assert_eq!(condition.phase(), read.phase());
     let prepared = prepare_member(&member, &bounds, &storage).unwrap();
     assert!(std::ptr::eq(prepared.job(), &member));
     let program = prepared.program();
@@ -234,6 +235,10 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
         program.shape(original_site.shape()),
         Some(Shape::Bool)
     ));
+    let retained = program.reads().next().unwrap().read().binding().unwrap();
+    assert_eq!(retained.position(), 0);
+    assert!(std::ptr::eq(retained.target(), root));
+    assert!(std::ptr::eq(retained.original().site(), original.site()));
 
     for tool in ProofTool::ALL {
         let material = prepared.material(Plan { program, tool }).unwrap();
@@ -255,6 +260,23 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
         .is_err());
     drop(again);
     drop(prepared);
+    let uses = &parameter.original().occurrences;
+    assert!(
+        uses.len() > 1,
+        "the parameter is used at different admitted occurrences"
+    );
+    for site in &uses[..2] {
+        let use_occurrence = Occurrence::from_checked(&package, root, site).unwrap();
+        member.reads[0] = ReadSite::project(
+            use_occurrence,
+            Phase::Entry,
+            0,
+            &use_occurrence.original().body,
+            input.value_type(),
+        );
+        assert!(prepare_member(&member, &bounds, &storage).is_err());
+    }
+    member.reads[0] = entry;
     let cloned_requirement = requirement.clone();
     member.selected = MemberOrigin::Requirement(&cloned_requirement);
     assert!(prepare_member(&member, &bounds, &storage).is_err());

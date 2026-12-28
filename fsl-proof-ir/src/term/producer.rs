@@ -38,15 +38,80 @@ pub struct ReadCensus<'a> {
 }
 
 impl<'a> ReadCensus<'a> {
-    /// Input targets in original order. Each is read from its own occurrence
-    /// at entry, through that occurrence's original body.
+    /// Input targets in original checked binding order.
     pub fn inputs(&self) -> impl Iterator<Item = &'a CheckedNodeId> + Clone + use<'a> {
         self.inputs.clone()
+    }
+
+    /// The original binding inputs, independently of their potential uses.
+    pub fn bindings(&self) -> impl Iterator<Item = ReadBinding<'a>> + Clone + use<'a> {
+        let original = self.condition.original();
+        self.inputs()
+            .enumerate()
+            .map(move |(position, target)| ReadBinding {
+                original,
+                target,
+                position,
+            })
     }
 
     /// The required condition read after the input census.
     pub const fn condition(&self) -> ReadCondition<'a> {
         self.condition
+    }
+}
+
+/// One binding in an original checked selection's input census.
+///
+/// Interned parameter or binder nodes can each have multiple expression
+/// occurrences. The selected obligation and its binding order own this read.
+#[derive(Clone, Copy, Debug)]
+pub struct ReadBinding<'a> {
+    original: Occurrence<'a>,
+    target: &'a CheckedNodeId,
+    position: usize,
+}
+
+impl<'a> ReadBinding<'a> {
+    /// The original selected obligation that owns the binding.
+    pub const fn original(self) -> Occurrence<'a> {
+        self.original
+    }
+
+    /// The original type subject and binding identifier.
+    pub const fn target(self) -> &'a CheckedNodeId {
+        self.target
+    }
+
+    /// The position in the checked input census.
+    pub const fn position(self) -> usize {
+        self.position
+    }
+
+    /// Read this binding at entry with the adapter's original Exact type loan.
+    pub fn project(self, domain: &'a ValueType) -> Result<ReadSite<'a>, Diagnostic<'a>> {
+        let path = self
+            .original
+            .package()
+            .term(self.target)
+            .ok_or_else(|| Diagnostic::at(DiagnosticCode::MissingMember, self.original))?;
+        Ok(ReadSite::for_binding(self, path, domain))
+    }
+
+    pub(super) fn same(self, other: Self) -> bool {
+        self.original.same(other.original)
+            && self.position == other.position
+            && std::ptr::eq(self.target, other.target)
+    }
+
+    fn admits_read(self, read: ReadSite<'a>) -> bool {
+        if let Some(binding) = read.binding() {
+            return self.same(binding);
+        }
+        let original = read.occurrence();
+        original.original().occurrences.len() == 1
+            && same_node(self.original, self.target, original.node())
+            && std::ptr::eq(read.path(), &original.original().body)
     }
 }
 
@@ -199,33 +264,26 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
         builder.invariant_member = Some(member);
     }
     let condition_spec = census.condition();
-    let mut inputs = census.inputs();
+    let mut inputs = census.bindings();
     let entry = builder.reserve_block()?;
     let mut sites = Vec::new();
     let mut goal = None;
     for read in builder.expected_reads {
         bounds.poll()?;
-        let condition = read.occurrence().same(condition_spec.original())
+        let condition = read.binding().is_none()
+            && read.occurrence().same(condition_spec.original())
             && std::ptr::eq(read.path(), condition_spec.path());
         if read.lane() != 0 || !std::ptr::eq(read.occurrence().package(), package) {
             return Err(invalid().into());
         }
-        if !condition {
-            let input = inputs.next().ok_or_else(invalid)?;
-            if goal.is_some()
-                || read.phase() != Phase::Entry
-                || !same_node(occurrence, input, read.occurrence().node())
-            {
-                return Err(invalid().into());
-            }
-        }
         let type_subject = if condition {
             condition_spec.type_subject()
         } else {
-            if !std::ptr::eq(read.path(), &read.occurrence().original().body) {
+            let input = inputs.next().ok_or_else(invalid)?;
+            if goal.is_some() || read.phase() != Phase::Entry || !input.admits_read(*read) {
                 return Err(invalid().into());
             }
-            read.occurrence().node()
+            input.target()
         };
         let original_type = package
             .project_exact_type_bounded(
