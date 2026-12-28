@@ -1527,7 +1527,7 @@ fn sampled_walk_memo_performance() {
         "filament.simulation.sampler/v1",
     )
     .expect("the pinned sampler");
-    let cyclic_world = World::new(&world::health("true", "false: 1, true: 1"));
+    let cyclic_world = World::new(&world::lone());
     let low_reuse_world = World::new(&low_reuse_health());
     let cyclic = cyclic_world.system();
     let low_reuse = low_reuse_world.system();
