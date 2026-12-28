@@ -505,6 +505,69 @@ fn tla_conditional_mapping_names_its_condition_and_regions() {
     assert_record_invariants(export);
 }
 
+/// FR-1015-AC-21: the no-initial conditional TLA+ prelude is charged by
+/// declaration even though its CONSTANTS, ASSUME and VARIABLES lines touch.
+#[test]
+#[trace("TC-3020", "FR-1015-AC-21")]
+fn tla_conditional_prelude_steps_have_an_exact_boundary() {
+    let directory = tempfile::tempdir().unwrap();
+    let unit = counter_unit_with(TEMPORAL_T);
+    let assembled_at = (1..256)
+        .find(|bound| {
+            let mut member = export_member(Target::Tla, &["T"]);
+            member["limits"] = json!({"export.steps": bound});
+            let path = counter_case(directory.path(), Some(&unit), member, false);
+            run(&path).1["export"]["status"] == "assembled"
+        })
+        .expect("the conditional export fits within the search bound");
+
+    let mut exact_member = export_member(Target::Tla, &["T"]);
+    exact_member["limits"] = json!({"export.steps": assembled_at});
+    let exact_path = counter_case(directory.path(), Some(&unit), exact_member, false);
+    let (exit, exact) = run(&exact_path);
+    assert_eq!(exit, 0, "{exact}");
+    let text = exact["export"]["target_text"]
+        .as_str()
+        .expect("target text");
+    let lines: Vec<_> = text.lines().collect();
+    let constants = lines
+        .iter()
+        .position(|line| line.starts_with("CONSTANTS "))
+        .expect("conditional prelude CONSTANTS");
+    let variables = lines
+        .iter()
+        .position(|line| line.starts_with("VARIABLES "))
+        .expect("conditional prelude VARIABLES");
+    assert!(variables > constants + 1, "{text}");
+    assert!(
+        lines[constants + 1..variables]
+            .iter()
+            .all(|line| line.starts_with("ASSUME ")),
+        "{text}"
+    );
+    assert!(
+        (constants..=variables).all(|index| !lines[index].is_empty()),
+        "{text}"
+    );
+
+    let mut under_member = export_member(Target::Tla, &["T"]);
+    under_member["limits"] = json!({"export.steps": assembled_at - 1});
+    let under_path = counter_case(directory.path(), Some(&unit), under_member, false);
+    let (exit, under) = run(&under_path);
+    assert_eq!(exit, 22, "{under}");
+    assert_eq!(under["export"]["status"], "incomplete", "{under}");
+    assert_eq!(under["export"]["records"], json!([]), "{under}");
+    assert_eq!(
+        under["export"]["cause"]["value"],
+        assembled_at - 1,
+        "{under}"
+    );
+    assert_eq!(
+        under["export"]["cause"]["setting"], "export.steps",
+        "{under}"
+    );
+}
+
 /// FSpec FR-651 "Fidelity", FR-121: a hyperproperty is an obligation of the
 /// program, never a `refused` `not-an-obligation` record. This build lowers
 /// no hyperproperty, so the export stops with the typed refusal of a

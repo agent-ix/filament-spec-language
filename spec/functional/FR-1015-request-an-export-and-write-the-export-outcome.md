@@ -90,9 +90,17 @@ writes no target bytes of its own, so the two give byte-identical files.
   one export definition. The module or namespace header and footer, the
   `EXTENDS` and `open` lines, comments and the lines inside a definition
   are not export definitions. In FSpec FR-814's layout the export
-  definitions are exactly the blank-line-separated blocks other than the
-  header block (the module or namespace line with its `EXTENDS` or `open`
-  lines) and the footer, so a reader counts them from the text.
+  definitions are the semantic units described above, not a count inferred
+  from blank lines. Blank lines do not define semantic step boundaries. In
+  particular, when a TLA+ export has an uninitialized object and emits the
+  conditional prelude, its `CONSTANTS` declaration is one export definition,
+  each `ASSUME` declaration is one export definition, and its `VARIABLES`
+  declaration is one export definition. Those prelude definitions are charged
+  separately even though the emitted prelude is contiguous. In the ordinary
+  layout, blank-line-separated blocks other than the header block (the module
+  or namespace line with its `EXTENDS` or `open` lines) and the footer happen
+  to correspond to definitions, but that visual layout does not change the
+  counting rule.
 - FSL SHALL charge exactly one `export.steps` unit for each export
   definition, before it writes that definition, so a text of N export
   definitions charges N units for writing.
