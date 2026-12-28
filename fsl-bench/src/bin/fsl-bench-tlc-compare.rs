@@ -12,11 +12,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
+use filament_semantic_value::temporal::StateClauseKind;
+use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_analyze::model_check::{check_state_graph, StateGraphItem, StateGraphRequest};
 use fsl_bench::rss::peak_rss_kib;
 use fsl_bench::world::{Model, Operation, World};
 use fsl_cst::ParserContext;
-use fsl_replay::ModelCheckLimits;
+use fsl_replay::{InvariantClause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
 
 const TLC_JAR_SHA256: &str = "660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8";
 const TLC_JAR_URL: &str =
@@ -24,6 +26,7 @@ const TLC_JAR_URL: &str =
 const TEMURIN_IMAGE: &str =
     "eclipse-temurin:21-jre-noble@sha256:24993b031606539deb2743c4623a63285995177fcabbf8f99378a241dddab5f7";
 const SIZES: [usize; 3] = [3, 5, 7];
+const SAFETY_SIZES: [usize; 2] = [12, 14];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Variant {
@@ -139,7 +142,8 @@ impl Measurement {
 fn usage() -> ExitCode {
     eprintln!(
         "usage: fsl-bench-tlc-compare matrix\n\
-         one case: fsl-bench-tlc-compare case <two-phase-commit|mutex> <3|5|7> [split|full-frame|no-op]"
+         one case: fsl-bench-tlc-compare case <family> <3|5|7> [split|full-frame|no-op]\n\
+         safety: fsl-bench-tlc-compare safety two-phase-commit <12|14>"
     );
     ExitCode::from(2)
 }
@@ -150,6 +154,7 @@ fn main() -> ExitCode {
         Some("--qsl-child") => run_qsl_child(&mut arguments),
         Some("matrix") => run_matrix(&mut arguments),
         Some("case") => run_case(&mut arguments),
+        Some("safety") => run_safety_case(&mut arguments),
         _ => usage(),
     }
 }
@@ -251,6 +256,74 @@ fn run_case(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
             eprintln!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn run_safety_case(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
+    let Some(Family::TwoPhaseCommit) = arguments.next().as_deref().and_then(Family::parse) else {
+        return usage();
+    };
+    let Some(size) = arguments
+        .next()
+        .and_then(|value| value.parse::<usize>().ok())
+    else {
+        return usage();
+    };
+    if arguments.next().is_some() || !SAFETY_SIZES.contains(&size) {
+        return usage();
+    }
+    let (_jar_directory, jar) = match download_tlc_jar() {
+        Ok(download) => download,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match run_safety_pair(size, &jar) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_safety_pair(size: usize, jar: &Path) -> Result<(), String> {
+    let qsl = check_safety(Family::TwoPhaseCommit, size)?;
+    let tlc = run_tlc(Family::TwoPhaseCommit, size, jar)?;
+    let expected = Family::TwoPhaseCommit.expected_states(size);
+    let qsl_action_edges = qsl
+        .edges
+        .checked_sub(qsl.no_op_edges)
+        .ok_or_else(|| "QSL safety no-op edges exceed all edges".to_owned())?;
+    let counts_match = qsl.states == tlc.states && qsl.states == expected;
+    let action_edges_match = qsl_action_edges == tlc.edges;
+    println!(
+        "two-phase-commit-safety,{size},{},{},{qsl_action_edges},{},{:.3},{:.3},{},{},{},{},{:.3},{:.3},{},{},{},{expected},{counts_match},{action_edges_match}",
+        qsl.states,
+        qsl.edges,
+        qsl.no_op_edges,
+        qsl.elapsed_secs,
+        qsl.states_per_second(),
+        qsl.peak_rss_kib
+            .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
+        qsl.workers,
+        tlc.states,
+        tlc.edges,
+        tlc.elapsed_secs,
+        tlc.states_per_second(),
+        tlc.peak_rss_kib
+            .map_or_else(|| "unavailable".to_owned(), |value| value.to_string()),
+        tlc.workers,
+        tlc.version.as_deref().unwrap_or("unknown"),
+    );
+    if counts_match && action_edges_match {
+        Ok(())
+    } else {
+        Err(format!(
+            "two-phase-commit safety({size}) mismatch: QSL states {}, TLC states {}, expected {expected}; QSL action edges {qsl_action_edges}, TLC successors {}",
+            qsl.states, tlc.states, tlc.edges
+        ))
     }
 }
 
@@ -427,6 +500,64 @@ fn check_qsl(family: Family, size: usize, variant: Variant) -> Result<Measuremen
     Ok(Measurement {
         states: run.graph.stats.nodes,
         edges: run.graph.stats.edges,
+        no_op_edges,
+        elapsed_secs,
+        peak_rss_kib: peak_rss_kib(),
+        workers: 1,
+        version: None,
+    })
+}
+
+fn check_safety(family: Family, size: usize) -> Result<Measurement, String> {
+    let started = Instant::now();
+    let model = fixture(family, size, Variant::Split);
+    let parser = ParserContext::new();
+    let world = World::build_with_context(&model, &parser)
+        .map_err(|error| format!("QSL safety fixture: {error}"))?;
+    let invariant = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.kind() == StateClauseKind::Invariant)
+        .ok_or_else(|| "QSL safety fixture lacks an invariant clause".to_owned())?;
+    let limits = ModelCheckLimits {
+        witness_samples: 0,
+        ..ModelCheckLimits::default()
+    };
+    let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
+    let mut context = fsl_bench::route::root(&bounds);
+    let outcome = check_model(
+        ModelCheckRequest {
+            workers: 1,
+            temporal_clock_selections: &[],
+            subject: world.subject(),
+            item: ModelCheckItem::Invariant {
+                clause: InvariantClause::of(invariant),
+            },
+            max_depth: None,
+            limits,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            reductions: Default::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &mut context,
+    )
+    .map_err(|error| format!("QSL safety check: {error:?}"))?;
+    let (states, edges) = match outcome {
+        ModelCheckOutcome::Holds { stats, .. } => (stats.product_states, stats.product_edges),
+        other => return Err(format!("QSL safety check did not hold: {other:?}")),
+    };
+    let elapsed_secs = started.elapsed().as_secs_f64();
+    let no_op_edges = states;
+    if edges < no_op_edges {
+        return Err("QSL safety graph is missing an explicit no-op edge".to_owned());
+    }
+    Ok(Measurement {
+        states,
+        edges,
         no_op_edges,
         elapsed_secs,
         peak_rss_kib: peak_rss_kib(),
@@ -629,6 +760,31 @@ fn fixture(family: Family, size: usize, variant: Variant) -> Model {
     clauses.push(format!(
         "post NoOp using v on M::System::{noop_name} {{ {} }}",
         action(&[], &[]).0
+    ));
+    let mut type_checks = fields
+        .iter()
+        .map(|(field, field_type)| {
+            let type_name = field_type.rsplit('/').next().unwrap_or_default();
+            let (_, minimum, maximum) = integer_types
+                .iter()
+                .find(|(name, _, _)| name == type_name)
+                .expect("every generated field refers to a declared integer type");
+            format!("self.{field} >= {minimum} and self.{field} <= {maximum}")
+        })
+        .collect::<Vec<_>>();
+    if family == Family::TwoPhaseCommit {
+        for participant in 0..size {
+            type_checks.push(format!(
+                "(self.participant{participant} != 2 or self.coordinator = 2)"
+            ));
+            type_checks.push(format!(
+                "(self.participant{participant} != 3 or self.coordinator = 3)"
+            ));
+        }
+    }
+    let type_checks = type_checks.join(" and ");
+    clauses.push(format!(
+        "invariant TypeSafety using v over (system: M::System) {{ {type_checks} }}"
     ));
     clauses.push("possible Reachable using v over (system: M::System) { true }".to_owned());
     let body = format!("{}\n", clauses.join("\n"));
