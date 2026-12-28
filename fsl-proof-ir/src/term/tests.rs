@@ -5,6 +5,7 @@ use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
 use ix_trace_rs::trace;
 
 use super::*;
+use crate::law::Operator;
 use crate::shape::{FieldInput, Presence, SumDeclaration};
 use crate::visit::{walk, Edge, Event, VisitRefusal};
 use std::sync::atomic::{AtomicBool, Ordering};
