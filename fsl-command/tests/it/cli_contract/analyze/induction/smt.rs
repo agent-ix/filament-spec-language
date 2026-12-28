@@ -212,10 +212,9 @@ fn exact_induction_keeps_unchecked_proof_refused_in_source_and_package() {
 language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
 predicate P using v(x: Rational[0, 1; 1, 2]): Boolean { x = x }
-predicate B using v(x: Rational[0, 1; 1, 2]): Boolean { x = rational(0, 1) }
+predicate B using v(x: Rational[0, 1; 1, 2]): Boolean { true }
 predicate S using v(x: Rational[0, 1; 1, 2], y: Rational[0, 1; 1, 2]): Boolean {
-    (x = rational(0, 1) and y = rational(1, 2)) or
-    (x = rational(1, 2) and y = rational(1, 1))
+    y = x + rational(0, 1) and x = rational(0, 1) and x = rational(1, 2)
 }
 function O using v(x: Rational[0, 1; 1, 2]): Integer pure {
     if x = rational(0, 1) then 0 else if x = rational(1, 2) then 1 else 2
