@@ -274,7 +274,23 @@ impl GenerateExecutor for Executor {
             .anchor()
             .expect("the checked precondition anchors measure");
         assert_eq!(anchor.operation(), "measure");
-        assert_eq!(anchor.context(), &measure.declaring().node_id);
+        let package = prepared.checked_package();
+        assert_eq!(
+            package.structural_key(anchor.context()),
+            package.structural_key(&measure.declaring().node_id)
+        );
+        let emitted = prepared
+            .handoff
+            .emitted()
+            .emission()
+            .selected_source_operation_rows()
+            .iter()
+            .find(|row| row.source_identity.as_ref() == "Sub::measure")
+            .expect("the original emission projects the precondition's anchor");
+        assert_eq!(
+            package.structural_key(&emitted.anchor_id),
+            package.structural_key(&anchor.anchor().node_id)
+        );
         assert!(tally.anchor().is_none());
         GenerateExecution {
             settlement: unsupported(),

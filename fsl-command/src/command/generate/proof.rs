@@ -52,7 +52,7 @@ impl GenerateProofAuthority {
         selected: &filament_contract_model::CheckedPackageV2,
         items: &[GenerateRequestItem],
         selections: &[GenerateSelection],
-    ) -> Result<Option<&'a fsl_replay_spine::spine::CheckedUnit>, ProofSelectionRefusal> {
+    ) -> Result<Option<&'a super::GenerateSourceHandoff>, ProofSelectionRefusal> {
         if !items.iter().zip(selections).any(|(item, selection)| {
             item.target == GenerateTarget::ProofHarness
                 && matches!(selection, GenerateSelection::Selected { .. })
@@ -65,7 +65,7 @@ impl GenerateProofAuthority {
                 if handoff.source_unit().source().same_document(original)
                     && std::ptr::eq(handoff.checked_package().as_ref(), selected) =>
             {
-                Ok(Some(handoff.source_unit()))
+                Ok(Some(handoff))
             }
             (Self::Package(original), None) if std::ptr::eq(original.as_ref(), selected) => {
                 Ok(None)
@@ -76,7 +76,7 @@ impl GenerateProofAuthority {
 }
 
 pub(super) fn prepare_proof_target<'a>(
-    source: Option<&'a fsl_replay_spine::spine::CheckedUnit>,
+    source: Option<&'a super::GenerateSourceHandoff>,
     job: &ProofJob<'a>,
     bounds: &Bounds,
     storage: &StorageBudget,

@@ -66,7 +66,7 @@ impl<'a> NativeInvariantOperation<'a> {
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 pub(super) fn select<'a>(
-    source: Option<&'a fsl_replay_spine::spine::CheckedUnit>,
+    source: Option<&'a super::GenerateSourceHandoff>,
     job: &ProofJob<'a>,
     bounds: &Bounds,
     storage: &StorageBudget,
@@ -76,7 +76,7 @@ pub(super) fn select<'a>(
         return Ok(None);
     };
     let source = source.ok_or(ProofSelectionRefusal::Target)?;
-    lend_members(original, context, source.package(), bounds, storage).map(Some)
+    lend_members(original, context, source, bounds, storage).map(Some)
 }
 
 fn native_context<'a>(
@@ -117,7 +117,7 @@ fn native_context<'a>(
 fn lend_members<'a>(
     original: Occurrence<'a>,
     context: &CheckedNodeId,
-    source: &'a fsl_package::CheckedPackage,
+    handoff: &'a super::GenerateSourceHandoff,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<NativeInvariantMembers<'a>, ProofSelectionRefusal> {
@@ -125,7 +125,8 @@ fn lend_members<'a>(
     let stopped = ProofSelectionRefusal::Stopped;
     let target = || ProofSelectionRefusal::Target;
     let package = original.package();
-    let source = source.checker_record();
+    let source = handoff.source_unit().package().checker_record();
+    let emission = handoff.emitted().emission();
     let key = fsl_package::BarePackage::new(package)
         .node_key(context, bounds, storage)
         .map_err(stopped)?
@@ -156,21 +157,17 @@ fn lend_members<'a>(
         let key =
             try_structural_id_bounded(declaring_node, bounds, storage).map_err(key_refusal)?;
         let declaring_node = local_node(package, &key, bounds)?.ok_or_else(foreign)?;
-        let anchor = match source.operation_anchor_of(declaring, operation.name()) {
-            Some(anchor) => {
-                let anchor =
-                    try_structural_id_bounded(&anchor, bounds, storage).map_err(key_refusal)?;
-                let checked = checked_operation(package, &anchor, bounds, storage)
-                    .map_err(stopped)?
-                    .ok_or_else(foreign)?;
-                if package.structural_key(checked.context()) != package.structural_key(&key)
-                    || checked.operation() != operation.name()
-                {
-                    return Err(foreign());
-                }
-                Some(checked)
-            }
-            None => None,
+        let anchor = if source.operation_anchor_of(declaring, operation.name()).is_some() {
+            Some(operation_anchor(
+                package,
+                emission,
+                declaring_node,
+                operation.name(),
+                bounds,
+                storage,
+            )?)
+        } else {
+            None
         };
         operations
             .push(NativeInvariantOperation {
@@ -185,6 +182,56 @@ fn lend_members<'a>(
         initial: original,
         operations,
     })
+}
+
+/// Use the writer's final structural anchor for the same source-declared operation.
+fn operation_anchor<'a>(
+    package: &'a CheckedPackageV2,
+    emission: &fsl_package_base::Emission,
+    declaring: &CheckedSemanticNodeV2,
+    name: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CheckedOperation<'a>, ProofSelectionRefusal> {
+    let foreign = || ProofSelectionRefusal::ForeignPackage;
+    let stopped = ProofSelectionRefusal::Stopped;
+    let context = package
+        .structural_key(&declaring.node_id)
+        .ok_or_else(foreign)?;
+    let mut owner = None;
+    for row in emission.selected_source_object_rows() {
+        bounds.poll().map_err(stopped)?;
+        if package.structural_key(&row.structural_node) == Some(context)
+            && owner.replace(row).is_some()
+        {
+            return Err(foreign());
+        }
+    }
+    let owner = owner.ok_or_else(foreign)?;
+    let mut anchor = None;
+    for row in emission.selected_source_operation_rows() {
+        bounds.poll().map_err(stopped)?;
+        let operation = row
+            .source_identity
+            .strip_prefix(owner.source_identity.as_ref())
+            .and_then(|suffix| suffix.strip_prefix("::"));
+        if row.source_authority == owner.source_authority && operation == Some(name) {
+            let checked = checked_operation(package, &row.anchor_id, bounds, storage)
+                .map_err(stopped)?
+                .filter(|checked| {
+                    let anchor = package.structural_key(&checked.anchor().node_id);
+                    anchor.is_some()
+                        && package.structural_key(&row.structural_node) == anchor
+                        && package.structural_key(checked.context()) == Some(context)
+                        && checked.operation() == name
+                })
+                .ok_or_else(foreign)?;
+            if anchor.replace(checked).is_some() {
+                return Err(foreign());
+            }
+        }
+    }
+    anchor.ok_or_else(foreign)
 }
 
 fn local_node<'a>(
