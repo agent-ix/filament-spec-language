@@ -9,7 +9,7 @@ review_set: subset
 
 ## Summary
 
-Reviewer judgement: AC-1, AC-2, AC-3, and AC-4 each describe observable differential, replay, admission, or settlement outcomes and have adverse_case_coverage 3/3. AC-5 has adverse_case_coverage 3/3: delaying completion, stopping before validation, and returning a corrupted tile each has a distinct expected result. The fixture requires two parents but does not mandate a particular test hook; the outputs and typed outcomes provide a falsifiable oracle without prescribing implementation structure. No criterion-strength defect was found.
+Reviewer judgement: AC-1, AC-2, AC-3, and AC-4 each describe observable differential, replay, admission, or settlement outcomes and have adverse_case_coverage 3/3. AC-5 separately checks delayed expansion, incomplete expansion, parent-local malformed output, a later malformed result arriving before an earlier canonical stop, and state-invariant settlement at admission. These outcomes are observable against the canonical CPU result and typed failure records without prescribing implementation structure. No criterion-strength defect remains.
 
 ### Review selection
 

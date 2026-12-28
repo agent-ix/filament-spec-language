@@ -132,13 +132,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for pair in 0..PAIRS {
         let current = sample(pair)?;
         println!(
-            "pair={} order={} setup_ms={:.3} measured_ms={:.3} always_true_ms={:.3} measured_e2e_ms={:.3} states={}/{} edges={}/{}",
+            "pair={} order={} setup_ms={:.3} measured_ms={:.3} always_true_ms={:.3} measured_e2e_ms={:.3} gate_margin_ms={:.3} states={}/{} edges={}/{}",
             pair + 1,
             if pair % 2 == 0 { "measured-first" } else { "control-first" },
             current.setup.as_secs_f64() * 1000.0,
             current.measured.as_secs_f64() * 1000.0,
             current.control.as_secs_f64() * 1000.0,
             (current.setup + current.measured).as_secs_f64() * 1000.0,
+            (current.measured.as_secs_f64()
+                - current.control.as_secs_f64()
+                - (current.setup + current.measured).as_secs_f64() / 3.0)
+                * 1000.0,
             current.measured_states,
             current.control_states,
             current.measured_edges,
@@ -155,22 +159,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|sample| (sample.setup + sample.measured).as_secs_f64())
         .collect();
+    let gate_margins: Vec<f64> = deltas
+        .iter()
+        .zip(&e2e)
+        .map(|(delta, total)| delta - total / 3.0)
+        .collect();
     let mean_delta = mean(&deltas);
     let delta_noise = sample_stddev(&deltas, mean_delta);
     // One-sided 95% Student-t multiplier for four degrees of freedom.
-    let delta_lower = (mean_delta - 2.132 * delta_noise / (PAIRS as f64).sqrt()).max(0.0);
+    let delta_lower = mean_delta - 2.132 * delta_noise / (PAIRS as f64).sqrt();
+    // A 1.5x Amdahl ceiling requires an accelerable share of at least 1/3.
+    // Test that threshold directly with paired delta - measured_e2e / 3 values.
+    let mean_gate_margin = mean(&gate_margins);
+    let gate_margin_noise = sample_stddev(&gate_margins, mean_gate_margin);
+    let gate_margin_upper = mean_gate_margin + 2.132 * gate_margin_noise / (PAIRS as f64).sqrt();
     let measured_e2e = mean(&e2e);
-    let predicate_share_lower = (delta_lower / measured_e2e).clamp(0.0, 1.0);
-    let amdahl_from_lower_bound = 1.0 / (1.0 - predicate_share_lower);
+    let predicate_share_point = (mean_delta / measured_e2e).clamp(0.0, 1.0);
+    let amdahl_point = 1.0 / (1.0 - predicate_share_point);
     let command_elapsed = command_started.elapsed();
     println!(
-        "summary mean_delta_ms={:.3} paired_delta_sd_ms={:.3} delta_lower_95_ms={:.3} mean_measured_e2e_ms={:.3} predicate_share_lower_95={:.6} amdahl_from_lower_bound={:.6} command_elapsed_ms={:.3}",
+        "summary mean_delta_ms={:.3} paired_delta_sd_ms={:.3} delta_lower_95_ms={:.3} mean_measured_e2e_ms={:.3} predicate_share_point={:.6} amdahl_point={:.6} gate_margin_mean_ms={:.3} gate_margin_upper_95_ms={:.3} command_elapsed_ms={:.3}",
         mean_delta * 1000.0,
         delta_noise * 1000.0,
         delta_lower * 1000.0,
         measured_e2e * 1000.0,
-        predicate_share_lower,
-        amdahl_from_lower_bound,
+        predicate_share_point,
+        amdahl_point,
+        mean_gate_margin * 1000.0,
+        gate_margin_upper * 1000.0,
         command_elapsed.as_secs_f64() * 1000.0,
     );
     Ok(())

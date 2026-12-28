@@ -9,7 +9,7 @@ review_set: subset
 
 ## Summary
 
-The new Behavior paragraph states target responses to complete expansion, ordered commit, stop, and device failure conditions using explicit SHALL obligations. The new criterion describes observable outcomes for delayed, stopped, and malformed expansions; no EARS conformance issue was found.
+The new Behavior paragraph states target responses to complete expansion, ordered commit, stop, and device failure conditions using explicit SHALL obligations. The criterion describes observable delayed-expansion, earlier-canonical-stop, state-admission invariant, incomplete, and malformed-tile outcomes. Quire reports no grammar findings.
 
 ### Review selection
 

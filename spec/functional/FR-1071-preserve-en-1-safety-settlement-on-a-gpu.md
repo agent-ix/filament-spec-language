@@ -30,17 +30,30 @@ protocol loop-invariant and termination obligations remain on their existing
 interpreter routes until independently qualified.
 
 For a GPU safety run, the target SHALL finish and validate a parent's complete
-candidate expansion before committing any successor or finding from that
-parent. For deadlock checks, the complete expansion includes the parent's full
-enabled-transition set. The target SHALL commit settled parent expansions and
-arbitrate findings in the existing canonical parent and successor order,
-regardless of device completion order. If a limit, deadline or cancellation
+candidate expansion before committing any successor or finding produced by
+that expansion. This does not defer an invariant finding already produced by
+checking an admitted state at that state's canonical position. For deadlock
+checks, the complete expansion includes the parent's full enabled-transition
+set. The target SHALL commit settled parent expansions and arbitrate findings
+and terminal outcomes in the existing canonical parent and successor order,
+regardless of device completion order. The target SHALL settle a staged stop
+or operational failure only when its parent reaches its canonical commit
+position, and SHALL NOT let that outcome supersede a finding, stop, or other
+terminal outcome already settled at an earlier canonical position. If a
+limit, deadline or cancellation
 stops a parent's expansion before it is complete, the target SHALL discard
-that parent's staged output and return the matching incomplete result without
-evidence from that expansion. If a device operation fails or returns a
-malformed tile, the target SHALL discard that parent's staged output and
-return the existing typed operational failure without evidence from that
-expansion.
+that parent's staged output and settle the matching incomplete result at that
+parent's canonical position without evidence from that expansion. If a device
+operation fails or returns a malformed tile, the target SHALL discard that
+parent's staged output and settle the existing typed operational failure at
+that parent's canonical position only if no earlier canonical outcome has
+settled. This ordering rule applies only when the failed operation or
+malformed result has a trustworthy parent identity. For a device-wide failure,
+or a failure whose affected parent cannot be identified, the target SHALL
+apply FR-1095's operational-failure, evidence-withholding, and poisoned-context
+rules without assigning the failure to a parent position. A parent-local
+operational failure also withholds the run's verdict and evidence as required
+by FR-1095.
 
 A requested reduction is eligible only when the target implements its exact
 mode. Symmetry requires the canonical representative and replayable identity
@@ -77,4 +90,4 @@ count, collision bound and inconclusive record of FR-126-AC-33.
 | FR-1071-AC-2 | Delaying the earlier of two same-level violations leaves the selected witness unchanged. A deliberately corrupted transition identity or parent edge fails native replay and does not settle a violation. | Test |
 | FR-1071-AC-3 | The initial target refuses each requested reduction and each unqualified item before launch. The existing interpreter route remains available under the same request semantics and remains the owner of protocol loop-invariant and termination obligations. | Test |
 | FR-1071-AC-4 | A bounded, cancelled or device-failed run uses the matching existing settlement category and never proves closure. | Test |
-| FR-1071-AC-5 | On a fixture with two parents in one frontier, delaying one parent's candidate expansion prevents any successor or finding from that parent being committed before its complete expansion validates. Once validated, the resulting frontier and selected finding match the canonical CPU result regardless of device completion order. Stopping before that parent's expansion completes leaves no evidence from that expansion and returns the matching incomplete result. Corrupting a returned tile leaves no evidence from that expansion and returns a typed operational failure. | Test |
+| FR-1071-AC-5 | On a fixture with two parents in one frontier, delaying one parent's candidate expansion prevents any successor or expansion-produced finding from that parent being committed before its complete expansion validates. A state invariant finding already produced at canonical state admission remains eligible for settlement without waiting for outgoing expansion. Once validated, the resulting frontier and selected finding match the canonical CPU result regardless of device completion order. Stopping before that parent's expansion completes leaves no evidence from that expansion and returns the matching incomplete result at that parent's canonical position. If a later canonical parent's malformed tile returns before an earlier parent's terminal stop, it does not supersede that earlier outcome. If no earlier outcome has settled, the malformed tile returns the typed operational failure and withholds the run's verdict and evidence. | Test |
