@@ -8,9 +8,9 @@ use std::sync::Arc;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     evaluate_integer_arithmetic, form_collection, from_admitted_map, Bounds, CollectionKind,
-    CollectionType, EffectiveId, EnumMember, FloatType, IeeeValue, IeeeWidth, Integer,
-    IntegerArithmetic, MapType, ObjectReference, OptionValue, Outcome, PhysicalStop, Stop,
-    StorageBox, StorageBudget, Value, ValueType,
+    CollectionType, EffectiveId, EnumMember, IeeeValue, IeeeWidth, Integer, IntegerArithmetic,
+    MapType, ObjectReference, OptionValue, Outcome, PhysicalStop, Stop, StorageBox, StorageBudget,
+    Value, ValueType,
 };
 use fsl_eval_kernel::model_rows::{ModelRowArena, ModelRowError, ModelRowId};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
@@ -1324,6 +1324,7 @@ impl<'a> BitReader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_exact::FloatType;
     use ix_trace_rs::trace;
 
     /// Runs `run` under the fixture bounds and storage.
