@@ -2051,11 +2051,15 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                 };
                 let expected_seeds =
                     usize::from(law.operation() == crate::law::OperationId::CollectionFold);
+                let source_shape = self.slots[source.index as usize];
                 if children == 1
                     && input.outputs.len() == 1
                     && seed.len() == expected_seeds
-                    && matches!(operand, Some(Shape::Seq { .. }))
-                    && self.shape_bound(self.slots[source.index as usize]) == Some(*bound)
+                    && matches!(
+                        self.shapes[source_shape.index as usize].as_ref(),
+                        Some(Shape::Seq { .. })
+                    )
+                    && self.shape_bound(source_shape) == Some(*bound)
                     && (law.collection_visit().is_some() || law.accumulation())
                 {
                     Ok(())
