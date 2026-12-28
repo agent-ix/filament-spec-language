@@ -9,9 +9,9 @@ use fsl_proof_ir::law::{Law, OperationId};
 use fsl_proof_ir::rule::{ClaimRoute, RuleKind};
 use fsl_proof_ir::shape::{Declarations, Nominal, ReferenceDomain, Shape};
 use fsl_proof_ir::term::{
-    prepare_member, BoundId, Bounds, Cause, CheckedOperation, DiagnosticCode, Encoding, Eval,
-    Invocation, MemberOrigin, MemberSource, Occurrence, Op, Phase, PhysicalPlan, Program,
-    ProgramId, ProofRefusal, ReadSite, Receipt, Representation, Selected,
+    original_reads, prepare_member, BoundId, Bounds, Cause, CheckedOperation, DiagnosticCode,
+    Encoding, Eval, Invocation, MemberOrigin, MemberSource, Occurrence, Op, Phase, PhysicalPlan,
+    Program, ProgramId, ProofRefusal, ReadSite, Receipt, Representation, Selected,
 };
 use ix_trace_rs::trace;
 
@@ -175,13 +175,22 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
     let input = package
         .project_exact_type_bounded(parameter.node(), &types.0, &bounds, &storage)
         .unwrap();
-    let entry = ReadSite::project(
-        parameter,
-        Phase::Entry,
-        0,
-        &parameter.original().body,
-        input.value_type(),
-    );
+    let census = original_reads(
+        MemberOrigin::Requirement(requirement),
+        RuleKind::Value,
+        original,
+        &Invocation::<(), ()>::InputsOnly,
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let mut bindings = census.bindings();
+    let binding = bindings.next().unwrap();
+    assert!(bindings.next().is_none());
+    assert_eq!(binding.position(), 0);
+    assert!(std::ptr::eq(binding.target(), root));
+    assert!(std::ptr::eq(census.condition().path(), read.path()));
+    let entry = binding.project(input.value_type()).unwrap();
     let mut member = Member {
         original,
         selected: MemberOrigin::Requirement(requirement),
@@ -244,10 +253,13 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
         let evaluated = goal
             .evaluate(|_, site| {
                 reads += 1;
-                let observed = site.read().occurrence();
-                assert!(std::ptr::eq(observed.package(), parameter.package()));
-                assert!(std::ptr::eq(observed.original(), parameter.original()));
-                assert!(std::ptr::eq(observed.site(), parameter.site()));
+                let observed = site.read().binding().unwrap();
+                assert!(std::ptr::eq(
+                    observed.original().package(),
+                    parameter.package()
+                ));
+                assert!(std::ptr::eq(observed.target(), root));
+                assert_eq!(observed.position(), binding.position());
                 Eval::Val(Value::Integer(Integer::from(argument)), ())
             })
             .unwrap();
@@ -295,6 +307,23 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
     drop(again);
     drop(prepared);
     assert_eq!(storage.live(), before);
+    let uses = &parameter.original().occurrences;
+    assert!(
+        uses.len() > 1,
+        "the parameter has multiple checked use occurrences"
+    );
+    for use_site in &uses[..2] {
+        let used = Occurrence::from_checked(&package, root, use_site).unwrap();
+        member.reads[0] = ReadSite::project(
+            used,
+            Phase::Entry,
+            0,
+            &used.original().body,
+            input.value_type(),
+        );
+        assert!(prepare_member(&member, &bounds, &storage).is_err());
+    }
+    member.reads[0] = entry;
     let too_small = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
     assert!(matches!(
         prepare_member(&member, &bounds, &too_small),

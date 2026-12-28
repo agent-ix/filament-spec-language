@@ -203,9 +203,12 @@ impl<'a, J, S, A, D: Declarations<'a>> Compiler<'a, '_, J, S, A, D> {
         };
         for input in self.inputs {
             self.bounds.poll()?;
+            let original = input.read.binding().map_or(
+                input.read.occurrence().node(), |binding| binding.target(),
+            );
             let input_key = location
                 .package()
-                .structural_key(input.read.occurrence().node());
+                .structural_key(original);
             if input_key.is_some_and(|input_key| std::ptr::eq(input_key, key)) {
                 return Ok(Some(Operand {
                     slot: input.slot,

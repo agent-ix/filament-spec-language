@@ -162,6 +162,75 @@ fn material_always_carries_the_program_from_the_concrete_plan() {
     ));
 }
 
+#[test]
+#[trace("FSpec-FR-840-AC-6")]
+fn exact_representation_requires_the_site_even_when_both_slots_share_one_shape() {
+    let package = crate::test_support::checked_package();
+    let original = selected(&package);
+    let domain = ValueType::Boolean;
+    let mut member = Member::inputs(original, &domain);
+    member.reads.push(ReadSite::project(
+        original,
+        Phase::Result,
+        0,
+        &original.original().body,
+        &domain,
+    ));
+    let mut draft = Draft::open(&member);
+    let result_site = draft.builder.site(member.reads[1], draft.boolean).unwrap();
+    let mut reads = Vec::new();
+    let mut slots = Vec::new();
+    for site in [draft.read, result_site] {
+        draft.builder.record_read(site).unwrap();
+        let slot = draft.builder.slot_at(draft.boolean, site).unwrap();
+        slots.push(slot);
+        reads.push(
+            draft
+                .builder
+                .instruction(InstructionInput {
+                    operation: Op::Read,
+                    inputs: Box::new([]),
+                    outputs: Box::new([(slot, draft.boolean)]),
+                    children: Box::new([]),
+                    site,
+                    origin: original,
+                })
+                .unwrap(),
+        );
+    }
+    let [input, result] = slots.as_slice() else {
+        panic!("both typed reads are present")
+    };
+    let goal = draft.builder.goal().unwrap();
+    reads.push(
+        draft
+            .instruction(Op::Assert(goal), Box::new([*input]))
+            .unwrap(),
+    );
+    let exit = draft.instruction(Op::Return, Box::new([])).unwrap();
+    draft
+        .builder
+        .define_block(draft.entry, Box::new([]), reads.into_boxed_slice(), exit)
+        .unwrap();
+    let prepared = draft.builder.seal(draft.entry).unwrap();
+    let program = prepared.program();
+    assert_eq!(program.slot_shape(*input), program.slot_shape(*result));
+    assert!(program
+        .representation(
+            result_site,
+            Box::new([*input]),
+            RepresentationValidity::ExactDomain
+        )
+        .is_err());
+    assert!(program
+        .representation(
+            result_site,
+            Box::new([*result]),
+            RepresentationValidity::ExactDomain
+        )
+        .is_ok());
+}
+
 #[derive(Debug)]
 struct Member<'a> {
     original: Occurrence<'a>,

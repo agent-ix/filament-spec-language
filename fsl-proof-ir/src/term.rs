@@ -172,7 +172,8 @@ pub(crate) use producer::{admit_requirement, checked_rule};
 #[cfg(test)]
 mod tests;
 pub use producer::{
-    checked_function_parts, checked_operation, prepare_member, CheckedOperation, MemberOrigin,
+    checked_function_parts, checked_operation, original_reads, prepare_member, CheckedOperation,
+    MemberOrigin, ReadBinding, ReadCensus, ReadCondition,
 };
 pub use site_bindings::SiteInstruction;
 
@@ -350,6 +351,7 @@ impl<'a, Members: ?Sized, Bindings: ?Sized, Scope: ?Sized> Selected<'a, Members,
 #[derive(Clone, Copy, Debug)]
 pub struct ReadSite<'a> {
     occurrence: Occurrence<'a>,
+    binding: Option<ReadBinding<'a>>,
     phase: Phase,
     lane: u32,
     path: &'a CheckedTerm,
@@ -367,6 +369,7 @@ impl<'a> ReadSite<'a> {
     ) -> Self {
         Self {
             occurrence,
+            binding: None,
             phase,
             lane,
             path,
@@ -374,9 +377,24 @@ impl<'a> ReadSite<'a> {
         }
     }
 
-    /// The selected occurrence for this access.
+    fn for_binding(binding: ReadBinding<'a>, path: &'a CheckedTerm, domain: &'a ValueType) -> Self {
+        Self {
+            occurrence: binding.original(),
+            binding: Some(binding),
+            phase: Phase::Entry,
+            lane: 0,
+            path,
+            domain,
+        }
+    }
+
+    /// The selected occurrence for this access, or the owner of a binding read.
     pub const fn occurrence(&self) -> Occurrence<'a> {
         self.occurrence
+    }
+    /// The original input binding, independent of its use occurrences.
+    pub const fn binding(&self) -> Option<ReadBinding<'a>> {
+        self.binding
     }
     /// The evaluation phase.
     pub const fn phase(&self) -> Phase {
@@ -396,7 +414,13 @@ impl<'a> ReadSite<'a> {
     }
 
     fn same(self, other: Self) -> bool {
+        let same_binding = match (self.binding, other.binding) {
+            (None, None) => true,
+            (Some(left), Some(right)) => left.same(right),
+            _ => false,
+        };
         self.occurrence.same(other.occurrence)
+            && same_binding
             && self.phase == other.phase
             && self.lane == other.lane
             && std::ptr::eq(self.path, other.path)

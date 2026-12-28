@@ -19,10 +19,10 @@ use fsl_proof_ir::shape::{
     ReferenceDomain, Shape, Size,
 };
 use fsl_proof_ir::term::{
-    checked_function_parts, prepare_member, BoundId, Bounds, CheckedOperation, DiagnosticCode,
-    Encoding, Eval, Invocation, MemberOrigin, MemberSource, Occurrence, Op, Phase, PhysicalPlan,
-    Program, ProgramId, ProofRefusal, ReadSite, Receipt, Representation, RepresentationValidity,
-    Resolved,
+    checked_function_parts, original_reads, prepare_member, BoundId, Bounds, CheckedOperation,
+    DiagnosticCode, Encoding, Eval, Invocation, MemberOrigin, MemberSource, Occurrence, Op, Phase,
+    PhysicalPlan, Program, ProgramId, ProofRefusal, ReadSite, Receipt, Representation,
+    RepresentationValidity, Resolved,
 };
 use fsl_proof_ir::visit::{walk, Edge, Event};
 use fsl_replay::spine::{self, ParseRequest, SpineLimits, UnitCheckOptions};
@@ -393,10 +393,26 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         program.site(goal.site()).unwrap().read().path(),
         condition
     ));
+    let nested_origin = MemberOrigin::Function(function);
+    let nested_census = original_reads(
+        nested_origin,
+        RuleKind::Function,
+        function,
+        &Invocation::<&str, Abi>::InputsOnly,
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let nested_input = nested_census
+        .bindings()
+        .next()
+        .unwrap()
+        .project(projected.value_type())
+        .unwrap();
     let mut nested_member = OriginalMember {
         occurrence: function,
         rule: RuleKind::Function,
-        selected: MemberOrigin::Function(function),
+        selected: nested_origin,
         types: &types,
         bounds: Bounds::admit(
             Box::new([]),
@@ -406,13 +422,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         )
         .unwrap(),
         reads: vec![
-            ReadSite::project(
-                input,
-                Phase::Entry,
-                0,
-                &input.original().body,
-                projected.value_type(),
-            ),
+            nested_input,
             ReadSite::project(function, Phase::Entry, 0, function_body, &result_domain),
         ],
         invocation: Invocation::InputsOnly,
@@ -701,13 +711,6 @@ fn check_generated_integer_goal(
     let CheckedTerm::Reference { target: result } = body else {
         panic!("one exact source body")
     };
-    let input_node = package
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|node| &node.node_id == input)
-        .unwrap();
-    let input_site = Occurrence::from_checked(package, input, &input_node.occurrences[0]).unwrap();
     let identities = SelectedExactIdentities::default();
     let types = OriginalTypes {
         identities: &identities,
@@ -719,20 +722,30 @@ fn check_generated_integer_goal(
     let result_type = package
         .project_exact_type_bounded(result, &identities, bounds, storage)
         .unwrap();
+    let selected = MemberOrigin::Function(original);
+    let census = original_reads(
+        selected,
+        RuleKind::Function,
+        original,
+        &Invocation::<&str, Abi>::InputsOnly,
+        bounds,
+        storage,
+    )
+    .unwrap();
+    let input_read = census
+        .bindings()
+        .next()
+        .unwrap()
+        .project(input_type.value_type())
+        .unwrap();
     let generated = OriginalMember {
         occurrence: original,
-        selected: MemberOrigin::Function(original),
+        selected,
         types: &types,
         rule: RuleKind::Function,
         bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
         reads: vec![
-            ReadSite::project(
-                input_site,
-                Phase::Entry,
-                0,
-                &input_node.body,
-                input_type.value_type(),
-            ),
+            input_read,
             ReadSite::project(original, Phase::Entry, 0, body, result_type.value_type()),
         ],
         invocation: Invocation::InputsOnly,
@@ -764,10 +777,10 @@ fn check_generated_integer_goal(
         .site_instructions()
         .find(|instruction| matches!(instruction.operation(), Op::Read))
         .expect("original input instruction");
-    let [(input_slot, input_shape)] = input.outputs() else {
+    let [(input_slot, _)] = input.outputs() else {
         panic!("the original input has one typed slot")
     };
-    assert_eq!(input_shape, result_shape);
+    assert_eq!(input.site().read().domain(), result.site().read().domain());
     assert!(program
         .representation(
             goal.site(),
@@ -794,10 +807,7 @@ fn check_generated_integer_goal(
         let evaluated = goal
             .evaluate(|_, site| {
                 reads += 1;
-                assert!(std::ptr::eq(
-                    site.read().occurrence().original(),
-                    input_node
-                ));
+                assert!(std::ptr::eq(site.read().binding().unwrap().target(), input));
                 Eval::Val(Value::Integer(Integer::from(input)), ())
             })
             .unwrap();
