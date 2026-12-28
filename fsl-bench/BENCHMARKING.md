@@ -363,29 +363,48 @@ The TLA+ files are the requested model inputs; all harness and measurement
 logic remains Rust. Compare only fresh live runs of the two tools; stored state
 counts above are consistency formulas, not timing thresholds.
 
-The first paired matrix after splitting each action into its own operation
-was measured on titan at branch head `4110e95666` on 2026-12-28. The binary
-ran one worker for each tool. TLC reported `TLC2 Version
-2026.12.27.014309 (rev: 52a6ba2)` in every row. Its successor count is TLC's
-generated-state count minus the initial state; QSL's retained edge count
-includes its explicit no-op operation, while TLC's stuttering closure is not
-enumerated as edges. Edge totals therefore have different scopes and are
-reported separately. These rows establish distinct-state agreement only.
+The paired matrix was measured on titan at branch head `4c2d470b91` on
+2026-12-28. Every tool used one worker. TLC reported `TLC2 Version
+2026.12.27.014309 (rev: 52a6ba2)` in every row. QSL's action-edge count removes
+one explicit no-op self-edge per reachable state. TLC's successor count is its
+generated-state count minus the initial state; its stuttering closure is not
+enumerated as edges. The action-edge counts match, including multiplicity, for
+these fixtures.
 
-| Model | n | Tool | Distinct states | Successors / retained edges | Wall s | States/s | Peak RSS KiB | Workers |
-| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Two-phase commit | 3 | QSL | 44 | 132 | 0.075 | 584.144 | 34,096 | 1 |
-| Two-phase commit | 3 | TLC | 44 | 88 | 0.460 | 95.652 | 170,720 | 1 |
-| Two-phase commit | 5 | QSL | 308 | 1,312 | 0.914 | 336.849 | 37,212 | 1 |
-| Two-phase commit | 5 | TLC | 308 | 1,004 | 0.420 | 733.333 | 174,616 | 1 |
-| Two-phase commit | 7 | QSL | 2,444 | 13,676 | 11.572 | 211.204 | 45,944 | 1 |
-| Two-phase commit | 7 | TLC | 2,444 | 11,232 | 0.430 | 5,683.721 | 207,660 | 1 |
-| Mutex | 3 | QSL | 20 | 68 | 0.050 | 398.892 | 33,960 | 1 |
-| Mutex | 3 | TLC | 20 | 48 | 0.340 | 58.824 | 171,172 | 1 |
-| Mutex | 5 | QSL | 112 | 512 | 0.628 | 178.235 | 35,212 | 1 |
-| Mutex | 5 | TLC | 112 | 400 | 0.340 | 329.412 | 175,372 | 1 |
-| Mutex | 7 | QSL | 576 | 3,264 | 6.333 | 90.957 | 38,356 | 1 |
-| Mutex | 7 | TLC | 576 | 2,688 | 0.490 | 1,175.510 | 179,716 | 1 |
+| Model | n | QSL states | QSL action edges | QSL no-op edges | QSL wall s | QSL states/s | QSL peak RSS KiB | TLC states | TLC successors | TLC wall s | TLC states/s | TLC peak RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Two-phase commit | 3 | 44 | 88 | 44 | 0.077 | 569.546 | 34,436 | 44 | 88 | 0.460 | 95.652 | 171,172 |
+| Two-phase commit | 5 | 308 | 1,004 | 308 | 0.882 | 349.176 | 36,452 | 308 | 1,004 | 0.290 | 1,062.069 | 180,764 |
+| Two-phase commit | 7 | 2,444 | 11,232 | 2,444 | 11.157 | 219.062 | 45,308 | 2,444 | 11,232 | 0.380 | 6,431.579 | 204,988 |
+| Mutex | 3 | 20 | 48 | 20 | 0.054 | 370.632 | 34,204 | 20 | 48 | 0.310 | 64.516 | 173,048 |
+| Mutex | 5 | 112 | 400 | 112 | 0.623 | 179.876 | 35,168 | 112 | 400 | 0.300 | 373.333 | 174,744 |
+| Mutex | 7 | 576 | 2,688 | 576 | 6.247 | 92.198 | 37,948 | 576 | 2,688 | 0.300 | 1,920.000 | 178,872 |
+| Hanoi | 3 | 27 | 78 | 27 | 0.060 | 450.230 | 36,108 | 27 | 78 | 0.270 | 100.000 | 176,008 |
+| Hanoi | 5 | 243 | 726 | 243 | 0.887 | 273.994 | 39,584 | 243 | 726 | 0.320 | 759.375 | 175,552 |
+| Hanoi | 7 | 2,187 | 6,558 | 2,187 | 14.076 | 155.373 | 50,324 | 2,187 | 6,558 | 0.480 | 4,556.250 | 203,716 |
+| Mod-four ring | 3 | 64 | 192 | 64 | 0.097 | 658.436 | 33,756 | 64 | 192 | 0.300 | 213.333 | 166,744 |
+| Mod-four ring | 5 | 1,024 | 5,120 | 1,024 | 2.798 | 366.026 | 38,660 | 1,024 | 5,120 | 0.310 | 3,303.226 | 173,616 |
+| Mod-four ring | 7 | 16,384 | 114,688 | 16,384 | 84.720 | 193.391 | 92,872 | 16,384 | 114,688 | 0.570 | 28,743.860 | 215,072 |
+
+The full-frame and no-op controls use the same one-worker setup. On TPC n=3,
+full-frame produced 44 states, 88 action edges and 44 no-op edges in 1.121 s
+(39.257 states/s, 34,740 KiB); split mode produced the same graph in 0.077 s
+in the matrix above. Full-frame n=5 produced 308 states, 1,004 action edges
+and 308 no-op edges in 211.070 s (1.459 states/s, 33,252 KiB). The no-op-only
+n=3 control produced one state, zero action edges and one no-op edge in 0.064 s
+(15.519 states/s, 28,380 KiB). Full-frame n=7 was not run.
+
+The TPC safety route uses `check_model` with a checked invariant and disables
+witness samples. The n=12 paired attempt reached the 600 s command cap before
+emitting a QSL or TLC result row; the harness did not identify which phase
+consumed the cap. No n=14 attempt was made. These large safety rows remain
+unmeasured.
+
+Still missing from this comparison are the independent Stateright byte-vector
+BFS, projected labeled-level comparisons (beyond the aggregate action-edge
+totals), the C1 JVM control beside ordinary TLC, and planted-false safety
+controls. The CSV rows do not claim those checks or fingerprint-based
+equivalence.
 
 ### Workload counters
 
