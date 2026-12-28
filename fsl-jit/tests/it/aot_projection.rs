@@ -90,8 +90,12 @@ fn aot_projection_executes_option_operations_with_interpreter_parity() {
         .filter(|instruction| matches!(instruction, Instr::Kernel { .. }))
         .count();
     assert!(kernel_operations >= 2, "Some and present are both lowered");
-    let runtime =
-        RuntimePlan::bind(&projection, &original, &wire).expect("bind option executor calls");
+    let runtime = RuntimePlan::bind(
+        &projection,
+        &original,
+        WireLimits::new(&value_bounds, &storage),
+    )
+    .expect("bind option executor calls");
     for value in [true, false] {
         let argument = [Value::Boolean(value)];
         let expected = interpreted_stopping(&package, "has", &argument, ROOMY, None);
@@ -120,15 +124,21 @@ fn aot_projection_executes_option_operations_with_interpreter_parity() {
     let mut meter = PrepareSteps::new(&prepare, &cancel);
     let projection = Projection::lower_source(&[(&occurrence, 0)], &original, &wire, &mut meter)
         .expect("None payload read is projected");
-    let runtime = RuntimePlan::bind(&projection, &original, &wire).expect("bind None payload read");
+    let runtime = RuntimePlan::bind(
+        &projection,
+        &original,
+        WireLimits::new(&value_bounds, &storage),
+    )
+    .expect("bind None payload read");
     let expected = interpreted_stopping(&missing, "missing", &[], ROOMY, None);
     let actual = run_projected_entry(&projection, &runtime, "missing", &[], &value_bounds);
     assert_eq!(actual.result, expected.result);
     assert_eq!(
-        actual.stop.as_ref().map(|record| &record.cause),
-        expected.stop.as_ref().map(|record| &record.cause),
+        actual.result.verdict(),
+        expected.result.verdict(),
         "the option payload's typed NoneValue stop is preserved"
     );
+    assert!(actual.result.contains("NoneValue"));
 }
 
 fn run_projected_entry(
