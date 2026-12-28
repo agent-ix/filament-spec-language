@@ -52,8 +52,8 @@ fn original_read(package: &CheckedPackage) -> OriginalPackageRead<'_> {
 }
 
 #[test]
-#[trace("FR-1059-AC-4")]
-fn aot_projection_binds_checked_option_operations() {
+#[trace("FR-1059-AC-3", "FR-1059-AC-7")]
+fn aot_projection_executes_option_operations_with_interpreter_parity() {
     let package = package_of("function has using v(x: Boolean): Boolean pure { present(Some(x)) }");
     let original = original_read(&package);
     let graph = package.checker_record();
@@ -86,6 +86,89 @@ fn aot_projection_binds_checked_option_operations() {
         .filter(|instruction| matches!(instruction, Instr::Kernel { .. }))
         .count();
     assert!(kernel_operations >= 2, "Some and present are both lowered");
+    let runtime =
+        RuntimePlan::bind(&projection, &original, &wire).expect("bind option executor calls");
+    let argument = [Value::Boolean(true)];
+    let expected = interpreted_stopping(&package, "has", &argument, ROOMY, None);
+    let actual = run_projected_entry(&projection, &runtime, "has", &argument, &value_bounds);
+    assert_eq!(actual.result, expected.result);
+
+    let missing = package_of("function missing using v(): Boolean pure { value(None) }");
+    let original = original_read(&missing);
+    let graph = missing.checker_record();
+    let body = graph
+        .checked()
+        .functions()
+        .function_state(0)
+        .expect("checked missing-option function")
+        .body();
+    let (node, origin, _) = graph
+        .occurrences(&value_bounds, &storage)
+        .expect("checked missing-option occurrence")
+        .find(|(_, _, location)| *location == body.location())
+        .expect("missing-option body occurrence");
+    let occurrence = OccurrenceKey::new(node, origin);
+    let mut meter = PrepareSteps::new(&prepare, &cancel);
+    let projection = Projection::lower_source(&[(&occurrence, 0)], &original, &wire, &mut meter)
+        .expect("None payload read is projected");
+    let runtime = RuntimePlan::bind(&projection, &original, &wire).expect("bind None payload read");
+    let expected = interpreted_stopping(&missing, "missing", &[], ROOMY, None);
+    let actual = run_projected_entry(&projection, &runtime, "missing", &[], &value_bounds);
+    assert_eq!(actual.result, expected.result);
+    assert_eq!(
+        actual.stop.as_ref().map(|record| &record.cause),
+        expected.stop.as_ref().map(|record| &record.cause),
+        "the option payload's typed NoneValue stop is preserved"
+    );
+}
+
+fn run_projected_entry(
+    projection: &Projection,
+    runtime: &RuntimePlan<'_>,
+    entry: &str,
+    arguments: &[Value],
+    bounds: &filament_exact::Bounds,
+) -> crate::common::Run {
+    let function = &projection.functions()[projection.check_embedded_function().unwrap().0];
+    let [block] = function.blocks.as_slice() else {
+        panic!("the option fixture has one checked block");
+    };
+    let mut run = supplied_run(bounds);
+    let actual = with_ctx(bounds, None, |context| {
+        runtime.call_function(
+            0,
+            PreparedCall {
+                entry: &name(entry),
+                arguments,
+                environment: &ObjectEnvironment::default(),
+                limits: &CallLimits {
+                    session: SessionLimits::default(),
+                },
+                ctx: context,
+                run: &mut run,
+                cancel: bounds.cancel(),
+            },
+            |_, runtime, state, words| {
+                let mut slots = vec![0; function.slots.len()];
+                for instruction in &block.instrs {
+                    match instruction {
+                        Instr::Const { dst, word } => slots[dst.0] = *word,
+                        Instr::Kernel { dst, op, args } => {
+                            let operands = (*args).map(|slot| slot.map_or(0, |slot| slots[slot.0]));
+                            slots[dst.0] =
+                                runtime.invoke(*op, state, (operands[0], operands[1]))?;
+                        }
+                        _ => panic!("option fixture contains only checked kernel instructions"),
+                    }
+                }
+                match &block.end {
+                    Terminator::Return(slot) => Ok(slots[slot.0]),
+                    _ => panic!("option fixture returns from its sole block"),
+                }
+            },
+        )
+    });
+    rendered(actual)
 }
 
 #[test]
