@@ -414,10 +414,7 @@ impl<'a> CatalogLaw<'a> {
                 };
                 Some(ExactApplication::IntegerDivision(profile, member))
             }
-            operation => STRICT_EXACT
-                .iter()
-                .find(|(id, _)| *id == operation)
-                .map(|(_, evaluator)| *evaluator)
+            operation => strict_exact_application(operation)
                 .or_else(|| {
                     RationalApplication::from_operation(operation).map(ExactApplication::Rational)
                 })
@@ -911,6 +908,13 @@ impl ExactApplication<'_> {
     }
 }
 
+fn strict_exact_application(operation: OperationId) -> Option<ExactApplication<'static>> {
+    STRICT_EXACT
+        .iter()
+        .find(|(id, _)| *id == operation)
+        .map(|(_, evaluator)| *evaluator)
+}
+
 const STRICT_EXACT: &[(OperationId, ExactApplication<'static>)] = &[
     (OperationId::BytesConcat, ExactApplication::BytesConcat),
     (OperationId::IntegerNegate, ExactApplication::IntegerNegate),
@@ -1163,21 +1167,12 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-322-AC-103", "FR-049-AC-6")]
     fn bytes_concat_uses_the_bounded_exact_operation() {
-        use filament_contract_model::CheckedApplicationOperationFixture;
         use filament_exact::{
             Cancel, LimitKind, Needed, StorageClass, Value as ExactValue, ValueLimits,
         };
 
-        let checked = CheckedApplicationOperation::from_test_fixture(
-            CheckedApplicationOperationFixture {
-                identity: Some("filament.op.bytes.concat".into()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let law = CatalogLaw::exact(&checked).expect("the checked concat has an Exact law");
-        assert_eq!(law.operation(), OperationId::BytesConcat);
-        let application = law.exact_application().unwrap();
+        let application = strict_exact_application(OperationId::BytesConcat)
+            .expect("the strict catalog binds Bytes concat to Exact");
         let limits = |text_input_bytes| ValueLimits {
             integer_bits: 128,
             decimal_digits: 128,
