@@ -16,9 +16,10 @@ use fsl_eval::simulation::{
     NativeExpansionParent, NativeExpansionStop, NativeExpansionVisitor, NativeInvariantOutcome,
     NativeKernelCompileError, NativeKernelCompiler, NativeKernelPreparationMeter, NativeModelIr,
     NativeOperation, NativePostconditionBatch, NativePreparedCandidateRow, NativeRowOrdinal,
-    NativeSuccessorKernel,
+    NativeStateLayout, NativeSuccessorKernel, NativeValueDomain,
 };
 use ix_trace_rs::implements;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
 pub(crate) struct NativeKernel {
@@ -122,11 +123,14 @@ impl NativeKernel {
             // slots are a separate layout order, so recover this sequence from
             // the layout's canonical reference universe.
             let receiver_indices = receiver_order(&self.ir, operation);
-            let parameter_radices = operation
+            let parameter_ranks = operation
                 .parameters
                 .iter()
-                .map(|parameter| cardinality(&parameter.domain).ok_or_else(broken))
+                .map(|parameter| {
+                    live_parameter_ranks(&parameter.domain, &self.ir.layout, predecessor)
+                })
                 .collect::<Result<Vec<_>, _>>()?;
+            let parameter_radices = parameter_ranks.iter().map(ParameterRanks::len).collect();
             for (receiver_index, parameter_values) in
                 ReceiverParameterOrder::new(&receiver_indices, parameter_radices)
             {
@@ -139,6 +143,11 @@ impl NativeKernel {
                 if !object_is_operation_receiver(predecessor, receiver_layout, operation)? {
                     continue;
                 }
+                let parameter_values = parameter_values
+                    .into_iter()
+                    .zip(&parameter_ranks)
+                    .map(|(position, ranks)| ranks.encoding(position))
+                    .collect::<Result<Vec<_>, _>>()?;
                 let receiver = u64::try_from(receiver_index).map_err(|_| broken())?;
                 meter.charge(ctx)?;
                 let enabled = self.preconditions_hold(
@@ -163,7 +172,8 @@ impl NativeKernel {
                     &mut meter,
                     Some(ordinal),
                     ctx,
-                    |locals, post, writes, charged_candidates, ctx| {
+                    |locals, mut post, writes, charged_candidates, ctx| {
+                        canonicalize_inactive_bits(&self.ir.layout, &mut post)?;
                         if self.postconditions_hold(
                             operation_index,
                             operation,
@@ -471,6 +481,147 @@ impl NativeCandidatePhaseVerifier for NativeKernel {
             outcomes,
         })
     }
+}
+
+enum ParameterRanks {
+    Dense(u128),
+    LiveReferences(Vec<u64>),
+}
+
+impl ParameterRanks {
+    fn len(&self) -> u128 {
+        match self {
+            Self::Dense(len) => *len,
+            Self::LiveReferences(ranks) => ranks.len() as u128,
+        }
+    }
+
+    fn encoding(&self, position: u64) -> Result<u64, ExpansionFailure> {
+        match self {
+            Self::Dense(_) => Ok(position),
+            Self::LiveReferences(ranks) => usize::try_from(position)
+                .ok()
+                .and_then(|index| ranks.get(index))
+                .copied()
+                .ok_or_else(broken),
+        }
+    }
+}
+
+/// EN-1 walks present objects in (population, key) order and suppresses
+/// duplicate typed references. The local keeps its original checked-domain
+/// encoding even when filtering changes the argument's position in the walk.
+fn live_parameter_ranks(
+    domain: &NativeValueDomain,
+    layout: &NativeStateLayout,
+    state: &[u8],
+) -> Result<ParameterRanks, ExpansionFailure> {
+    let ranks = match domain {
+        NativeValueDomain::Reference { identities, .. } => {
+            let encoded = identities
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| {
+                    let reference = &entry.reference;
+                    (
+                        (
+                            reference.universe(),
+                            reference.object().as_str().as_bytes(),
+                            reference.object_type(),
+                        ),
+                        index,
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
+            let mut objects = layout.objects.iter().collect::<Vec<_>>();
+            objects.sort_by(|left, right| left.identity.cmp(&right.identity));
+            let mut seen = BTreeSet::new();
+            let mut ranks = Vec::new();
+            for object in objects {
+                if read_bits(state, object.presence_bit, 1)? == 0 {
+                    continue;
+                }
+                let tag = read_bits(state, object.variant_bit, usize::from(object.variant_width))?;
+                let variant = object.variants.get(tag as usize).ok_or_else(broken)?;
+                let (Some(universe), Some(effective)) =
+                    (&object.identity.universe, &variant.effective)
+                else {
+                    return Err(broken());
+                };
+                if let Some(&rank) =
+                    encoded.get(&(universe, object.identity.key.as_slice(), effective))
+                {
+                    if seen.insert(rank) {
+                        ranks.push(u64::try_from(rank).map_err(|_| broken())?);
+                    }
+                }
+            }
+            ParameterRanks::LiveReferences(ranks)
+        }
+        NativeValueDomain::Optional { inner, .. } => {
+            match live_parameter_ranks(inner, layout, state)? {
+                ParameterRanks::Dense(len) => {
+                    ParameterRanks::Dense(len.checked_add(1).ok_or_else(broken)?)
+                }
+                ParameterRanks::LiveReferences(inner) => {
+                    let mut ranks = vec![0];
+                    for rank in inner {
+                        ranks.push(rank.checked_add(1).ok_or_else(broken)?);
+                    }
+                    ParameterRanks::LiveReferences(ranks)
+                }
+            }
+        }
+        _ => ParameterRanks::Dense(cardinality(domain).ok_or_else(broken)?),
+    };
+    Ok(ranks)
+}
+
+/// Match the zeroes written by PackedLayout::pack for absent objects,
+/// absent fields, and the unused payload after a shorter active variant.
+fn canonicalize_inactive_bits(
+    layout: &NativeStateLayout,
+    row: &mut [u8],
+) -> Result<(), ExpansionFailure> {
+    for (index, object) in layout.objects.iter().enumerate() {
+        let end = layout
+            .objects
+            .get(index + 1)
+            .map_or(layout.bit_len, |next| next.presence_bit);
+        if read_bits(row, object.presence_bit, 1)? == 0 {
+            clear_bits(row, object.variant_bit, end)?;
+            continue;
+        }
+        let tag = read_bits(row, object.variant_bit, usize::from(object.variant_width))?;
+        let variant = object.variants.get(tag as usize).ok_or_else(broken)?;
+        let mut payload_end = object.variant_bit + usize::from(object.variant_width);
+        for field in &variant.fields {
+            payload_end = field.bit_offset + usize::from(field.bit_width);
+            if field.optional && read_bits(row, field.bit_offset, 1)? == 0 {
+                clear_bits(row, field.bit_offset + 1, payload_end)?;
+            }
+        }
+        clear_bits(row, payload_end, end)?;
+    }
+    Ok(())
+}
+
+fn clear_bits(row: &mut [u8], mut start: usize, mut end: usize) -> Result<(), ExpansionFailure> {
+    if start > end || end.div_ceil(8) > row.len() {
+        return Err(broken());
+    }
+    while start < end && start % 8 != 0 {
+        row[start / 8] &= !(1 << (start % 8));
+        start += 1;
+    }
+    while start < end && end % 8 != 0 {
+        end -= 1;
+        row[end / 8] &= !(1 << (end % 8));
+    }
+    if start < end {
+        row[start / 8..end / 8].fill(0);
+    }
+    Ok(())
 }
 
 /// Receiver-major invocation order: the receiver sequence is already sorted

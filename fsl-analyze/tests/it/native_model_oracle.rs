@@ -11,7 +11,7 @@ use fsl_eval::simulation::{
     ExpansionFailure, ExplorationLimits, NativeCandidatePhaseDisposition,
     NativeCandidatePhaseOutcome, NativeExpansionOrdinal, NativeExpansionParent, NativeExpression,
     NativeLiteral, NativePostconditionBatch, NativePostconditionIdentity,
-    NativePreparedCandidateRow, TransitionSystem,
+    NativePreparedCandidateRow, NativeValueDomain, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
@@ -413,8 +413,8 @@ fn live_packed_expansion_preserves_writes_order_and_adjacent_candidate_limits() 
         ],
     };
     let body = "pre CanAdvance using v on M::Cell::advance { self.flag = false }\n\
-        post First using v on M::Cell::advance { self.flag = true or pre(self.flag) = true }\n\
-        post Second using v on M::Cell::advance { self.flag != false or pre(self.flag) = true }\n\
+        post First using v on M::Cell::advance { not (self.flag = false) }\n\
+        post Second using v on M::Cell::advance { not pre(self.flag) }\n\
         temporal NativeOracle using t over (c: M::Cell) on origin { always holds(c.flag = false) }\n";
     let profile = "profile t = \"filament.temporal.infinite-trace/v1\";\n";
     let cell: [crate::graph_world::Object<'_>; 1] = [("x", &[("flag", 0)])];
@@ -562,10 +562,10 @@ fn live_packed_expansion_preserves_writes_order_and_adjacent_candidate_limits() 
         let exact = check_model(request(limit, true), &mut root.exec())
             .expect("reference safety search settles");
         if limit == 5 {
-            assert!(matches!(
-                &exact,
-                fsl_replay::ModelCheckOutcome::Stopped { .. }
-            ));
+            assert!(
+                matches!(&exact, fsl_replay::ModelCheckOutcome::Stopped { .. }),
+                "the reference run must hit the candidate bound: {exact:?}"
+            );
         } else {
             assert!(matches!(
                 &exact,
@@ -577,6 +577,259 @@ fn live_packed_expansion_preserves_writes_order_and_adjacent_candidate_limits() 
             format!("{exact:?}"),
             "safety parity at {limit} candidates"
         );
+    }
+}
+
+fn live_fixture_model(
+    package: &'static str,
+    operations: &[&'static str],
+) -> crate::graph_world::Model {
+    crate::graph_world::Model {
+        package,
+        alias: "M",
+        object: "Cell",
+        population: "Cells",
+        symmetric: false,
+        fields: vec![crate::graph_world::Field {
+            name: "flag",
+            range: None,
+            boolean: true,
+        }],
+        operations: operations
+            .iter()
+            .map(|&name| crate::graph_world::Operation {
+                name,
+                modifies: &[],
+            })
+            .collect(),
+    }
+}
+
+fn prepare_live_fixture<'a>(
+    world: &'a crate::graph_world::World,
+    keys: &[&str],
+    limit: u64,
+    ctx: &mut EvalContext<'_>,
+) -> (ModelSystem<'a>, ModelSystem<'a>) {
+    let letters = NativeFlagLetters {
+        world,
+        flag_value: true,
+    };
+    let mut subject = world.subject(keys);
+    subject.simulation.limits.expansion.max_candidates = limit;
+    let reference =
+        ModelSystem::new(subject.simulation.clone(), ctx).expect("the reference model is admitted");
+    let native =
+        ModelSystem::new(subject.simulation.clone(), ctx).expect("the native model is admitted");
+    let request = ModelCheckRequest {
+        native_prepare_limits: Default::default(),
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        subject,
+        workers: 1,
+        temporal_clock_selections: &[],
+        item: ModelCheckItem::Clause {
+            clause: world.package.checked().temporal_clauses()[0].clause(),
+            letters: &letters,
+        },
+        max_depth: None,
+        limits: ModelCheckLimits::default(),
+        reductions: Reductions::default(),
+        smt_encoding: Default::default(),
+        smt_run: Default::default(),
+    };
+    assert_eq!(
+        prepare_native_successors(&request, &native, ctx).expect("native preparation"),
+        NativePreparationRoute::Native,
+    );
+    (reference, native)
+}
+
+const LIVE_FIXTURE_PROFILE: &str = "profile t = \"filament.temporal.infinite-trace/v1\";\n";
+
+#[test]
+#[trace("FR-1070-AC-1")]
+fn live_packed_expansion_charges_only_present_reference_bindings() {
+    let model = live_fixture_model("test/native-live-reference", &["keep"]);
+    let mut document: serde_json::Value = serde_json::from_slice(&model.document()).unwrap();
+    let cell_type = "ix://test/native-live-reference/Cell";
+    let parameter = "ix://test/native-live-reference/Cell/keep/argument";
+    document["types"][0]["operations"][0]["params"] = serde_json::json!([{
+        "identity": parameter,
+        "name": "argument",
+        "typeRef": cell_type,
+        "presence": "required", "nullable": false, "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"generated": {"generatorIdentity": parameter, "generatorVersion": "1.0.0",
+            "inputIdentities": [cell_type]}},
+    }]);
+    let starts = [("z-live", &[("flag", 1)][..])];
+    let world = crate::graph_world::World::from_model_document(
+        model,
+        serde_json::to_vec(&document).unwrap(),
+        LIVE_FIXTURE_PROFILE,
+        "pre Keep using v on M::Cell::keep { true }\n\
+         temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }\n",
+        &[&starts],
+        filament_semantic_value::checking::CheckMode::Linked,
+    );
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let (reference, native) = prepare_live_fixture(&world, &["a-absent", "z-live"], 2, &mut ctx);
+    let initial = native.try_initial(&mut ctx).expect("initial state");
+    let mut visited = 0;
+    let charges = native
+        .native_expand_live(
+            NativeExpansionParent::State(&initial[0]),
+            &mut ctx,
+            &mut |row, _| {
+                let NativeValueDomain::Reference { identities, .. } =
+                    &row.model.operations[row.operation as usize].parameters[0].domain
+                else {
+                    panic!("the operation takes a reference");
+                };
+                let reference = &identities[row.argument_ranks[0] as usize].reference;
+                assert_eq!(reference.object().as_str(), "z-live");
+                assert_eq!(row.ordinal, NativeExpansionOrdinal(1));
+                visited += 1;
+                Ok(())
+            },
+        )
+        .expect("live packed provider");
+    assert_eq!(charges, Ok(2), "one invocation and one identity candidate");
+    assert_eq!(visited, 1);
+    let expected = reference
+        .successors(&initial[0], &mut ctx)
+        .expect("reference fits the bound");
+    let actual = native
+        .successors(&initial[0], &mut ctx)
+        .expect("native fits the same bound");
+    assert_eq!(actual.successors.len(), 1);
+    assert_eq!(actual.successors[0].0, expected.successors[0].0);
+}
+
+#[test]
+#[trace("FR-1070-AC-1")]
+fn live_packed_expansion_canonicalizes_delete_and_recreate_rows() {
+    let model = live_fixture_model("test/native-live-delete", &["erase", "make"]);
+    let mut document: serde_json::Value = serde_json::from_slice(&model.document()).unwrap();
+    document["types"][0]["operations"][0]["frame"]["deletes_receiver"] = serde_json::json!(true);
+    document["types"][0]["operations"][1]["frame"]["creates"] =
+        serde_json::json!(["ix://test/native-live-delete/Cell"]);
+    let only_a = [("a", &[("flag", 1)][..])];
+    let with_false = [only_a[0], ("b", &[("flag", 0)][..])];
+    let with_true = [only_a[0], ("b", &[("flag", 1)][..])];
+    let world = crate::graph_world::World::from_model_document(
+        model,
+        serde_json::to_vec(&document).unwrap(),
+        LIVE_FIXTURE_PROFILE,
+        "temporal Q using t over (c: M::Cell) on origin { always holds(c.flag = true) }\n",
+        &[&only_a, &with_false, &with_true],
+        filament_semantic_value::checking::CheckMode::Linked,
+    );
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let (reference, native) = prepare_live_fixture(&world, &["a", "b"], 100, &mut ctx);
+    let declaring = world.reference("a").object_type().clone();
+    let erase = reference
+        .operation_text(declaring.clone(), "erase")
+        .expect("erase identity");
+    let make = reference
+        .operation_text(declaring, "make")
+        .expect("make identity");
+    let initial = reference
+        .try_initial(&mut ctx)
+        .expect("three admitted snapshots");
+    let has_b = |state: &ModelSimState| {
+        state
+            .state()
+            .populations
+            .values()
+            .any(|members| members.contains_key("b"))
+    };
+    let without_b = initial
+        .iter()
+        .find(|state| !has_b(state))
+        .expect("a-only snapshot");
+    let with_b = initial
+        .iter()
+        .filter(|state| has_b(state))
+        .collect::<Vec<_>>();
+    assert_eq!(with_b.len(), 2);
+    let pack = |state: &ModelSimState, ctx: &EvalContext<'_>| {
+        reference
+            .pack_state(state, ctx)
+            .expect("packing succeeds")
+            .expect("the checked state is finite")
+            .native_bytes()
+            .to_vec()
+    };
+    let absent = pack(without_b, &ctx);
+    let mut deleted_rows = Vec::new();
+    for &parent in &with_b {
+        let parent_bytes = pack(parent, &ctx);
+        let mut actual = Vec::new();
+        native
+            .native_expand_live(
+                NativeExpansionParent::Packed(&parent_bytes),
+                &mut ctx,
+                &mut |row, _| {
+                    if row.model.operations[row.operation as usize].operation_text == erase {
+                        actual.push(row.post_state);
+                    }
+                    Ok(())
+                },
+            )
+            .expect("live packed provider")
+            .expect("the erase frame expands");
+        let mut expected = reference
+            .successors(parent, &mut ctx)
+            .expect("reference expands")
+            .successors
+            .into_iter()
+            .filter(|(transition, _)| transition.operation() == erase)
+            .map(|(_, state)| pack(&state, &ctx))
+            .collect::<Vec<_>>();
+        actual.sort();
+        expected.sort();
+        assert_eq!(actual, expected, "all erase rows match canonical packing");
+        assert!(
+            actual.contains(&absent),
+            "erasing b produces the a-only row"
+        );
+        deleted_rows.push(actual.into_iter().find(|row| row == &absent).unwrap());
+    }
+    assert_eq!(deleted_rows[0], deleted_rows[1]);
+    let mut actual = Vec::new();
+    native
+        .native_expand_live(
+            NativeExpansionParent::Packed(&deleted_rows[0]),
+            &mut ctx,
+            &mut |row, _| {
+                if row.model.operations[row.operation as usize].operation_text == make {
+                    actual.push(row.post_state);
+                }
+                Ok(())
+            },
+        )
+        .expect("live packed provider")
+        .expect("the create frame expands from the deleted row");
+    let mut expected = reference
+        .successors(without_b, &mut ctx)
+        .expect("reference expands a-only")
+        .successors
+        .into_iter()
+        .filter(|(transition, _)| transition.operation() == make)
+        .map(|(_, state)| pack(&state, &ctx))
+        .collect::<Vec<_>>();
+    actual.sort();
+    expected.sort();
+    assert_eq!(
+        actual, expected,
+        "recreated rows also match canonical packing"
+    );
+    for parent in with_b {
+        assert!(actual.contains(&pack(parent, &ctx)));
     }
 }
 
