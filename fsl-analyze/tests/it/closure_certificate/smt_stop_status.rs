@@ -495,6 +495,101 @@ fn linked_temporal_model_refutation_requires_native_replay() {
 }
 
 #[test]
+#[trace("FR-950-AC-6", "FR-315-AC-67")]
+fn linked_temporal_symbolic_parameter_model_decodes_transition_and_post_state() {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&crate::counter::document(true)).expect("Counter document");
+    document["types"][0]["constraints"][1]["operands"]["value"] = serde_json::json!("70000");
+    document["types"][1]["operations"]
+        .as_array_mut()
+        .expect("Counter operations")
+        .remove(0);
+    document["types"][1]["operations"][0]["params"][0]["typeRef"] =
+        serde_json::json!("ix://test/counter/Level");
+    let document = serde_json::to_vec(&document).expect("wide parameter document");
+    let body = "post SetTo using v on M::Counter::setTo { self.value = n }\n";
+    let package = crate::counter::package_with_clauses(
+        &document,
+        body,
+        &[("Bounded", "", "always[0,1] holds(c.value < 70000)")],
+    );
+    let mut documents = crate::shared_world::ModelDocuments::new(document);
+    let initial = vec![documents.start("s0", &[("c", 0)])];
+    let world = World {
+        package: std::sync::Arc::clone(&package.0),
+        documents,
+        initial,
+        extra: ClosureExtra {
+            body: body.to_owned(),
+            keys: vec!["c"],
+            check_mode: CheckMode::Linked,
+        },
+    };
+    let [node] = package.0.checked().temporal_clauses() else {
+        panic!("one bounded clause");
+    };
+    let claim = fsl_replay::node_occurrence(node);
+    let letters = crate::counter::Letters {
+        atom: |_| Some(true),
+    };
+    let clock_selections = fsl_replay::spine::request_model_selections(&package.0)
+        .expect("the clause clock selection is valid");
+    let mut certificate_request = world.request_in(
+        &package.0,
+        ModelCheckItem::Clause {
+            clause: node.clause(),
+            letters: &letters,
+        },
+        Some(&claim),
+    );
+    certificate_request.temporal_clock_selections = &clock_selections;
+    let backend = BackendId::new("smt-fixture");
+    let item = ClaimItem {
+        request_index: RequestIndex::new(0),
+        claim,
+        kind: Capability::TemporalSatisfaction,
+        extent: ExtentClassification::Bounded,
+        backend: Some(backend.clone()),
+        candidates: Vec::new(),
+        options: ItemOptions {
+            required: true,
+            ..Default::default()
+        },
+        form: Some(ItemForm::Temporal(TemporalItem {
+            max_depth: Some(1),
+            ..Default::default()
+        })),
+    };
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let bound = fsl_analyze::model_check::smt::BoundSmtProofRequest::new(
+        &item,
+        backend,
+        certificate_request,
+        &exec,
+    )
+    .expect("the request identity is valid")
+    .expect("the checked occurrence is bound");
+    let model = b"sat\n((define-fun s0.c.value () Int 0)\n (define-fun s1.c.value () Int 70000)\n (define-fun s0.a0.o0.p0 () Int 70000))\n";
+    let counterexample = bound
+        .initial_model_counterexample(model, &mut exec)
+        .expect("the scalar model decodes")
+        .expect("the model identifies a native initial state and step");
+    assert_eq!(counterexample.initial_state, 0);
+    let [step] = counterexample.prefix.as_slice() else {
+        panic!("the one-step model produces exactly one prefix step");
+    };
+    assert_eq!(step.transition.arguments(), &["70000"]);
+    assert!(
+        step.post_state
+            .as_bytes()
+            .windows(b"70000".len())
+            .any(|window| window == b"70000"),
+        "the decoded native post-state key retains the SMT model's value"
+    );
+}
+
+#[test]
 #[trace("FR-950-AC-6", "FR-315-AC-68")]
 fn linked_temporal_unprepared_checker_stop_is_retained() {
     let result = linked_temporal_result(
@@ -597,19 +692,20 @@ impl fsl_analyze::provider::ExternalProvider for MixedLinked {
             let ProviderTarget::Temporal(inductive) = &request.targets()[1] else {
                 panic!("the inductive item shares the selected batch")
             };
-            let evidence = |bound,
-                            exec: &mut fsl_eval::context::EvalContext<'_>,
-                            owner: &mut fsl_foundation::budget::OutputAdmission| {
-                fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
-                    bound,
-                    Err(SolverStatus::Unknown),
-                    Vec::new(),
-                    inductive.certificate_limits(),
-                    owner,
-                    exec,
-                )
-                .unwrap()
-            };
+            let evidence =
+                |bound,
+                 exec: &mut fsl_eval::context::EvalContext<'_>,
+                 owner: &mut fsl_foundation::budget::OutputAdmission| {
+                    fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+                        bound,
+                        Err(SolverStatus::Unknown),
+                        Vec::new(),
+                        inductive.certificate_limits(),
+                        owner,
+                        exec,
+                    )
+                    .unwrap()
+                };
             assert!(request
                 .temporal_smt_answer(second, evidence(&bound, &mut exec, owner))
                 .is_err());

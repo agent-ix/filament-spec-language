@@ -576,12 +576,14 @@ impl BoundSmtProofRequest<'_> {
             .reserve(filament_exact::length_amount(entries.len()).saturating_mul(128))
             .map_err(stop)?;
         let mut values = std::collections::BTreeMap::new();
+        let mut has_post_copy = false;
         for entry in &entries {
             let Some((name, sort, value)) = model_definition(entry) else {
                 return Ok(None);
             };
             let name = model_symbol(name);
-            if !name.starts_with("s0.") {
+            has_post_copy |= name.starts_with("s1.") || name == "h1";
+            if !name.starts_with("s0.") && !name.starts_with("s1.") {
                 continue;
             }
             let Ok(value) =
@@ -628,10 +630,15 @@ impl BoundSmtProofRequest<'_> {
             exec,
         )
         .map_err(TemporalSmtFailure::Encoding)?;
+        let prefix = initial_state
+            .filter(|_| has_post_copy)
+            .and_then(|initial_state| one_step_model_prefix(&system, initial_state, &values, exec))
+            .into_iter()
+            .collect();
         Ok(initial_state.map(|initial_state| {
             Box::new(TemporalCounterexample {
                 initial_state,
-                prefix: Vec::new(),
+                prefix,
                 over_binding: Some(instance.clone()),
                 fairness: Vec::new(),
                 kind: fsl_replay::CounterexampleKind::Formula,
@@ -643,6 +650,75 @@ impl BoundSmtProofRequest<'_> {
             })
         }))
     }
+}
+
+/// Recover one uniquely identified native step from a one-step scalar SMT
+/// model. The transition's operation arguments come from FR-315's operation
+/// tuple, and its post-state comes from the native expansion of that exact
+/// transition. Ambiguous or unsupported models remain undecoded.
+fn one_step_model_prefix(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    initial_index: usize,
+    values: &std::collections::BTreeMap<String, filament_exact::Value>,
+    exec: &mut EvalContext<'_>,
+) -> Option<fsl_replay::ModelStep> {
+    let symbolic = system.symbolic(exec).ok()?;
+    let mut transitions = Vec::new();
+    for (receiver_index, object) in symbolic.objects.iter().enumerate() {
+        for (operation_index, operation) in object.operations.iter().enumerate() {
+            let mut arguments = Vec::new();
+            let mut complete = true;
+            for (parameter_index, (_, value_type)) in operation.parameters.iter().enumerate() {
+                let name = format!("s0.a{receiver_index}.o{operation_index}.p{parameter_index}");
+                let Some(value) = values.get(&name) else {
+                    complete = false;
+                    break;
+                };
+                let argument = match (value_type, value) {
+                    (filament_exact::ValueType::Boolean, filament_exact::Value::Boolean(value)) => {
+                        filament_exact::Value::Boolean(*value)
+                    }
+                    (
+                        filament_exact::ValueType::Integer | filament_exact::ValueType::Int(_),
+                        filament_exact::Value::Integer(value),
+                    ) => filament_exact::Value::Integer(value.clone()),
+                    _ => {
+                        complete = false;
+                        break;
+                    }
+                };
+                arguments.push(argument);
+            }
+            if complete {
+                if let Ok(transition) = operation.transition(&object.reference, &arguments) {
+                    transitions.push(transition);
+                }
+            }
+        }
+    }
+    if transitions.is_empty() {
+        return None;
+    }
+    if transitions.len() != 1 {
+        return None;
+    }
+    let transition = transitions.pop()?;
+    let post = fsl_eval::smt::model_state_copy(
+        system,
+        initial_index,
+        1,
+        |name| values.get(model_symbol(name)),
+        exec,
+    )
+    .ok()??;
+    let (_, post_state) = system
+        .state_key(&post, system.identity_limits(), exec)
+        .ok()?;
+    Some(fsl_replay::ModelStep {
+        transition,
+        post_state,
+        delay: None,
+    })
 }
 
 fn model_symbol(name: &str) -> &str {
