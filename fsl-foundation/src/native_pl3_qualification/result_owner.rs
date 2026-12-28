@@ -372,6 +372,7 @@ impl UndefinedCoded for WireUndefined {
 struct WireIncomplete {
     code: CatalogCode,
     fields: BTreeMap<&'static str, String>,
+    fields_available: bool,
     occurrence_index: Option<usize>,
     value_path: Option<RuntimeValuePath>,
 }
@@ -396,7 +397,7 @@ impl IncompleteCoded for WireIncomplete {
         for (name, value) in &self.fields {
             output.text(name, value)?;
         }
-        Ok(Some(()))
+        Ok(self.fields_available.then_some(()))
     }
 }
 
@@ -480,7 +481,7 @@ impl filament_eval::result_wire::ResultLeaf<filament_eval::FamilyResult> for Fam
                     code.cause(),
                     code.prefix(),
                 )?;
-                let projected = project_fields(definition, || {
+                let (projected, fields_available) = project_incomplete_fields(definition, || {
                     projection::incomplete_fields(
                         cause.as_ref(),
                         self.bounds,
@@ -510,7 +511,7 @@ impl filament_eval::result_wire::ResultLeaf<filament_eval::FamilyResult> for Fam
                     FamilyResultCategory::Incomplete,
                     definition,
                     FamilyFields::Projected(projected),
-                    FamilyExtra::Incomplete(cause.occurrence_index(), path),
+                    FamilyExtra::Incomplete(fields_available, cause.occurrence_index(), path),
                 )
             }
         };
@@ -529,8 +530,9 @@ impl filament_eval::result_wire::ResultLeaf<filament_eval::FamilyResult> for Fam
         match extra {
             FamilyExtra::None => writer.null()?,
             FamilyExtra::Undefined(reason) => writer.string(reason.as_str())?,
-            FamilyExtra::Incomplete(index, path) => {
+            FamilyExtra::Incomplete(fields_available, index, path) => {
                 writer.begin_array()?;
+                writer.bool(fields_available)?;
                 write_optional_index(index, writer)?;
                 if let Some(path) = path {
                     path.write_canonical(writer).map_err(value_wire_error)?;
@@ -610,12 +612,14 @@ impl filament_eval::result_wire::ResultLeaf<filament_eval::FamilyResult> for Fam
                 )?))
             }
             FamilyResultCategory::Incomplete => {
-                let (occurrence_index, value_path) = self.read_incomplete_extra(extra, scope)?;
+                let (fields_available, occurrence_index, value_path) =
+                    self.read_incomplete_extra(extra, scope)?;
                 Ok(filament_eval::FamilyResult::Incomplete(retain_box(
                     scope,
                     WireIncomplete {
                         code: catalog_code(definition),
                         fields,
+                        fields_available,
                         occurrence_index,
                         value_path,
                     },
@@ -631,23 +635,30 @@ impl FamilyResultOwner<'_> {
         node: NodeRef<'_>,
         scope: &mut filament_eval::result_wire::ResultReadScope<'_>,
     ) -> Result<
-        (Option<usize>, Option<RuntimeValuePath>),
+        (bool, Option<usize>, Option<RuntimeValuePath>),
         filament_eval::result_wire::ResultWireError,
     > {
         use filament_eval::result_wire::ResultWireError;
         let Node::Array(mut items) = node.node() else {
             return Err(ResultWireError::Invalid);
         };
-        let (Some(index), Some(path), None) = (items.next(), items.next(), items.next()) else {
+        let (Some(available), Some(index), Some(path), None) =
+            (items.next(), items.next(), items.next(), items.next())
+        else {
             return Err(ResultWireError::Invalid);
+        };
+        let fields_available = match available.node() {
+            Node::Bool(value) => value,
+            _ => return Err(ResultWireError::Invalid),
         };
         let occurrence_index = read_optional_index(index)?;
         let value_path = if matches!(path.node(), Node::Null) {
             None
         } else {
-            // Reserve the fixed path encoder walk before its bounded stack,
-            // then count canonical bytes without allocating the output.
-            scope.retain_bytes(1024)?;
+            // Keep path transport scratch in a local lease. It must not be
+            // retained as result metadata after the decoded path is returned.
+            scope.bounds().poll()?;
+            let mut scratch = self.storage.reserve(filament_exact::length_amount(1024))?;
             struct Count(usize);
             impl filament_canonical::Sink for Count {
                 fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
@@ -666,14 +677,24 @@ impl FamilyResultOwner<'_> {
                 filament_canonical::Limits::new(self.bounds.limits().text_input_bytes),
             )
             .map_err(ResultWireError::Canonical)?;
-            scope.retain_bytes(count.0)?;
+            let count_bytes = filament_exact::length_amount(count.0);
+            scratch.resize(
+                filament_exact::length_amount(1024)
+                    .checked_add(count_bytes)
+                    .ok_or(ResultWireError::Invalid)?,
+            )?;
             let bytes = filament_canonical::to_vec(
                 &path,
                 filament_canonical::Limits::new(self.bounds.limits().text_input_bytes),
             )
             .map_err(ResultWireError::Canonical)?;
             let reserve = bytes.len().checked_mul(8).ok_or(ResultWireError::Invalid)?;
-            scope.retain_bytes(reserve)?;
+            scratch.resize(
+                filament_exact::length_amount(1024)
+                    .checked_add(count_bytes)
+                    .and_then(|amount| amount.checked_add(filament_exact::length_amount(reserve)))
+                    .ok_or(ResultWireError::Invalid)?,
+            )?;
             let wire: crate::runtime_value_path_wire::RuntimeValuePathWire =
                 serde_json::from_slice(&bytes).map_err(|_| ResultWireError::Invalid)?;
             Some(
@@ -689,7 +710,7 @@ impl FamilyResultOwner<'_> {
                 })?,
             )
         };
-        Ok((occurrence_index, value_path))
+        Ok((fields_available, occurrence_index, value_path))
     }
 }
 
@@ -697,6 +718,7 @@ enum FamilyExtra {
     None,
     Undefined(UndefinedReason),
     Incomplete(
+        bool,
         Option<usize>,
         Option<crate::runtime_value_path_wire::RuntimeValuePathWire>,
     ),
@@ -771,6 +793,32 @@ fn project_fields(
         return Err(filament_eval::result_wire::ResultWireError::Invalid);
     }
     Ok(fields)
+}
+
+fn project_incomplete_fields(
+    definition: &FamilyResultDefinition,
+    projection: impl FnOnce() -> Result<
+        Result<Option<ProjectedFields>, projection::ProjectionUnavailable>,
+        projection::ProjectionError<filament_exact::Stop>,
+    >,
+) -> Result<(ProjectedFields, bool), filament_eval::result_wire::ResultWireError> {
+    let result = projection().map_err(projection_error)?;
+    let (fields, available) = match result {
+        Ok(Some(fields)) => (fields, true),
+        Ok(None) if definition.fields.is_empty() => (ProjectedFields::default(), false),
+        Ok(None) | Err(_) => {
+            return Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
+        }
+    };
+    if fields.len() != definition.fields.len()
+        || definition
+            .fields
+            .iter()
+            .any(|name| fields.get(name).is_none())
+    {
+        return Err(filament_eval::result_wire::ResultWireError::Invalid);
+    }
+    Ok((fields, available))
 }
 
 fn projection_error(
