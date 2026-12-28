@@ -113,16 +113,17 @@ specified below and cannot trigger reference-engine fallback.
 ## Inputs
 
 FR-1070 extends FR-126's `ModelCheckRequest` for the native EN-1 provider
-with one request member:
+with these request members:
 
 ```rust
 pub native_prepare_limits: NativePreparationLimits,
+pub native_execution_limits: NativeExecutionLimitsV1,
 ```
 
-The extension is defined here; FR-126's base request remains unchanged. The
-member is read only after the EN-1 router selects the native provider. It does
-not affect reference-engine requests or protocol subjects. It is operational
-request configuration and is excluded from FR-126's
+The extensions are defined here; FR-126's base request remains unchanged.
+These members are read only after the EN-1 router selects the native provider.
+They do not affect reference-engine requests or protocol subjects. They are
+operational request configuration and are excluded from FR-126's
 `ModelCheckRequestIdentity`: limits may change a request from complete to
 stopped, but cannot change its semantic identity or a completed proof. The
 common stop record carries the selected setting, bound and measured need.
@@ -139,7 +140,15 @@ common stop record carries the selected setting, bound and measured need.
   `model_check.native_prepare_work_units` and
   `model_check.native_prepare_code_bytes`; their independent defaults are
   16777216 visits and 67108864 bytes.
-- The request cancellation handle for native-kernel preparation.
+- The request's `native_execution_limits` value, with independent resident
+  bounds for candidate-tile rows and bytes, staged output slots and bytes,
+  merge workspace bytes, and outstanding parent/task descriptors. The member
+  is read only after the EN-1 router selects the native provider. It does not
+  affect reference-engine requests or protocol subjects and is excluded from
+  FR-126's `ModelCheckRequestIdentity`. Each field has its own typed capacity
+  stop identity; none is derived from parent fanout or level width.
+- The request cancellation handle for native-kernel preparation and finite
+  execution, including cancellation while a candidate tile is being evaluated.
 - The existing exact reference implementation for parity and replay checks.
 - A published admission profile enumerating supported constructs, value
   domains, and typed refusal cases.
@@ -183,6 +192,71 @@ pub enum NativePreparationFailure {
     Cancelled(CancelCause),
 }
 ```
+
+The resident execution-capacity contract is also owned by this requirement:
+
+```rust
+pub struct NativeExecutionLimitsV1 {
+    pub candidate_tile_rows: u64,
+    pub candidate_tile_bytes: u64,
+    pub staged_output_slots: u64,
+    pub staged_output_bytes: u64,
+    pub merge_workspace_bytes: u64,
+    pub parent_task_descriptors: u64,
+}
+
+pub enum NativeExecutionCapacityV1 {
+    CandidateTileRows,
+    CandidateTileBytes,
+    StagedOutputSlots,
+    StagedOutputBytes,
+    MergeWorkspaceBytes,
+    ParentTaskDescriptors,
+}
+
+pub enum NativeExecutionNeededV1 {
+    Exact(u64),
+    AtLeast(u64),
+    Unrepresentable,
+}
+
+pub enum NativeExecutionFailureV1 {
+    Capacity {
+        capacity: NativeExecutionCapacityV1,
+        bound: u64,
+        needed: NativeExecutionNeededV1,
+    },
+    Cancelled(CancelCause),
+}
+```
+
+Each member limits the maximum simultaneously resident resource named by its
+field, independently of the other members. A zero or insufficient capacity
+returns an incomplete outcome with the corresponding capacity identity, bound,
+and needed value before the denied resource is retained or the next logical
+candidate is evaluated. A capacity stop is not an enumeration charge. The
+FR-286 `StopRecord.setting` is the FR-255 name bound to the field: `candidate_tile_rows`
+uses `model_check.native_candidate_tile_rows`, `candidate_tile_bytes` uses
+`model_check.native_candidate_tile_bytes`, `staged_output_slots` uses
+`model_check.native_staged_output_slots`, `staged_output_bytes` uses
+`model_check.native_staged_output_bytes`, `merge_workspace_bytes` uses
+`model_check.native_merge_workspace_bytes`, and `parent_task_descriptors` uses
+`model_check.native_parent_task_descriptors`. These six setting names and
+their field bindings are introduced by this FR-1070 extension. Row, slot, and
+descriptor capacity stops use FR-286's `search-limit` cause and `count` unit;
+byte capacity stops use its `storage-limit` cause and `bytes` unit. `Exact`,
+`AtLeast`, and `Unrepresentable` have the meanings defined above for native
+preparation needs.
+
+The limits do not cap the total logical candidate stream. When bounded output
+space fills, the consumer may suspend the producer, consume or merge the
+bounded output, and resume; suspension is not a capacity stop. An actual
+capacity stop applies only when the minimum candidate tile, output slot, merge
+step, or parent/task descriptor cannot fit within its corresponding limit. The
+consumer SHALL use bounded replayable regeneration from immutable parent bytes
+rather than requiring all-successor storage. Regeneration SHALL preserve
+original logical charges and event identity while physical work is measured
+separately.
 
 ## Permanent finite execution boundary
 
@@ -344,6 +418,66 @@ versions; a backend-specific capability remains outside the versioned
 payload. The CPU and PTX routes SHALL remain independently gated until the
 serial contract and exact route parity are demonstrated.
 
+## Bounded parent preparation and ordered commit
+
+The consumer SHALL preserve FR-181 `CandidatePosV1` order and FR-390's
+full-parent preparation barrier while bounding resident work independently of
+parent fanout and breadth-first level width. A candidate range is a tile of
+one parent's logical candidate stream; ending a tile neither settles nor
+restarts that parent. The request's execution limits SHALL independently bound
+candidate-tile rows and bytes, staged output slots and bytes, merge workspace
+bytes, and outstanding parent/task descriptors. Every bound is caller-visible
+through a distinct request field and typed capacity stop. No configured resident
+bound may be derived from total parent fanout, one parent's total candidate
+count, or level width. An implementation SHALL make progress when it can
+process one tile and its minimum merge workspace. It SHALL stream empty
+parents without retaining a descriptor for each one, and SHALL NOT require all
+successor rows for a parent or level to be resident simultaneously.
+
+Before admitting any edge from a parent, the consumer SHALL have validated the
+complete logical expansion and established its exact FR-181 edge order. It
+may keep only bounded tiles and output buffers resident, with staged output
+regenerated from the same immutable packed parent and admitted plan. The
+logical candidate stream, its charge deltas, and its `StepEventV1` identities
+are recorded once. `PreparedFinite.expand` continuation SHALL resume at the
+next unvisited `CandidatePosV1`. A bounded merge replay MAY privately
+reevaluate an already visited position to reconstruct output, but it SHALL
+preserve that position, suppress repeat logical charging, and reproduce the
+same typed event. It SHALL NOT publish another event, finding, output slot, or
+`Discovery` for work already staged or committed; a mismatch is an operational
+failure, not a revised logical outcome. Telemetry and qualification evidence
+SHALL report physical tile evaluations, repeated candidate evaluations, key
+encodes, merge comparisons, and high-water marks separately from logical
+charges and output counts, so regeneration and moved work are visible.
+
+Backpressure SHALL suspend a producer before it exceeds any tile, output,
+merge, or descriptor bound. Suspension while bounded space is in use is not a
+model-check stop: the consumer may drain or merge the bounded output and resume
+the producer without changing candidate positions, logical charges, or
+published records. A capacity stop applies only when the minimum tile, output
+slot, merge step, or parent/task descriptor cannot fit under its corresponding bound; it SHALL be
+reported before retaining that resource or evaluating the next logical
+candidate. Cancellation or a consumer stop SHALL prevent later candidate
+evaluation and later-parent publication. A preparation stop before
+the complete parent stream validates SHALL discard all staged successors and
+parent-local findings, retain a state finding already settled at that parent's
+canonical state position, leave that parent open, and publish no candidate
+events or findings from later parents. This stop is not an admitted prefix. An
+admission stop after complete preparation SHALL retain exactly the canonical
+edge prefix admitted before the stop, reject the first unadmitted edge and
+every later edge from that parent, leave the parent open, and publish no
+later-parent edges. The first stop retains its original typed failure,
+`CandidatePosV1`, charge position, and capacity identity; bounded regeneration
+or tile boundaries SHALL NOT replace it with a new stop identity.
+
+These execution limits bound resident memory and scheduling descriptors; they
+do not cap the total logical candidate stream. A capacity stop is reported as
+the corresponding typed incomplete outcome, never as a proof, refutation,
+reference fallback, or permission to omit a suffix. The pass contract does
+not require a particular worker count or scheduling strategy, so its bounds
+and exact prefix remain applicable when the consumer later runs independent
+parent work in parallel.
+
 The packed restoration route SHALL preserve FR-101's typed state and key,
 canonical bytes, state identity, transition order, and provenance/origin
 references. Packing is optional: an unsupported or refused optional packing
@@ -430,6 +564,7 @@ common stop record and the setting name listed above.
 | FR-1070-AC-11 | A segment receipt and every referenced versioned word span are checked for version, range, length, initialized extent, index, discriminant, count, counter, and transfer consistency before use; malformed admitted output is an operational failure and cannot produce a verdict or retry. | Test |
 | FR-1070-AC-12 | Resident advancement returns a versioned receipt with committed ranges, event/post counts, disposition, stop details, and high-water marks; split and unsplit resident runs preserve the same ordered reference result. | Test |
 | FR-1070-AC-13 | Before a route switch, the published restoration matrix demonstrates FR-101 typed-state/key, canonical-byte, identity, order, and provenance restoration, and names the exact CPU/PTX/reference routes and their admission status. | Inspection |
+| FR-1070-AC-14 | Vary one parent's fanout and empty-parent count independently, including a reversed diamond and cancellation inside every candidate tile. Candidate-tile rows/bytes, staged-output slots/bytes, merge workspace, and outstanding parent/task descriptors stay within their independent limits and progress when one tile plus minimum merge workspace fits. Split, regenerated, and unsplit runs preserve the full-parent barrier, FR-181 order, original logical charges, exact stop identity, first parents, frontier, findings, open/closed status, result/evidence/replay/certificate bytes, and publish no duplicate events, findings, output slots, or discoveries; preparation and admission stops follow their distinct discard/prefix rules. Physical reevaluation, key encoding, merge work, and all resource high-water marks are measured separately. | Test |
 
 ## Dependencies
 

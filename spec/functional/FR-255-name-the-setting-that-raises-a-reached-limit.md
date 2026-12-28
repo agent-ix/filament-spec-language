@@ -107,7 +107,7 @@ caller raises or lowers it, and the value is used as given (a limit over a
 NFR-001 (`s1.*`; FR-762 for `s1.diagnostics`), NFR-011 (`s3.*`), FR-082 (`environment.*`), FR-260 (`intake.*`), FR-297 (`inspect.*`), FR-298 (`render.*`),
 NFR-012 and FR-506 (`model.*`, `admission.*`), FR-106 (`observation.*`), FR-523 (`temporal_evidence.*`), FR-111
 (`library.*`), FR-099 (`dependency.*`), FR-098 (`replay.*`), FR-264 (`i2.*`, `emit.*`), FR-1015 (`export.*`),
-FR-003 (`format.*`), FR-294 (`prepare.*`), FR-101 (`explore.*`), FR-1070 (`model_check.native_prepare_*`), FSpec FR-834 and FSL FR-280 (`generate.*`), and NFR-130 (`evaluation.live_occurrences`). Analysis
+FR-003 (`format.*`), FR-294 (`prepare.*`), FR-101 (`explore.*`), FR-1070 (`model_check.native_prepare_*` and `model_check.native_execution_*`), FSpec FR-834 and FSL FR-280 (`generate.*`), and NFR-130 (`evaluation.live_occurrences`). Analysis
 engine limits and the typed inspection operation's limit have their own table
 (Engine limit setting names).
 
@@ -345,8 +345,8 @@ The R4 replacement classification has 27 rows across the stage and engine
 tables: three scale bounds, three timeout bounds and twenty-one stage-local
 count bounds. It does not classify all engine-limit rows.
 
-Each engine row's value is a positive count (FSpec backend-provider
-`PositiveCount`), except `model_check.witness_samples` and
+Each engine row's value is a positive `u64` in that row's named unit (FSpec
+backend-provider `PositiveCount`), except `model_check.witness_samples` and
 `exact_prob.max_witness_paths`, whose owners give 0 a meaning (FR-166 turns
 phase 0 off; FR-202 carries subsystem evidence in place of paths).
 `hybrid.max_solver_time` is wall-clock whole seconds, outside the request
@@ -373,6 +373,12 @@ its row (FR-315 "Size limits").
 | `model_check.spill_memory_ceiling_bytes` | `spill_memory_bytes` | EN-1 resident frontier and seen-set memory ceiling | `ModelCheckRequest.spill_memory_ceiling_bytes` | unset (in-memory) | FR-126 |
 | `model_check.native_prepare_work_units` | `native_prepare_work_units` | EN-1 native kernel preparation node visits | FR-1070 extension: `ModelCheckRequest.native_prepare_limits.compile_work_units` | 16777216 visits | FR-1070 |
 | `model_check.native_prepare_code_bytes` | `native_prepare_code_bytes` | EN-1 native kernel generated code and immutable-table bytes | FR-1070 extension: `ModelCheckRequest.native_prepare_limits.code_bytes` | 67108864 bytes | FR-1070 |
+| `model_check.native_candidate_tile_rows` | `native_candidate_tile_rows` | EN-1 native candidate rows resident in one tile | FR-1070 extension: `ModelCheckRequest.native_execution_limits.candidate_tile_rows` | `TBD(measurement)` rows | FR-1070 |
+| `model_check.native_candidate_tile_bytes` | `native_candidate_tile_bytes` | EN-1 native candidate-tile bytes | FR-1070 extension: `ModelCheckRequest.native_execution_limits.candidate_tile_bytes` | `TBD(measurement)` bytes | FR-1070 |
+| `model_check.native_staged_output_slots` | `native_staged_output_slots` | EN-1 native staged output slots | FR-1070 extension: `ModelCheckRequest.native_execution_limits.staged_output_slots` | `TBD(measurement)` slots | FR-1070 |
+| `model_check.native_staged_output_bytes` | `native_staged_output_bytes` | EN-1 native staged output bytes | FR-1070 extension: `ModelCheckRequest.native_execution_limits.staged_output_bytes` | `TBD(measurement)` bytes | FR-1070 |
+| `model_check.native_merge_workspace_bytes` | `native_merge_workspace_bytes` | EN-1 native ordered merge workspace | FR-1070 extension: `ModelCheckRequest.native_execution_limits.merge_workspace_bytes` | `TBD(measurement)` bytes | FR-1070 |
+| `model_check.native_parent_task_descriptors` | `native_parent_task_descriptors` | EN-1 outstanding native parent and task descriptors | FR-1070 extension: `ModelCheckRequest.native_execution_limits.parent_task_descriptors` | `TBD(measurement)` descriptors | FR-1070 |
 | `expansion.max_candidates` | `max_candidates` | model-subject expansion; independent local per-expansion ceiling | `ExpansionLimits.max_candidates`, including `AnalyzeLimits.expansion.max_candidates` | `AnalyzeLimits::published` publishes 200000 candidate units; a caller may set the value through the caller-limit interface; native analyze probability items retain their 1000000 default (FR-741, FR-641) | FR-120, FR-281 |
 | `expansion.max_trials` | `max_trials` | model-subject expansion trial count | owning expansion limits' trial count | `TBD(measurement)` trials | FR-120 |
 | `expansion.max_clause_invocations` | `max_clause_invocations` | model-subject clause invocation count | owning expansion limits' clause invocation count | `TBD(measurement)` invocations | FR-120 |
@@ -510,7 +516,7 @@ observation, identity, I2-read, value-size and storage settings:
 `replay.input_bytes`. It SHALL also accept the limits consumed by analysis
 items: `emit.output_bytes`, `expansion.max_candidates`,
 `expansion.max_trials`, `expansion.max_clause_invocations`,
-`simulation.max_steps`, all thirteen `model_check.*` settings, all thirteen
+`simulation.max_steps`, all nineteen `model_check.*` settings, all thirteen
 `exact_prob.*` settings, all four
 `statistical.*` settings, all five `zone_check.*` settings,
 `task_product.max_steps`,
@@ -560,7 +566,7 @@ effective value for that setting. Without a target, an explicit
 `monitor.max_activations` is operation-unavailable and is refused before
 work. The preparation settings are accepted but unused without a target; with
 a target they bound plan preparation. If `items` requests provider-routed analysis,
-monitor also accepts all thirteen `model_check.*`, all thirteen `exact_prob.*`, all
+monitor also accepts all nineteen `model_check.*`, all thirteen `exact_prob.*`, all
 four `statistical.*`, all five `zone_check.*`, `analysis.retained_bytes`,
 `analysis.packing_workspace_bytes`,
 `schedule.max_demand_points`,
@@ -638,7 +644,7 @@ settings bound each retained-storage owner. The thirteen `temporal_evidence.*` n
 `temporal_evidence.evaluation_steps`, `temporal_evidence.lineage`,
 `temporal_evidence.visited`, `temporal_evidence.request_bytes`,
 `temporal_evidence.result_bytes`, and `temporal_evidence.member_bytes`. The
-thirteen `model_check.*` settings are the thirteen rows in the engine table. For every
+nineteen `model_check.*` settings are the nineteen rows in the engine table. For every
 accepted setting, the implementation SHALL map the name to exactly that
 bound and preserve all omitted bounds at their operation defaults. The
 setting lists for `analyze` and `monitor` include all three `expansion.*`
@@ -656,14 +662,20 @@ search that reaches the bound where the claim is not already held settles
 
 The operation lists' grouped names expand to these exact `--limit` spellings:
 
-- The thirteen `model_check.*` names are `model_check.max_states`,
+- The nineteen `model_check.*` names are `model_check.max_states`,
   `model_check.max_transitions`, `model_check.max_automaton_states`,
   `model_check.witness_samples`, `model_check.max_walk_steps`,
   `model_check.max_witness_set`, `model_check.max_relation_tuples`,
   `model_check.max_live_instances`, `model_check.max_store_buffer`,
   `model_check.max_messages`, `model_check.spill_memory_ceiling_bytes`,
-  `model_check.native_prepare_work_units` and
-  `model_check.native_prepare_code_bytes`.
+  `model_check.native_prepare_work_units`,
+  `model_check.native_prepare_code_bytes`,
+  `model_check.native_candidate_tile_rows`,
+  `model_check.native_candidate_tile_bytes`,
+  `model_check.native_staged_output_slots`,
+  `model_check.native_staged_output_bytes`,
+  `model_check.native_merge_workspace_bytes`, and
+  `model_check.native_parent_task_descriptors`.
 - The thirteen `exact_prob.*` names are `exact_prob.max_states`,
   `exact_prob.max_transitions`, `exact_prob.max_automaton_states`,
   `exact_prob.max_iterations`, `exact_prob.precision_bits`,
@@ -1035,6 +1047,7 @@ add aliases to `StopRecord.cause`.
 | FR-255-AC-80 | Settings discovery omits `i2.steps` and `i2.work_units`. The settings operation and CLI `--limit` refuse either name and identify the operand. A `native-replay/1` request refuses `invalid_runtime_input`/`unknown-member` naming the exact entry in `stage_limits` before replay work. Source and checked-package plan synthesis refuse `unknown-member` at `/request/synthesis/i2/steps` or `/request/synthesis/i2/work_units`, respectively, before package intake and without a plan document. An omitted or empty `i2` member leaves plan synthesis unchanged. | Test (TC-721) |
 | FR-255-AC-81 | Source and checked-package calls of nullary `seven` complete at their measured live-frame need and stop one occurrence below it with `live-frames`, setting `evaluation.live_occurrences`, the configured bound and needed count. Both use the same published default when omitted. The `OWN_VALUE` replay reproduces under default reader limits and refuses a one-byte `replay.input_bytes` bound at `/package`, required 4140 bytes. The `StaysLow` monitor over the five-node `Load` source completes with default limits and refuses `s3.nodes=4` in S3 at attempted count 5. Settlement of `CONTRACT` with `model_check.max_states=1` becomes resource-incomplete when admission tries the second distinct state and preserves the original stop with `needed: null`, unavailable truth and no witness. Output admission at `output.projected_nodes=5` admits four projected nodes and refuses two more with its original output diagnostic, bound 5 and attempted count 6. The applicable FR-286 stops preserve the original setting, bound and nullable needed amount on strict read-back. The monitor's unavailable output override refuses at request. The reached cancellation checkpoints in TC-778, TC-1165 and TC-531 preserve the original cause. | Test (TC-721) |
 | FR-255-AC-82 | The settings operation resolves `analysis.packing_workspace_bytes` to one optional byte field. The setting accepts zero and positive `u64` values and changes only that field. The same resolved value reaches the typed FR-126 and FR-142 products through the analysis caller limits. Omission and explicit zero choose native retention. Insufficient workspace backing also selects native retention without a new stop. The setting and value are absent from stop records, persisted results and evidence. A replay request supplying the setting in `stage_limits` refuses the entry as `invalid_runtime_input`/`unknown-member`. | Test |
+| FR-255-AC-83 | The six FR-1070 execution-capacity setting names each map to exactly one `NativeExecutionLimitsV1` field and are independently available through the settings operation and applicable analyze, monitor and replay caller-limit paths. Row, slot and descriptor limits use `search-limit`/`count`; byte limits use `storage-limit`/`bytes`. A reached bound preserves its exact setting, bound, needed amount and position in FR-286's stop record. Temporary output backpressure that drains and resumes produces no stop or duplicate logical charge. | Test (TC-1161, TC-721; FR-1070-AC-14) |
 
 ## Status
 
@@ -1042,6 +1055,9 @@ The existing setting table, the one-mapping-per-limits-type rule, the
 builders, the settings operation, a request's `stage_limits` and their
 defaults are implemented (TC-720, TC-721). FR-255-AC-15 to FR-255-AC-19 specify native-join
 setting bindings, defaults and refusals; their implementation is not yet complete.
+The six FR-1070 native execution-capacity rows and request fields are newly
+specified; their defaults remain `TBD(measurement)`, and their settings and
+caller-limit integration is not yet implemented.
 Of the retained entries, the states of EN-1's safety and reduced searches
 (FR-255-AC-40), the product states of its liveness searches (FR-255-AC-42),
 the product states of its hyper searches (FR-255-AC-43), the successors of

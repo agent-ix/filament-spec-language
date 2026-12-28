@@ -17,14 +17,15 @@ item names that pair; a typed-view limit is reported by the lifecycle
 operation; and `model_check.max_states` and `explore.states` raise different
 limits.
 
-Scope: FR-255-AC-12, FR-255-AC-13.
+Scope: FR-255-AC-12, FR-255-AC-13, FR-255-AC-83.
 
 ## Test Procedure
 
 1. For each limits type of FR-255's engine table (`ModelCheckLimits`,
    `ModelCheckRequest`'s method bounds, `ExpansionLimits`, `ExactProbLimits`, `StatisticalLimits`,
    `TimedSampling`, `ZoneCheckLimits`, `CertificateCheckLimits`,
-   `ScheduleLimits`, the monitor run's window limit, `hybrid.limits` and
+   `ScheduleLimits`, FR-1070's `NativeExecutionLimitsV1`, the monitor run's
+   window limit, `hybrid.limits` and
    `InspectLimits`),
    read its mapping from each limit member (not `TimedSampling`'s `q`; for
    `ExactProbLimits`, only the three product-bound `model` members) to its
@@ -39,7 +40,9 @@ Scope: FR-255-AC-12, FR-255-AC-13.
    the engine's limits types through its limit-name and setting-name
    functions; skip the variants outside those types (`Time`, `ClauseMeter`,
    cancellation). Give the settings operation
-   `model_check.max_states=0` and `model_check.witness_samples=0`.
+   `model_check.max_states=0` and `model_check.witness_samples=0`. Map each
+   `NativeExecutionCapacityV1` variant to its field and exact
+   `model_check.native_*` setting name from FR-1070.
 3. Run FR-126-AC-8's `max_states` 2 model check; raise it with the
    settings operation operand `model_check.max_states=3`.
 4. Run FR-101-AC-15's exploration with `max_states` 2; run the model check
@@ -65,3 +68,7 @@ Tag the tests `#[trace("TC-1161", "<criterion>")]`.
   with `max_states` at its default 10000000.
 - Step 5: `model_check.max_automaton_states` and
   `statistical.max_sample_steps` are named.
+- FR-255-AC-83: all six `NativeExecutionLimitsV1` fields have distinct
+  setting names, the settings operation and applicable caller-limit paths
+  change only the matching field, and row, slot, descriptor, and byte causes
+  use the matching FR-286 units.
