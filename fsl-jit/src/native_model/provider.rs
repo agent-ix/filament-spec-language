@@ -1988,9 +1988,10 @@ pub(super) fn broken() -> RunError {
 
 #[cfg(test)]
 mod tests {
+    use super::super::verifier::NativeModelProviderError;
     use super::{
         invariant_order, meter_table, receiver_order, CompiledClauses, CompiledFrames,
-        NativeModelProviderError, PreparedNativeModel, ReceiverParameterOrder,
+        PreparedNativeModel, ReceiverParameterOrder,
     };
     use fsl_eval::simulation::{
         NativeInitialStates, NativeIrNodeIdentity, NativeKernelPreparationMeter,
