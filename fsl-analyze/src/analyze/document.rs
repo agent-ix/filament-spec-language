@@ -4118,6 +4118,7 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
             &mut item.limits.max_relation_tuples,
         );
         set(limits.max_candidates, &mut item.max_candidates);
+        item.max_candidates_requested = limits.max_candidates.is_some();
     }
     item
 }

@@ -208,8 +208,8 @@ pub(super) fn run_model_item_with_finite_induction(
             if finite_induction {
                 if let ModelCheckItem::Invariant { clause } = &item.request.item {
                     let root = super::RouteRoot::new(item.value, cancel);
-                    let exec = root.exec();
-                    let proven = ModelSystem::new(item.request.subject.simulation.clone(), &exec)
+                    let mut exec = root.exec();
+                    let proven = ModelSystem::new(item.request.subject.simulation.clone(), &mut exec)
                         .is_ok_and(|system| system.proves_finite_induction(clause.node, &exec));
                     if proven {
                         use fsl_replay::outcome::accounting::{

@@ -3,6 +3,9 @@
 
 use crate::world::{Model, Operation};
 
+#[cfg(test)]
+mod finite_induction_tests;
+
 mod commit;
 pub use commit::commit_possible;
 

@@ -23,7 +23,7 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::clause_item::{ReplayShape, CLAUSE_TRANSCRIPT};
-use super::items::{run_model_item, ModelItem};
+use super::items::{run_model_item, run_model_item_with_finite_induction, ModelItem};
 use super::{AnalyzeItem, AnalyzeLimits, SourceProvision, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
 use crate::model_check::ModelCheckRequest;
@@ -148,8 +148,29 @@ pub(super) fn invariant_item<'a>(
         None,
         None,
     ));
+    // Explicit exploration settings require the existing native search. Its
+    // default ceilings do not preclude proving an ordinary invariant directly.
+    let finite_induction = !evidence_mode.is_checked()
+        && form.max_depth.is_none()
+        && form.requested_limits.is_empty()
+        && !form.max_candidates_requested
+        && form.proof_bounds.is_empty()
+        && form.reductions.is_empty()
+        && form.seed.is_none()
+        && form.witness_samples.is_none()
+        && search.fingerprint.is_none()
+        && search.spill_memory_ceiling_bytes.is_none()
+        && [
+            fsl_foundation::Setting::ModelCheckMaxStates,
+            fsl_foundation::Setting::ModelCheckMaxTransitions,
+            fsl_foundation::Setting::ModelCheckMaxAutomatonStates,
+            fsl_foundation::Setting::ExpansionMaxCandidates,
+            fsl_foundation::Setting::AnalysisRetainedBytes,
+        ]
+        .into_iter()
+        .all(|setting| limits.engines.get(setting).is_none());
     Ok(Some(
-        run_model_item(
+        run_model_item_with_finite_induction(
             index,
             Some(DeclarationFamily::StateModel),
             ModelItem {
@@ -162,6 +183,7 @@ pub(super) fn invariant_item<'a>(
                 value: limits.value,
                 replay,
             },
+            finite_induction,
         )
         .claimed(claim.clone()),
     ))
