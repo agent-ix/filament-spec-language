@@ -123,6 +123,22 @@ fn orders_package_with_population_bound_and_functions(
     population_bound: usize,
     functions: &str,
 ) -> (CheckedPackage, Vec<u8>) {
+    orders_package_with_population_bound_and_home_option(
+        clause_body,
+        population_members,
+        population_bound,
+        functions,
+        false,
+    )
+}
+
+fn orders_package_with_population_bound_and_home_option(
+    clause_body: &str,
+    population_members: &[&str],
+    population_bound: usize,
+    functions: &str,
+    optional_home: bool,
+) -> (CheckedPackage, Vec<u8>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let end = |object: &str, role: &str| RelationshipEnd {
         type_identity: key(object),
@@ -225,7 +241,11 @@ fn orders_package_with_population_bound_and_functions(
             housing(),
             None,
             end("Pump", "home"),
-            optional_end("Tank", "pump"),
+            if optional_home {
+                optional_end("Tank", "pump")
+            } else {
+                end("Tank", "pump")
+            },
             RelationshipDirection::Undirected,
             false,
         )),
@@ -1461,10 +1481,12 @@ fn jit_named_clause_settlement_bases_and_witnesses_match_interpreter() {
         }
     }
 
-    let guarded = orders_package_with_population_bound(
+    let guarded = orders_package_with_population_bound_and_home_option(
         "present(self.home) implies forall(x in seq(i in 0 .. 3: i): x < 1)",
         &["Pump", "Tank"],
         2,
+        "",
+        true,
     )
     .0;
     let clause = crate::common::name("TankLevel");
