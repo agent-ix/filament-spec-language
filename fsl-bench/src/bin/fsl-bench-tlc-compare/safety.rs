@@ -443,11 +443,12 @@ fn qsl_inner(
     let packed_parents = probe.packed_parents.load(Relaxed);
     let packed_edges = probe.packed_edges.load(Relaxed);
     let packed_observations = probe.packed_observations.load(Relaxed);
+    let packed_complete = matches!(&outcome, ModelCheckOutcome::HoldsReduced { reductions, .. }
+        if reductions.is_empty() && packed_parents != 0 && parents == 0);
+    let complete = packed_complete || matches!(outcome, ModelCheckOutcome::Holds { .. });
     if native
         && (prep.routes.iter().any(|route| route != "native")
-            || (matches!(outcome, ModelCheckOutcome::Holds { .. })
-                && packed_parents == 0
-                && (parents == 0 || candidates == 0)))
+            || (complete && packed_parents == 0 && (parents == 0 || candidates == 0)))
     {
         return Err(format!(
             "native work not established: {prep:?}, parents={parents}, candidates={candidates}"
@@ -458,7 +459,7 @@ fn qsl_inner(
         && (prep.routes.is_empty()
             || packed_observations == 0
             || parents != 0
-            || (matches!(outcome, ModelCheckOutcome::Holds { .. })
+            || (complete
                 && (packed_parents != stats.product_states
                     || packed_observations != stats.product_states
                     || packed_edges != stats.product_edges)))
@@ -485,17 +486,31 @@ fn qsl_inner(
         "packed_invariant_reads": packed_observations,
         "timing_scope": "fixture and check through outcome, excludes replay and report",
     });
+    if complete {
+        if stats.product_states != family.expected_states(size) {
+            return Err(format!(
+                "unexpected reachable state count: {}",
+                stats.product_states
+            ));
+        }
+        record["action_edges"] = json!(stats
+            .product_edges
+            .checked_sub(stats.product_states)
+            .ok_or("completed QSL safety counts lack the explicit no-op edges")?);
+        record["states_per_second"] = json!(stats.product_states as f64 / elapsed);
+    }
     match outcome {
+        ModelCheckOutcome::HoldsReduced { .. } if packed_complete => {
+            if certificate_request.is_some() {
+                return Err("packed result does not carry the requested closure".into());
+            }
+            record["status"] = json!("holds");
+            record["proof_strength"] = json!("reachable_invariant_no_evidence");
+        }
         ModelCheckOutcome::Holds {
             certificate: fsl_replay::ProofCertificate::Closure(closure),
             ..
         } => {
-            if stats.product_states != family.expected_states(size) {
-                return Err(format!(
-                    "unexpected reachable state count: {}",
-                    stats.product_states
-                ));
-            }
             record["status"] = json!("holds");
             record["proof_strength"] = if closure.states.is_empty() {
                 json!("reachable_invariant_no_evidence")
@@ -520,12 +535,6 @@ fn qsl_inner(
                 record["proof_strength"] =
                     json!("exact_reachable_invariant_with_core_checked_certificate");
             }
-            record["action_edges"] =
-                json!(stats
-                    .product_edges
-                    .checked_sub(stats.product_states)
-                    .ok_or("completed QSL safety counts lack the explicit no-op edges")?);
-            record["states_per_second"] = json!(stats.product_states as f64 / elapsed);
         }
         ModelCheckOutcome::Stopped { stop, .. } => {
             record["status"] = json!("stopped");

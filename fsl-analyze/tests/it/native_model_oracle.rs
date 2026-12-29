@@ -2660,14 +2660,15 @@ fn simultaneous_alternatives_filter_rejects_without_losing_overlaps() {
             compiled,
             Some(5),
         );
-        assert!(matches!(
-            limited,
-            fsl_replay::ModelCheckOutcome::Stopped { .. }
-        ));
-        assert!(
-            format!("{limited:?}").contains("MaxCandidates"),
-            "{limited:?}"
+        let fsl_replay::ModelCheckOutcome::Stopped { stop, .. } = limited else {
+            panic!("candidate bound was not enforced: {limited:?}");
+        };
+        assert_eq!(
+            stop.cause,
+            fsl_foundation::stop_record::StopCause::SearchLimit
         );
+        assert_eq!(stop.setting, Some("expansion.max_candidates"));
+        assert_eq!(stop.bound, Some(5));
     }
     for workers in [1, 2, 7] {
         let actual = invariant_run(&world, workers, ModelCheckLimits::default(), true);
