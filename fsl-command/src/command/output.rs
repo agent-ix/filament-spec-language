@@ -375,12 +375,14 @@ fn spelled_message(error: &RunError) -> String {
 #[implements("FR-255-AC-1", "FR-255-AC-50")]
 #[implements("FR-259-AC-7")]
 #[implements("FR-1012-AC-19")]
+#[implements("FR-283-AC-20")]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
     // Reuse the operation owner's diagnostic for both command representations.
     let admission = match &error.cause {
         RunCause::PlanOutputAdmission(_)
         | RunCause::AnalyzeAccounting(_)
         | RunCause::AnalyzeRefused(_)
+        | RunCause::MonitorEmissionLimit { .. }
         | RunCause::MonitorPreparation(_)
         | RunCause::ReplayOutput { .. }
         | RunCause::ClauseOutput(_)
@@ -859,6 +861,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             types::Stage::PackageRead,
             types::Details::Object(super::package_read_limit_details(limit, pointer.as_deref())),
         ),
+        RunCause::MonitorEmissionLimit { limit } => (
+            types::Stage::SpineRun("emit"),
+            types::Details::Object(super::package_read_limit_details(limit, None)),
+        ),
         RunCause::TlFault(_) => (types::Stage::Output, types::Details::Empty {}),
         RunCause::AnalyzeFault | RunCause::MonitorFault => {
             (types::Stage::Output, types::Details::Empty {})
@@ -943,6 +949,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             },
             RunCause::PackageReadStopped { record, .. } => Some(record.cause.as_str()),
             RunCause::PackageReadLimit { limit, .. } => Some(limit.kind().catalog_cause()),
+            RunCause::MonitorEmissionLimit { limit } => Some(limit.kind().catalog_cause()),
             RunCause::AnalyzeEmission(cause) => cause.cause(),
             RunCause::Spine(failure) | RunCause::SpineInputLocus { failure, .. } => {
                 failure.refusal.cause()

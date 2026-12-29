@@ -1635,6 +1635,13 @@ pub enum RunCause {
         /// The table-read context of the refusal.
         message: String,
     },
+    /// The package emission required by a routed monitor item reached its
+    /// caller's emission ceiling before the monitor stream opened.
+    #[error("stage_limit_exceeded: {limit}")]
+    MonitorEmissionLimit {
+        /// The emitter's original setting, bound and attempted count.
+        limit: Box<fsl_foundation::diagnostic::LimitExceeded>,
+    },
     /// FR-620: a request member FSL admits but does not implement yet
     /// (`unsupported_construct`/`not-yet-implemented`, FR-763), such as a
     /// checked-package selection (QSL-2271).
@@ -2323,7 +2330,10 @@ impl RunError {
     }
     /// The cause's ADR-013 O-16 category (FR-285).
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
-        if matches!(self.cause, RunCause::NativeStop(_)) {
+        if matches!(
+            self.cause,
+            RunCause::NativeStop(_) | RunCause::MonitorEmissionLimit { .. }
+        ) {
             filament_semantic_value::catalog::Category::Incomplete
         } else {
             self.cause.category()
@@ -2587,6 +2597,17 @@ impl RunError {
                 ])
             }
             RunCause::NativeJoinLimit { limit, .. } => {
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(limit.kind().catalog_cause()),
+                        Code::StageLimitExceeded.as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(package_read_limit_details(limit, None))),
+                ])
+            }
+            RunCause::MonitorEmissionLimit { limit } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(limit.kind().catalog_cause()),

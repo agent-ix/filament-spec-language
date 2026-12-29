@@ -770,6 +770,27 @@ fn read_routed(
     }))
 }
 
+/// Keep the emitter's original limit fields or stop at the monitor boundary.
+#[implements("FR-283-AC-20")]
+fn monitor_emission_cause(refusal: fsl_package::EmitRefusal) -> RunCause {
+    use fsl_package::EmitRefusal;
+
+    match refusal {
+        EmitRefusal::OutputLimit(limit) | EmitRefusal::UseLocationLimit { limit, .. } => {
+            RunCause::MonitorEmissionLimit {
+                limit: Box::new(limit),
+            }
+        }
+        EmitRefusal::Stopped(stop) => RunCause::NativeStop(*stop),
+        EmitRefusal::Cancelled { cause } => {
+            RunCause::NativeStop(filament_exact::Stop::Cancelled { cause })
+        }
+        refusal => RunCause::AnalyzeEmission(fsl_analyze::analyze::GraphUnavailable::EmitRefused(
+            Box::new(refusal),
+        )),
+    }
+}
+
 /// What a monitor run needs besides the compiled unit.
 struct Inputs {
     clauses: Vec<MonitorClause>,
@@ -950,6 +971,7 @@ struct DriveRequest<'a> {
 }
 
 /// Drive one stream. `lines` yields the records; `sink` gets each event.
+#[implements("FR-644-AC-8", "FSpec-FR-322-AC-666")]
 fn drive(
     request_input: DriveRequest<'_>,
     source: Records<'_>,
@@ -1104,14 +1126,19 @@ fn drive(
                 .as_ref()
                 .map(|routed| {
                     // Provider-routed items belong to the stream's open window.
-                    // The same cancellation handle reaches emission and settlement.
-                    let _ = fsl_package::emit(
-                        checked.package(),
-                        &fsl_package::EmitRequest::new(routed.limits.subject.emit)
-                            .selections(selections)
-                            .cancel(settle.cancel)
-                            .dependency(),
+                    // The source-owned package must be emitted through a caller
+                    // operation carrying the same limits and cancellation handle.
+                    let request = fsl_package::EmitRequest::new(routed.limits.subject.emit)
+                        .selections(selections)
+                        .cancel(settle.cancel)
+                        .dependency();
+                    let mut source_owner = fsl_package::UseEmissionBudget::new(
+                        routed.limits.subject.emit,
+                        settle.cancel,
                     );
+                    fsl_package::source_emission_operation(checked.package(), &mut source_owner)
+                        .and_then(|mut operation| operation.emit(&request))
+                        .map_err(monitor_emission_cause)?;
                     super::poll_cancel(settle.cancel)?;
                     super::analyze::settle_items(
                         checked.package(),

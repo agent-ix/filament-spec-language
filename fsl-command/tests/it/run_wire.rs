@@ -2536,6 +2536,71 @@ fn command_monitor_items_equal_the_package_route_of_its_clocked_compile() {
     assert_eq!(summary.exit_code, 10);
 }
 
+/// FR-283-AC-20, FR-644-AC-8: the provider-routed path preserves an emitter
+/// limit and stops before settling the item's provider request.
+#[test]
+#[trace("FR-283-AC-20", "FR-644-AC-8")]
+fn command_monitor_provider_item_emission_limit_is_preserved() {
+    use fsl_command::command::{monitor, CommandLimits, MonitorEvent, MonitorProviders, RunLimits};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut request = monitor_request(
+        json!([{"name": "Reaches"}, {"name": "Never"}]),
+        json!({"kind": "finite"}),
+    );
+    request["request"]["items"] =
+        json!([{"claim": "Even", "kind": "value-validity", "backend": RECORDING}]);
+    let path = write_trace(directory.path(), "limited-items.json", &request);
+    std::fs::write(directory.path().join("unit.native"), even_unit()).unwrap();
+    let mut caller = CommandLimits::monitor(
+        fsl_command::command::MonitorPreparationLimits {
+            work: 16_777_216,
+            storage: 268_435_456,
+        },
+    );
+    caller
+        .set(fsl_foundation::Setting::EmitOutputBytes, 1)
+        .unwrap();
+    let recorded = Recorded::new();
+    let error = monitor(
+        &path,
+        ac1_lines().iter().map(|line| Ok(line.clone().into_bytes())),
+        &mut |_: &MonitorEvent| {},
+        MonitorProviders {
+            negotiate: &mut crate::negotiation::Fr290,
+            providers: vec![recorded.provider(FixtureVerdict::Proved)],
+            options: &fsl_analyze::provider::ProviderOptions::default(),
+        },
+        RunLimits::default(),
+        &caller,
+        &filament_exact::Cancel::new(),
+    )
+    .expect_err("item-package emission stops before provider settlement");
+
+    assert_eq!(recorded.calls(), 0, "emission stops before settlement");
+    let envelope = error.value().expect("the native refusal envelope");
+    assert_eq!(envelope["stage"], "emit", "{envelope}; typed error: {error:?}");
+    assert_eq!(envelope["code"], "stage_limit_exceeded", "{envelope}");
+    assert_eq!(envelope["cause"], "input-bytes-exceeded", "{envelope}");
+    assert_eq!(envelope["details"]["setting"], "emit.output_bytes", "{envelope}");
+    assert_eq!(envelope["details"]["bound"], "1", "{envelope}");
+    assert_eq!(envelope["details"]["actual"], "2", "{envelope}");
+    let document = error.outcome_document();
+    assert_eq!(document.operation(), fsl_replay::Operation::Monitor);
+    assert_eq!(
+        document.category(),
+        filament_semantic_value::catalog::Category::Incomplete
+    );
+    let diagnostic = &document.diagnostics()[0];
+    assert_eq!(diagnostic.code(), "stage_limit_exceeded");
+    assert_eq!(diagnostic.cause(), Some("input-bytes-exceeded"));
+    let details: Value = serde_json::to_value(diagnostic.details().expect("limit details"))
+        .expect("details serialize");
+    assert_eq!(details["setting"], "emit.output_bytes");
+    assert_eq!(details["bound"], "1");
+    assert_eq!(details["actual"], "2");
+}
+
 /// FR-1052 (TC-3240): under `require_certified` a monitor request's routed
 /// provider items, trusted by default, settle `inconclusive`; without
 /// `items` the member is refused.
