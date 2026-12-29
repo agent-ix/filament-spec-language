@@ -1697,6 +1697,7 @@ pub fn run_model_based_test_with_value_bits(
         reachability_limits,
         &NativeAdmission,
         None,
+        true,
         ctx,
     )
 }

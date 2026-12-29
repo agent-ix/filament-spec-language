@@ -159,7 +159,7 @@ pub(crate) use items::model_settlement_refusal;
 pub use items::{
     derived_model_item, derived_protocol_item, derived_zone_item, hyper_form_item, model_item,
     protocol_item, statistical_item, timed_refinement_item, zone_item, DerivedItemMismatch,
-    ModelItem, ProtocolItem, TimedItem, TimedRefinementItem,
+    ModelItem, ProtocolItem, TimedEvidence, TimedItem, TimedRefinementItem,
 };
 #[cfg(feature = "test-support")]
 pub use items::{settle_protocol_item_retaining_native, ProtocolSettlementInputs};
@@ -2363,6 +2363,13 @@ impl ItemDetail {
             || refinement.is_some_and(|refinement| {
             refinement.checker().is_some() || refinement.counterexample().is_some()
         }) || protocol.is_some_and(|protocol| protocol.evidence_checked())
+            || record
+                .hyper_check
+                .as_ref()
+                .is_some_and(|hyper| hyper.evidence_checked())
+            || record.zone_check.as_ref().is_some_and(|zone| {
+                zone.certificate_checked() || zone.replay_checked()
+            })
             || record.provider_checker.is_some()
             || record.refinement_replay.is_some()
             || record.probabilistic_counterexample.is_some()
@@ -2375,6 +2382,14 @@ impl ItemDetail {
             checking: if checked { "checked" } else { "not-checked" },
             replay_completed: model.is_some_and(|model| model.counterexample().is_some())
                 || protocol.is_some_and(|protocol| protocol.counterexample().is_some())
+                || record
+                    .hyper_check
+                    .as_ref()
+                    .is_some_and(|hyper| hyper.counterexample().is_some())
+                || record
+                    .zone_check
+                    .as_ref()
+                    .is_some_and(|zone| zone.replay_checked())
                 || refinement.is_some_and(|refinement| refinement.counterexample().is_some()),
             authored_induction: record.authored_induction.take(),
             readmission_entered: record
@@ -2428,6 +2443,13 @@ impl ItemDetail {
                     })
                 })
                 .or_else(|| record.state_graph.as_ref().and_then(|graph| graph.checker))
+                .or_else(|| {
+                    record
+                        .zone_check
+                        .as_ref()
+                        .filter(|zone| zone.certificate_checked())
+                        .map(|_| fsl_replay::CertificateChecker::Zone)
+                })
                 .or_else(|| protocol.and_then(|protocol| protocol.checker())),
             replayed_steps: record.replayed_steps,
             non_zeno: record.non_zeno.or_else(|| {
@@ -5839,7 +5861,7 @@ impl AnalyzeRecord {
         if let Some(found) = self
             .hyper_check
             .as_ref()
-            .and_then(|record| record.counterexample())
+            .and_then(|record| record.counterexample_or_finding())
         {
             return Some(fsl_replay::hyper_counterexample_wire(found, claim));
         }
@@ -5969,7 +5991,7 @@ impl AnalyzeRecord {
         if let Some(found) = self
             .hyper_check
             .take()
-            .and_then(|record| record.into_counterexample())
+            .and_then(|record| record.into_counterexample_or_finding())
         {
             return Some(Counterexample::Hyper(Box::new(found)));
         }

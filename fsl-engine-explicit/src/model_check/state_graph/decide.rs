@@ -891,6 +891,23 @@ mod tests {
             panic!("item 1 is witnessed");
         };
         assert_eq!(witnessed, paths);
+        let StateGraphOutcome::HoldsUnchecked { witnesses: Some(native), reductions } =
+            decide_with_replay(
+                &graph,
+                form,
+                &view(1),
+                Vec::new(),
+                None,
+                None,
+                super::EvidenceMode::Off,
+                ctx,
+            )
+            .expect("the complete native result still holds")
+        else {
+            panic!("the native result must carry the same concrete witnesses");
+        };
+        assert_eq!(native, witnessed);
+        assert!(reductions.is_empty());
         });
     }
 

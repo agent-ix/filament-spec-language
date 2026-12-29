@@ -4648,7 +4648,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     Ok(form) => form,
                     Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
-                subject.configured(form).item(item.request_index)
+                subject
+                    .configured(form)
+                    .item_with_evidence(item.request_index, self.evidence_mode)
             }
             (_, Some(Route::ProtocolAnalysis)) => super::super::request::protocol_analysis_item(
                 Box::new(self.input.package().package().clone()),
@@ -4787,7 +4789,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 };
                 subject
                     .configured(form)
-                    .protocol_item(item.request_index, protocol)
+                    .protocol_item(item.request_index, protocol, self.evidence_mode)
             }
             (
                 Some(ItemForm::Temporal(form)),
@@ -4803,7 +4805,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             return self.temporal_copy_stop(item, negotiated, family, stop)
                         }
                     };
-                    subject.configured(form).zone_item(item.request_index)
+                    subject
+                        .configured(form)
+                        .zone_item(item.request_index, self.evidence_mode)
                 } else {
                     let form = match self.checked_temporal(form) {
                         Ok(form) => form,
@@ -4821,7 +4825,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     Ok(form) => form,
                     Err(stop) => return self.temporal_copy_stop(item, negotiated, family, stop),
                 };
-                subject.configured(form).item(item.request_index)
+                subject
+                    .configured(form)
+                    .item_with_evidence(item.request_index, self.evidence_mode)
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Relation(subject)))
                 if item.kind == Capability::TemporalSatisfaction =>
@@ -4853,6 +4859,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                         index: item.request_index,
                         invocation: self.invocation.cloned(),
                         source_observation: self.source_observation.cloned(),
+                        evidence_mode: self.evidence_mode,
                     },
                     self.exec,
                 )
@@ -4867,16 +4874,18 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     &item.claim,
                     item.request_index,
                     form,
+                    self.evidence_mode,
                 )
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Deadlock))
                 if item.kind == Capability::TemporalSatisfaction
                     && form.item_kind == ItemKind::DeadlockFreedom =>
             {
-                match PackageDeadlockSubject::new_with_invocation(
+                match PackageDeadlockSubject::new_with_invocation_and_evidence(
                     self.model_item_inputs(),
                     &item.claim,
                     form,
+                    self.evidence_mode,
                     self.exec,
                 ) {
                     Ok(subject) => subject.item(item.request_index),

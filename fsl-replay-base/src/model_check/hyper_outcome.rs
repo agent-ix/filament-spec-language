@@ -111,6 +111,14 @@ pub enum HyperOutcome {
         /// The run's counts.
         stats: RunStats,
     },
+    /// The native product search completed and held without materializing
+    /// optional product-closure certificates.
+    HoldsProductUnchecked {
+        /// Reductions applied by the native product search, absent for a full scope.
+        reductions: Option<Vec<AppliedReduction>>,
+        /// The run's counts.
+        stats: RunStats,
+    },
     /// Every tuple of closed finite executions the event-position clause ranges
     /// over was read and the body held on each matched one (FR-173 "Event-position
     /// form"): the decision scope is complete and closed, so no product-closure
@@ -145,7 +153,7 @@ pub enum HyperOutcome {
         /// The run's counts: none.
         stats: RunStats,
     },
-    /// The canonical counterexample, to be replayed before it counts (V-4).
+    /// The canonical concrete counterexample (V-4).
     Violated {
         /// The counterexample.
         counterexample: Box<HyperCounterexample>,
@@ -193,6 +201,7 @@ impl HyperOutcome {
         match self {
             Self::Holds { stats, .. }
             | Self::HoldsClosed { stats, .. }
+            | Self::HoldsProductUnchecked { stats, .. }
             | Self::HoldsUnchecked { stats, .. }
             | Self::FingerprintComplete { stats, .. }
             | Self::HoldsReduced { stats, .. }

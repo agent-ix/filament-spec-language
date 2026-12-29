@@ -88,7 +88,9 @@ pub use graph::{
     RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,
 };
 #[doc(hidden)]
-pub use hyper::check_hyper_capturing_reductions;
+pub use hyper::{
+    check_hyper_capturing_reductions, check_hyper_capturing_reductions_with_evidence,
+};
 #[doc(hidden)]
 pub use hyper::check_single_existential_capturing;
 pub use hyper::{

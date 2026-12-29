@@ -249,7 +249,9 @@ impl Run<'_, '_, '_, '_> {
                 })
             })
             .flatten();
-        let witness = if let Some(&at) = quiescent.first() {
+        let witness = if !self.build_certificate {
+            None
+        } else if let Some(&at) = quiescent.first() {
             Some(EscapeWitness {
                 path: moves_to(at),
                 target: EscapeTarget::Quiescent,

@@ -16,6 +16,7 @@ use fsl_eval::simulation::model::{
     CheckedHyperLetters, ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
     PackageModelInput,
 };
+use fsl_foundation::evidence::EvidenceMode;
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_route::Mode;
@@ -65,7 +66,11 @@ impl<'a> PackageHyperSubject<'a> {
         self.source.subject_models()
     }
 
-    pub(super) fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
+    pub(super) fn item_with_evidence(
+        self,
+        index: RequestIndex,
+        evidence_mode: EvidenceMode,
+    ) -> AnalyzeItem<'a> {
         let key = self.source.occurrence().cloned();
         let item = AnalyzeItem::new_with_output_admission(
             index,
@@ -74,7 +79,7 @@ impl<'a> PackageHyperSubject<'a> {
             Mode::Bounded,
             manifest::BACKEND_ID,
             move |cancel, _engine, _claim, _diagnostic, output_admission| {
-                self.run(index, cancel, output_admission)
+                self.run(index, cancel, evidence_mode, output_admission)
             },
         );
         match key {
@@ -91,6 +96,7 @@ impl<'a> PackageHyperSubject<'a> {
         &self,
         index: RequestIndex,
         cancel: &Cancel,
+        evidence_mode: EvidenceMode,
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<EngineReport, super::AnalyzeRefusal> {
         let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
@@ -114,20 +120,29 @@ impl<'a> PackageHyperSubject<'a> {
                     emit: limits.subject.emit,
                 },
             };
+            let single_existential = matches!(
+                self.source_clause.form(),
+                Some(filament_checked::model::hyper::HyperForm::SingleExistential)
+            );
+            let checking = evidence_mode.is_checked() || single_existential;
             let mut subjects = Vec::new();
             for _ in self.source_clause.identity().aliases() {
-                let proof_bounds = match form
-                    .proof_bounds
-                    .iter()
-                    .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
-                    .collect::<Result<Vec<_>, _>>()
-                {
-                    Ok(bounds) => bounds,
-                    Err(stop) => {
-                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                            stop,
-                        )))
+                let proof_bounds = if checking {
+                    match form
+                        .proof_bounds
+                        .iter()
+                        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                        .collect::<Result<Vec<_>, _>>()
+                    {
+                        Ok(bounds) => bounds,
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                                stop,
+                            )))
+                        }
                     }
+                } else {
+                    Vec::new()
                 };
                 subjects.push(ModelSubject {
                     simulation: simulation.clone(),
@@ -137,15 +152,20 @@ impl<'a> PackageHyperSubject<'a> {
             let Some(occurrence) = self.source.occurrence() else {
                 return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
             };
-            let certificate = fsl_replay::PackageHyperClosureRequest {
-                subject: fsl_replay::CheckedProductSubject {
-                    subjects: match super::hyper_route::checked_hyper_subjects(&subjects, &exec) {
-                        Ok(subjects) => subjects,
-                        Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+            let certificate = if checking {
+                Some(fsl_replay::PackageHyperClosureRequest {
+                    subject: fsl_replay::CheckedProductSubject {
+                        subjects: match super::hyper_route::checked_hyper_subjects(&subjects, &exec)
+                        {
+                            Ok(subjects) => subjects,
+                            Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                        },
+                        claim: occurrence.clone(),
+                        position_limit: crate::plan::MODEL_BASED_POSITIONS,
                     },
-                    claim: occurrence.clone(),
-                    position_limit: crate::plan::MODEL_BASED_POSITIONS,
-                },
+                })
+            } else {
+                None
             };
             let source_clause = &self.source_clause;
             let evaluator_clause = &self.source_clause;
@@ -183,12 +203,11 @@ impl<'a> PackageHyperSubject<'a> {
                 Some(systems) => systems,
                 None => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
             };
-            if matches!(
-                evaluator_clause.form(),
-                Some(filament_checked::model::hyper::HyperForm::SingleExistential)
-            ) {
+            if single_existential {
                 return self.single_existential(
-                    &certificate,
+                    certificate
+                        .as_ref()
+                        .expect("the single existential route retains its original proof subject"),
                     source_clause,
                     evaluator_clause,
                     simulation,
@@ -241,6 +260,7 @@ impl<'a> PackageHyperSubject<'a> {
                     reductions: form.reductions.clone(),
                     retained: Some(&retained),
                 },
+                evidence_mode,
                 &used_reductions,
                 &mut accounting,
                 &mut exec,
@@ -248,31 +268,41 @@ impl<'a> PackageHyperSubject<'a> {
                 Ok(outcome) => outcome,
                 Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal, &exec))),
             };
-            let selected_instance = match &outcome {
-                fsl_replay::HyperOutcome::Violated { counterexample, .. } => {
-                    counterexample.instance.clone()
-                }
-                _ => Vec::new(),
-            };
-            let settled = fsl_replay::settle_package_hyper_check(
-                outcome,
-                &fsl_replay::HyperSettlementRequest {
-                    limits: form.limits,
-                    requested: &form.requested_limits,
-                    replay: fsl_replay::HyperReplayRequest {
-                        subject: certificate.subject,
-                        instance: selected_instance,
-                        meter: limits.value,
-                        max_witness_set: form.limits.max_witness_set,
-                        identity: form.limits.identity,
-                        max_states: u64::try_from(form.limits.limits.max_states)
-                            .unwrap_or(u64::MAX),
-                        cancel,
+            let settled = if let Some(certificate) = certificate {
+                let selected_instance = match &outcome {
+                    fsl_replay::HyperOutcome::Violated { counterexample, .. } => {
+                        counterexample.instance.clone()
+                    }
+                    _ => Vec::new(),
+                };
+                fsl_replay::settle_package_hyper_check(
+                    outcome,
+                    &fsl_replay::HyperSettlementRequest {
+                        limits: form.limits,
+                        requested: &form.requested_limits,
+                        replay: fsl_replay::HyperReplayRequest {
+                            subject: certificate.subject,
+                            instance: selected_instance,
+                            meter: limits.value,
+                            max_witness_set: form.limits.max_witness_set,
+                            identity: form.limits.identity,
+                            max_states: u64::try_from(form.limits.limits.max_states)
+                                .unwrap_or(u64::MAX),
+                            cancel,
+                        },
                     },
-                },
-                output_admission,
-                &mut exec,
-            );
+                    output_admission,
+                    &mut exec,
+                )
+            } else {
+                fsl_replay::settle_hyper_check_unchecked(
+                    outcome,
+                    &form.limits,
+                    &form.requested_limits,
+                    output_admission,
+                    &mut exec,
+                )
+            };
             Ok(match settled {
                 Ok(record) => {
                     super::accounting::update(&mut accounting, |core| {

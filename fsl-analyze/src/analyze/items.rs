@@ -37,7 +37,8 @@ use serde_json::Value;
 use filament_exact::{Cancel, ObjectReference, Stop, ValueType};
 use fsl_eval::context::EvalContext;
 use fsl_replay::settle::zone_check::{
-    settle_timed_refinement, settle_zone_check, ZoneItem, ZoneSettlementRequest,
+    settle_timed_refinement, settle_zone_check, settle_zone_check_unchecked, ZoneItem,
+    ZoneSettlementRequest,
 };
 
 use super::settlement::zone_settle_refusal;
@@ -54,7 +55,7 @@ use crate::statistical::{
     StatisticalRequest,
 };
 use crate::zone_check::{
-    check_timed_model, check_timed_refinement_retaining_systems, manifest as en6,
+    check_timed_refinement_retaining_systems, manifest as en6,
     TimedLivenessHalf, TimedRefinementRefusal, TimedRefinementRequest, TimedSafetyOutcome,
     ZoneCheckItem, ZoneCheckLimits, ZoneCheckRefusal, ZoneCheckRequest,
 };
@@ -125,9 +126,9 @@ pub struct ModelItem<'a> {
     /// The request's evidence policy for this native EN-1 execution.
     pub evidence_mode: fsl_foundation::evidence::EvidenceMode,
     /// The closure checker's request over the same subject and item.
-    pub certificate: CertificateRequest<'a>,
+    pub certificate: Option<CertificateRequest<'a>>,
     /// Replays the run's counterexample.
-    pub replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
+    pub replay: Option<Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>>,
     /// The caller's engine settings: the run stores its states within their
     /// `analysis.retained_bytes` (FR-255).
     pub engines: EngineBounds,
@@ -177,7 +178,9 @@ pub(super) fn run_model_item(
     // FR-315, FR-338: the certificate request records the encoding limits of
     // the run. Its subject and item stay the caller's, which the core
     // checker judges (FR-281-AC-4).
-    item.certificate.smt_encoding = item.request.smt_encoding;
+    if let Some(certificate) = &mut item.certificate {
+        certificate.smt_encoding = item.request.smt_encoding;
+    }
     let kind = match item.request.item {
         ModelCheckItem::Invariant { .. } => Capability::OperationContract,
         ModelCheckItem::Clause { .. }
@@ -366,6 +369,12 @@ fn settle_model_item_inner(
                         &mut exec,
                     )
                 } else if stutter_closure {
+                    let Some(certificate) = certificate.as_ref() else {
+                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    };
+                    let Some(replay) = replay else {
+                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    };
                     let settlement = fsl_replay::ModelSettlementRequest {
                         clocks,
                         reading: None,
@@ -377,6 +386,12 @@ fn settle_model_item_inner(
                         outcome, settlement, owner, &mut exec,
                     )
                 } else {
+                    let Some(certificate) = certificate.as_ref() else {
+                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    };
+                    let Some(replay) = replay else {
+                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    };
                     let settlement = fsl_replay::ModelSettlementRequest {
                         clocks,
                         reading: None,
@@ -1388,14 +1403,20 @@ pub struct TimedItem<'a, S> {
     pub(crate) exploration: fsl_eval::simulation::ExplorationLimits,
     /// The EN-6 run.
     pub request: ZoneCheckRequest<'a, 'a, 'a, S>,
+    /// The independent checker and replay inputs, prepared only on request.
+    pub evidence: Option<TimedEvidence<'a>>,
+    /// The value limits the item's execution context is built under.
+    pub value: filament_exact::ValueLimits,
+}
+
+/// The original inputs for a checked timed result.
+pub struct TimedEvidence<'a> {
     /// The checker's request over the same subject and item.
     pub certificate: ZoneCertificateRequest<'a>,
     /// The checker's budgets.
     pub certificate_limits: CertificateCheckLimits,
     /// Original replay transport data; settlement executes the checker.
     pub replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
-    /// The value limits the item's execution context is built under.
-    pub value: filament_exact::ValueLimits,
 }
 
 /// The `temporal-satisfaction` item that runs `item` on EN-6 and settles it
@@ -1475,14 +1496,24 @@ pub(super) fn settle_zone_item_with_claim(
     let TimedItem {
         exploration,
         request,
-        certificate,
-        certificate_limits,
-        replay,
+        evidence,
         value,
     } = item;
     let root = super::RouteRoot::new(value, cancel);
     let mut exec = root.exec();
-    let obligation = request.obligation.clone();
+    let settlement = evidence.map(|evidence| ZoneSettlementRequest {
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+        exploration,
+        certificate: evidence.certificate,
+        obligation: request.obligation.clone(),
+        limits: evidence.certificate_limits,
+        replay: evidence.replay,
+    });
+    let evidence_mode = if settlement.is_some() {
+        fsl_foundation::evidence::EvidenceMode::Checked
+    } else {
+        fsl_foundation::evidence::EvidenceMode::Off
+    };
     let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
         index,
         fsl_replay::outcome::accounting::AccountingSettlement::Result,
@@ -1497,21 +1528,18 @@ pub(super) fn settle_zone_item_with_claim(
         _ => None,
     };
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
-        Ok(match check_timed_model(request, &mut exec) {
+        Ok(match fsl_engine_zone::zone_check::check_timed_model_with_evidence(
+            request,
+            evidence_mode,
+            &mut exec,
+        ) {
             Ok(outcome) => {
-                let record = match settle_zone_check(
-                    ZoneItem::Outcome(&outcome),
-                    ZoneSettlementRequest {
-                        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
-                        exploration,
-                        certificate,
-                        obligation,
-                        limits: certificate_limits,
-                        replay,
-                    },
-                    owner,
-                    &mut exec,
-                ) {
+                let item = ZoneItem::Outcome(&outcome);
+                let settled = match settlement {
+                    Some(settlement) => settle_zone_check(item, settlement, owner, &mut exec),
+                    None => settle_zone_check_unchecked(item, &mut exec),
+                };
+                let record = match settled {
                     Ok(record) => record,
                     Err(refusal) => {
                         return Ok(EngineReport::Refused(zone_settle_refusal(refusal)?))
@@ -1836,13 +1864,13 @@ fn join_terminals<'p>(
 /// found under one declaration never settles the item under another.
 #[implements("FR-411-AC-8")]
 pub(super) fn joined_replay<'a>(
-    replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
+    replay: Option<Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>>,
     expected: TerminalKeys,
-) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
-    replay.map(|mut data| {
+) -> Option<Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>> {
+    replay.map(|replay| replay.map(|mut data| {
         data.terminals = Some(expected);
         data
-    })
+    }))
 }
 
 /// The run's limits under a derived item's caller settings (FSpec FR-368
@@ -1910,8 +1938,11 @@ pub fn derived_model_item<'a>(
                 },
             })
     };
-    let checked =
-        match crate::model_check::smt::certificate_model_subject(&item.certificate.subject, exec) {
+    let checked = match item.certificate.as_ref() {
+        Some(certificate) => match crate::model_check::smt::certificate_model_subject(
+            &certificate.subject,
+            exec,
+        ) {
             Ok(checked) => checked,
             Err(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
                 return Err(DerivedItemMismatch::Stopped {
@@ -1925,26 +1956,40 @@ pub fn derived_model_item<'a>(
                     kind: ItemKind::DeadlockFreedom,
                 })
             }
-        };
+        },
+        None if !item.evidence_mode.is_checked() => None,
+        None => {
+            return Err(DerivedItemMismatch::OtherItem {
+                index,
+                kind: ItemKind::DeadlockFreedom,
+            })
+        }
+    };
     if !matches!(item.request.item, ModelCheckItem::DeadlockFreedom)
-        || !matches!(
-            item.certificate.item,
-            fsl_replay::CheckItem::DeadlockFreedom
-        )
+        || item.certificate.as_ref().is_some_and(|certificate| {
+            !matches!(certificate.item, fsl_replay::CheckItem::DeadlockFreedom)
+        })
         || obligation.kind != ObligationKind::DeadlockFreedom
         || !over(&item.request.subject)?
-        || !over(&checked)?
     {
         return Err(DerivedItemMismatch::OtherItem {
             index,
             kind: ItemKind::DeadlockFreedom,
         });
     }
-    let packages = [
-        joined(&item.request.subject.simulation.input, derived)?,
-        joined(&checked.simulation.input, derived)?,
-    ];
-    join_anchor(derived, packages.clone())?;
+    if let Some(checked) = checked.as_ref() {
+        if !over(checked)? {
+            return Err(DerivedItemMismatch::OtherItem {
+                index,
+                kind: ItemKind::DeadlockFreedom,
+            });
+        }
+    }
+    let mut packages = vec![joined(&item.request.subject.simulation.input, derived)?];
+    if let Some(checked) = &checked {
+        packages.push(joined(&checked.simulation.input, derived)?);
+    }
+    join_anchor(derived, packages.iter().cloned())?;
     let expected = join_terminals(derived, packages)?;
     item.replay = joined_replay(item.replay, expected);
     item.request.limits.limits = derived_graph_limits(limits);

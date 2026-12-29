@@ -848,7 +848,7 @@ impl RequestKind for AnalyzeRequest {
 }
 
 /// The shared analyze request members that generate also reads (FR-834).
-/// Analyze's `engine_set` selects only its own registry and is not shared.
+/// The registry selector and independent evidence option belong to execution.
 /// A test compares this list with both readers' closed field sets.
 pub(super) const SHARED_ANALYZE_REQUEST_MEMBERS: &[&str] = &[
     "invocation",

@@ -1811,6 +1811,7 @@ fn work<'a>(
                     &item.claim,
                     item.request_index,
                     _form,
+                    evidence_mode,
                 )
                 .unwrap_or_else(absent)
             } else {
@@ -1921,6 +1922,7 @@ fn work<'a>(
                     &item.claim,
                     item.request_index,
                     form,
+                    evidence_mode,
                 )
             }
             .unwrap_or_else(absent)
@@ -1949,7 +1951,7 @@ fn work<'a>(
             if item.kind == Capability::TemporalSatisfaction
                 && super::document::is_state_graph(package, &item.claim) =>
         {
-            super::state_graph_item::state_graph_item(
+            super::state_graph_item::state_graph_item_with_evidence(
                 analysis,
                 binding,
                 *limits,
@@ -1958,6 +1960,7 @@ fn work<'a>(
                 item.request_index,
                 form,
                 digital.then_some(crate::model_check::manifest::METHOD_DIGITAL_CLOCKS),
+                evidence_mode,
             )
             .unwrap_or_else(absent)
         }
@@ -2016,6 +2019,7 @@ fn work<'a>(
                     &item.claim,
                     item.request_index,
                     form,
+                    evidence_mode,
                 )
                 .unwrap_or_else(absent)
             } else if form.item_kind == ItemKind::DeadlockFreedom {
@@ -2063,6 +2067,7 @@ fn work<'a>(
                     &item.claim,
                     item.request_index,
                     form,
+                    evidence_mode,
                 )
                 .unwrap_or_else(absent)
             }

@@ -395,6 +395,7 @@ pub(super) fn protocol_clause_item<'a>(
     claim: &OccurrenceKey,
     index: RequestIndex,
     form: &'a TemporalItem,
+    evidence_mode: fsl_foundation::evidence::EvidenceMode,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let protocol = form.protocol.as_ref()?;
@@ -640,7 +641,7 @@ pub(super) fn protocol_clause_item<'a>(
                             max_live_instances: form.max_live_instances,
                             limits: form.limits,
                         },
-                        evidence_mode: fsl_foundation::evidence::EvidenceMode::Off,
+                        evidence_mode,
                         certificate,
                         engines: limits.engines,
                         value: limits.value,

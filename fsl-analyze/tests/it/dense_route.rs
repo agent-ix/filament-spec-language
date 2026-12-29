@@ -26,12 +26,8 @@ fn bounded_occurrence(
     storage: &filament_exact::StorageBudget,
 ) -> filament_semantic_value::provenance::OccurrenceKey {
     filament_semantic_value::provenance::OccurrenceKey::new(
-        fsl_foundation::node_wire::node_key_from_view(
-            node.identity().view(),
-            bounds,
-            storage,
-        )
-        .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+        fsl_foundation::node_wire::node_key_from_view(node.identity().view(), bounds, storage)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         filament_exact::Origin::construct(
             filament_exact::Role::construct(
                 node.claim().role().as_str().to_owned(),
@@ -234,30 +230,32 @@ fn analyzed(
             limits: ZoneCheckLimits::default(),
             reductions: &reductions,
         },
-        certificate: fsl_replay::ZoneCertificateRequest {
-            identity: system.identity_limits(),
-            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
-                .expect("the zone subject names its package"),
-            package_provision: Ok(Some(&provision)),
-            model: "M",
-            max_clocks: DEFAULT_MAX_CLOCKS,
-            item: CertifiedItem::Clause {
-                claim: bounded_occurrence(node, fixture.bounds(), fixture.storage()),
+        evidence: Some(fsl_analyze::analyze::TimedEvidence {
+            certificate: fsl_replay::ZoneCertificateRequest {
+                identity: system.identity_limits(),
+                subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                    .expect("the zone subject names its package"),
+                package_provision: Ok(Some(&provision)),
+                model: "M",
+                max_clocks: DEFAULT_MAX_CLOCKS,
+                item: CertifiedItem::Clause {
+                    claim: bounded_occurrence(node, fixture.bounds(), fixture.storage()),
+                },
             },
-        },
-        certificate_limits: CertificateCheckLimits::default(),
-        replay: Ok(crate::model_settle_support::source_trace_data(
-            &world.package,
-            &world.extra.unit,
-            fsl_foundation::node_wire::node_key_from_view(
-                node.identity().view(),
-                fixture.bounds(),
-                fixture.storage(),
-            )
-            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
-            bounded_occurrence(node, fixture.bounds(), fixture.storage()),
-            &[],
-        )),
+            certificate_limits: CertificateCheckLimits::default(),
+            replay: Ok(crate::model_settle_support::source_trace_data(
+                &world.package,
+                &world.extra.unit,
+                fsl_foundation::node_wire::node_key_from_view(
+                    node.identity().view(),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+                bounded_occurrence(node, fixture.bounds(), fixture.storage()),
+                &[],
+            )),
+        }),
         value: crate::timed_world::VALUE_LIMITS,
     };
     let mut records = {

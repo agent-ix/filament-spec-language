@@ -1281,7 +1281,8 @@ pub use model_check::hyper_replay::{
     MatchWitnessCheck,
 };
 pub use model_check::hyper_settle::{
-    settle_hyper_check, settle_hyper_check_with_source, settle_hyper_form, settle_hyper_smt,
+    settle_hyper_check, settle_hyper_check_unchecked, settle_hyper_check_with_source,
+    settle_hyper_form, settle_hyper_smt,
     settle_model_relation_check, settle_package_hyper_check, HyperRecord, HyperSettleRefusal,
     HyperSettlementRequest, LimitOrigin, SettledHyperCheck, UsedLimit,
 };
@@ -1356,10 +1357,10 @@ pub use model_check::replay::{
 };
 pub use model_check::settle::{
     cancelled_model_terminal, model_terminal, model_terminal_with_owner,
-    move_model_diagnostics_to_terminal, retain_model_terminal, settle_global_conformance,
+    move_model_diagnostics_to_terminal, native_protocol_memory_bound, retain_model_terminal, settle_global_conformance,
     settle_model_check, settle_model_check_observing, settle_model_check_over_stutter_closure,
     settle_model_check_unchecked,
-    settle_protocol_check,
+    settle_protocol_check, settle_protocol_check_unchecked,
     settle_protocol_verdict_before_diagnostics, settle_smt_proof, settle_smt_proof_with_evidence,
     smt_query_digest, try_map_model_diagnostics, GlobalConformanceRequest,
     ModelCheckTerminalRetentionError, ModelSettlementRequest, ModelTraceReplaySelection,

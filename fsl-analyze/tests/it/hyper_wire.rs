@@ -173,12 +173,25 @@ fn analyze_hyper_holds_with_a_checked_product_certificate() {
         &non_interference(EQUAL_INPUTS),
     );
     let ws = Workspace::new("hyper-wire-holds");
-    let run = analyze(&request_over(
+    let ordinary = analyze(&request_over(
         &ws,
         &unit,
         &model,
         &snapshots,
         json!({"items": [{"claim": "NonInterference"}]}),
+    ));
+    let native = ordinary.item(0);
+    assert_eq!(ordinary.exit, 0, "{}", ordinary.document());
+    assert_eq!(label(&native), "proved");
+    assert_eq!(native["record"]["basis"]["type"], "reduced");
+    assert_eq!(native["record"]["certification"], "uncertified");
+    assert!(native["certificate"].is_null());
+    let run = analyze(&request_over(
+        &ws,
+        &unit,
+        &model,
+        &snapshots,
+        json!({"evidence": "checked", "items": [{"claim": "NonInterference"}]}),
     ));
     assert_eq!(run.exit, 0, "{}", run.document());
     assert_eq!(label(&run.item(0)), "proved");
@@ -224,7 +237,8 @@ fn a_package_hyper_item_does_not_fall_back_to_source() {
             "{member}: {document}"
         );
     }
-    assert_eq!(package.item(0)["certificate"]["accepted"], true);
+    assert!(package.item(0)["certificate"].is_null());
+    assert_eq!(package.item(0)["record"]["certification"], "uncertified");
 }
 
 #[trace("TC-1591", "FR-631-AC-1", "FR-177-AC-1", "FR-163-AC-1")]
@@ -239,7 +253,7 @@ fn analyze_hyper_forall_exists_holds_and_refutes() {
             &unit,
             &model,
             &snapshots,
-            json!({"items": [{"claim": "Opaque"}]}),
+            json!({"evidence": "checked", "items": [{"claim": "Opaque"}]}),
         ));
         assert_eq!(run.exit, exit, "{}", run.document());
         assert_eq!(label(&run.item(0)), expected);
@@ -271,7 +285,7 @@ fn analyze_hyper_projected_holds_and_refutes() {
             &unit,
             &model,
             &snapshots,
-            json!({"items": [{"claim": "NonInterference"}]}),
+            json!({"evidence": "checked", "items": [{"claim": "NonInterference"}]}),
         ));
         assert_eq!(run.exit, exit, "{}", run.document());
         assert_eq!(label(&run.item(0)), expected);
@@ -294,17 +308,29 @@ fn analyze_hyper_refuted_with_pair() {
         &non_interference(EQUAL_INPUTS),
     );
     let ws = Workspace::new("hyper-wire-refuted");
-    let run = analyze(&request_over(
+    let ordinary = analyze(&request_over(
         &ws,
         &unit,
         &model,
         &snapshots,
         json!({"items": [{"claim": "NonInterference"}]}),
     ));
+    let native = ordinary.item(0);
+    assert_eq!(ordinary.exit, 10, "{}", ordinary.document());
+    assert_eq!(label(&native), "refuted");
+    assert!(native["replay"].is_null());
+    let run = analyze(&request_over(
+        &ws,
+        &unit,
+        &model,
+        &snapshots,
+        json!({"evidence": "checked", "items": [{"claim": "NonInterference"}]}),
+    ));
     assert_eq!(run.exit, 10, "{}", run.document());
     let item = run.item(0);
     assert_eq!(label(&item), "refuted");
     let found = &item["counterexample"];
+    assert_eq!(found, &native["counterexample"]);
     assert_eq!(found["type"], "hyper-counterexample");
     assert_eq!(found["kind"], "lockstep");
     assert_eq!(found["traces"].as_array().map(Vec::len), Some(2));
@@ -385,7 +411,7 @@ fn hp4_negotiation_has_no_route_target_and_keeps_its_universal_sibling() {
         &unit,
         &model,
         &snapshots,
-        json!({"items": [{"claim": "Other"}, {"claim": "Universal"}]}),
+        json!({"evidence": "checked", "items": [{"claim": "Other"}, {"claim": "Universal"}]}),
     ));
     let unsupported = run.item(0);
     assert_eq!(label(&unsupported), "unsupported", "{}", run.document());
@@ -658,7 +684,7 @@ fn analyze_hyper_two_model_infinite_trace_proof_is_checked() {
         &unit,
         &model,
         &[snapshot],
-        json!({"models": models, "items": [{"claim": "Same"}]}),
+        json!({"models": models, "evidence": "checked", "items": [{"claim": "Same"}]}),
     ));
     assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
     assert_eq!(run.exit, 0, "{}", run.document());

@@ -727,6 +727,10 @@ fn generate_admits_every_shared_request_member_and_adds_only_kani() {
         analyze.remove("engine_set"),
         "analyze owns its registry selector"
     );
+    assert!(
+        analyze.remove("evidence"),
+        "independent checking is an execution option"
+    );
     let listed: BTreeSet<String> = crate::command::wire::SHARED_ANALYZE_REQUEST_MEMBERS
         .iter()
         .map(|name| (*name).to_owned())
@@ -754,6 +758,11 @@ fn generate_admits_every_shared_request_member_and_adds_only_kani() {
             "`{name}` is a shared member"
         );
     }
+    let document = json!({"format":"native-generate/1","request":{"evidence":"checked"}});
+    assert_eq!(
+        GenerateRequest::admit(document).unwrap_err().message,
+        "unknown request member"
+    );
     let document = json!({"format":"native-generate/1","request":{"no-such-member":1}});
     assert_eq!(
         GenerateRequest::admit(document).unwrap_err().message,

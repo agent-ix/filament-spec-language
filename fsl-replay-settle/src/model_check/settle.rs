@@ -40,8 +40,10 @@ use crate::settling::attach_warnings;
 use crate::settling::{record_provenance, settled_record, RetainedProvenance, SettledEvidence};
 use crate::TerminalRecord;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::model_subject::ProtocolSubject;
+use fsl_eval::simulation::model::ProtocolDefinition;
 use fsl_eval::simulation::protocol::{
-    live_instance_bound, ProtocolTransition, SubjectMemory, WeakAccessShape,
+    live_instance_bound, ProtocolTransition, ResolvedMemory, SubjectMemory, WeakAccessShape,
 };
 use fsl_eval::simulation::{ExpansionFailure, SubjectTransition};
 use fsl_foundation::stop_record::{StopCause, StopRecord};
@@ -876,6 +878,15 @@ pub fn settle_model_check_unchecked(
     output_owner: &mut OutputAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
+    settle_without_checker(outcome, limits, output_owner, ctx)
+}
+
+fn settle_without_checker<T: SubjectTransition>(
+    outcome: ModelCheckOutcome<T>,
+    limits: &ModelCheckLimits,
+    output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelCheckRecord<T>, ModelCheckSettlementError> {
     let unexpected_check = || {
         ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
             "model-check",
@@ -1696,6 +1707,48 @@ pub fn settle_protocol_verdict_before_diagnostics(
     )
 }
 
+/// Resolve the memory bound stated by a native protocol result over its original subject.
+pub fn native_protocol_memory_bound(
+    subject: &ProtocolSubject<'_>,
+    max_store_buffer: Option<u64>,
+    max_messages: Option<u64>,
+) -> Option<MemoryBound> {
+    protocol_memory_bound(&subject.memory, max_store_buffer, max_messages, || {
+        subject
+            .model
+            .simulation
+            .input
+            .protocol_definition(&subject.protocol)
+            .is_some_and(|definition| match definition {
+                ProtocolDefinition::Source(protocol) => !protocol.channels().is_empty(),
+                ProtocolDefinition::Package(form) => !form.channels.is_empty(),
+            })
+    })
+}
+
+/// Settle the original native protocol verdict without preparing a verifier or replay.
+/// The caller obtains diagnostics from the native protocol system.
+///
+/// # Errors
+/// Preserves the original settlement error.
+pub fn settle_protocol_check_unchecked(
+    outcome: ModelCheckOutcome<ProtocolTransition>,
+    limits: &ModelCheckLimits,
+    memory_bound: Option<MemoryBound>,
+    instance_bound: Option<u64>,
+    output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
+    let stats = outcome.stats();
+    let mut record = settle_without_checker(outcome, limits, output_owner, ctx)?;
+    store_model_record_cancellation(
+        &mut record,
+        Some(fsl_foundation::budget::VerdictCancellation::capture(ctx.bounds().cancel())),
+    );
+    state_protocol_bounds(&mut record, stats, memory_bound, instance_bound);
+    Ok(record)
+}
+
 struct ProtocolSettlementEvidence<'limits, 'certificate, 'package, 'clocks> {
     limits: &'limits ModelCheckLimits,
     certificate: &'certificate ProtocolCertificateRequest<'package>,
@@ -1800,28 +1853,12 @@ fn settle_protocol_check_product(
             ctx.bounds().cancel(),
         )),
     );
-    let bound = match SubjectMemory::of(
+    let bound = protocol_memory_bound(
         &certificate.subject.memory,
         certificate.max_store_buffer,
         certificate.max_messages,
-    ) {
-        SubjectMemory::Sc => {
-            diagnostics::has_channels(&certificate.subject).then_some(MemoryBound {
-                member: MemoryBoundMember::MaxMessages,
-                value: certificate
-                    .max_messages
-                    .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
-            })
-        }
-        SubjectMemory::Tso(tso) => Some(MemoryBound {
-            member: MemoryBoundMember::MaxStoreBuffer,
-            value: tso.max_store_buffer(),
-        }),
-        SubjectMemory::Ra(ra) => Some(MemoryBound {
-            member: MemoryBoundMember::MaxMessages,
-            value: ra.max_messages(),
-        }),
-    };
+        || diagnostics::has_channels(&certificate.subject),
+    );
     if legacy_warnings {
         match diagnostics::load_buffering_warnings(&certificate.subject, ctx) {
             Ok(warnings) => product.record.warnings = warnings.into(),
@@ -1888,14 +1925,48 @@ fn settle_protocol_check_product(
             }
         }
     }
-    product.record.memory_bound = bound.map(|bound| StatedMemoryBound {
+    let instance_bound = diagnostics::activates_on_each(&certificate.subject)
+        .then(|| live_instance_bound(certificate.max_live_instances));
+    state_protocol_bounds(&mut product.record, stats, bound, instance_bound);
+    Ok(product)
+}
+
+fn protocol_memory_bound(
+    memory: &ResolvedMemory,
+    max_store_buffer: Option<u64>,
+    max_messages: Option<u64>,
+    has_channels: impl FnOnce() -> bool,
+) -> Option<MemoryBound> {
+    match SubjectMemory::of(memory, max_store_buffer, max_messages) {
+        SubjectMemory::Sc => has_channels().then_some(MemoryBound {
+            member: MemoryBoundMember::MaxMessages,
+            value: max_messages.unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
+        }),
+        SubjectMemory::Tso(tso) => Some(MemoryBound {
+            member: MemoryBoundMember::MaxStoreBuffer,
+            value: tso.max_store_buffer(),
+        }),
+        SubjectMemory::Ra(ra) => Some(MemoryBound {
+            member: MemoryBoundMember::MaxMessages,
+            value: ra.max_messages(),
+        }),
+    }
+}
+
+fn state_protocol_bounds(
+    record: &mut ModelCheckRecord<ProtocolTransition>,
+    stats: RunStats,
+    memory: Option<MemoryBound>,
+    instance: Option<u64>,
+) {
+    record.memory_bound = memory.map(|bound| StatedMemoryBound {
         bound,
         // Reached whenever a memory-bound step was cut. `max_messages` also
         // records channel cuts separately from RA message cuts.
         reached: stats.bound_limited > 0
             || (bound.member == MemoryBoundMember::MaxMessages && stats.message_bound_limited > 0)
             || matches!(
-                product.record.value.native_value(),
+                record.value.native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
             ),
     });
@@ -1903,18 +1974,14 @@ fn settle_protocol_check_product(
     // instance bound it ran under and whether a state of the run reached it,
     // by the engine's run, whatever it settled, or by the closure checker's
     // re-expansion.
-    let on_each = diagnostics::activates_on_each(&certificate.subject);
-    product.record.instance_bound = on_each.then(|| StatedInstanceBound {
-        bound: InstanceBound {
-            value: live_instance_bound(certificate.max_live_instances),
-        },
+    record.instance_bound = instance.map(|value| StatedInstanceBound {
+        bound: InstanceBound { value },
         reached: stats.instance_limited > 0
             || matches!(
-                product.record.value.native_value(),
+                record.value.native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
             ),
     });
-    Ok(product)
 }
 
 /// FR-439's `weak-access-shape` cause of `shape`: its site, its

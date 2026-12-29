@@ -45,9 +45,10 @@ settles `refuted` with cause `UndefinedEvaluation{where, cause}` naming the
 tuple (ADR-018 UE-1, UE-2). HP-5 items settle by the possible family's map
 through FR-169's `settle_existential` (FR-181), not through
 `settle_hyper_check`. Settlement is `fsl-replay`'s (ADR-029 CB-2).
-Ordinary execution settles the engine's result directly and marks its
-proofs uncertified. With the ADR-029 opt-in, EN-1's supported checked
-proofs require acceptance by the product-closure checker (FR-163).
+Ordinary native product execution for HP-2, HP-3 and HP-6 settles the
+engine's result directly and marks its proofs uncertified. With the ADR-029
+opt-in, EN-1's supported checked proofs require acceptance by the
+product-closure checker (FR-163).
 A closed exhaustive HP-1 result in the checked route whose certificate
 is absent or has not been checked settles `incomplete` with
 `IncompleteCause::CertificateUnchecked`. A proof whose method has no
@@ -57,9 +58,10 @@ certificate checker settles as uncertified (ADR-023 HV-1, HX-7).
 
 A verification operator reads the result of a noninterference check. A
 proof says it covered every matched pair exhaustively, or under copy-swap.
-A refutation counts only after its tuple of traces replays. A clause whose
-match no pair of runs satisfies, or whose induction proof came with no
-replayed pair of runs that the match accepts, reads `inconclusive`,
+An ordinary native refutation carries its original tuple of traces. Checked
+settlement independently replays the tuple. A clause whose match no pair of
+runs satisfies, or whose induction proof came with no replayed pair of runs
+that the match accepts, reads `inconclusive`,
 `VacuousMatch`, never `proved`, and a run that hit `max_witness_set` names that limit.
 
 ## Inputs
@@ -70,10 +72,11 @@ replayed pair of runs that the match accepts, reads `inconclusive`,
   `settle_hyper_smt` (Outputs). Every SMT outcome for an HP-2 item goes
   through `settle_hyper_smt`, and none through `settle_hyper_check`, so
   each one passes the identity check below.
-- For `Holds` from EN-1: the `ProductClosureCheck` of its certificate
+- For `Holds` from EN-1 with checking selected: the `ProductClosureCheck` of its certificate
   (FR-163).
-- For `Violated`: the FR-072 replay result of its `HyperCounterexample`
-  (FR-183), or the `ReplayRefusal` that stopped it.
+- For native `Violated` with checking selected, or SMT `Violated`: the
+  FR-072 replay result of its `HyperCounterexample` (FR-183), or the
+  `ReplayRefusal` that stopped it.
 - For an SMT `Inductive{depth}` or `InductionNotClosed{depth}` outcome for
   HP-2: the item's `HyperQueryRequest` (FR-315), the outcome's
   `HyperProductIdentity` (FR-315 "Product identity"), whose `instance()` is
@@ -168,8 +171,10 @@ FR-243 basis, O-16 category and method.
 | Verdict | Input | FSpec FR-360 label | FSpec FR-243 basis | `TerminalValue` | O-16 category |
 | --- | --- | --- | --- | --- | --- |
 | V-1 | `Holds{Exhaustive}` or `Holds{Reduced{…}}` (copy-swap named, FR-174), proof basis `exhaustive` or `reduced` (FSpec FR-399), whose certificate check is `Accepted` | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Certified}` or `Proved{basis: Reduced{…}, certification: Certified}` | success |
+| V-1 | Complete ordinary native product `HoldsProductUnchecked`, with its original full or reduced scope | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Uncertified}` or `Proved{basis: Reduced{…}, certification: Uncertified}` | success |
 | V-2 | Closed event-position `HoldsClosed` or `HoldsReduced{ClosedExecutions}`, with no certificate checker decision | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Uncertified}` or `Proved{basis: Reduced{…}, certification: Uncertified}` | success |
 | V-3 | SMT `k`-inductive for HP-2 with a safety body, every subject with an initial state, and an empty `μ_U` or an `Accepted` `MatchWitnessCheck` for the outcome's instance | `proved` | `decisive-witness` | `Proved{basis: Inductive{depth: k}, certification: Uncertified}` | success |
+| V-4 | Ordinary native HP-2, HP-3 or HP-6 `Violated` with its original concrete counterexample | `refuted` | `engine-finding` | `Refuted` | violation |
 | V-4 | `Violated`, or SMT `Violated` with a `Lockstep` counterexample, whose replay settles `reproduced-with-evaluated-witness` | `refuted` | `decisive-counterexample` | `Refuted` | violation |
 | V-4 | `Violated`, or SMT `Violated` (method `k-induction` from a satisfiable base, or `smt-unrolling`), with an `Undefined` counterexample (FSpec FR-400) whose replay reproduces the undefined value at `trace_position` (FR-183) | `refuted`, cause `UndefinedEvaluation{where, cause}` | `decisive-counterexample` | `Refuted` | violation |
 | V-5 | `BoundReached{depth}`; SMT `BoundReached{depth}` | `inconclusive` | `unsettled` | `Inconclusive(BoundReached{depth})` | inconclusive |
@@ -183,15 +188,16 @@ FR-243 basis, O-16 category and method.
 | V-7 | SMT `EncodingRefused` with `too-large`, a request encoding limit reached (FR-315 "Size limits") | `failed`, execution `resource-incomplete` | `unavailable` | `Incomplete(LimitReached{limit, value, setting})` naming the measure's limit and its `smt_encoding.*` setting | incomplete |
 | V-8 | HP-4; a `behaviours` clause under a profile other than infinite-trace; SMT `EncodingRefused` with `hyper-body`, a field sort or an out-of-fragment construct | `unsupported` | `unavailable` | `Unsupported(unsupported-requested-capability)` | unsupported |
 
-- A `Violated` outcome SHALL settle `refuted` only through its replay.
-- An item whose body or `μ` evaluates undefined on a tuple SHALL settle
-  `refuted`, through its replay, with cause `UndefinedEvaluation{where,
-  cause}`, `where` naming the tuple (ADR-023 HV-8). The item SHALL settle on
-  the first refuting evidence in canonical order, a false tuple or an
-  undefined one.
-- An HP-3 refutation SHALL carry basis `decisive-counterexample`: its
-  evidence is the universal tuple, and replay recomputes the existential
-  half over it (ADR-023 HX-4).
+- A checked native or SMT `Violated` outcome SHALL settle `refuted` only
+  after independent replay reproduces the counterexample.
+- When the body or `μ` evaluates undefined on a tuple, a refuted record SHALL
+  carry `UndefinedEvaluation{where, cause}`, with `where` naming the tuple
+  (ADR-023 HV-8). The native engine SHALL select the first refuting false or
+  undefined tuple in canonical order. Checked settlement SHALL replay that
+  selected tuple.
+- An HP-3 refutation SHALL carry the universal tuple it found (ADR-023 HX-4).
+  When checked settlement reports `decisive-counterexample`, replay SHALL
+  have recomputed the existential half over that tuple.
 - A V-5 record SHALL state what the bound covers: for HP-2 and HP-3, no
   counterexample whose universal lasso has at most `k` joint steps; for
   HP-6, no counterexample of at most `k` moves; for HP-1, no counterexample
@@ -207,12 +213,10 @@ FR-243 basis, O-16 category and method.
   request set it or the published default applied.
 - The record SHALL carry the method (`explicit-state`, `smt-unrolling` or
   `k-induction`).
-- A `proved` record SHALL carry ADR-018 PC-1's certification label: `Certified` when the
-  product-closure certificate checker accepted its certificate, and
-  `Uncertified` for a proof whose method has no certificate checker, which
-  is V-2 for closed event-position execution enumeration or V-3 from
-  `k-induction`. An `Uncertified` proof SHALL keep the label
-  `proved`.
+- A `proved` record SHALL carry ADR-018 PC-1's certification label. A proof
+  accepted by the product-closure checker carries `Certified`. An ordinary
+  native V-1 proof or a V-2 or V-3 proof whose method has no certificate
+  checker carries `Uncertified` and keeps the label `proved`.
 - A certificate check that a limit stopped SHALL settle V-7 naming the
   limit.
 - When an HP-1 exhaustive result is closed and no core certificate check
