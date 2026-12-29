@@ -285,6 +285,8 @@ pub struct IterationStartData<'p> {
     pub shape: Shape,
     /// The checked element type.
     pub value_type: &'p ValueType,
+    /// The expression that produced the iterated collection.
+    pub source: Option<ExpressionLocation>,
     /// Whether the operation is a reduction.
     pub reduce: bool,
     /// Whether an identity is present.

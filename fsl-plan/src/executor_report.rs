@@ -16,6 +16,14 @@ use ix_trace_rs::implements;
 /// supplied execution context's bounds and storage budget. Returning a stop
 /// ends the same execution with that stop.
 pub trait ExecutorObserver {
+    /// The left operand that selected a short-circuit connective or `if` arm.
+    #[implements("FR-560-AC-7")]
+    fn decision(
+        &mut self,
+        location: &ExpressionLocation,
+        value: bool,
+    ) -> Result<(), Stop>;
+
     /// A checked field selection completed.
     #[implements("FR-560-AC-7")]
     fn field_read(
@@ -54,6 +62,7 @@ pub trait ExecutorObserver {
     fn quantifier_stop(
         &mut self,
         location: &ExpressionLocation,
+        source_location: Option<&ExpressionLocation>,
         index: usize,
         element: &Value,
         result: bool,

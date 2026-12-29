@@ -21,7 +21,7 @@ use filament_exact::{
 };
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
-pub(crate) use filament_semantic_value::value_path::{
+pub use filament_semantic_value::value_path::{
     InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
     ValuePathSubject,
 };
@@ -169,7 +169,39 @@ pub struct ClauseEvaluation {
     receiver_path: Option<RuntimeValuePath>,
 }
 
+/// Report details collected by a native clause executor during the same run
+/// that produced its [`Evaluation`].
+#[derive(Debug, Default)]
+pub struct NativeClauseReport {
+    /// Field and attribute selections, in execution order.
+    pub reads: Vec<ClauseRead>,
+    /// Short-circuit decisions at their checked locations.
+    pub decisions: Vec<(Location, bool)>,
+    /// Authored comparisons at their checked locations.
+    pub comparisons: Vec<(Location, ComparisonReport)>,
+    /// Early quantifier exits at their checked locations.
+    pub stops: Vec<(Location, StopReport)>,
+}
+
 impl ClauseEvaluation {
+    /// Construct the complete clause report returned by a native executor.
+    /// `evaluation` and `report` must come from the same execution.
+    #[implements("FR-560-AC-7")]
+    pub fn from_native(
+        evaluation: Evaluation,
+        observation: ObservationIdentity,
+        pre: Option<ObservationIdentity>,
+        receiver_path: Option<RuntimeValuePath>,
+        report: NativeClauseReport,
+    ) -> Self {
+        let mut trail = Trail::new(observation, pre);
+        trail.reads = report.reads;
+        trail.decisions.extend(report.decisions);
+        trail.comparisons.extend(report.comparisons);
+        trail.stops.extend(report.stops);
+        Self::new(evaluation, trail, receiver_path)
+    }
+
     /// The actual completed native Boolean, before any public outcome mapping.
     /// Undefined, refused and incomplete evaluations have no Boolean here.
     #[implements("FR-107-AC-23", "FR-109-AC-17")]

@@ -70,6 +70,7 @@ impl<'g> Plan<'g> {
             has_identity: false,
             identity_boolean: false,
             identity_integer: false,
+            ..
         } = started.kind
         else {
             return None;

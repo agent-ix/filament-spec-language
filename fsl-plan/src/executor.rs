@@ -588,6 +588,7 @@ pub struct Executor<'a, 'e> {
     /// The most value occurrences live at once.
     pub peak_live_occurrences: u64,
     iterations: Vec<Option<Iteration>>,
+    iteration_sources: Vec<Option<ExpressionLocation>>,
     /// The loss records produced by completed kernel operations.
     losses: Vec<LocatedLoss>,
 }
@@ -646,6 +647,7 @@ impl<'a, 'e> Executor<'a, 'e> {
             live_occurrence_limit,
             peak_live_occurrences: initial_live_occurrences,
             iterations: Vec::new(),
+            iteration_sources: Vec::new(),
             losses: Vec::new(),
         }
     }
@@ -1330,16 +1332,43 @@ impl Executor<'_, '_> {
         Ok(i64::from(result))
     }
 
-    pub fn run_and(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
+    pub fn run_and(
+        &mut self,
+        a: i64,
+        b: i64,
+        location: &ExpressionLocation,
+    ) -> Result<i64, Halt> {
+        self.observe_decision(location, a != 0)?;
         self.run_boolean_binary(BooleanConnective::And(a != 0, b != 0))
     }
 
-    pub fn run_or(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
+    pub fn run_or(
+        &mut self,
+        a: i64,
+        b: i64,
+        location: &ExpressionLocation,
+    ) -> Result<i64, Halt> {
+        self.observe_decision(location, a != 0)?;
         self.run_boolean_binary(BooleanConnective::Or(a != 0, b != 0))
     }
 
-    pub fn run_implies(&mut self, a: i64, b: i64) -> Result<i64, Halt> {
+    pub fn run_implies(
+        &mut self,
+        a: i64,
+        b: i64,
+        location: &ExpressionLocation,
+    ) -> Result<i64, Halt> {
+        self.observe_decision(location, a != 0)?;
         self.run_boolean_binary(BooleanConnective::Implies(a != 0, b != 0))
+    }
+
+    fn observe_decision(&mut self, location: &ExpressionLocation, value: bool) -> Result<(), Halt> {
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer
+                .decision(location, value)
+                .map_err(Halt::Stop)?;
+        }
+        Ok(())
     }
 
     fn run_boolean_binary(&mut self, connective: BooleanConnective) -> Result<i64, Halt> {
@@ -2303,6 +2332,7 @@ impl Executor<'_, '_> {
         let index = i64::try_from(self.iterations.len())
             .map_err(|_| Halt::Fault("executor-iteration-handle-overflow"))?;
         self.iterations.push(Some(state));
+        self.iteration_sources.push(data.source.clone());
         Ok(index)
     }
 
@@ -2313,6 +2343,7 @@ impl Executor<'_, '_> {
     ) -> Result<i64, Halt> {
         let Self {
             iterations,
+            iteration_sources,
             values,
             exec,
             ..
@@ -2454,10 +2485,20 @@ impl Executor<'_, '_> {
                     .get(position)
                     .ok_or(Halt::Fault("executor-iteration-stop-element-is-present"))?;
                 observer
-                    .quantifier_stop(location, position, element, *found, exec)
+                    .quantifier_stop(
+                        location,
+                        iteration_sources.get(index).and_then(Option::as_ref),
+                        position,
+                        element,
+                        *found,
+                        exec,
+                    )
                     .map_err(Halt::Stop)?;
             }
             iterations[index].take();
+            if let Some(source) = iteration_sources.get_mut(index) {
+                *source = None;
+            }
         }
         if let Some(loss) = decimal_loss {
             losses.push(LocatedLoss {
@@ -2475,6 +2516,7 @@ impl Executor<'_, '_> {
     ) -> Result<i64, Halt> {
         let Self {
             iterations,
+            iteration_sources,
             values,
             exec,
             ..
@@ -2483,6 +2525,9 @@ impl Executor<'_, '_> {
         let state = iterations[index]
             .take()
             .ok_or(Halt::Fault("executor-iteration-handle-is-live"))?;
+        if let Some(source) = iteration_sources.get_mut(index) {
+            *source = None;
+        }
         let spec = Spec::new(data.shape, data.value_type);
         let finished = state.finish(&spec, false, exec).map_err(iteration_halt)?;
         if data.result_boolean {

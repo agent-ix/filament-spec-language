@@ -2690,6 +2690,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 ShimOp::Kernel(fsl_plan::KernelOp::IterationStart {
                     shape,
                     value_type,
+                    source,
                     direct_integer_sum: _,
                     reduce,
                     has_identity,
@@ -2704,6 +2705,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 crate::shim::IterationStartData {
                     shape: *shape,
                     value_type,
+                    source: source.clone(),
                     reduce: *reduce,
                     has_identity: *has_identity,
                     identity_boolean: *identity_boolean,

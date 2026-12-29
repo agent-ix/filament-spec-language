@@ -101,17 +101,37 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
         initial_live_occurrences: u64,
         live_occurrence_limit: u64,
     ) -> Self {
+        Self::new_observed(
+            exec,
+            graph,
+            environment,
+            initial_live_occurrences,
+            live_occurrence_limit,
+            None,
+        )
+    }
+
+    pub(crate) fn new_observed(
+        exec: &'a mut EvalContext<'e>,
+        graph: &'a SourceCheckedGraph,
+        environment: Option<&'a ObjectEnvironment>,
+        initial_live_occurrences: u64,
+        live_occurrence_limit: u64,
+        observer: Option<&'a mut dyn fsl_plan::ExecutorObserver>,
+    ) -> Self {
+        let state = KernelState::new(
+            exec,
+            graph,
+            environment,
+            initial_live_occurrences,
+            live_occurrence_limit,
+        );
+        let state = observer.map_or(state, |observer| state.with_observer(observer));
         Self {
             failed: 0,
             arguments: std::ptr::null(),
             result: 0,
-            state: KernelState::new(
-                exec,
-                graph,
-                environment,
-                initial_live_occurrences,
-                live_occurrence_limit,
-            ),
+            state,
             halt: None,
             #[cfg(feature = "test-support")]
             checkpoint: None,
@@ -630,17 +650,17 @@ typed_shim!(
 typed_shim!(not_shim, (), |state: &mut KernelState<'_, '_>, _, a, _| {
     state.run_not(a)
 });
-typed_shim!(and_shim, (), |state: &mut KernelState<'_, '_>, _, a, b| {
-    state.run_and(a, b)
+typed_shim!(and_shim, (), |state: &mut KernelState<'_, '_>, record: &OperandRecord<()>, a, b| {
+    state.run_and(a, b, &record.meta.location)
 });
-typed_shim!(or_shim, (), |state: &mut KernelState<'_, '_>, _, a, b| {
-    state.run_or(a, b)
+typed_shim!(or_shim, (), |state: &mut KernelState<'_, '_>, record: &OperandRecord<()>, a, b| {
+    state.run_or(a, b, &record.meta.location)
 });
 typed_shim!(implies_shim, (), |state: &mut KernelState<'_, '_>,
-                               _,
+                               record: &OperandRecord<()>,
                                a,
                                b| state
-    .run_implies(a, b));
+    .run_implies(a, b, &record.meta.location));
 typed_shim!(materialize_shim, (), |state: &mut KernelState<'_, '_>,
                                    record: &OperandRecord<()>,
                                    a,

@@ -23,7 +23,10 @@ use fsl_eval::execution::{
     CallLimits, EntryKind, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits,
     PrepareSteps, PreparedCall, PreparedEntries,
 };
-use fsl_eval::value::{admit_arguments, ClauseEvaluation};
+use fsl_eval::value::{
+    admit_arguments, ClauseEvaluation, ClauseRead, ComparisonReport, NativeClauseReport,
+    ObservationIdentity, RuntimeValuePath, StopReport, ValuePathStep, ValuePathSubject,
+};
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -38,6 +41,148 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::execution::coverage::OutsideCoverage as Outside;
 use fsl_plan::analysis::analysis;
 use fsl_plan::coverage;
+
+struct JitClauseObserver<'p> {
+    package: &'p CheckedPackage,
+    observation: ObservationIdentity,
+    report: NativeClauseReport,
+    last_path: Option<RuntimeValuePath>,
+}
+
+impl JitClauseObserver<'_> {
+    fn occurrence(
+        &self,
+        location: &ExpressionLocation,
+    ) -> Result<filament_semantic_value::provenance::OccurrenceKey, filament_exact::Stop> {
+        fsl_eval::value::expression_locus(self.package, location)
+            .ok_or(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: 0,
+                },
+            ))
+    }
+
+    fn copy(
+        value: &Value,
+        exec: &EvalContext<'_>,
+    ) -> Result<Value, filament_exact::Stop> {
+        value.checked_copy(exec.bounds(), exec.builder())
+    }
+}
+
+impl fsl_plan::ExecutorObserver for JitClauseObserver<'_> {
+    fn decision(
+        &mut self,
+        location: &ExpressionLocation,
+        value: bool,
+    ) -> Result<(), filament_exact::Stop> {
+        self.report.decisions.push((location.clone(), value));
+        Ok(())
+    }
+
+    fn field_read(
+        &mut self,
+        location: &ExpressionLocation,
+        _record: &Value,
+        field: &filament_checked::node::RecordField,
+        _value: &Value,
+        _exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        let path = self.last_path.as_ref().map(|path| {
+            let mut path = path.clone();
+            path.steps.push(ValuePathStep::Field(field.name().to_owned()));
+            path
+        });
+        self.report.reads.push(ClauseRead {
+            location: location.clone(),
+            path: path.clone(),
+        });
+        self.last_path = path;
+        Ok(())
+    }
+
+    fn attribute_read(
+        &mut self,
+        location: &ExpressionLocation,
+        receiver: &filament_exact::ObjectReference,
+        field: &filament_semantic_value::declaration::FieldRef,
+        _value: &Value,
+        _exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        let path = RuntimeValuePath {
+            observation: self.observation.clone(),
+            subject: ValuePathSubject::Object(receiver.clone()),
+            steps: vec![ValuePathStep::Member(field.name().to_owned())],
+        };
+        self.report.reads.push(ClauseRead {
+            location: location.clone(),
+            path: Some(path.clone()),
+        });
+        self.last_path = Some(path);
+        Ok(())
+    }
+
+    fn comparison(
+        &mut self,
+        location: &ExpressionLocation,
+        left: &Value,
+        right: &Value,
+        result: bool,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        self.report.comparisons.push((
+            location.clone(),
+            ComparisonReport {
+                comparison: self.occurrence(location)?,
+                operands: [Self::copy(left, exec)?, Self::copy(right, exec)?],
+                result,
+            },
+        ));
+        Ok(())
+    }
+
+    fn quantifier_stop(
+        &mut self,
+        location: &ExpressionLocation,
+        source_location: Option<&ExpressionLocation>,
+        index: usize,
+        element: &Value,
+        result: bool,
+        exec: &EvalContext<'_>,
+    ) -> Result<(), filament_exact::Stop> {
+        let source = source_location.ok_or(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: 0,
+            },
+        ))?;
+        let value_path = RuntimeValuePath {
+            observation: self.observation.clone(),
+            subject: ValuePathSubject::Built(self.occurrence(source)?),
+            steps: vec![ValuePathStep::Index(
+                u64::try_from(index).map_err(|_| {
+                    filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                        requested: filament_exact::Needed::Unrepresentable,
+                    })
+                })?,
+            )],
+        };
+        self.report.stops.push((
+            location.clone(),
+            StopReport {
+                quantifier: self.occurrence(location)?,
+                index: u64::try_from(index).map_err(|_| {
+                    filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                        requested: filament_exact::Needed::Unrepresentable,
+                    })
+                })?,
+                element: Self::copy(element, exec)?,
+                value_path,
+            },
+        ));
+        let _ = result;
+        Ok(())
+    }
+}
 
 /// The just-in-time backend (ADR-029 EB-1): it translates the entries inside
 /// [`coverage`] and lists every other selected entry unsupported.
@@ -592,6 +737,7 @@ impl PreparedEntries for PreparedJit<'_> {
             (limits.session.held, limits.session.live_occurrences),
             Some((checked_clause, input)),
             true,
+            None,
             exec,
         )
     }
@@ -600,7 +746,7 @@ impl PreparedEntries for PreparedJit<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        _limits: &CallLimits,
+        limits: &CallLimits,
         exec: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<ClauseEvaluation, CallFailure> {
@@ -616,9 +762,9 @@ impl PreparedEntries for PreparedJit<'_> {
                 Err(stop) => CallFailure::Storage { parameter: 0, stop },
             });
         }
-        if !self.compiled_clauses.contains_key(clause) {
+        let Some(compiled) = self.compiled_clauses.get(clause) else {
             return Err(InputRefusal::UnknownClause(clause.render_double_colon()).into());
-        }
+        };
         let graph = self.package.checker_record().checked();
         let checked_clause = graph
             .state_clause(&clause.render_double_colon())
@@ -626,35 +772,68 @@ impl PreparedEntries for PreparedJit<'_> {
         if input.clause != *checked_clause.identity() {
             return Err(InputRefusal::ObservationsMismatch.into());
         }
-        let root = checked_clause.body().root();
-        let key = graph.node_key(root).ok_or_else(|| {
-            CallFailure::Fault(InternalFault::new(
-                "FR-560",
-                "jit-clause-report-root-has-key",
-            ))
-        })?;
-        let ExpressionOwner::StateClause { clause: owner, .. } = &root.location().origin else {
-            return Err(CallFailure::Fault(InternalFault::new(
-                "FR-560",
-                "jit-clause-report-root-has-clause-owner",
-            )));
+        let self_value = Value::Reference(input.self_object.clone());
+        let mut owned_arguments = Vec::with_capacity(checked_clause.parameters().len());
+        for (position, (name, _)) in checked_clause.parameters().iter().enumerate() {
+            let value = match (position, name.as_str()) {
+                (0, _) => &self_value,
+                (_, "result") => input
+                    .result
+                    .as_ref()
+                    .ok_or(InputRefusal::ObservationsMismatch)?,
+                _ => input
+                    .parameters
+                    .iter()
+                    .find(|(parameter, _)| parameter == name)
+                    .map(|(_, value)| value)
+                    .ok_or(InputRefusal::ObservationsMismatch)?,
+            };
+            owned_arguments.push(value);
+        }
+        let selected_observation = match checked_clause.observation() {
+            filament_checked::model::observation::Observation::Current => input.current.as_ref(),
+            filament_checked::model::observation::Observation::Pre => input.pre.as_ref(),
+            filament_checked::model::observation::Observation::Post => input.post.as_ref(),
+        }
+        .ok_or(InputRefusal::ObservationsMismatch)?;
+        let observation = ObservationIdentity {
+            authority: selected_observation.identity.authority.clone(),
+            identity: selected_observation.identity.identity.clone(),
         };
-        let _location_storage = exec
-            .bounds()
-            .poll()
-            .and_then(|()| exec.builder().reserve(filament_exact::length_amount(owner.len())))
-            .map_err(|stop| match stop {
-                Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
-                stop => CallFailure::Storage { parameter: 0, stop },
-            })?;
-        // The generated body produces the scalar outcome without the native clause trail.
-        Err(CallFailure::Unsupported(UnsupportedEntry {
-            backend: ExecutionBackendChoice::Jit,
-            cause: UnsupportedCause::Untranslatable {
-                construct: UntranslatableConstruct::Operation(key.clone()),
-                location: filament_eval::UntranslatableLocation::Expression(root.location().clone()),
-            },
-        }))
+        let pre = input.pre.as_ref().map(|document| ObservationIdentity {
+            authority: document.identity.authority.clone(),
+            identity: document.identity.identity.clone(),
+        });
+        let receiver_path = (input.self_kind == fsl_semantics::model::observation::SelfKind::Object)
+            .then(|| RuntimeValuePath {
+                observation: observation.clone(),
+                subject: ValuePathSubject::Object(input.self_object.clone()),
+                steps: Vec::new(),
+            });
+        let arguments: Vec<&Value> = owned_arguments;
+        let mut observer = JitClauseObserver {
+            package: &self.package,
+            observation: observation.clone(),
+            report: NativeClauseReport::default(),
+            last_path: receiver_path.clone(),
+        };
+        let evaluation = self.run_entry(
+            compiled,
+            &arguments,
+            Some(&selected_observation.environment),
+            (limits.session.held, limits.session.live_occurrences),
+            Some((checked_clause, input)),
+            true,
+            Some(&mut observer),
+            exec,
+        )?;
+        Ok(ClauseEvaluation::from_native(
+            evaluation,
+            observation,
+            pre,
+            receiver_path,
+            observer.report,
+        ))
     }
 
     #[implements("FR-279-AC-6", "FR-294-AC-3")]
@@ -821,6 +1000,7 @@ impl<'p> PreparedJit<'p> {
             (live, limits.session.live_occurrences),
             None,
             false,
+            None,
             exec,
         )
     }
@@ -839,6 +1019,7 @@ impl<'p> PreparedJit<'p> {
             &AdmittedObservations,
         )>,
         admit_root_after_binding: bool,
+        observer: Option<&mut dyn fsl_plan::ExecutorObserver>,
         exec: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         let base = exec.frame_height();
@@ -846,12 +1027,13 @@ impl<'p> PreparedJit<'p> {
             callee: compiled.callee.clone(),
             site: None,
         });
-        let frame = EntryFrame::new(
+        let frame = EntryFrame::new_observed(
             &mut *exec,
             self.package.checker_record(),
             environment,
             live,
             live_limit,
+            observer,
         );
         #[cfg(feature = "test-support")]
         let frame = frame.with_checkpoint(self.call_checkpoint.as_deref());
