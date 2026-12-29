@@ -1640,6 +1640,14 @@ enum ProducerStopKind {
     SourceUse,
 }
 
+/// Producer ownership on the wire. Historical records omit the discriminator;
+/// absence remains a distinct legacy case and is validated by its older shape.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ProducerStopOwner {
+    Legacy,
+    SourceUse,
+}
+
 /// FR-621 selection before negotiation. There is no request echo yet.
 #[derive(Debug, Serialize)]
 struct UnsupportedSelection {
@@ -6067,10 +6075,17 @@ fn validate_producer_stop_item(
     let Some(record) = item.get("record").and_then(serde_json::Value::as_object) else {
         return Ok(());
     };
-    let typed_source_use = record
-        .get("producer_stop")
-        .and_then(serde_json::Value::as_str)
-        == Some("source-use");
+    let producer_owner = match record.get("producer_stop") {
+        None => ProducerStopOwner::Legacy,
+        Some(value) if value.as_str() == Some("source-use") => ProducerStopOwner::SourceUse,
+        Some(_) => {
+            return Err(fail(
+                "/record/producer_stop",
+                "producer stop owner is malformed",
+            ));
+        }
+    };
+    let typed_source_use = producer_owner == ProducerStopOwner::SourceUse;
     let Some(cause) = record
         .get("cause")
         .or_else(|| item.get("cause"))
@@ -12651,9 +12666,34 @@ mod source_use_readback_tests {
         let mut markerless =
             source_use_item("emit.use_location_storage", "source_declaration", false);
         assert!(
-            schema.is_valid(&markerless),
-            "legacy cause positions remain admitted"
+            !schema.is_valid(&markerless),
+            "marker removal cannot turn a typed record into a legacy record"
         );
+        assert!(validate_producer_stop_item(&markerless, 0).is_err());
+
+        let mut legacy =
+            source_use_item("emit.use_location_storage", "source_declaration", false);
+        let legacy_cause = legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("cause")
+            .expect("legacy cause starts beside the record");
+        legacy["record"]["cause"] = legacy_cause;
+        legacy["record"]["result"] = json!("incomplete");
+        legacy["request"] = Value::Null;
+        assert!(schema.is_valid(&legacy), "{legacy}");
+        validate_producer_stop_item(&legacy, 0)
+            .expect("historical nested-cause records retain their legacy wire form");
+
+        let mut unknown_owner =
+            source_use_item("emit.use_location_storage", "source_declaration", true);
+        unknown_owner["record"]["producer_stop"] = json!("unknown");
+        assert!(validate_producer_stop_item(&unknown_owner, 0).is_err());
+        assert!(
+            !schema.is_valid(&unknown_owner),
+            "unknown producer-owner discriminators are rejected"
+        );
+
         let mut malformed =
             source_use_item("emit.use_location_storage", "source_declaration", true);
         malformed["cause"]["producer_locus"]["index"] = json!(7);
