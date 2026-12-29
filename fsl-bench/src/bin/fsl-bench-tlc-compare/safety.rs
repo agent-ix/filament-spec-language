@@ -17,9 +17,7 @@ use fsl_bench::{
     world::{World, AMPLE},
 };
 use fsl_cst::ParserContext;
-use fsl_eval::simulation::{
-    explore::TransitionSystem, model::ModelSystem, reduction::ConstraintValue,
-};
+use fsl_eval::simulation::{model::ModelSystem, ConstraintValue, TransitionSystem};
 use fsl_replay::{
     CounterexampleKind, InvariantClause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
     TemporalCounterexample,
@@ -236,7 +234,7 @@ fn replay_prefix(
 }
 
 fn qsl(family: Family, size: usize, case: Case) -> Result<Value, String> {
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = mpsc::channel::<()>();
     let cancel = Cancel::new();
     let timer_cancel = cancel.clone();
     let started = Instant::now();
