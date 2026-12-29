@@ -236,6 +236,9 @@ pub enum TlLoweringError {
     /// A prepared temporal evaluation reached a caller-owned stage limit.
     #[error("{0}")]
     StageLimit(fsl_foundation::diagnostic::LimitExceeded),
+    /// The route's storage owner or cancellation handle stopped evaluation.
+    #[error(transparent)]
+    Stopped(filament_exact::Stop),
     /// A lowered operator carries no closed step interval.
     #[error("a lowered operator carries a closed step interval")]
     StepInterval,
@@ -359,8 +362,7 @@ pub fn lower_valuation(
     correspondence: Option<TlTarget>,
     mapping: &AtomMapping,
     form: TraceForm,
-    bounds: &Bounds,
-    storage: &StorageBudget,
+    context: &mut fsl_eval::context::EvalContext<'_>,
     source_limits: fsl_cst::SyntaxLimits,
 ) -> std::result::Result<TlRecord, TlLoweringError> {
     lowering_record(
@@ -368,8 +370,7 @@ pub fn lower_valuation(
         correspondence,
         mapping,
         form,
-        bounds,
-        storage,
+        context,
         source_limits,
     )
 }
@@ -380,10 +381,11 @@ pub(crate) fn lowering_record(
     named: Option<TlTarget>,
     mapping: &AtomMapping,
     form: TraceForm,
-    bounds: &Bounds,
-    storage: &StorageBudget,
+    context: &mut fsl_eval::context::EvalContext<'_>,
     source_limits: fsl_cst::SyntaxLimits,
 ) -> std::result::Result<TlRecord, TlLoweringError> {
+    let bounds = context.bounds();
+    let storage = context.builder();
     let nodes = subject.nodes;
     let (mut future, mut past) = (TlDirectionPresence::Absent, TlDirectionPresence::Absent);
     let mut extent = TlIntervalExtent::Closed;
@@ -536,6 +538,7 @@ pub(crate) fn lowering_record(
                 &traces,
                 mapping,
                 classified,
+                context,
                 source_limits,
             )?;
             if !cross.agree {
@@ -581,10 +584,8 @@ pub struct LowerPackageClauseRequest<'a, 'package> {
     pub mapping: &'a AtomMapping,
     /// Trace form used for cross-evaluation.
     pub form: TraceForm,
-    /// The bounded value context for package reads and canonical printing.
-    pub bounds: &'a Bounds,
-    /// The route's storage owner for package reads and canonical printing.
-    pub storage: &'a StorageBudget,
+    /// The caller's bounds, storage owner, cancellation and work context.
+    pub context: &'a mut fsl_eval::context::EvalContext<'a>,
     /// The source-stage limits under which this route was admitted.
     pub source_limits: fsl_cst::SyntaxLimits,
 }
@@ -604,10 +605,11 @@ pub fn lower_package_clause(
         named,
         mapping,
         form,
-        bounds,
-        storage,
+        context,
         source_limits,
     } = request;
+    let bounds = context.bounds();
+    let storage = context.builder();
     use fsl_package::checked_views::{temporal_subject, FormulaOperation};
 
     let fault = |message: &str| TlLoweringError::PackageInvariant(message.to_owned());
@@ -721,15 +723,7 @@ pub fn lower_package_clause(
         positions,
         behaviours,
     );
-    lowering_record(
-        &subject,
-        named,
-        mapping,
-        form,
-        bounds,
-        storage,
-        source_limits,
-    )
+    lowering_record(&subject, named, mapping, form, context, source_limits)
 }
 
 fn package_interval(
@@ -1368,6 +1362,7 @@ fn cross_evaluate(
     traces: &[&fsl_replay::spine::ObservedValuation],
     mapping: &AtomMapping,
     target: TlTarget,
+    context: &mut fsl_eval::context::EvalContext<'_>,
     source_limits: fsl_cst::SyntaxLimits,
 ) -> std::result::Result<CrossEvaluation, TlLoweringError> {
     let mut faults = Vec::new();
@@ -1386,29 +1381,27 @@ fn cross_evaluate(
                     .ok_or(TlLoweringError::AtomNotNative)
             })
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let staged_bytes = positions
-            .readings
-            .len()
+        let staged_rows = positions
+            .activations
+            .iter()
+            .map(|(position, _)| usize::try_from(position.index()).unwrap_or(usize::MAX))
+            .max()
+            .and_then(|last| last.checked_add(1))
+            .unwrap_or(positions.readings.len())
+            .max(positions.readings.len());
+        let staged_bytes = staged_rows
             .checked_mul(columns.len())
             .and_then(|cells| {
-                positions
-                    .readings
-                    .len()
+                staged_rows
                     .checked_mul(std::mem::size_of::<Vec<bool>>())
                     .and_then(|rows| cells.checked_add(rows))
             })
             .and_then(|bytes| u64::try_from(bytes).ok())
             .ok_or(TlLoweringError::TraceTooLong)?;
-        let max_bytes = u64::try_from(source_limits.source_bytes).unwrap_or(u64::MAX);
-        if staged_bytes > max_bytes {
-            return Err(TlLoweringError::StageLimit(
-                fsl_foundation::diagnostic::LimitExceeded::new(
-                    fsl_foundation::Setting::S1InputBytes,
-                    max_bytes,
-                    u128::from(staged_bytes),
-                ),
-            ));
-        }
+        let staging_lease = context
+            .builder()
+            .reserve(staged_bytes)
+            .map_err(TlLoweringError::Stopped)?;
         // Build the evaluator's dense atom row directly. Going through a
         // sparse PropositionId row and expanding it later did two allocations
         // and rescanned each row once per atom.
@@ -1439,13 +1432,14 @@ fn cross_evaluate(
             .collect::<Vec<_>>();
         let verdicts = shared_verdicts(
             formula,
-            &trace,
+            trace,
             positions.trace,
-            lowered.atoms.len(),
             target,
             &anchors,
+            context,
             source_limits,
         )?;
+        drop(staging_lease);
         for ((position, outcome), tl) in positions.activations.iter().zip(verdicts) {
             let at = position.index();
             let at = usize::try_from(at).map_err(TlLoweringError::Position)?;
@@ -1512,29 +1506,30 @@ mod tests {
 
 /// Owner for complete valuations passed from FSL's checked reader into the
 /// prepared discrete execution API.
-struct CrossEvaluationHost<'a> {
-    values: &'a [Vec<bool>],
-    remaining_work: u64,
-    storage: std::rc::Rc<std::cell::Cell<u64>>,
-    max_storage: u64,
+struct CrossEvaluationHost<'values, 'context, 'bounds> {
+    values: &'values [Vec<bool>],
+    context: &'context mut fsl_eval::context::EvalContext<'bounds>,
+    stop: Option<filament_exact::Stop>,
 }
 
-impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_> {
+impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_, '_, '_> {
     type Payload = ();
 
     fn poll_cancel(&mut self) -> Result<(), tl_mltl::discrete::HostStop<Self::Payload>> {
-        Ok(())
+        self.context.begin_dispatch().map(drop).map_err(|stop| {
+            self.stop = Some(stop);
+            tl_mltl::discrete::HostStop::Storage(())
+        })
     }
 
     fn charge_work(
         &mut self,
-        units: u64,
+        _units: u64,
     ) -> Result<(), tl_mltl::discrete::HostStop<Self::Payload>> {
-        self.remaining_work = self
-            .remaining_work
-            .checked_sub(units)
-            .ok_or(tl_mltl::discrete::HostStop::Storage(()))?;
-        Ok(())
+        self.context.begin_dispatch().map(drop).map_err(|stop| {
+            self.stop = Some(stop);
+            tl_mltl::discrete::HostStop::Storage(())
+        })
     }
 
     fn reserve_storage(
@@ -1542,17 +1537,16 @@ impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_> {
         bytes: u64,
     ) -> Result<tl_mltl::discrete::StorageReservation, tl_mltl::discrete::HostStop<Self::Payload>>
     {
-        let available = self.storage.get();
-        if bytes > available {
-            return Err(tl_mltl::discrete::HostStop::Storage(()));
-        }
-        self.storage.set(available - bytes);
-        let storage = std::rc::Rc::clone(&self.storage);
-        let max_storage = self.max_storage;
+        let lease = self.context.builder().reserve(bytes).map_err(|stop| {
+            self.stop = Some(stop);
+            tl_mltl::discrete::HostStop::Storage(())
+        })?;
+        let mut held = bytes;
         Ok(tl_mltl::discrete::StorageReservation::new(
             bytes,
             move |released| {
-                storage.set(storage.get().saturating_add(released).min(max_storage));
+                held = held.saturating_sub(released);
+                let _ = lease.resize(held);
             },
         ))
     }
@@ -1582,6 +1576,15 @@ impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_> {
             .copied()
             .ok_or(tl_mltl::discrete::HostStop::ReadFailure(()))?;
         Ok(tl_mltl::discrete::AtomCell::Known(value))
+    }
+}
+
+impl CrossEvaluationHost<'_, '_, '_> {
+    fn failure(&mut self, operation: &str, error: impl std::fmt::Debug) -> TlLoweringError {
+        match self.stop.take() {
+            Some(stop) => TlLoweringError::Stopped(stop),
+            None => TlLoweringError::PackageInvariant(format!("{operation}: {error:?}")),
+        }
     }
 }
 
@@ -1683,9 +1686,9 @@ fn shared_verdicts(
     formula: &LoweredFormula<'_>,
     values: Vec<Vec<bool>>,
     shape: fsl_eval::temporal::TemporalTrace,
-    atoms: usize,
     target: TlTarget,
     anchors: &[u64],
+    context: &mut fsl_eval::context::EvalContext<'_>,
     source_limits: fsl_cst::SyntaxLimits,
 ) -> std::result::Result<Vec<bool>, TlLoweringError> {
     use tl_mltl::discrete::{
@@ -1708,34 +1711,7 @@ fn shared_verdicts(
             ),
         ));
     }
-    let max_bytes = u64::try_from(source_limits.source_bytes).unwrap_or(u64::MAX);
-    let max_work = u64::try_from(source_limits.tokens)
-        .unwrap_or(u64::MAX)
-        .checked_mul(u64::try_from(source_limits.steps).unwrap_or(u64::MAX))
-        .and_then(|work| work.checked_add(u64::try_from(source_limits.steps).unwrap_or(u64::MAX)))
-        .unwrap_or(u64::MAX);
-    let staged_cells = values
-        .len()
-        .checked_mul(atoms)
-        .ok_or(TlLoweringError::TraceTooLong)?;
-    let staged_bytes = staged_cells
-        .checked_add(
-            values
-                .len()
-                .checked_mul(std::mem::size_of::<Vec<bool>>())
-                .ok_or(TlLoweringError::TraceTooLong)?,
-        )
-        .ok_or(TlLoweringError::TraceTooLong)?;
-    let staged_bytes = u64::try_from(staged_bytes).map_err(|_| TlLoweringError::TraceTooLong)?;
-    if staged_bytes > max_bytes {
-        return Err(TlLoweringError::StageLimit(
-            fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::S1InputBytes,
-                max_bytes,
-                u128::from(staged_bytes),
-            ),
-        ));
-    }
+    let max_work = u64::MAX;
     let mut owned_values = values;
     if let fsl_eval::temporal::TemporalTrace::Lasso { prefix, .. } = shape {
         let prefix = usize::try_from(prefix).map_err(|_| TlLoweringError::PrefixTooLong)?;
@@ -1769,9 +1745,8 @@ fn shared_verdicts(
     }
     let mut host = CrossEvaluationHost {
         values: &owned_values,
-        remaining_work: max_work,
-        storage: std::rc::Rc::new(std::cell::Cell::new(max_bytes)),
-        max_storage: max_bytes,
+        context,
+        stop: None,
     };
     // The values live through preparation and all execution below.
     let graph_nodes = match formula {
@@ -1928,11 +1903,11 @@ fn shared_verdicts(
                 max_work,
             },
             max_work,
-            max_plan_bytes: max_bytes,
+            max_plan_bytes: u64::MAX,
         },
         &mut host,
     )
-    .map_err(|error| TlLoweringError::PackageInvariant(format!("discrete plan: {error:?}")))?;
+    .map_err(|error| host.failure("discrete plan", error))?;
     let minimum_past_carry = match plan.summary().past_reach {
         tl_mltl::discrete::TemporalReach::Finite(reach) => {
             reach.checked_add(1).ok_or(TlLoweringError::TraceTooLong)?
@@ -1956,11 +1931,11 @@ fn shared_verdicts(
         stream,
         ExecutionLimits {
             max_carried_positions: required_carry.max(minimum_past_carry),
-            max_storage_bytes: max_bytes,
+            max_storage_bytes: u64::MAX,
         },
         &mut host,
     )
-    .map_err(|error| TlLoweringError::PackageInvariant(format!("discrete state: {error:?}")))?;
+    .map_err(|error| host.failure("discrete state", error))?;
     for (cursor, _) in owned_values.iter().enumerate() {
         let position = u64::try_from(cursor).map_err(|_| TlLoweringError::TraceTooLong)?;
         state
@@ -1977,9 +1952,7 @@ fn shared_verdicts(
                 },
                 &mut host,
             )
-            .map_err(|error| {
-                TlLoweringError::PackageInvariant(format!("discrete advance: {error:?}"))
-            })?;
+            .map_err(|error| host.failure("discrete advance", error))?;
     }
     if let fsl_eval::temporal::TemporalTrace::Lasso { prefix, .. } = shape {
         let loop_start = u64::try_from(prefix).map_err(|_| TlLoweringError::PrefixTooLong)?;
@@ -1998,9 +1971,7 @@ fn shared_verdicts(
                 },
                 &mut host,
             )
-            .map_err(|error| {
-                TlLoweringError::PackageInvariant(format!("discrete loop close: {error:?}"))
-            })?;
+            .map_err(|error| host.failure("discrete loop close", error))?;
     }
     let batch = tl_mltl::discrete::evaluate_all(
         property,
@@ -2011,13 +1982,11 @@ fn shared_verdicts(
             max_diagnostic_polls: max_work,
             max_work,
             max_completions: u64::try_from(anchors.len()).unwrap_or(u64::MAX),
-            max_scratch_bytes: max_bytes,
+            max_scratch_bytes: u64::MAX,
         },
         &mut host,
     )
-    .map_err(|error| {
-        TlLoweringError::PackageInvariant(format!("discrete evaluation: {error:?}"))
-    })?;
+    .map_err(|error| host.failure("discrete evaluation", error))?;
     if let Some((_, _, stop)) = batch.stopped_at {
         use tl_mltl::discrete::{DiscreteEvaluationStop, DiscreteEvaluationStopLimit};
         let (setting, bound) = match stop {
@@ -2025,7 +1994,7 @@ fn shared_verdicts(
                 (fsl_foundation::Setting::S1WorkUnits, max_work)
             }
             DiscreteEvaluationStop::Limit(DiscreteEvaluationStopLimit::ScratchBytes) => {
-                (fsl_foundation::Setting::S1InputBytes, max_bytes)
+                return Err(TlLoweringError::TraceTooLong);
             }
             DiscreteEvaluationStop::Limit(DiscreteEvaluationStopLimit::DiagnosticPolls) => {
                 (fsl_foundation::Setting::S1WorkUnits, max_work)
@@ -2037,7 +2006,7 @@ fn shared_verdicts(
                 DiscreteEvaluationStopLimit::Allocation | DiscreteEvaluationStopLimit::Reach,
             ) => return Err(TlLoweringError::TraceTooLong),
             DiscreteEvaluationStop::Host(_) => {
-                return Err(TlLoweringError::TraceTooLong);
+                return Err(host.failure("discrete evaluation", "host stopped"));
             }
         };
         return Err(TlLoweringError::StageLimit(
