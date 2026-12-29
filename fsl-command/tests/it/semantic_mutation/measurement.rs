@@ -39,6 +39,7 @@ fn emit_baseline_row(
     elapsed: Duration,
     setup: Duration,
     report: &str,
+    matches_reference_report: bool,
 ) {
     let row = serde_json::json!({
         "schema": "fsl-semantic-mutation-baseline-observation/1",
@@ -51,6 +52,7 @@ fn emit_baseline_row(
         "sample": if round.is_some() { "warm" } else { "cold_or_initial_reference" },
         "source_setup_wall_ns_separate": setup.as_nanos(),
         "measured_wall_ns": elapsed.as_nanos(),
+        "matches_reference_report": matches_reference_report,
         "measurement_scope": "request value construction through complete Debug report string creation; outer NDJSON serialization and stderr write excluded",
         "complete_debug_report_utf8": report,
         "complete_debug_report_bytes": report.len(),
@@ -123,7 +125,7 @@ fn measure(rows: usize) {
     };
 
     let (first, reference, expected) = observe(1);
-    emit_baseline_row(rows, PATHS[1], None, first, setup, &expected);
+    emit_baseline_row(rows, PATHS[1], None, first, setup, &expected, true);
     assert_eq!(
         reference.mutants[0].disposition,
         Disposition::Stronger,
@@ -158,20 +160,38 @@ fn measure(rows: usize) {
     cold[1] = first;
     for path in [0, 2, 3] {
         let (elapsed, _, output) = observe(path);
-        assert_eq!(output, expected, "first {} report", PATHS[path]);
-        emit_baseline_row(rows, PATHS[path], None, elapsed, setup, &output);
+        let matches_reference_report = output == expected;
+        emit_baseline_row(
+            rows,
+            PATHS[path],
+            None,
+            elapsed,
+            setup,
+            &output,
+            matches_reference_report,
+        );
+        assert!(matches_reference_report, "first {} report", PATHS[path]);
         cold[path] = elapsed;
     }
     for round in 0..PAIRS {
         for offset in 0..PATHS.len() {
             let path = (round + offset) % PATHS.len();
             let (elapsed, _, output) = observe(path);
-            assert_eq!(
-                output, expected,
+            let matches_reference_report = output == expected;
+            emit_baseline_row(
+                rows,
+                PATHS[path],
+                Some(round),
+                elapsed,
+                setup,
+                &output,
+                matches_reference_report,
+            );
+            assert!(
+                matches_reference_report,
                 "paired round {round}, {} report",
                 PATHS[path]
             );
-            emit_baseline_row(rows, PATHS[path], Some(round), elapsed, setup, &output);
             warm[path][round] = elapsed;
         }
     }
