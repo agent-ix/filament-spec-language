@@ -133,11 +133,14 @@ fn registered_family_results_round_trip_every_public_field() {
 
     use filament_canonical::{Limits, Writer};
     use filament_eval::result_wire::{self, ResultOwners};
-    use filament_eval::{Evaluation, FamilyOutcome, FamilyResult, StopRecord};
+    use filament_eval::{
+        Evaluation, FamilyOutcome, FamilyResult, ReferenceUnresolved, StateModelUndefined,
+        StopRecord,
+    };
     use filament_semantic_value::catalog::{
         projection, CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
     };
-    use filament_semantic_value::incomplete::IncompleteCoded;
+    use filament_semantic_value::incomplete::{IncompleteCoded, UnavailableObservation};
     use filament_semantic_value::value_path::{
         InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath,
         ValuePathStep, ValuePathSubject,
@@ -146,51 +149,6 @@ fn registered_family_results_round_trip_every_public_field() {
     use super::super::result_owner::{
         FamilyResultCategory, FamilyResultDefinition, FamilyResultRegistry,
     };
-
-    #[derive(Debug)]
-    struct Refusal {
-        fields: BTreeMap<&'static str, String>,
-    }
-    impl CatalogCoded for Refusal {
-        fn catalog_code(&self) -> CatalogCode {
-            CatalogCode::new("fixture_refusal", "checked-cause")
-        }
-        fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
-            Some(self.fields.clone())
-        }
-        fn project_catalog_fields(
-            &self,
-            output: &mut projection::FieldFormatter<'_>,
-        ) -> Result<Option<()>, projection::ProjectionFailure> {
-            for (name, value) in &self.fields {
-                output.text(name, value)?;
-            }
-            Ok(Some(()))
-        }
-    }
-
-    #[derive(Debug)]
-    struct Undefined {
-        fields: BTreeMap<&'static str, String>,
-    }
-    impl UndefinedCoded for Undefined {
-        fn undefined_record(&self) -> UndefinedRecord {
-            UndefinedRecord {
-                reason: UndefinedReason::OnlyNotOne,
-                fields: self.fields.clone(),
-            }
-        }
-
-        fn project_undefined_record(
-            &self,
-            output: &mut projection::FieldFormatter<'_>,
-        ) -> Result<UndefinedReason, projection::ProjectionFailure> {
-            for (name, value) in &self.fields {
-                output.text(name, value)?;
-            }
-            Ok(UndefinedReason::OnlyNotOne)
-        }
-    }
 
     #[derive(Debug)]
     struct Incomplete {
@@ -218,34 +176,20 @@ fn registered_family_results_round_trip_every_public_field() {
         }
     }
 
-    #[derive(Debug)]
-    struct UnavailableIncomplete;
-    impl IncompleteCoded for UnavailableIncomplete {
-        fn catalog_code(&self) -> CatalogCode {
-            CatalogCode::new("unavailable_observation", "missing-required-valuation")
-        }
-        fn project_incomplete_fields(
-            &self,
-            _: &mut projection::FieldFormatter<'_>,
-        ) -> Result<Option<()>, projection::ProjectionFailure> {
-            Ok(None)
-        }
-    }
-
     const DEFINITIONS: &[FamilyResultDefinition] = &[
         FamilyResultDefinition {
             category: FamilyResultCategory::Refused,
-            code: "fixture_refusal",
-            cause: "checked-cause",
+            code: "unknown_required_feature",
+            cause: "unsupported-feature",
             prefix: None,
-            fields: &["member"],
+            fields: &["construct"],
         },
         FamilyResultDefinition {
             category: FamilyResultCategory::Undefined,
-            code: "only-not-one",
+            code: "state-model/only-not-one",
             cause: "only-not-one",
-            prefix: None,
-            fields: &["population"],
+            prefix: Some("state-model"),
+            fields: &["population", "found"],
         },
         FamilyResultDefinition {
             category: FamilyResultCategory::Incomplete,
@@ -316,9 +260,7 @@ fn registered_family_results_round_trip_every_public_field() {
         &types,
         FamilyResultRegistry::new(&[]).unwrap(),
     );
-    let refusal = FamilyResult::Refused(Box::new(Refusal {
-        fields: fields("member", "customer-7"),
-    }));
+    let refusal = FamilyResult::Refused(Box::new(ReferenceUnresolved));
     let mut bytes = Vec::new();
     let mut writer = Writer::new(&mut bytes, Limits::new(8192));
     result_wire::write_result(&Ok(make_eval(refusal)), &owners, &mut writer)
@@ -334,18 +276,43 @@ fn registered_family_results_round_trip_every_public_field() {
     let mut writer = Writer::new(&mut rejected, Limits::new(8192));
     assert!(matches!(
         result_wire::write_result(
-            &Ok(make_eval(FamilyResult::Refused(Box::new(Refusal {
-                fields: fields("member", "customer-7"),
-            })))),
+            &Ok(make_eval(FamilyResult::Refused(Box::new(ReferenceUnresolved)))),
             &restricted,
             &mut writer,
         ),
         Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
     ));
 
-    let refusal = Refusal {
-        fields: fields("member", "customer-7"),
-    };
+    const WRONG_PREFIX: &[FamilyResultDefinition] = &[FamilyResultDefinition {
+        category: FamilyResultCategory::Undefined,
+        code: "only-not-one",
+        cause: "only-not-one",
+        prefix: None,
+        fields: &["population", "found"],
+    }];
+    let wrong_prefix_owners = owners_with_registry(
+        &bounds,
+        &storage,
+        &types,
+        FamilyResultRegistry::new(WRONG_PREFIX).unwrap(),
+    );
+    let mut wrong_prefix_wire = Vec::new();
+    let mut writer = Writer::new(&mut wrong_prefix_wire, Limits::new(8192));
+    assert!(matches!(
+        result_wire::write_result(
+            &Ok(make_eval(FamilyResult::Undefined(Box::new(
+                StateModelUndefined::OnlyNotOne {
+                    population: "customers".into(),
+                    found: 2,
+                }
+            )))),
+            &wrong_prefix_owners,
+            &mut writer,
+        ),
+        Err(filament_eval::result_wire::ResultWireError::UnsupportedOwner)
+    ));
+
+    let refusal = ReferenceUnresolved;
     let refusal_code = refusal.catalog_code();
     let refusal_fields = refusal.catalog_fields();
     let refusal_projection = projection::catalog_fields(&refusal, &bounds, &storage, &mut |_| {
@@ -386,8 +353,9 @@ fn registered_family_results_round_trip_every_public_field() {
     );
     drop(retained);
 
-    let undefined = Undefined {
-        fields: fields("population", "customers"),
+    let undefined = StateModelUndefined::OnlyNotOne {
+        population: "customers".into(),
+        found: 2,
     };
     let undefined_record = undefined.undefined_record();
     let undefined_code = undefined.catalog_code();
@@ -468,7 +436,7 @@ fn registered_family_results_round_trip_every_public_field() {
     );
     drop(retained);
 
-    let unavailable = UnavailableIncomplete;
+    let unavailable = UnavailableObservation::new(9);
     let unavailable_code = unavailable.catalog_code();
     let unavailable_index = unavailable.occurrence_index();
     let unavailable_has_path = unavailable.value_path().is_some();
