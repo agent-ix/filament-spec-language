@@ -2159,20 +2159,16 @@ fn work<'a>(
         {
             match probability_work(analysis, binding, &item.claim, form, limits) {
                 Some(ProbabilityWork::Exact(request)) => {
-                    use crate::exact_probabilistic::manifest::{ExactRoute, EXACT_ROUTE};
-                    let Some(route) = ExactRoute::read(
-                        item.options
-                            .backend_options
-                            .get(EXACT_ROUTE)
-                            .map(String::as_str),
-                    ) else {
+                    use crate::exact_probabilistic::manifest::ExactSelection;
+                    let Some(selection) = ExactSelection::read(&item.options.backend_options)
+                    else {
                         return absent();
                     };
                     super::exact::routed_exact_item(
                         item.request_index,
                         request,
                         limits.value,
-                        route,
+                        selection,
                     )
                 }
                 Some(ProbabilityWork::Statistical(request)) => {

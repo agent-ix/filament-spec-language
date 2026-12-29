@@ -726,6 +726,7 @@ fn status(record: &TerminalRecord) -> PlanStatus {
             }
             TerminalValue::Refuted => PlanStatus::Refuted,
             TerminalValue::Tested => PlanStatus::Tested,
+            TerminalValue::Computed(_) => PlanStatus::Inconclusive,
             TerminalValue::Measured(verdict) => PlanStatus::Measured(match verdict.decision {
                 fsl_replay::statistical::Decision::Accepted => PlanDecision::Accepted,
                 fsl_replay::statistical::Decision::Rejected => PlanDecision::Rejected,

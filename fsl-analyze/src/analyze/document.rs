@@ -1741,38 +1741,45 @@ fn resolve_probabilistic_input(
         .map_err(|()| invalid_value(index, name, "probabilistic"))
 }
 
-#[implements("FR-741-AC-11")]
+#[implements("FR-741-AC-11", "FR-741-AC-21")]
 fn exact_route_refusal(
     index: RequestIndex,
     name: &str,
     selection: &ItemSelection,
     registry: &Registry,
 ) -> Option<ResolvedItem> {
-    use crate::exact_probabilistic::manifest::{ExactRoute, BACKEND_ID, EXACT_ROUTE};
-    let requested = selection.options.as_ref()?.get(EXACT_ROUTE)?;
-    if let Some(backend) = selection.backend.as_deref() {
-        if backend != BACKEND_ID {
-            // An external provider owns its own option vocabulary.
-            return None;
-        }
-        let descriptor = registry.descriptor(&BackendId::new(backend))?;
-        if descriptor.origin() == fsl_route::ProviderOrigin::Linked
-            && ExactRoute::read(Some(requested)).is_some()
-            && selection
-                .probabilistic_input
-                .as_ref()
-                .and_then(|input| input.selection.as_ref().ok())
-                .and_then(|input| input.evidence.as_deref())
-                == Some("exact")
-        {
-            return None;
-        }
+    use crate::exact_probabilistic::manifest::{
+        ExactEvidence, ExactRoute, BACKEND_ID, EXACT_EVIDENCE, EXACT_ROUTE,
+    };
+    let options = selection.options.as_ref()?;
+    let backend = selection.backend.as_deref();
+    if backend.is_some_and(|backend| backend != BACKEND_ID) {
+        // An external provider owns its own option vocabulary.
+        return None;
     }
+    let exact = backend
+        .and_then(|backend| registry.descriptor(&BackendId::new(backend)))
+        .is_some_and(|descriptor| descriptor.origin() == fsl_route::ProviderOrigin::Linked)
+        && selection
+            .probabilistic_input
+            .as_ref()
+            .and_then(|input| input.selection.as_ref().ok())
+            .and_then(|input| input.evidence.as_deref())
+            == Some("exact");
+    let member = [
+        (
+            EXACT_ROUTE,
+            ExactRoute::read(options.get(EXACT_ROUTE).map(String::as_str)).is_some(),
+        ),
+        (
+            EXACT_EVIDENCE,
+            ExactEvidence::read(options.get(EXACT_EVIDENCE).map(String::as_str)).is_some(),
+        ),
+    ]
+    .into_iter()
+    .find_map(|(name, valid)| (options.contains_key(name) && (!exact || !valid)).then_some(name))?;
     let mut detail = Map::new();
-    detail.insert(
-        "member".to_owned(),
-        json!("options.exact_probability_route"),
-    );
+    detail.insert("member".to_owned(), json!(format!("options.{member}")));
     Some(ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
         scoped: false,
@@ -5090,7 +5097,11 @@ impl ClaimItem {
                         }),
                     );
                 }
-                EvidenceKind::Exact => {}
+                EvidenceKind::Exact => {
+                    if !self.options.backend_options.is_empty() {
+                        item.insert("options".to_owned(), json!(self.options.backend_options));
+                    }
+                }
             }
             // FR-741: FSL writes every budget the caller left out, at its
             // published default.
@@ -8162,7 +8173,10 @@ fn write_run(
         }
         if required
             && !(is_nonvacuous_proof(record.value())
-                || matches!(record.value(), TerminalValue::Measured(_)))
+                || matches!(
+                    record.value(),
+                    TerminalValue::Measured(_) | TerminalValue::Computed(_)
+                ))
         {
             gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
                 "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));

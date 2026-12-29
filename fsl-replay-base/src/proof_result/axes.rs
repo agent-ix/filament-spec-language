@@ -104,6 +104,15 @@ impl OutcomeAxes {
                 Some(TruthAxis::True),
                 SettlementBasis::ClosedScope,
             ),
+            TerminalValue::Computed(result) => active(
+                ExecutionAxis::Completed,
+                Some(if result.verdict {
+                    TruthAxis::True
+                } else {
+                    TruthAxis::False
+                }),
+                SettlementBasis::ClosedScope,
+            ),
             TerminalValue::Refuted => active(
                 ExecutionAxis::Completed,
                 Some(TruthAxis::False),

@@ -206,6 +206,7 @@ pub(super) fn label_str(label: ItemLabel) -> &'static str {
         ItemLabel::Inconclusive => "inconclusive",
         ItemLabel::Failed => "failed",
         ItemLabel::Measured => "measured",
+        ItemLabel::Computed => "computed",
         ItemLabel::Pending => "pending",
         ItemLabel::Indeterminate => "indeterminate",
         ItemLabel::Undefined => "undefined",

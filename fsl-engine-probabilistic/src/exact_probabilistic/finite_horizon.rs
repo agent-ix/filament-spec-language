@@ -2037,95 +2037,6 @@ fn weighted_value(
     Ok(sum)
 }
 
-/// Account the unsummarized Exact sites of one fixed Boolean workload.
-/// The only edge slice is the original source row. Keep every result alive
-/// through the caller's comparison without constructing time-product keys.
-///
-/// # Errors
-/// Returns the first cancellation, arithmetic or storage stop in row order.
-#[doc(hidden)]
-#[implements("FR-741-AC-12", "FR-741-AC-18", "FR-203-AC-13")]
-pub fn stationary_accounting(
-    edges: &[ProbEdge],
-    fault: Option<ProbStateId>,
-    horizon: u64,
-    item: &ItemExec<'_>,
-) -> Result<Vec<Q>, FhError> {
-    let n = usize::try_from(horizon).map_err(|_| FhError::InvalidState)?;
-    if n > 1000 {
-        return Err(FhError::InvalidState);
-    }
-    let (states, row, failed) = match (n, edges, fault) {
-        (0, [], None) => (1, None, 0),
-        (1.., [a, b, c, d], Some(f)) if matches!(f.index(), 1 | 2) => {
-            (n + 2, Some([a, b, c, d]), f.index())
-        }
-        _ => return Err(FhError::InvalidState),
-    };
-    // Terminal slots are funded in discovery order, which at n=1 may
-    // discover the healthy endpoint before the failed endpoint.
-    let (one, zero) = match (n, failed) {
-        (0, _) => (item.one()?, None),
-        (1, 2) => (item.one()?, Some(item.zero()?)),
-        _ => {
-            let zero = item.zero()?;
-            (item.one()?, Some(zero))
-        }
-    };
-    // Graph::with_terminals checks each row before refining zero-time
-    // components. These additions are polled, with no edge visit here.
-    for _ in 0..n {
-        let mut mass = item.zero()?;
-        for edge in edges {
-            mass = item.add(&mass, &edge.probability)?;
-        }
-        if !is_one(&mass) {
-            return Err(FhError::InvalidProbability);
-        }
-    }
-    // First scan drops terminal states. The remaining n rows each have a
-    // failed draw, so the second scan drops all of them. Each scan charges
-    // a state, a choice and its four edges for each nonterminal row.
-    let visit = |count: usize| -> Result<(), FhError> {
-        for _ in 0..count {
-            item.visit()?;
-        }
-        Ok(())
-    };
-    visit(1 + states + 5 * n + 6 * n)?;
-    let mut topology = reserve(
-        item,
-        states * (std::mem::size_of::<usize>() + 2 * std::mem::size_of::<ProbStateId>()),
-    )?;
-    visit(2 * states + 8 * n)?;
-    item.kernel(topology.resize((states * std::mem::size_of::<ProbStateId>()) as u64))?;
-    let _workspace = reserve(
-        item,
-        states * (std::mem::size_of::<Q>() + std::mem::size_of::<Option<usize>>()),
-    )?;
-    let mut retained = vec![item.zero()?; states];
-    visit(states - n)?;
-    let (Some(row), Some(zero)) = (row, zero) else {
-        retained[0] = one;
-        return Ok(retained);
-    };
-    let healthy = 3 - failed;
-    retained[failed] = zero;
-    retained[healthy] = one;
-    // Reuse the two destination indices of the only source row. Old
-    // powers move into the unused tail so their leases stay live.
-    for remaining in (0..n).rev() {
-        item.visit()?;
-        let next = weighted_value(&row, &retained, item, RowWork::BoundedEvent(None))?;
-        if remaining == 0 {
-            retained[0] = next;
-        } else {
-            retained[remaining + 2] = std::mem::replace(&mut retained[healthy], next);
-        }
-    }
-    Ok(retained)
-}
-
 fn weighted_interval(
     edges: &[&ProbEdge],
     lower: &[Dyadic],
@@ -2246,8 +2157,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-741-AC-18", "FR-203-AC-41")]
-    fn stationary_graph_mass_preserves_first_stop_in_ordered_fallback() {
+    #[trace("FR-203-AC-41")]
+    fn bounded_event_reports_cancellation_during_component_collapse() {
         use super::super::ItemBounds;
         use fsl_foundation::stop_record::StopCause;
 
@@ -2270,56 +2181,9 @@ mod tests {
             })
             .collect();
         let cancel = Cancel::new();
-        let mut limits = ExactProbLimits::default();
+        let limits = ExactProbLimits::default();
         let bounds = ItemBounds::new(&limits, &cancel);
-        let owner = bounds.exec();
-        // Both terminal values and the initial zero fit. Deny the first
-        // mass addition while the previous prefix is still live.
-        let terminals = [
-            None,
-            Some(owner.one().unwrap()),
-            Some(owner.zero().unwrap()),
-        ];
-        let mass = owner.zero().unwrap();
-        let cap = owner.storage().live();
-        drop(mass);
-        drop(terminals);
-        assert_eq!(owner.storage().live(), 0);
-
-        limits.document.storage_bytes = cap;
-        let tight = ItemBounds::new(&limits, &cancel);
-        let item = tight.exec();
-        let terminals = [None, Some(item.one().unwrap()), Some(item.zero().unwrap())];
-        let mass = item.zero().expect("graph mass starts within cap");
-        let Err(Fail::Stopped(expected)) = item.add(&mass, &product.edges[0].probability) else {
-            panic!("first mass addition must be denied")
-        };
-        assert_eq!(expected.cause, StopCause::StorageLimit);
-        assert_eq!(expected.bound, Some(cap));
-        drop(mass);
-        let Err(UnboundedError::Stopped(graph)) =
-            Graph::with_terminals(&product, &terminals, &item)
-        else {
-            panic!("graph construction must reach the mass stop")
-        };
-        assert_eq!(graph.0, expected);
-        drop(terminals);
-        let threshold = Bound::AtLeast(kit.bound_value(1, 2));
-        let Err(FhError::Stopped(ordered)) =
-            decide_bounded_event_observing_sparse_work(&product, &threshold, &limits, &item, None)
-        else {
-            panic!("ordered fallback lost the graph stop")
-        };
-        assert_eq!(ordered.0, expected);
-        assert_eq!(item.storage().live(), 0);
-        let Err(FhError::Stopped(compact)) =
-            stationary_accounting(&product.edges, Some(ProbStateId(2)), 1, &item)
-        else {
-            panic!("compact accounting lost the graph stop")
-        };
-        assert_eq!(compact.0, expected);
-        assert_eq!(item.storage().live(), 0);
-
+        let item = bounds.exec();
         // Interrupt after terminal initialization, immediately before
         // entering the graph, bypassing the earlier command-entry poll.
         let terminals = [None, Some(item.one().unwrap()), Some(item.zero().unwrap())];
@@ -2342,94 +2206,31 @@ mod tests {
 
     #[test]
     #[trace("FR-203-AC-13")]
-    fn bounded_prefix_matches_ordered_values_and_visit_stops() {
+    fn bounded_prefix_computes_the_expected_value_and_obeys_its_bounds() {
         let kit = Kit::new();
         let product = kit.product();
         let edges = product.edges.iter().collect::<Vec<_>>();
         let values = [kit.rational(0, 1), kit.rational(1, 2), kit.rational(3, 4)];
-        for (visits, bits, cancelled) in
-            [(4, 64, false), (3, 64, false), (4, 2, false), (4, 64, true)]
-        {
-            let run = |work| {
-                let cancel = Cancel::new();
-                let item = fixture::shared_with(cancel.clone(), visits, bits);
-                if cancelled {
-                    cancel.cancel(filament_exact::CancelCause::Deadline);
-                }
-                weighted_value(&edges, &values, item, work)
-            };
-            let reference = run(RowWork::General);
-            if visits == 4 && bits == 64 && !cancelled {
-                assert_eq!(reference, Ok(kit.rational(2, 3)));
-            } else {
-                assert!(reference.is_err());
+        for (visits, bits, cancelled) in [
+            (100, 64, false),
+            (0, 64, false),
+            (100, 2, false),
+            (100, 64, true),
+        ] {
+            let cancel = Cancel::new();
+            let item = fixture::shared_with(cancel.clone(), visits, bits);
+            if cancelled {
+                cancel.cancel(filament_exact::CancelCause::Deadline);
             }
-            assert_eq!(run(RowWork::BoundedEvent(None)), reference);
+            let actual = weighted_value(&edges, &values, item, RowWork::BoundedEvent(None));
+            if visits != 0 && bits == 64 && !cancelled {
+                assert_eq!(actual, Ok(kit.rational(2, 3)));
+            } else {
+                assert!(actual.is_err());
+            }
         }
     }
 
-    #[test]
-    #[trace("FR-203-AC-13", "FR-741-AC-16")]
-    fn nofault_half_term_denies_before_the_reduced_root() {
-        let kit = Kit::new();
-        let power = |n: u64| {
-            let base = kit.rational(9_999_999, 10_000_000);
-            kit.item
-                .q(base
-                    .pow(&Integer::from(n), kit.item.bounds(), kit.item.storage())
-                    .expect("reference power"))
-                .expect("funded value")
-        };
-        let values = [power(999), kit.rational(0, 1)];
-        let root = power(1000);
-        let bits = root.denominator().magnitude_bits();
-        assert_eq!(bits, 23_254);
-        let edge = |to, weight| {
-            kit.edge(
-                0,
-                ProductAction::TerminalStutter,
-                to,
-                kit.rational(weight, 20_000_000),
-                kit.rational(0, 1),
-            )
-        };
-        let row = [
-            edge(0, 9_999_999),
-            edge(1, 1),
-            edge(0, 9_999_999),
-            edge(1, 1),
-        ];
-        let edges = row.iter().collect::<Vec<_>>();
-        let mut reference = None;
-        for work in [RowWork::General, RowWork::BoundedEvent(None)] {
-            let tight = fixture::shared_with(Cancel::new(), 5, bits);
-            let Err(FhError::Stopped(denied)) = weighted_value(&edges, &values, tight, work) else {
-                panic!("the first half-term exceeds the reduced root width");
-            };
-            assert_eq!(denied.0.bound, Some(bits));
-            assert_eq!(
-                denied.0.needed.as_ref().expect("needed width").amount,
-                filament_exact::Needed::Exact(bits + 1)
-            );
-            if let Some(expected) = reference.as_ref() {
-                assert_eq!(&denied.0, expected);
-            } else {
-                reference = Some(denied.0);
-            }
-            assert!(
-                tight.visit().is_err(),
-                "four mass visits plus the first term"
-            );
-            let fit = fixture::shared_with(Cancel::new(), 8, bits + 1);
-            assert_eq!(
-                weighted_value(&edges, &values, fit, work).expect("exact fit"),
-                root
-            );
-            assert!(fit.visit().is_err(), "four mass visits plus all four terms");
-        }
-    }
-
-    /// A shared item and the constants every product edge carries.
     struct Kit {
         item: &'static ItemExec<'static>,
         no_rewards: Rewards,

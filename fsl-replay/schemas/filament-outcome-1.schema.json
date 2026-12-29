@@ -363,6 +363,32 @@
       },
       "additionalProperties": false
     },
+    "computedProbability": {
+      "type": "object",
+      "required": ["value", "verdict", "findings"],
+      "properties": {
+        "value": {
+          "type": "object",
+          "required": ["numerator", "denominator"],
+          "properties": {
+            "numerator": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
+            "denominator": {"type": "string", "pattern": "^[1-9][0-9]*$"}
+          },
+          "additionalProperties": false
+        },
+        "verdict": {"type": "boolean"},
+        "findings": {"type": "array", "maxItems": 0}
+      },
+      "additionalProperties": false
+    },
+    "computedProbabilityResult": {
+      "required": ["result", "computed"],
+      "properties": {
+        "result": {"const": "computed"},
+        "computed": {"$ref": "#/$defs/computedProbability"}
+      },
+      "not": {"anyOf": [{"required": ["basis"]}, {"required": ["certification"]}, {"required": ["certificate"]}, {"required": ["counterexample"]}]}
+    },
     "item": {
       "type": "object",
       "required": ["request_index", "category"],
@@ -386,6 +412,8 @@
         "notes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/itemNote"}}
       },
       "allOf": [
+        {"if": {"required": ["result"], "properties": {"result": {"const": "computed"}}}, "then": {"$ref": "#/$defs/computedProbabilityResult"}, "else": {"not": {"required": ["computed"]}}},
+        {"if": {"required": ["record"], "properties": {"record": {"required": ["result"], "properties": {"result": {"const": "computed"}}}}}, "then": {"properties": {"record": {"$ref": "#/$defs/computedProbabilityResult"}}, "not": {"required": ["counterexample"]}}},
         {"if": {"anyOf": [{"required": ["obligations"]}, {"required": ["closure"], "properties": {"closure": {"required": ["producer"], "properties": {"producer": {"const": "recording"}}}}}, {"required": ["global"]}, {"required": ["max_messages"]}, {"required": ["projections"]}, {"required": ["prefixes"]}, {"required": ["instance_recovery"]}], "not": {"$ref": "#/$defs/explorationConformance"}}, "then": {"$ref": "#/$defs/recordingPayload"}},
         {"if": {"required": ["record"], "properties": {"record": {"required": ["producer_stop"], "properties": {"producer_stop": {"const": "source-use"}}}}}, "then": {"anyOf": [{"required": ["cause"], "properties": {"cause": {"$ref": "#/$defs/sourceUseCause"}}}, {"required": ["record"], "properties": {"record": {"required": ["cause"], "properties": {"cause": {"$ref": "#/$defs/sourceUseCause"}}}}}]}},
         {"if": {"required": ["cause"], "properties": {"cause": {"required": ["producer_locus"]}}}, "then": {"properties": {"cause": {"$ref": "#/$defs/sourceUseCause"}}}},

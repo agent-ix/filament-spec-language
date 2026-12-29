@@ -1508,6 +1508,12 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     /// The FR-410 StatisticalVerdict of a completed measured result.
     #[serde(skip_serializing_if = "Option::is_none")]
     verdict: Option<VerdictOutput>,
+    /// The native stationary solver's exact value and comparison.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_computed"
+    )]
+    computed: Option<std::sync::Arc<fsl_replay_base::proof_result::ComputedProbability>>,
     /// FR-621 "Item notes".
     #[serde(skip_serializing_if = "Vec::is_empty")]
     notes: Vec<ItemNote>,
@@ -1653,6 +1659,13 @@ enum ProducerStopOwner {
 struct UnsupportedSelection {
     claim_name: Option<String>,
     request: (),
+}
+
+fn serialize_computed<S: serde::Serializer>(
+    value: &Option<std::sync::Arc<fsl_replay_base::proof_result::ComputedProbability>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    value.as_deref().serialize(serializer)
 }
 
 impl OutcomeItemRecord {
@@ -1881,6 +1894,7 @@ impl<D> OutcomeItem<D> {
             load_buffering_diagnostics,
             measured,
             verdict,
+            computed,
             notes,
             stop,
             position,
@@ -1918,6 +1932,7 @@ impl<D> OutcomeItem<D> {
                 load_buffering_diagnostics,
                 measured,
                 verdict,
+                computed,
                 notes,
                 stop,
                 position,
@@ -1957,6 +1972,7 @@ impl<D> OutcomeItem<D> {
                         load_buffering_diagnostics,
                         measured,
                         verdict,
+                        computed,
                         notes,
                         stop,
                         position,
@@ -2740,7 +2756,11 @@ impl RecordingFailureStorage {
         if item.request_index != index.get()
             || matches!(
                 item.label,
-                ItemLabel::Proved | ItemLabel::Refuted | ItemLabel::Tested | ItemLabel::Measured
+                ItemLabel::Proved
+                    | ItemLabel::Refuted
+                    | ItemLabel::Tested
+                    | ItemLabel::Measured
+                    | ItemLabel::Computed
             )
         {
             return false;
@@ -3820,6 +3840,7 @@ impl OutcomeItem {
             | TerminalValue::ProofView(_) => value
                 .inconclusive_cause()
                 .map(|cause| ItemCause::inconclusive_with_basis(&cause, preparation)),
+            TerminalValue::Computed(_) => None,
             TerminalValue::Proved { .. } | TerminalValue::Tested | TerminalValue::Refuted => None,
             TerminalValue::Unsupported(UnavailabilityCause::Disposition) => None,
             TerminalValue::Declined { cause, code } => Some(ItemCause {
@@ -3992,6 +4013,7 @@ impl OutcomeItem {
         let measured = match value {
             TerminalValue::Shared(_) => unreachable!("record.value resolves shared storage"),
             TerminalValue::Measured(verdict) => Some(measured(verdict).0),
+            TerminalValue::Computed(_) => None,
             TerminalValue::Proved { .. }
             | TerminalValue::ProofView(_)
             | TerminalValue::Tested
@@ -4104,6 +4126,10 @@ impl OutcomeItem {
             load_buffering_diagnostics: None,
             measured,
             verdict,
+            computed: match value {
+                TerminalValue::Computed(result) => Some(result.clone()),
+                _ => None,
+            },
             notes,
             stop: None,
             position: None,
@@ -4417,6 +4443,7 @@ impl OutcomeItem {
             load_buffering_diagnostics: None,
             measured: None,
             verdict: None,
+            computed: None,
             notes: Vec::new(),
             stop: None,
             position: None,
@@ -4608,6 +4635,7 @@ impl OutcomeItem {
             load_buffering_diagnostics: None,
             measured: None,
             verdict: None,
+            computed: None,
             notes: Vec::new(),
             stop: None,
             position: None,
@@ -4706,6 +4734,7 @@ impl OutcomeItem {
             load_buffering_diagnostics: None,
             measured: None,
             verdict: None,
+            computed: None,
             notes: Vec::new(),
             stop: None,
             clause: Some(clause.to_owned()),

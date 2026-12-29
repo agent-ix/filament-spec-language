@@ -546,9 +546,10 @@ fn effective(value: &TerminalValue) -> Option<EffectiveStepDecision> {
         | TerminalValue::ToolFailed(_) => EffectiveStepDecision::Other {
             label: ItemLabel::of(value),
         },
-        TerminalValue::Tested | TerminalValue::Measured(_) | TerminalValue::Declined { .. } => {
-            return None
-        }
+        TerminalValue::Tested
+        | TerminalValue::Measured(_)
+        | TerminalValue::Computed(_)
+        | TerminalValue::Declined { .. } => return None,
         TerminalValue::Shared(_) | TerminalValue::ProofView(_) => {
             unreachable!("native views are resolved")
         }

@@ -277,6 +277,17 @@ pub struct ExactEntry {
     pub extremum: Option<Extremum>,
 }
 
+/// The exact value and truth computed by an EN-5 solver.
+#[derive(Debug, Eq, PartialEq, Serialize)]
+pub struct ComputedProbability {
+    /// Probability at the single admitted initial state.
+    pub value: ExactRational,
+    /// Whether the probability meets the authored bound.
+    pub verdict: bool,
+    /// A completed stationary solve has no item findings.
+    pub findings: [(); 0],
+}
+
 /// An exact value or the outward interval accepted by the checker.
 #[derive(Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -1716,6 +1727,8 @@ pub enum TerminalValue {
     /// axis with no truth and no basis; never proof evidence (ADR-024
     /// SV-1, SV-10).
     Measured(Box<StatisticalVerdict>),
+    /// An exact solver verdict with no independent verification.
+    Computed(std::sync::Arc<ComputedProbability>),
 }
 
 /// FR-331's stable cause for a model-check scratch-store failure.
@@ -1811,6 +1824,8 @@ impl TerminalValue {
             }
             | Self::Tested => Category::Success,
             Self::Refuted => Category::Violation,
+            Self::Computed(result) if result.verdict => Category::Success,
+            Self::Computed(_) => Category::Violation,
             Self::Declined { .. } => Category::Refusal,
             Self::Unsupported(_) => Category::Unsupported,
             Self::Incomplete(_) | Self::IncompleteShared(_) => Category::Incomplete,
@@ -1859,7 +1874,8 @@ impl TerminalValue {
             | Self::Failed
             | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_)
-            | Self::Measured(_) => None,
+            | Self::Measured(_)
+            | Self::Computed(_) => None,
         }
     }
 
@@ -1905,6 +1921,9 @@ impl TerminalValue {
             Self::Incomplete(cause) => cause.measured_bytes(),
             Self::IncompleteShared(cause) => cause.measured_bytes(),
             Self::Measured(verdict) => verdict.measured_bytes(),
+            Self::Computed(result) => {
+                result.value.0.numerator.len() + result.value.0.denominator.len()
+            }
         }
     }
     );
@@ -2612,6 +2631,20 @@ impl<A> TerminalStorage<A> {
         }
     }
 
+    /// Build the terminal result of an exact probability calculation.
+    #[implements("FR-741-AC-12")]
+    pub fn computed_probability(
+        request_index: RequestIndex,
+        backend: BackendId,
+        result: ComputedProbability,
+    ) -> Self {
+        Self::with_backend(
+            request_index,
+            backend,
+            TerminalValue::Computed(result.into()),
+        )
+    }
+
     /// Build a tested record with the producing backend identity.
     pub fn tested(request_index: RequestIndex, backend: BackendId) -> Self {
         Self::with_backend(request_index, backend, TerminalValue::Tested)
@@ -2939,7 +2972,8 @@ impl<A> TerminalStorage<A> {
         stop: fsl_foundation::stop_record::StopRecord,
         producer_locus: fsl_semantics::check::SourceUseLocus,
     ) -> Self {
-        let mut record = Self::disposition_unavailable_graph(request_index, code, diagnostic, detail);
+        let mut record =
+            Self::disposition_unavailable_graph(request_index, code, diagnostic, detail);
         record.value = TerminalValue::Incomplete(IncompleteCause::StoppedAtProducer {
             stop: Box::new(stop),
             producer_locus,

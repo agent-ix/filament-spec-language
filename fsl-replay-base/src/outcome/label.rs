@@ -96,6 +96,8 @@ pub enum ItemLabel {
     /// A completed statistical run's measurement (FR-192), never proof
     /// evidence.
     Measured,
+    /// An exact solver's verdict without independent verification.
+    Computed,
     /// A clause still pending when its supplied trace ends (category
     /// pending).
     Pending,
@@ -130,6 +132,7 @@ impl ItemLabel {
             | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_) => Self::Failed,
             TerminalValue::Measured(_) => Self::Measured,
+            TerminalValue::Computed(_) => Self::Computed,
         }
     }
 }

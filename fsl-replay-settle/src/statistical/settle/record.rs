@@ -91,6 +91,7 @@ impl StatisticalRecord {
             TerminalValue::Measured(verdict) => Some(verdict.decision),
             TerminalValue::Proved { .. }
             | TerminalValue::ProofView(_)
+            | TerminalValue::Computed(_)
             | TerminalValue::Tested
             | TerminalValue::Refuted
             | TerminalValue::Declined { .. }

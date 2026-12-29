@@ -195,7 +195,7 @@ fn settle_beside(
         | TerminalValue::SpillStorageFailed(_)
         | TerminalValue::ToolFailed(_) => return Ok(record),
         TerminalValue::Inconclusive(_) => CrossCheckVerdict::Inconclusive,
-        TerminalValue::Tested | TerminalValue::Measured(_) => {
+        TerminalValue::Tested | TerminalValue::Measured(_) | TerminalValue::Computed(_) => {
             return Err(Box::new(CrossCheckRefused {
                 refusal: CrossCheckRefusal::NoTableRow,
                 record,

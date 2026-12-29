@@ -579,7 +579,7 @@ pub fn read_result_entry(
 /// counterexample evidence beside its record. This adapter preserves the native
 /// record reader, while the caller must validate that evidence and bind the
 /// returned identity to its admitted operation. Only proved, refuted,
-/// inconclusive, incomplete and typed spill failures are represented here;
+/// inconclusive, incomplete, computed probability and typed spill failures are represented here;
 /// other native families refuse without coarsening their typed facts.
 ///
 /// # Errors
@@ -636,6 +636,19 @@ fn analyze_record(
         if record.contains_key(name) {
             return Err(fault(&format!("/{name}"), EntryCause::UnknownMember));
         }
+    }
+    if record
+        .get("result")
+        .is_some_and(|result| result == "computed")
+    {
+        return read_computed_probability(
+            record,
+            (request_index, index),
+            kind,
+            origin,
+            counterexample,
+            exec,
+        );
     }
     match record
         .get("result")
@@ -714,9 +727,11 @@ fn analyze_record(
         }
         defect
     })?;
-    let limit_reached = record
-        .get("cause")
-        .filter(|cause| cause.get("kind").is_some_and(|kind| kind == "limit-reached"));
+    let limit_reached = record.get("cause").filter(|cause| {
+        cause
+            .get("kind")
+            .is_some_and(|kind| kind == "limit-reached")
+    });
     if let (Some(cause), Some(reached)) = (limit_reached, &result.stop) {
         if cause.get("required").is_some() {
             return Err(fault(
@@ -740,6 +755,87 @@ fn analyze_record(
         }
     }
     Ok(result)
+}
+
+/// A computed result is observed data from the linked stationary producer.
+#[implements("FSpec-FR-331-AC-106")]
+fn read_computed_probability(
+    record: &Map<String, Value>,
+    (request_index, index): (u64, usize),
+    kind: &str,
+    origin: ProviderParty,
+    counterexample: bool,
+    exec: &Exec<'_>,
+) -> Result<ResultEntry, Defect> {
+    use fsl_replay_base::proof_result::{ComputedProbability, ExactRational};
+    use fsl_replay_base::shared_wire::RationalObject;
+
+    let backend = read_backend(member(record, "backend")?, "/backend")?;
+    if kind != "probabilistic-satisfaction"
+        || origin != ProviderParty::FirstParty
+        || backend.as_str() != "en-5"
+        || counterexample
+    {
+        return Err(Defect::invalid("/result".to_owned()));
+    }
+    if !member(record, "cause")?.is_null() {
+        return Err(Defect::invalid("/cause".to_owned()));
+    }
+    for name in record.keys() {
+        if !matches!(
+            name.as_str(),
+            "backend" | "result" | "settled_by" | "cause" | "computed"
+        ) {
+            return Err(Defect::unknown(child("", name)));
+        }
+    }
+    let payload = member(record, "computed")?
+        .as_object()
+        .ok_or_else(|| Defect::wrong_kind("/computed".to_owned()))?;
+    let get = |name| {
+        payload
+            .get(name)
+            .ok_or_else(|| Defect::missing(child("/computed", name)))
+    };
+    let verdict = get("verdict")?
+        .as_bool()
+        .ok_or_else(|| Defect::wrong_kind("/computed/verdict".to_owned()))?;
+    let findings = get("findings")?
+        .as_array()
+        .ok_or_else(|| Defect::wrong_kind("/computed/findings".to_owned()))?;
+    if !findings.is_empty() {
+        return Err(Defect::invalid("/computed/findings".to_owned()));
+    }
+    for name in payload.keys() {
+        if !matches!(name.as_str(), "value" | "verdict" | "findings") {
+            return Err(Defect::unknown(child("/computed", name)));
+        }
+    }
+    let storage = exec.storage().budget();
+    let value = RationalObject::read(get("value")?, exec.bounds(), storage)?
+        .map_err(|_| Defect::invalid("/computed/value".to_owned()))?;
+    if value.numerator().is_negative() || value.numerator() > value.denominator() {
+        return Err(Defect::invalid("/computed/value".to_owned()));
+    }
+    let value = ExactRational::new(value, exec.bounds(), storage)?;
+    let result = ComputedProbability {
+        value,
+        verdict,
+        findings: [],
+    };
+    let record =
+        TerminalRecord::computed_probability(RequestIndex::new(index), backend.clone(), result);
+    Ok(ResultEntry {
+        request_index,
+        backend,
+        kind: ClaimKind::ProbabilisticSatisfaction,
+        record,
+        certification: None,
+        diagnostic: None,
+        not_digitisable: None,
+        stop: None,
+        task_search: None,
+    })
 }
 
 #[ix_trace_rs::string_edge]
@@ -1245,7 +1341,8 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
         } else if let Some(setting) = value.get("setting").and_then(Value::as_str).filter(|_| {
             matches!(
                 message.as_str(),
-                "stop.setting: unknown stop setting" | "stop.setting: stop cause disagrees with its setting"
+                "stop.setting: unknown stop setting"
+                    | "stop.setting: stop cause disagrees with its setting"
             )
         }) {
             Defect::unsupported(member, setting)
@@ -1260,7 +1357,10 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
 #[ix_trace_rs::string_edge]
 fn read_limit_reached(members: &Map<String, Value>, base: &str) -> Result<StopRecord, Defect> {
     let limit = read_text(member_of(members, "limit", base)?, &child(base, "limit"))?;
-    let setting = read_text(member_of(members, "setting", base)?, &child(base, "setting"))?;
+    let setting = read_text(
+        member_of(members, "setting", base)?,
+        &child(base, "setting"),
+    )?;
     let value = read_count(member_of(members, "value", base)?, &child(base, "value"))?;
     let needed = match members.get("required") {
         None => None,
@@ -2055,9 +2155,15 @@ mod analyze_spill {
         stop["position"] = json!({"kind": "step", "index": "7"});
         stop["call_stack"] = json!([{"callee": "advance", "location": null}]);
         let stop = read(&valid).unwrap().stop.unwrap();
-        assert_eq!(serde_json::to_value(stop.wire(|_| Value::Null)).unwrap(), valid["cause"]["stop"]);
+        assert_eq!(
+            serde_json::to_value(stop.wire(|_| Value::Null)).unwrap(),
+            valid["cause"]["stop"]
+        );
         let mut missing = valid;
-        missing["cause"]["stop"].as_object_mut().unwrap().remove("location");
+        missing["cause"]["stop"]
+            .as_object_mut()
+            .unwrap()
+            .remove("location");
         let refusal = read(&missing).expect_err("location is required even when null");
         assert_eq!(refusal.pointer, "/cause/stop/location");
         assert_eq!(refusal.cause, EntryCause::MissingMember);
@@ -2074,9 +2180,8 @@ mod analyze_spill {
         body.insert("request_index".into(), json!(7));
         body.insert("kind".into(), json!("temporal-satisfaction"));
         entry["cause"] = json!({"type": "stopped", "stop": entry["cause"]["stop"]});
-        let read = |entry: &Value| {
-            read_result_entry(entry, 7, ProviderParty::FirstParty, &exec).unwrap()
-        };
+        let read =
+            |entry: &Value| read_result_entry(entry, 7, ProviderParty::FirstParty, &exec).unwrap();
         assert!(read(&entry).is_ok());
 
         entry["cause"]["stop"]["setting"] = json!("model_check.max_states");

@@ -344,6 +344,7 @@ pub fn read_original_entry<'p>(
                     fsl_replay_base::outcome::label::ItemLabel::Inconclusive => "inconclusive",
                     fsl_replay_base::outcome::label::ItemLabel::Failed => "failed",
                     fsl_replay_base::outcome::label::ItemLabel::Measured => "measured",
+                    fsl_replay_base::outcome::label::ItemLabel::Computed => "computed",
                     fsl_replay_base::outcome::label::ItemLabel::Pending => "pending",
                     fsl_replay_base::outcome::label::ItemLabel::Indeterminate => "indeterminate",
                     fsl_replay_base::outcome::label::ItemLabel::Undefined => "undefined",

@@ -1605,9 +1605,9 @@ pub use proof_result::warning_retention::RecordWarning;
 pub use proof_result::{
     read_backend_provider_envelope, read_backend_provider_envelope_with_diagnostics,
     read_plugin_cause_kind, AppliedReduction, BackendProviderSource, BoundsExploration,
-    BoundsMethod, Certification, CertificationPolicy, CrossCheckRefused, DeclineCode,
-    EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
-    FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
+    BoundsMethod, Certification, CertificationPolicy, ComputedProbability, CrossCheckRefused,
+    DeclineCode, EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational,
+    Extremum, FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
     MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused, PluginResultRefusal,
     PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal,
     Proviso, RecordWarnings, RecordedWarning, RecordedWarningView, ReportedInconclusiveCause,

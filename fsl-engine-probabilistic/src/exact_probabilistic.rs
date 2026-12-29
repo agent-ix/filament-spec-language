@@ -155,25 +155,6 @@ pub fn build_activation_frontier<N: route::ProbabilityOperations>(
     )
 }
 
-#[cfg(feature = "test-support")]
-thread_local! {
-    static SWEEP_WORKSPACE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// Hold caller bytes only during the ordinary decided-state sweep, allowing
-/// adjacent-limit tests of its workspace independent of earlier peaks.
-#[cfg(feature = "test-support")]
-pub fn with_sweep_workspace<T>(bytes: u64, run: impl FnOnce() -> T) -> T {
-    struct Reset(u64);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            SWEEP_WORKSPACE.set(self.0);
-        }
-    }
-    let _reset = Reset(SWEEP_WORKSPACE.replace(bytes));
-    run()
-}
-
 /// Actual product-construction events on the current test thread.
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -182,8 +163,6 @@ pub struct ProductConstructionCounts {
     pub builds: usize,
     /// Invocations restricted to a stationary source layer.
     pub stationary_layers: usize,
-    /// Ordered continuations of the same BFS queue, including stopped runs.
-    pub stationary_ordered: usize,
     /// Undefined witnesses retained during that same traversal.
     pub retained_undefined: usize,
     /// Additional live lease bytes measured while retaining a failed contract.
@@ -294,8 +273,7 @@ pub use build::BudgetedProductError;
 pub use build::{
     admit_in_scope, automaton_refusal, build_retaining_monitor_in_scope,
     build_retaining_monitor_routed, build_retaining_monitor_with_budget_in_scope,
-    build_stationary_layer, build_stationary_recurrence, stationary_guard_admissible,
-    StationaryBuild,
+    build_stationary_recurrence, stationary_guard_admissible, StationaryBuild,
 };
 #[cfg(feature = "test-support")]
 pub use build::{
@@ -321,6 +299,7 @@ pub use fair::{
     FairUnboundedResult, SchedulerChoice,
 };
 pub use fair_interval::decide_fair_reachability_threshold;
+pub use finite_horizon::decide_bounded_event_observing_sparse_work;
 #[doc(hidden)]
 pub use finite_horizon::round as round_probability;
 pub use finite_horizon::ResetProcess;
@@ -331,7 +310,6 @@ pub use finite_horizon::{
 pub use finite_horizon::{
     build_reset_process, decide_measure_exact, decide_reset_process, decide_terminal_values,
 };
-pub use finite_horizon::{decide_bounded_event_observing_sparse_work, stationary_accounting};
 
 /// Build FR-196's activated reset process for focused integration tests.
 #[cfg(feature = "test-support")]

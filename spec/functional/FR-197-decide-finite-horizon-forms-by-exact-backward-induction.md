@@ -61,11 +61,10 @@ pub struct Dyadic { pub mantissa: BigInt, pub exponent: u32 }   // mantissa · 2
   take the minimum or maximum over its post-states.
 - An exact bounded-event row MAY accumulate one rational product into its
   prefix at a time by cross-cancelling factors and doubling equal terms.
-  It SHALL admit the row's mass, retain the edge order and visit every target
-  including zero-weight targets. It SHALL check each reduced product before
-  adding it and each reduced prefix before the next edge under the item's
-  value bounds, live storage and cancellation. The selected state value
-  remains subject to the separate rational-size bound.
+  It SHALL admit the row's mass and retain canonical edge order in results
+  and findings. The exact results remain subject to the item's value-size
+  limits and the selected state value to the separate rational-size bound.
+  The route SHALL enforce its search bounds, deadline and cancellation.
 - Under a workload, EN-5 SHALL decide a quantile claim as the ratio of two
   finite-horizon probabilities, `Pr(M <= c and activated) / Pr(activated)`.
   Over every scheduler EN-5 SHALL decide `<= c` by the sign of XF-2's

@@ -1623,7 +1623,8 @@ impl<'a> AnalyzeReadContext<'a> {
             if read.record["backend"].as_str() != Some(provider.id().as_str()) {
                 return Err(AnalyzeReadError::Context("/items/record/backend"));
             }
-            if read.axes.is_some() || read.notes.is_some() {
+            let computed = read.record["result"] == "computed";
+            if (!computed && read.axes.is_some()) || read.notes.is_some() {
                 return Err(AnalyzeReadError::Unsupported("/items/evidence"));
             }
             let kind = expected["kind"]
@@ -1645,6 +1646,13 @@ impl<'a> AnalyzeReadContext<'a> {
                 .record
                 .as_object_mut()
                 .and_then(|members| members.remove("cross_check"));
+            if computed
+                && (origin != fsl_route::ProviderOrigin::Linked
+                    || read.request["options"]["exact_probability_route"]
+                        != "stationary-survival/v1")
+            {
+                return Err(AnalyzeReadError::Unsupported("/items/record/computed"));
+            }
             let entry = read_analyze_record(
                 &read.record,
                 read.request_index,
@@ -1661,6 +1669,15 @@ impl<'a> AnalyzeReadContext<'a> {
                     .validate_reached_limit(expected, reached, provider, search)?;
             }
             let record = entry.record;
+            if computed {
+                let expected = serde_json::to_value(fsl_replay::OutcomeAxes::of_record(
+                    record.value(),
+                    false,
+                ))?;
+                if read.axes.as_ref() != Some(&expected) {
+                    return Err(AnalyzeReadError::Context("/items/axes"));
+                }
+            }
             validate_search_accounting(
                 self.inputs.limits.effective_model_check_search(),
                 search,
@@ -1750,7 +1767,9 @@ impl<'a> AnalyzeReadContext<'a> {
             if self.inputs.required(&self.selection, read.request_index)
                 && !matches!(
                     record.value(),
-                    TerminalValue::Proved { .. } | TerminalValue::Measured(_)
+                    TerminalValue::Proved { .. }
+                        | TerminalValue::Measured(_)
+                        | TerminalValue::Computed(_)
                 )
             {
                 gaps.push(ExpectedGap {
@@ -2056,7 +2075,9 @@ mod cross_check_tests {
         let index = RequestIndex::new(4);
         let proved = || {
             ObservedTerminalRecord::proved_by_provider(
-                index, backend.clone(), Certification::Uncertified,
+                index,
+                backend.clone(),
+                Certification::Uncertified,
             )
         };
         let agreeing = serde_json::json!({"tool": "z3", "verdict": "proved"});

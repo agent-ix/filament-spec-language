@@ -156,11 +156,9 @@ struct KeyPolicy {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum LayerDisposition {
-    Recurrence,
-    Preserve,
+    Pending,
     Unsupported,
-    Closed(u64),
-    ContinueOrdered,
+    Closed,
 }
 
 /// Retain the semantic monitor while every key is built under the item's
@@ -185,46 +183,22 @@ pub fn build_retaining_monitor_with_budget_in_scope<'i, N: ProbabilityOperations
 pub enum StationaryBuild {
     /// Closed healthy and fault successors in the source's original order.
     Layer {
-        root: ProbKey,
-        /// Same-owner allowance for retained labels of omitted repetitions.
-        retained_bytes: u64,
-        fault: Option<(ProbStateId, ProbKey)>,
+        initially_false: bool,
         edges: Vec<ProbEdge>,
+        fault: Option<ProbStateId>,
     },
-    /// An actual first undefined reading still needs native witness replay.
+    /// An undefined reading needs native witness replay.
     Undefined(UndefinedPath, Option<Monitor<PropertyAutomaton>>),
-    /// The original traversal continued to preserve all ordered funding sites.
-    Ordered(ProbBuild, Option<Monitor<PropertyAutomaton>>),
+    /// The actual layer exceeded its state limit.
+    StateLimit,
     /// The relation does not establish a stationary survival process.
     Unsupported,
 }
 
-/// Ordered reference entry for the stationary funding comparison.
+/// Build the actual closed source layer of a stationary recurrence.
 ///
 /// # Errors
-/// Preserve key, cancellation, visit and expansion stops from the first pass.
-#[doc(hidden)]
-pub fn build_stationary_layer<'i, N: ProbabilityOperations>(
-    request: ProductRequest<'_>,
-    identity: IdentityLimits,
-    item: &'i ItemExec<'i>,
-    cancel: &Cancel,
-    operations: N,
-) -> Result<StationaryBuild, BudgetedProductError> {
-    stationary_build(
-        request,
-        identity,
-        item,
-        cancel,
-        operations,
-        LayerDisposition::Preserve,
-    )
-}
-
-/// Admit a single stationary layer only when omitted work is funded.
-///
-/// # Errors
-/// Returns the original ordered build's first key, model or budget stop.
+/// Preserves source key, model and search errors from the layer.
 #[doc(hidden)]
 #[implements("FR-741-AC-12", "FR-741-AC-18")]
 pub fn build_stationary_recurrence<'i, N: ProbabilityOperations>(
@@ -234,56 +208,38 @@ pub fn build_stationary_recurrence<'i, N: ProbabilityOperations>(
     cancel: &Cancel,
     operations: N,
 ) -> Result<StationaryBuild, BudgetedProductError> {
-    stationary_build(
-        request,
-        identity,
-        item,
-        cancel,
-        operations,
-        LayerDisposition::Recurrence,
-    )
-}
-
-fn stationary_build<'i, N: ProbabilityOperations>(
-    request: ProductRequest<'_>,
-    identity: IdentityLimits,
-    item: &'i ItemExec<'i>,
-    cancel: &Cancel,
-    operations: N,
-    mode: LayerDisposition,
-) -> Result<StationaryBuild, BudgetedProductError> {
     if !stationary_guard_admissible(&request) {
         return Ok(StationaryBuild::Unsupported);
     }
+    let disposition = std::cell::Cell::new(LayerDisposition::Pending);
     let policy = KeyPolicy {
         identity,
-        stationary: Some(std::cell::Cell::new(mode)),
+        stationary: Some(disposition),
     };
     let (built, monitor) =
         build_configured(request, item, cancel, Some(&policy), None, operations)?;
-    let disposition = policy.stationary.map(std::cell::Cell::into_inner);
-    if disposition == Some(LayerDisposition::ContinueOrdered) {
-        return Ok(StationaryBuild::Ordered(built, monitor));
-    }
     Ok(match built {
         ProbBuild::Undefined(path) => StationaryBuild::Undefined(path, monitor),
-        ProbBuild::Built(product) => {
-            let Some(LayerDisposition::Closed(retained_bytes)) = disposition else {
-                return Ok(StationaryBuild::Unsupported);
-            };
-            let mut states = product.states.into_iter();
-            let Some(root) = states.next() else {
-                return Ok(StationaryBuild::Unsupported);
-            };
-            let fault = states
-                .enumerate()
-                .find(|(_, state)| state.model != root.model)
-                .map(|(offset, state)| (ProbStateId(offset + 1), state));
+        ProbBuild::Partial { .. } => StationaryBuild::StateLimit,
+        ProbBuild::Built(product)
+            if policy
+                .stationary
+                .is_some_and(|closed| closed.into_inner() == LayerDisposition::Closed) =>
+        {
+            let fault = product.states.first().and_then(|root| {
+                product
+                    .states
+                    .iter()
+                    .position(|state| state.model != root.model)
+                    .map(ProbStateId)
+            });
+            let initially_false = product
+                .decided
+                .contains(&(ProbStateId(0), super::MonitorVerdict::Reject));
             StationaryBuild::Layer {
-                root,
-                retained_bytes,
-                fault,
+                initially_false,
                 edges: product.edges,
+                fault,
             }
         }
         _ => StationaryBuild::Unsupported,
@@ -1039,56 +995,11 @@ impl Builder<'_, '_, '_, '_> {
             if starts.len() != 1 {
                 return Ok(starts);
             }
-            let mode = disposition.replace(LayerDisposition::Unsupported);
-            let before = self.item.storage().live();
-            if self.stationary_layer()? {
-                let horizon = self.event_horizon.expect("checked layer horizon");
-                if mode == LayerDisposition::Recurrence && horizon > 0 && !self.fixed_even_draws() {
-                    return Ok(starts);
-                }
-                let root = &self.nodes[0].key.model;
-                let fault_len = self
-                    .nodes
-                    .iter()
-                    .find(|node| node.key.model != *root)
-                    .map_or(0, |node| node.key.model.len());
-                let funding = (mode == LayerDisposition::Recurrence)
-                    .then(|| {
-                        stationary::funding(
-                            horizon,
-                            before,
-                            self.item.storage(),
-                            root.len(),
-                            fault_len,
-                        )
-                    })
-                    .flatten();
-                match funding {
-                    Some(retained_bytes) => {
-                        // expand visits once before the relation and twice
-                        // per draw (planning, target). The repeated fault
-                        // is already interned, so only one new state visits.
-                        for _ in 1..horizon {
-                            for _ in 0..10 {
-                                self.visit()?;
-                            }
-                        }
-                        disposition.set(LayerDisposition::Closed(retained_bytes));
-                    }
-                    None => disposition.set(LayerDisposition::ContinueOrdered),
-                }
-            } else if self.partial {
-                disposition.set(LayerDisposition::ContinueOrdered);
+            disposition.set(LayerDisposition::Unsupported);
+            if self.stationary_layer()? && (self.is_decided(0) || self.fixed_even_draws()) {
+                disposition.set(LayerDisposition::Closed);
             }
-            if disposition.get() != LayerDisposition::ContinueOrdered {
-                return Ok(starts);
-            }
-            #[cfg(feature = "test-support")]
-            super::PRODUCT_CONSTRUCTION.with(|counts| {
-                let mut next = counts.get();
-                next.stationary_ordered += 1;
-                counts.set(next);
-            });
+            return Ok(starts);
         }
         while let Some(at) = self.queue.pop_front() {
             self.poll()?;
@@ -1098,7 +1009,6 @@ impl Builder<'_, '_, '_, '_> {
         Ok(starts)
     }
 
-    // Read the actual retained edges before counting any skipped work.
     // Reject other coefficients, non-Boolean draws and duplicate draws.
     #[implements("FR-741-AC-12", "FR-741-AC-14")]
     fn fixed_even_draws(&self) -> bool {
@@ -1154,22 +1064,16 @@ impl Builder<'_, '_, '_, '_> {
         let (Some(horizon), Some(_)) = (self.event_horizon, self.workload) else {
             return Ok(false);
         };
-        if self.nodes[0].truths.as_slice() != [true] {
-            return Ok(false);
-        }
-        if horizon == 0 {
+        if self.is_decided(0) {
             return Ok(matches!(
                 self.nodes[0].key.monitor,
-                Some(MonitorState::Formula(FormulaState::Decided(
-                    super::MonitorVerdict::Accept
-                )))
+                Some(MonitorState::Formula(FormulaState::Decided(_)))
             ));
         }
-        if self.is_decided(0) {
+        if horizon == 0 || self.nodes[0].truths.as_slice() != [true] {
             return Ok(false);
         }
-        // Consume the root exactly as ordinary BFS would. If storage is
-        // uncertain, the untouched tail of this queue resumes in order.
+        // Read the actual source row and its successor states.
         if self.queue.pop_front() != Some(0) {
             return Ok(false);
         }
@@ -1949,11 +1853,6 @@ impl Builder<'_, '_, '_, '_> {
         }
         // Tests can isolate sweep scratch from a higher earlier build peak
         // by holding caller workspace on the same owner for this phase.
-        #[cfg(feature = "test-support")]
-        let _caller = match super::SWEEP_WORKSPACE.get() {
-            0 => None,
-            bytes => Some(self.item.kernel(self.item.storage().reserve(bytes))?),
-        };
         // The model states read, with the lowest trace position each was read
         // at: a state read at a position is read to the horizon from there, so
         // only a nearer position reads it again. An unbounded form reads every

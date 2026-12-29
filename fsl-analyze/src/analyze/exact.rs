@@ -40,8 +40,6 @@ mod region_walk;
 mod reset_long_run;
 mod reward_admission;
 mod stationary;
-#[cfg(feature = "test-support")]
-pub use stationary::StationaryCounts;
 mod subject_shape;
 mod subsystem;
 mod undefined;
@@ -162,6 +160,8 @@ pub(crate) type SpelledWitness = (
 
 /// What EN-5 reports for one item.
 pub(crate) enum ExactReport {
+    /// The native solver evaluated the exact bound.
+    Computed(fsl_replay::ComputedProbability),
     /// Only independently reproduced path evidence can settle refuted.
     Refuted(
         Box<ReproducedProbabilityWitness>,
@@ -266,6 +266,10 @@ impl ExactReport {
     ) -> Result<SettledExactReport, super::AnalyzeRefusal> {
         let mut backend_basis = None;
         let (record, evidence) = match self {
+            Self::Computed(result) => (
+                TerminalRecord::computed_probability(index, backend, result),
+                None,
+            ),
             Self::Refuted(reproduced, wire, output) => {
                 return Ok((
                     <TerminalRecord as TerminalRecordSettlement>::refuted_by_probability_witness(
@@ -480,14 +484,14 @@ pub fn exact_probabilistic_item<'a>(
     request: ProductRequest<'a>,
     value: ValueLimits,
 ) -> AnalyzeItem<'a> {
-    routed_exact_item(index, request, value, en5::ExactRoute::Product)
+    routed_exact_item(index, request, value, en5::ExactSelection::default())
 }
 
 pub(super) fn routed_exact_item<'a>(
     index: RequestIndex,
     request: ProductRequest<'a>,
     value: ValueLimits,
-    route: en5::ExactRoute,
+    selection: en5::ExactSelection,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_observed_work(
         index,
@@ -497,7 +501,7 @@ pub(super) fn routed_exact_item<'a>(
         en5::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, _output_owner, phases| {
             Ok(run_accounted(
-                route, index, request, cancel, value, None, None, None, phases,
+                selection, index, request, cancel, value, None, None, None, phases,
             ))
         },
     )
@@ -525,7 +529,7 @@ pub fn settle_exact_engine_report(
         Capability::ProbabilisticSatisfaction,
         engine,
         run_accounted(
-            en5::ExactRoute::Product,
+            en5::ExactSelection::EXPANDED_PRODUCT,
             RequestIndex::new(0),
             request,
             cancel,
@@ -558,7 +562,7 @@ pub fn exact_probabilistic_item_tampered<'a>(
         en5::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, _output_owner| {
             Ok(run_accounted(
-                en5::ExactRoute::Product,
+                en5::ExactSelection::EXPANDED_PRODUCT,
                 index,
                 request,
                 cancel,
@@ -590,7 +594,7 @@ pub fn exact_probabilistic_item_chain_tampered<'a>(
         en5::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, _output_owner| {
             Ok(run_accounted(
-                en5::ExactRoute::Product,
+                en5::ExactSelection::EXPANDED_PRODUCT,
                 index,
                 request,
                 cancel,
@@ -3458,7 +3462,7 @@ fn stop_issue(
 
 #[implements("FR-621-AC-37")]
 pub(super) fn run_package_exact(
-    route: en5::ExactRoute,
+    selection: en5::ExactSelection,
     index: RequestIndex,
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -3466,7 +3470,7 @@ pub(super) fn run_package_exact(
     phases: Option<super::AnalyzePhaseObserver<'_>>,
 ) -> EngineReport {
     run_accounted(
-        route, index, request, cancel, value, None, None, None, phases,
+        selection, index, request, cancel, value, None, None, None, phases,
     )
 }
 
@@ -3475,7 +3479,7 @@ pub(super) fn run_package_exact(
 #[implements("FR-621-AC-37")]
 #[implements("FR-203-AC-42")]
 fn run_accounted(
-    route: en5::ExactRoute,
+    selection: en5::ExactSelection,
     index: RequestIndex,
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -3493,7 +3497,7 @@ fn run_accounted(
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let exec = ItemExec::new(ctx, request.limits.max_state_edge_visits);
     let report = run(
-        route,
+        selection,
         request,
         cancel,
         &exec,
@@ -3556,7 +3560,7 @@ fn instancing_stop(request: &ProductRequest<'_>, exec: &ItemExec<'_>) -> Option<
 #[implements("FR-621-AC-37")]
 #[implements("FR-203-AC-42")]
 fn run<'item>(
-    route: en5::ExactRoute,
+    selection: en5::ExactSelection,
     request: ProductRequest<'item>,
     cancel: &'item Cancel,
     exec: &'item ItemExec<'item>,
@@ -3566,6 +3570,13 @@ fn run<'item>(
     accounting: &mut accounting::Capture,
     phases: Option<super::AnalyzePhaseObserver<'item>>,
 ) -> EngineReport {
+    let en5::ExactSelection { route, evidence } = selection;
+    if evidence == en5::ExactEvidence::Stationary
+        || (route == en5::ExactRoute::StationarySurvival && evidence != en5::ExactEvidence::None)
+    {
+        // The compact FR-412 checker does not yet accept this evidence profile.
+        return stationary::unsupported(request.claim);
+    }
     // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
     // claim predicate at a timed state's clocks, so none is read as discrete.
     // FR-125 instancing precedes every form check (FR-203 "Initial states
@@ -3588,8 +3599,6 @@ fn run<'item>(
         Err(report) => return instancing_stop(&request, exec).unwrap_or(*report),
     };
     if route == en5::ExactRoute::StationarySurvival {
-        #[cfg(feature = "test-support")]
-        StationaryCounts::observe(|counts| counts.attempted += 1);
         if let Some(report) = instancing_stop(&request, exec) {
             return report;
         }
@@ -3605,7 +3614,7 @@ fn run<'item>(
             return stationary::unsupported(request.claim);
         }
         return run_product(
-            route,
+            selection,
             request,
             cancel,
             exec,
@@ -3786,7 +3795,7 @@ fn run<'item>(
         return long_run::run(request, cancel, exec, tamper, tamper_witness, accounting);
     }
     run_product(
-        route,
+        selection,
         request,
         cancel,
         exec,
@@ -3820,7 +3829,7 @@ fn run<'item>(
 #[implements("FR-621-AC-37")]
 #[implements("FR-203-AC-42")]
 fn run_product<'a>(
-    route: en5::ExactRoute,
+    selection: en5::ExactSelection,
     request: ProductRequest<'a>,
     cancel: &'a Cancel,
     exec: &'a ItemExec<'a>,
@@ -3829,6 +3838,7 @@ fn run_product<'a>(
     accounting: &mut accounting::Capture,
     phases: Option<super::AnalyzePhaseObserver<'a>>,
 ) -> EngineReport {
+    let route = selection.route;
     let simulation = request.subject.simulation.clone();
     let Some(source_probabilistic) = simulation.input.source_probabilistic else {
         return broken();
@@ -3859,21 +3869,17 @@ fn run_product<'a>(
     });
     let through_answer = super::AnalyzePhase::ExactThroughAnswer.begin(phases);
     let construction = super::AnalyzePhase::ExactProductConstruction.begin(phases);
-    let built = if route == en5::ExactRoute::StationarySurvival && stationary::can_summarize(&cx) {
-        match stationary::build(&cx, request, candidate_budget.as_mut(), exec, accounting) {
-            Ok(crate::exact_probabilistic::StationaryBuild::Ordered(built, monitor)) => {
-                (built, monitor)
-            }
-            Ok(layer) => {
-                return stationary::run(&cx, layer, exec, accounting, construction, through_answer)
-            }
-            Err(report) => return *report,
-        }
-    } else {
-        match build_product(&cx, request, candidate_budget.as_mut(), exec, accounting) {
-            Ok(built) => built,
-            Err(report) => return *report,
-        }
+    if route == en5::ExactRoute::StationarySurvival {
+        let layer =
+            match stationary::build(&cx, request, candidate_budget.as_mut(), exec, accounting) {
+                Ok(layer) => layer,
+                Err(report) => return *report,
+            };
+        return stationary::run(&cx, layer, exec, accounting, construction, through_answer);
+    }
+    let built = match build_product(&cx, request, candidate_budget.as_mut(), exec, accounting) {
+        Ok(built) => built,
+        Err(report) => return *report,
     };
     let built = match resolve_build(
         &cx,
@@ -3882,7 +3888,6 @@ fn run_product<'a>(
         built,
         exec,
         accounting,
-        route,
     ) {
         Ok(built) => built,
         Err(report) => return *report,
@@ -3926,10 +3931,6 @@ fn run_product<'a>(
         Err(report) => return *report,
     };
     drop(through_answer);
-    if route == en5::ExactRoute::StationarySurvival {
-        // Ordered execution may establish a first denial, never a compact proof.
-        return stationary::unsupported(cx.claim);
-    }
     let sys = match ClaimSystem::admit(&cx, admitted.system, exec) {
         Ok(sys) => sys,
         Err(report) => return *report,
@@ -3980,6 +3981,34 @@ fn run_product<'a>(
         return settle_interval_claim(&at, interval, monitor, exec, accounting);
     }
     settle_certificate(&at, monitor, &mut candidate_budget, exec, accounting)
+}
+
+/// Publish the solver's exact verdict while the item's value bounds are live.
+#[implements("FR-741-AC-12")]
+fn computed_probability(value: &Rational, verdict: bool, cx: &ProductCx<'_>) -> EngineReport {
+    let exec = cx.exec;
+    let value = match exec.kernel(
+        value
+            .checked_copy(exec.bounds(), exec.storage())
+            .and_then(|copy| fsl_replay::ExactRational::new(copy, exec.bounds(), exec.storage())),
+    ) {
+        Ok(exact) => exact,
+        Err(error) => {
+            return document_failure_at_claim(
+                candidate::arithmetic_error(error),
+                cx.subject(),
+                cx.claim,
+                exec,
+            )
+        }
+    };
+    EngineReport::Exact(Box::new(ExactReport::Computed(
+        fsl_replay::ComputedProbability {
+            value,
+            verdict,
+            findings: [],
+        },
+    )))
 }
 
 /// An early settlement: the report that ends the item before the route's
@@ -4323,7 +4352,6 @@ fn resolve_build(
     built: (ProbBuild, Option<PropertyMonitor>),
     exec: &ItemExec<'_>,
     accounting: &mut accounting::Capture,
-    route: en5::ExactRoute,
 ) -> Step<Built> {
     let claim = cx.claim;
     let limits = cx.limits;
@@ -4358,7 +4386,7 @@ fn resolve_build(
                     }
                 )
             {
-                if route == en5::ExactRoute::Product && is_origin_bounded_always_formula(claim) {
+                if is_origin_bounded_always_formula(claim) {
                     if let Some(report) = try_early_bounded_always_refutation(
                         EarlyBoundedRefutation {
                             simulation,
@@ -8819,7 +8847,7 @@ pub fn exact_probabilistic_item_witness_tampered<'a>(
         en5::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, _output_owner| {
             Ok(run_accounted(
-                en5::ExactRoute::Product,
+                en5::ExactSelection::EXPANDED_PRODUCT,
                 index,
                 request,
                 cancel,
