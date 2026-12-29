@@ -59,18 +59,22 @@ Context envelopes, state bodies, and canonical output bytes remain unchanged.
 
 ### D-3. Liveness product references
 
-Within one translated product graph, memoize an automaton key for each
-run-local automaton state ID so distinct model states that reach the same
-automaton state reuse its admitted canonical octets. The run-local ID is only
-an index into that graph's translation; it is never retained in a product
-reference or certificate.
+Within one translated product graph, retain a memoized automaton key only for
+run-local automaton state IDs that occur more than once. Distinct model states
+that reach the same automaton state reuse its admitted canonical octets; a
+single-use ID computes its key directly into its `ProductStateRef` and does not
+leave a memo entry behind. The temporary frequency census is dropped after the
+repeated-ID set is formed and before ProductStateRef construction. The
+run-local ID is only an index into that graph's translation; it is never
+retained in a product reference or certificate.
 
 Do not build a whole-run index of complete product references: distinct
 binding context makes their full keys different even when bindings share an
 automaton state, so such an index can grow with every vertex. Keep complete
 product references owned by their graph and reuse only shared immutable key
-backing. The measurement records occurrence count, distinct structural state
-count, and overlap between bindings; no full-reference cache is retained when
+backing. The diagnostic records emitted ProductStateRef keys separately from
+memo-only capacities and key bytes, along with the frequency-census lifetime
+and overlap between bindings; no full-reference cache is retained when
 distinct values dominate.
 
 ### D-4. Refinement edges

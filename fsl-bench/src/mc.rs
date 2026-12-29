@@ -1428,6 +1428,19 @@ mod tests {
             panic!("liveness outcomes carry component certificates");
         };
         assert_eq!(actual, expected);
+        let fsl_replay::ProofCertificate::Component(actual_component) = actual else {
+            panic!("liveness outcomes carry component certificates");
+        };
+        let emitted_automaton_keys = actual_component
+            .closure
+            .states
+            .iter()
+            .map(|state| state.automaton_state.as_bytes().to_vec())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            liveness_probe.liveness_distinct_automaton_keys,
+            emitted_automaton_keys.len() as u64
+        );
         assert_eq!(
             certificate_bytes(actual).expect("the probed liveness certificate serializes"),
             certificate_bytes(expected).expect("the ordinary liveness certificate serializes")

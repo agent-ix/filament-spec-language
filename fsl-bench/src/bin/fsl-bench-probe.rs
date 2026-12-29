@@ -938,7 +938,7 @@ fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserCon
             let per_model_key = (axis == "liveness" && counts.distinct_model_keys != 0)
                 .then(|| counts.raw_liveness_expansions as f64 / counts.distinct_model_keys as f64);
             println!(
-                "mc_engine axis={axis} atoms=2 atom_evaluations={atom_evaluations} atom_evaluations_per_product_state={} safety_atom_evaluations={} liveness_atom_evaluations={} raw_liveness_expansions={} expansions_per_distinct_model_key={} product_states={} distinct_model_keys={} liveness_automaton_key_occurrences={} liveness_distinct_automaton_keys={} liveness_automaton_keys_shared_between_bindings={} liveness_distinct_model_graph_keys={} liveness_model_graph_keys_shared_between_bindings={} liveness_automaton_cache_cumulative_capacity_slots={} liveness_automaton_cache_key_bytes={} liveness_product_ref_capacity_slots={} liveness_component_handoff_peak_net_live_bytes={} liveness_component_handoff_retained_vec_capacity_slots={} refinement_certificate_transfer_peak_net_live_bytes={} refinement_certificate_transfer_node_capacity_slots={} refinement_certificate_transfer_output_vec_capacity_slots={} fingerprint_key_inputs={} stored_state_bytes={} stored_identity_bytes={} non_identity_charged_bytes={}",
+                "mc_engine axis={axis} atoms=2 atom_evaluations={atom_evaluations} atom_evaluations_per_product_state={} safety_atom_evaluations={} liveness_atom_evaluations={} raw_liveness_expansions={} expansions_per_distinct_model_key={} product_states={} distinct_model_keys={} liveness_automaton_key_occurrences={} liveness_distinct_automaton_keys={} liveness_automaton_keys_shared_between_bindings={} liveness_distinct_model_graph_keys={} liveness_model_graph_keys_shared_between_bindings={} liveness_automaton_cache_cumulative_capacity_slots={} liveness_automaton_cache_key_bytes={} liveness_state_id_distinct={} liveness_state_id_reused_occurrences={} liveness_memoized_state_ids={} liveness_product_ref_capacity_slots={} liveness_component_handoff_peak_net_live_bytes={} liveness_component_handoff_retained_vec_capacity_slots={} safety_certificate_handoff_peak_net_live_bytes={} safety_certificate_handoff_retained_vec_capacity_slots={} refinement_certificate_transfer_peak_net_live_bytes={} refinement_certificate_transfer_node_capacity_slots={} refinement_certificate_transfer_output_vec_capacity_slots={} fingerprint_key_inputs={} stored_state_bytes={} stored_identity_bytes={} non_identity_charged_bytes={}",
                 per_product_state.map_or_else(|| "n/a".to_owned(), |value| format!("{value:.3}")),
                 counts.safety_atom_evaluations,
                 counts.liveness_atom_evaluations,
@@ -953,9 +953,14 @@ fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserCon
                 counts.liveness_model_graph_keys_shared_between_bindings,
                 counts.liveness_automaton_cache_cumulative_capacity_slots,
                 counts.liveness_automaton_cache_key_bytes,
+                counts.liveness_state_id_distinct,
+                counts.liveness_state_id_reused_occurrences,
+                counts.liveness_memoized_state_ids,
                 counts.liveness_product_ref_capacity_slots,
                 counts.liveness_component_handoff_peak_net_live_bytes,
                 counts.liveness_component_handoff_retained_vec_capacity_slots,
+                counts.safety_certificate_handoff_peak_net_live_bytes,
+                counts.safety_certificate_handoff_retained_vec_capacity_slots,
                 counts.refinement_certificate_transfer_peak_net_live_bytes,
                 counts.refinement_certificate_transfer_node_capacity_slots,
                 counts.refinement_certificate_transfer_output_vec_capacity_slots,

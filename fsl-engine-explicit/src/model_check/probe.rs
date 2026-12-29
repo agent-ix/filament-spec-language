@@ -25,6 +25,7 @@ pub struct ModelCheckProbe {
     stored_identity_bytes: AtomicU64,
     liveness_automaton_key_occurrences: AtomicU64,
     liveness_automaton_key_bindings: Mutex<BTreeMap<Vec<u8>, u64>>,
+    liveness_emitted_automaton_keys: Mutex<BTreeSet<Vec<u8>>>,
     liveness_model_key_bindings: Mutex<BTreeMap<Vec<u8>, u64>>,
     liveness_automaton_cache_slots: AtomicU64,
     liveness_automaton_cache_key_bytes: AtomicU64,
@@ -172,8 +173,13 @@ impl ModelCheckProbe {
             liveness_automaton_key_occurrences: self
                 .liveness_automaton_key_occurrences
                 .load(Ordering::Relaxed),
-            liveness_distinct_automaton_keys: u64::try_from(automaton_bindings.len())
-                .unwrap_or(u64::MAX),
+            liveness_distinct_automaton_keys: u64::try_from(
+                self.liveness_emitted_automaton_keys
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .len(),
+            )
+            .unwrap_or(u64::MAX),
             liveness_automaton_keys_shared_between_bindings: u64::try_from(
                 automaton_bindings
                     .values()
@@ -270,10 +276,9 @@ impl ModelCheckProbe {
             .insert(key.to_vec());
     }
 
-    pub(super) fn liveness_automaton_keys(
+    pub(super) fn liveness_automaton_memo(
         &self,
         occurrences: usize,
-        keys: &BTreeSet<Vec<u8>>,
         cache_slots: usize,
         cache_key_bytes: usize,
         product_ref_slots: usize,
@@ -309,6 +314,9 @@ impl ModelCheckProbe {
             &self.liveness_product_ref_capacity_slots,
             u64::try_from(product_ref_slots).unwrap_or(u64::MAX),
         );
+    }
+
+    pub(super) fn liveness_binding_automaton_keys(&self, keys: &BTreeSet<Vec<u8>>) {
         let mut bindings = self
             .liveness_automaton_key_bindings
             .lock()
@@ -317,6 +325,13 @@ impl ModelCheckProbe {
             let count = bindings.entry(key.clone()).or_default();
             *count = count.saturating_add(1);
         }
+    }
+
+    pub(super) fn liveness_emitted_automaton_keys(&self, keys: &BTreeSet<Vec<u8>>) {
+        self.liveness_emitted_automaton_keys
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .extend(keys.iter().cloned());
     }
 
     pub(super) fn liveness_model_keys(&self, keys: &BTreeSet<Vec<u8>>) {
@@ -412,7 +427,7 @@ mod tests {
         probe.liveness_component_handoff(Some(31), 7);
         probe.liveness_component_handoff(Some(11), 3);
         probe.liveness_component_handoff(None, 5);
-        probe.liveness_automaton_keys(12, &BTreeSet::new(), 4, 100, 16, 6, 7, 3);
+        probe.liveness_automaton_memo(12, 4, 100, 16, 6, 7, 3);
         probe.safety_certificate_handoff(Some(37), 19);
         probe.safety_certificate_handoff(None, 2);
         probe.refinement_certificate_transfer(Some(47), 4, 13);
@@ -424,6 +439,7 @@ mod tests {
             15
         );
         assert_eq!(snapshot.liveness_automaton_key_occurrences, 12);
+        assert_eq!(snapshot.liveness_distinct_automaton_keys, 0);
         assert_eq!(snapshot.liveness_state_id_distinct, 6);
         assert_eq!(snapshot.liveness_state_id_reused_occurrences, 7);
         assert_eq!(snapshot.liveness_memoized_state_ids, 3);
@@ -450,6 +466,17 @@ mod tests {
             snapshot.refinement_certificate_transfer_output_vec_capacity_slots,
             13
         );
+    }
+
+    #[test]
+    fn emitted_automaton_key_count_includes_keys_without_memo_entries() {
+        let probe = ModelCheckProbe::default();
+        probe.liveness_automaton_memo(3, 0, 0, 3, 3, 0, 0);
+        let emitted = BTreeSet::from([b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]);
+        probe.liveness_emitted_automaton_keys(&emitted);
+
+        assert_eq!(probe.snapshot().liveness_distinct_automaton_keys, 3);
+        assert_eq!(probe.snapshot().liveness_memoized_state_ids, 0);
     }
 
     #[cfg(feature = "handoff-allocation")]
