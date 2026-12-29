@@ -4,7 +4,6 @@
 //! its adapter, so admission and dispatch cannot drift apart.
 
 use ix_trace_rs::implements;
-use serde_json::json;
 
 use super::{Execution, Failure, Inputs, Partition};
 use crate::qualification::{ConsumerType, Operation};
@@ -259,7 +258,7 @@ fn prove(
             .set(setting, bound)
             .map_err(|error| Failure::decode("/limits", error.to_string()))?;
     }
-    let mut negotiation = super::native_run::NoAnalysis(std::cell::Cell::new(false));
+    let mut negotiation = ExplicitSingleCandidate;
     let result = prove_with_limits(
         &directory.path().join(&request_path),
         RunLimits::default(),
@@ -267,44 +266,118 @@ fn prove(
         &mut negotiation,
         cancel,
     );
-    if negotiation.0.get() {
-        return Err(Failure::decode(
-            "/request",
-            "prove negotiation is outside the qualification request subset",
-        ));
-    }
-    let (encoded, exit_code) = match result {
-        Ok(result) => (
-            result
-                .outcome
-                .to_bytes()
-                .map_err(|error| Failure::decode("", error.to_string()))?,
-            result.exit_code,
-        ),
+    let encoded = match result {
+        Ok(result) => result
+            .outcome
+            .to_bytes()
+            .map_err(|error| Failure::decode("", error.to_string()))?,
         Err(error) => {
             let document = error.outcome_document();
-            let exit = document.category().exit_code();
-            (
-                fsl_command::outcome_format::outcome_document_bytes(&document)
-                    .map_err(|error| Failure::decode("", error.to_string()))?,
-                exit,
-            )
+            fsl_command::outcome_format::outcome_document_bytes(&document)
+                .map_err(|error| Failure::decode("", error.to_string()))?
         }
     };
     let document: serde_json::Value =
         serde_json::from_slice(&encoded).map_err(|error| Failure::decode("", error.to_string()))?;
-    let mut actual = match document["diagnostics"].as_array().and_then(|d| d.first()) {
-        Some(diagnostic) => diagnostic.clone(),
-        None => document["result"].clone(),
-    };
-    if let Some(members) = actual.as_object_mut() {
-        members.insert("exit_code".to_owned(), json!(exit_code));
-    }
     Ok(Execution {
-        actual: fsl_foundation::unique_json::Deep::new(actual),
+        actual: fsl_foundation::unique_json::Deep::new(document),
         bytes: Some(encoded),
         partition: Partition::Result,
     })
+}
+
+/// The prove corpus adapter admits only an explicitly named backend that is
+/// the single candidate the public route computed for that request.
+struct ExplicitSingleCandidate;
+
+impl fsl_analyze::analyze::document::Negotiate for ExplicitSingleCandidate {
+    #[implements("FR-350-AC-43")]
+    fn negotiate(
+        &mut self,
+        item: &fsl_analyze::analyze::ClaimItem,
+        candidates: &fsl_route::CandidateOutcome,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
+        let (disposition, diagnostic) = match candidates {
+            fsl_route::CandidateOutcome::Candidates(set) => {
+                match (set.requested_backend(), set.candidates()) {
+                    (Some(requested), [candidate])
+                        if explicit_candidate_is_selected(Some(requested), set.candidates()) =>
+                    {
+                        (
+                            fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
+                            None,
+                        )
+                    }
+                    (_, []) => (
+                        fsl_route::routing::RouteDisposition::Unsupported,
+                        Some(fsl_analyze::analyze::DispositionDiagnostic {
+                            code: fsl_route::NegotiationOutcome::UnsupportedRequestedCapability
+                                .code(),
+                            payload: fsl_analyze::analyze::Payload::Kind(item.kind),
+                        }),
+                    ),
+                    _ => (
+                        fsl_route::routing::RouteDisposition::InvalidRequest,
+                        Some(fsl_analyze::analyze::DispositionDiagnostic::new(
+                            fsl_route::NegotiationOutcome::AmbiguousBackend.code(),
+                        )),
+                    ),
+                }
+            }
+            fsl_route::CandidateOutcome::UnknownBackend(backend) => (
+                fsl_route::routing::RouteDisposition::InvalidRequest,
+                Some(fsl_analyze::analyze::DispositionDiagnostic {
+                    code: fsl_route::NegotiationOutcome::UnknownBackend.code(),
+                    payload: fsl_analyze::analyze::Payload::Backend(backend.clone()),
+                }),
+            ),
+        };
+        Ok((disposition, diagnostic))
+    }
+}
+
+fn explicit_candidate_is_selected(
+    requested: Option<&fsl_foundation::BackendId>,
+    candidates: &[fsl_route::Candidate],
+) -> bool {
+    matches!((requested, candidates), (Some(requested), [candidate]) if requested == candidate.id())
+}
+
+#[cfg(test)]
+mod explicit_candidate_tests {
+    use super::explicit_candidate_is_selected;
+    use fsl_foundation::BackendId;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-350-AC-43")]
+    #[test]
+    fn prove_qualification_selects_only_the_explicit_single_backend() {
+        let requested = BackendId::new("value-checker");
+        let matching = fsl_route::Candidate::new(requested.clone());
+        let other = fsl_route::Candidate::new(BackendId::new("contract-checker"));
+        assert!(explicit_candidate_is_selected(
+            Some(&requested),
+            std::slice::from_ref(&matching)
+        ));
+        assert!(!explicit_candidate_is_selected(
+            None,
+            std::slice::from_ref(&matching)
+        ));
+        assert!(!explicit_candidate_is_selected(Some(&requested), &[]));
+        assert!(!explicit_candidate_is_selected(
+            Some(&requested),
+            &[matching, other]
+        ));
+    }
 }
 
 #[cfg(test)]
