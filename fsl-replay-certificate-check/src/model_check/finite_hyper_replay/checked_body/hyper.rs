@@ -465,7 +465,7 @@ fn record(
         CallAdmissionRecord {
             record: AdmissionRecord {
                 catalog: CatalogCode::new(code, cause),
-                fields,
+                fields: fields.into(),
                 path: Vec::new(),
                 kernel: None,
             },
