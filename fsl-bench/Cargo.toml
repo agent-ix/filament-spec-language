@@ -67,6 +67,7 @@ nix = { version = "0.31.3", default-features = false, features = ["resource"] }
 [features]
 counters = ["fsl-replay/bench-counters"]
 engine-probe = ["fsl-analyze/engine-probe", "dep:fsl-engine-explicit", "fsl-engine-explicit/engine-probe"]
+handoff-allocation = ["engine-probe", "fsl-engine-explicit/handoff-allocation"]
 heap-probe = ["dep:allocation-counter"]
 property-generators = ["dep:proptest", "dep:fsl-proptest-policy"]
 packed-row-memory = ["dep:allocation-counter"]

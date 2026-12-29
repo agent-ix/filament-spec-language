@@ -29,6 +29,11 @@ pub struct ModelCheckProbe {
     liveness_automaton_cache_slots: AtomicU64,
     liveness_automaton_cache_key_bytes: AtomicU64,
     liveness_product_ref_capacity_slots: AtomicU64,
+    liveness_component_handoff_peak_net_live_bytes: AtomicU64,
+    liveness_component_handoff_retained_vec_capacity_slots: AtomicU64,
+    refinement_certificate_transfer_peak_net_live_bytes: AtomicU64,
+    refinement_certificate_transfer_node_capacity_slots: AtomicU64,
+    refinement_certificate_transfer_output_vec_capacity_slots: AtomicU64,
 }
 
 /// A stable snapshot of one model-check probe.
@@ -88,6 +93,26 @@ pub struct ModelCheckProbeSnapshot {
     pub liveness_automaton_cache_key_bytes: u64,
     /// Capacity slots of the ProductStateRef vectors handed to certificate assembly.
     pub liveness_product_ref_capacity_slots: u64,
+    /// Maximum per-handoff allocation-counter `bytes_max` for component
+    /// assembly. This is peak positive net live growth above each measurement
+    /// entry, not the absolute live heap or process peak. Populated only with
+    /// the `handoff-allocation` feature.
+    pub liveness_component_handoff_peak_net_live_bytes: u64,
+    /// Cumulative retained Vec capacities across component handoffs: closure
+    /// states, the outer components vector, every component's states vector,
+    /// every nested sub-components vector and states vector, and witness
+    /// constraint-index vectors.
+    pub liveness_component_handoff_retained_vec_capacity_slots: u64,
+    /// Maximum per-handoff allocation-counter `bytes_max` for refinement
+    /// certificate assembly. This is peak positive net live growth above each
+    /// measurement entry, not the absolute live heap or process peak.
+    /// Populated only with the `handoff-allocation` feature.
+    pub refinement_certificate_transfer_peak_net_live_bytes: u64,
+    /// Cumulative `Run.nodes` Vec capacity retained at refinement transfer.
+    pub refinement_certificate_transfer_node_capacity_slots: u64,
+    /// Cumulative output Vec capacities across refinement transfers: positions,
+    /// initial positions, successors outer vector and each successor edge vector.
+    pub refinement_certificate_transfer_output_vec_capacity_slots: u64,
 }
 
 impl ModelCheckProbe {
@@ -154,6 +179,21 @@ impl ModelCheckProbe {
                 .load(Ordering::Relaxed),
             liveness_product_ref_capacity_slots: self
                 .liveness_product_ref_capacity_slots
+                .load(Ordering::Relaxed),
+            liveness_component_handoff_peak_net_live_bytes: self
+                .liveness_component_handoff_peak_net_live_bytes
+                .load(Ordering::Relaxed),
+            liveness_component_handoff_retained_vec_capacity_slots: self
+                .liveness_component_handoff_retained_vec_capacity_slots
+                .load(Ordering::Relaxed),
+            refinement_certificate_transfer_peak_net_live_bytes: self
+                .refinement_certificate_transfer_peak_net_live_bytes
+                .load(Ordering::Relaxed),
+            refinement_certificate_transfer_node_capacity_slots: self
+                .refinement_certificate_transfer_node_capacity_slots
+                .load(Ordering::Relaxed),
+            refinement_certificate_transfer_output_vec_capacity_slots: self
+                .refinement_certificate_transfer_output_vec_capacity_slots
                 .load(Ordering::Relaxed),
         }
     }
@@ -247,6 +287,51 @@ impl ModelCheckProbe {
             *count = count.saturating_add(1);
         }
     }
+
+    pub(super) fn liveness_component_handoff(
+        &self,
+        peak_net_live_bytes: Option<u64>,
+        retained_capacity_slots: usize,
+    ) {
+        if let Some(peak_net_live_bytes) = peak_net_live_bytes {
+            self.liveness_component_handoff_peak_net_live_bytes
+                .fetch_max(peak_net_live_bytes, Ordering::Relaxed);
+        }
+        saturating_add(
+            &self.liveness_component_handoff_retained_vec_capacity_slots,
+            u64::try_from(retained_capacity_slots).unwrap_or(u64::MAX),
+        );
+    }
+
+    pub(super) fn refinement_certificate_transfer(
+        &self,
+        peak_net_live_bytes: Option<u64>,
+        node_capacity_slots: usize,
+        output_vec_capacity_slots: usize,
+    ) {
+        if let Some(peak_net_live_bytes) = peak_net_live_bytes {
+            self.refinement_certificate_transfer_peak_net_live_bytes
+                .fetch_max(peak_net_live_bytes, Ordering::Relaxed);
+        }
+        saturating_add(
+            &self.refinement_certificate_transfer_node_capacity_slots,
+            u64::try_from(node_capacity_slots).unwrap_or(u64::MAX),
+        );
+        saturating_add(
+            &self.refinement_certificate_transfer_output_vec_capacity_slots,
+            u64::try_from(output_vec_capacity_slots).unwrap_or(u64::MAX),
+        );
+    }
+}
+
+#[cfg(feature = "handoff-allocation")]
+pub(super) fn measure_handoff<T>(assemble: impl FnOnce() -> T) -> (T, u64) {
+    let mut result = None;
+    let allocation = allocation_counter::measure(|| {
+        result = Some(assemble());
+    });
+    let value = result.expect("the measured handoff assembly stores its result");
+    (value, allocation.bytes_max)
 }
 
 fn saturating_increment(counter: &AtomicU64) {
@@ -257,6 +342,48 @@ fn saturating_add(counter: &AtomicU64, amount: u64) {
     let _ = counter.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
         Some(current.saturating_add(amount))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ModelCheckProbe;
+
+    #[test]
+    fn certificate_handoff_counters_keep_phase_local_allocation_and_capacity_values() {
+        let probe = ModelCheckProbe::default();
+        probe.liveness_component_handoff(Some(31), 7);
+        probe.liveness_component_handoff(Some(11), 3);
+        probe.liveness_component_handoff(None, 5);
+        probe.refinement_certificate_transfer(Some(47), 4, 13);
+
+        let snapshot = probe.snapshot();
+        assert_eq!(snapshot.liveness_component_handoff_peak_net_live_bytes, 31);
+        assert_eq!(
+            snapshot.liveness_component_handoff_retained_vec_capacity_slots,
+            15
+        );
+        assert_eq!(
+            snapshot.refinement_certificate_transfer_peak_net_live_bytes,
+            47
+        );
+        assert_eq!(
+            snapshot.refinement_certificate_transfer_node_capacity_slots,
+            4
+        );
+        assert_eq!(
+            snapshot.refinement_certificate_transfer_output_vec_capacity_slots,
+            13
+        );
+    }
+
+    #[cfg(feature = "handoff-allocation")]
+    #[test]
+    fn certificate_handoff_measurement_returns_the_assembled_value_and_phase_capacity() {
+        let (value, peak_net_live_bytes) = super::measure_handoff(|| Vec::<u64>::with_capacity(8));
+
+        assert_eq!(value.capacity(), 8);
+        assert!(peak_net_live_bytes >= 8 * std::mem::size_of::<u64>() as u64);
+    }
 }
 
 impl ModelWorkObserver for ModelCheckProbe {

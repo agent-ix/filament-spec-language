@@ -311,6 +311,18 @@ pub fn check_refinement_with_accounting(
     settle_refinement_stop(result, ctx)
 }
 
+/// Decide a refinement while recording certificate-transfer handoff evidence.
+#[cfg(feature = "engine-probe")]
+pub fn check_refinement_with_probe_counters(
+    request: RefinementCheckRequest<'_>,
+    probe: &super::probe::ModelCheckProbe,
+    ctx: &mut EvalContext<'_>,
+) -> Result<RefinementOutcome, ModelCheckRefusal> {
+    super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
+    let result = check_with_probe(request, abstract_classes, None, None, Some(probe), ctx);
+    settle_refinement_stop(result, ctx)
+}
+
 /// A stop is never a refusal: a refusal that carries a route stop settles as
 /// the safety half's stopped outcome; every other refusal stays one.
 fn settle_refinement_stop(
@@ -347,6 +359,54 @@ fn check_with(
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
+    #[cfg(feature = "engine-probe")]
+    {
+        return check_with_probe(
+            request,
+            classes_of,
+            packing_workspace_bytes,
+            accounting,
+            None,
+            ctx,
+        );
+    }
+    #[cfg(not(feature = "engine-probe"))]
+    check_with_inner(
+        request,
+        classes_of,
+        packing_workspace_bytes,
+        accounting,
+        ctx,
+    )
+}
+
+#[cfg(feature = "engine-probe")]
+fn check_with_probe(
+    request: RefinementCheckRequest<'_>,
+    classes_of: ClassesOf,
+    packing_workspace_bytes: Option<u64>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    probe: Option<&super::probe::ModelCheckProbe>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<RefinementOutcome, ModelCheckRefusal> {
+    check_with_inner(
+        request,
+        classes_of,
+        packing_workspace_bytes,
+        accounting,
+        probe,
+        ctx,
+    )
+}
+
+fn check_with_inner(
+    request: RefinementCheckRequest<'_>,
+    classes_of: ClassesOf,
+    packing_workspace_bytes: Option<u64>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<RefinementOutcome, ModelCheckRefusal> {
     with_source_abstract_world(
         request.refinement,
         &request.concrete.simulation,
@@ -358,6 +418,8 @@ fn check_with(
                 classes_of,
                 packing_workspace_bytes,
                 accounting,
+                #[cfg(feature = "engine-probe")]
+                probe,
                 ctx,
             )
         },
@@ -373,6 +435,7 @@ fn check_with_world(
     classes_of: ClassesOf,
     packing_workspace_bytes: Option<u64>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     let refinement = request.refinement;
@@ -395,6 +458,8 @@ fn check_with_world(
                 classes_of,
                 packing_workspace_bytes,
                 accounting,
+                #[cfg(feature = "engine-probe")]
+                probe,
                 ctx,
             )
         },
@@ -468,6 +533,7 @@ fn check_opened(
     classes_of: ClassesOf,
     packing_workspace_bytes: Option<u64>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     let refinement = request.refinement;
@@ -666,12 +732,54 @@ fn check_opened(
         None
     };
     if let Some(positions) = certificate_positions {
+        let assemble = || run.certificate(positions);
+        #[cfg(feature = "engine-probe")]
+        let certificate = if let Some(probe) = probe {
+            #[cfg(feature = "handoff-allocation")]
+            let (certificate, peak_net_live_bytes, output_capacity_slots) = {
+                let (certificate, peak) = super::probe::measure_handoff(assemble);
+                let output_capacity_slots = simulation_certificate_vec_capacity_slots(&certificate);
+                (certificate, Some(peak), output_capacity_slots)
+            };
+            #[cfg(not(feature = "handoff-allocation"))]
+            let (certificate, peak_net_live_bytes, output_capacity_slots) = {
+                let certificate = assemble();
+                let output_capacity_slots = simulation_certificate_vec_capacity_slots(&certificate);
+                (certificate, None, output_capacity_slots)
+            };
+            probe.refinement_certificate_transfer(
+                peak_net_live_bytes,
+                run.nodes.capacity(),
+                output_capacity_slots,
+            );
+            certificate
+        } else {
+            assemble()
+        };
+        #[cfg(not(feature = "engine-probe"))]
+        let certificate = assemble();
         safety = SafetyOutcome::Holds {
-            certificate: Box::new(run.certificate(positions)),
+            certificate: Box::new(certificate),
             stats: certificate_stats.expect("certificate positions retain their run statistics"),
         };
     }
     Ok(RefinementOutcome { safety, liveness })
+}
+
+#[cfg(feature = "engine-probe")]
+fn simulation_certificate_vec_capacity_slots(certificate: &SimulationCertificate) -> usize {
+    certificate
+        .positions
+        .capacity()
+        .saturating_add(certificate.initial.capacity())
+        .saturating_add(certificate.successors.capacity())
+        .saturating_add(
+            certificate
+                .successors
+                .iter()
+                .map(Vec::capacity)
+                .fold(0, usize::saturating_add),
+        )
 }
 
 /// The state key bytes of a protocol `candidate`: an encoding refusal is the
@@ -2792,7 +2900,11 @@ impl Run<'_, '_> {
                 ));
             }
         }
-        if expansion.findings.iter().any(ModelFinding::leaves_successors_undecided) {
+        if expansion
+            .findings
+            .iter()
+            .any(ModelFinding::leaves_successors_undecided)
+        {
             return Err(End::Undecided(SafetyUndecided::Undetermined(
                 Undetermined::UndecidedSuccessor,
             )));

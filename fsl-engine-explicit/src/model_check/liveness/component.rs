@@ -43,6 +43,88 @@ fn certified_instances(
     }
 }
 
+fn assemble_component_certificate(
+    refs: Vec<Refs>,
+    components: Vec<Component>,
+) -> ComponentCertificate {
+    let mut states: Vec<ProductStateRef> = refs.into_iter().flatten().collect();
+    states.sort();
+    states.dedup();
+    ComponentCertificate {
+        closure: ClosureCertificate { states },
+        components,
+    }
+}
+
+#[cfg(feature = "engine-probe")]
+fn component_certificate_vec_capacity_slots(certificate: &ComponentCertificate) -> usize {
+    let mut capacity_slots = certificate.closure.states.capacity();
+    let mut pending = vec![&certificate.components];
+    while let Some(components) = pending.pop() {
+        capacity_slots = capacity_slots.saturating_add(components.capacity());
+        for component in components {
+            capacity_slots = capacity_slots.saturating_add(component.states.capacity());
+            match &component.witness {
+                ComponentWitness::UnfairVisibility { constraints, sub }
+                | ComponentWitness::UnfairStrong { constraints, sub } => {
+                    capacity_slots = capacity_slots.saturating_add(constraints.capacity());
+                    pending.push(sub);
+                }
+                ComponentWitness::Trivial
+                | ComponentWitness::MissingAcceptance { .. }
+                | ComponentWitness::UnfairWeak { .. } => {}
+            }
+        }
+    }
+    capacity_slots
+}
+
+#[cfg(all(test, feature = "engine-probe"))]
+mod capacity_tests {
+    use super::{component_certificate_vec_capacity_slots, Component, ComponentWitness};
+    use fsl_replay_base::proof_result::proof_certificate::{
+        ClosureCertificate, ComponentCertificate,
+    };
+
+    #[test]
+    fn component_certificate_handoff_capacity_count_includes_nested_states_and_witness_vectors() {
+        let child_states = Vec::with_capacity(3);
+        let child_states_capacity = child_states.capacity();
+        let child = Component {
+            states: child_states,
+            witness: ComponentWitness::Trivial,
+        };
+        let sub = vec![child];
+        let sub_capacity = sub.capacity();
+        let constraints = Vec::with_capacity(4);
+        let constraints_capacity = constraints.capacity();
+        let root_states = Vec::with_capacity(2);
+        let root_states_capacity = root_states.capacity();
+        let root = Component {
+            states: root_states,
+            witness: ComponentWitness::UnfairStrong { constraints, sub },
+        };
+        let components = vec![root];
+        let components_capacity = components.capacity();
+        let states = Vec::with_capacity(5);
+        let states_capacity = states.capacity();
+        let certificate = ComponentCertificate {
+            closure: ClosureCertificate { states },
+            components,
+        };
+
+        assert_eq!(
+            component_certificate_vec_capacity_slots(&certificate),
+            child_states_capacity
+                + sub_capacity
+                + constraints_capacity
+                + root_states_capacity
+                + components_capacity
+                + states_capacity
+        );
+    }
+}
+
 impl<S: LiveSubject> Run<'_, S> {
     /// The component certificate of the fully explored `explored` products,
     /// one per binding in canonical instance order; the cancellation that
@@ -106,13 +188,34 @@ impl<S: LiveSubject> Run<'_, S> {
             };
             components.extend(listed(&graph, &analyses, refs)?);
         }
-        let mut states: Vec<ProductStateRef> = refs.into_iter().flatten().collect();
-        states.sort();
-        states.dedup();
-        Ok(Ok(ComponentCertificate {
-            closure: ClosureCertificate { states },
-            components,
-        }))
+        let certificate = {
+            #[cfg(feature = "engine-probe")]
+            if let Some(probe) = self.request.probe {
+                #[cfg(feature = "handoff-allocation")]
+                let (certificate, peak, retained_capacity_slots) = {
+                    let (certificate, peak) = super::super::probe::measure_handoff(|| {
+                        assemble_component_certificate(refs, components)
+                    });
+                    let retained_capacity_slots =
+                        component_certificate_vec_capacity_slots(&certificate);
+                    (certificate, Some(peak), retained_capacity_slots)
+                };
+                #[cfg(not(feature = "handoff-allocation"))]
+                let (certificate, peak, retained_capacity_slots) = {
+                    let certificate = assemble_component_certificate(refs, components);
+                    let retained_capacity_slots =
+                        component_certificate_vec_capacity_slots(&certificate);
+                    (certificate, None, retained_capacity_slots)
+                };
+                probe.liveness_component_handoff(peak, retained_capacity_slots);
+                certificate
+            } else {
+                assemble_component_certificate(refs, components)
+            }
+            #[cfg(not(feature = "engine-probe"))]
+            assemble_component_certificate(refs, components)
+        };
+        Ok(Ok(certificate))
     }
 
     /// The product states of `run`, indexed as its graph's vertices.
