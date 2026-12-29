@@ -1453,8 +1453,27 @@ fn read_with_capture<'d>(
     exec: &Exec<'_>,
     capture: Option<CaptureBudget>,
 ) -> Result<Readout<'d>> {
+    let request = decode(bytes, family)?;
+    admit_decoded_request(
+        directory, bytes, request, limits, caller, family, exec, capture,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Both wire formats use the original analyze intake once their envelope has been checked."
+)]
+fn admit_decoded_request<'d>(
+    directory: &'d Path,
+    bytes: &[u8],
+    mut request: wire::AnalyzeRequest,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    family: super::request_shape::Family,
+    exec: &Exec<'_>,
+    capture: Option<CaptureBudget>,
+) -> Result<Readout<'d>> {
     let dependent_bytes = limits.dependent_bytes;
-    let mut request = decode(bytes, family)?;
     if family != super::request_shape::Family::Analyze && request.engine_set.is_some() {
         return Err(invalid(
             "engine_set",
@@ -2209,8 +2228,8 @@ pub struct AnalyzeExecution<'a> {
     inputs: execution::AnalyzeInputs<'a>,
 }
 
-pub(super) mod deadline;
 mod closure_artifact;
+pub(super) mod deadline;
 mod execution;
 mod protocol_replay;
 pub use protocol_replay::{prepare_protocol_replay, PreparedProtocolReplay};
@@ -2450,78 +2469,8 @@ impl<'a> AnalyzeExecution<'a> {
                 .bytes(),
             execution::Package::Admitted(_, bytes, _, _) => *bytes,
         };
-        let canonical = {
-            struct MeaningStorage {
-                lease: filament_exact::StorageLease,
-                ceiling: u64,
-                refused: Option<super::RecoveryRefusal>,
-            }
-            impl filament_canonical::Reservation for MeaningStorage {
-                fn reserve(
-                    &mut self,
-                    growth: usize,
-                ) -> std::result::Result<(), filament_canonical::ReservationDenied>
-                {
-                    let result = self
-                        .lease
-                        .bytes()
-                        .checked_add(filament_exact::length_amount(growth))
-                        .filter(|total| *total <= self.ceiling)
-                        .ok_or(super::RecoveryRefusal::Limit)
-                        .and_then(|total| {
-                            self.lease
-                                .resize(total)
-                                .map_err(super::RecoveryRefusal::Stopped)
-                        });
-                    result.map_err(|cause| {
-                        self.refused = Some(cause);
-                        filament_canonical::ReservationDenied
-                    })
-                }
-            }
-
-            let count = self
-                .selection()
-                .requests()
-                .len()
-                .saturating_add(self.sources.as_slice().len())
-                .saturating_add(self.inputs.documents.iter().count());
-            // The working metadata borrows package/content bytes. The canonical
-            // writer separately admits its actual buffer growth before encoding.
-            let workspace = filament_exact::length_amount(self.request_bytes.len())
-                .checked_mul(64)
-                .and_then(|bytes| {
-                    bytes.checked_add(filament_exact::length_amount(count).saturating_mul(512))
-                })
-                .and_then(|bytes| bytes.checked_add(16 * 1024))
-                .filter(|bytes| *bytes <= limits.workspace_bytes)
-                .ok_or(super::RecoveryRefusal::Limit)?;
-            let mut storage = MeaningStorage {
-                lease: exec
-                    .builder()
-                    .reserve(workspace)
-                    .map_err(super::RecoveryRefusal::Stopped)?,
-                ceiling: limits.workspace_bytes,
-                refused: None,
-            };
-            self.inputs
-                .recovery_meaning_digest(
-                    self.selection(),
-                    &self.sources,
-                    limits.meaning_bytes,
-                    &mut storage,
-                )
-                .map_err(|error| {
-                    storage.refused.unwrap_or_else(|| match error {
-                        AnalyzeMeaningError::Canonical(error) => {
-                            super::RecoveryRefusal::CanonicalMeaning(error)
-                        }
-                        _ => super::RecoveryRefusal::UnavailableProjection(
-                            "the complete effective request",
-                        ),
-                    })
-                })?
-        };
+        let canonical =
+            self.request_meaning_digest(limits.meaning_bytes, limits.workspace_bytes, exec)?;
         ledger.project_prove_recovery(
             binding,
             canonical,
@@ -2533,6 +2482,78 @@ impl<'a> AnalyzeExecution<'a> {
             limits,
             exec,
         )
+    }
+
+    fn request_meaning_digest(
+        &self,
+        meaning_bytes: u64,
+        workspace_bytes: u64,
+        exec: &fsl_analyze::analyze::document::EvalContext<'_>,
+    ) -> std::result::Result<[u8; 32], super::RecoveryRefusal> {
+        struct MeaningStorage {
+            lease: filament_exact::StorageLease,
+            ceiling: u64,
+            refused: Option<super::RecoveryRefusal>,
+        }
+        impl filament_canonical::Reservation for MeaningStorage {
+            fn reserve(
+                &mut self,
+                growth: usize,
+            ) -> std::result::Result<(), filament_canonical::ReservationDenied> {
+                let result = self
+                    .lease
+                    .bytes()
+                    .checked_add(filament_exact::length_amount(growth))
+                    .filter(|total| *total <= self.ceiling)
+                    .ok_or(super::RecoveryRefusal::Limit)
+                    .and_then(|total| {
+                        self.lease
+                            .resize(total)
+                            .map_err(super::RecoveryRefusal::Stopped)
+                    });
+                result.map_err(|cause| {
+                    self.refused = Some(cause);
+                    filament_canonical::ReservationDenied
+                })
+            }
+        }
+
+        let count = self
+            .selection()
+            .requests()
+            .len()
+            .saturating_add(self.sources.as_slice().len())
+            .saturating_add(self.inputs.documents.iter().count());
+        // The working metadata borrows package/content bytes. The canonical
+        // writer separately admits its actual buffer growth before encoding.
+        let workspace = filament_exact::length_amount(self.request_bytes.len())
+            .checked_mul(64)
+            .and_then(|bytes| {
+                bytes.checked_add(filament_exact::length_amount(count).saturating_mul(512))
+            })
+            .and_then(|bytes| bytes.checked_add(16 * 1024))
+            .filter(|bytes| *bytes <= workspace_bytes)
+            .ok_or(super::RecoveryRefusal::Limit)?;
+        let mut storage = MeaningStorage {
+            lease: exec
+                .builder()
+                .reserve(workspace)
+                .map_err(super::RecoveryRefusal::Stopped)?,
+            ceiling: workspace_bytes,
+            refused: None,
+        };
+        self.inputs
+            .recovery_meaning_digest(self.selection(), &self.sources, meaning_bytes, &mut storage)
+            .map_err(|error| {
+                storage.refused.unwrap_or_else(|| match error {
+                    AnalyzeMeaningError::Canonical(error) => {
+                        super::RecoveryRefusal::CanonicalMeaning(error)
+                    }
+                    _ => super::RecoveryRefusal::UnavailableProjection(
+                        "the complete effective request",
+                    ),
+                })
+            })
     }
 
     pub(super) fn prove_recovery_binding(&self, run: [u8; 32]) -> super::RecoveryBinding {
