@@ -279,6 +279,62 @@ fn provisional_read_start(from: u64, watermark: Option<u64>, preserve: bool) -> 
     }
 }
 
+#[implements("FR-350-AC-35", "FR-643-AC-29")]
+fn snapshot_prune_ranges(
+    previous: Option<(Option<u64>, Option<Option<u64>>)>,
+    policy: (Option<u64>, Option<Option<u64>>),
+    identity_base: u64,
+    cursor: usize,
+    total: usize,
+) -> ([(usize, usize); 2], usize) {
+    let mut ranges = [(0, 0); 2];
+    let mut count = 0;
+    let full_scan = match previous {
+        None => true,
+        Some((_, previous_found)) if previous_found != policy.1 => true,
+        Some((previous_floor, _)) => match (previous_floor, policy.0) {
+            (Some(old), Some(new)) if new < old => true,
+            (Some(_), None) => true,
+            (None, Some(new)) if policy.1.is_none() => {
+                let end = usize::try_from(new.saturating_sub(identity_base))
+                    .unwrap_or(usize::MAX)
+                    .min(cursor)
+                    .min(total);
+                if end > 0 {
+                    ranges[count] = (0, end);
+                    count += 1;
+                }
+                false
+            }
+            (Some(old), Some(new)) if new > old && policy.1.is_none() => {
+                let start = usize::try_from(old.saturating_sub(identity_base))
+                    .unwrap_or(usize::MAX)
+                    .min(cursor)
+                    .min(total);
+                let end = usize::try_from(new.saturating_sub(identity_base))
+                    .unwrap_or(usize::MAX)
+                    .min(cursor)
+                    .min(total);
+                if end > start {
+                    ranges[count] = (start, end);
+                    count += 1;
+                }
+                false
+            }
+            _ => false,
+        },
+    };
+    if full_scan {
+        return ([(0, total), (0, 0)], 1);
+    }
+    let suffix = cursor.min(total);
+    if suffix < total {
+        ranges[count] = (suffix, total);
+        count += 1;
+    }
+    (ranges, count)
+}
+
 pub(super) use super::super::temporal::OverMiss;
 use super::super::temporal::{
     complete_population_over_failure, decisive_over, resolve_over, streamed_sample_report,
@@ -1147,47 +1203,46 @@ impl<'a> ClauseState<'a> {
             .len()
             .saturating_add(self.seen.len());
         let policy = (floor, found);
-        let start = match self.snapshot_prune_policy {
-            Some((old_floor, old_found)) if old_found == found => {
-                let crossed_floor = (old_floor != floor).then(|| {
-                    old_floor
-                        .unwrap_or(0)
-                        .saturating_sub(self.identity_base)
-                        .try_into()
-                        .unwrap_or(usize::MAX)
-                });
-                crossed_floor.map_or(self.snapshot_prune_cursor.min(total), |at| {
-                    self.snapshot_prune_cursor.min(total).min(at)
-                })
-            }
-            Some(_) => 0,
-            None => 0,
-        };
+        let (ranges, range_count) = snapshot_prune_ranges(
+            self.snapshot_prune_policy,
+            policy,
+            self.identity_base,
+            self.snapshot_prune_cursor,
+            total,
+        );
         let mut remove_slots = Vec::new();
-        let candidates = total.saturating_sub(start);
+        let candidates = ranges
+            .iter()
+            .take(range_count)
+            .map(|(start, end)| end.saturating_sub(*start))
+            .sum();
         remove_slots.try_reserve_exact(candidates).map_err(|_| {
             super::allocation_refusal(candidates.saturating_mul(std::mem::size_of::<u64>()))
         })?;
-        for (offset, seen) in self
-            .streamed_identities
-            .iter()
-            .chain(self.seen.iter())
-            .enumerate()
-            .skip(start)
-        {
-            let position = self
-                .identity_base
-                .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
-            let entry = self.tape.entry(position);
-            let readable = match found {
-                Some(decisive) => decisive == Some(position),
-                None => floor.is_some_and(|floor| position >= floor && reads_false(entry)),
-            };
-            if position != 0
-                && !matches!(entry, Some(TapeEntry::Object(_) | TapeEntry::ObjectSlot(_)))
-                && !readable
-            {
-                remove_slots.push(seen.slot);
+        let streamed = self.streamed_identities.len();
+        for (start, end) in ranges.iter().take(range_count).copied() {
+            for offset in start..end {
+                let Some(seen) = self
+                    .streamed_identities
+                    .get(offset)
+                    .or_else(|| self.seen.get(offset.saturating_sub(streamed)))
+                else {
+                    continue;
+                };
+                let position = self
+                    .identity_base
+                    .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+                let entry = self.tape.entry(position);
+                let readable = match found {
+                    Some(decisive) => decisive == Some(position),
+                    None => floor.is_some_and(|floor| position >= floor && reads_false(entry)),
+                };
+                if position != 0
+                    && !matches!(entry, Some(TapeEntry::Object(_) | TapeEntry::ObjectSlot(_)))
+                    && !readable
+                {
+                    remove_slots.push(seen.slot);
+                }
             }
         }
         remove_slots.sort_unstable();
@@ -1979,6 +2034,37 @@ mod journal_tests {
 
         journal.rollback(&mut bytes.rows);
         assert_eq!(bytes.as_slice(), original.as_slice());
+    }
+
+    /// FR-643-AC-29: a moving descent floor revisits only the crossed range
+    /// and newly appended suffix while matching a full-prune oracle.
+    #[trace("FR-643-AC-29")]
+    #[test]
+    fn moving_snapshot_floor_prunes_bounded_ranges_with_full_scan_parity() {
+        let total = 10_001;
+        let cursor = 10_000;
+        let previous = Some((Some(0), None));
+        let policy = (Some(7), None);
+        let (ranges, count) = snapshot_prune_ranges(previous, policy, 0, cursor, total);
+        let visited = ranges
+            .iter()
+            .take(count)
+            .map(|(start, end)| end.saturating_sub(*start))
+            .sum::<usize>();
+        assert_eq!(visited, 8, "seven crossed rows and one new row");
+
+        let mut incremental = vec![true; total];
+        for (start, end) in ranges.iter().take(count).copied() {
+            for position in start..end {
+                if position != 0 && position < 7 {
+                    incremental[position] = false;
+                }
+            }
+        }
+        let full_scan = (0..total)
+            .map(|position| position == 0 || position >= 7)
+            .collect::<Vec<_>>();
+        assert_eq!(incremental, full_scan);
     }
 
     /// FR-643-AC-29: a timestamp reorder changes the logical slot view while
