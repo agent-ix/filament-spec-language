@@ -11,14 +11,14 @@ review_set: subset
 
 The additional frame-address obligation is atomic and testable without changing
 the existing execution or result semantics. The test criterion distinguishes
-valid access, invalid indices, an unrepresentable address, and empty storage.
+live, closed and invalid indices, an unrepresentable address, and empty storage.
 
 ### Review selection
 
 - Scope: small (measured: one requirement touched; one interface rule and one AC added)
 - Methods: base, ears-conformance, integrity, scope-boundary, dependency, evidence
 - Reason: confirm the new public interface has explicit behavior and verification.
-- Skipped: evidence (the criterion is newly authored); failure-domain (no new fault domain); risk-complexity (no new operating mode)
+- Skipped: failure-domain (no new fault domain); risk-complexity (no new operating mode)
 
 ## Findings
 

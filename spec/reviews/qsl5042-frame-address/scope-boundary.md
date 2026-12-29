@@ -18,7 +18,7 @@ and child protocol remain portable.
 - Scope: small (measured: one existing requirement; one method within the existing executor)
 - Methods: base, ears-conformance, integrity, scope-boundary, dependency, evidence
 - Reason: the public executor interface is consumed by separate backend crates.
-- Skipped: evidence (no test-case rows changed); failure-domain (no new fault domain); risk-complexity (no new operating mode)
+- Skipped: failure-domain (no new fault domain); risk-complexity (no new operating mode)
 
 ## Findings
 
@@ -31,14 +31,12 @@ and child protocol remain portable.
 ```mermaid
 flowchart LR
   jit[fsl-jit private shim]
-  aot[generated AOT backend]
   executor[fsl-plan Executor]
   projection[portable plan archive]
   child[PL-3 child exchange]
   jit -->|checked frame index| executor
-  aot -->|checked frame index| executor
   executor -->|ephemeral process-local word| jit
-  executor -->|ephemeral process-local word| aot
+  aot[generated AOT backend] -->|borrowed words| executor
   projection -. excludes address .-> executor
   child -. excludes address .-> executor
 ```
@@ -46,7 +44,8 @@ flowchart LR
 ## In-Scope Responsibilities
 
 - `fsl-plan::Executor` checks the frame index and provides the immediate runtime address.
-- Backend adapters use the address only while the frame storage remains live.
+- The JIT shim uses the address only while the frame storage remains live.
+- The generated AOT backend uses checked borrowed frame words.
 - The archive codec and PL-3 transport exclude process-local addresses.
 
 ## External Dependencies
@@ -54,7 +53,7 @@ flowchart LR
 | Dependency | Type | Assumed or Guaranteed | Contract |
 | --- | --- | --- | --- |
 | fsl-jit shim | FSL backend crate | Guaranteed | Calls the shared executor adapter and forwards its returned runtime word to the private generated-code call. |
-| Generated AOT backend | Rust child process | Guaranteed | Uses the shared executor operation; no address enters the archive or PL-3 message. |
+| Generated AOT backend | Rust child process | Guaranteed | Uses checked borrowed frame words; no address enters the archive or PL-3 message. |
 
 ## Responsibility Allocation
 

@@ -581,6 +581,7 @@ pub struct Executor<'a, 'e> {
     /// when the count is beyond `u64`.
     call_argument_occurrences: Vec<Vec<Option<u64>>>,
     call_slots: Vec<Vec<i64>>,
+    call_frame_open: Vec<bool>,
     /// The calls entered and not yet left: the frame and its occurrences.
     call_frames: Vec<(usize, u64)>,
     continuations: Vec<ContinuationRecord>,
@@ -682,6 +683,7 @@ impl<'a, 'e> Executor<'a, 'e> {
             call_callees: Vec::new(),
             call_argument_occurrences: Vec::new(),
             call_slots: Vec::new(),
+            call_frame_open: Vec::new(),
             call_frames: Vec::new(),
             continuations: Vec::new(),
             live_occurrences: initial_live_occurrences,
@@ -806,6 +808,9 @@ impl<'a, 'e> Executor<'a, 'e> {
     #[implements("FR-560-AC-2", "NFR-130-AC-5")]
     pub fn enter_frame(&mut self, frame: i64) -> Result<i64, Halt> {
         let index = usize::try_from(frame).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
+        if self.call_frame_open.get(index) != Some(&true) {
+            return Err(Halt::Fault("executor-call-frame-index"));
+        }
         let occurrences = self
             .call_argument_occurrences
             .get(index)
@@ -852,6 +857,10 @@ impl<'a, 'e> Executor<'a, 'e> {
             .get_mut(index)
             .ok_or(ExecutorInvariant::CallFrameIndex)?
             .clear();
+        *self
+            .call_frame_open
+            .get_mut(index)
+            .ok_or(ExecutorInvariant::CallFrameIndex)? = false;
         Ok(())
     }
 
@@ -2789,6 +2798,7 @@ impl Executor<'_, '_> {
         self.call_callees.push(callee.clone());
         self.call_argument_occurrences.push(Vec::new());
         self.call_slots.push(Vec::new());
+        self.call_frame_open.push(true);
         Ok(i64::try_from(index).unwrap_or(i64::MAX))
     }
 
@@ -2801,6 +2811,9 @@ impl Executor<'_, '_> {
         let OperandRecord { data, meta } = record;
         let index =
             usize::try_from(frame_word).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
+        if self.call_frame_open.get(index) != Some(&true) {
+            return Err(Halt::Fault("executor-call-frame-index"));
+        }
         let argument = scalar_operand(
             meta.operands,
             &self.values,
@@ -2856,7 +2869,8 @@ impl Executor<'_, '_> {
     /// Return the checked argument storage address for immediate backend dispatch.
     ///
     /// The address is process-local and remains valid only while this frame's
-    /// argument storage remains live and unchanged. It is not a portable plan
+    /// argument storage remains live and unchanged. An empty frame's returned
+    /// address must not be dereferenced. The address is not a portable plan
     /// value and must not be serialized or retained after the frame is closed.
     ///
     /// # Errors
@@ -2864,7 +2878,7 @@ impl Executor<'_, '_> {
     /// fit the executor's signed runtime word.
     #[implements("FR-1059-AC-11")]
     pub fn run_frame_address(&mut self, frame_word: i64) -> Result<i64, Halt> {
-        frame_address_word(&mut self.call_slots, frame_word)
+        frame_address_word(&mut self.call_slots, &self.call_frame_open, frame_word)
     }
 
     pub(crate) fn frame_word(&self, frame: i64, position: usize) -> Option<i64> {
@@ -2967,17 +2981,28 @@ impl Executor<'_, '_> {
     }
 }
 
-fn frame_slots_mut(call_slots: &mut [Vec<i64>], frame_word: i64) -> Result<&mut [i64], Halt> {
+fn frame_slots_mut(
+    call_slots: &mut [Vec<i64>],
+    call_frame_open: &[bool],
+    frame_word: i64,
+) -> Result<&mut [i64], Halt> {
     let index =
         usize::try_from(frame_word).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
+    if call_frame_open.get(index) != Some(&true) {
+        return Err(Halt::Fault("executor-call-frame-index"));
+    }
     call_slots
         .get_mut(index)
         .map(Vec::as_mut_slice)
         .ok_or(Halt::Fault("executor-call-frame-index"))
 }
 
-fn frame_address_word(call_slots: &mut [Vec<i64>], frame_word: i64) -> Result<i64, Halt> {
-    let slots = frame_slots_mut(call_slots, frame_word)?;
+fn frame_address_word(
+    call_slots: &mut [Vec<i64>],
+    call_frame_open: &[bool],
+    frame_word: i64,
+) -> Result<i64, Halt> {
+    let slots = frame_slots_mut(call_slots, call_frame_open, frame_word)?;
     address_word(slots.as_mut_ptr() as usize)
 }
 
@@ -2998,20 +3023,30 @@ mod backend_conformance {
     #[test]
     fn frame_address_is_the_checked_frame_words_address() {
         let mut frames = vec![vec![17, 23, 42]];
+        let mut open = vec![true];
         let expected = i64::try_from(frames[0].as_mut_ptr() as usize)
             .expect("the test process address fits the runtime word");
 
-        assert_eq!(frame_address_word(&mut frames, 0), Ok(expected));
-        assert_eq!(
-            frame_address_word(&mut frames, -1),
+        assert!(matches!(
+            frame_address_word(&mut frames, &open, 0),
+            Ok(address) if address == expected
+        ));
+        assert!(matches!(
+            frame_address_word(&mut frames, &open, -1),
             Err(Halt::Fault("executor-call-frame-index"))
-        );
-        assert_eq!(
-            frame_address_word(&mut frames, 1),
+        ));
+        assert!(matches!(
+            frame_address_word(&mut frames, &open, 1),
             Err(Halt::Fault("executor-call-frame-index"))
-        );
+        ));
+        open[0] = false;
+        assert!(matches!(
+            frame_address_word(&mut frames, &open, 0),
+            Err(Halt::Fault("executor-call-frame-index"))
+        ));
         frames.push(Vec::new());
-        assert!(frame_address_word(&mut frames, 1).is_ok());
+        open.push(true);
+        assert!(frame_address_word(&mut frames, &open, 1).is_ok());
     }
 
     #[cfg(target_pointer_width = "64")]

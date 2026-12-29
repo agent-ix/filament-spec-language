@@ -29,6 +29,6 @@ verification method is warranted for this local runtime contract.
 ## Analysis
 
 The test can compare the returned runtime word with the address of the checked
-argument storage and assert the invalid-index and unrepresentable-address
+argument storage and assert the invalid/closed-index and unrepresentable-address
 faults. The JIT integration test exercises the same executor adapter through
 the existing backend shim. The FSL fixture and PL-3 payload remain address-free.
