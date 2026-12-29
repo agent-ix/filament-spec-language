@@ -1304,14 +1304,12 @@ fn stored_session_pages_preserve_reference_origin_custody_and_write_order() {
         "../../../examples/config-version/model.semantic-ir.json"
     ))
     .expect("reference-bearing model JSON");
-    let object = model["constructs"]
+    let object = model["types"]
         .as_array_mut()
-        .expect("model constructs")
+        .expect("model types")
         .iter_mut()
-        .find(|construct| {
-            construct["construct"]["identity"] == "ix://example/config-version/ConfigVersion"
-        })
-        .expect("reference-bearing object construct");
+        .find(|object| object["identity"] == "ix://example/config-version/ConfigVersion")
+        .expect("reference-bearing object type");
     for operation in object["operations"]
         .as_array_mut()
         .expect("model operations")
