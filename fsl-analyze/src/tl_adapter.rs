@@ -22,10 +22,14 @@ use fsl_replay::spine::{
     ObservedValuation, TemporalValuation, TlClosure, TlSupport, TlTarget, TlUnmatched,
 };
 use ix_trace_rs::implements;
+use tl_syntax::formula::discrete::{
+    AtomSlotIdentity, DiscreteAtomSlot, DiscreteExtent, DiscreteGraphInput, DiscreteGraphLimits,
+    DiscreteInterval, DiscreteNode, DiscreteNodeKind, PreparedFormulaIdentity,
+    PreparedSubformulaIdentity,
+};
 use tl_syntax::{
     Formula, InfiniteClock, InfiniteFormulaDocument, InfiniteNode, InfiniteNodeKind, Interval,
-    LassoTraceDocument, Node, NodeId, NodeKind, PartialValuation, PartialValue, PropositionId,
-    SemanticProfile, TemporalFamily, TemporalInterval, TraceObservation, ValuationEntry,
+    Node, NodeId, NodeKind, PropositionId, SemanticProfile, TemporalFamily, TemporalInterval,
 };
 
 /// The trace form a lowering cross-evaluates over.
@@ -229,6 +233,12 @@ pub enum TlLoweringError {
     /// The formula has more nodes than a node id holds.
     #[error("formula too large")]
     FormulaTooLarge,
+    /// A prepared temporal evaluation reached a caller-owned stage limit.
+    #[error("{0}")]
+    StageLimit(fsl_foundation::diagnostic::LimitExceeded),
+    /// The route's storage owner or cancellation handle stopped evaluation.
+    #[error("temporal cross-evaluation stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// A lowered operator carries no closed step interval.
     #[error("a lowered operator carries a closed step interval")]
     StepInterval,
@@ -352,16 +362,14 @@ pub fn lower_valuation(
     correspondence: Option<TlTarget>,
     mapping: &AtomMapping,
     form: TraceForm,
-    bounds: &Bounds,
-    storage: &StorageBudget,
+    context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> std::result::Result<TlRecord, TlLoweringError> {
     lowering_record(
         &TlSubject::of_valuation(valuation),
         correspondence,
         mapping,
         form,
-        bounds,
-        storage,
+        context,
     )
 }
 
@@ -371,9 +379,10 @@ pub(crate) fn lowering_record(
     named: Option<TlTarget>,
     mapping: &AtomMapping,
     form: TraceForm,
-    bounds: &Bounds,
-    storage: &StorageBudget,
+    context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> std::result::Result<TlRecord, TlLoweringError> {
+    let bounds = context.bounds();
+    let storage = context.builder();
     let nodes = subject.nodes;
     let (mut future, mut past) = (TlDirectionPresence::Absent, TlDirectionPresence::Absent);
     let mut extent = TlIntervalExtent::Closed;
@@ -519,7 +528,15 @@ pub(crate) fn lowering_record(
     };
     let cross_evaluation = match subject.native.traces() {
         Some((traces, complete)) => {
-            let cross = cross_evaluate(subject.name, &tl, &lowered, &traces, mapping, classified)?;
+            let cross = cross_evaluate(
+                subject.name,
+                &tl,
+                &lowered,
+                &traces,
+                mapping,
+                classified,
+                context,
+            )?;
             if !cross.agree {
                 exit_code = 30;
             } else if !complete && exit_code == 0 {
@@ -546,7 +563,7 @@ pub(crate) fn lowering_record(
 }
 
 /// Package clause inputs and valuation choices for [`lower_package_clause`].
-pub struct LowerPackageClauseRequest<'a, 'package> {
+pub struct LowerPackageClauseRequest<'a, 'package, 'bounds> {
     /// The package view containing the selected temporal clause.
     pub bare: &'a fsl_package::BarePackage<'package>,
     /// Name of the selected temporal clause.
@@ -563,17 +580,15 @@ pub struct LowerPackageClauseRequest<'a, 'package> {
     pub mapping: &'a AtomMapping,
     /// Trace form used for cross-evaluation.
     pub form: TraceForm,
-    /// The bounded value context for package reads and canonical printing.
-    pub bounds: &'a Bounds,
-    /// The route's storage owner for package reads and canonical printing.
-    pub storage: &'a StorageBudget,
+    /// The caller's bounds, storage owner, cancellation and work context.
+    pub context: &'a mut fsl_eval::context::EvalContext<'bounds>,
 }
 
 /// Convert a checked package's selected temporal clause and lower it using
 /// the same evaluator as a source-route valuation.
 #[implements("FR-1039-AC-12")]
 pub fn lower_package_clause(
-    request: LowerPackageClauseRequest<'_, '_>,
+    request: LowerPackageClauseRequest<'_, '_, '_>,
 ) -> std::result::Result<TlRecord, TlLoweringError> {
     let LowerPackageClauseRequest {
         bare,
@@ -584,9 +599,10 @@ pub fn lower_package_clause(
         named,
         mapping,
         form,
-        bounds,
-        storage,
+        context,
     } = request;
+    let bounds = context.bounds();
+    let storage = context.builder();
     use fsl_package::checked_views::{temporal_subject, FormulaOperation};
 
     let fault = |message: &str| TlLoweringError::PackageInvariant(message.to_owned());
@@ -700,7 +716,7 @@ pub fn lower_package_clause(
         positions,
         behaviours,
     );
-    lowering_record(&subject, named, mapping, form, bounds, storage)
+    lowering_record(&subject, named, mapping, form, context)
 }
 
 fn package_interval(
@@ -1329,8 +1345,23 @@ fn native_verdict(outcome: &fsl_replay::spine::TemporalOutcome) -> NativeVerdict
     }
 }
 
+fn reserve_adapter_vec<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+) -> std::result::Result<(), TlLoweringError> {
+    let requested_bytes = additional
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or(TlLoweringError::TraceTooLong)?;
+    values.try_reserve_exact(additional).map_err(|_| {
+        TlLoweringError::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation { requested_bytes },
+        ))
+    })
+}
+
 /// FR-757 "Cross-evaluation": `tl-mltl`'s verdict of `formula` at every
 /// activation position of the valuation, against the native one.
+#[implements("FR-757-AC-2")]
 fn cross_evaluate(
     clause: &str,
     formula: &LoweredFormula<'_>,
@@ -1338,40 +1369,111 @@ fn cross_evaluate(
     traces: &[&fsl_replay::spine::ObservedValuation],
     mapping: &AtomMapping,
     target: TlTarget,
+    context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> std::result::Result<CrossEvaluation, TlLoweringError> {
     let mut faults = Vec::new();
     let mut compared = 0_usize;
     for (index, positions) in traces.iter().enumerate() {
-        // Each position's true propositions, in increasing order.
-        let mut trace: Vec<Vec<PropositionId>> = Vec::new();
+        #[cfg(feature = "test-support")]
+        let staging_started = std::time::Instant::now();
+        context.begin_dispatch().map_err(TlLoweringError::Stopped)?;
+        // Resolve producer atom columns by binary search in the arena-ordered
+        // atom table. A repeated linear lookup made this staging path
+        // quadratic in the number of atoms.
+        let staged_rows = positions
+            .activations
+            .iter()
+            .map(|(position, _)| usize::try_from(position.index()).unwrap_or(usize::MAX))
+            .max()
+            .and_then(|last| last.checked_add(1))
+            .unwrap_or(positions.readings.len())
+            .max(positions.readings.len());
+        let atom_count = lowered.atoms.len();
+        let staged_bytes = staged_rows
+            .checked_mul(atom_count)
+            .and_then(|cells| {
+                let row_headers = staged_rows.checked_mul(std::mem::size_of::<Vec<bool>>())?;
+                let column_storage = atom_count.checked_mul(std::mem::size_of::<usize>())?;
+                let anchor_storage = positions
+                    .activations
+                    .len()
+                    .checked_mul(std::mem::size_of::<u64>())?;
+                cells
+                    .checked_add(row_headers)?
+                    .checked_add(column_storage)?
+                    .checked_add(anchor_storage)
+            })
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or(TlLoweringError::TraceTooLong)?;
+        let staging_lease = context
+            .builder()
+            .reserve(staged_bytes)
+            .map_err(TlLoweringError::Stopped)?;
+        let mut columns = Vec::new();
+        reserve_adapter_vec(&mut columns, atom_count)?;
+        for (atom, _) in &lowered.atoms {
+            context.begin_dispatch().map_err(TlLoweringError::Stopped)?;
+            let column = positions
+                .atoms
+                .binary_search(atom)
+                .map_err(|_| TlLoweringError::AtomNotNative)?;
+            columns.push(column);
+        }
+        // Build the evaluator's dense atom row directly. Going through a
+        // sparse PropositionId row and expanding it later did two allocations
+        // and rescanned each row once per atom.
+        let mut trace: Vec<Vec<bool>> = Vec::new();
+        reserve_adapter_vec(&mut trace, positions.readings.len())?;
         for row in &positions.readings {
-            let mut true_at = Vec::new();
-            for (proposition, (atom, _)) in lowered.atoms.iter().enumerate() {
-                let column = positions
-                    .atoms
-                    .iter()
-                    .position(|native| native == atom)
-                    .ok_or(TlLoweringError::AtomNotNative)?;
+            context.begin_dispatch().map_err(TlLoweringError::Stopped)?;
+            let mut values = Vec::new();
+            reserve_adapter_vec(&mut values, columns.len())?;
+            values.resize(columns.len(), false);
+            for (proposition, column) in columns.iter().copied().enumerate() {
                 let native = matches!(row.get(column), Some(fsl_replay::spine::AtomReading::True));
                 let name = format!("p{proposition}");
-                if native != mapping.negated.contains(&name) {
-                    true_at.push(PropositionId(
-                        u32::try_from(proposition).map_err(|_| TlLoweringError::TooManyAtoms)?,
-                    ));
-                }
+                let slot = values
+                    .get_mut(proposition)
+                    .ok_or(TlLoweringError::TooManyAtoms)?;
+                *slot = native != mapping.negated.contains(&name);
             }
-            trace.push(true_at);
+            trace.push(values);
         }
-        let reading = Reading::of(
+        let mut anchors = Vec::new();
+        reserve_adapter_vec(&mut anchors, positions.activations.len())?;
+        anchors.extend(
+            positions
+                .activations
+                .iter()
+                .map(|(position, _)| position.index()),
+        );
+        #[cfg(feature = "test-support")]
+        if std::env::var_os("FSL_TL_PROFILE").is_some() {
+            eprintln!(
+                "tl-profile staging_us={} rows={} atoms={} anchors={} staging_cancel_polls={}",
+                staging_started.elapsed().as_micros(),
+                positions.readings.len(),
+                columns.len(),
+                anchors.len(),
+                positions
+                    .readings
+                    .len()
+                    .saturating_add(columns.len())
+                    .saturating_add(1),
+            );
+        }
+        let verdicts = shared_verdicts(
             formula,
-            &trace,
+            trace,
             positions.trace,
-            lowered.atoms.len(),
             target,
+            lowered.atoms.len(),
+            &anchors,
+            context,
         )?;
-        for (position, outcome) in &positions.activations {
+        drop(staging_lease);
+        for ((position, outcome), tl) in positions.activations.iter().zip(verdicts) {
             let at = position.index();
-            let tl = reading.verdict(at)?;
             let at = usize::try_from(at).map_err(TlLoweringError::Position)?;
             let native = native_verdict(outcome);
             if native != NativeVerdict::Holds(tl) {
@@ -1434,214 +1536,653 @@ mod tests {
     }
 }
 
-/// The identity of the proposition map a lasso trace document is over.
-const PROPOSITION_MAP: &str = "fsl-atoms";
-
-/// How `tl-mltl` reads one trace of a cross-evaluation.
-enum Reading<'a> {
-    /// A closed finite trace, under a finite-trace correspondence.
-    Finite {
-        formula: Formula<'a>,
-        trace: &'a [Vec<PropositionId>],
-        target: TlTarget,
-    },
-    /// A lasso trace, under `mltl.infinite-trace/v1`.
-    Lasso {
-        formula: &'a InfiniteFormulaDocument,
-        graph: String,
-        trace: LassoTraceDocument,
-        identity: String,
-    },
+/// Owner for complete valuations passed from FSL's checked reader into the
+/// prepared discrete execution API.
+struct CrossEvaluationHost<'values, 'context, 'bounds> {
+    values: &'values [Vec<bool>],
+    context: &'context mut fsl_eval::context::EvalContext<'bounds>,
+    stop: Option<filament_exact::Stop>,
+    #[cfg(feature = "test-support")]
+    phase: usize,
+    #[cfg(feature = "test-support")]
+    work_by_phase: [u64; 3],
+    #[cfg(feature = "test-support")]
+    polls_by_phase: [u64; 3],
 }
 
-impl<'a> Reading<'a> {
-    /// The reading of `trace`, the true propositions at each represented
-    /// position, which `shape` splits into a lasso's prefix and loop.
-    fn of(
-        formula: &'a LoweredFormula<'a>,
-        trace: &'a [Vec<PropositionId>],
-        shape: fsl_eval::temporal::TemporalTrace,
-        atoms: usize,
-        target: TlTarget,
-    ) -> std::result::Result<Self, TlLoweringError> {
-        let (formula, prefix) = match (formula, shape) {
-            (LoweredFormula::Bounded(formula), _) => {
-                return Ok(Self::Finite {
-                    formula: *formula,
-                    trace,
-                    target,
-                });
-            }
-            (
-                LoweredFormula::Unbounded(formula),
-                fsl_eval::temporal::TemporalTrace::Lasso { prefix, .. },
-            ) => (formula, prefix),
-            (LoweredFormula::Unbounded(_), fsl_eval::temporal::TemporalTrace::Finite { .. }) => {
-                return Err(TlLoweringError::UnboundedNeedsLasso);
-            }
-        };
-        let propositions = (0..atoms)
-            .map(|index| {
-                u32::try_from(index)
-                    .map(PropositionId)
-                    .map_err(|_| TlLoweringError::TooManyAtoms)
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let mut observations = Vec::with_capacity(trace.len());
-        for (position, true_at) in trace.iter().enumerate() {
-            let entries = propositions
-                .iter()
-                .map(|proposition| ValuationEntry {
-                    proposition: *proposition,
-                    value: if true_at.contains(proposition) {
-                        PartialValue::True
-                    } else {
-                        PartialValue::False
-                    },
-                })
-                .collect();
-            observations.push(TraceObservation {
-                position: u32::try_from(position).map_err(|_| TlLoweringError::TraceTooLong)?,
-                valuation: PartialValuation::new(
-                    PROPOSITION_MAP.to_owned(),
-                    &propositions,
-                    entries,
-                )
-                .map_err(TlLoweringError::Valuation)?,
-            });
+impl tl_mltl::discrete::ExecutionHost for CrossEvaluationHost<'_, '_, '_> {
+    type Payload = ();
+
+    fn poll_cancel(&mut self) -> Result<(), tl_mltl::discrete::HostStop<Self::Payload>> {
+        #[cfg(feature = "test-support")]
+        {
+            self.polls_by_phase[self.phase] = self.polls_by_phase[self.phase].saturating_add(1);
         }
-        let prefix = usize::try_from(prefix).map_err(|_| TlLoweringError::PrefixTooLong)?;
-        let loop_observations = observations.split_off(prefix.min(observations.len()));
-        let trace = LassoTraceDocument::new(
-            SemanticProfile::InfiniteTraceV1,
-            InfiniteClock::EventPosition,
-            PROPOSITION_MAP.to_owned(),
-            propositions,
-            observations,
-            loop_observations,
-        )
-        .map_err(TlLoweringError::LassoTrace)?;
-        Ok(Self::Lasso {
-            graph: formula
-                .content_identity()
-                .map_err(TlLoweringError::ContentIdentity)?,
-            identity: trace
-                .content_identity()
-                .map_err(TlLoweringError::ContentIdentity)?,
-            formula,
-            trace,
+        self.context.begin_dispatch().map(drop).map_err(|stop| {
+            self.stop = Some(stop);
+            tl_mltl::discrete::HostStop::Storage(())
         })
     }
 
-    /// `tl-mltl`'s verdict of the formula at position `at`.
-    fn verdict(&self, at: u64) -> std::result::Result<bool, TlLoweringError> {
-        match self {
-            Self::Finite {
-                formula,
-                trace,
-                target,
-            } => tl_verdict(*formula, trace, at, *target),
-            Self::Lasso {
-                formula,
-                graph,
-                trace,
-                identity,
-            } => {
-                let result = tl_mltl::infinite::evaluate_lasso(&tl_mltl::infinite::LassoRequest {
-                    formula,
-                    trace,
-                    fairness: None,
-                    evidence_closure: tl_mltl::infinite::EvidenceClosure::Closed,
-                    graph_id: graph,
-                    trace_id: identity,
-                    selected_position: at,
-                    limit: tl_mltl::infinite::EvaluationLimit::default(),
-                })
-                .map_err(TlLoweringError::Lasso)?;
-                match result.disposition {
-                    tl_mltl::infinite::Disposition::Proved => Ok(true),
-                    tl_mltl::infinite::Disposition::Refuted => Ok(false),
-                    other => Err(TlLoweringError::LassoDisposition(other)),
+    fn charge_work(
+        &mut self,
+        _units: u64,
+    ) -> Result<(), tl_mltl::discrete::HostStop<Self::Payload>> {
+        let result = self.context.begin_dispatch().map(drop).map_err(|stop| {
+            self.stop = Some(stop);
+            tl_mltl::discrete::HostStop::Storage(())
+        });
+        #[cfg(feature = "test-support")]
+        if result.is_ok() {
+            self.work_by_phase[self.phase] = self.work_by_phase[self.phase].saturating_add(_units);
+        }
+        result
+    }
+
+    fn reserve_storage(
+        &mut self,
+        bytes: u64,
+    ) -> Result<tl_mltl::discrete::StorageReservation, tl_mltl::discrete::HostStop<Self::Payload>>
+    {
+        let mut lease = self.context.builder().reserve(bytes).map_err(|stop| {
+            self.stop = Some(stop);
+            tl_mltl::discrete::HostStop::Storage(())
+        })?;
+        let mut held = bytes;
+        Ok(tl_mltl::discrete::StorageReservation::new(
+            bytes,
+            move |released| {
+                held = held.saturating_sub(released);
+                let _ = lease.resize(held);
+            },
+        ))
+    }
+
+    fn position_available(
+        &mut self,
+        position: u64,
+    ) -> Result<bool, tl_mltl::discrete::HostStop<Self::Payload>> {
+        Ok(usize::try_from(position)
+            .ok()
+            .is_some_and(|position| position < self.values.len()))
+    }
+
+    fn read_atom(
+        &mut self,
+        position: u64,
+        slot: AtomSlotIdentity,
+    ) -> Result<tl_mltl::discrete::AtomCell, tl_mltl::discrete::HostStop<Self::Payload>> {
+        let value = usize::try_from(position)
+            .ok()
+            .and_then(|position| self.values.get(position))
+            .and_then(|row| {
+                usize::try_from(slot.value())
+                    .ok()
+                    .and_then(|slot| row.get(slot))
+            })
+            .copied()
+            .ok_or(tl_mltl::discrete::HostStop::ReadFailure(()))?;
+        Ok(tl_mltl::discrete::AtomCell::Known(value))
+    }
+}
+
+impl CrossEvaluationHost<'_, '_, '_> {
+    fn failure(&mut self, operation: &str, error: impl std::fmt::Debug) -> TlLoweringError {
+        match self.stop.take() {
+            Some(stop) => TlLoweringError::Stopped(stop),
+            None => TlLoweringError::PackageInvariant(format!("{operation}: {error:?}")),
+        }
+    }
+}
+
+fn shared_interval(interval: Interval) -> DiscreteInterval {
+    DiscreteInterval {
+        start: u64::from(interval.start()),
+        end: Some(u64::from(interval.end())),
+    }
+}
+
+fn discrete_kind(kind: NodeKind) -> DiscreteNodeKind {
+    use DiscreteNodeKind as D;
+    match kind {
+        NodeKind::False => D::False,
+        NodeKind::True => D::True,
+        NodeKind::Proposition { proposition } => D::Atom {
+            slot: u64::from(proposition.0),
+        },
+        NodeKind::Not { operand } => D::Not {
+            operand: u64::from(operand.0),
+        },
+        NodeKind::And { left, right } => D::And {
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Or { left, right } => D::Or {
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Implies { left, right } => D::Implies {
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Equivalent { left, right } => D::Equivalent {
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Future { interval, operand } => D::Future {
+            interval: shared_interval(interval),
+            operand: u64::from(operand.0),
+        },
+        NodeKind::Globally { interval, operand } => D::Globally {
+            interval: shared_interval(interval),
+            operand: u64::from(operand.0),
+        },
+        NodeKind::Until {
+            interval,
+            left,
+            right,
+        } => D::Until {
+            interval: shared_interval(interval),
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Release {
+            interval,
+            left,
+            right,
+        } => D::Release {
+            interval: shared_interval(interval),
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Once { interval, operand } => D::Once {
+            interval: shared_interval(interval),
+            operand: u64::from(operand.0),
+        },
+        NodeKind::Historically { interval, operand } => D::Historically {
+            interval: shared_interval(interval),
+            operand: u64::from(operand.0),
+        },
+        NodeKind::StrongPrevious { operand } => D::StrongPrevious {
+            operand: u64::from(operand.0),
+        },
+        NodeKind::Since {
+            interval,
+            left,
+            right,
+        } => D::Since {
+            interval: shared_interval(interval),
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+        NodeKind::Triggered {
+            interval,
+            left,
+            right,
+        } => D::Triggered {
+            interval: shared_interval(interval),
+            left: u64::from(left.0),
+            right: u64::from(right.0),
+        },
+    }
+}
+
+/// Evaluates all activated positions through one prepared plan and binding.
+#[implements("FR-757-AC-2")]
+fn shared_verdicts(
+    formula: &LoweredFormula<'_>,
+    values: Vec<Vec<bool>>,
+    shape: fsl_eval::temporal::TemporalTrace,
+    target: TlTarget,
+    atoms: usize,
+    anchors: &[u64],
+    context: &mut fsl_eval::context::EvalContext<'_>,
+) -> std::result::Result<Vec<bool>, TlLoweringError> {
+    use tl_mltl::discrete::{
+        AdvanceInput, DiscreteEvaluationLimits, DiscreteEvaluationPossibilities as P,
+        ExecutionBindingIdentity, ExecutionLimits, ExecutionRegistryIdentity, ExecutionStream,
+        PreparationLimits, PreparedPlan,
+    };
+    let formula_nodes = match formula {
+        LoweredFormula::Bounded(formula) => formula.nodes().len(),
+        LoweredFormula::Unbounded(formula) => formula.nodes().len(),
+    };
+    let formula_nodes_u64 = u64::try_from(formula_nodes).unwrap_or(u64::MAX);
+    let max_nodes = formula_nodes_u64;
+    let max_atom_slots = u64::try_from(atoms).unwrap_or(u64::MAX);
+    let max_work = u64::MAX;
+    #[cfg(feature = "test-support")]
+    let lasso_copy_started = std::time::Instant::now();
+    #[cfg(feature = "test-support")]
+    let mut lasso_copies = 0_usize;
+    let mut owned_values = values;
+    if let fsl_eval::temporal::TemporalTrace::Lasso { prefix, .. } = shape {
+        let prefix = usize::try_from(prefix).map_err(|_| TlLoweringError::PrefixTooLong)?;
+        let loop_len = owned_values
+            .len()
+            .checked_sub(prefix)
+            .filter(|length| *length > 0)
+            .ok_or(TlLoweringError::TraceTooLong)?;
+        let required = match anchors.iter().copied().max() {
+            Some(position) => usize::try_from(position)
+                .map_err(|_| TlLoweringError::TraceTooLong)?
+                .checked_add(1)
+                .ok_or(TlLoweringError::TraceTooLong)?,
+            None => owned_values.len(),
+        };
+        if required > owned_values.len() {
+            let additional = required - owned_values.len();
+            reserve_adapter_vec(&mut owned_values, additional)?;
+            for cursor in owned_values.len()..required {
+                context.begin_dispatch().map_err(TlLoweringError::Stopped)?;
+                let source = prefix
+                    .checked_add((cursor - prefix) % loop_len)
+                    .ok_or(TlLoweringError::TraceTooLong)?;
+                let source_values = owned_values
+                    .get(source)
+                    .ok_or(TlLoweringError::TraceTooLong)?;
+                let mut extended = Vec::new();
+                reserve_adapter_vec(&mut extended, source_values.len())?;
+                extended.extend_from_slice(source_values);
+                owned_values.push(extended);
+                #[cfg(feature = "test-support")]
+                {
+                    lasso_copies = lasso_copies.saturating_add(1);
                 }
             }
         }
     }
+    #[cfg(feature = "test-support")]
+    if std::env::var_os("FSL_TL_PROFILE").is_some() {
+        eprintln!(
+            "tl-profile lasso_copy_us={} repeated_rows={}",
+            lasso_copy_started.elapsed().as_micros(),
+            lasso_copies,
+        );
+    }
+    let mut host = CrossEvaluationHost {
+        values: &owned_values,
+        context,
+        stop: None,
+        #[cfg(feature = "test-support")]
+        phase: 0,
+        #[cfg(feature = "test-support")]
+        work_by_phase: [0; 3],
+        #[cfg(feature = "test-support")]
+        polls_by_phase: [0; 3],
+    };
+    #[cfg(feature = "test-support")]
+    let mut phase_started = std::time::Instant::now();
+    // The values live through preparation and all execution below.
+    let graph_nodes = match formula {
+        LoweredFormula::Bounded(formula) => formula
+            .nodes()
+            .iter()
+            .map(|node| discrete_kind(node.kind))
+            .collect::<Vec<_>>(),
+        LoweredFormula::Unbounded(formula) => formula
+            .nodes()
+            .iter()
+            .map(|node| {
+                use InfiniteNodeKind as I;
+                Ok(match node.kind {
+                    I::False => DiscreteNodeKind::False,
+                    I::True => DiscreteNodeKind::True,
+                    I::Proposition { proposition } => DiscreteNodeKind::Atom {
+                        slot: u64::from(proposition.0),
+                    },
+                    I::Not { operand } => DiscreteNodeKind::Not {
+                        operand: u64::from(operand.0),
+                    },
+                    I::And { left, right } => DiscreteNodeKind::And {
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                    I::Or { left, right } => DiscreteNodeKind::Or {
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                    I::Implies { left, right } => DiscreteNodeKind::Implies {
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                    I::Equivalent { left, right } => DiscreteNodeKind::Equivalent {
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                    I::Future { interval, operand } => DiscreteNodeKind::Future {
+                        interval: infinite_interval(interval)?,
+                        operand: u64::from(operand.0),
+                    },
+                    I::Globally { interval, operand } => DiscreteNodeKind::Globally {
+                        interval: infinite_interval(interval)?,
+                        operand: u64::from(operand.0),
+                    },
+                    I::Until {
+                        interval,
+                        left,
+                        right,
+                    } => DiscreteNodeKind::Until {
+                        interval: infinite_interval(interval)?,
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                    I::Release {
+                        interval,
+                        left,
+                        right,
+                    } => DiscreteNodeKind::Release {
+                        interval: infinite_interval(interval)?,
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                    I::Once { interval, operand } => DiscreteNodeKind::Once {
+                        interval: infinite_interval(interval)?,
+                        operand: u64::from(operand.0),
+                    },
+                    I::Historically { interval, operand } => DiscreteNodeKind::Historically {
+                        interval: infinite_interval(interval)?,
+                        operand: u64::from(operand.0),
+                    },
+                    I::StrongPrevious { operand } => DiscreteNodeKind::StrongPrevious {
+                        operand: u64::from(operand.0),
+                    },
+                    I::Since {
+                        interval,
+                        left,
+                        right,
+                    } => DiscreteNodeKind::Since {
+                        interval: infinite_interval(interval)?,
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                    I::Triggered {
+                        interval,
+                        left,
+                        right,
+                    } => DiscreteNodeKind::Triggered {
+                        interval: infinite_interval(interval)?,
+                        left: u64::from(left.0),
+                        right: u64::from(right.0),
+                    },
+                })
+            })
+            .collect::<std::result::Result<Vec<_>, TlLoweringError>>()?,
+    };
+    let profile = match target {
+        TlTarget::ClosedTrace => SemanticProfile::ClosedTraceV1,
+        TlTarget::OnlinePrefix => SemanticProfile::OnlinePrefixV1,
+        TlTarget::OriginCompleteHistory => SemanticProfile::OriginCompleteHistoryV1,
+        TlTarget::InfiniteTrace => SemanticProfile::InfiniteTraceV1,
+    };
+    let slots = (0..atoms)
+        .map(|index| {
+            u32::try_from(index)
+                .map(|index| {
+                    DiscreteAtomSlot::from_proposition(
+                        AtomSlotIdentity::new(index.into()),
+                        PropositionId(index),
+                    )
+                })
+                .map_err(|_| TlLoweringError::TooManyAtoms)
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let nodes = graph_nodes
+        .into_iter()
+        .enumerate()
+        .map(|(index, kind)| {
+            let occurrence = u64::try_from(index).map_err(|_| TlLoweringError::FormulaTooLarge)?;
+            Ok(DiscreteNode {
+                occurrence_index: occurrence,
+                subformula: PreparedSubformulaIdentity::new(occurrence),
+                kind,
+            })
+        })
+        .collect::<std::result::Result<Vec<_>, TlLoweringError>>()?;
+    let root = match formula {
+        LoweredFormula::Bounded(formula) => u64::from(formula.root().0),
+        LoweredFormula::Unbounded(formula) => u64::from(formula.root().0),
+    };
+    let last = u64::try_from(owned_values.len().saturating_sub(1))
+        .map_err(|_| TlLoweringError::TraceTooLong)?;
+    let extent = match target {
+        TlTarget::OnlinePrefix | TlTarget::InfiniteTrace => DiscreteExtent::Open { origin: 0 },
+        TlTarget::ClosedTrace | TlTarget::OriginCompleteHistory => DiscreteExtent::Closed { last },
+    };
+    let graph = DiscreteGraphInput {
+        edition: tl_syntax::formula::discrete::DISCRETE_GRAPH_V1,
+        profile: profile.as_str(),
+        extent,
+        root,
+        prepared_formula: PreparedFormulaIdentity::new(1),
+        nodes: &nodes,
+        atom_slots: &slots,
+    };
+    let plan = PreparedPlan::prepare(
+        graph,
+        ExecutionRegistryIdentity::new(1),
+        PreparationLimits {
+            graph: DiscreteGraphLimits {
+                max_nodes,
+                max_atom_slots,
+                max_work,
+            },
+            max_work,
+            max_plan_bytes: u64::MAX,
+        },
+        &mut host,
+    )
+    .map_err(|error| host.failure("discrete plan", error))?;
+    #[cfg(feature = "test-support")]
+    let prepare_elapsed_us = phase_started.elapsed().as_micros();
+    #[cfg(feature = "test-support")]
+    {
+        host.phase = 1;
+        phase_started = std::time::Instant::now();
+    }
+    let minimum_past_carry = match plan.summary().past_reach {
+        tl_mltl::discrete::TemporalReach::Finite(reach) => {
+            reach.checked_add(1).ok_or(TlLoweringError::TraceTooLong)?
+        }
+        tl_mltl::discrete::TemporalReach::Unbounded => u64::try_from(nodes.len())
+            .map_err(|_| TlLoweringError::FormulaTooLarge)?
+            .checked_add(1)
+            .ok_or(TlLoweringError::FormulaTooLarge)?,
+    };
+    let required_carry = last.checked_add(2).ok_or(TlLoweringError::TraceTooLong)?;
+    let property = plan.property();
+    let stream = ExecutionStream {
+        extent,
+        origin: 0,
+        cutoff: (target == TlTarget::OnlinePrefix).then_some(last),
+        active: true,
+    };
+    let mut state = tl_mltl::discrete::ExecutionState::new(
+        property,
+        ExecutionBindingIdentity::new(1),
+        stream,
+        ExecutionLimits {
+            max_carried_positions: required_carry.max(minimum_past_carry),
+            max_storage_bytes: u64::MAX,
+        },
+        &mut host,
+    )
+    .map_err(|error| host.failure("discrete state", error))?;
+    for (cursor, _) in owned_values.iter().enumerate() {
+        let position = u64::try_from(cursor).map_err(|_| TlLoweringError::TraceTooLong)?;
+        state
+            .advance(
+                property,
+                AdvanceInput {
+                    cursor: position,
+                    position,
+                    progressed: true,
+                    counted_edge: true,
+                    active: true,
+                    closes_loop: false,
+                    loop_start: None,
+                },
+                &mut host,
+            )
+            .map_err(|error| host.failure("discrete advance", error))?;
+    }
+    if let fsl_eval::temporal::TemporalTrace::Lasso { prefix, .. } = shape {
+        let loop_start = u64::try_from(prefix).map_err(|_| TlLoweringError::PrefixTooLong)?;
+        let cursor = last.checked_add(1).ok_or(TlLoweringError::TraceTooLong)?;
+        state
+            .advance(
+                property,
+                AdvanceInput {
+                    cursor,
+                    position: loop_start,
+                    progressed: true,
+                    counted_edge: false,
+                    active: true,
+                    closes_loop: true,
+                    loop_start: Some(loop_start),
+                },
+                &mut host,
+            )
+            .map_err(|error| host.failure("discrete loop close", error))?;
+    }
+    #[cfg(feature = "test-support")]
+    let state_elapsed_us = phase_started.elapsed().as_micros();
+    #[cfg(feature = "test-support")]
+    {
+        host.phase = 2;
+        phase_started = std::time::Instant::now();
+    }
+    let batch = tl_mltl::discrete::evaluate_all(
+        property,
+        &state,
+        anchors,
+        tl_mltl::discrete::DistanceMode::Position,
+        DiscreteEvaluationLimits {
+            max_diagnostic_polls: max_work,
+            max_work,
+            max_completions: u64::try_from(anchors.len()).unwrap_or(u64::MAX),
+            max_scratch_bytes: u64::MAX,
+        },
+        &mut host,
+    )
+    .map_err(|error| host.failure("discrete evaluation", error))?;
+    #[cfg(feature = "test-support")]
+    let evaluation_elapsed_us = phase_started.elapsed().as_micros();
+    #[cfg(feature = "test-support")]
+    if std::env::var_os("FSL_TL_PROFILE").is_some() {
+        eprintln!(
+            "tl-profile prepare_us={} state_us={} evaluation_us={} prepare_work_units={} state_work_units={} evaluation_work_units={} prepare_cancel_polls={} state_cancel_polls={} evaluation_cancel_polls={} completed_anchors={} completion_scope=one_per_anchor_on_success tl_fr523_usage=0",
+            prepare_elapsed_us,
+            state_elapsed_us,
+            evaluation_elapsed_us,
+            host.work_by_phase[0],
+            host.work_by_phase[1],
+            host.work_by_phase[2],
+            host.polls_by_phase[0],
+            host.polls_by_phase[1],
+            host.polls_by_phase[2],
+            batch.completed.len(),
+        );
+        let mut reused_evaluation_us = Vec::new();
+        reused_evaluation_us
+            .try_reserve_exact(5)
+            .map_err(|_| TlLoweringError::TraceTooLong)?;
+        let mut reused_work_units = 0_u64;
+        let mut reused_cancel_polls = 0_u64;
+        for _ in 0..5 {
+            host.work_by_phase[2] = 0;
+            host.polls_by_phase[2] = 0;
+            let started = std::time::Instant::now();
+            let reused = tl_mltl::discrete::evaluate_all(
+                property,
+                &state,
+                anchors,
+                tl_mltl::discrete::DistanceMode::Position,
+                DiscreteEvaluationLimits {
+                    max_diagnostic_polls: max_work,
+                    max_work,
+                    max_completions: u64::try_from(anchors.len()).unwrap_or(u64::MAX),
+                    max_scratch_bytes: u64::MAX,
+                },
+                &mut host,
+            )
+            .map_err(|error| host.failure("reused discrete evaluation", error))?;
+            let reused_elapsed_us = started.elapsed().as_micros();
+            if reused.stopped_at.is_some()
+                || reused.completed.len() != batch.completed.len()
+                || reused
+                    .completed
+                    .iter()
+                    .zip(&batch.completed)
+                    .any(|(warm, cold)| warm.possibilities != cold.possibilities)
+            {
+                return Err(TlLoweringError::PackageInvariant(
+                    "a reused discrete evaluation matches the cold batch".to_owned(),
+                ));
+            }
+            reused_evaluation_us.push(reused_elapsed_us);
+            reused_work_units = host.work_by_phase[2];
+            reused_cancel_polls = host.polls_by_phase[2];
+        }
+        reused_evaluation_us.sort_unstable();
+        eprintln!(
+            "tl-profile reused_evaluation_median_us={} reused_work_units={} reused_cancel_polls={} repeats=5",
+            reused_evaluation_us[reused_evaluation_us.len() / 2],
+            reused_work_units,
+            reused_cancel_polls,
+        );
+    }
+    if let Some((_, _, stop)) = batch.stopped_at {
+        use tl_mltl::discrete::{DiscreteEvaluationStop, DiscreteEvaluationStopLimit};
+        let (setting, bound) = match stop {
+            DiscreteEvaluationStop::Limit(DiscreteEvaluationStopLimit::Work) => {
+                (fsl_foundation::Setting::S1WorkUnits, max_work)
+            }
+            DiscreteEvaluationStop::Limit(DiscreteEvaluationStopLimit::ScratchBytes) => {
+                return Err(TlLoweringError::TraceTooLong);
+            }
+            DiscreteEvaluationStop::Limit(DiscreteEvaluationStopLimit::DiagnosticPolls) => {
+                (fsl_foundation::Setting::S1WorkUnits, max_work)
+            }
+            DiscreteEvaluationStop::Limit(DiscreteEvaluationStopLimit::Completions) => {
+                (fsl_foundation::Setting::S1Nodes, max_nodes)
+            }
+            DiscreteEvaluationStop::Limit(
+                DiscreteEvaluationStopLimit::Allocation | DiscreteEvaluationStopLimit::Reach,
+            ) => return Err(TlLoweringError::TraceTooLong),
+            DiscreteEvaluationStop::Host(_) => {
+                return Err(host.failure("discrete evaluation", "host stopped"));
+            }
+        };
+        return Err(TlLoweringError::StageLimit(
+            fsl_foundation::diagnostic::LimitExceeded::new(
+                setting,
+                bound,
+                u128::from(bound).saturating_add(1),
+            ),
+        ));
+    }
+    if batch.completed.len() != anchors.len() {
+        return Err(TlLoweringError::PackageInvariant(
+            "discrete batch did not complete all anchors".to_owned(),
+        ));
+    }
+    batch
+        .completed
+        .into_iter()
+        .map(|result| match result.possibilities {
+            P::True => Ok(true),
+            P::False => Ok(false),
+            _ => Err(TlLoweringError::Pending),
+        })
+        .collect()
 }
 
-/// `tl-mltl`'s verdict of `formula` at `at` over the closed finite `trace`.
-fn tl_verdict(
-    formula: Formula<'_>,
-    trace: &[Vec<PropositionId>],
-    at: u64,
-    target: TlTarget,
-) -> std::result::Result<bool, TlLoweringError> {
-    let truth = |verdict: tl_mltl::TruthValue| match verdict {
-        tl_mltl::TruthValue::True => Ok(true),
-        tl_mltl::TruthValue::False => Ok(false),
-        tl_mltl::TruthValue::Pending => Err(TlLoweringError::Pending),
-    };
-    match target {
-        TlTarget::ClosedTrace => truth(
-            tl_mltl::evaluate_closed_at(
-                formula,
-                "fsl",
-                trace,
-                "fsl",
-                at,
-                tl_mltl::EvaluationLimits::default(),
-            )
-            .map_err(TlLoweringError::Evaluation)?
-            .verdict,
-        ),
-        TlTarget::OnlinePrefix => truth(
-            tl_mltl::evaluate_prefix_at(
-                formula,
-                "fsl",
-                trace,
-                "fsl",
-                true,
-                at,
-                tl_mltl::EvaluationLimits::default(),
-            )
-            .map_err(TlLoweringError::Evaluation)?
-            .verdict,
-        ),
-        TlTarget::OriginCompleteHistory => {
-            let through = u64::try_from(trace.len().saturating_sub(1))
-                .map_err(|_| TlLoweringError::TraceTooLong)?;
-            let observations = trace
-                .iter()
-                .enumerate()
-                .map(|(position, true_at)| {
-                    u64::try_from(position)
-                        .map(|position| {
-                            tl_mltl::PositionObservation::new(position, true_at.clone(), None)
-                        })
-                        .map_err(|_| TlLoweringError::TraceTooLong)
-                })
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            let history = tl_mltl::PositionHistoryDocument::new(
-                "fsl",
-                1,
-                0,
-                through,
-                Some(tl_mltl::ClockBinding::EventPosition),
-                observations,
-            )
-            .map_err(TlLoweringError::History)?;
-            Ok(tl_mltl::evaluate_past(
-                formula,
-                "fsl",
-                &history,
-                at,
-                "fsl",
-                1,
-                tl_mltl::PastEvaluationRelationInput::Original,
-                tl_mltl::PastEvaluationLimits::default(),
-            )
-            .map_err(TlLoweringError::Past)?
-            .verdict)
-        }
-        TlTarget::InfiniteTrace => Err(TlLoweringError::InfiniteNeedsLasso),
+fn infinite_interval(
+    interval: TemporalInterval,
+) -> std::result::Result<DiscreteInterval, TlLoweringError> {
+    match interval {
+        TemporalInterval::Closed(interval) => Ok(shared_interval(interval)),
+        TemporalInterval::Unbounded(_) => Err(TlLoweringError::StepInterval),
     }
 }

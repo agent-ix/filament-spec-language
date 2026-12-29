@@ -8,6 +8,7 @@
 use crate::command_harness::run_file;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+use std::time::Instant;
 
 /// The record of a lowering as its wire value.
 fn json_of(record: &fsl_analyze::tl_lowering_result::TlLoweringRecord) -> Value {
@@ -31,16 +32,13 @@ fn lower_record(
         (None, Some(_)) => fsl_analyze::tl_adapter::TraceForm::Initial,
         (None, None) => fsl_analyze::tl_adapter::TraceForm::Absent,
     };
-    let context = fsl_replay_base::test_support::FixtureContext::new();
-    fsl_analyze::tl_adapter::lower_valuation(
-        valuation,
-        None,
-        mapping,
-        form,
-        context.bounds(),
-        context.storage(),
-    )
-    .expect("the clause lowers")
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    fsl_analyze::tl_adapter::lower_valuation(valuation, None, mapping, form, &mut context)
+        .expect("the clause lowers")
 }
 
 const PAST: &[&str] = &[
@@ -197,6 +195,57 @@ fn the_pre_origin_reading_is_one_reading() {
             value["tl_lowering"]["cross_evaluation"]["agree"], true,
             "{body}"
         );
+    }
+}
+
+/// TL FR-044-AC-10 evidence: measure end-to-end incremental cross-check
+/// overhead against the same native FSL request. The prepared route includes the native run,
+/// then TL lowering, preparation and evaluation; the rows are not equal-work
+/// backend comparisons. The settled native route evaluates the clause once;
+/// the lowering route builds an `ObservedValuation` by seeking each active
+/// position separately, then evaluates all anchors in one prepared TL batch.
+/// The timing table therefore records the cost of that all-activation
+/// cross-check request, while the opt-in phase profile isolates TL work. When
+/// `FSL_TL_PROFILE` is set, each prepared request also performs five verified
+/// warm TL evaluations, so those profiled end-to-end rows are not the ordinary
+/// cross-check overhead.
+#[test]
+#[ignore = "manual end-to-end performance evidence"]
+#[trace("FR-932-AC-2")]
+fn native_and_prepared_temporal_end_to_end_scaling() {
+    let body = "eventually[0,8] holds(c.level = 1)";
+    eprintln!("route,word,first_request_ms,warm_request_median_ms");
+    for length in [32, 128, 512] {
+        let values = vec![1; length];
+        for lowering in [false, true] {
+            let mut elapsed = Vec::with_capacity(6);
+            for _ in 0..6 {
+                let start = Instant::now();
+                let (code, output) = run(body, &values, lowering);
+                elapsed.push(start.elapsed());
+                assert_eq!(code, 0, "length={length} lowering={lowering}: {output}");
+                if lowering {
+                    assert_eq!(
+                        output["tl_lowering"]["cross_evaluation"]["agree"], true,
+                        "prepared TL output agrees with native FSL at length={length}"
+                    );
+                }
+            }
+            let first_request = elapsed[0];
+            let mut warm = elapsed.into_iter().skip(1).collect::<Vec<_>>();
+            warm.sort_unstable();
+            eprintln!(
+                "{}, {}, {}, {}",
+                if lowering {
+                    "fsl-plus-tl-cross-check"
+                } else {
+                    "native-fsl"
+                },
+                length,
+                first_request.as_millis(),
+                warm[warm.len() / 2].as_millis(),
+            );
+        }
     }
 }
 

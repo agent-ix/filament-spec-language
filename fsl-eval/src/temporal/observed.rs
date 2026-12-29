@@ -4346,6 +4346,10 @@ pub fn letters_valuation<L: TemporalLetters>(
         .collect();
     let mut readings = Vec::new();
     let mut activations = Vec::new();
+    #[cfg(feature = "test-support")]
+    let profile_all_anchors = unrolled >= 512 && std::env::var_os("FSL_TL_PROFILE").is_some();
+    #[cfg(feature = "test-support")]
+    let mut native_anchor_evaluation_us = 0_u128;
     // Whether the guard of an `on each ... when` clause holds at each
     // represented position.
     let mut guards = Vec::new();
@@ -4391,6 +4395,8 @@ pub fn letters_valuation<L: TemporalLetters>(
             }
         };
         if active {
+            #[cfg(feature = "test-support")]
+            let evaluation_started = profile_all_anchors.then(std::time::Instant::now);
             let (result, _, _) = super::engine::run_seeking(
                 super::engine::Subject::of_clause(clause),
                 trace,
@@ -4399,8 +4405,21 @@ pub fn letters_valuation<L: TemporalLetters>(
                 letters,
                 ctx,
             );
+            #[cfg(feature = "test-support")]
+            if let Some(started) = evaluation_started {
+                native_anchor_evaluation_us =
+                    native_anchor_evaluation_us.saturating_add(started.elapsed().as_micros());
+            }
             activations.push((position, result.map_err(ValuationStop::Refused)?));
         }
+    }
+    #[cfg(feature = "test-support")]
+    if profile_all_anchors {
+        eprintln!(
+            "native-temporal-profile anchors={} per_anchor_evaluation_us={}",
+            activations.len(),
+            native_anchor_evaluation_us,
+        );
     }
     Ok(ObservedValuation {
         atoms,
