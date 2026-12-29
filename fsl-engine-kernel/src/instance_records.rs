@@ -193,6 +193,7 @@ fn bound(basis: &ProofBasis) -> Option<Bound<'_>> {
         | ProofBasis::Exhaustive
         | ProofBasis::ZoneCertified
         | ProofBasis::ExactValue { .. }
+        | ProofBasis::StationaryExactValue { .. }
         | ProofBasis::ValueBounds { .. }
         | ProofBasis::Inductive { .. }
         | ProofBasis::ClosedForm { .. }

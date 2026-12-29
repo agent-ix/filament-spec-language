@@ -96,8 +96,12 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
         };
         if kind == Capability::ProbabilisticSatisfaction {
             if let Some(options) = selection.options.as_ref().filter(|options| {
-                use crate::exact_probabilistic::manifest::{EXACT_EVIDENCE, EXACT_ROUTE};
-                options.contains_key(EXACT_ROUTE) || options.contains_key(EXACT_EVIDENCE)
+                use crate::exact_probabilistic::manifest::{
+                    EXACT_CHECK, EXACT_EVIDENCE, EXACT_ROUTE,
+                };
+                [EXACT_ROUTE, EXACT_EVIDENCE, EXACT_CHECK]
+                    .iter()
+                    .any(|name| options.contains_key(*name))
             }) {
                 let named = selection.backend.as_deref().map(BackendId::new);
                 if let Some(refused) = unknown_option(
@@ -261,7 +265,7 @@ pub(super) fn item<'a: 'e, 'e>(
             let simulation =
                 super::super::super::request::probability_simulation(&model, &binding, &limits);
             Ok(super::super::super::exact::run_package_exact(
-                selection,
+                selection.clone(),
                 index,
                 crate::exact_probabilistic::ProductRequest {
                     subject: fsl_eval::model_subject::ModelSubject {

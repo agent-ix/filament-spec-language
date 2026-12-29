@@ -501,7 +501,15 @@ pub(super) fn routed_exact_item<'a>(
         en5::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, _output_owner, phases| {
             Ok(run_accounted(
-                selection, index, request, cancel, value, None, None, None, phases,
+                selection.clone(),
+                index,
+                request,
+                cancel,
+                value,
+                None,
+                None,
+                None,
+                phases,
             ))
         },
     )
@@ -3570,11 +3578,12 @@ fn run<'item>(
     accounting: &mut accounting::Capture,
     phases: Option<super::AnalyzePhaseObserver<'item>>,
 ) -> EngineReport {
-    let en5::ExactSelection { route, evidence } = selection;
-    if evidence == en5::ExactEvidence::Stationary
-        || (route == en5::ExactRoute::StationarySurvival && evidence != en5::ExactEvidence::None)
+    let route = selection.route;
+    if (route == en5::ExactRoute::Product
+        && (selection.evidence == en5::ExactEvidence::Stationary || selection.check.is_some()))
+        || (route == en5::ExactRoute::StationarySurvival
+            && selection.evidence == en5::ExactEvidence::Expanded)
     {
-        // The compact FR-412 checker does not yet accept this evidence profile.
         return stationary::unsupported(request.claim);
     }
     // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
@@ -3870,25 +3879,22 @@ fn run_product<'a>(
     let through_answer = super::AnalyzePhase::ExactThroughAnswer.begin(phases);
     let construction = super::AnalyzePhase::ExactProductConstruction.begin(phases);
     if route == en5::ExactRoute::StationarySurvival {
-        let layer =
-            match stationary::build(&cx, request, candidate_budget.as_mut(), exec, accounting) {
-                Ok(layer) => layer,
-                Err(report) => return *report,
-            };
-        return stationary::run(&cx, layer, exec, accounting, construction, through_answer);
+        return stationary::run(
+            &cx,
+            request,
+            selection,
+            candidate_budget.as_mut(),
+            exec,
+            accounting,
+            construction,
+            through_answer,
+        );
     }
     let built = match build_product(&cx, request, candidate_budget.as_mut(), exec, accounting) {
         Ok(built) => built,
         Err(report) => return *report,
     };
-    let built = match resolve_build(
-        &cx,
-        &shape,
-        admitted.stopped,
-        built,
-        exec,
-        accounting,
-    ) {
+    let built = match resolve_build(&cx, &shape, admitted.stopped, built, exec, accounting) {
         Ok(built) => built,
         Err(report) => return *report,
     };
@@ -3985,13 +3991,18 @@ fn run_product<'a>(
 
 /// Publish the solver's exact verdict while the item's value bounds are live.
 #[implements("FR-741-AC-12")]
-fn computed_probability(value: &Rational, verdict: bool, cx: &ProductCx<'_>) -> EngineReport {
+fn computed_probability(
+    value: Rational,
+    verdict: bool,
+    evidence: Option<fsl_replay::StationaryEvidence>,
+    cx: &ProductCx<'_>,
+) -> EngineReport {
     let exec = cx.exec;
-    let value = match exec.kernel(
-        value
-            .checked_copy(exec.bounds(), exec.storage())
-            .and_then(|copy| fsl_replay::ExactRational::new(copy, exec.bounds(), exec.storage())),
-    ) {
+    let value = match exec.kernel(fsl_replay::ExactRational::new(
+        value,
+        exec.bounds(),
+        exec.storage(),
+    )) {
         Ok(exact) => exact,
         Err(error) => {
             return document_failure_at_claim(
@@ -4007,6 +4018,7 @@ fn computed_probability(value: &Rational, verdict: bool, cx: &ProductCx<'_>) -> 
             value,
             verdict,
             findings: [],
+            evidence: evidence.map(std::sync::Arc::new),
         },
     )))
 }

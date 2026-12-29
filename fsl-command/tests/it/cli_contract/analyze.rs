@@ -886,6 +886,128 @@ fn exact_probability_stationary_public_route_reports_true_and_false() {
 }
 
 #[test]
+#[trace("FR-741-AC-12", "FSpec-FR-412-AC-50", "FSpec-FR-520-AC-26")]
+fn exact_probability_stationary_evidence_switches_are_independent() {
+    let (case, path) = no_fault_probability_case(10);
+    let mut request: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    request["request"]["items"][0]["backend"] = json!("en-5");
+    let options = |write: bool, check: Option<&str>| {
+        let mut options = json!({"exact_probability_route": "stationary-survival/v1"});
+        if write {
+            options["exact_probability_evidence"] = json!("stationary-survival/v1");
+        }
+        if let Some(check) = check {
+            options["exact_probability_check"] = json!(check);
+        }
+        options
+    };
+    request["request"]["items"][0]["options"] = options(true, None);
+    let run = run_stationary_case(&case.json("write-only.json", &request));
+    let item = &run.value.as_value()["items"][0];
+    let written = &item["probability_evidence"]["written"];
+    assert_eq!(item["record"]["result"], "computed", "{item}");
+    assert!(
+        item["probability_evidence"].get("checked").is_none(),
+        "{item}"
+    );
+    assert_eq!(
+        written["objective"]["profile"],
+        "filament.probability-objective/stationary-survival/v1"
+    );
+    let certificate =
+        String::from_utf8(fsl_foundation::canonical_json::encode(written).unwrap()).unwrap();
+    let mut false_recurrence = written.clone();
+    false_recurrence["objective"]["recurrence"]["squares"][0] =
+        json!({"numerator":"1","denominator":"1"});
+    let false_recurrence =
+        String::from_utf8(fsl_foundation::canonical_json::encode(&false_recurrence).unwrap())
+            .unwrap();
+
+    for (supplied, required, expected, status) in [
+        (
+            Some(certificate.as_str()),
+            false,
+            "computed",
+            Some("accepted"),
+        ),
+        (Some(certificate.as_str()), true, "proved", Some("accepted")),
+        (None, true, "inconclusive", None),
+        (
+            Some(false_recurrence.as_str()),
+            false,
+            "computed",
+            Some("rejected"),
+        ),
+        (
+            Some(false_recurrence.as_str()),
+            true,
+            "inconclusive",
+            Some("rejected"),
+        ),
+    ] {
+        request["request"]["items"][0]["options"] = options(false, supplied);
+        request["request"]["require_certified"] = json!(required);
+        let run = run_stationary_case(&case.json("selected-check.json", &request));
+        let item = &run.value.as_value()["items"][0];
+        assert_eq!(item["record"]["result"], expected, "{item}");
+        assert!(
+            item["probability_evidence"].get("written").is_none(),
+            "{item}"
+        );
+        assert_eq!(
+            item["probability_evidence"]["checked"]["status"].as_str(),
+            status,
+            "{item}"
+        );
+        if required && status.is_none() {
+            assert_eq!(
+                item["record"]["cause"]["kind"], "proof-not-certified",
+                "{item}"
+            );
+            assert_eq!(
+                item["record"]["cause"]["basis"]["type"], "stationary-exact-value",
+                "{item}"
+            );
+        }
+        if required && status == Some("rejected") {
+            assert_eq!(
+                item["record"]["cause"]["kind"], "certificate-rejected",
+                "{item}"
+            );
+        }
+    }
+
+    let source = std::fs::read_to_string(case.path("workflow.fsl")).unwrap();
+    let changed = source.replace("rational(9999,10000)", "rational(1,1)");
+    assert_ne!(source, changed);
+    case.write("workflow.fsl", changed.as_bytes());
+    request["request"]["require_certified"] = json!(false);
+    request["request"]["items"][0]["options"] = options(true, None);
+    let run = run_stationary_case(&case.json("write-refutation.json", &request));
+    let item = &run.value.as_value()["items"][0];
+    let refutation = &item["probability_evidence"]["written"];
+    let supplied =
+        String::from_utf8(fsl_foundation::canonical_json::encode(refutation).unwrap()).unwrap();
+    request["request"]["require_certified"] = json!(true);
+    request["request"]["items"][0]["options"] = options(false, Some(&supplied));
+    let run = run_stationary_case(&case.json("check-refutation.json", &request));
+    let item = &run.value.as_value()["items"][0];
+    assert_eq!(
+        item["request"]["kind"], "probabilistic-satisfaction",
+        "{item}"
+    );
+    assert_eq!(item["record"]["result"], "refuted", "{item}");
+    assert_eq!(item["record"]["computed"]["verdict"], "refuted", "{item}");
+    assert_eq!(
+        item["probability_evidence"]["checked"]["status"], "accepted",
+        "{item}"
+    );
+    assert!(item.get("counterexample").is_none(), "{item}");
+    assert!(item["record"].get("certification").is_none(), "{item}");
+    fsl_replay::read_outcome_document(&run.value.to_bytes().unwrap()).unwrap();
+}
+
+#[test]
 #[trace("TC-638", "FR-203-AC-42")]
 fn exact_probability_deliver_scheduler_extrema_match_the_field() {
     let (_case, path) = deliver_scheduler_bounds_case();

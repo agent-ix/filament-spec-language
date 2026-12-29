@@ -3,9 +3,15 @@
 
 use super::*;
 use crate::exact_probabilistic::{
-    build_stationary_recurrence, BudgetedProductError, ProbEdge, ProbStateId, StationaryBuild, Q,
+    build_stationary_recurrence, BudgetedProductError, ProbEdge, ProbKey, ProbStateId,
+    StationaryBuild,
 };
-use filament_exact::{Integer, IntegerArithmetic};
+use filament_exact::{
+    evaluate_rational_arithmetic, order_numbers, Bounds, Integer, OrderedOperands,
+    OrderingOperator, RationalArithmetic,
+};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_replay::stationary_probability_certificate::{self as certificate, StationarySubject};
 
 pub(super) fn unsupported(claim: fsl_replay::ClaimRef<'_>) -> EngineReport {
     unsupported_graph_failure(
@@ -31,7 +37,7 @@ fn transfer(
     edges: &[ProbEdge],
     fault: ProbStateId,
     exec: &ItemExec<'_>,
-) -> Result<Option<Q>, Fail> {
+) -> Result<Option<Rational>, Fail> {
     let [a, b, c, d] = edges else {
         return Ok(None);
     };
@@ -78,37 +84,41 @@ fn transfer(
     let (Some(survive), Some(fail)) = (healthy, failed) else {
         return Ok(None);
     };
-    if exec.add(survive, fail)? != exec.small(1, 2)? {
+    let add = |left, right| {
+        exec.finish(evaluate_rational_arithmetic(
+            RationalArithmetic::Add(left, right),
+            None,
+            exec.bounds(),
+        ))
+    };
+    if add(survive, fail)? != rational(1, 2, exec.bounds()).map_err(|stop| exec.fail(stop))? {
         return Ok(None);
     }
-    let base = exec.add(survive, survive)?;
+    let base = add(survive, survive)?;
     // The studied normalization and cross-cancellation template is specific
     // to this source-derived pair. Other rational powers remain unqualified.
-    Ok((base == exec.small(9_999_999, 10_000_000)?).then_some(base))
+    Ok((base == survival(exec.bounds()).map_err(|stop| exec.fail(stop))?).then_some(base))
 }
 
-fn multiply(exec: &ItemExec<'_>, a: &Integer, b: &Integer) -> Result<Integer, Fail> {
-    exec.integer_arithmetic(IntegerArithmetic::Multiply(a, b))
+fn rational(
+    numerator: i64,
+    denominator: i64,
+    bounds: &Bounds,
+) -> Result<Rational, filament_exact::Stop> {
+    Rational::from_parts(
+        &Integer::from(numerator),
+        &Integer::from(denominator),
+        bounds,
+    )
 }
 
-// Base is already reduced. Square each component and, for a set bit,
-// multiply it by the corresponding base component. Normalize only once.
-fn power(base: &Rational, n: u64, exec: &ItemExec<'_>) -> Result<Q, Fail> {
+fn survival(bounds: &Bounds) -> Result<Rational, filament_exact::Stop> {
+    rational(9_999_999, 10_000_000, bounds)
+}
+
+fn power(base: &Rational, n: u64, exec: &ItemExec<'_>) -> Result<Rational, Fail> {
     exec.poll().map_err(Fail::Stopped)?;
-    if n == 0 {
-        return exec.one();
-    }
-    let mut numerator = exec.copy_integer(base.numerator())?;
-    let mut denominator = exec.copy_integer(base.denominator())?;
-    for bit in (0..n.ilog2()).rev() {
-        numerator = multiply(exec, &numerator, &numerator)?;
-        denominator = multiply(exec, &denominator, &denominator)?;
-        if n & (1_u64 << bit) != 0 {
-            numerator = multiply(exec, &numerator, base.numerator())?;
-            denominator = multiply(exec, &denominator, base.denominator())?;
-        }
-    }
-    exec.ratio(&numerator, &denominator)
+    exec.kernel(base.pow(&Integer::from(n), exec.bounds()))
 }
 
 #[implements("FR-741-AC-12", "FR-741-AC-18")]
@@ -144,7 +154,9 @@ pub(super) fn build<'a>(
 #[implements("FR-741-AC-12", "FR-741-AC-18")]
 pub(super) fn run<'a>(
     cx: &ProductCx<'a>,
-    layer: StationaryBuild,
+    request: ProductRequest<'a>,
+    selection: en5::ExactSelection,
+    mut candidate: Option<&mut candidate::CandidateBudget<'_, '_>>,
     exec: &'a ItemExec<'a>,
     accounting: &mut accounting::Capture,
     construction: Option<super::super::AnalyzePhaseInterval<'_>>,
@@ -154,12 +166,47 @@ pub(super) fn run<'a>(
         return unsupported(cx.claim);
     };
     let failure = |error| document_failure_at_claim(error, cx.subject(), cx.claim, exec);
-    let (edges, fault, initially_false) = match layer {
+    let Some(identity) = candidate.as_ref().map(|candidate| candidate.identity) else {
+        return unsupported(cx.claim);
+    };
+    let supplied = match selection.check.as_ref() {
+        Some(bytes) => {
+            let proof_bounds = request
+                .subject
+                .proof_bounds
+                .iter()
+                .map(|bound| bound.checked_copy(exec.bounds(), exec.storage()))
+                .collect::<Result<Vec<_>, _>>();
+            let proof_bounds = match exec.kernel(proof_bounds) {
+                Ok(bounds) => bounds,
+                Err(error) => return failure(candidate::arithmetic_error(error)),
+            };
+            Some((
+                bytes.as_bytes(),
+                ProductRequest {
+                    subject: fsl_eval::model_subject::ModelSubject {
+                        simulation: request.subject.simulation.clone(),
+                        proof_bounds,
+                    },
+                    claim: request.claim,
+                    limits: request.limits,
+                },
+            ))
+        }
+        None => None,
+    };
+    let layer = match build(cx, request, candidate.as_deref_mut(), exec, accounting) {
+        Ok(layer) => layer,
+        Err(report) => return *report,
+    };
+    let (edges, fault, initially_false, root, monitor) = match layer {
         StationaryBuild::Layer {
             edges,
             fault,
             initially_false,
-        } => (edges, fault, initially_false),
+            root,
+            monitor,
+        } => (edges, fault, initially_false, root, monitor),
         StationaryBuild::StateLimit => return max_states_limit(&cx.limits, cx.subject(), exec),
         StationaryBuild::Undefined(path, monitor) => {
             return undefined::run(
@@ -183,7 +230,7 @@ pub(super) fn run<'a>(
             Ok(None) => return unsupported(cx.claim),
             Err(error) => return failure(candidate::arithmetic_error(error)),
         },
-        None if n == 0 || initially_false => match exec.one() {
+        None if n == 0 || initially_false => match exec.kernel(rational(1, 1, exec.bounds())) {
             Ok(one) => one,
             Err(error) => return failure(candidate::arithmetic_error(error)),
         },
@@ -202,7 +249,7 @@ pub(super) fn run<'a>(
         return rational_bits_limit(&cx.limits, cx.subject(), exec);
     }
     let solved = if initially_false {
-        exec.zero()
+        exec.kernel(rational(0, 1, exec.bounds()))
     } else {
         power(&base, n, exec)
     };
@@ -213,20 +260,285 @@ pub(super) fn run<'a>(
     if value.max_part_bits() > max_bits {
         return rational_bits_limit(&cx.limits, cx.subject(), exec);
     }
-    drop(solving);
     let ProbForm::Probability { bound, .. } = &cx.claim.form() else {
         return unsupported(cx.claim);
     };
-    let satisfies = match bound {
-        Bound::AtLeast(bound) => exec.ge(&value, bound),
-        Bound::AtMost(bound) => exec.le(&value, bound),
+    let (operator, limit) = match bound {
+        Bound::AtLeast(bound) => (OrderingOperator::GreaterOrEqual, bound),
+        Bound::AtMost(bound) => (OrderingOperator::LessOrEqual, bound),
     };
+    let satisfies = exec.finish(order_numbers(
+        operator,
+        OrderedOperands::Rationals(&value, limit),
+        exec.bounds(),
+    ));
     let holds = match satisfies {
         Ok(holds) => holds,
         Err(error) => return failure(candidate::arithmetic_error(error)),
     };
+    drop(solving);
     drop(through_answer);
-    computed_probability(&value, holds, cx)
+    let writing = (selection.evidence == en5::ExactEvidence::Stationary).then_some((
+        root,
+        monitor,
+        &value,
+        &base,
+        initially_false,
+    ));
+    let evidence = if writing.is_some() || supplied.is_some() {
+        Some(evidence(
+            cx,
+            identity,
+            n,
+            (&value, holds),
+            writing,
+            supplied,
+        ))
+    } else {
+        None
+    };
+    computed_probability(value, holds, evidence, cx)
+}
+
+type Writing<'a> = (
+    Box<ProbKey>,
+    Option<PropertyMonitor>,
+    &'a Rational,
+    &'a Rational,
+    bool,
+);
+
+fn evidence(
+    cx: &ProductCx<'_>,
+    limits: IdentityLimits,
+    horizon: u64,
+    computed: (&Rational, bool),
+    writing: Option<Writing<'_>>,
+    supplied: Option<(&[u8], ProductRequest<'_>)>,
+) -> fsl_replay::StationaryEvidence {
+    let mut result = fsl_replay::StationaryEvidence {
+        written: None,
+        write_failure: None,
+        checked: None,
+        initial_binding: None,
+    };
+    let Ok(item) = crate::engine_kernel::claim_identity::claim_identity(cx.claim) else {
+        result.write_failure = writing.is_some().then_some("claim-identity");
+        result.checked = supplied
+            .is_some()
+            .then_some(rejected("malformed", "identity"));
+        return result;
+    };
+    if let Some((root, monitor, value, base, initially_false)) = writing {
+        let _phase = super::super::AnalyzePhase::ExactEvidence.begin(cx.phases);
+        let terminal_base = (horizon == 0 || initially_false).then(|| survival(cx.exec.bounds()));
+        let survival = match terminal_base.as_ref() {
+            None => Some(base),
+            Some(Ok(value)) => Some(value),
+            Some(Err(_)) => None,
+        };
+        if let (Some((root, _)), Some(survival)) =
+            (certificate_root(cx, &root, monitor, cx.exec), survival)
+        {
+            let subject = StationarySubject {
+                identity: &item,
+                root: &root,
+                horizon,
+                initially_holds: !initially_false,
+                survival,
+            };
+            match certificate::write(
+                &subject,
+                value,
+                cx.limits
+                    .document
+                    .bytes
+                    .min(cx.limits.document.storage_bytes),
+                cx.exec.bounds(),
+                cx.exec.storage(),
+            ) {
+                Ok(document) => result.written = Some(document),
+                Err(_) => result.write_failure = Some("evidence-writing-stopped"),
+            }
+        } else {
+            result.write_failure = Some("product-key");
+        }
+    }
+    if let Some((bytes, request)) = supplied {
+        let _phase = super::super::AnalyzePhase::IndependentChecking.begin(cx.phases);
+        result.checked = Some(check_supplied(
+            cx,
+            request,
+            limits,
+            &item,
+            horizon,
+            bytes,
+            computed,
+            &mut result.initial_binding,
+        ));
+    }
+    result
+}
+
+fn rejected(rule: &'static str, member: &'static str) -> fsl_replay::StationaryEvidenceCheck {
+    fsl_replay::StationaryEvidenceCheck::Rejected {
+        rule,
+        at: fsl_replay::StationaryEvidenceLocus::Member { member },
+    }
+}
+
+fn certificate_root(
+    cx: &ProductCx<'_>,
+    root: &ProbKey,
+    monitor: Option<PropertyMonitor>,
+    exec: &ItemExec<'_>,
+) -> Option<(ProbabilityProductKey, Option<ObjectReference>)> {
+    let ProbForm::Probability {
+        event: Event::Formula { formula, .. },
+        ..
+    } = cx.claim.form()
+    else {
+        return None;
+    };
+    let model = ModelSystem::new(cx.simulation.clone(), &mut exec.ctx_mut()).ok()?;
+    let bindings = claim_subject::claim_bindings(&model, cx.claim, exec).ok()?;
+    let binding = match (root.binding.as_ref(), bindings.as_slice()) {
+        (None, []) => None,
+        (Some(key), [binding]) if key == &binding.instance => Some(&binding.reference),
+        _ => return None,
+    };
+    let monitor = qualified_monitor(cx, formula, monitor?, binding).ok()?;
+    let key = bounded_product_key(
+        root,
+        binding,
+        &monitor,
+        fsl_replay::ProbabilityDocumentIoLimits {
+            bytes: cx.limits.document.bytes,
+            storage_bytes: cx.limits.document.storage_bytes,
+        },
+        cx.cancel,
+    )
+    .ok()?;
+    Some((key, binding.cloned()))
+}
+
+fn check_supplied(
+    cx: &ProductCx<'_>,
+    request: ProductRequest<'_>,
+    limits: IdentityLimits,
+    identity: &fsl_package_base::ObligationIdentity,
+    horizon: u64,
+    bytes: &[u8],
+    computed: (&Rational, bool),
+    initial_binding: &mut Option<ObjectReference>,
+) -> fsl_replay::StationaryEvidenceCheck {
+    use certificate::StationaryCertificateError::{Bytes, Inequality, Malformed, Stopped};
+    use fsl_replay::StationaryEvidenceCheck::{Accepted, Incomplete, Rejected};
+
+    let mut values = *cx.exec.bounds().limits();
+    values.integer_bits = values.integer_bits.min(cx.limits.max_rational_bits);
+    let bounds = fsl_replay_spine::route::route_bounds(values, cx.cancel);
+    let storage_bytes = cx.limits.document.storage_bytes;
+    let context = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            builder_bytes: storage_bytes,
+            pending_bytes: storage_bytes,
+        },
+    );
+    let exec = ItemExec::new(context, cx.limits.max_state_edge_visits);
+    let layer = build_stationary_recurrence(
+        request,
+        limits,
+        &exec,
+        cx.cancel,
+        candidate::NativeProbabilityOperations,
+    );
+    let (root, monitor, edges, fault, initially_false) = match layer {
+        Ok(StationaryBuild::Layer {
+            root,
+            monitor,
+            edges,
+            fault,
+            initially_false,
+        }) => (root, monitor, edges, fault, initially_false),
+        Ok(StationaryBuild::Unsupported) => return rejected("malformed", "objective"),
+        _ => return Incomplete,
+    };
+    let survival = match fault {
+        Some(fault) => {
+            // The source layer has admitted both distributions and the full
+            // healthy and failed successors. Derive survival from its
+            // admitted edges, independently of the producer's transfer.
+            let Ok(zero) = rational(0, 1, &bounds) else {
+                return Incomplete;
+            };
+            let total = edges
+                .iter()
+                .filter(|edge| edge.to != fault)
+                .try_fold(zero, |sum, edge| {
+                    match evaluate_rational_arithmetic(
+                        RationalArithmetic::Add(&sum, &edge.probability),
+                        None,
+                        &bounds,
+                    ) {
+                        filament_exact::Outcome::Completed(value) => Ok(value),
+                        filament_exact::Outcome::Stopped(stop) => Err(stop),
+                    }
+                });
+            match total {
+                Ok(survival) => survival,
+                Err(_) => return Incomplete,
+            }
+        }
+        None if initially_false || horizon == 0 => match survival(&bounds) {
+            Ok(survival) => survival,
+            Err(_) => return Incomplete,
+        },
+        None => return rejected("malformed", "objective"),
+    };
+    let Some((root, binding)) = certificate_root(cx, &root, monitor, &exec) else {
+        return Incomplete;
+    };
+    let source = StationarySubject {
+        identity,
+        root: &root,
+        horizon,
+        initially_holds: !initially_false,
+        survival: &survival,
+    };
+    match certificate::check(
+        bytes,
+        &source,
+        cx.limits.document.bytes,
+        &bounds,
+        exec.storage(),
+    ) {
+        Ok(root) if root == *computed.0 => {
+            let ProbForm::Probability { bound, .. } = &cx.claim.form() else {
+                return Incomplete;
+            };
+            let (operator, limit) = match bound {
+                Bound::AtLeast(bound) => (OrderingOperator::GreaterOrEqual, bound),
+                Bound::AtMost(bound) => (OrderingOperator::LessOrEqual, bound),
+            };
+            match order_numbers(operator, OrderedOperands::Rationals(&root, limit), &bounds) {
+                filament_exact::Outcome::Completed(verdict) if verdict == computed.1 => {}
+                _ => return Incomplete,
+            }
+            *initial_binding = binding;
+            Accepted
+        }
+        Ok(_) => Incomplete,
+        Err(Malformed(member)) => rejected("malformed", member),
+        Err(Inequality) => Rejected {
+            rule: "inequality-fails",
+            at: fsl_replay::StationaryEvidenceLocus::Product {
+                product_key: certificate::root_text(&root),
+            },
+        },
+        Err(Bytes | Stopped(_)) => Incomplete,
+    }
 }
 
 #[cfg(test)]
@@ -240,12 +552,12 @@ mod tests {
     fn stationary_power_matches_exact_components_across_the_ladder() {
         let bounds = ItemBounds::new(&ExactProbLimits::default(), &Cancel::new());
         let item = bounds.exec();
-        let base = item.small(9_999_999, 10_000_000).expect("base");
+        let base = survival(item.bounds()).expect("base");
         for n in [0_u64, 1, 10, 100, 300, 1000] {
             let expected = base
-                .pow(&Integer::from(n), item.bounds(), item.storage())
+                .pow(&Integer::from(n), item.bounds())
                 .expect("reference power");
-            assert_eq!(*power(&base, n, &item).expect("stationary power"), expected);
+            assert_eq!(power(&base, n, &item).expect("stationary power"), expected);
         }
     }
 
@@ -255,7 +567,7 @@ mod tests {
         let cancel = Cancel::new();
         let bounds = ItemBounds::new(&ExactProbLimits::default(), &cancel);
         let item = bounds.exec();
-        let base = item.small(9_999_999, 10_000_000).expect("base");
+        let base = survival(item.bounds()).expect("base");
         cancel.cancel(filament_exact::CancelCause::Requested);
         assert!(matches!(power(&base, 1000, &item), Err(Fail::Stopped(_))));
     }

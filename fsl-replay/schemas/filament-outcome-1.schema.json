@@ -384,10 +384,29 @@
     "computedProbabilityResult": {
       "required": ["result", "computed"],
       "properties": {
-        "result": {"const": "computed"},
+        "result": {"enum": ["computed", "refuted"]},
         "computed": {"$ref": "#/$defs/computedProbability"}
       },
       "not": {"anyOf": [{"required": ["basis"]}, {"required": ["certification"]}, {"required": ["certificate"]}, {"required": ["counterexample"]}, {"required": ["cause"]}]}
+    },
+    "stationaryEvidence": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "written": {"type": "object", "required": ["identity", "kind", "objective", "values"]},
+        "write_failure": {"enum": ["claim-identity", "product-key", "evidence-writing-stopped"]},
+        "checked": {
+          "oneOf": [
+            {"type": "object", "required": ["status"], "properties": {"status": {"enum": ["accepted", "incomplete"]}}, "additionalProperties": false},
+            {"type": "object", "required": ["status", "rule", "at"], "properties": {"status": {"const": "rejected"}, "rule": {"enum": ["malformed", "inequality-fails"]}, "at": {"oneOf": [
+              {"type": "object", "required": ["member"], "properties": {"member": {"type": "string"}}, "additionalProperties": false},
+              {"type": "object", "required": ["product_key"], "properties": {"product_key": {"type": "string"}}, "additionalProperties": false}
+            ]}}, "additionalProperties": false}
+          ]
+        }
+      },
+      "not": {"required": ["written", "write_failure"]},
+      "additionalProperties": false
     },
     "item": {
       "type": "object",
@@ -405,6 +424,7 @@
           }
         },
         "recording": {"$ref": "#/$defs/recordingIdentity"},
+        "probability_evidence": {"$ref": "#/$defs/stationaryEvidence"},
         "request_index": {"type": "integer", "minimum": 0},
         "result": {"type": "string"},
         "category": {"type": "string"},
@@ -414,7 +434,7 @@
       "allOf": [
         {"if": {"required": ["result"], "properties": {"result": {"const": "computed"}}}, "then": {"$ref": "#/$defs/computedProbabilityResult"}, "else": {"not": {"required": ["computed"]}}},
         {
-          "if": {"required": ["record"], "properties": {"record": {"required": ["result"], "properties": {"result": {"const": "computed"}}}}},
+          "if": {"required": ["record"], "properties": {"record": {"anyOf": [{"required": ["computed"]}, {"required": ["result"], "properties": {"result": {"const": "computed"}}}]}}},
           "then": {
             "required": ["request", "axes"],
             "properties": {
@@ -438,7 +458,8 @@
             "if": {"properties": {"record": {"properties": {"computed": {"properties": {"verdict": {"const": "proved"}}}}}}},
             "then": {"properties": {"category": {"const": "success"}, "axes": {"properties": {"truth": {"const": "true"}}}}},
             "else": {"properties": {"category": {"const": "violation"}, "axes": {"properties": {"truth": {"const": "false"}}}}}
-          }
+          },
+          "else": {"properties": {"record": {"not": {"required": ["computed"]}}}}
         },
         {"if": {"anyOf": [{"required": ["obligations"]}, {"required": ["closure"], "properties": {"closure": {"required": ["producer"], "properties": {"producer": {"const": "recording"}}}}}, {"required": ["global"]}, {"required": ["max_messages"]}, {"required": ["projections"]}, {"required": ["prefixes"]}, {"required": ["instance_recovery"]}], "not": {"$ref": "#/$defs/explorationConformance"}}, "then": {"$ref": "#/$defs/recordingPayload"}},
         {"if": {"required": ["record"], "properties": {"record": {"required": ["producer_stop"], "properties": {"producer_stop": {"const": "source-use"}}}}}, "then": {"anyOf": [{"required": ["cause"], "properties": {"cause": {"$ref": "#/$defs/sourceUseCause"}}}, {"required": ["record"], "properties": {"record": {"required": ["cause"], "properties": {"cause": {"$ref": "#/$defs/sourceUseCause"}}}}}]}},

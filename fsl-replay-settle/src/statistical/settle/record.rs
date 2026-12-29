@@ -92,6 +92,7 @@ impl StatisticalRecord {
             TerminalValue::Proved { .. }
             | TerminalValue::ProofView(_)
             | TerminalValue::Computed(_)
+            | TerminalValue::CheckedStationary { .. }
             | TerminalValue::Tested
             | TerminalValue::Refuted
             | TerminalValue::Declined { .. }

@@ -7,7 +7,7 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use crate::outcome::call_record::CallIncomplete;
-use crate::proof_result::{ProofBasis, TerminalValue};
+use crate::proof_result::{ProofBasis, StationarySettlement, TerminalValue};
 
 /// Why a value-validity evaluation stopped.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -133,6 +133,12 @@ impl ItemLabel {
             | TerminalValue::ToolFailed(_) => Self::Failed,
             TerminalValue::Measured(_) => Self::Measured,
             TerminalValue::Computed(_) => Self::Computed,
+            TerminalValue::CheckedStationary { settlement, .. } => match settlement {
+                StationarySettlement::Proved { .. } => Self::Proved,
+                StationarySettlement::Refuted => Self::Refuted,
+                StationarySettlement::Rejected(_) => Self::Inconclusive,
+                StationarySettlement::Incomplete => Self::Incomplete,
+            },
         }
     }
 }

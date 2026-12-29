@@ -727,6 +727,12 @@ fn status(record: &TerminalRecord) -> PlanStatus {
             TerminalValue::Refuted => PlanStatus::Refuted,
             TerminalValue::Tested => PlanStatus::Tested,
             TerminalValue::Computed(_) => PlanStatus::Inconclusive,
+            TerminalValue::CheckedStationary { settlement, .. } => match settlement {
+                fsl_replay::StationarySettlement::Proved { .. } => PlanStatus::Proved,
+                fsl_replay::StationarySettlement::Refuted => PlanStatus::Refuted,
+                fsl_replay::StationarySettlement::Rejected(_) => PlanStatus::Inconclusive,
+                fsl_replay::StationarySettlement::Incomplete => PlanStatus::Incomplete,
+            },
             TerminalValue::Measured(verdict) => PlanStatus::Measured(match verdict.decision {
                 fsl_replay::statistical::Decision::Accepted => PlanDecision::Accepted,
                 fsl_replay::statistical::Decision::Rejected => PlanDecision::Rejected,

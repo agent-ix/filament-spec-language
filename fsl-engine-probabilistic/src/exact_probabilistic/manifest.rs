@@ -26,6 +26,8 @@ pub const BACKEND_ID: &str = "en-5";
 pub const EXACT_ROUTE: &str = "exact_probability_route";
 /// Per-item opt-in to independent checking and evidence.
 pub const EXACT_EVIDENCE: &str = "exact_probability_evidence";
+/// Supplied canonical compact certificate, in the request's string options.
+pub const EXACT_CHECK: &str = "exact_probability_check";
 /// The expanded probability certificate form.
 pub const EXPANDED: &str = "expanded";
 /// Existing explicit product route.
@@ -81,12 +83,14 @@ impl ExactEvidence {
 }
 
 /// Execution and evidence selected for one exact item.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ExactSelection {
     /// Construction and solve route.
     pub route: ExactRoute,
     /// Optional certificate form.
     pub evidence: ExactEvidence,
+    /// An independent check of the supplied canonical JSON, if requested.
+    pub check: Option<std::sync::Arc<str>>,
 }
 
 impl ExactSelection {
@@ -94,6 +98,7 @@ impl ExactSelection {
     pub const EXPANDED_PRODUCT: Self = Self {
         route: ExactRoute::Product,
         evidence: ExactEvidence::Expanded,
+        check: None,
     };
 
     /// Read both item option selectors.
@@ -102,6 +107,10 @@ impl ExactSelection {
         Some(Self {
             route: ExactRoute::read(options.get(EXACT_ROUTE).map(String::as_str))?,
             evidence: ExactEvidence::read(options.get(EXACT_EVIDENCE).map(String::as_str))?,
+            check: options
+                .get(EXACT_CHECK)
+                .filter(|value| !value.is_empty())
+                .map(|value| value.as_str().into()),
         })
     }
 }
@@ -145,7 +154,10 @@ pub fn descriptor(origin: ProviderOrigin) -> Result<BackendDescriptor, Registrat
     )
     .map(|descriptor| {
         descriptor
-            .with_options([(EXACT_ROUTE.to_owned(), PRODUCT.to_owned())])
+            .with_options([
+                (EXACT_ROUTE.to_owned(), PRODUCT.to_owned()),
+                (EXACT_CHECK.to_owned(), String::new()),
+            ])
             .with_option_values(
                 EXACT_EVIDENCE,
                 [EXPANDED.to_owned(), STATIONARY_SURVIVAL.to_owned()],

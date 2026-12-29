@@ -184,6 +184,8 @@ pub enum StationaryBuild {
     /// Closed healthy and fault successors in the source's original order.
     Layer {
         initially_false: bool,
+        root: Box<ProbKey>,
+        monitor: Option<Monitor<PropertyAutomaton>>,
         edges: Vec<ProbEdge>,
         fault: Option<ProbStateId>,
     },
@@ -236,8 +238,13 @@ pub fn build_stationary_recurrence<'i, N: ProbabilityOperations>(
             let initially_false = product
                 .decided
                 .contains(&(ProbStateId(0), super::MonitorVerdict::Reject));
+            let Some(root) = product.states.into_iter().next() else {
+                return Ok(StationaryBuild::Unsupported);
+            };
             StationaryBuild::Layer {
                 initially_false,
+                root: Box::new(root),
+                monitor,
                 edges: product.edges,
                 fault,
             }

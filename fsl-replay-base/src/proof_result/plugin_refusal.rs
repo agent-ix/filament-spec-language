@@ -178,6 +178,7 @@ impl<A> super::TerminalStorage<A> {
             ProofBasis::Checks { .. }
             | ProofBasis::ClosedForm { .. }
             | ProofBasis::ExactValue { .. }
+            | ProofBasis::StationaryExactValue { .. }
             | ProofBasis::ValueBounds { .. }
             | ProofBasis::ZoneCertified
             | ProofBasis::Witness { .. } => {

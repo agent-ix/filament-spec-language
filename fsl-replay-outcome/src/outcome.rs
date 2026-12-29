@@ -3840,6 +3840,10 @@ impl OutcomeItem {
             | TerminalValue::ProofView(_) => value
                 .inconclusive_cause()
                 .map(|cause| ItemCause::inconclusive_with_basis(&cause, preparation)),
+            TerminalValue::CheckedStationary { .. } => value
+                .inconclusive_cause()
+                .map(|cause| ItemCause::inconclusive_with_basis(&cause, preparation))
+                .or_else(|| value.incomplete_cause().map(incomplete_item_cause)),
             TerminalValue::Computed(_) => None,
             TerminalValue::Proved { .. } | TerminalValue::Tested | TerminalValue::Refuted => None,
             TerminalValue::Unsupported(UnavailabilityCause::Disposition) => None,
@@ -4014,6 +4018,7 @@ impl OutcomeItem {
             TerminalValue::Shared(_) => unreachable!("record.value resolves shared storage"),
             TerminalValue::Measured(verdict) => Some(measured(verdict).0),
             TerminalValue::Computed(_) => None,
+            TerminalValue::CheckedStationary { .. } => None,
             TerminalValue::Proved { .. }
             | TerminalValue::ProofView(_)
             | TerminalValue::Tested
@@ -4105,6 +4110,11 @@ impl OutcomeItem {
                     value,
                     TerminalValue::Unsupported(UnavailabilityCause::Disposition)
                         | TerminalValue::Computed(_)
+                        | TerminalValue::CheckedStationary {
+                            settlement:
+                                fsl_replay_base::proof_result::StationarySettlement::Refuted,
+                            ..
+                        }
                 ) {
                 ItemCauseMember::Omitted {}
             } else {
@@ -4129,6 +4139,10 @@ impl OutcomeItem {
             verdict,
             computed: match value {
                 TerminalValue::Computed(result) => Some(result.clone()),
+                TerminalValue::CheckedStationary {
+                    computed,
+                    settlement: fsl_replay_base::proof_result::StationarySettlement::Refuted,
+                } => Some(computed.clone()),
                 _ => None,
             },
             notes,

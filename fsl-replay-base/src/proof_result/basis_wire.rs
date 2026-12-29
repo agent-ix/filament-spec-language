@@ -22,6 +22,9 @@ enum BasisWire<'a, E> {
         entries: &'a [ExactEntry],
         reductions: &'a [AppliedReduction],
     },
+    StationaryExactValue {
+        value: &'a ExactRational,
+    },
     ValueBounds {
         lower: &'a ExactRational,
         upper: &'a ExactBound,
@@ -71,6 +74,9 @@ impl Serialize for ProofBasis {
                 value,
                 entries,
                 reductions,
+            },
+            Self::StationaryExactValue { computed } => BasisWire::StationaryExactValue {
+                value: &computed.value,
             },
             Self::ValueBounds {
                 lower,

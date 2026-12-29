@@ -7,7 +7,7 @@
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
-use super::{SettlementBasis, TerminalValue};
+use super::{SettlementBasis, StationarySettlement, TerminalValue};
 
 /// Whether the obligation was activated (FR-516 `activation`).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -113,6 +113,24 @@ impl OutcomeAxes {
                 }),
                 SettlementBasis::ClosedScope,
             ),
+            TerminalValue::CheckedStationary { settlement, .. } => match settlement {
+                StationarySettlement::Proved { .. } => active(
+                    ExecutionAxis::Completed,
+                    Some(TruthAxis::True),
+                    SettlementBasis::ClosedScope,
+                ),
+                StationarySettlement::Refuted => active(
+                    ExecutionAxis::Completed,
+                    Some(TruthAxis::False),
+                    SettlementBasis::ClosedScope,
+                ),
+                StationarySettlement::Rejected(_) => {
+                    active(ExecutionAxis::Completed, None, SettlementBasis::Unsettled)
+                }
+                StationarySettlement::Incomplete => {
+                    active(ExecutionAxis::Failed, None, SettlementBasis::Unsettled)
+                }
+            },
             TerminalValue::Refuted => active(
                 ExecutionAxis::Completed,
                 Some(TruthAxis::False),

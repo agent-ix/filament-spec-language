@@ -822,6 +822,7 @@ fn read_computed_probability(
         value,
         verdict,
         findings: [],
+        evidence: None,
     };
     let record =
         TerminalRecord::computed_probability(RequestIndex::new(index), backend.clone(), result);

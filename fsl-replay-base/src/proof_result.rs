@@ -172,6 +172,11 @@ pub enum ProofBasis {
         /// The reductions used by the run.
         reductions: Vec<AppliedReduction>,
     },
+    /// The stationary exact value carried with certification policy.
+    StationaryExactValue {
+        /// Retained stationary computation and any separately requested evidence.
+        computed: std::sync::Arc<ComputedProbability>,
+    },
     /// FR-203/FR-1042: a checked value interval, or a partial lower proof with
     /// the objective's least upper bound.
     ValueBounds {
@@ -287,6 +292,77 @@ pub struct ComputedProbability {
     pub verdict: bool,
     /// A completed stationary solve has no item findings.
     pub findings: [(); 0],
+    /// Results of explicitly requested evidence work, transported separately.
+    #[serde(skip)]
+    pub evidence: Option<std::sync::Arc<StationaryEvidence>>,
+}
+
+/// Stationary evidence work requested independently of the computed result.
+#[derive(Debug, Eq, PartialEq, Serialize)]
+pub struct StationaryEvidence {
+    /// Canonical compact document written on request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub written: Option<serde_json::Value>,
+    /// A requested document that could not be written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub write_failure: Option<&'static str>,
+    /// Disposition of a check of supplied evidence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked: Option<StationaryEvidenceCheck>,
+    /// Original initial binding retained by an accepted supplied check.
+    #[serde(skip)]
+    pub initial_binding: Option<ObjectReference>,
+}
+
+/// The result of independently verifying a supplied compact certificate.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub enum StationaryEvidenceCheck {
+    /// The independent checker verified the supplied recurrence and root.
+    Accepted,
+    /// The independent checker rejected the supplied recurrence.
+    Rejected {
+        /// Why the evidence did not verify.
+        rule: &'static str,
+        /// The owning member or the complete initial product key.
+        at: StationaryEvidenceLocus,
+    },
+    /// A resource bound or cancellation stopped the supplied check.
+    Incomplete,
+}
+
+/// A compact certificate's malformed member or exact equation locus.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum StationaryEvidenceLocus {
+    /// The owning certificate member.
+    Member {
+        /// FR-331 member name.
+        member: &'static str,
+    },
+    /// The complete initial product key.
+    Product {
+        /// Canonical FR-411 key bytes in unpadded base64url.
+        product_key: String,
+    },
+}
+
+/// Certified-policy disposition of explicitly checked stationary evidence.
+#[derive(Debug)]
+pub enum StationarySettlement {
+    /// The checked probability meets the authored bound.
+    Proved {
+        /// The checked exact value.
+        basis: Box<ProofBasis>,
+        /// The effective certification of this proof.
+        certification: Certification,
+    },
+    /// The checked probability misses the bound.
+    Refuted,
+    /// The supplied evidence does not verify.
+    Rejected(InconclusiveCause),
+    /// A resource bound stopped independent checking.
+    Incomplete,
 }
 
 fn write_computed_verdict<S: serde::Serializer>(
@@ -1737,6 +1813,13 @@ pub enum TerminalValue {
     Measured(Box<StatisticalVerdict>),
     /// An exact solver verdict with no independent verification.
     Computed(std::sync::Arc<ComputedProbability>),
+    /// A stationary verdict whose supplied certificate verified.
+    CheckedStationary {
+        /// The exact result and selected evidence work.
+        computed: std::sync::Arc<ComputedProbability>,
+        /// Settlement under the request's certification policy.
+        settlement: StationarySettlement,
+    },
 }
 
 /// FR-331's stable cause for a model-check scratch-store failure.
@@ -1763,6 +1846,23 @@ impl ReportedInconclusiveCause<'_> {
 }
 
 impl TerminalValue {
+    /// The explicitly requested stationary evidence outcome beside this result.
+    pub fn stationary_evidence(&self) -> Option<&StationaryEvidence> {
+        let computed = match self.native_value() {
+            Self::Computed(computed) | Self::CheckedStationary { computed, .. } => computed,
+            Self::Inconclusive(InconclusiveCause::ProofNotCertified {
+                basis: Some(basis), ..
+            }) => {
+                let ProofBasis::StationaryExactValue { computed } = basis.as_ref() else {
+                    return None;
+                };
+                computed
+            }
+            _ => return None,
+        };
+        computed.evidence.as_deref()
+    }
+
     /// Borrow the effective storage through shared handles. A proof-cap leaf
     /// remains visible; proof_view supplies its basis and effective certification.
     #[implements("FSpec-FR-331-AC-87")]
@@ -1823,6 +1923,7 @@ impl TerminalValue {
                     | ProofBasis::Inductive { .. }
                     | ProofBasis::ClosedForm { .. }
                     | ProofBasis::ExactValue { .. }
+                    | ProofBasis::StationaryExactValue { .. }
                     | ProofBasis::ValueBounds { .. }
                     | ProofBasis::BoundedSolver { .. }
                     | ProofBasis::InductiveSolver { .. }
@@ -1834,6 +1935,12 @@ impl TerminalValue {
             Self::Refuted => Category::Violation,
             Self::Computed(result) if result.verdict => Category::Success,
             Self::Computed(_) => Category::Violation,
+            Self::CheckedStationary { settlement, .. } => match settlement {
+                StationarySettlement::Proved { .. } => Category::Success,
+                StationarySettlement::Refuted => Category::Violation,
+                StationarySettlement::Rejected(_) => Category::Inconclusive,
+                StationarySettlement::Incomplete => Category::Incomplete,
+            },
             Self::Declined { .. } => Category::Refusal,
             Self::Unsupported(_) => Category::Unsupported,
             Self::Incomplete(_) | Self::IncompleteShared(_) => Category::Incomplete,
@@ -1872,6 +1979,10 @@ impl TerminalValue {
                 Some(ReportedInconclusiveCause::KaniVacuousProof)
             }
             Self::Inconclusive(cause) => Some(ReportedInconclusiveCause::Cause(cause)),
+            Self::CheckedStationary {
+                settlement: StationarySettlement::Rejected(cause),
+                ..
+            } => Some(ReportedInconclusiveCause::Cause(cause)),
             Self::Proved { .. } | Self::ProofView(_) => self.vacuous_proof_cause(),
             Self::Tested
             | Self::Refuted
@@ -1883,7 +1994,8 @@ impl TerminalValue {
             | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_)
             | Self::Measured(_)
-            | Self::Computed(_) => None,
+            | Self::Computed(_)
+            | Self::CheckedStationary { .. } => None,
         }
     }
 
@@ -1894,6 +2006,10 @@ impl TerminalValue {
         match self.native_value() {
             Self::Incomplete(cause) => Some(cause),
             Self::IncompleteShared(cause) => Some(cause),
+            Self::CheckedStationary {
+                settlement: StationarySettlement::Incomplete,
+                ..
+            } => Some(&IncompleteCause::CertificateUnchecked),
             _ => None,
         }
     }
@@ -1929,7 +2045,7 @@ impl TerminalValue {
             Self::Incomplete(cause) => cause.measured_bytes(),
             Self::IncompleteShared(cause) => cause.measured_bytes(),
             Self::Measured(verdict) => verdict.measured_bytes(),
-            Self::Computed(result) => {
+            Self::Computed(result) | Self::CheckedStationary { computed: result, .. } => {
                 result.value.0.numerator.len() + result.value.0.denominator.len()
             }
         }
@@ -2414,6 +2530,87 @@ impl TerminalStorage<std::convert::Infallible> {
     }
 }
 
+fn settle_stationary_certification(
+    computed: &std::sync::Arc<ComputedProbability>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<TerminalValue, filament_exact::Stop> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use filament_contract_model::CertificateMember;
+    use StationarySettlement as Settlement;
+    let evidence = computed.evidence.as_deref();
+    let checked = evidence.and_then(|evidence| evidence.checked.as_ref());
+    let settlement = match checked {
+        None => {
+            return Ok(TerminalValue::Inconclusive(
+                InconclusiveCause::ProofNotCertified {
+                    basis: Some(Box::new(ProofBasis::StationaryExactValue {
+                        computed: computed.clone(),
+                    })),
+                    certification: Certification::Uncertified,
+                },
+            ))
+        }
+        Some(StationaryEvidenceCheck::Accepted) if computed.verdict => {
+            let copy = || {
+                ExactRational::new(
+                    computed.value.value().checked_copy(bounds, storage)?,
+                    bounds,
+                    storage,
+                )
+            };
+            Settlement::Proved {
+                basis: Box::new(ProofBasis::ExactValue {
+                    value: copy()?,
+                    entries: vec![ExactEntry {
+                        initial: 0,
+                        binding: evidence.and_then(|value| value.initial_binding.clone()),
+                        instance: None,
+                        value: ExactOrBounds::Exact { value: copy()? },
+                        extremum: None,
+                    }],
+                    reductions: Vec::new(),
+                }),
+                certification: Certification::Certified,
+            }
+        }
+        Some(StationaryEvidenceCheck::Accepted) => Settlement::Refuted,
+        Some(StationaryEvidenceCheck::Incomplete) => Settlement::Incomplete,
+        Some(StationaryEvidenceCheck::Rejected { at, .. }) => {
+            let (rule, at) = match at {
+                StationaryEvidenceLocus::Member { member } => (
+                    CertificateRule::Malformed,
+                    CertificateLocus::CertificateMember(
+                        CertificateMember::ALL
+                            .iter()
+                            .copied()
+                            .find(|item| item.as_str() == *member)
+                            .unwrap_or(CertificateMember::Objective),
+                    ),
+                ),
+                StationaryEvidenceLocus::Product { product_key } => {
+                    let Ok(key) = URL_SAFE_NO_PAD.decode(product_key) else {
+                        return Ok(TerminalValue::Failed);
+                    };
+                    (
+                        CertificateRule::InequalityFails,
+                        CertificateLocus::ProbabilityProductState(
+                            ProbabilityProductKey::from_canonical_bytes(key),
+                        ),
+                    )
+                }
+            };
+            let at =
+                SharedCertificateLocus::try_new(at, bounds, storage).map_err(|(_, stop)| stop)?;
+            Settlement::Rejected(InconclusiveCause::CertificateRejected { rule, at })
+        }
+    };
+    Ok(TerminalValue::CheckedStationary {
+        computed: computed.clone(),
+        settlement,
+    })
+}
+
 impl<A> TerminalStorage<A> {
     /// Retain the backend transition spelling of the original native cause.
     #[must_use]
@@ -2612,6 +2809,16 @@ impl<A> TerminalStorage<A> {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Box<Self>, (Box<Self>, filament_exact::Stop)> {
+        if let TerminalValue::Computed(computed) = self.value.native_value() {
+            let settled = settle_stationary_certification(computed, bounds, storage);
+            return match settled {
+                Ok(value) => {
+                    self.value = value;
+                    Ok(self)
+                }
+                Err(stop) => Err((self, stop)),
+            };
+        }
         if self.value.category() != Category::Success {
             return Ok(self);
         }

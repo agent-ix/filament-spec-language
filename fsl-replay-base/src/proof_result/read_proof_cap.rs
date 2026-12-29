@@ -61,6 +61,14 @@ impl TerminalValue {
                 certification,
             } => Some((basis, *certification)),
             Self::ProofView(view) => Some((view.basis(), view.certification())),
+            Self::CheckedStationary {
+                settlement:
+                    super::StationarySettlement::Proved {
+                        basis,
+                        certification,
+                    },
+                ..
+            } => Some((basis.as_ref(), *certification)),
             _ => None,
         }
     }
@@ -89,6 +97,16 @@ impl TerminalValue {
             Self::Proved { basis, .. } => Self::Proved {
                 basis,
                 certification: Certification::Uncertified,
+            },
+            Self::CheckedStationary {
+                computed,
+                settlement: super::StationarySettlement::Proved { basis, .. },
+            } => Self::CheckedStationary {
+                computed,
+                settlement: super::StationarySettlement::Proved {
+                    basis,
+                    certification: Certification::Uncertified,
+                },
             },
             Self::Shared(original) => Self::ProofView(RetainedProofView {
                 original,

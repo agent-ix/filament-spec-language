@@ -1481,6 +1481,7 @@ pub use fsl_replay_base::outcome::wire_values::StateGraphInstance;
 pub use fsl_replay_base::probability_certificate_data::{
     ExactProbabilityCertificate, ExactProbabilityValue, ProbabilityCertificatePart,
 };
+pub use fsl_replay_certificate_check::probability_certificate::document::stationary as stationary_probability_certificate;
 pub use fsl_replay_certificate_check::probability_certificate::document::{
     LongRunClassPair, LongRunProbabilityComponent,
 };
@@ -1612,7 +1613,8 @@ pub use proof_result::{
     PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal,
     Proviso, RecordWarnings, RecordedWarning, RecordedWarningView, ReportedInconclusiveCause,
     RetainedUncertifiedProof, RetainedWarningSource, SettlementBasis, SharedCertificateLocus,
-    SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+    SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound, StationaryEvidence,
+    StationaryEvidenceCheck, StationaryEvidenceLocus, StationarySettlement,
     StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
     TerminalRecordParts, TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason,
     UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,

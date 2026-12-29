@@ -5780,13 +5780,8 @@ impl AnalyzeRecord {
                         return Err((Box::new(self), failure));
                     }
                 };
-                let certified = matches!(
-                    record.value(),
-                    TerminalValue::Proved {
-                        certification: fsl_replay::Certification::Certified,
-                        ..
-                    }
-                );
+                let certified =
+                    record.value().certification() == Some(fsl_replay::Certification::Certified);
                 let cached_proof = self.precomputed_outcome.as_ref().is_some_and(|outcome| {
                     outcome
                         .as_ref()

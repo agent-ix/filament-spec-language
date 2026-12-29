@@ -1749,7 +1749,7 @@ fn exact_route_refusal(
     registry: &Registry,
 ) -> Option<ResolvedItem> {
     use crate::exact_probabilistic::manifest::{
-        ExactEvidence, ExactRoute, BACKEND_ID, EXACT_EVIDENCE, EXACT_ROUTE,
+        ExactEvidence, ExactRoute, BACKEND_ID, EXACT_CHECK, EXACT_EVIDENCE, EXACT_ROUTE,
     };
     let options = selection.options.as_ref()?;
     let backend = selection.backend.as_deref();
@@ -1774,6 +1774,12 @@ fn exact_route_refusal(
         (
             EXACT_EVIDENCE,
             ExactEvidence::read(options.get(EXACT_EVIDENCE).map(String::as_str)).is_some(),
+        ),
+        (
+            EXACT_CHECK,
+            options
+                .get(EXACT_CHECK)
+                .is_none_or(|certificate| !certificate.is_empty()),
         ),
     ]
     .into_iter()
@@ -8048,6 +8054,24 @@ fn write_run(
                 );
             }
         }
+        if matches!(
+            record.value(),
+            TerminalValue::CheckedStationary {
+                settlement: fsl_replay::StationarySettlement::Proved {
+                    certification: fsl_replay::Certification::Certified,
+                    ..
+                },
+                ..
+            },
+        ) {
+            if let Some(identity) = echoes.get(&index).and_then(|echo| echo.identity.clone()) {
+                written["certificate"] = checker_certificate_member(
+                    identity,
+                    fsl_replay::CertificateChecker::ProbabilityCertificate,
+                    true,
+                );
+            }
+        }
         if let Some(bytes) = record.exact_counterpart_document() {
             if let Ok(document) = serde_json::from_slice::<Value>(bytes) {
                 written["counterpart"] = counterpart_member(document);
@@ -8158,6 +8182,10 @@ fn write_run(
         if let Some(native) = native.get(&index) {
             native.write(&mut item);
         }
+        if let Some(evidence) = record.value().stationary_evidence() {
+            item["probability_evidence"] =
+                serde_json::to_value(evidence).map_err(|_| AnalyzeDocumentError::Fault)?;
+        }
         if let Err(error) = hold_item(&mut item, &outcome.graphs, echo, exec) {
             let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
                 return Err(error);
@@ -8171,7 +8199,8 @@ fn write_run(
             )?;
             unavailable.insert(index);
         }
-        let computed_holds = matches!(record.value(), TerminalValue::Computed(result) if result.verdict);
+        let computed_holds =
+            matches!(record.value(), TerminalValue::Computed(result) if result.verdict);
         if required
             && !(is_nonvacuous_proof(record.value())
                 || matches!(record.value(), TerminalValue::Measured(_))

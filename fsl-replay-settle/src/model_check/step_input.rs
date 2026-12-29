@@ -549,6 +549,7 @@ fn effective(value: &TerminalValue) -> Option<EffectiveStepDecision> {
         TerminalValue::Tested
         | TerminalValue::Measured(_)
         | TerminalValue::Computed(_)
+        | TerminalValue::CheckedStationary { .. }
         | TerminalValue::Declined { .. } => return None,
         TerminalValue::Shared(_) | TerminalValue::ProofView(_) => {
             unreachable!("native views are resolved")

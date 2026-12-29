@@ -844,6 +844,10 @@ struct ReadItem {
     replay: Option<Value>,
     #[serde(default)]
     certificate: Option<Value>,
+    /// Optional evidence output is observed data. The reader grants no proof
+    /// authority from a recorded checker disposition.
+    #[serde(default, rename = "probability_evidence")]
+    _probability_evidence: Option<Value>,
     #[serde(default)]
     exploration: Option<Value>,
     #[serde(default)]

@@ -275,6 +275,11 @@ fn copy(
             entries: vector(entries, owner, entry)?,
             reductions: vector(reductions, owner, reduction)?,
         }),
+        ProofBasis::StationaryExactValue { computed } => {
+            FundedBasis::Native(ProofBasis::StationaryExactValue {
+                computed: computed.clone(),
+            })
+        }
         ProofBasis::Inductive { depth } => {
             FundedBasis::Native(ProofBasis::Inductive { depth: *depth })
         }
