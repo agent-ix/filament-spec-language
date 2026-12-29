@@ -1754,11 +1754,11 @@ impl ModelSystem<'_> {
         if candidate.writes.is_empty() {
             return Ok((transition, predecessor.reached(post, anchor, effect)));
         }
-        let delta =
-            self.native_candidate_origin_delta_from_post(indices, &candidate, &post, ctx)?;
+        let indices =
+            self.native_candidate_origin_indices_from_post(indices, &candidate, &post, ctx)?;
         Ok((
             transition,
-            predecessor.reached_with_origins(post, anchor, effect, delta.indices),
+            predecessor.reached_with_origins(post, anchor, effect, indices),
         ))
     }
 
@@ -1791,23 +1791,77 @@ impl ModelSystem<'_> {
             .unpack(&packed, ctx.bounds(), ctx.builder())
             .map_err(ExpansionFailure::from_stop)?
             .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-        let delta = self.native_candidate_origin_delta_from_post(base, candidate, &post, ctx)?;
-        Ok(Some(delta))
+        let indices =
+            self.native_candidate_origin_indices_from_post(base, candidate, &post, ctx)?;
+        let writes = self.native_candidate_origin_writes(candidate, &post)?;
+        Ok(Some(NativeCandidateOriginDelta {
+            parent: candidate.parent,
+            ordinal: candidate.ordinal,
+            global_ordinal: candidate.global_ordinal,
+            writes,
+            indices,
+        }))
     }
 
-    fn native_candidate_origin_delta_from_post(
+    fn native_candidate_origin_indices_from_post(
         &self,
         base: &ReferenceOriginIndices,
         candidate: &NativeExpansionCandidate,
         post: &ModelState,
         ctx: &EvalContext<'_>,
-    ) -> Result<NativeCandidateOriginDelta, ExpansionFailure> {
+    ) -> Result<ReferenceOriginIndices, ExpansionFailure> {
         let layout = &candidate.model.layout;
         let mut fields = Vec::new();
-        let mut writes = Vec::new();
         fields
             .try_reserve_exact(candidate.writes.len())
             .map_err(|_| allocation())?;
+        for write in &candidate.writes {
+            let layout_object =
+                object(layout, write.object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
+            let key = object_key(layout_object).map_err(|_| ExpansionFailure::fault(BROKEN))?;
+            let state = state_object(post, layout_object, key)
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            let variant = layout_object
+                .variants
+                .iter()
+                .find(|variant| variant.declaration == state.type_identity)
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            let declaration = variant
+                .fields
+                .iter()
+                .find(|field| field.index == write.field)
+                .map(|field| &field.declaration)
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            let field = self
+                .fields
+                .get(&state.type_identity)
+                .and_then(|fields| fields.iter().find(|field| &field.key == declaration))
+                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
+            fields.push((&layout_object.identity.population, key, field));
+        }
+        let origins = ReferenceOrigins::default();
+        let rows = self
+            .model
+            .field_origin_rows_with_budget(
+                base,
+                fields
+                    .into_iter()
+                    .map(|(population, key, field)| (population, key, field, &origins)),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(frames::preparation_stop)?;
+        base.with_delta_with_budget(rows, ctx.bounds(), ctx.builder())
+            .map_err(frames::preparation_stop)
+    }
+
+    fn native_candidate_origin_writes(
+        &self,
+        candidate: &NativeExpansionCandidate,
+        post: &ModelState,
+    ) -> Result<Vec<NativeCandidateOriginWrite>, ExpansionFailure> {
+        let layout = &candidate.model.layout;
+        let mut writes = Vec::new();
         writes
             .try_reserve_exact(candidate.writes.len())
             .map_err(|_| allocation())?;
@@ -1823,18 +1877,13 @@ impl ModelSystem<'_> {
                 .enumerate()
                 .find(|(_, variant)| variant.declaration == state.type_identity)
                 .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-            let declaration = variant
+            if !variant
                 .fields
                 .iter()
-                .find(|field| field.index == write.field)
-                .map(|field| &field.declaration)
-                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-            let field = self
-                .fields
-                .get(&state.type_identity)
-                .and_then(|fields| fields.iter().find(|field| &field.key == declaration))
-                .ok_or_else(|| ExpansionFailure::fault(BROKEN))?;
-            fields.push((&layout_object.identity.population, key, field));
+                .any(|field| field.index == write.field)
+            {
+                return Err(ExpansionFailure::fault(BROKEN));
+            }
             writes.push(NativeCandidateOriginWrite {
                 model: std::sync::Arc::clone(&candidate.model),
                 object: write.object,
@@ -1843,28 +1892,7 @@ impl ModelSystem<'_> {
                 field: write.field,
             });
         }
-        let origins = ReferenceOrigins::default();
-        let rows = self
-            .model
-            .field_origin_rows_with_budget(
-                base,
-                fields
-                    .into_iter()
-                    .map(|(population, key, field)| (population, key, field, &origins)),
-                ctx.bounds(),
-                ctx.builder(),
-            )
-            .map_err(frames::preparation_stop)?;
-        let indices = base
-            .with_delta_with_budget(rows, ctx.bounds(), ctx.builder())
-            .map_err(frames::preparation_stop)?;
-        Ok(NativeCandidateOriginDelta {
-            parent: candidate.parent,
-            ordinal: candidate.ordinal,
-            global_ordinal: candidate.global_ordinal,
-            writes,
-            indices,
-        })
+        Ok(writes)
     }
 
     fn materialize_native_findings(

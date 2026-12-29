@@ -496,6 +496,19 @@ pub enum NativeCandidateOriginDeltaPageError<E> {
     CandidateModelMismatch(NativeRowOrdinal),
     /// Candidate ordinals were duplicated or reordered within this page.
     CandidateOrdinalOrder(NativeRowOrdinal),
+    /// The page's next local/global positions do not imply a valid range base.
+    CandidateOrdinalBaseMismatch,
+    /// A candidate ordinal falls beyond the page cursor's next local position.
+    CandidateOrdinalOutsidePage(NativeExpansionOrdinal),
+    /// A candidate's range-global ordinal does not equal base plus local ordinal.
+    CandidateGlobalOrdinalMismatch {
+        /// Parent-local candidate occurrence.
+        local: NativeExpansionOrdinal,
+        /// Global ordinal implied by the page cursor.
+        expected: NativeRowOrdinal,
+        /// Global ordinal carried by the candidate.
+        actual: NativeRowOrdinal,
+    },
     /// A write-bearing successor did not produce its native origin delta.
     MissingDelta(NativeRowOrdinal),
     /// Delta construction, storage admission, or allocation stopped.
@@ -530,6 +543,12 @@ impl NativeStoredParentSessionPage {
             .native_model_ir(ctx, meter)
             .map_err(NativeCandidateOriginDeltaPageError::ModelExport)?
             .ok_or(NativeCandidateOriginDeltaPageError::MissingModel)?;
+        let global_base = self
+            .page
+            .next_global_ordinal
+            .0
+            .checked_sub(self.page.next_local_ordinal.0)
+            .ok_or(NativeCandidateOriginDeltaPageError::CandidateOrdinalBaseMismatch)?;
         let mut delta_count = 0_usize;
         let mut write_count = 0_usize;
         let mut last_local = None;
@@ -545,6 +564,26 @@ impl NativeStoredParentSessionPage {
                 return Err(NativeCandidateOriginDeltaPageError::CandidateModelMismatch(
                     candidate.global_ordinal,
                 ));
+            }
+            if candidate.ordinal.0 >= self.page.next_local_ordinal.0 {
+                return Err(
+                    NativeCandidateOriginDeltaPageError::CandidateOrdinalOutsidePage(
+                        candidate.ordinal,
+                    ),
+                );
+            }
+            let expected_global = global_base
+                .checked_add(candidate.ordinal.0)
+                .map(NativeRowOrdinal)
+                .ok_or(NativeCandidateOriginDeltaPageError::CandidateOrdinalBaseMismatch)?;
+            if candidate.global_ordinal != expected_global {
+                return Err(
+                    NativeCandidateOriginDeltaPageError::CandidateGlobalOrdinalMismatch {
+                        local: candidate.ordinal,
+                        expected: expected_global,
+                        actual: candidate.global_ordinal,
+                    },
+                );
             }
             if last_local.is_some_and(|last| last >= candidate.ordinal.0)
                 || last_global.is_some_and(|last| last >= candidate.global_ordinal.0)
