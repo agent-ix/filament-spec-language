@@ -3360,6 +3360,63 @@ struct EqualityCheck<'a, 'control, 'c> {
     control: &'a super::reward::RewardControl<'control>,
 }
 
+impl EqualityCheck<'_, '_, '_> {
+    #[implements("FR-201-AC-11")]
+    fn exact_action_holds(
+        &self,
+        choice: &ProbabilityChoice,
+        value: &Rational,
+    ) -> Result<bool, ProbabilityDocumentError> {
+        let meter = self.meter;
+        meter.visit_edges(choice.len())?;
+        let zero = meter.integer(0)?;
+        let mut mass = meter.integer(0)?;
+        let mut inline = [(&zero, &zero); 4];
+        let mut wide = Vec::new();
+        let terms = if let Some(terms) = inline.get_mut(..choice.len()) {
+            terms
+        } else {
+            meter.kernel(crate::certificate::exact_ops::growth(
+                &mut wide,
+                choice.len(),
+                meter,
+            ))?;
+            wide.resize(choice.len(), (&zero, &zero));
+            wide.as_mut_slice()
+        };
+        for (term, edge) in terms.iter_mut().zip(choice) {
+            self.control
+                .phase(super::reward::RewardProbabilityPhase::Arithmetic)?;
+            if negative(&edge.probability) {
+                return Err(ProbabilityDocumentError::Malformed);
+            }
+            check_scalar(&edge.probability, self.limits)?;
+            let next = self
+                .values
+                .get(&edge.target)
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            check_scalar(next, self.limits)?;
+            mass = arithmetic(
+                filament_exact::RationalArithmetic::Add(&mass, &edge.probability),
+                meter,
+                self.cancel,
+            )?;
+            check_scalar(&mass, self.limits)?;
+            *term = (&edge.probability, next);
+        }
+        if mass != meter.integer(1)? {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
+        poll(self.cancel)?;
+        meter.finish(filament_exact::verify_rational_sum_of_products(
+            terms,
+            value,
+            meter.bounds(),
+            meter.storage(),
+        ))
+    }
+}
+
 fn check_document_equalities(
     input: EqualityCheck<'_, '_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
@@ -3382,6 +3439,23 @@ fn check_document_equalities(
             continue;
         }
         let value = values.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
+        // Exact admits each product and prefix under the check's scalar cap.
+        // Keep the separate document checks when its cap is stricter.
+        if state.terminal.is_none()
+            && reward.is_none()
+            && relation == ValueRelation::Exact
+            && meter.bounds().limits().integer_bits <= limits.scalar_bits
+        {
+            if let [choice] = state.choices.as_slice() {
+                if !input.exact_action_holds(choice, value)? {
+                    return Ok(rejected(
+                        ProbabilityCertificateRule::InequalityFails,
+                        key.clone(),
+                    ));
+                }
+                continue;
+            }
+        }
         let expected = match state.terminal {
             Some(true) => meter.integer(i64::from(reward.is_none()))?,
             Some(false) => meter.integer(0)?,
@@ -4411,6 +4485,96 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[trace("FR-201-AC-11")]
+    #[test]
+    fn single_choice_exact_row_checks_supplied_equality_and_zero_edge_target() {
+        let root = fixture_key(0);
+        let target = fixture_key(1);
+        let fraction = fsl_replay_base::test_support::fixture_rational;
+        let mut graph = CheckerGraph {
+            initial_states: vec![root.clone()],
+            initial: root.clone(),
+            actions_by_state: None,
+            states: BTreeMap::from([
+                (
+                    root.clone(),
+                    CheckerState {
+                        terminal: None,
+                        choices: vec![vec![
+                            ProbabilityEdge {
+                                target: target.clone(),
+                                probability: fraction(1, 2),
+                            },
+                            ProbabilityEdge {
+                                target: root.clone(),
+                                probability: fraction(1, 2),
+                            },
+                        ]],
+                    },
+                ),
+                (
+                    target.clone(),
+                    CheckerState {
+                        terminal: Some(true),
+                        choices: Vec::new(),
+                    },
+                ),
+            ]),
+            scheduler_actions: Default::default(),
+        };
+        let cancel = Cancel::new();
+        let limits = limits();
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let control = super::super::reward::RewardControl::new(&cancel);
+        let check = |graph: &CheckerGraph,
+                     values: &BTreeMap<ProbabilityProductKey, Rational>,
+                     named: &BTreeSet<ProbabilityProductKey>| {
+            check_document_equalities(EqualityCheck {
+                graph,
+                values,
+                objective: ProbabilityObjective::Workload,
+                bound: &Bound::AtLeast(fraction(1, 2)),
+                relation: ValueRelation::Exact,
+                named,
+                reward: None,
+                limits,
+                cancel: &cancel,
+                meter: &ProbabilityCheck::start(&bounds),
+                control: &control,
+            })
+        };
+        let mut values =
+            BTreeMap::from([(root.clone(), rational(1)), (target.clone(), rational(1))]);
+        let named = BTreeSet::from([root.clone(), target.clone()]);
+        assert!(matches!(
+            check(&graph, &values, &named).unwrap(),
+            ExactProbabilityCertificateCheck::Accepted(_)
+        ));
+        // The changed value still meets the threshold but fails the row equation.
+        values.insert(root.clone(), fraction(3, 4));
+        assert!(matches!(
+            check(&graph, &values, &named).unwrap(),
+            ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::InequalityFails,
+                at: ProbabilityCertificateLocus::ProductState(key),
+            }) if key == root
+        ));
+
+        graph.states.get_mut(&root).unwrap().choices[0][0].probability = rational(0);
+        assert!(matches!(
+            check(&graph, &values, &named),
+            Err(ProbabilityDocumentError::Malformed)
+        ));
+
+        graph.states.get_mut(&root).unwrap().choices[0][1].probability = rational(1);
+        values.remove(&target);
+        let named = BTreeSet::from([root]);
+        assert!(matches!(
+            check(&graph, &values, &named),
+            Err(ProbabilityDocumentError::Malformed)
+        ));
     }
 
     #[trace("FR-201-AC-11")]
