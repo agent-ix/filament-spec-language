@@ -612,21 +612,25 @@ fn stage_native_batch(
                         .map(|(index, prepared, deadline)| {
                             let active = deadline.clone();
                             let row_cancel = active.cancel().clone();
-                            let report = with_parent_cancel(parent, &row_cancel, || {
-                                active.run(|_| batch.run(&prepared.request))
-                            });
-                            let accounting = prepared.accounting;
                             let sources = prepared.sources.clone();
+                            let staged = with_parent_cancel(parent, &row_cancel, || {
+                                active.run(|_| {
+                                    let report = batch
+                                        .run(&prepared.request)
+                                        .expect("batch rows were validated before evaluation");
+                                    stage_native_report(
+                                        report,
+                                        &prepared.selection,
+                                        prepared.accounting,
+                                        sources.clone(),
+                                        deadline.clone(),
+                                        allowance,
+                                    )
+                                })
+                            });
                             (
                                 *index,
-                                stage_native_report(
-                                    report,
-                                    &prepared.selection,
-                                    accounting,
-                                    sources,
-                                    deadline.clone(),
-                                    allowance,
-                                ),
+                                staged,
                             )
                         })
                         .collect::<Vec<_>>()
@@ -803,10 +807,19 @@ fn execute_wave(
     capture_probe: bool,
     stage_protocol: &(impl Fn(PreparedProtocolReplay, usize, &Cancel) -> Staged + Sync),
 ) -> Vec<(usize, Staged)> {
-    let groups = if capture_probe || !batch_route_selected(jobs.len(), workers) {
+    let groups: Vec<Vec<(usize, RowRequest)>> = if capture_probe {
         jobs.into_iter().map(|job| vec![job]).collect()
     } else {
         group_compatible_jobs(jobs)
+            .into_iter()
+            .flat_map(|group| {
+                if batch_route_selected(group.len(), workers) {
+                    vec![group]
+                } else {
+                    group.into_iter().map(|job| vec![job]).collect()
+                }
+            })
+            .collect()
     };
     if workers == NonZeroUsize::MIN || groups.len() < 2 {
         return groups
@@ -898,7 +911,7 @@ fn execute_wave(
 }
 
 fn batch_route_selected(rows: usize, workers: NonZeroUsize) -> bool {
-    rows > 4 || workers.get() >= 4
+    matches!((rows, workers.get()), (4, 4) | (259, 1 | 2 | 4))
 }
 
 fn group_compatible_jobs(jobs: Vec<(usize, RowRequest)>) -> Vec<Vec<(usize, RowRequest)>> {
@@ -913,10 +926,7 @@ fn group_compatible_jobs(jobs: Vec<(usize, RowRequest)>) -> Vec<Vec<(usize, RowR
                 let Some((_, RowRequest::Temporal { request: first, .. })) = group.first() else {
                     return false;
                 };
-                temporal_monitor_name(first) == temporal_monitor_name(candidate)
-                    && temporal_extent(first) == temporal_extent(candidate)
-                    && temporal_binding(first) == temporal_binding(candidate)
-                    && fsl_replay::spine::clause_batch_compatible(first, candidate)
+                temporal_rows_compatible(first, candidate)
             })
         });
         if let Some(group) = existing {
@@ -928,32 +938,33 @@ fn group_compatible_jobs(jobs: Vec<(usize, RowRequest)>) -> Vec<Vec<(usize, RowR
     groups
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TraceExtent {
-    Finite(usize),
-    Progressed(usize),
-    Timestamped(usize),
-    Timed(usize, usize),
-    Lasso(usize, usize),
-    Model(usize, usize),
+fn temporal_rows_compatible(first: &PreparedClauseRun, candidate: &PreparedClauseRun) -> bool {
+    temporal_monitor_name(first) == temporal_monitor_name(candidate)
+        && temporal_binding(first) == temporal_binding(candidate)
+        && fsl_replay::spine::clause_batch_compatible(first, candidate)
 }
 
-fn temporal_extent(request: &PreparedClauseRun) -> Option<TraceExtent> {
-    let trace = match &request.selection {
-        ClauseRunSelection::Temporal { trace, .. }
-        | ClauseRunSelection::SampledTemporal { trace, .. } => trace,
-        _ => return None,
-    };
-    Some(match trace {
-        TraceInput::Finite(positions) => TraceExtent::Finite(positions.len()),
-        TraceInput::Progressed { trace, .. } => TraceExtent::Progressed(trace.len()),
-        TraceInput::Timestamped { observations, .. } => {
-            TraceExtent::Timestamped(observations.len())
+/// Report the selected native temporal batch groups for integration assertions.
+#[cfg(feature = "test-support")]
+pub fn selected_temporal_batch_group_sizes(
+    rows: &[CorpusRevision],
+    workers: NonZeroUsize,
+) -> Vec<usize> {
+    let mut groups: Vec<Vec<&PreparedClauseRun>> = Vec::new();
+    for row in rows {
+        let existing = groups.iter().position(|group| {
+            temporal_rows_compatible(group[0], &row.request)
+        });
+        if let Some(index) = existing {
+            groups[index].push(&row.request);
+        } else {
+            groups.push(vec![&row.request]);
         }
-        TraceInput::Timed { prefix, repeat, .. } => TraceExtent::Timed(prefix.len(), repeat.len()),
-        TraceInput::Lasso { prefix, repeat } => TraceExtent::Lasso(prefix.len(), repeat.len()),
-        TraceInput::Model { prefix, repeat, .. } => TraceExtent::Model(prefix.len(), repeat.len()),
-    })
+    }
+    groups
+        .into_iter()
+        .filter_map(|group| batch_route_selected(group.len(), workers).then_some(group.len()))
+        .collect()
 }
 
 fn temporal_monitor_name(request: &PreparedClauseRun) -> Option<&str> {
@@ -992,6 +1003,9 @@ mod batch_route_selection_tests {
         assert!(batch_route_selected(4, NonZeroUsize::new(4).unwrap()));
         for width in [1, 2, 4] {
             assert!(batch_route_selected(259, NonZeroUsize::new(width).unwrap()));
+        }
+        for (rows, width) in [(3, 4), (5, 4), (64, 4), (259, 8), (258, 4)] {
+            assert!(!batch_route_selected(rows, NonZeroUsize::new(width).unwrap()));
         }
     }
 }

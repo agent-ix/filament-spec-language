@@ -37,3 +37,6 @@ of the matched serial baseline median for every batch-selected corpus/width;
 otherwise the selector retains the native route for that corpus/width and
 records the measured boundary. Report reading, validation, sorting,
 progression, evidence, and serialization inside each complete-result timing.
+Measure the serial and batch paths over the same start and completion boundary,
+exclude parity assertions and other comparison work from both, and retain all
+paired raw observations alongside the medians.

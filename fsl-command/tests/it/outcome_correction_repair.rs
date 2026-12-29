@@ -301,14 +301,108 @@ fn reference_publication(
 }
 
 fn ordinary_publication(path: &Path) -> CorpusPublication {
-    reference_publication(command::run(&mut RunRequest::new(
+    finish_serialized_publication(serialized_reference_publication(path))
+}
+
+type SerializedReferencePublication = (u8, Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>);
+
+fn serialized_reference_publication(path: &Path) -> SerializedReferencePublication {
+    use fsl_foundation::canonical_json::encode_value;
+
+    match command::run(&mut RunRequest::new(
         path,
         &mut crate::negotiation::Fr290,
-    )))
+    )) {
+        Ok(result) => (
+            result.exit_code,
+            fsl_command::outcome_format::outcome_document_bytes(
+                &result.outcome.expect("a public lifecycle outcome"),
+            )
+            .unwrap(),
+            Some(encode_value(result.value.as_value()).unwrap()),
+            None,
+        ),
+        Err(error) => (
+            error.category().exit_code(),
+            fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                .unwrap(),
+            None,
+            Some(encode_value(&error.value().unwrap()).unwrap()),
+        ),
+    }
+}
+
+fn finish_serialized_publication(
+    (exit_code, outcome, native_report, diagnostic): SerializedReferencePublication,
+) -> CorpusPublication {
+    let document: Value = serde_json::from_slice(&outcome).unwrap();
+    let ledger = document["items"][0]
+        .get("evidence_ledger")
+        .map(|ledger| fsl_foundation::canonical_json::encode_value(ledger).unwrap());
+    CorpusPublication {
+        exit_code,
+        outcome,
+        native_report,
+        diagnostic,
+        ledger,
+    }
+}
+
+fn serial_publications(paths: &[std::path::PathBuf]) -> (Vec<CorpusPublication>, u128) {
+    let start = std::time::Instant::now();
+    let serialized = paths
+        .iter()
+        .map(|path| serialized_reference_publication(path))
+        .collect::<Vec<_>>();
+    let elapsed = start.elapsed().as_micros();
+    (
+        serialized
+            .into_iter()
+            .map(finish_serialized_publication)
+            .collect(),
+        elapsed,
+    )
 }
 
 fn timestamped(request: &mut Value) -> &mut Value {
     &mut request["request"]["clause"]["selection"]["temporal"]["trace"]["timestamped"]
+}
+
+#[trace("FR-1076-AC-4")]
+#[test]
+fn selected_batch_group_accepts_distinct_trace_extents_at_qualified_width() {
+    let directory = tempfile::tempdir().unwrap();
+    setup(directory.path());
+    let rows: Vec<_> = (0..4)
+        .map(|index| {
+            let mut selected = request(index);
+            let observations = timestamped(&mut selected)["observations"]
+                .as_array_mut()
+                .unwrap();
+            for stamp in 5..5 + index {
+                observations.push(
+                    json!({"position": {"sample": {"level": {"integer": "0"}}}, "stamp": stamp}),
+                );
+            }
+            let path = write(directory.path(), &format!("extent-{index}.json"), &selected);
+            prepared_corpus_row(&path, index as u64, None, None)
+        })
+        .collect();
+
+    assert_eq!(
+        command::corpus_replay::selected_temporal_batch_group_sizes(
+            &rows,
+            NonZeroUsize::new(4).unwrap(),
+        ),
+        vec![4]
+    );
+    for width in [1, 2] {
+        assert!(command::corpus_replay::selected_temporal_batch_group_sizes(
+            &rows,
+            NonZeroUsize::new(width).unwrap(),
+        )
+        .is_empty());
+    }
 }
 
 #[trace("FR-1076-AC-1", "FR-1076-AC-2", "FR-1076-AC-4")]
@@ -337,6 +431,19 @@ fn paired_native_temporal_corpus_replay() {
             write(dir, &format!("timed-{index}.json"), &selected)
         })
         .collect();
+    let four_distinct_extent_rows: Vec<_> = paths[..4]
+        .iter()
+        .enumerate()
+        .map(|(index, path)| prepared_corpus_row(path, index as u64, None, None))
+        .collect();
+    assert_eq!(
+        command::corpus_replay::selected_temporal_batch_group_sizes(
+            &four_distinct_extent_rows,
+            NonZeroUsize::new(4).unwrap(),
+        ),
+        vec![4],
+        "the measured width-4 batch includes all four distinct trace extents"
+    );
     eprintln!("temporal fixture setup_us={} profile={PROFILE} native_intake={:?} available_workers={:?} debug_assertions={}",
         setup_started.elapsed().as_micros(), command::RunLimits::default(),
         std::thread::available_parallelism(), cfg!(debug_assertions));
@@ -344,14 +451,7 @@ fn paired_native_temporal_corpus_replay() {
 
     for count in [4, 259] {
         let paths = &paths[..count];
-        let serial = || {
-            let start = Instant::now();
-            let output = paths
-                .iter()
-                .map(|path| ordinary_publication(path))
-                .collect::<Vec<_>>();
-            (output, start.elapsed().as_micros())
-        };
+        let serial = || serial_publications(paths);
         let (expected, first_us) = serial();
         let assert_equal = |rows: &[command::corpus_replay::CorpusResult],
                             native: &[CorpusPublication]| {
@@ -419,6 +519,7 @@ fn paired_native_temporal_corpus_replay() {
                 };
                 assert_eq!(native, expected);
                 assert_equal(&rows, &native);
+                eprintln!("temporal-pair rows={count} width={width} pair={pair} serial_us={serial_us} batch_us={batch_us} capture_us={capture_us}");
                 samples.push((serial_us, batch_us, capture_us));
             }
             let median = |column: fn(&(u128, u128, u128)) -> u128| {
@@ -463,14 +564,7 @@ fn paired_long_homogeneous_temporal_corpus_replay() {
             write(dir, &format!("homogeneous-{index}.json"), &selected)
         })
         .collect();
-    let serial = || {
-        let start = Instant::now();
-        let publications = paths
-            .iter()
-            .map(|path| ordinary_publication(path))
-            .collect::<Vec<_>>();
-        (publications, start.elapsed().as_micros())
-    };
+    let serial = || serial_publications(&paths);
     let expected = serial().0;
     for width in [1, 2, 4] {
         let mut limits = corpus_limits(width);
@@ -509,6 +603,7 @@ fn paired_long_homogeneous_temporal_corpus_replay() {
             };
             assert_eq!(native, expected);
             check(&actual);
+            eprintln!("homogeneous-pair rows=259 positions=32 width={width} pair={pair} serial_us={serial_us} batch_us={batch_us} capture_us={capture_us}");
             samples.push((serial_us, batch_us, capture_us));
         }
         let median = |column: fn(&(u128, u128, u128)) -> u128| {
@@ -959,7 +1054,7 @@ fn replay_corpus_temporal_preserves_the_intake_deadline_through_publication() {
     }
 }
 
-#[trace("FR-1076-AC-1", "FR-1076-AC-2")]
+#[trace("FR-1076-AC-1", "FR-1076-AC-2", "FR-1076-AC-5")]
 #[test]
 fn replay_corpus_temporal_probe_compares_only_native_settled_words() {
     use fsl_command::command::corpus_replay::{
@@ -1669,6 +1764,57 @@ fn replay_corpus_temporal_output_denial_keeps_authority_absent() {
 }
 
 #[test]
+#[trace("FR-1076-AC-4", "FR-1076-AC-5", "FR-287-AC-15")]
+fn replay_corpus_batch_keeps_each_deadline_live_through_settlement() {
+    use command::{corpus_replay::replay_temporal_corpus, DeadlineCheckpoint};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    setup(dir);
+    let mut timed = request(0);
+    timed["request"]["deadline_ms"] = json!(1_000);
+    let timed_path = write(dir, "batch-deadline.json", &timed);
+    let command::PreparedRun::Clause(timed_request) = command::prepare_run_with_test_clock(
+        &RunRequest::new(&timed_path, &mut crate::negotiation::Fr290),
+        Arc::new(|checkpoint| {
+            if checkpoint == DeadlineCheckpoint::RunPublication {
+                Duration::from_secs(2)
+            } else {
+                Duration::ZERO
+            }
+        }),
+    )
+    .unwrap()
+    else {
+        panic!("prepared temporal row")
+    };
+    let mut rows = vec![CorpusRevision {
+        ordinal: 0,
+        revision: "deadline-row".into(),
+        after: None,
+        authority: None,
+        request: *timed_request,
+    }];
+    for ordinal in 1..4 {
+        rows.push(corpus_row(dir, ordinal, None, &request(0), None));
+    }
+    let limits = CorpusLimits {
+        wave_rows: NonZeroUsize::new(4).unwrap(),
+        workers: NonZeroUsize::new(4).unwrap(),
+        ..corpus_limits(4)
+    };
+    let actual = replay_temporal_corpus(rows, &limits, &Cancel::new()).unwrap();
+    assert_eq!(actual[0].ordinal, 0);
+    assert_eq!(output(&actual[0]).exit_code, 22);
+    assert!(output(&actual[0]).ledger.is_none());
+    for row in &actual[1..] {
+        assert!(output(row).ledger.is_some());
+    }
+}
+
+#[test]
 #[trace("FR-1076-AC-1", "FR-1076-AC-2", "FR-1076-AC-3")]
 fn replay_corpus_temporal_cancel_at_publication_keeps_only_the_committed_wave() {
     use command::corpus_replay::replay_temporal_corpus_with_test_publication;
@@ -1721,4 +1867,41 @@ fn replay_corpus_temporal_cancel_at_publication_keeps_only_the_committed_wave() 
             },
         );
     }
+}
+
+#[test]
+#[trace("FR-1076-AC-4", "FR-1076-AC-5")]
+fn replay_corpus_batch_campaign_cancel_discards_staged_rows() {
+    use command::corpus_replay::replay_temporal_corpus_with_test_publication;
+
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    setup(dir);
+    let rows: Vec<_> = (0..4)
+        .map(|ordinal| corpus_row(dir, ordinal, None, &request(0), None))
+        .collect();
+    let limits = CorpusLimits {
+        wave_rows: NonZeroUsize::new(4).unwrap(),
+        workers: NonZeroUsize::new(4).unwrap(),
+        ..corpus_limits(4)
+    };
+    let cancel = Cancel::new();
+    let actual = replay_temporal_corpus_with_test_publication(
+        rows,
+        &limits,
+        &cancel,
+        |wave| {
+            if wave == 0 {
+                cancel.cancel(CancelCause::Requested);
+            }
+        },
+    )
+    .unwrap();
+    assert!(actual.iter().all(|row| matches!(
+        &row.outcome,
+        CorpusOutcome::Cancelled {
+            cause: CancelCause::Requested,
+            started: true
+        }
+    )));
 }

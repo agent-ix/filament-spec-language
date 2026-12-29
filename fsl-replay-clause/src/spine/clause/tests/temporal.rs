@@ -175,6 +175,37 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
     }
 }
 
+#[trace("FR-1076-AC-4")]
+#[test]
+fn prepared_clause_batch_refuses_a_request_with_different_source() {
+    use crate::spine::clause::{
+        prepare_clause_batch, ClauseBatchPreparation, ClauseRunBatchRefusal,
+    };
+
+    let first = finite(Unit::Bounded, "Bounded", &[0, 2]);
+    let mut different = finite(Unit::Bounded, "Bounded", &[0, 2]);
+    let crate::spine::clause::ClauseRunSource::Program { bytes, .. } = &mut different.source
+    else {
+        panic!("the fixture uses a native program source");
+    };
+    bytes.push(b' ');
+
+    let prepared = match prepare_clause_batch(&[&first]).expect("one compile input") {
+        ClauseBatchPreparation::Prepared(prepared) => prepared,
+        ClauseBatchPreparation::CompileRefusal(report) => {
+            panic!("the bounded source compiles: {:?}", report.disposition)
+        }
+    };
+    assert!(matches!(
+        prepared.run(&different),
+        Err(ClauseRunBatchRefusal::DifferentCompilation)
+    ));
+    assert!(matches!(
+        prepare_clause_batch(&[&first, &different]),
+        Err(ClauseRunBatchRefusal::DifferentCompilation)
+    ));
+}
+
 /// FR-350-AC-35: whole-trace admission reports the first missing bound object
 /// before an unrelated later snapshot admission failure.
 #[trace("FR-350-AC-35")]

@@ -2422,16 +2422,70 @@ struct CompiledProgramContext {
     emit: fsl_package_base::EmitLimits,
 }
 
+#[derive(Clone)]
+struct ClauseCompilationKey {
+    identity: SourceIdentity,
+    path: String,
+    bytes: Vec<u8>,
+    language: Option<String>,
+    package_name: String,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
+    dependencies: fsl_replay_spine::spine::DependencyInput,
+    limits: fsl_replay_spine::spine::SpineLimits,
+    clocks: fsl_replay_spine::spine::RequestClocks,
+}
+
+impl ClauseCompilationKey {
+    fn from_request(request: &ClauseRunRequest) -> Self {
+        let unit = request.source.unit();
+        Self {
+            identity: unit.identity.clone(),
+            path: unit.path.to_owned(),
+            bytes: unit.bytes.to_vec(),
+            language: unit.language.map(str::to_owned),
+            package_name: request.package_name.clone(),
+            packages: request.packages.clone(),
+            dependencies: request.dependencies.clone(),
+            limits: request.limits,
+            clocks: request.clocks.clone(),
+        }
+    }
+
+    fn matches(&self, request: &ClauseRunRequest) -> bool {
+        let unit = request.source.unit();
+        &self.identity == unit.identity
+            && self.path == unit.path
+            && self.bytes == unit.bytes
+            && self.language.as_deref() == unit.language
+            && self.package_name == request.package_name
+            && self.packages == request.packages
+            && self.dependencies == request.dependencies
+            && self.limits == request.limits
+            && self.clocks == request.clocks
+    }
+}
+
 /// One shared native compilation for independently settled clause rows.
 pub struct PreparedClauseBatch {
     compiled: CompiledClauseProgram,
+    compilation_key: ClauseCompilationKey,
 }
 
 impl PreparedClauseBatch {
     /// Evaluate one admitted row against the shared checked program.
     #[implements("FR-1076-AC-4")]
-    pub fn run(&self, request: &ClauseRunRequest) -> ClauseRunReport {
-        run_compiled_clause_selection(&self.compiled, request, &request.cancel)
+    pub fn run(
+        &self,
+        request: &ClauseRunRequest,
+    ) -> Result<ClauseRunReport, ClauseRunBatchRefusal> {
+        if !self.compilation_key.matches(request) {
+            return Err(ClauseRunBatchRefusal::DifferentCompilation);
+        }
+        Ok(run_compiled_clause_selection(
+            &self.compiled,
+            request,
+            &request.cancel,
+        ))
     }
 }
 
@@ -2476,6 +2530,7 @@ pub fn prepare_clause_batch(
     match compile_clause_program(first, needs_temporal, &first.cancel) {
         Ok(compiled) => Ok(ClauseBatchPreparation::Prepared(PreparedClauseBatch {
             compiled,
+            compilation_key: ClauseCompilationKey::from_request(first),
         })),
         Err(report) => Ok(ClauseBatchPreparation::CompileRefusal(report)),
     }
@@ -2555,7 +2610,7 @@ pub fn run_clause_batch_borrowed(
     let workers = workers.min(NonZeroUsize::new(requests.len()).unwrap_or(NonZeroUsize::MIN));
     let chunk_size = requests.len().div_ceil(workers.get());
     let prepared = &prepared;
-    let mut indexed = std::thread::scope(|scope| {
+    let mut indexed = std::thread::scope(|scope| -> Result<Vec<_>, ClauseRunBatchRefusal> {
         let handles: Vec<_> = requests
             .chunks(chunk_size)
             .enumerate()
@@ -2565,17 +2620,20 @@ pub fn run_clause_batch_borrowed(
                         .iter()
                         .enumerate()
                         .map(|(offset, request)| {
-                            (chunk * chunk_size + offset, prepared.run(request))
+                            prepared
+                                .run(request)
+                                .map(|report| (chunk * chunk_size + offset, report))
                         })
-                        .collect::<Vec<_>>()
+                        .collect::<Result<Vec<_>, _>>()
                 })
             })
             .collect();
-        handles
+        let chunks = handles
             .into_iter()
-            .flat_map(|handle| handle.join().expect("clause batch worker panicked"))
-            .collect::<Vec<_>>()
-    });
+            .map(|handle| handle.join().expect("clause batch worker panicked"))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(chunks.into_iter().flatten().collect())
+    })?;
     indexed.sort_unstable_by_key(|(index, _)| *index);
     Ok(Ok(indexed.into_iter().map(|(_, report)| report).collect()))
 }
